@@ -538,7 +538,7 @@ const actorOf = (headers: IncomingMessage['headers']): string | null =>
 
 /** Serve `twin` of the app over `protocol` on a disposable 127.0.0.1 listener; returns its origin. */
 export async function serveTarget(
-  t: TestContext,
+  t: Pick<TestContext, 'after'>,
   protocol: WireProtocol,
   twin: Twin,
 ): Promise<string> {

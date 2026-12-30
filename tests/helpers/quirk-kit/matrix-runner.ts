@@ -293,6 +293,16 @@ export interface ShardSpec {
   /** Fixed cells outside the pairwise plan (`[]` for none); a solo cell's levels are never planned or validated. */
   readonly solo: readonly SoloCell[]
   /**
+   * Cells in flight at once: {@link OVERLAPPING_CELLS}, or {@link WAITING_CELLS} where cells mostly sit out a `Retry-After`.
+   * All cells share ONE event loop, so more of them never finish a CPU-bound shard sooner, and they cost twice:
+   *   - every open run holds a KIS save thread of its own (`kis-save-thread.ts`), and each thread loads the whole kernel
+   *     before its first save (0.6 s of CPU from a warm compile cache, twice that from a cold one);
+   *   - every run carries wall-clock deadlines (the prove round's `DEFAULT_PROVE_ROUND_TIMEOUT_MS`, `runCell`'s
+   *     `maxDurationMs`), and a cell's wall time is (cells in flight / total cells) x the shard's. With every cell in flight,
+   *     a saturated host timed rounds out before their quirk-keyed request, and the cells were rejected as invalid.
+   */
+  readonly cellsInFlight: number
+  /**
    * CPU-time ceiling (user + system) for the whole shard (planning + every cell). CPU, not wall clock: a saturated
    * host stretches wall time without any matrix regression, and intentional waits (OOB drains) burn no CPU. Real hangs
    * stay caught by the test timeout.
@@ -320,6 +330,14 @@ export interface ShardPlan {
   readonly rows: readonly MatrixRow[]
   readonly certificate: CoverageCertificate
 }
+
+/**
+ * The fewest cells that keep runs overlapping: state one open run leaks into another still fails the shard. With one cell in
+ * flight such a leak passes (nothing else in these shards opens two runs at once), so this never goes below 2.
+ */
+export const OVERLAPPING_CELLS = 2
+/** For a shard whose cells idle through `Retry-After` waits of a second each: the waits overlap instead of adding up. */
+export const WAITING_CELLS = 4
 
 const DEFECT_AXIS = 'defect'
 const ALL_AXES: readonly QuirkAxis[] = [
@@ -630,16 +648,6 @@ async function runShard(pool: SeamPool, spec: ShardSpec, slice: ShardSlice): Pro
   return { ...result, cost }
 }
 
-/**
- * Cells of one shard in flight at once. Every cell's run carries wall-clock deadlines (the prove round's
- * `DEFAULT_PROVE_ROUND_TIMEOUT_MS`, `runCell`'s `maxDurationMs`) while all cells share ONE event loop, so a cell's wall
- * time is (cells in flight / total cells) x the shard's wall time. Unbounded, every cell spanned ~the whole shard (one
- * 15s shard: `runCell` p50 12.4s / max 14.9s) and a saturated gate host stretched rounds past their deadline: the round
- * timed out before its quirk-keyed request, and the cell was rejected as invalid ("never fired"). Bounded, a cell spans a
- * fixed fraction of the shard; the shard is CPU-bound on its JS thread, so total wall time does not grow.
- */
-const SHARD_CELL_CONCURRENCY = 8
-
 /** Map `items` through `fn` with at most `limit` calls in flight; results keep input order. */
 export async function mapBounded<T, R>(
   items: readonly T[],
@@ -685,7 +693,7 @@ async function runShardWork(
     ),
   ]
   const vacuous: { readonly row: MatrixRow; readonly message: string }[] = []
-  const settled = await mapBounded(twins, SHARD_CELL_CONCURRENCY, ({ row, mode }) =>
+  const settled = await mapBounded(twins, spec.cellsInFlight, ({ row, mode }) =>
     runMatrixCell(pool, row, mode).catch((err: unknown) => {
       const message = err instanceof Error ? err.message : String(err)
       if (err instanceof VacuousCleanCell) vacuous.push({ row, message })
