@@ -100,7 +100,11 @@ describe('one account with two tokens', () => {
   })
 
   test('CLEAN: with no mint in the body, the anchor write names the owner', () => {
-    const steps = [upload(SESSION), get(SESSION, FILE, file('Plan')), get(TOKEN, FILE, file('Plan'))]
+    const steps = [
+      upload(SESSION),
+      get(SESSION, FILE, file('Plan')),
+      get(TOKEN, FILE, file('Plan')),
+    ]
     assert.equal(settledOf(steps, { mintOwner: null }), 'own_object_disclosed')
   })
 

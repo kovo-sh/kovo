@@ -97,10 +97,7 @@ function identityReadsOf(
     const by = selfReadAddressOf(own, attested, ownIds)
     if (by !== 'query') return by === 'path'
     return !elsewhere.some(
-      f =>
-        isOther(f) &&
-        requestKeyOf(f) === requestKeyOf(own) &&
-        answerOf(f) === answerOf(own),
+      f => isOther(f) && requestKeyOf(f) === requestKeyOf(own) && answerOf(f) === answerOf(own),
     )
   }
   const picked = new Map<string, KisFact>()

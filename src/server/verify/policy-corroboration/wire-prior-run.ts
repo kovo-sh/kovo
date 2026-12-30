@@ -14,6 +14,7 @@ import {
   type KisCanary,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import { authzCoreOf } from '../replay/kis-authz-core-shape.ts'
 import { NO_DECLARED_ROUTES } from './declared-route-words.ts'
 import { mayHaveReached, ranOnForeignFork } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
@@ -34,7 +35,7 @@ export const EFFECT_MINT: HostCanaryPurpose = 'attacker_mutation'
 function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (probe === undefined || !decodedRequestOf(probe).isReadOperation) return false
-  if (snapshot.authzCore?.family === 'authz_effect') return true
+  if (authzCoreOf(snapshot)?.family === 'authz_effect') return true
   const question = settledQuestionOf(kisOracleIdentityOf(snapshot))
   return question.kind === 'access_control' && question.actor === 'cross_tenant'
 }
@@ -44,10 +45,7 @@ function claimsForeignRead(snapshot: KernelInputSnapshotV1): boolean {
  * of its account. A second handle may be a token of narrower scope, and what it was served past that scope is a finding on
  * its own account too. So no other claim merges the two, nor does a wire that restricts the sender or ranks a handle above it.
  */
-export function ownDataHandlesOf(
-  snapshot: KernelInputSnapshotV1,
-  f: KisFact,
-): ReadonlySet<string> {
+export function ownDataHandlesOf(snapshot: KernelInputSnapshotV1, f: KisFact): ReadonlySet<string> {
   const { handle, account } = principalOf(snapshot, f)
   const own = new Set(handle === null ? [] : [handle])
   if (account.size < 2 || !claimsForeignRead(snapshot)) return own
