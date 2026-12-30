@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-port.ts'
+import type { SealedDbEffectFact } from '../src/server/core/ports/sealed-effect-witness.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
