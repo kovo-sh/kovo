@@ -161,6 +161,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       runKey: scopeRunKey,
       address: chosenAddress,
     })
+    // Before the quiesce lease: a request waiting for its turn must not hold a lease an earlier one still needs.
+    await req.slotTurn?.before
     const quiesce = await this.enterOriginQuiesceHop(req, grant, s, lease.method, lease.signal)
     const waited = (s.quiesceStamp?.lockWaitMs ?? 0) + quiesce.stamp.lockWaitMs
     s.quiesceStamp = { ...quiesce.stamp, lockWaitMs: waited }
@@ -189,6 +191,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       quiesce.release()
       throw err
     })
+    req.slotTurn?.taken()
     ctx.hop.release = () => (slotRelease(), quiesce.release())
     this.stampHopJarLineage(s, ctx, req, grant, lease.injectedCsrfHeaderName)
     s.signal ??= lease.signal

@@ -223,7 +223,8 @@ export async function readFirstHop(
  * Bind the custody host to one broker exchange: a liveness probe and its anonymous control are ONE first-hop `GET` of
  * the template through the full broker pipeline (`send`, no auto re-auth, redirects never followed), a failed persona
  * probe is a reported `inconclusive` verdict, and a re-mint is bounded by the caller signal plus the broker re-auth
- * deadline.
+ * deadline. Concurrent probes take their rate slots in the order they were asked, so a walk the caller cuts short has
+ * asked its first witnesses.
  */
 export function createCustodyHost(
   io: Omit<HostReadIo, 'send'> & {
@@ -238,10 +239,21 @@ export function createCustodyHost(
     now(): number
   },
 ): CustodyHost {
+  let lastTurn: Promise<void> = Promise.resolve()
+  const sendInTurn = async (probe: BrokerHttpRequest, headers: Record<string, string> | null) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const before = lastTurn
+    lastTurn = promise
+    try {
+      return await io.send({ ...probe, slotTurn: { before, taken: resolve } }, headers)
+    } finally {
+      resolve()
+    }
+  }
   return {
     probe: async (liveness, headers, control) => {
       try {
-        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, headers) }
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, headers) }
         return firstHopOutcome(await readFirstHop(as, liveness, 'persona'), control)
       } catch (err) {
         io.event(
@@ -257,7 +269,7 @@ export function createCustodyHost(
     },
     probeAnonymous: async liveness => {
       try {
-        const as = { ...io, send: (probe: BrokerHttpRequest) => io.send(probe, null) }
+        const as = { ...io, send: (probe: BrokerHttpRequest) => sendInTurn(probe, null) }
         return await readFirstHop(as, liveness, 'signed_out')
       } catch (err) {
         io.event(
