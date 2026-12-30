@@ -678,7 +678,7 @@ function walkField(
       continue
     }
     // `user[role]` / `user.role` may bind a nested declared field, so its literal absence proves no omission.
-    if (anyCase && ['[', ']', '.'].some(c => seg.includes(c)))
+    if (anyCase && (seg.includes('[') || seg.includes(']') || seg.includes('.')))
       return {
         reason: 'premise_field_address_undecidable',
         detail: `${d.ref}: structured form key '${seg}' is not a declared property name`,
