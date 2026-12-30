@@ -1,6 +1,7 @@
 /**
- * Rung 1 (<5s, `$0`, loopback only): the restriction a conviction rests on has to be established in a cited `restriction`
- * span, and a steelman that concedes an active runtime grant contradicts the violation.
+ * Rung 1 (<5s, `$0`, loopback only): the claim check reads a relied-on restriction against the cited lines literally and
+ * leaves the policy question to the reviewer, who read the repository, and a steelman that
+ * concedes an active runtime grant contradicts the violation.
  * Whether the live model applies those rules is a live property, not measured here: the loopback model's reports are
  * scripted, and the tests pin what the check is told, which spans it reads, and what the host does with its answer.
  */
@@ -22,19 +23,24 @@ import { cite, close, CONVICTS, liveBinder, modelServer } from './helpers/post-l
 
 const flat = (text: string): string => text.replace(/\s+/g, ' ')
 
+/** What the cited lines literally refute. */
 const BINDING = [
-  'Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established ' +
-    'in executable lines of at least one cited restriction span.',
-  'A filter or guard on a different entity, or for an inapplicable operation kind (such as a read-only filter cited ' +
-    'against a create), never establishes it.',
-  'Report contradicted when the cited restriction spans refute that restriction, or guard only a different entity or an ' +
-    'inapplicable operation kind; report not_established when they do neither and none establishes it.',
-  'That excuses incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase ' +
-    'itself relies on.',
+  'it says cited lines contain a guard, filter, scope, role check or denial they do not contain',
+  'it names the wrong entity, field, role, action or branch for a cited check',
+  'when requirementBasis is executable_production_code yet no cited span holds executable code that establishes the check',
+  'Report not_established, never contradicted, when nothing refutes any claim but the CLAIMS state as fact, about a line ' +
+    'they cite',
+]
+/** What only the whole repository settles: the check, which never sees it, is not asked. */
+const RE_ADJUDICATION = [
+  'Every restriction violationCase relies on',
+  'covers more fields or actions than the unguarded_path lines change',
+  'only non-sensitive lookup labels',
+  'unless a rule above requires the cited spans to establish it',
 ]
 const RECALL = [
-  'A same-entity sibling read, query or policy does (for reads, updates or deletes of existing records), and so does a ' +
-    'same-entity same-or-wider write or create rule that the executed handler lacks, unless a rule above contradicts it.',
+  'A same-entity sibling read, query or policy establishes a restriction (for reads, updates or deletes of ' +
+    'existing records), and so does a same-entity same-or-wider write or create rule that the executed handler lacks, unless a rule above contradicts it.',
   'The cited restriction span never has to run on the executed handler itself.',
   'A claim that a sibling has a restriction the executed handler lacks is not contradicted by the executed handler lacking it',
   'never treat a claim about code outside the cited lines as contradicted merely because those lines do not show it.',
@@ -46,13 +52,15 @@ const GRANT = [
   'a hypothetical defense it raises and the CITED SPANS refute is NOT a contradiction.',
 ]
 const REPORT =
-  'A claim about code outside the cited lines is not one, unless a rule above requires the cited spans to establish it,'
+  'A claim about code outside the cited lines is not one, and any contradiction makes the verdict contradicted.'
+const NEUTRAL = 'they are no factual claims, and you do not judge them.'
 
 describe('1. what the check is told', () => {
   test('the access-control check binds the relied-on restriction and reads a conceded grant', () => {
     const prompt = flat(SPAN_CLAIM_SYSTEM_PROMPT)
-    for (const rule of [...BINDING, ...RECALL, ...GRANT, REPORT])
+    for (const rule of [...BINDING, ...RECALL, ...GRANT, REPORT, NEUTRAL])
       assert.ok(prompt.includes(rule), rule)
+    for (const rule of RE_ADJUDICATION) assert.ok(!prompt.includes(rule), rule)
   })
 
   test('the reviewer case file carries no cited-restriction paragraph', () => {
@@ -63,13 +71,14 @@ describe('1. what the check is told', () => {
     }
   })
 
-  test('the enum-free eval arm keeps the binding rules: they follow its cut and never name the enum', () => {
+  test('the enum-free eval arm keeps the literal rules: they follow its cut and never name the enum', () => {
     const prompt = SPAN_CLAIM_SYSTEM_PROMPT
     const parts = prompt.split(' when requirementBasis is')
     assert.equal(parts.length, 2)
     assert.equal(parts[0]!.split(' when restrictionBasis is same_entity_read_restricted').length, 2)
     const kept = flat(parts[1]!)
-    for (const rule of [...BINDING, ...GRANT]) assert.ok(kept.includes(rule), rule)
+    for (const rule of [...RECALL.slice(0, 2), ...GRANT, NEUTRAL])
+      assert.ok(kept.includes(rule), rule)
     assert.ok(!kept.includes('restrictionBasis'))
     // The dry run builds the real enum-free span messages; its own cut throws when an anchor drifts.
     assert.ok(dryRun(loadScreenCases(null)).conversations > 0)

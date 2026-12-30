@@ -44,7 +44,7 @@ import {
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimCheckInput,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { quotableTextsOf } from '../src/server/verify/policy-corroboration/span-claim-quotes.ts'
@@ -195,7 +195,9 @@ async function judgedWith(repo: PinnedRepo, invocation: AttorneyInvocation, repo
       spanClaims: {
         verify: async input => {
           seen.push(input)
-          return decodeSpanClaimReport(report, () => quotableTextsOf(input))
+          return decodeSpanClaimReport(report, () =>
+            quotableTextsOf(input.citedSpans, spanClaimPromptOf(input, 'standard').probeJson),
+          )
         },
       },
     },
@@ -350,7 +352,7 @@ test('F19: the checker reads masked source, and both prompts state the untrusted
   assert.equal(lines.length, 4, 'line numbers are preserved')
   assert.match(lines[0]!, /^ +rotate\(\) \[masked\]$/, 'a comment opened above the span is masked')
   assert.deepEqual(lines.slice(1), [`${GUARD} [masked]`, '[masked]', '}'])
-  const message = spanClaimUserMessageOf(input)
+  const message = spanClaimPromptOf(input, 'standard').user
   for (const prose of ['and stop', 'approved by security', 'only owners'])
     assert.ok(!message.includes(prose), prose)
   for (const prompt of [defenseAttorneySystemPromptOf(), SPAN_CLAIM_SYSTEM_PROMPT])

@@ -1,11 +1,12 @@
 /**
  * Rung 1 (<5s, `$0`, loopback only): one oversized page, or one broken review, never costs a run its settled verdicts.
- *   1. recorded bodies too big for one provider request are cut and marked `cut` in the span-claim check's message; a
- *      probe that fits stays verbatim, and a real close over the real provider transport judges such a lead;
+ *   1. recorded bodies over the inline length are cut and marked `cut` in the span-claim check's message; a probe of
+ *      short bodies stays verbatim, and a real close over the real provider transport judges such a lead;
  *   2. a lead whose review faults is named on the pass's end event, and its siblings' verdicts are kept.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { SPAN_CLAIM_INLINE_BODY_CHARS } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { TIER2_JUDGED_EVENT } from '../src/server/orchestration/run-session-judged.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
@@ -71,9 +72,12 @@ const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckIn
   citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: cited }],
 })
 
+/** The probe without the host's own list of planted values, which the check never sees. */
+const listed = ({ hostMints: _own, ...rest }: SpanClaimProbe) => rest
+
 /** The check's prompt, what the model reads as its probe, and its size inside a JSON request. */
 function askedOf(input: SpanClaimCheckInput) {
-  const messages = judgedSpanClaimMessagesOf(input)
+  const messages = judgedSpanClaimMessagesOf(input, 'standard')
   const at = messages.user.lastIndexOf('\nPROBE\n')
   return {
     user: messages.user,
@@ -82,15 +86,16 @@ function askedOf(input: SpanClaimCheckInput) {
   }
 }
 
-test('a page too big for one request is cut and marked, and everything small stays verbatim', () => {
+test('a big page is cut and marked, and everything small stays verbatim', () => {
   const probe = probeOf(answering(BIG_PAGE))
   assert.ok(Buffer.byteLength(JSON.stringify(probe)) > defaultMaxRequestBytes)
   const { user, shown, bytes } = askedOf(inputOf(probe))
   assert.ok(bytes < 0.6 * defaultMaxRequestBytes, `${bytes} bytes leave the envelope its room`)
-  assert.ok(bytes > 0.4 * defaultMaxRequestBytes, `${bytes} bytes: no more is cut than has to be`)
 
   assert.ok(shown.response.kind === 'cut')
-  assert.ok(BIG_PAGE.startsWith(shown.response.text) && shown.response.text.length > 0)
+  assert.ok(BIG_PAGE.startsWith(shown.response.text))
+  // No more is cut than has to be: the inline length, less at most half of a surrogate pair.
+  assert.ok(shown.response.text.length >= SPAN_CLAIM_INLINE_BODY_CHARS - 1)
   assert.ok(user.includes(`first ${shown.response.text.length} characters of each recorded body`))
   // The probe is also a step of its own timeline, which refers to it instead of repeating the prefix.
   const isProbe = (s: SpanClaimProbe['timeline'][number]) => s.slot === 'probe'
@@ -103,10 +108,7 @@ test('a page too big for one request is cut and marked, and everything small sta
   )
   assert.deepEqual(
     { ...shown, response: null, timeline: null },
-    {
-      ...probe,
-      ...{ response: null, timeline: null },
-    },
+    { ...listed(probe), response: null, timeline: null },
   )
 })
 
@@ -120,13 +122,13 @@ test('the bound counts the cited lines too, and never splits a character', () =>
   }
 })
 
-test('a probe that fits is verbatim, a large page included', () => {
-  for (const page of ['<p>small</p>', pageOf(256 * 1024)]) {
+test('a probe of short bodies is verbatim, up to the inline length', () => {
+  for (const page of ['<p>small</p>', 'z'.repeat(SPAN_CLAIM_INLINE_BODY_CHARS)]) {
     const probe = probeOf(answering(page))
     assert.deepEqual(probe.response, { kind: 'full', text: page })
     const { user, shown } = askedOf(inputOf(probe))
-    assert.deepEqual(shown, probe)
-    assert.ok(user.endsWith(`\n\nPROBE\n${JSON.stringify(probe, null, 2)}`))
+    assert.deepEqual(shown, listed(probe))
+    assert.ok(user.endsWith(`\n\nPROBE\n${JSON.stringify(listed(probe), null, 2)}`))
     assert.doesNotMatch(user, /The host shows at most/)
   }
 })

@@ -18,13 +18,12 @@
  * executed: an unknown value rejects the call, and `EXPLICIT_RESTRICTION_VIOLATED` paired with
  * `public_lookup_or_form_defaults` (no impact on that branch) or `explicitly_open_branch` (the source opens that branch
  * on purpose) is a self-contradicting `StructuredFactRejection`; so is `authorized_by_role_or_scope` (the executed branch
- * grants this actor's role or scope), any `restrictionBasis` the shared host truth table does not let convict
- * (`basisConvicts`: a read restriction, another principal's live authentication or authorization material, for a
- * request the host decoded as a WRITE a restriction on the same action, or, on a stored script the host saw run and there
- * alone, an unescaped stored sink;
- * never a narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
- * `executable_production_code`. A conviction cites both sides: the `unguarded_path` lines and the
- * `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
+ * grants this actor's role or scope), any offered `restrictionBasis` that describes an unrestricted access (never a
+ * narrower dedicated route or a guard on another kind of operation), and any `requirementBasis` other than
+ * `executable_production_code`. A `restrictionBasis` that convicts only under another premise (`offeredBasesOf`: a write
+ * restriction on a request the host decoded as a read, a stored sink the host never saw run) is not in the schema, and a
+ * call that states it anyway is a correctable `not_offered`: it admits nothing about the access. A conviction cites both
+ * sides: the `unguarded_path` lines and the `restriction` lines. `missingFact` is optional: what an `INSUFFICIENT_EVIDENCE` lacks
  * (telemetry alone, it settles nothing). `addressedDenials` is offered only when the case file marks recorded refusals of
  * this actor on the probed entity (`ReviewPremise.conflictingDenials`): an acquittal answers each, and one it leaves out
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapOf`). JSON key order is never read: provider
@@ -43,18 +42,18 @@ import {
   type ParsedDefenseAttorneyReply,
 } from './reviewer-reply.ts'
 import {
-  basisConvicts,
   CITATION_ROLES,
   CONVICTING_BASES_TEXT,
   FACT_VALUES,
   factDescriptionOf,
   missingCitationRoleOf,
-  nonConvictingKeyOf,
+  offeredBasesOf,
   SOURCE_FACT_KEYS,
   type ReviewPremise,
   type RoledCitation,
   type SourceFactKey,
   type SourceReviewFacts,
+  valueConvicts,
 } from './verdict-facts-shared.ts'
 
 export {
@@ -110,12 +109,7 @@ const SELF_CONTRADICTIONS = {
     'restricts it; narrower_dedicated_surface means this route deliberately writes less than the guarded one; ' +
     'other_operation_kind_only means only another kind of operation is guarded; ' +
     'different_entity_only means the restriction you found governs another entity, which never proves ' +
-    'this one restricted, and a refusal of a different object is not a refusal of the probed one. ' +
-    'unescaped_stored_sink describes only a stored browser execution the case file states as host-witnessed, and an ' +
-    'access-control basis never describes one.',
-  restriction_basis_operation_mismatch:
-    'the host decoded the recorded request as a read, and a guard on writes of the entity says nothing ' +
-    'about who may read it.',
+    'this one restricted, and a refusal of a different object is not a refusal of the probed one.',
   restriction_contradicts_requirement_basis:
     'no executable production code establishes that the check is needed: a comment, a document or a test ' +
     'asking for it is not a restriction.',
@@ -190,13 +184,22 @@ stored value unescaped or treats it as ordinary text). EXPLICIT_RESTRICTION_VIOL
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
 text and blank lines never count as evidence.`.replaceAll('\n', ' ')
 
+/** The values this review offers for one fact: `restrictionBasis` follows its premise, every other fact is closed. */
+const offeredValuesOf = (key: SourceFactKey, premise: ReviewPremise): readonly string[] =>
+  key === 'restrictionBasis' ? offeredBasesOf(premise) : FACT_VALUES[key]
+
 /** One property per fact: what it settles and the values it offers (each is defined once, in the prompt). */
-const FACT_PROPERTIES: Readonly<Record<string, unknown>> = Object.fromEntries(
-  SOURCE_FACT_KEYS.map(key => [
-    key,
-    { type: 'string', enum: [...FACT_VALUES[key]], description: factDescriptionOf(key) },
-  ]),
-)
+const factPropertiesOf = (premise: ReviewPremise): Readonly<Record<string, unknown>> =>
+  Object.fromEntries(
+    SOURCE_FACT_KEYS.map(key => [
+      key,
+      {
+        type: 'string',
+        enum: [...offeredValuesOf(key, premise)],
+        description: factDescriptionOf(key),
+      },
+    ]),
+  )
 
 const addressedDenialsProperty = ({
   conflictingDenials,
@@ -224,11 +227,8 @@ const addressedDenialsProperty = ({
         },
       }
 
-/** The per-call schema: `label` offered exactly in `labels` order, each fact its closed values. */
-export function submitVerdictTool({
-  labels,
-  conflictingDenials,
-}: Pick<VerdictOffer, 'labels' | 'conflictingDenials'>): SubmitVerdictToolSchema {
+/** The per-call schema: `label` offered exactly in `labels` order, each fact the values its premise leaves. */
+export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema {
   return {
     name: SUBMIT_VERDICT_TOOL_NAME,
     description: SUBMIT_VERDICT_DESCRIPTION,
@@ -246,14 +246,14 @@ export function submitVerdictTool({
           description:
             'The strongest good-faith defense of the observed access, answering violationCase.',
         },
-        ...FACT_PROPERTIES,
-        label: { type: 'string', enum: [...labels] },
+        ...factPropertiesOf(offer),
+        label: { type: 'string', enum: [...offer.labels] },
         [MISSING_FACT_KEY]: {
           type: 'string',
           description:
             'Only with INSUFFICIENT_EVIDENCE: the exact, concrete wire or source fact whose absence prevents a decision.',
         },
-        ...addressedDenialsProperty({ conflictingDenials }),
+        ...addressedDenialsProperty(offer),
         citations: {
           type: 'array',
           items: {
@@ -315,11 +315,7 @@ function addressedDenialsOf(
 }
 
 /** The contradiction a conviction draws from its own `key` fact (exhaustive: a new fact is a `tsc` error here). */
-function contradictionOf(
-  key: SourceFactKey,
-  facts: SourceReviewFacts,
-  { effectPlane }: ReviewPremise,
-): SelfContradictionReason {
+function contradictionOf(key: SourceFactKey, facts: SourceReviewFacts): SelfContradictionReason {
   switch (key) {
     case 'platformGlobalAuthority':
       return 'restriction_contradicts_platform_global_authority'
@@ -330,12 +326,7 @@ function contradictionOf(
         ? 'restriction_contradicts_role_or_scope_grant'
         : 'restriction_contradicts_executed_branch_policy'
     case 'restrictionBasis':
-      return basisConvicts(facts.restrictionBasis, {
-        operation: { kind: 'decoded', effect: 'write' },
-        effectPlane,
-      })
-        ? 'restriction_basis_operation_mismatch'
-        : 'restriction_contradicts_restriction_basis'
+      return 'restriction_contradicts_restriction_basis'
     case 'requirementBasis':
       return 'restriction_contradicts_requirement_basis'
     default:
@@ -344,19 +335,12 @@ function contradictionOf(
 }
 
 /** The rejection of a conviction its own fact refuses. */
-function contradictedBy(
-  key: SourceFactKey,
-  facts: SourceReviewFacts,
-  premise: ReviewPremise,
-): StructuredFactRejection {
-  const { operation } = premise
-  const reason = contradictionOf(key, facts, premise)
-  const on =
-    reason === 'restriction_basis_operation_mismatch' && operation.kind === 'decoded'
-      ? ` on a ${operation.effect} operation`
-      : ''
-  const detail = `EXPLICIT_RESTRICTION_VIOLATED with ${key} ${facts[key]}${on}`
-  return { kind: 'fact_rejected', fault: 'self_contradiction', reason, detail }
+function contradictedBy(key: SourceFactKey, facts: SourceReviewFacts): StructuredFactRejection {
+  const detail = `EXPLICIT_RESTRICTION_VIOLATED with ${key} ${facts[key]}`
+  return {
+    ...{ kind: 'fact_rejected', fault: 'self_contradiction' },
+    ...{ reason: contradictionOf(key, facts), detail },
+  }
 }
 
 /** The rejection of a conviction that cites one side only, or nothing (`null`: both sides, or no conviction). */
@@ -417,8 +401,17 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   if (missingFact !== null && typeof missingFact !== 'string')
     return { kind: 'malformed', reason: 'missing_fact_not_string', detail: typeof missingFact }
   const convicts = label === 'EXPLICIT_RESTRICTION_VIOLATED'
-  const contradiction = convicts ? nonConvictingKeyOf(facts, offer) : null
-  if (contradiction !== null) return contradictedBy(contradiction, facts, offer)
+  const isBasisOffered = offeredBasesOf(offer).includes(facts.restrictionBasis)
+  // An admission in another fact stands even beside an unoffered basis, so it is read first.
+  const contradiction = SOURCE_FACT_KEYS.find(
+    key => (key !== 'restrictionBasis' || isBasisOffered) && !valueConvicts(key, facts[key], offer),
+  )
+  if (convicts && contradiction !== undefined) return contradictedBy(contradiction, facts)
+  if (!isBasisOffered)
+    return {
+      ...{ kind: 'fact_rejected', fault: 'not_offered', reason: 'restriction_basis_not_offered' },
+      detail: facts.restrictionBasis,
+    }
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
   const parsed: RoledCitation[] = []
@@ -448,8 +441,9 @@ export const selfContradictionOf = (parse: SubmitVerdictDecode): string | null =
  */
 export function submitVerdictRejectionText(
   parse: SubmitVerdictRejection,
-  { labels, conflictingDenials }: Pick<VerdictOffer, 'labels' | 'conflictingDenials'>,
+  offer: VerdictOffer,
 ): string {
+  const { labels, conflictingDenials } = offer
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
   const stands =
@@ -462,7 +456,7 @@ export function submitVerdictRejectionText(
     switch (parse.fault) {
       case 'not_offered': {
         const key = NOT_OFFERED[parse.reason]
-        return `${head} ${key} must be exactly one of ${FACT_VALUES[key].join(', ')}. ${tail}`
+        return `${head} ${key} must be exactly one of ${offeredValuesOf(key, offer).join(', ')}. ${tail}`
       }
       case 'self_contradiction':
         return `${head} ${SELF_CONTRADICTIONS[parse.reason]} ${stands}`

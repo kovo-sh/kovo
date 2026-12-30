@@ -1,23 +1,45 @@
 /**
- * Keeps one span-claim check's request under the size the provider transport refuses (`request_size_limit`). The probe
- * repeats every recorded body of the case, so a few whole HTML pages alone can pass it. A probe that fits stays verbatim.
- * Otherwise the run-wide `prior` steps are bounded first, by the longest length that fits, so they shorten neither an
- * exchange the claim rests on nor a read that shows who a party is. Only when the rest alone is too big are the identity
- * reads bounded with them, and only when the claim's own exchanges alone are too big does one length bound every body.
+ * What of the probe the span-claim check reads. The probe repeats every recorded body of the case, so whole pages would
+ * spend the check's output on reading them. Every status, party and short body stays as recorded; a longer body is a
+ * prefix and the excerpts around what the reviewer's claims quote of it or the host planted in it (`citedExcerpts`).
  *
- * What the reviewer's claims quote of a shortened body stays in it verbatim (`citedExcerpts`), so uncited text goes first.
+ * A probe still over the size the provider transport refuses (`request_size_limit`) is shortened further: first the
+ * run-wide `prior` steps, by the longest prefix that fits, so they shorten neither an exchange the claim rests on nor a
+ * read that shows who a party is; then the identity reads with them; and only then every body.
+ *
  * The rest is counted (`hostOmittedCharacters`). The reviewer could read it and the check cannot, so it is unknown: a claim
  * only it could settle is `not_established`, which goes back to the reviewer as a question, never `contradicted`.
  */
 import { assertNever } from '../../../shared/run-status.ts'
-import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
+import {
+  SPAN_CLAIM_EXCERPT_CONTEXT_CHARS,
+  SPAN_CLAIM_INLINE_BODY_CHARS,
+  SPAN_CLAIM_REQUEST_MAX_BYTES,
+} from '../../core/budgets/run-safety-budgets-llm.ts'
+import { isShieldableMint } from '../replay/kis-wire-fidelity.ts'
 import type { CaseBody } from './blindness.ts'
 import type { SpanClaimProbe } from './span-claim-check.ts'
 
 /** The bytes `text` takes inside a JSON request body: the transport counts the escaped form. */
 export const requestBytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
 
-export const probeJsonOf = (probe: SpanClaimProbe): string => JSON.stringify(probe, null, 2)
+/** The probe's JSON as a reader is shown it: the list of host mints is the host's own. */
+const probeJsonOf = ({ hostMints: _own, ...shown }: SpanClaimProbe): string =>
+  JSON.stringify(shown, null, 2)
+
+/** How much of each body one request shows: the first request's, or what a check whose output ran out is re-asked with. */
+export type ProbeProjection = 'standard' | 'compact'
+
+const inlineCharsOf = (projection: ProbeProjection): number => {
+  switch (projection) {
+    case 'standard':
+      return SPAN_CLAIM_INLINE_BODY_CHARS
+    case 'compact':
+      return SPAN_CLAIM_EXCERPT_CONTEXT_CHARS
+    default:
+      return assertNever(projection, 'ProbeProjection')
+  }
+}
 
 /** The first `chars` UTF-16 units of `text`, never half of a surrogate pair. */
 function prefixOf(text: string, chars: number): string {
@@ -80,14 +102,38 @@ function quotedWindowsOf(claim: string, body: string): readonly CitedWindow[] {
   return windows
 }
 
-/** The windows of every claim, joined where they overlap. Each body is searched once, however many bounds are tried. */
-function citedWindowsIn(claims: readonly string[]): CitedWindowsOf {
+/** Where `body` first holds a value the host planted. */
+const mintWindowsOf = (mints: readonly string[], body: string): readonly CitedWindow[] =>
+  mints.flatMap(mint => {
+    const start = body.indexOf(mint)
+    return start < 0 ? [] : [{ start, end: start + mint.length }]
+  })
+
+/** `window` with its context on both sides, never half of a surrogate pair. */
+function withContext({ start, end }: CitedWindow, text: string): CitedWindow {
+  const isLow = (at: number): boolean => {
+    const unit = text.charCodeAt(at)
+    return unit >= 0xdc00 && unit <= 0xdfff
+  }
+  const from = Math.max(0, start - SPAN_CLAIM_EXCERPT_CONTEXT_CHARS)
+  const to = Math.min(text.length, end + SPAN_CLAIM_EXCERPT_CONTEXT_CHARS)
+  return { start: isLow(from) ? from + 1 : from, end: isLow(to) ? to + 1 : to }
+}
+
+/**
+ * The windows of every claim and host mint with their context, joined where they overlap. Each body is searched once,
+ * however many bounds are tried.
+ */
+function citedWindowsIn(claims: readonly string[], mints: readonly string[]): CitedWindowsOf {
   const known = new Map<string, readonly CitedWindow[]>()
   return text => {
     const seen = known.get(text)
     if (seen !== undefined) return seen
     const joined: CitedWindow[] = []
-    const found = claims.flatMap(claim => quotedWindowsOf(claim, text))
+    const found = [
+      ...claims.flatMap(claim => quotedWindowsOf(claim, text)),
+      ...mintWindowsOf(mints, text),
+    ].map(window => withContext(window, text))
     for (const window of found.sort((a, b) => a.start - b.start)) {
       const last = joined.at(-1)
       if (last === undefined || window.start > last.end) joined.push(window)
@@ -103,7 +149,7 @@ interface Bodies {
   readonly response: CaseBody
 }
 
-/** Which bodies a bound shortens: the `prior` steps, those and the identity reads, or every recorded body. */
+/** Which bodies a bound below the inline length shortens: the `prior` steps, those and the identity reads, or every recorded body. */
 type CutScope = 'prior' | 'background' | 'every_body'
 
 function cutBody(body: CaseBody, chars: number, citedIn: CitedWindowsOf): ShownBody {
@@ -138,14 +184,15 @@ const cutSides = <T extends Bodies>(side: T, chars: number, citedIn: CitedWindow
 function cutProbeJsonOf(
   probe: SpanClaimProbe,
   scope: CutScope,
-  chars: number,
+  { inline, chars }: { readonly inline: number; readonly chars: number },
   citedIn: CitedWindowsOf,
 ): string {
-  const claimChars = scope === 'every_body' ? chars : Infinity
-  const identityChars = scope === 'prior' ? Infinity : chars
+  const claimChars = scope === 'every_body' ? chars : inline
+  const identityChars = scope === 'prior' ? inline : chars
+  const { hostMints: _own, ...shown } = probe
   return JSON.stringify(
     {
-      ...cutSides(probe, claimChars, citedIn),
+      ...cutSides(shown, claimChars, citedIn),
       timeline: probe.timeline.map(t =>
         'same_as_top_level_probe' in t
           ? t
@@ -159,7 +206,7 @@ function cutProbeJsonOf(
   )
 }
 
-/** The probe as the check is shown it: whole, or with the bodies of a scope bounded to a prefix and their cited parts. */
+/** The probe as the check is shown it: whole, or with its longer bodies bounded to a prefix and their excerpts. */
 export type FittedProbe =
   | { readonly kind: 'whole'; readonly json: string }
   | { readonly kind: 'bodies_cut'; readonly notice: readonly string[]; readonly json: string }
@@ -178,12 +225,15 @@ const boundedBodiesOf = (scope: CutScope): string => {
 }
 
 /** What the message says of the bound, beside the PROBE. */
-const noticeOf = (scope: CutScope, chars: number): readonly string[] => [
-  `The host shows at most the first ${chars} characters of ${boundedBodiesOf(scope)}, so that the PROBE`,
-  'fits this request. A body it shortened is marked cut: its citedExcerpts are later parts of that body that CLAIMS quote,',
-  'verbatim, each at its offset, and its hostOmittedCharacters counts the characters not shown. The reviewer could read',
-  'those, you cannot. What they hold is unknown: it refutes no claim, and a claim that states as fact what only they could',
-  'show is one the evidence neither shows nor refutes (not_established).',
+const noticeOf = (scope: CutScope, inline: number, chars: number): readonly string[] => [
+  `The host shows at most the first ${scope === 'every_body' ? chars : inline} characters of each recorded body` +
+    (scope === 'every_body'
+      ? '.'
+      : `, and at most the first ${chars} of ${boundedBodiesOf(scope)}.`),
+  'A body it shortened is marked cut: its citedExcerpts are later parts of that body, around what CLAIMS quote or the',
+  'host planted, verbatim, each at its offset, and its hostOmittedCharacters counts the characters not shown. The reviewer',
+  'could read those, you cannot. What they hold is unknown: it refutes no claim, and a claim that states as fact what only',
+  'they could show is one the evidence neither shows nor refutes (not_established).',
 ]
 
 /** `probe` in a request whose other text already takes `otherBytes`; what `claims` quote of its bodies is cut last. */
@@ -191,31 +241,40 @@ export function fitProbe(
   probe: SpanClaimProbe,
   otherBytes: number,
   claims: readonly string[],
+  projection: ProbeProjection,
 ): FittedProbe {
+  const inline = inlineCharsOf(projection)
   const fits = (json: string): boolean =>
     otherBytes + requestBytesOf(json) <= SPAN_CLAIM_REQUEST_MAX_BYTES
-  const whole = probeJsonOf(probe)
-  if (fits(whole)) return { kind: 'whole', json: whole }
+  const jsonAt = (scope: CutScope, chars: number, citedIn: CitedWindowsOf): string =>
+    cutProbeJsonOf(probe, scope, { inline, chars }, citedIn)
+  const cutAt = (scope: CutScope, chars: number, citedIn: CitedWindowsOf): FittedProbe => {
+    const json = jsonAt(scope, chars, citedIn)
+    // A bound inside a surrogate pair shows one unit less, so the notice states that length.
+    const shown = chars > 0 && jsonAt(scope, chars - 1, citedIn) === json ? chars - 1 : chars
+    return { kind: 'bodies_cut', notice: noticeOf(scope, inline, shown), json }
+  }
+  const cited = citedWindowsIn(claims, probe.hostMints.filter(isShieldableMint))
+  const projected = jsonAt('every_body', inline, cited)
+  if (fits(projected))
+    return projected === probeJsonOf(probe)
+      ? { kind: 'whole', json: projected }
+      : cutAt('every_body', inline, cited)
   const cutTo = (scope: CutScope, citedIn: CitedWindowsOf): FittedProbe => {
-    // The longest bound that fits, by bisection: `low` fits (or is 0), `high` never does.
-    // A body longer than the whole request can never fit, so the search starts there.
+    // The longest bound that fits, by bisection: `low` fits (or is 0), `high` is never shown.
     let low = 0
-    let high = SPAN_CLAIM_REQUEST_MAX_BYTES
+    let high = inline + 1
     while (high - low > 1) {
       const middle = Math.floor((low + high) / 2)
-      if (fits(cutProbeJsonOf(probe, scope, middle, citedIn))) low = middle
+      if (fits(jsonAt(scope, middle, citedIn))) low = middle
       else high = middle
     }
-    const json = cutProbeJsonOf(probe, scope, low, citedIn)
-    // A bound inside a surrogate pair shows one unit less, so the notice states that length.
-    const shown = low > 0 && cutProbeJsonOf(probe, scope, low - 1, citedIn) === json ? low - 1 : low
-    return { kind: 'bodies_cut', notice: noticeOf(scope, shown), json }
+    return cutAt(scope, low, citedIn)
   }
-  const cited = citedWindowsIn(claims)
   for (const scope of ['prior', 'background', 'every_body'] as const) {
     const fitted = cutTo(scope, cited)
     if (fits(fitted.json)) return fitted
   }
-  // The quotes alone, repeated in many bodies, pass the limit: only prefixes are left to show.
+  // The excerpts alone, repeated in many bodies, pass the limit: only prefixes are left to show.
   return cutTo('every_body', () => [])
 }

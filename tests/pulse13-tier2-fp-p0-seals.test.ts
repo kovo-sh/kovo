@@ -212,7 +212,9 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
       properties: Record<string, { enum?: readonly string[] }>
     }
   ).properties
-  assert.deepEqual(props.restrictionBasis!.enum, [...RESTRICTION_BASES])
+  // Every basis but the one of a stored script the host saw run, which this review has none of.
+  const offered = RESTRICTION_BASES.filter(b => b !== 'unescaped_stored_sink')
+  assert.deepEqual(props.restrictionBasis!.enum, offered)
   assert.ok(EXECUTED_BRANCH_POLICIES.includes('authorized_by_role_or_scope'))
   assert.equal(decodeSubmitVerdict(conviction, offerOf(OFFERED)).kind, 'parsed')
   const { restrictionBasis: _omit, ...missing } = conviction
@@ -222,7 +224,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
     reason: 'restriction_basis_not_offered',
     detail: 'undefined',
   })
-  for (const basis of RESTRICTION_BASES.filter(
+  for (const basis of offered.filter(
     b =>
       !basisConvicts(b, { operation: { kind: 'decoded', effect: 'write' }, effectPlane: 'state' }),
   )) {
@@ -254,7 +256,7 @@ test('restrictionBasis: required closed enum; only a restriction on this very op
   if (role.kind === 'fact_rejected')
     assert.ok(submitVerdictRejectionText(role, offerOf(OFFERED)).includes('never overrules it'))
   for (const label of OFFERED.filter(l => l !== 'EXPLICIT_RESTRICTION_VIOLATED'))
-    for (const restrictionBasis of RESTRICTION_BASES)
+    for (const restrictionBasis of offered)
       for (const executedBranchPolicy of EXECUTED_BRANCH_POLICIES)
         assert.equal(
           decodeSubmitVerdict(

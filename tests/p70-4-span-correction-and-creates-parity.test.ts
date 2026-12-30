@@ -250,7 +250,7 @@ test('the notice states the length shown, wherever the other text of the prompt 
   const text = '🔑'.repeat(SPAN_CLAIM_REQUEST_MAX_BYTES / 4)
   const paged = { ...probe, response: { kind: 'full', text } } as const
   for (const otherBytes of [0, 1, 2, 3]) {
-    const fitted = fitProbe(paged, otherBytes, [])
+    const fitted = fitProbe(paged, otherBytes, [], 'standard')
     assert.ok(fitted.kind === 'bodies_cut')
     const shown = JSON.parse(fitted.json) as { response: { text: string } }
     const { length } = shown.response.text

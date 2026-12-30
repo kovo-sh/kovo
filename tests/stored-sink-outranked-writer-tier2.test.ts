@@ -49,6 +49,7 @@ import {
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
+  ADJUDICATION_FACT_SPECS,
   basisConvicts,
   RESTRICTION_BASES,
   type ReviewPremise,
@@ -447,7 +448,15 @@ test('TP twin: on the sealed execution an escaping defect convicts; an intended 
       offerOf(LABELS, review.premise),
     )
     assert.ok(decoded.kind === 'fact_rejected', restrictionBasis)
-    assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis', restrictionBasis)
+    const describesOpenAccess =
+      ADJUDICATION_FACT_SPECS.restrictionBasis.values[restrictionBasis].convicts === 'never'
+    assert.equal(
+      decoded.reason,
+      describesOpenAccess
+        ? 'restriction_contradicts_restriction_basis'
+        : 'restriction_basis_not_offered',
+      restrictionBasis,
+    )
   }
 })
 
@@ -456,8 +465,8 @@ test('decoy pin: an escaping basis never convicts an access-control review, read
     const premise: ReviewPremise = { ...WRITE_PREMISE, operation: { kind: 'decoded', effect } }
     const decoded = decodeSubmitVerdict(ESCAPING, offerOf(LABELS, premise))
     assert.ok(decoded.kind === 'fact_rejected', effect)
-    assert.equal(decoded.fault, 'self_contradiction')
-    assert.equal(decoded.reason, 'restriction_contradicts_restriction_basis')
+    assert.equal(decoded.fault, 'not_offered')
+    assert.equal(decoded.reason, 'restriction_basis_not_offered')
     assert.equal(basisConvicts('unescaped_stored_sink', premise), false)
     assert.equal(basisConvicts('same_entity_read_restricted', premise), true)
   }
@@ -472,5 +481,11 @@ test('the claim check asks no guarded sibling of an escaping defect, and is told
   assert.ok(clause)
   assert.match(clause, /no guarded access-control sibling is needed/)
   assert.match(clause, /never public_lookup_or_form_defaults/)
-  assert.match(clause, /yet storedExecution is none, or the cited lines show an intentional HTML/)
+  assert.match(clause, /yet storedExecution is none$/)
+  // Whether an editor is intended is the reviewer's to settle, from the whole repository.
+  assert.ok(!check.includes('an intentional HTML'))
+  assert.match(
+    defenseAttorneySystemPromptOf().replace(/\s+/g, ' '),
+    /never an intentional HTML, CMS, widget or template editor/,
+  )
 })

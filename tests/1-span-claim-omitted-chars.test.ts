@@ -7,7 +7,10 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-llm.ts'
+import {
+  SPAN_CLAIM_EXCERPT_CONTEXT_CHARS,
+  SPAN_CLAIM_REQUEST_MAX_BYTES,
+} from '../src/server/core/budgets/run-safety-budgets-llm.ts'
 import { judgedSpanClaimMessagesOf } from '../src/server/orchestration/run-session-span-claims.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
@@ -73,7 +76,7 @@ function probeOf(page: string): SpanClaimProbe {
 }
 
 function cutOf(probe: SpanClaimProbe, claims: readonly string[]) {
-  const fitted = fitProbe(probe, 0, claims)
+  const fitted = fitProbe(probe, 0, claims, 'standard')
   assert.ok(fitted.kind === 'bodies_cut')
   assert.ok(requestBytesOf(fitted.json) <= SPAN_CLAIM_REQUEST_MAX_BYTES)
   const shown = JSON.parse(fitted.json) as SpanClaimProbe
@@ -95,6 +98,13 @@ function assertExact(page: string, body: ShownCut): void {
   assert.equal(body.hostOmittedCharacters, page.length - shown)
 }
 
+/** `quote` where `page` first holds it, with the context the host shows on both sides. */
+const excerptOf = (page: string, quote: string) => {
+  const offset = page.indexOf(quote) - SPAN_CLAIM_EXCERPT_CONTEXT_CHARS
+  const end = page.indexOf(quote) + quote.length + SPAN_CLAIM_EXCERPT_CONTEXT_CHARS
+  return { offset, text: page.slice(offset, end) }
+}
+
 test('the notice leaves omitted characters to the general not_established rule', () => {
   const { notice, response } = cutOf(probeOf(PAGE), [])
   assert.doesNotMatch(notice, /contradicted|opposingQuote|this replaces the rule/)
@@ -110,10 +120,7 @@ test('quoted bytes deep inside a big body are shown verbatim, uncited text is cu
     `The member's reply holds ${CITED}, which isn't the member's own.`,
     `It says \`${PLAIN}\`, and "no such text" stands nowhere.`,
   ])
-  assert.deepEqual(response.citedExcerpts, [
-    { offset: PAGE.indexOf(CITED), text: CITED },
-    { offset: PAGE.indexOf(PLAIN), text: PLAIN },
-  ])
+  assert.deepEqual(response.citedExcerpts, [excerptOf(PAGE, CITED), excerptOf(PAGE, PLAIN)])
   assert.ok(response.text.length > 0)
   assertExact(PAGE, response)
 })
@@ -148,11 +155,12 @@ test('a quote the prefix shows, whole or in part, is not shown twice', () => {
   const rows = Array.from({ length: 150_000 }, (_, i) => `<li>${i}</li>`).join('')
   const two = withPriors(probeOf('<p>small</p>'), [FILLER, rows])
   const bound = lastBodyOf(cutOf(two, []).shown).text.length
-  const quote = rows.slice(bound - 5_000, bound + 50)
+  const quote = rows.slice(bound - 500, bound + 50)
   const across = lastBodyOf(cutOf(two, [`It lists \`${quote}\`.`]).shown)
   assert.equal(across.citedExcerpts.length, 1)
   assert.equal(across.citedExcerpts[0]!.offset, across.text.length)
-  assert.ok((across.text + across.citedExcerpts[0]!.text).endsWith(quote))
+  const context = rows.slice(bound + 50, bound + 50 + SPAN_CLAIM_EXCERPT_CONTEXT_CHARS)
+  assert.ok((across.text + across.citedExcerpts[0]!.text).endsWith(quote + context))
   assertExact(rows, across)
 })
 
@@ -160,10 +168,7 @@ test('a quote from a prior step is kept while the prior bodies are cut', () => {
   const base = probeOf('<p>small</p>')
   const { shown } = cutOf(withPriors(base, [PAGE]), [`It held ${CITED}.`])
   const body = lastBodyOf(shown)
-  assert.deepEqual(
-    body.citedExcerpts.map(e => e.text),
-    [CITED],
-  )
+  assert.deepEqual(body.citedExcerpts, [excerptOf(PAGE, CITED)])
   assertExact(PAGE, body)
   assert.deepEqual(shown.response, base.response)
 })
@@ -190,7 +195,7 @@ for (const [name, claimed, judged] of [
     // A literal reader of the real message: it confirms a quote it is shown, and leaves any other one open.
     const reader: SpanClaimCheck = {
       verify: async input => {
-        const { user } = judgedSpanClaimMessagesOf(input)
+        const { user } = judgedSpanClaimMessagesOf(input, 'standard')
         const probe = JSON.parse(user.slice(user.lastIndexOf('\nPROBE\n') + 7)) as SpanClaimProbe
         const { text, citedExcerpts } = probe.response as ShownCut
         const isShown = [text, ...citedExcerpts.map(e => e.text)].some(p => p.includes(claimed))
@@ -245,7 +250,7 @@ test('CLEAN: a claim the shown bytes of a cut body refute is contradicted and wi
     s,
     scripted(async () => convicting('The reply opens with <p>last</p>.'), {
       verify: async input => {
-        asked = judgedSpanClaimMessagesOf(input).user
+        asked = judgedSpanClaimMessagesOf(input, 'standard').user
         return asked.includes('"text": "<p>first</p>')
           ? { kind: 'contradicted', detail: 'it opens with <p>first</p>' }
           : { kind: 'consistent' }

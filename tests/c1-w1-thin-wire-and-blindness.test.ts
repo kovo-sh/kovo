@@ -519,7 +519,7 @@ describe('write-side guard basis', () => {
       'cross_principal_auth_material',
     ])
     assert.equal(reasonOf(conviction()), 'parsed')
-    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_operation_mismatch')
+    assert.equal(reasonOf(conviction(), READ), 'restriction_basis_not_offered')
     for (const basis of RESTRICTION_BASES.filter(
       b =>
         !basisConvicts(b, {
@@ -529,7 +529,9 @@ describe('write-side guard basis', () => {
     ))
       assert.equal(
         reasonOf(conviction({ restrictionBasis: basis })),
-        'restriction_contradicts_restriction_basis',
+        basis === 'unescaped_stored_sink'
+          ? 'restriction_basis_not_offered'
+          : 'restriction_contradicts_restriction_basis',
         basis,
       )
   })
