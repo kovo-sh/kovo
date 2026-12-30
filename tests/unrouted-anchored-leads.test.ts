@@ -1,7 +1,7 @@
 /**
  * `kovo-board lead --at file:line` without `--route`: an open lead that names code only. `attach` names its request (the
- * routed lead then stands in its place, and the stored row takes the route) and `acquit --basis source` closes it, so none is left open for good; the Tier 3
- * intake never reviews one. Real emitter, board, source sink, route ledger and SQLite store.
+ * routed lead then stands in its place, and the stored row takes the route), after which a wire basis closes it; reading
+ * source never does, and the Tier 3 intake never reviews one. Real emitter, board, source sink, route ledger and SQLite store.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -34,7 +34,7 @@ const FILE = 'src/notes.ts'
 const ROUTE = 'POST /api/notes/:id'
 const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'cross_tenant_write', 'body is stored raw']
 const ATTACH = ['--route', 'POST /api/notes/{id}']
-const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'escape() covers the body']
+const GUARD = ['--basis', 'source', 'escape() covers the body']
 
 async function harness(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-t23-'))
@@ -270,17 +270,18 @@ describe('kovo-board attach', () => {
 })
 
 describe('kovo-board acquit of an unrouted lead', () => {
-  it('closes on a live source line; its post stays out of review', async t => {
+  it('is refused on source, and on wire until its route is attached; its post stays out of review', async t => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     h.ok('w2', 'claim', '1')
-    h.refused('w2', /not executable source/, 'acquit', '1', ...GUARD.slice(0, 3), `${FILE}:1`, 'x')
-    assert.match(
-      h.ok('w2', 'acquit', '1', ...GUARD),
-      /^acquitted #1 for \[no route cross_tenant_write\] on source evidence/,
-    )
-    assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
-    assert.equal(h.events[0]?.['route'], null)
+    h.refused('w2', /acquit_source_disabled/, 'acquit', '1', ...GUARD)
+    h.sent('w2', 'r1')
+    const wire = ['--basis', 'wire', '--round', 'r1', 'the other org is refused']
+    h.refused('w2', /attach its route first/, 'acquit', '1', ...wire)
+    assert.deepEqual([h.states(), h.events], [['claimed'], []])
+    h.ok('w2', 'attach', '1', ...ATTACH)
+    h.ok('w2', 'acquit', '2', ...wire)
+    assert.deepEqual([h.states(), h.openSeqs()], [['routed', 'acquitted'], []])
     assert.equal(h.stored().length, 1)
     assert.deepEqual(h.intake(), [])
   })

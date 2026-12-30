@@ -324,7 +324,7 @@ describe('raw board lead counts', () => {
 describe('W5-5: Root refused writes, whole-target leads, delta-only lead delivery', () => {
   const ORIGIN = 'http://127.0.0.1:4013'
 
-  it("the Root's refused DELETE becomes a board lead and a tier0Open obligation (root_agent caller)", async () => {
+  it("the Root's refused DELETE becomes a tier0Open obligation, never a board lead (root_agent caller)", async () => {
     const board = new SwarmBoard(() => assert.fail('no truncation expected'))
     const frontier = new RefusedWriteFrontier()
     const counters: string[] = []
@@ -358,12 +358,8 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     )
     recordSharedReconRefusal(refusal, caller, 'DELETE', '/api/items/12', FORKABLE)
     assert.deepEqual(frontier.rows(), [{ method: 'DELETE', pathTemplate: '/api/items/{id}' }])
-    const leads = boardLeadRows(board.readDeltaSince(0).events)
-    assert.deepEqual(
-      leads.map(l => [l.workerId, l.targetArea, l.route]),
-      [['root', 'api/items/{id}', 'DELETE /api/items/{id}']],
-    )
-    assert.deepEqual(counters, ['board.refused_write_posted'])
+    assert.deepEqual(boardLeadRows(board.readDeltaSince(0).events), [])
+    assert.deepEqual(counters, ['board.refused_write_registered'])
   })
 
   it("a 'whole-target' lead reaches running sub-area verify workers", () => {

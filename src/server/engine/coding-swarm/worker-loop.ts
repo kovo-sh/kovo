@@ -278,6 +278,7 @@ class MinimalCodingWorker {
       turns: () => this.turns,
       beginTurn: () => this.recorder.beginTurn(this.turns + 1),
       latestRound: () => (this.exploreSeq > 0 ? `r${this.exploreSeq}` : null),
+      readWire: this.leads.readWire,
     }
   }
 
@@ -381,7 +382,7 @@ class MinimalCodingWorker {
           if (after.kind !== 'may_end') continue
           this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
           // Only a note addressed to this worker holds it open; sibling board traffic never buys an exiting child a turn.
-          const late = await deliverBoardDelta(this.boundary)
+          const late = await deliverBoardDelta(this.boundary, this.shown)
           const unread = late.some(
             e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
           )

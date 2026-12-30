@@ -311,8 +311,6 @@ export type LeadAuthorship =
   | { readonly kind: 'model_authored' }
   /** A shared-explore write the host refused before the wire (`[refused_write]`). */
   | { readonly kind: 'host_refused_write' }
-  /** A bound wire anomaly of the run's route ledger (`[wire_fact]`). */
-  | { readonly kind: 'host_wire_anomaly' }
 
 /**
  * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
