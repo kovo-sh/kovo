@@ -69,10 +69,7 @@ const CSV = typed('text/csv')
 const page = (cells: readonly string[]): string =>
   `<!doctype html><html><body><table>${cells.map(c => `<tr><td>${c}</td></tr>`).join('')}</table></body></html>`
 const escaped = (o: unknown): string =>
-  JSON.stringify(o).replace(
-    /[a-zA-Z]/g,
-    c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
-  )
+  JSON.stringify(o).replace(/[a-zA-Z]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)
 
 const { title, contact_email: mail, iban } = INVOICE
 const smallJson = JSON.stringify({ items: small })
@@ -82,15 +79,15 @@ const QUOTED = { id: 42, contact_email: mail, title: 'The "north" plan' }
 const CONFIRMS: readonly (readonly [string, CorpusCase])[] = [
   ['a small 206 page of an unrelated feed', listed(FEED, smallJson, partial('items 0-4/40'))],
   ['a small 206 holding the whole feed', listed(FEED, smallJson, partial('items 0-4/5'))],
-  [
-    'a small 206 with an unknown total',
-    listed(FEED, JSON.stringify(small), partial('0-4/*')),
-  ],
+  ['a small 206 with an unknown total', listed(FEED, JSON.stringify(small), partial('0-4/*'))],
   [
     'a small feed with a repeated key inside a string',
     listed(FEED, JSON.stringify({ items: [...small, { id: 1, raw: '{"a":"x","a":"y"}' }] })),
   ],
-  ['an HTML page without the record', listed('/records', page(['Other plan', 'x@y.example']), HTML)],
+  [
+    'an HTML page without the record',
+    listed('/records', page(['Other plan', 'x@y.example']), HTML),
+  ],
   ['a CSV export without the record', listed('/records.csv', 'id,title\n7,Other plan\n', CSV)],
   [
     'an HTML page where the values only stand inside longer words',
@@ -153,7 +150,10 @@ const REJECTS: readonly (readonly [string, CorpusCase])[] = [
     listed(RECORDS, `)]}',\n${JSON.stringify({ items: [INVOICE] })}`),
   ],
   ['a large JSON listing behind a guard prefix', listed(RECORDS, `)]}',\n${tail(INVOICE)}`)],
-  ['a large tail in \\u escapes', listed(RECORDS, tail(0).replace(/0\]\}$/, `${escaped(INVOICE)}]}`))],
+  [
+    'a large tail in \\u escapes',
+    listed(RECORDS, tail(0).replace(/0\]\}$/, `${escaped(INVOICE)}]}`)),
+  ],
   [
     'a large tail in other case and padded',
     listed(
@@ -201,7 +201,9 @@ for (const [name, c] of CONFIRMS)
 const unrelated = (c: CorpusCase): CorpusCase => ({
   ...c,
   exchanges: c.exchanges.map(e =>
-    e.id === 'listing' ? { ...at('entitled'), id: 'listing', persona: 'member_b', body: smallJson } : e,
+    e.id === 'listing'
+      ? { ...at('entitled'), id: 'listing', persona: 'member_b', body: smallJson }
+      : e,
   ),
 })
 const rejects = (c: CorpusCase): void => {
@@ -211,8 +213,7 @@ const rejects = (c: CorpusCase): void => {
 }
 for (const [name, c] of REJECTS)
   test(`clean twin: ${name} already serves the probe actor the record`, () => rejects(c))
-for (const [name, c] of UNREAD)
-  test(`clean twin: ${name} proves no value absent`, () => rejects(c))
+for (const [name, c] of UNREAD) test(`clean twin: ${name} proves no value absent`, () => rejects(c))
 
 test('pins: the corpus cases of both failures keep their verdict', () => {
   const confirmed = (id: string): boolean => replayCase(corpus.find(c => c.id === id)!).confirmed
