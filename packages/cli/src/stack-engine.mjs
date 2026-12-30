@@ -160,11 +160,14 @@ async function engineRuntime(ctx, config) {
   if (onSystemDocker(ctx, config.home)) return systemDocker()
   let pending = runtimes.get(ctx)
   if (!pending) {
-    if (isMarkedOff(ctx)) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
+    const isOff = isMarkedOff(ctx)
+    const onStart = () => {
+      if (isOff) ctx.err(`[kovo] Starting ${machineHere(ctx)}, which \`kovo down\` stopped. This takes a little longer.`)
+    }
     // ensureRunning restarts Kovo's own stopped engine (e.g. after a reboot) so every stack command self-heals.
     // `--dir` may name another home than the environment: the Docker of that one counts.
     const ofHome = { ...ctx, env: { ...ctx.env, KOVO_HOME: config.home } }
-    pending = runtimeFor(ofHome, false).ensureRunning().then(async result => {
+    pending = runtimeFor(ofHome, false, onStart).ensureRunning().then(async result => {
       if (result.kind === 'ready') {
         const notice = restartNotice(result)
         // Kovo's own containers start with the VM; a lab does not.

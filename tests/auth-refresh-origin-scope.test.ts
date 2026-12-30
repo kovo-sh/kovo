@@ -4,7 +4,7 @@
  * that merely redirected onto the auth origin, a rejected (4xx/5xx) write, or a read-only `GET /`
  * must never produce `Refusing automated browser session refresh on "/"`.
  */
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -85,6 +85,7 @@ function makeStubBrowser(capture: { launches: number }) {
     const visited: string[] = []
     return asAuthBrowserDriver({
       newContext: async () => ({
+        browser: idleBrowserCdp,
         addInitScript: async () => undefined,
         route: async () => undefined,
         routeWebSocket: async () => undefined,

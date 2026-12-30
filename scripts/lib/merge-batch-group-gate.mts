@@ -159,10 +159,11 @@ export function createGroupGate(d: {
     const started: { checks: StartedChecks | null } = { checks: null }
     const end = gateEnd(null)
     const start = (): StartedChecks => {
-      const at = { baseSha, tipSha: built.tip }
+      const at = { baseSha, tipSha: built.tip, branches: names }
       const run = (stop: AbortSignal) => tipChecks(baseSha, built.tip, names, timed(rec), stop)
-      return track(end.beside(startChecks(at, run, say)))
+      return startChecks(at, run, say)
     }
+    const beside = (checks: StartedChecks): StartedChecks => track(end.beside(checks))
     const gated = timing.timeAsync(rec, 'gate', () =>
       gate({
         baseSha,
@@ -171,7 +172,8 @@ export function createGroupGate(d: {
         hint,
         ...(host ? { host } : {}),
         branches: names,
-        onStarted: () => void (started.checks ??= start()),
+        // `begun`: the checks of this very tip, still good from an early gate that found no machine.
+        onStarted: begun => void (started.checks ??= beside(begun ?? start())),
         priorityLane: 'landing', // GATE-CPU-PRIORITY: the head / bisect / solo gate of the batch being landed
         shardRequest: regate ? regate.request : DEFAULT_SHARD_REQUEST,
         dropped: end.signal,
@@ -185,7 +187,7 @@ export function createGroupGate(d: {
     // passing gate that never signalled its start gets them now. A tip that cannot land has no use for any.
     if (g.checks) started.checks ??= track(g.checks)
     const outcome = gateResultOutcome({ ...g })
-    if (outcome.kind === 'pass') started.checks ??= start()
+    if (outcome.kind === 'pass') started.checks ??= beside(start())
     if (!mayLand(outcome, g.logPath, mayLandRed)) await started.checks?.stop()
     health.gate({
       host: g.host || '',

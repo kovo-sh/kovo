@@ -2,6 +2,7 @@
 // which engine socket docker-proxy has.
 import { existsSync } from 'node:fs'
 import { stackDockerSocket } from './stack.mjs'
+import { isQuestion } from './util.mjs'
 
 /** Container-side path where docker-proxy mounts the host engine socket (bundled docker-compose.yml). */
 export const PROXY_SOCK_TARGET = '/var/run/docker.sock'
@@ -76,6 +77,7 @@ export async function describeStackSocket(ctx, config, proxyInspected) {
   try {
     sock = await stackDockerSocket(ctx, config)
   } catch (error) {
+    if (isQuestion(error)) throw error
     return `docker-proxy socket did not resolve: ${error.message}`
   }
   const present = existsSync(sock.path) ? 'present' : 'MISSING on this host'

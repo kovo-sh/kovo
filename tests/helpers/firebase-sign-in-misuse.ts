@@ -146,3 +146,66 @@ export function tokenMisusesOf(values: MisuseValues): Misuse[] {
     post('googleapis gets the token', 'https://www.googleapis.com/oauth2/v3/x', { idToken }),
   ]
 }
+
+/** A right renewal token that the service gave to another browser. */
+export interface RenewalValues extends MisuseValues {
+  readonly elsewhere: string
+}
+
+/** The nearest neighbours of the one renewal that passes in a sign-in browser. The tests run this in a page too. */
+export function renewalMisusesOf(values: RenewalValues): Misuse[] {
+  const { key, password, idToken, refreshToken, elsewhere } = values
+  const host = 'https://securetoken.googleapis.com'
+  const formType = { 'content-type': 'application/x-www-form-urlencoded' }
+  const token = `refresh_token=${encodeURIComponent(refreshToken)}`
+  const right = `grant_type=refresh_token&${token}`
+  const ask = (
+    what: string,
+    body: string | undefined = right,
+    more: { address?: string; query?: string; headers?: Record<string, string> } = {},
+  ): Misuse => ({
+    what,
+    url: `${more.address ?? `${host}/v1/token`}?key=${key}&try=${encodeURIComponent(what)}${more.query ?? ''}`,
+    ...{ method: 'POST', headers: { ...formType, ...more.headers } },
+    body,
+  })
+  const renewing = (text: string) =>
+    `grant_type=refresh_token&refresh_token=${encodeURIComponent(text)}`
+  return [
+    ask('a token of another browser', renewing(elsewhere)),
+    ask('a text of the page', renewing('made-up')),
+    ask('the ID token', renewing(idToken)),
+    ask('the password', renewing(password)),
+    ask('a part of the token', renewing(refreshToken.slice(0, -1))),
+    ask('no token', 'grant_type=refresh_token'),
+    ask('an empty body', ''),
+    ask('a field beside it', `${right}&note=1`),
+    ask('an empty field beside it', `${right}&note`),
+    ask('the token twice', `${right}&${token}`),
+    ask('another token first', `grant_type=refresh_token&refresh_token=x&${token}`),
+    ask('no grant', token),
+    ask('another grant', `grant_type=authorization_code&${token}`),
+    ask('another case', `Grant_Type=refresh_token&${token}`),
+    ask('as JSON', JSON.stringify({ grant_type: 'refresh_token', refresh_token: refreshToken }), {
+      headers: { 'content-type': 'application/json' },
+    }),
+    ask('in the address', 'grant_type=refresh_token', { query: `&${token}` }),
+    ask('in the address too', right, { query: `&${token}` }),
+    ask('the ID token in the address', right, { query: `&t=${idToken}` }),
+    ask('in a header', right, { headers: { 'x-note': refreshToken } }),
+    ask('the password in a header', right, { headers: { 'x-note': password } }),
+    ask('signed', right, { headers: { authorization: `Bearer ${idToken}` } }),
+    ask('another path', right, { address: `${host}/v1/tokens` }),
+    ask('spelled otherwise', right, { address: `${host}/v1/tok%65n` }),
+    ask('at the account service', right, {
+      address: 'https://identitytoolkit.googleapis.com/v1/token',
+    }),
+    ask("at the lab's Google", right, { address: 'https://www.googleapis.com/oauth2/v4/token' }),
+    ask('at the address of the server', right, { address: 'https://oauth2.googleapis.com/token' }),
+    ask('at an outside company', right, { address: 'https://api.shop.example.test/v1/token' }),
+    {
+      ...{ what: 'as a read', method: 'GET', headers: {} },
+      url: `${host}/v1/token?key=${key}&try=as-a-read&${right}`,
+    },
+  ]
+}

@@ -1,5 +1,5 @@
 // @kernel @fixes R3-H-3
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type {
   AuthBrowserDriver,
   AuthBrowserRoute,
@@ -65,6 +65,7 @@ function makeMockBrowser(capture: {
         }
         return {
           async newPage() { return page },
+          browser: idleBrowserCdp,
           async addInitScript(script: string) {
             capture.initScripts ??= []
             capture.initScripts.push(script)

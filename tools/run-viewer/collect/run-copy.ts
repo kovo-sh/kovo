@@ -77,16 +77,23 @@ export const isPlain = (path: string, kind: 'file' | 'dir'): boolean => {
   return stat !== undefined && (kind === 'file' ? stat.isFile() : stat.isDirectory())
 }
 
-/** Bytes of a regular file, refusing a symlink swapped in since the folder was listed. */
-export function readRegularFile(path: string): Buffer {
+/** Open a regular file for `use`, refusing a symlink swapped in since the folder was listed. */
+function withRegularFile<T>(path: string, use: (fd: number) => T): T {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     if (!fstatSync(fd).isFile()) throw new Error('not a regular file')
-    return readFileSync(fd)
+    return use(fd)
   } finally {
     closeSync(fd)
   }
 }
+
+/** Bytes of a regular file. */
+export const readRegularFile = (path: string): Buffer =>
+  withRegularFile(path, fd => readFileSync(fd))
+
+/** Throws as {@link readRegularFile} would, without reading the file. */
+export const checkRegularFile = (path: string): void => withRegularFile(path, () => {})
 
 export function writeCleanedMarker(dir: string, runId: string, fromHost: string, at: string): void {
   const marker = {
@@ -165,6 +172,8 @@ export function placeReport(dest: string, runId: string, to: string, text: strin
   mkdirsUnder(dest, dirname(to))
   writeFileAtomic(join(dest, to), text, 0o600)
   updateRuns(dest, entry =>
-    entry.runId === runId && entry.status === 'collected' ? { ...entry, hasReport: true } : entry,
+    entry.runId === runId && entry.status === 'collected'
+      ? { ...entry, reportFailure: undefined, hasReport: true }
+      : entry,
   )
 }

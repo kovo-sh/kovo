@@ -21,7 +21,7 @@ import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { startStack } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { DEFAULT_IMAGE_TAG } from '../packages/cli/src/version.mjs'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
+import { spawnAsync, startForTest, THE_TEST_RUNS } from './helpers/spawn-async.ts'
 
 const BOOT_COMMAND = 'command = /usr/local/bin/kovo-dockerd-up'
 const OLD_WSL_CONF = `[boot]\n${BOOT_COMMAND}\n[interop]\nappendWindowsPath = false\n`
@@ -49,7 +49,7 @@ stop() {
   exit 0
 }
 trap stop TERM
-while :; do command -p sleep 0.05; done`,
+while ${THE_TEST_RUNS}; do command -p sleep 0.05; done`,
   docker: `
 { ${ENGINE_RUNS}; } || { echo 'Cannot connect to the Docker daemon' >&2; exit 1; }
 case "$1" in
@@ -317,6 +317,23 @@ test('a distro that stopped is told apart from a running one, also after a docke
   assert.equal(woken.code, 1)
   assert.equal(host.world.distro, 'running')
   assert.equal(await windows.distroStopped(host.ctx), true)
+})
+
+test('Kovo knows before each start of the engine whether the launcher starts one, or leaves the one that runs', async t => {
+  const starts = host => windows.startsDockerd(host.ctx)
+  const conf = '[interop]\nappendWindowsPath = false\n'
+  const host = windowsHost(t, { distro: 'running', wslConf: conf })
+  assert.equal(await starts(host), true, 'the distro is on, and no engine runs')
+  assert.deepEqual(host.lines('engine-starts'), [], 'the question starts none')
+  await isUp(host)
+  assert.equal(await starts(host), false)
+
+  // The launcher replaces an engine that the boot command of an older Kovo started.
+  const older = windowsHost(t, { distro: 'stopped', wslConf: OLD_WSL_CONF })
+  await older.startDistro()
+  assert.equal(await starts(older), true)
+  await isUp(older)
+  assert.deepEqual([await starts(older), older.owner()], [false, 'cli'])
 })
 
 /** The real stack start on a kovo distro that is `distro` by the time the start fails: `up` exits with `upCode`. */

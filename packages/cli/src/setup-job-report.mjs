@@ -3,7 +3,9 @@
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
 import { dropRead, isStop, markRead, peekJob } from './background-job.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
-import { appRepo, labJobName, RUNTIME_JOB, SETUP_AGAIN, START_JOB, waitsOnHuman } from './setup-job-poll.mjs'
+import {
+  appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
+} from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
@@ -96,6 +98,18 @@ export function markFailureShown(home, state, step, now, shown) {
 }
 
 /**
+ * `kovo status` asks what one of setup's jobs, which has ended since the last call, has to ask the user. Once: the next call may find it
+ * answered, and setup's own job asks again when it is not.
+ * @param {string} home @param {SetupState} state @param {number} now
+ */
+export function askLeftQuestion(home, state, now) {
+  for (const step of RESTORED_STEPS) {
+    const name = stepJobName(state, step)
+    if (name !== null) throwQuestion(readQuestion(home, name, now))
+  }
+}
+
+/**
  * Failures `kovo status` has shown are not shown again by `kovo setup`: the jobs that ended with them run afresh. What
  * `kovo lab down` stopped stays stopped until setup has said so.
  * @param {string} home @param {SetupState} state @param {number} now
@@ -103,7 +117,10 @@ export function markFailureShown(home, state, step, now, shown) {
 export function dropShownFailures(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
-    if (name !== null) dropRead(home, name, now, end => !isStop(end))
+    const repo = step === 'lab_boot' ? appRepo(state) : null
+    // A job that was killed goes on with the user's yes (`pollLabTask`), and one that ended with a question keeps it (`keepYes`).
+    const isAnswered = repo !== null && yesFor({}, home, repo) !== null
+    if (name !== null) dropRead(home, name, now, end => !isStop(end) && !isAnswered)
   }
 }
 

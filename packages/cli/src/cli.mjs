@@ -1,7 +1,9 @@
 // `kovo` command-line entry: argument parsing, help/version, dispatch, and exit-code policy.
 //   0 = success; 1 = error / timeout / auth failure / failed checks; 2 = scan found verified findings >= --fail-on.
 import { parseArgs } from 'node:util'
+import { agentExitCode } from './agent-envelope.mjs'
 import { LAB_BOOT_LOG_TAIL_LINES } from './lab-network.mjs'
+import { takeLabNews } from './lab-news.mjs'
 import { SIGN_IN_VIA } from './lab-persona-labels.mjs'
 import { helpFor, kovoCommand } from './user-command.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
@@ -713,10 +715,13 @@ export async function runCli(argv, overrides = {}) {
     if (error instanceof CliError) {
       ctx.err(`kovo: ${redactSecrets(error.message)}`)
       if (error.hint) ctx.err(`hint: ${error.hint}`)
-      return error.exitCode
+      return error.status === null ? error.exitCode : agentExitCode(command, error.status)
     }
     ctx.err(`kovo: unexpected error: ${redactSecrets(error?.message ?? error)}`)
     if (ctx.env.KOVO_DEBUG) ctx.err(redactSecrets(error?.stack ?? ''))
     return 1
+  } finally {
+    // A command without an envelope of its own.
+    for (const { message } of takeLabNews(ctx)) ctx.err(`[kovo] ${redactSecrets(message)}`)
   }
 }

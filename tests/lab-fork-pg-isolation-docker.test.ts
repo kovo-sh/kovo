@@ -130,7 +130,7 @@ test('scripted: the isolation topology is one-way by construction and stop leave
     database: 'app',
     auth: { kind: 'container_local' },
   }
-  const signal = AbortSignal.timeout(5_000)
+  const { signal } = t
   const spec = await inspectPgServerSpec(exec, {
     live,
     networkNames: [liveNet],
@@ -223,7 +223,6 @@ test(
   'live daemon: a fork reads and mutates only its clone; the live server is unreachable',
   {
     skip: REQUIRE_DOCKER ? false : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
-    timeout: 180_000,
   },
   async t => {
     // Under `KOVO_REQUIRE_DOCKER_TESTS=1` a missing engine or image fails closed instead of skipping.
@@ -262,7 +261,8 @@ test(
       const networks = await ids('network')
       if (networks.length > 0) await raw(['network', 'rm', ...networks]).catch(() => '')
     })
-    const signal = AbortSignal.timeout(170_000)
+    // No time limit of its own: the product bounds its waits, and the lane ends a suite that hangs.
+    const { signal } = t
     const hardened = [
       ...['--user', PG_USER, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges'],
       ...['--log-driver', 'json-file'],
@@ -306,7 +306,11 @@ test(
         () => true,
         () => false,
       )
-      if (!ready) await new Promise(resolve => setTimeout(resolve, 250))
+      if (ready) break
+      // A server that exited never answers.
+      const running = await docker(['inspect', '--format', '{{.State.Running}}', liveDb], signal)
+      assert.equal(running.trim(), 'true', `${liveDb} runs`)
+      await new Promise(resolve => setTimeout(resolve, 250))
     }
     await liveSql("CREATE TABLE t (v text); INSERT INTO t VALUES ('live-only')")
     const liveIp = JSON.parse(

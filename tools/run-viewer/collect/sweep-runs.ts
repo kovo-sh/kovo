@@ -10,10 +10,17 @@ import { assertNever } from '../../../src/shared/run-status.ts'
 import type { DiskReserve } from '../shared.ts'
 import { openUntouched } from '../server/open-untouched.ts'
 import { columnsOf } from '../server/run-index.ts'
-import { addLateReport, collectRun, hasEnded, isOlderFormat } from './collect-run.ts'
+import {
+  addLateReport,
+  collectRun,
+  hasEnded,
+  isOlderFormat,
+  isUnchangedIn,
+  UNCHANGED,
+} from './collect-run.ts'
 import { realTarget, reserveReached, setting } from './destination.ts'
 import { findRunFolders, labelsFromPath } from './find-run-folders.ts'
-import { OLDER_FORMAT, ownerOnlyDir, readManifest } from './manifest.ts'
+import { type Manifest, manifestReader, OLDER_FORMAT, ownerOnlyDir } from './manifest.ts'
 import { REPORT_FILE, runDbOf } from './run-copy.ts'
 
 export interface SweepRequest {
@@ -48,6 +55,11 @@ export type SweepOutcome =
 const messageOf = (error: unknown): string =>
   redact(error instanceof Error ? error.message : String(error))
 
+interface RunFolder {
+  readonly source: string
+  readonly dataDir: string
+}
+
 interface ListedRun {
   readonly id: string | null
   /** Null: not recorded. */
@@ -67,24 +79,30 @@ function runsOf(dataDir: string, workRoot: string): ListedRun[] {
   }))
 }
 
+interface Sweep {
+  readonly request: SweepRequest
+  /** The list as it is now: another machine may deliver a run meanwhile. */
+  readonly manifest: () => Manifest
+}
+
 function sweepRun(
   root: string,
-  source: string,
+  { source, dataDir }: RunFolder,
   run: ListedRun,
-  request: SweepRequest,
+  { request, manifest }: Sweep,
 ): SweepOutcome {
   const { id: runId, status, older } = run
   if (runId === null)
     return older
       ? { status: 'older_format', runId }
       : { status: 'not_copied', runId, reason: 'the run has no valid ID', detail: source }
-  // Read anew each time: another machine may have delivered the run meanwhile.
-  const listed = readManifest(request.dest).runs[runId]
+  const listed = manifest().runs[runId]
   if (listed?.status === 'collected') {
     const hasReport = listed.hasReport || existsSync(join(request.dest, 'runs', runId, REPORT_FILE))
     if (!hasReport && !older)
       try {
-        addLateReport({ source, dest: request.dest, runId, workRoot: request.workRoot })
+        const { dest, workRoot } = request
+        addLateReport({ source, dest, runId, workRoot, failed: listed.reportFailure })
       } catch (error) {
         const reason = 'the report of this collected run could not be added'
         return { status: 'not_copied', runId, reason, detail: `${source}: ${messageOf(error)}` }
@@ -93,6 +111,8 @@ function sweepRun(
   }
   if (older) return { status: 'older_format', runId }
   if (status !== null && !hasEnded(source, status)) return { status: 'unfinished', runId }
+  if (listed?.failure && isUnchangedIn(dataDir, listed.failure))
+    return { status: 'not_copied', runId, reason: listed.reason, detail: `${source}: ${UNCHANGED}` }
   const labels = {
     ...labelsFromPath(root, source),
     kovoVersion: setting(request.kovoVersion ?? undefined, 'KOVO_VERSION') ?? null,
@@ -125,6 +145,7 @@ export function* sweepRoots(request: SweepRequest): Generator<SweepOutcome> {
     yield { status: 'disk_reserve_reached', reserve }
     return
   }
+  const sweep = { request, manifest: manifestReader(request.dest) }
   const visited = new Set<string>()
   for (const named of request.roots) {
     if (!existsSync(named)) {
@@ -135,7 +156,7 @@ export function* sweepRoots(request: SweepRequest): Generator<SweepOutcome> {
     for (const found of findRunFolders(root, visited)) {
       switch (found.kind) {
         case 'run':
-          for (const outcome of sweepFolder(root, found, request)) {
+          for (const outcome of sweepFolder(root, found, sweep)) {
             yield outcome
             if (outcome.status === 'disk_reserve_reached') return
           }
@@ -161,12 +182,13 @@ const rootRefused = (root: string, why: string): SweepOutcome => ({
 
 function* sweepFolder(
   root: string,
-  { source, dataDir }: { readonly source: string; readonly dataDir: string },
-  request: SweepRequest,
+  folder: RunFolder,
+  sweep: Sweep,
 ): Generator<SweepOutcome> {
+  const { source, dataDir } = folder
   let runs: ListedRun[]
   try {
-    runs = runsOf(dataDir, request.workRoot)
+    runs = runsOf(dataDir, sweep.request.workRoot)
   } catch (error) {
     const reason = 'run database could not be read'
     const detail = `${source}: ${messageOf(error)}`
@@ -175,7 +197,7 @@ function* sweepFolder(
   }
   for (const run of runs) {
     try {
-      yield sweepRun(root, source, run, request)
+      yield sweepRun(root, folder, run, sweep)
     } catch (error) {
       const detail = `${source}: ${messageOf(error)}`
       yield { status: 'refused', runId: run.id, reason: 'unexpected failure', detail }

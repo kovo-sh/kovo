@@ -4,13 +4,21 @@
 import { existsSync, rmSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
 import { userInfo } from 'node:os'
-import { discardJob, runningJobs } from './background-job.mjs'
+import { discardJob, readJob, runningJobs } from './background-job.mjs'
+import { hasLeft } from './lab-folders.mjs'
+import { newsOf, tellLabNews } from './lab-news.mjs'
+import { leaveDocker } from './lab-without-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
 import { engineThatAnswers } from './runtime/linux.mjs'
 import { haltEngine } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
-import { endWslKeeper, linuxVmStatus, runtimeCommandContext, stopLinuxVm } from './runtime/index.mjs'
+import {
+  endWslKeeper, lastDocker, linuxVmStatus, machineStandsStill, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
+} from './runtime/index.mjs'
+import { machineHere } from './runtime/own-machine.mjs'
+import { isKovos, stopLabs } from './sandbox-folders.mjs'
+import { usersOwnInMachine } from './sandbox-stop.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
 import { RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { dropRuntimeReady, installRuntimeJob, stepJobStatus } from './setup-jobs.mjs'
@@ -20,14 +28,16 @@ import {
   initialSetupState, isPassed, linuxEngine, recordedSandbox, saveSetupState, selectedLinuxEngine, selectRuntime,
 } from './setup-state.mjs'
 import { recordStartedStack } from './stack-fingerprint.mjs'
-import { OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
+import { ManagedEngineError, OtherKovoError, downStack, resolveStackConfig, runStackDocker, stackPaths } from './stack.mjs'
 import { isStackContainer, readEngine } from './stack-owner.mjs'
-import { assertNever, CliError } from './util.mjs'
+import { assertNever, CliError, isQuestion } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
+ * @typedef {{ kind: 'stopped' } | { kind: 'left_on', why: string }} SandboxStop `left_on`: Kovo and its labs have stopped, and their
+ *   machine runs on; `why`: a clause without its period
  * @typedef {{ probeKvm: (ctx: object) => Promise<{ kind: 'kvm' } | { kind: 'no_kvm', reason: string }>,
- *   stopSandbox: (ctx: object, home: string, engine: 'vm' | 'native') => Promise<void>,
+ *   stopSandbox: (ctx: object, home: string, engine: 'vm' | 'native') => Promise<SandboxStop>,
  *   vmState: (ctx: object, home: string) => Promise<'running' | 'degraded' | 'stopped' | 'absent' | null> }} RuntimeChoiceDeps
  *   `vmState`: the Kovo VM's state when Linux setup selected it, else null
  */
@@ -64,10 +74,9 @@ export function runtimeFlag(ctx, flags) {
  * Select (or keep) the Linux sandbox and persist it. A recorded selection is kept unless `--runtime` asks again,
  * which re-probes /dev/kvm. The no-KVM fallback is re-probed too until its runtime step passed (and while no runtime
  * job runs), so a user who gained /dev/kvm access (e.g. logged into the desktop) gets the VM. A runtime step that
- * passed before Kovo had a VM keeps its native engine. Switching engines ends the background jobs that work for the old
- * sandbox (a download, an install, a lab boot), then stops that sandbox and drops the CLI
- * session: it belongs to the old server's data, and the start step mints the new server's. The new selection is saved last, so
- * after a try that failed or died on the way the state still names the old sandbox, and the next try does all of it again.
+ * passed before Kovo had a VM keeps its native engine. Switching engines ends the background jobs of the old sandbox, stops it and
+ * drops the CLI session, which belongs to the old server. The new selection is saved last, so after a try that failed or died on the
+ * way the next one does all of it again.
  * @param {object} ctx @param {object} flags @param {RuntimeChoiceDeps} deps @param {string} home @param {SetupState} state
  * @returns {Promise<{ state: SetupState, note: string | null }>} `note` prefixes this call's envelope message: the call that
  *   makes a decision says why, later calls that keep it do not repeat it
@@ -94,6 +103,7 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
     recordStartedStack(home, null)
   }
   saveSetupState(home, chosen)
+  if (left) hasLeft(home)
   if (pendingFallback(state) && engine === 'vm')
     return { state: chosen, note: 'This user can use /dev/kvm now, so Kovo runs on the Kovo VM.' }
   if (!left) {
@@ -103,10 +113,12 @@ export async function chooseLinuxRuntime(ctx, flags, deps, home, state) {
   }
   const name = ENGINE_NAMES[engine]
   const why = fallbackNote(chosen)
-  return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again.` }
+  return { state: chosen, note: `${why ? `${why} ` : ''}Kovo now runs on ${name}; setup prepares and starts it again. ${labsStay(ENGINE_NAMES[previous])}` }
 }
 
 const ENGINE_NAMES = Object.freeze({ vm: 'the Kovo VM', native: 'Docker' })
+const labsStay = (/** @type {string} */ where) =>
+  `Labs in ${where} stay there with their data, and once Kovo runs there again, \`kovo lab boot\` starts each.`
 
 /**
  * `--reset` deletes the record of the sandbox Kovo ran in, so the one that setup will not choose again stops first, with its data
@@ -116,7 +128,21 @@ const ENGINE_NAMES = Object.freeze({ vm: 'the Kovo VM', native: 'Docker' })
  * @returns {Promise<string | null>} what became of the old sandbox, for the user
  */
 export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
-  if (ctx.platform !== 'linux') return null
+  if (ctx.platform !== 'linux') {
+    const last = lastDocker(ctx, home)
+    if (last.kind !== 'own' || !(await ownSandboxHere(ctx))) return null
+    // Setup takes a Docker of the user's that answers before Kovo's own.
+    const answers = await Promise.all((await otherDockers(ctx, last)).map(({ docker }) => docker?.(['version'])))
+    if (!answers.some(answer => answer?.code === 0)) return null
+    await endJobsOfOldSandbox(ctx, home)
+    const stop = await deps.stopSandbox(ctx, home, 'vm')
+    rmSync(sessionPath(home), { force: true })
+    const machine = machineHere(ctx)
+    const what = stop.kind === 'stopped'
+      ? `Kovo stopped ${machine}.`
+      : `Kovo and its labs stopped, but ${machine} still runs and uses memory, because ${stop.why}.`
+    return `${what} ${labsStay(machine)}`
+  }
   const recorded = recordedSandbox(home, ctx.now())
   if (recorded.kind === 'none') return null
   const setting = runtimeFlag(ctx, flags) ?? 'vm'
@@ -132,6 +158,8 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
   try {
     await deps.stopSandbox(ctx, home, previous)
   } catch (error) {
+    // Nothing is reset before the user has answered.
+    if (isQuestion(error)) throw error
     if (previous === 'vm' || (await engineThatAnswers(hostOf(ctx))).kind !== 'none') throw error
     // It may hang, and still be Kovo's own.
     await stopNativeDaemon(ctx)
@@ -149,6 +177,8 @@ export async function stopSandboxBeforeReset(ctx, flags, deps, home) {
 async function endJobsOfOldSandbox(ctx, home) {
   const port = { ...osProcessPort, kill: pid => osProcessPort.kill(pid, 'SIGTERM'), now: ctx.now, sleep: ctx.sleep }
   for (const name of new Set([RUNTIME_JOB, START_JOB, ...runningJobs(home, ctx.now())])) {
+    const left = readJob(home, name)
+    if (left?.kind === 'finished' && left.read !== true) tellLabNews(ctx, newsOf(left.result))
     if ((await discardJob(home, name, port)) === 'outlived')
       throw new CliError(`Kovo could not change its sandbox: its background job "${name}" for the old one is still running.`, {
         hint: 'Wait a minute, then run the same command again.',
@@ -190,7 +220,7 @@ const CHECK_AGAIN = remediation('Check again', STEP_COMMAND_RESUME)
  *   | { kind: 'restarted' } | { kind: 'unchanged' }>} `unchanged`: the install sees nothing wrong
  */
 async function allowLimits(local, home, deps, { deadline, reader, say }) {
-  dropRuntimeReady(home, local.now())
+  dropRuntimeReady(local, home)
   const job = await installRuntimeJob(local, home, deps, deadline, reader)
   if (job.kind === 'running') return job
   if (job.result.kind !== 'ready') return { kind: 'issue', result: job.result }
@@ -277,29 +307,74 @@ export function withNote(emit, note) {
 }
 
 /**
- * Stop the sandbox Kovo is leaving: the VM (its stack stops with it), or the native stack (frees the dashboard port)
- * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick.
- * @param {object} ctx @param {string} home @param {'vm' | 'native'} engine
+ * Stop the sandbox Kovo is leaving: its machine (its stack stops with it), or the native stack (frees the dashboard port)
+ * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick. On a Mac and on Windows the machine
+ * stays on while something runs in it that is not Kovo's, as with `kovo down`.
+ * @param {object} ctx @param {string} home @param {'vm' | 'native'} engine @returns {Promise<SandboxStop>}
  */
 async function stopSandbox(ctx, home, engine) {
+  /** @type {SandboxStop} */
+  let done = { kind: 'stopped' }
   if (engine === 'vm') {
-    const stopped = await stopLinuxVm(ctx)
-    if (stopped.kind === 'failed') throw new CliError(`Kovo could not stop its VM: ${stopped.reason}`)
-    await endWslKeeper(ctx)
-    return
-  }
-  const stack = await nativeStack(ctx, home)
-  if (stack.kind === 'may_run') {
-    try {
-      // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
-      await downStack({ ...stack.ctx, err: () => {} }, { dir: home, json: true }, async () => {})
-    } catch (error) {
-      // Only another Kovo runs there: this one has nothing to stop.
-      if (!(error instanceof OtherKovoError)) throw error
+    const there = { ...ctx }
+    // Nothing of the user's runs in a machine that is off. The look at the labs can start it, and then it goes off again.
+    const mayBeInUse = ctx.platform !== 'linux' && !(await machineStandsStill(ctx, home))
+    const stop = async () => {
+      const why = mayBeInUse ? await stopBesideUsersOwn(there, home) : null
+      if (why !== null) {
+        done = { kind: 'left_on', why }
+        return
+      }
+      const stopped = await stopMachine(ctx)
+      if (stopped.kind === 'failed') throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${stopped.reason}`)
+    }
+    const isThere = ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent'
+    await (isThere ? leaveDocker(there, home, stop) : stop())
+  } else {
+    const stack = await nativeStack(ctx, home)
+    if (stack.kind === 'none') await stopNativeDaemon(ctx)
+    else {
+      await leaveDocker({ ...stack.ctx }, home, async () => {
+        await stopStack(stack.ctx, home)
+        await stopNativeDaemon(ctx)
+      })
     }
   }
-  await stopNativeDaemon(ctx)
   await endWslKeeper(ctx)
+  return done
+}
+
+/**
+ * Where something that is not Kovo's runs in Kovo's machine, stop only the labs and Kovo there.
+ * @param {object} ctx @param {string} home @returns {Promise<string | null>} why the machine stays on; null: nothing stopped yet, and
+ *   the machine may
+ */
+async function stopBesideUsersOwn(ctx, home) {
+  const config = resolveStackConfig(ctx, home)
+  let why
+  try {
+    why = await usersOwnInMachine(ctx, config, isKovos(config))
+  } catch (error) {
+    // Its Docker does not start, so it runs nothing.
+    if (error instanceof ManagedEngineError) return null
+    throw error
+  }
+  if (why === null) return null
+  const labRuns = await stopLabs(ctx, config)
+  if (labRuns !== null) throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${labRuns}.`)
+  if (existsSync(stackPaths(home).compose)) await stopStack(ctx, home)
+  return why
+}
+
+/** @param {object} ctx @param {string} home */
+async function stopStack(ctx, home) {
+  try {
+    // Not its labs: a note to bring them back would start them in the other sandbox, which has none of their containers.
+    await downStack({ ...ctx, err: () => {} }, { dir: home, json: true }, async () => {})
+  } catch (error) {
+    // Only another Kovo runs there: this one has nothing to stop.
+    if (!(error instanceof OtherKovoError)) throw error
+  }
 }
 
 /**

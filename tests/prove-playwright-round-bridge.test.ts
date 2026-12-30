@@ -688,6 +688,7 @@ describe('round jar key: a round page and kovo.http ride ONE broker jar on every
     v9ProveRoundBroker: { workerId: SESSION_ASSIGNMENT, broker: roundBroker },
     v9CrossOriginRead: null,
     v9CrossSiteOrigin: null,
+    hostPassiveIntrospect: { kind: 'unavailable' },
     v9TargetLogs: { kind: 'unavailable', reason: 'no_lab_target' },
     v9DbSnapshot: { kind: 'unavailable', reason: 'no_lab_db' },
     v9PlaneCaptures: { kind: 'unavailable', reason: 'no_lab_ext' },

@@ -111,6 +111,7 @@ function computer(t, { labsMs, running }) {
     log: () => {},
     notice: () => {},
     sandboxUse: async () => ({ project: 'kovo', scans: { kind: 'none' } }),
+    beforeRestart: async () => () => {},
     sleep: async ms => pass(ms),
     fetch: async url => assert.fail(`no download expected: ${url}`),
     fs: {

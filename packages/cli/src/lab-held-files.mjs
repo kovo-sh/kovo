@@ -17,6 +17,7 @@ import { runtimeCommandContext } from './runtime/index.mjs'
 import { givenByStarts, takeFromHome } from './runtime/windows-files.mjs'
 import { wslFailure } from './runtime/windows-host.mjs'
 import { resolveStackConfig, stackRuntime } from './stack-engine.mjs'
+import { isQuestion } from './util.mjs'
 
 /**
  * @typedef {{ kind: 'held', project: string, pid: number | null } | { kind: 'images', project: string }} StartFiles `pid`: the process
@@ -55,7 +56,7 @@ function namesIn(home, folder) {
 
 /**
  * Remove what starts of labs that have ended left here and in Kovo's WSL distro, and nothing of one that is alive. This process holds
- * nothing itself yet, or no longer. A failure is logged: the next call finds the rest.
+ * nothing itself yet, or no longer. A failure is logged: the next call finds the rest. A question for the user is thrown.
  * @param {object} ctx whose engine runs @param {string} home
  * @param {string | null} only the lab this process starts or removes; null when the labs were stopped. The images of another lab stay
  *   then: their folder is not of one start, so a start that begins right now would use the same one
@@ -85,6 +86,7 @@ export async function dropEndedStarts(ctx, home, only) {
     }
     for (const name of here) rmSync(join(home, ...name.split('/')), { recursive: true, force: true })
   } catch (error) {
+    if (isQuestion(error)) throw error
     failed(error?.message ?? error)
   }
 }

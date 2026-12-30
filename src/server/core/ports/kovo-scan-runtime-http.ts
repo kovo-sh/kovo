@@ -74,6 +74,11 @@ export interface RuntimeHttpRequest extends RuntimeWireBody {
    */
   readonly rawRateLimitProbe?: true
   /**
+   * Host-only (a chain ablation decoy): the session jar absorbs no cookie and no anti-forgery token of the response, so
+   * the next hop on the same session starts from the cookies this one started from. The seam forwards it on prove hops only.
+   */
+  readonly discardResponseCookies?: true
+  /**
    * C47-MWPI W1-S3a: the proof round's held `EXCLUSIVE_PROVE` origin quiesce lease (the prove host's quiesce port
    * minted it on this hop's origin); the transport re-enters that hold instead of opening a per-hop lease. Absent =>
    * the transport admits the hop on its own per-hop barrier lease (explore hops, non-prove callers).

@@ -25,7 +25,7 @@ export {
   APP_ID, notify, registerResumeTask, RESUME_TASK, resumeLauncher, unregisterResumeTask,
 } from './windows-desktop.mjs'
 export { importRepo } from './windows-distro.mjs'
-export { distroStopped, toWslPath, wslComposeArgv } from './windows-engine.mjs'
+export { distroStopped, startsDockerd, toWslPath, wslComposeArgv } from './windows-engine.mjs'
 export { feedDistro } from './windows-files.mjs'
 export { setToShare, sharedFolders } from './windows-folders.mjs'
 export { restartNow, UAC_WAITING, WINDOWS_BUSY } from './windows-features.mjs'
@@ -265,6 +265,12 @@ async function installUnless(ctx, find) {
 export const ownSandboxHere = ctx => ctx.fs.access(distroDisk(ctx)).then(() => true, () => false)
 
 /**
+ * Would a first setup start a distro of Kovo's that is there? Not when Docker Desktop answers, which the setup takes. It starts nothing.
+ * @param {RuntimeCtx} ctx
+ */
+export const setupStartsDistro = async ctx => (await ownSandboxHere(ctx)) && (await detectDesktop(ctx)) === null
+
+/**
  * The Docker that Kovo does not run in, and that may hold a Kovo too: Docker Desktop, or Kovo's distro. It starts neither.
  * @param {RuntimeCtx} ctx @param {Exclude<import('./last-docker.mjs').LastDocker, { kind: 'none' }>} last
  * @returns {Promise<import('./last-docker.mjs').OtherDocker[]>}
@@ -280,10 +286,19 @@ export async function otherDockers(ctx, last) {
   return [{ own: true, engine: 'wsl-kovo', seenHome: toWslPath, docker: (await distroRuns(ctx)) ? docker : null }]
 }
 
-/** Does the `kovo` distro run? No other `wsl` command can tell: each starts it. @param {RuntimeCtx} ctx @returns {Promise<boolean>} */
+/** In no other answer of WSL: `Error code: Wsl/Service/E_UNEXPECTED`. The words around it are translated. */
+const WSL_ERROR = /\bWsl\//
+
+/**
+ * Does the `kovo` distro run? No other `wsl` command can tell: each starts it. Without `--quiet`, WSL also exits with a code when no distro
+ * runs, but names no error then. @param {RuntimeCtx} ctx @returns {Promise<boolean | null>} null: the look failed
+ */
 export async function distroRuns(ctx) {
   const running = await run(ctx, 'wsl', ['--list', '--running', '--quiet'])
-  return running.code === 0 && listsKovo(running)
+  if (running.code === 0) return listsKovo(running)
+  if (!WSL_ERROR.test(wslFailure(running))) return false
+  ctx.log(`windows: could not list the running distros: ${wslFailure(running)}`)
+  return null
 }
 
 /**

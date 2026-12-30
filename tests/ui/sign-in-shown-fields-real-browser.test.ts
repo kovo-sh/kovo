@@ -110,7 +110,19 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
   async function signInAtBox(
     t: TestContext,
     onAddress: string,
-    { knows = ACCOUNT.password, timeoutMs }: { knows?: string; timeoutMs: number },
+    {
+      knows = ACCOUNT.password,
+      timeoutMs,
+      asks = ENTER,
+      visitor = () => ({}),
+    }: {
+      knows?: string
+      timeoutMs: number
+      /** The page that asks for the password. */
+      asks?: string
+      /** What each answer gives every visitor. */
+      visitor?: () => Record<string, string>
+    },
   ) {
     /** Each write that reached the app, and the passwords in it. */
     const sent: [string, number][] = []
@@ -123,17 +135,18 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
         : { status: 303, headers: { location: '/password' } }
     }
     const app = await signInFlowApp(t, {
-      'GET /login': {
+      'GET /login': () => ({
+        headers: visitor(),
         body: `<main><form id="in" method="post" action="/start">${EMAIL}${BOX}<button>Go on</button></form></main><script>
           const form = document.getElementById('in')
           const start = body => fetch('/start', { method: 'POST', body })
           form.addEventListener('submit', async event => { ${onAddress} })</script>`,
-      },
+      }),
       'POST /start': (_req, body) => {
         got('/start', body)
-        return { status: 303, headers: { location: '/password' } }
+        return { status: 303, headers: { ...visitor(), location: '/password' } }
       },
-      'GET /password': { body: ENTER },
+      'GET /password': () => ({ headers: visitor(), body: asks }),
       'POST /enter': enter,
     })
     const startedMs = Date.now()
@@ -167,6 +180,24 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
         ['/enter', 1],
       ])
     })
+
+  test('a form that makes an account, first on the page that asks, does not get the password', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    let answers = 0
+    const { ended, sent } = await signInAtBox(t, NEXT_PAGE, {
+      timeoutMs: 3_000,
+      asks: `<form method="post" action="/join">${EMAIL}<input name="one" type="password">
+        <input name="two" type="password"><button>Join</button></form>${ENTER}`,
+      // A cookie that is another with each answer is no session.
+      visitor: () => ({ 'set-cookie': `visitor=anonymous_visitor_${++answers}_89abcdef; Path=/` }),
+    })
+    if (ended instanceof Error) throw ended
+    assert.match(ended.value, /sid=real_browser_session/)
+    assert.deepEqual(sent, [
+      ['/start', 0],
+      ['/enter', 1],
+    ])
+  })
 
   test('a wrong password reaches the app once, and is refused', async t => {
     if (SKIP !== null) return t.skip(SKIP)
@@ -203,6 +234,74 @@ describe('a password field in a box that cuts it off', { concurrency: 4 }, () =>
     assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
     assert.equal(ended.observation?.cause.kind, 'secret_not_judged', ended.message)
     assert.equal(sent.length, 2)
+  })
+})
+
+/** The page sends only what it made from the password, so no request shows that the app has judged it. */
+describe('a sign-in that sends only a hash of the password', { concurrency: 4 }, () => {
+  const hash = (text: string) => Buffer.from(text).toString('base64')
+  const FORM = `<form id="in">${EMAIL}<input name="password" type="password"><button>Sign in</button></form><script>
+    document.getElementById('in').addEventListener('submit', async event => {
+      event.preventDefault()
+      const { email, password } = event.target
+      const body = new URLSearchParams({ email: email.value, hash: btoa(password.value) })
+      location.href = (await fetch('/enter', { method: 'POST', body })).ok ? '/home' : '/login'
+    })</script>`
+  const field = (name: string, more = '') => `<input name="${name}" type="password"${more}>`
+  const change = (fields: string) =>
+    `<form method="post" action="/change">${fields}<button>Change it</button></form>`
+  const sid = (value: string) => ({ 'set-cookie': `sid=${value}_0123456789abcdef; Path=/` })
+
+  async function signInByHash(t: TestContext, home: string, knows: string, given = 'signed_in') {
+    const app = await signInFlowApp(t, {
+      // Each visitor has a cookie of the same name, and the sign-in gives it another value.
+      'GET /login': req => ({ headers: req.headers.cookie ? {} : sid('visitor'), body: FORM }),
+      'POST /enter': (_req, body) =>
+        new URLSearchParams(body).get('hash') === hash(knows)
+          ? { headers: sid(given) }
+          : { status: 401 },
+      'GET /home': { body: home },
+    })
+    const ended = await signInAt(app.origin, { timeoutMs: 3_000 })
+    t.diagnostic(`${ended instanceof Error ? ended.message : 'signed in'} | ${app.writes.join()}`)
+    return { ended, writes: app.writes }
+  }
+
+  for (const [what, fields] of Object.entries({
+    'the old and the new one': field('old') + field('new') + field('repeat'),
+    'a new one': field('new', ' autocomplete="new-password"'),
+  }))
+    test(`works, and lands on a form for changing it that asks for ${what}`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      const { ended, writes } = await signInByHash(t, change(fields), ACCOUNT.password)
+      if (ended instanceof Error) throw ended
+      assert.match(ended.value, /sid=signed_in/)
+      assert.deepEqual(writes, ['POST /enter'])
+    })
+
+  test('works, and lands on a form for one password: the session is there, so nothing is typed', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    // The session is a cookie, or a token that the page stores while the cookie stays what it was.
+    const claims = [{ alg: 'none' }, { sub: 'alice' }].map(part => hash(JSON.stringify(part)))
+    const store = `<script>localStorage.setItem('session', '${[...claims, 'c2lnbmF0dXJl'].join('.').replaceAll('=', '')}')</script>`
+    for (const [home, given] of [
+      ['', 'signed_in'],
+      [store, 'visitor'],
+    ] as const) {
+      const lands = change(field('old')) + home
+      const { ended, writes } = await signInByHash(t, lands, ACCOUNT.password, given)
+      assert.deepEqual(writes, ['POST /enter'])
+      // That form may as well be the next step of the sign-in, so Kovo claims neither.
+      assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+      assert.equal(ended.observation?.cause.kind, 'secret_not_judged', ended.message)
+    }
+  })
+
+  test('is refused: the password is typed once more at most', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const { ended, writes } = await signInByHash(t, change(field('old')), 'another')
+    assert.ok(ended instanceof PersonaAuthError, JSON.stringify(ended))
+    assert.deepEqual(writes, ['POST /enter', 'POST /enter'])
   })
 })
 

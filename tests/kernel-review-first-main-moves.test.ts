@@ -12,6 +12,9 @@ import {
   verdictLine,
   HARMLESS,
 } from './helpers/kernel-review-first-repo.ts'
+import { runReviewScriptsInProcess } from './helpers/kernel-review-rig.ts'
+
+runReviewScriptsInProcess()
 
 /** A branch with a passed review. */
 function reviewed(t: Parameters<typeof kernelRepo>[0]) {

@@ -53,6 +53,7 @@ import {
   declaredTemplateOf,
   graphqlOperationSuffix,
 } from '../../discovery/declared-spec-operation.ts'
+import type { GraphqlRootField } from '../../discovery/route-ir/graphql-introspection.ts'
 import { frontierItemsOf, type FrontierItem, type TracedSink } from './board-frontier.ts'
 import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import {
@@ -64,6 +65,11 @@ import {
   type GraphqlPlacement,
   type PlacedGraphqlOperation,
 } from './declared-graphql-surface.ts'
+import {
+  createGraphqlIntrospectionProbe,
+  type GraphqlIntrospectionProbe,
+  type IntrospectionAnswer,
+} from './graphql-introspection-probe.ts'
 import { MethodSiblingFrontier, wasSent, type SiblingPersona } from './method-sibling-frontier.ts'
 import { ParamFrontier } from './param-frontier.ts'
 import type { Phase0ServedDocument } from './phase0-served-spec-rows.ts'
@@ -100,6 +106,7 @@ import {
   liveExemplarOf,
   publishedSpecKeyOf,
   redirectFactsOf,
+  servedPathOf,
   spelledOperation,
   spellingOf,
   transportOf,
@@ -170,6 +177,8 @@ export class RunSurfaceAdapter {
   /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
   private readonly ranks: ReadonlyMap<string, number | null>
   private readonly graphql = new DeclaredGraphqlSurface()
+  /** Asks a path that answered as GraphQL for its schema; sends nothing until {@link bindIntrospection}. */
+  private probe: GraphqlIntrospectionProbe
   private readonly counter: (name: string, delta?: number) => void
   private readonly authenticated: ReadonlySet<string>
   private readonly onAnomaly: (anomaly: WireAnomaly) => void
@@ -190,6 +199,9 @@ export class RunSurfaceAdapter {
       counter: o.counter,
     }
     this.counter = o.counter
+    this.probe = createGraphqlIntrospectionProbe({
+      ...{ binding: { kind: 'unavailable' }, fold: () => 0, counter: o.counter },
+    })
     this.codeGraph = new CodeGraphFrontier(o.counter)
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.personas = o.personas.map(p => p.id)
@@ -203,6 +215,16 @@ export class RunSurfaceAdapter {
   /** Bind the run's approved origins; the target is always one. */
   bindAllowedOrigins(origins: readonly string[]): void {
     this.allowedOrigins = new Set([this.target, ...origins.map(requireCanonicalOrigin)])
+  }
+
+  /** Bind the run's introspection probe, whose answers come back through {@link foldHostIntrospection}. */
+  bindIntrospection(probe: GraphqlIntrospectionProbe): void {
+    this.probe = probe
+  }
+
+  /** The run's introspection probe. */
+  get introspection(): GraphqlIntrospectionProbe {
+    return this.probe
   }
 
   /** Read an operation a worker named against the run's origins (`named`: its `--origin`). */
@@ -293,15 +315,36 @@ export class RunSurfaceAdapter {
     const read = readIntrospection(text, { path: exchange.path, opId })
     if (read.kind === 'none') return
     if (read.kind === 'unparsable') return this.counter('route_ledger.introspection_unparsable')
-    const path = read.path === null ? null : scrubWireRoute(read.path, [])
+    if (read.path === null) return this.counter('route_ledger.introspection_unplaced')
+    const origin = toCanonicalOrigin(served)
+    if (origin !== null) this.probe.markIntrospected(origin, read.path)
+    this.placeIntrospected(served, read.path, read.fields)
+  }
+
+  /** Record the schema a path answered the host's own introspection query with; the number of operations recorded. */
+  foldHostIntrospection({ origin, path, text }: IntrospectionAnswer): number {
+    const read = readIntrospection(text, { path, opId: '' })
+    return read.kind === 'schema' ? this.placeIntrospected(origin, path, read.fields) : 0
+  }
+
+  private placeIntrospected(
+    served: string,
+    servedPath: string,
+    fields: readonly GraphqlRootField[],
+  ): number {
+    const path = scrubWireRoute(servedPath, [])
     const named =
       path === null ? null : this.ledger.identityOf({ origin: served, method: 'POST', path })
-    if (named?.kind !== 'identified') return this.counter('route_ledger.introspection_unplaced')
+    if (named?.kind !== 'identified') {
+      this.counter('route_ledger.introspection_unplaced')
+      return 0
+    }
     const { origin, operation } = named.identity
     const at = { origin, path: operation.template }
-    this.recordGraphql(origin, placedOn(at.path, read.fields), 'served_spec')
-    this.counter('route_ledger.introspected_operations', read.fields.length)
-    this.recordPlaced(this.graphql.observeIntrospection(at, read.fields))
+    this.recordGraphql(origin, placedOn(at.path, fields), 'served_spec')
+    this.counter('route_ledger.introspected_operations', fields.length)
+    this.recordPlaced(this.graphql.observeIntrospection(at, fields))
+    return fields.length
   }
 
   /**
@@ -745,15 +788,19 @@ export class RunSurfaceAdapter {
     })
     if (hop === undefined) this.counter('route_ledger.universe_unattested')
     else {
-      this.siblings.observe(identity, hop, action => this.ledger.identityOf(action))
+      this.siblings.observe(identity, hop, a => this.ledger.identityOf(a, a.formPairs))
       for (const action of hop.formActions) {
-        const named = this.ledger.identityOf(action)
+        const named = this.ledger.identityOf(action, action.formPairs)
         if (named.kind === 'identified')
           this.params.declare(named.identity.key, action.fields, ['html_form'])
       }
     }
     const envelope = hop?.graphqlEnvelope ?? { kind: 'none' }
     this.placeGraphql(identity, s.status, { kind: 'wire', envelope })
+    // A lab fork serves the target's own paths, and the runs that have one explore there.
+    const servedAt = hop === undefined ? null : servedPathOf(hop)
+    if (envelope.kind === 'graphql_envelope' && servedAt !== null)
+      this.probe.observe(origin, servedAt, s.persona)
   }
 
   /** One exchange's structural wire signals: a full-body foreign canary and a `3xx` to the minted redirect canary. */

@@ -27,7 +27,7 @@ const SERVICE_ROLE = jwt({ iss: 'supabase', role: 'service_role' })
 const ACCESS = jwt({ role: 'authenticated', email: ACCOUNT.email })
 
 /** What `supabase-js` does on the sign-in page, with `key` as the key the app was built with. */
-const page = (gateway: string, key: string) => `${FORM}<script type="module">
+const page = (gateway: string, key: string, then = '') => `${FORM}<script type="module">
   const key = ${JSON.stringify(key)}
   const form = document.getElementById('login')
   const call = (path, token, init = {}) => fetch('${gateway}/auth/v1' + path, {
@@ -44,11 +44,22 @@ const page = (gateway: string, key: string) => `${FORM}<script type="module">
     localStorage.setItem('sb-app-a-auth-token', JSON.stringify(session))
     await call('/user', session.access_token)
     await call('/settings', key)
+    ${then}
     location.href = '/home'
   })
 </script>`
 
-async function supabaseApp(t: TestContext, key: string) {
+/** The access token the gateway gives, and what the page does with it before it opens the signed-in page. */
+interface AfterSignIn {
+  readonly access: string
+  readonly then: string
+}
+
+async function supabaseApp(
+  t: TestContext,
+  key: string,
+  { access, then }: AfterSignIn = { access: ACCESS, then: '' },
+) {
   const seen: string[] = []
   const gateway = await listenDisposable(t, async (req, res) => {
     const { pathname } = new URL(req.url ?? '/', 'http://gateway')
@@ -60,12 +71,16 @@ async function supabaseApp(t: TestContext, key: string) {
     seen.push(`${req.method} ${pathname}`)
     const known = pathname.endsWith('/token') && JSON.parse(raw).password === ACCOUNT.password
     res.setHeader('content-type', 'application/json')
-    res.end(JSON.stringify(known ? { access_token: ACCESS, token_type: 'bearer' } : {}))
+    res.end(JSON.stringify(known ? { access_token: access, token_type: 'bearer' } : {}))
   })
   const origin = `http://127.0.0.1:${gateway.port}`
   const app = await listenDisposable(t, (req, res) => {
+    if (req.url === '/api/me') {
+      res.writeHead(403, { 'content-type': 'application/json' })
+      return void res.end(JSON.stringify({ error: 'no_member', message: 'You are in no team' }))
+    }
     res.setHeader('content-type', 'text/html; charset=utf-8')
-    res.end(req.url === '/login' ? page(origin, key) : '<!doctype html><p>signed in</p>')
+    res.end(req.url === '/login' ? page(origin, key, then) : '<!doctype html><p>signed in</p>')
   })
   const publicHeaders = [
     { origin, name: 'authorization', value: `Bearer ${ANON}` },
@@ -81,6 +96,25 @@ test('the password sign-in leaves with the anon key, and the session is the acce
   assert.equal(seen[0], 'POST /auth/v1/token')
   assert.equal(session.value, ACCESS)
   assert.ok(!JSON.stringify(session).includes(ANON), 'the public key is no session')
+})
+
+test('an app that refuses the token of an accepted password is told as that, not as a wrong password', async t => {
+  const access = jwt({ role: 'authenticated', email: ACCOUNT.email, sub: 'user-1' })
+  const then = `const me = await fetch('/api/me', { headers: { authorization: 'Bearer ' + session.access_token } })
+    if (!me.ok) return void localStorage.clear()`
+  const { app, gateway } = await supabaseApp(t, ANON, { access, then })
+  const refused = await signInAt(app, { gateway, timeoutMs: 1_500 })
+  assert.ok(refused instanceof PersonaAuthError, String(refused))
+  assert.equal(refused.code, 'AUTH_FAILED', refused.message)
+  const { host } = new URL(gateway.origin)
+  assert.ok(refused.message.startsWith(`${host} accepted the password, and the app did not finish`))
+  assert.match(refused.message, /To GET http:\S+\/api\/me, .* the app answered HTTP 403\./)
+  assert.doesNotMatch(refused.message, /rejected|CAPTCHA|eyJ/)
+  const { cause, errorResponses } = refused.observation ?? assert.fail()
+  assert.equal(cause.kind, 'app_did_not_finish')
+  const [answer] = errorResponses
+  assert.ok(answer?.responder === 'app')
+  assert.deepEqual([answer.codes, answer.message], [['no_member'], 'You are in no team'])
 })
 
 test('a page built with the service_role key does not sign in', async t => {

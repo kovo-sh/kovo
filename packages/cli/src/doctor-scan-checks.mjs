@@ -14,7 +14,7 @@ import {
 import { machineHere } from './runtime/own-machine.mjs'
 import { checkScanWorker } from './scan-worker.mjs'
 import { stackRuntime } from './stack-engine.mjs'
-import { assertNever, CliError } from './util.mjs'
+import { assertNever, CliError, isQuestion } from './util.mjs'
 
 export const PASS = 'PASS'
 export const WARN = 'WARN'
@@ -32,7 +32,7 @@ export function firstLine(text) {
 }
 
 /** A probe that could not run: Kovo's own `CliError` or a child process that failed to spawn (injected runners). */
-export const isProbeFailure = error => error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn')
+export const isProbeFailure = error => !isQuestion(error) && (error instanceof CliError || String(error?.syscall ?? '').startsWith('spawn'))
 
 /** The {@link engineProcess} host context. */
 export const engineHost = ctx => ({ ...runtimeCommandContext(ctx), fs: fsp, homedir: ctx.homedir, env: ctx.env })

@@ -1,5 +1,6 @@
 /**
- * The mark of `kovo down` on a lab goes when a start of the lab begins, and not before. Until then every `kovo up` starts the lab again,
+ * The mark of `kovo down` on a lab stays until a start of the lab has begun, and then until that start has ended, when Kovo can restore
+ * the lab. Until then every `kovo up` starts the lab again,
  * or says why it stays off and with which command it starts. A typed `kovo lab boot` boots, whatever an earlier restore ended with.
  * The real commands, jobs and checks run; Docker is a stand-in.
  */
@@ -55,7 +56,13 @@ function afterDown(t) {
     ...{ projectId: '00000000-0000-4000-8000-0000000000ca', origin: 'http://web:3000' },
     ...{ hostPorts: [], database: { kind: 'none' } },
     restore: {
-      ...{ args: ['-p', project], override: '{}', service: 'web', network: 'n', alias: 'a' },
+      ...{
+        args: ['-p', project],
+        override: '{"services":{}}',
+        service: 'web',
+        network: 'n',
+        alias: 'a',
+      },
       ...{ root: shop, composeFile: LAB_COMPOSE_FILE },
     },
   })
@@ -162,7 +169,7 @@ test('a boot that fails before the start begins keeps the mark', async t => {
   assert.ok(pc.isMarked())
 })
 
-test('the mark goes when the start begins, and stays when Docker does not let it begin', async t => {
+test('the mark of a lab that Kovo cannot restore goes when the start begins, and stays when Docker does not let it begin', async t => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-lab-mark-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const repo = join(home, 'shop')

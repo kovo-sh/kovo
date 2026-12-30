@@ -25,8 +25,8 @@ import {
   victimWrittenValues,
 } from './owner-binding.ts'
 import {
-  type ControlReading,
   controlReading,
+  controlServes,
   decodeStepBodyJson,
   servedLeaves,
   stepBodyAmbiguous,
@@ -233,7 +233,7 @@ function requestEchoes(st: ImpactStep): (value: string) => boolean {
  * Value-grounded victim set (no field names): victim handles + values served to a victim that no probe-principal or
  * anonymous control also got, minus own handle, topology tenants and echoes. `addressed`: the probe's path/body targets one.
  * A non-victim control whose body cannot be read whole (`controlReading`) may have got any value, on any route, so it
- * leaves no value victim-only. One read whole, however large, only takes away the values it holds.
+ * leaves no value victim-only. One read whole, however large, JSON or text, only takes away the values it holds.
  */
 function victimValues(
   probe: ImpactStep,
@@ -241,22 +241,18 @@ function victimValues(
   isVictim: (a: ActorIdentity) => boolean,
 ) {
   const own = new Set([normVal(probe.actor.handle), ...tenantsOf(steps)]),
-    seen = new Set<string>(),
     out = new Set<string>()
-  let sharedUnread = false
   for (const st of steps.filter(x => x !== probe)) {
     const text = st.json === undefined && isSuccessStatus(st.status) ? [normVal(st.body)] : []
     if (isVictim(st.actor))
       for (const v of [normVal(st.actor.handle), ...valuesOf(servedLeaves(st)), ...text]) out.add(v)
-    else if (st.arm === 'control') {
-      const got = controlReading(st)
-      if (got.kind === 'unread') sharedUnread = true
-      else for (const v of got.values) seen.add(v)
-    }
   }
-  const only = sharedUnread
-      ? []
-      : [...out].filter(v => isContentValue(v) && !own.has(v) && !seen.has(v)),
+  const shared = steps
+    .filter(st => st !== probe && st.arm === 'control' && !isVictim(st.actor))
+    .map(controlReading)
+  const only = [...out].filter(
+      v => isContentValue(v) && !own.has(v) && !shared.some(got => controlServes(got, v)),
+    ),
     echoes = requestEchoes(probe)
   const sentLeaves = (st: ImpactStep): LeafReading => {
     const b = wireRequestBody(st)
@@ -332,7 +328,7 @@ export function isTenantWideValue(
   steps: readonly ImpactStep[],
   resourceTenant?: string | null,
 ): (value: string) => boolean {
-  const shared: ControlReading[] = steps
+  const shared = steps
     .filter(
       st =>
         st !== probe &&
@@ -342,11 +338,10 @@ export function isTenantWideValue(
     .map(controlReading)
   const echoes = requestEchoes(probe),
     wide = new Set([normVal(resourceTenant), ...tenantsOf(steps)])
-  for (const got of shared) {
-    if (got.kind === 'unread') return () => true
-    for (const v of got.values) wide.add(v)
+  return value => {
+    const v = normVal(value)
+    return wide.has(v) || echoes(v) || shared.some(got => controlServes(got, v))
   }
-  return value => wide.has(normVal(value)) || echoes(normVal(value))
 }
 
 /** Values at every index-free position holding one of `anchors` (a collection's tenant column, located by value). */

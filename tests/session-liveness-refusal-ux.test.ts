@@ -1,4 +1,4 @@
-import { asAuthBrowserDriver } from './helpers/auth-browser-driver-fake.ts'
+import { asAuthBrowserDriver, idleBrowserCdp } from './helpers/auth-browser-driver-fake.ts'
 import type { AuthBrowserDriver } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -216,6 +216,7 @@ function browserWithPostLivenessNavigation(afterLiveness: PostLivenessNavigation
           async newPage() {
             return page
           },
+          browser: idleBrowserCdp,
           async addInitScript() {},
           async route() {},
           async routeWebSocket() {},

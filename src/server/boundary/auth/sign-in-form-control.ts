@@ -27,6 +27,7 @@ import {
   type ClickCover,
 } from './sign-in-cover.ts'
 import { firstReached, isShown, type StepWait } from './sign-in-fields.ts'
+import { asksAddressAlone } from './sign-in-mail-form.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
@@ -46,6 +47,8 @@ export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
   readonly pageLost: Promise<void>
   /** What the sign-in says when it has no form. */
   readonly noForm: string
+  /** What is left when Kovo cannot open the form (`signInByHand`). */
+  readonly byHand: string
 }
 
 /** `pressed`: Kovo opened the form, so closing what holds it would take it away. */
@@ -122,12 +125,14 @@ async function shownForm<Tab extends SignInTab>(
   const passwords = await page.locator(password).filter({ visible: true }).count()
   const created = page.locator('input[autocomplete~="new-password" i]').filter({ visible: true })
   const making = await created.count()
-  if (making > 0 && making >= passwords) return null
+  const makes = making > 0 && making >= passwords
+  // The form that makes an account may stand beside one that asks for the address first.
+  if (makes && !(await asksAddressAlone(page, identifier))) return null
   const asksIdentifier = await isShown(page, identifier)
   if (typesPassword ? passwords === 0 && !asksIdentifier : !asksIdentifier) return null
   const fields = page.locator(`${identifier}, ${password}`).filter({ visible: true })
   return {
-    asks: typesPassword && passwords > 0 ? 'password' : 'identifier',
+    asks: typesPassword && passwords > 0 && !makes ? 'password' : 'identifier',
     key: JSON.stringify([pathOf(page.url()), await fields.evaluateAll(describeForm)]),
   }
 }
@@ -137,7 +142,7 @@ const quoted = (controls: readonly PageControl[]): string =>
 
 /** What the search came to when it opened no form to sign in at, in words. */
 function searchFailure(
-  noForm: string,
+  { noForm, byHand }: Pick<FormSearch<SignInTab>, 'noForm' | 'byHand'>,
   seen: {
     readonly found: readonly FoundForm[]
     readonly pressed: readonly PageControl[]
@@ -151,7 +156,6 @@ function searchFailure(
 ): PersonaAuthError {
   const { found, pressed, cover, closed, ended, late } = seen
   const say = (what: string) => new PersonaAuthError('AUTH_FAILED', `${noForm} ${what}`)
-  const byHand = 'sign in by hand and add the account with `--storage-state <file>`.'
   if (found.length > 1) {
     const names = quoted(found.map(({ by }) => by))
     return say(
@@ -303,7 +307,7 @@ async function openForm<Tab extends SignInTab>(
   const fitting = withPassword.length > 0 ? withPassword : [...forms]
   const [[key, form] = [null, null], ...others] = fitting
   const failed = () =>
-    searchFailure(search.noForm, {
+    searchFailure(search, {
       ...{ found: fitting.map(([, f]) => f), pressed, cover, closed, ended },
       late: Date.now() >= deadlineMs,
     })

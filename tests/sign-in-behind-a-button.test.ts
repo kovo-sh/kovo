@@ -100,6 +100,25 @@ test('a form that asks for a new password is no sign-in form', async t => {
   assert.deepEqual(writes, ['POST /api/enter'])
 })
 
+test('a form that asks for a new password hides no form beside it that asks for the address first', async t => {
+  if (SKIP !== null) return t.skip(SKIP)
+  const enter = `<form method="post" action="/start"><input name="email" type="email"><button>Go on</button></form>`
+  const join = `<form method="post" action="/join"><input name="email" type="email">
+    <input name="password" type="password" autocomplete="new-password"><button>Join</button></form>`
+  const { ended, writes } = await signIn(t, `<a href="/enter">Account</a>`, {
+    routes: {
+      'GET /enter': { body: join + enter },
+      'POST /start': { status: 303, headers: { location: '/password' } },
+      'GET /password': {
+        body: `<form method="post" action="/enter"><input name="password" type="password"><button>Go</button></form>`,
+      },
+      'POST /enter': { status: 303, headers: { ...SESSION_COOKIE, location: '/home' } },
+    },
+  })
+  signedInAs(ended)
+  assert.deepEqual(writes, ['POST /start', 'POST /enter'])
+})
+
 test('a link of the home page that leads to the form is followed', async t => {
   if (SKIP !== null) return t.skip(SKIP)
   const form = `<form method="post" action="/enter"><input name="email" type="email">

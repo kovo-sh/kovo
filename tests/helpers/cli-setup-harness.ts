@@ -18,11 +18,19 @@ const cliModule = '../../packages/cli/src/cli.mjs'
 const { runCli } = await import(cliModule)
 const jobsModule = '../../packages/cli/src/setup-jobs.mjs'
 const jobs = await import(jobsModule)
+const labEngineModule = '../../packages/cli/src/lab-engine.mjs'
+const { labEngine } = await import(labEngineModule)
 const signInModule = '../../packages/cli/src/openrouter-signin.mjs'
 const { pendingKeyFile } = await import(signInModule)
 
 export const sessionToken = 'b'.repeat(64)
 export const pairing = 'http://127.0.0.1:8000/_kovo/auth/pair?token=private-pairing-value'
+
+/** What setup asks Docker before a first boot: the containers of one lab, then its volumes. */
+const asksForLab = (args: string[]) =>
+  /^(ps -aq|volume ls -q) --filter label=com\.docker\.compose\.project=kovo-lab-\S+$/.test(
+    args.join(' '),
+  )
 
 /** DPAPI stand-in: unreadable at a glance, so a test can look for the key in everything Kovo wrote. */
 const dpapiFake = {
@@ -74,6 +82,13 @@ export function harness(t: TestContext, platform = 'linux') {
         return process.pid
       },
     labLive: async (): Promise<Record<string, unknown>> => ({ kind: 'live' }),
+    // The engine of the test's `runner`, on which no lab has left anything. A test about what is there brings an engine of its own.
+    labEngine: (ctx: unknown, home: string): Record<string, unknown> => {
+      const engine = labEngine(ctx, home)
+      const docker = async (args: string[], ...rest: unknown[]) =>
+        asksForLab(args) ? { code: 0, stdout: '', stderr: '' } : engine.docker(args, ...rest)
+      return { ...engine, docker }
+    },
     // No recorded live proof: every call probes in full (`setup-fast-and-credit.test.mjs` runs the real one).
     liveProof: {
       observe: async () => ({ kind: 'unknown' }),

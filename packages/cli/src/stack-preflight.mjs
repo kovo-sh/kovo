@@ -3,7 +3,7 @@ import {
   SANDBOX_PROBE_ARGS, SANDBOX_PROBE_TIMEOUT_MS, checkHostUserns, judgeChromiumSandbox, readSandboxProbe, sandboxEngine,
 } from './sandbox-userns.mjs'
 import { compose, runStackDocker, stackRuntime } from './stack-engine.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isQuestion } from './util.mjs'
 import { compareVersions } from './version.mjs'
 
 // Worker scratch mounts use `volume-subpath` (Docker Engine 26.0 / API 1.45). Older engines reject the
@@ -46,6 +46,7 @@ export async function checkChromiumSandbox(ctx, config) {
   try {
     runtime = await stackRuntime(ctx, config)
   } catch (error) {
+    if (isQuestion(error)) throw error
     const probe = { kind: 'unknown', reason: `Kovo's engine is not running: ${error?.message ?? error}` }
     return judgeChromiumSandbox(probe, sandboxEngine(ctx.platform, 'unknown'), hostUserns(ctx, config.home))
   }
