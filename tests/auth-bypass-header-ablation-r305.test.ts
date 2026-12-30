@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { settleAuthBypassLedger } from '../src/server/kernel/causal/adapters/auth-bypass-causal-adapter.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import type { KernelHandleUniverse } from '../src/server/kernel/primitives/obligation-types.ts'
 import {
   denialsAfterWitness,
   type ProbeValueCarrier,
@@ -161,4 +162,55 @@ test('order: the clock on a transcript entry reaches the control reader', () => 
   )
   assert.equal(isLater(first!, then!), true)
   assert.equal(isLater(first!, overlapping!), false)
+})
+
+test('FP: a bare denial outside the round (e.g. on another state universe) never discounts an in-round witness', () => {
+  const make = (
+    exchangeId: string,
+    seq: number,
+    sentOrder: number,
+    doneOrder: number,
+    over: Partial<RawFactExchangeInput>,
+  ): RawFactExchangeInput => ({
+    ...{ exchangeId, seq, sentOrder, doneOrder, origin: ORIGIN, method: 'GET' },
+    ...{ pathAndQuery: ROUTE, status: 200, actorPersona: 'anonymous', requestBody: '' },
+    requestHeaders: { accept: 'application/json' },
+    responseHeaders: { 'content-type': 'application/json' },
+    responseBody: PLANS,
+    ...over,
+  })
+  const canonical = { kind: 'canonical' as const }
+  const fork = { kind: 'fork' as const, forkId: 'fork-1' }
+  const v = settleAuthBypassLedger({
+    targetOrigin: ORIGIN,
+    canaries: [],
+    ledger: [
+      make('seed', 1, 1, 2, {
+        ...OWNER,
+        method: 'POST',
+        pathAndQuery: '/api/notes',
+        requestBody: `{"title":"${SEED}"}`,
+        responseBody: '{"saved":true}',
+      }),
+      make('own', 2, 3, 4, OWNER),
+      make('ctl', 3, 5, 6, { status: 403, responseBody: '{"error":"forbidden"}' }),
+      make('wit', 4, 7, 8, from('10.0.0.1')),
+      make('prb', 6, 11, 12, from('127.0.0.1')),
+    ],
+    priorRun: [make('ctl_fork', 5, 9, 10, { status: 403, responseBody: '{"error":"forbidden"}' })],
+    keptAnswers: new Map([['ctl_fork', '{"error":"forbidden"}']]),
+    keptRequests: new Map([['ctl_fork', '']]),
+    universes: new Map<string, KernelHandleUniverse>([
+      ['seed', canonical],
+      ['own', canonical],
+      ['ctl', canonical],
+      ['wit', canonical],
+      ['prb', canonical],
+      ['ctl_fork', fork],
+    ]),
+    controls: ['ctl'],
+    probes: ['wit', 'prb'],
+  })
+  assert.equal(v.confirmed, false, 'a prior-run fork denial must not lift an in-round witness veto')
+  assert.equal(v.stageCode, 'missing_anonymous_ablation', v.reason)
 })

@@ -1726,8 +1726,11 @@ function checkAnonymousAblation(
       bindOperationPair(recordedRequest(probe), recordedRequest(e)),
   )
   const differential = probeDifferentialValues(probe, bound.length > 0 ? denied : [])
+  // Only the pair's own denied control may discount an anonymous 2xx witness: `allEntries` also carries
+  // reject-only prior-run hops (including other state universes), which must never lift a publicness veto.
   const bareCandidates = bound.filter(
     e =>
+      e.id === control.id &&
       isHttpAuthDenied(e.status) &&
       isCredentialFreeOn(e, method, route) &&
       evaluateOriginParity(e, probe).ok,
