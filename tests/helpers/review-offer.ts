@@ -52,6 +52,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   preWriteOwner: 'none',
   actorOrder: { above: [], below: [] },
   storedExecution: 'none',
+  anonymousWrite: 'none',
 }
 
 /** A settled live effect (a whole served read). */
