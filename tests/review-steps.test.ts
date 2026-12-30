@@ -443,8 +443,13 @@ test('the table draws waits pale and without a status, and the closed bar in two
     renderToStaticMarkup(
       createElement(TimelineTable, {
         ...{ timeline: { phases: all.phasesOf() }, open, now: T0, activeId: null },
-        ...{ panelRowId: null,
-      panelTurn: null, isStepOpen: false, stepHref: String, onActivate: () => {} },
+        ...{
+          panelRowId: null,
+          panelTurn: null,
+          isStepOpen: false,
+          stepHref: String,
+          onActivate: () => {},
+        },
         ...{ onOpenChange: () => {}, onOpenStep: () => {}, onOpenChat: () => {} },
       }),
     )

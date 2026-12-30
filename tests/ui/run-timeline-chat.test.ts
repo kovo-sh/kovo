@@ -299,48 +299,54 @@ test('run timeline page: the chat', async t => {
     },
   )
 
-  await t.test('the arrow lists the failed turns, and a line opens the chat at its turn', async () => {
-    await page.goto(`${origin}/runs/${loopRunId}?open=continuous_loop`)
-    const root = row('Root (30 turns)')
-    await root.getByText('2 failed turns').waitFor()
-    const lines = page.locator('[data-row][aria-level="3"]')
-    assert.equal(await lines.count(), 0, 'closed at first')
-    await root.locator('[data-arrow]').click()
-    assert.equal(await chat.count(), 0, 'the arrow leaves the chat alone')
-    assert.deepEqual(await lines.locator('[aria-colspan="3"]').allTextContents(), [
-      'Turn 3Error (unclassified)',
-      'Turn 5HUNG_UP (unclassified)',
-    ])
-    await checkLayout('failed-turns')
-    await lines.first().click()
-    await turn(3).waitFor()
-    await untilTurnInUrl(3)
-    assert.deepEqual(inUrl(), ['root', '3'])
-    assert.ok(Math.abs(await topOf(3)) < 2)
-    const marked = turns.locator('[aria-current=true]')
-    assert.equal(await marked.getAttribute('aria-label'), 'Turn 3')
-    const shadowOf = (el: Element) => getComputedStyle(el).boxShadow
-    assert.notEqual(await marked.locator('[data-failed]').evaluate(shadowOf), 'none')
-    assert.deepEqual(
-      await lines.evaluateAll(all => all.map(line => line.getAttribute('aria-selected'))),
-      ['true', 'false'],
-    )
-    const label = root.getByText('some turns failed')
-    assert.ok(await label.evaluate(el => el.scrollWidth <= el.clientWidth), 'the status is not cut')
-    await checkLayout('failed-turn-open')
-    // By keyboard: down to the next line, and Enter; then back up to the agent, which closes.
-    await page.keyboard.press('ArrowDown')
-    await page.keyboard.press('Enter')
-    await untilTurnInUrl(5)
-    await turns.locator('[aria-label="Turn 5"][aria-current=true]').waitFor()
-    assert.equal(await lines.nth(1).getAttribute('aria-selected'), 'true')
-    await page.keyboard.press('ArrowLeft')
-    await page.keyboard.press('ArrowLeft')
-    await lines.first().waitFor({ state: 'detached' })
-    assert.equal(await root.getAttribute('aria-expanded'), 'false')
-    await page.keyboard.press('ArrowRight')
-    await lines.first().waitFor()
-  })
+  await t.test(
+    'the arrow lists the failed turns, and a line opens the chat at its turn',
+    async () => {
+      await page.goto(`${origin}/runs/${loopRunId}?open=continuous_loop`)
+      const root = row('Root (30 turns)')
+      await root.getByText('2 failed turns').waitFor()
+      const lines = page.locator('[data-row][aria-level="3"]')
+      assert.equal(await lines.count(), 0, 'closed at first')
+      await root.locator('[data-arrow]').click()
+      assert.equal(await chat.count(), 0, 'the arrow leaves the chat alone')
+      assert.deepEqual(await lines.locator('[aria-colspan="3"]').allTextContents(), [
+        'Turn 3Error (unclassified)',
+        'Turn 5HUNG_UP (unclassified)',
+      ])
+      await checkLayout('failed-turns')
+      await lines.first().click()
+      await turn(3).waitFor()
+      await untilTurnInUrl(3)
+      assert.deepEqual(inUrl(), ['root', '3'])
+      assert.ok(Math.abs(await topOf(3)) < 2)
+      const marked = turns.locator('[aria-current=true]')
+      assert.equal(await marked.getAttribute('aria-label'), 'Turn 3')
+      const shadowOf = (el: Element) => getComputedStyle(el).boxShadow
+      assert.notEqual(await marked.locator('[data-failed]').evaluate(shadowOf), 'none')
+      assert.deepEqual(
+        await lines.evaluateAll(all => all.map(line => line.getAttribute('aria-selected'))),
+        ['true', 'false'],
+      )
+      const label = root.getByText('some turns failed')
+      assert.ok(
+        await label.evaluate(el => el.scrollWidth <= el.clientWidth),
+        'the status is not cut',
+      )
+      await checkLayout('failed-turn-open')
+      // By keyboard: down to the next line, and Enter; then back up to the agent, which closes.
+      await page.keyboard.press('ArrowDown')
+      await page.keyboard.press('Enter')
+      await untilTurnInUrl(5)
+      await turns.locator('[aria-label="Turn 5"][aria-current=true]').waitFor()
+      assert.equal(await lines.nth(1).getAttribute('aria-selected'), 'true')
+      await page.keyboard.press('ArrowLeft')
+      await page.keyboard.press('ArrowLeft')
+      await lines.first().waitFor({ state: 'detached' })
+      assert.equal(await root.getAttribute('aria-expanded'), 'false')
+      await page.keyboard.press('ArrowRight')
+      await lines.first().waitFor()
+    },
+  )
 
   await t.test('a live run adds turns below, followed only from the bottom', async () => {
     const live = loopRecorder(eventsTable(dataDir), dataDir, liveRunId)

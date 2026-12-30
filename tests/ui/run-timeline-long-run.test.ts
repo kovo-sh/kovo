@@ -78,26 +78,29 @@ test('run timeline page: a long run', async t => {
     await page.waitForFunction(() => Number(new URL(location.href).searchParams.get('turn')) >= 400)
   })
 
-  await t.test('a failed turn far from the end opens from its line, and from its link', async () => {
-    const marked = turns.locator('[aria-label="Turn 12"][aria-current=true]')
-    const line = page.locator('[data-row="root.turn-12"]')
-    const check = async () => {
-      await marked.waitFor()
-      assert.ok(Math.abs(await viewer.topOf(12)) < 2)
-      assert.ok((await turns.locator('[data-turn]').count()) < 100, 'the rest stays unloaded')
-      const inner = marked.locator('[data-relayed][data-failed]')
-      assert.notEqual(await inner.evaluate(el => getComputedStyle(el).boxShadow), 'none')
-      assert.equal(await line.getAttribute('aria-selected'), 'true')
-    }
-    await page.goto(`${origin}/runs/${failingRunId}?open=continuous_loop`)
-    await row('Root (400 turns)').getByText('some turns failed').waitFor()
-    await row('Root (400 turns)').locator('[data-arrow]').click()
-    await line.getByText('Used Kovo’s proof tools the wrong way').click()
-    await untilTurnInUrl(12)
-    await check()
-    await viewer.checkLayout('failed-turn-far')
-    await page.goto(page.url())
-    await check()
-  })
+  await t.test(
+    'a failed turn far from the end opens from its line, and from its link',
+    async () => {
+      const marked = turns.locator('[aria-label="Turn 12"][aria-current=true]')
+      const line = page.locator('[data-row="root.turn-12"]')
+      const check = async () => {
+        await marked.waitFor()
+        assert.ok(Math.abs(await viewer.topOf(12)) < 2)
+        assert.ok((await turns.locator('[data-turn]').count()) < 100, 'the rest stays unloaded')
+        const inner = marked.locator('[data-relayed][data-failed]')
+        assert.notEqual(await inner.evaluate(el => getComputedStyle(el).boxShadow), 'none')
+        assert.equal(await line.getAttribute('aria-selected'), 'true')
+      }
+      await page.goto(`${origin}/runs/${failingRunId}?open=continuous_loop`)
+      await row('Root (400 turns)').getByText('some turns failed').waitFor()
+      await row('Root (400 turns)').locator('[data-arrow]').click()
+      await line.getByText('Used Kovo’s proof tools the wrong way').click()
+      await untilTurnInUrl(12)
+      await check()
+      await viewer.checkLayout('failed-turn-far')
+      await page.goto(page.url())
+      await check()
+    },
+  )
   assert.deepEqual(pageErrors, [])
 })

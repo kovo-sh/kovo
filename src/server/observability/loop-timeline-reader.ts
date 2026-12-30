@@ -351,12 +351,10 @@ export class LoopReader {
     const agent = [...this.agents.values()].find(({ row }) => row.id === agentId)
     if (!agent) return null
     const life = agent.steps.filter(({ stored }) => stored.record.turn === null)
-    const turns = this.turnsOf(agent).map(
-      ({ id, name, steps }): LoopTurn => ({
-        ...{ id, name, state: spanOf(steps.map(({ row }) => row)) },
-        stepIds: steps.map(({ row }) => row.stepId),
-      }),
-    )
+    const turns = this.turnsOf(agent).map(({ id, name, steps }): LoopTurn => ({
+      ...{ id, name, state: spanOf(steps.map(({ row }) => row)) },
+      stepIds: steps.map(({ row }) => row.stepId),
+    }))
     const lifeSteps = (closing: boolean): AgentLifeStep[] =>
       life
         .filter(({ row }) => (row.kind === 'agent_stopped') === closing)

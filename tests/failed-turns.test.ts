@@ -77,7 +77,10 @@ function recorder() {
   }
   const finish = () =>
     root.tool({ id: 'end', function: { name: 'finish_scan' } }, async facts => {
-      facts.settle(() => ({ kind: 'result', result: { kind: 'accepted', disposition: 'complete' } }))
+      facts.settle(() => ({
+        kind: 'result',
+        result: { kind: 'accepted', disposition: 'complete' },
+      }))
       return { exitCode: 0, text: '' }
     })
   const rows = (executing = false, open: ReadonlySet<string> = ALL) =>
@@ -121,7 +124,10 @@ test('2. one failed turn warns, and its line is there once the list is open', as
   assert.deepEqual(run.row('continuous_loop').slice(0, 2), ['has_failure', 'some turns failed'])
   assert.deepEqual(run.lines(), [['w1.turn-2', 'Kovo blocked the request (BROKER_DENIED)']])
   const closed = run.rows(false, new Set(['continuous_loop']))
-  assert.equal(closed.some(({ failedTurn }) => failedTurn), false)
+  assert.equal(
+    closed.some(({ failedTurn }) => failedTurn),
+    false,
+  )
   const { action } = closed.find(({ id }) => id === 'w1')!
   assert.deepEqual(action, { kind: 'open_chat', agentId: 'w1', expanded: false })
 })
@@ -197,7 +203,8 @@ test('9. an old record without a code shows the error’s own name', async () =>
 
 test('10. a line names the turn’s place in the chat, which opens there however far the end is', async () => {
   const run = recorder()
-  for (let at = 1; at <= 60; at += 1) await run.turn(run.root, at, at === 7 ? { outer: MISUSE } : {})
+  for (let at = 1; at <= 60; at += 1)
+    await run.turn(run.root, at, at === 7 ? { outer: MISUSE } : {})
   const line = run.rows().find(({ failedTurn }) => failedTurn)!
   const place = { part: null, turn: 7 }
   assert.deepEqual(line.action, { kind: 'open_chat_part', agentId: 'root', place })

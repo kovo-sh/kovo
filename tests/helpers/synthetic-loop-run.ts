@@ -63,7 +63,12 @@ export async function recordSyntheticLoop(
         facts.describe(() => ({ kind: 'shell' }))
         now += 400
         if (!failsIn.has(turn) || call !== calls[0]) return { exitCode: 0, text: '' }
-        const relayed = { builtin: 'kovo-run', argv: ['--prove'], stdin: undefined, save: () => null }
+        const relayed = {
+          builtin: 'kovo-run',
+          argv: ['--prove'],
+          stdin: undefined,
+          save: () => null,
+        }
         return root.relayed(relayed, async inner => {
           inner.settle(() =>
             failedWith('ProofScriptError', 'kovo.setup needs a function', 'sandbox_api_misuse'),

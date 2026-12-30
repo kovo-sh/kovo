@@ -82,7 +82,11 @@ export type DropReason = WireLeadDrop
 /** Why a lead of the review's plan went to no reviewer. */
 export type SkipReason = LeadSkipReason
 export type { LoopSpan } from '../../observability/loop-span.ts'
-export type { AgentLifeStep, FailedTurn, LoopStepRow } from '../../observability/loop-timeline-reader.ts'
+export type {
+  AgentLifeStep,
+  FailedTurn,
+  LoopStepRow,
+} from '../../observability/loop-timeline-reader.ts'
 
 /** What the saved transcript says about time. Null: not recorded. */
 interface SavedTimes {
