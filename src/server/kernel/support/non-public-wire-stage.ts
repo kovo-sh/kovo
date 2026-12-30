@@ -272,6 +272,7 @@ export interface ProbeValueCarrier {
   readonly pathAndQuery?: string | null
   readonly requestJson?: unknown
   readonly requestBody?: string | null
+  readonly responseHeaders?: NonNullable<HeaderBag> | null
 }
 
 /** Sent request values: non-transport header `name=value`, query pair, top-level JSON body field (or whole body). */
@@ -371,6 +372,28 @@ export const URL_REWRITE_BYPASS_HEADERS: ReadonlySet<string> = new Set([
   'x-rewrite-url',
 ])
 
+/** Response headers of a rate limiter or WAF: the refusal is about traffic, not about who may call. */
+export function isThrottledOrWafAnswer(headers: ProbeValueCarrier['responseHeaders']): boolean {
+  return Object.entries(headers ?? {}).some(([k, v]) => {
+    const name = k.trim().toLowerCase()
+    const value = String(v ?? '')
+      .trim()
+      .toLowerCase()
+    switch (name) {
+      case 'retry-after':
+      case 'cf-mitigated':
+      case 'x-waf-action':
+      case 'x-amzn-waf-action':
+        return value !== ''
+      case 'x-ratelimit-remaining':
+      case 'ratelimit-remaining':
+        return value === '0'
+      default:
+        return false
+    }
+  })
+}
+
 const isDecimalUpTo = (s: string, max: number): boolean =>
   s !== '' && String(Number(s)) === s && Number.isInteger(Number(s)) && +s >= 0 && +s <= max
 const isIpv4Literal = (s: string): boolean => {
@@ -452,9 +475,9 @@ export function isUnissuableCredentialValue(name: string, value: string): boolea
     return true
   const header = UNSIGNED_JWT.exec(value)?.[1]
   if (!header) return false
-  // An undecodable or repeated-key header is no provable unsigned JWT: the value stays a credential (fail closed).
-  const text = Buffer.from(header, 'base64url').toString('utf8')
-  const decoded = repeatsJsonKey(text) ? undefined : asJson(text)
+  // An undecodable header is no provable unsigned JWT: the value stays a credential (fail closed). A repeated key does
+  // not matter: the signature is empty under every reading.
+  const decoded = asJson(Buffer.from(header, 'base64url').toString('utf8'))
   return isJsonObject(decoded) && typeof decoded.alg === 'string'
 }
 
@@ -480,13 +503,28 @@ function strippedRequest(c: ProbeValueCarrier): string | null {
 }
 
 /**
+ * The denials of `candidates` recorded after `witness` in the host-ordered `window`. A denial seen only before it may be
+ * from a time the route was still closed; one the window does not hold has no place in it and counts for nothing.
+ */
+export function denialsAfterWitness<T extends ProbeValueCarrier>(
+  window: readonly T[],
+  witness: T,
+  candidates: readonly T[],
+): readonly T[] {
+  const at = window.indexOf(witness)
+  return at < 0 ? [] : candidates.filter(c => window.indexOf(c) > at)
+}
+
+/**
  * The anonymous `2xx` `witness` got in through the probe's own bypass header, sent with another value, so it does not
  * show the route public. All must hold:
- * - a bare anonymous denial (no filled non-transport header) is otherwise the same request as the witness;
+ * - a bare anonymous denial (no filled non-transport header, no throttle or WAF answer) is otherwise the same request
+ *   as the witness;
  * - every non-transport header the witness adds is one that separates the probe from its denied controls;
- * - no such value can be a valid secret: an address or same-target rewrite in a listed proxy header, or a value no
- *   target can have issued. Any other header (a partner code, an identity name) keeps the witness's veto.
- * `bareCandidates` are anonymous `401/403` exchanges the caller has bound to the probe's operation.
+ * - every such value is an address or same-target rewrite in a listed proxy header. Any other header keeps the
+ *   witness's veto: its value may be a secret, and one that opens for a made-up value may only have to be present.
+ * `bareCandidates` are anonymous `401/403` exchanges the caller has bound to the probe's operation and placed after the
+ * witness (`denialsAfterWitness`).
  */
 export function witnessUsesProbeBypassHeader(
   witness: ProbeValueCarrier,
@@ -501,16 +539,23 @@ export function witnessUsesProbeBypassHeader(
   )
   const added = nonTransport(witness)
   const target = witness.pathAndQuery ?? ''
-  const holdsNoSecret = (k: string, v: string): boolean =>
-    isUnissuableCredentialValue(k, v) ||
+  const claimsOriginOrTarget = (k: string, v: string): boolean =>
     isNetworkOriginHeader(k, v, witness.origin) ||
     (URL_REWRITE_BYPASS_HEADERS.has(k) && (v === target || v === target.split('?')[0]))
-  if (added.length === 0 || !added.every(([k, v]) => separating.has(k) && holdsNoSecret(k, v)))
+  if (
+    added.length === 0 ||
+    !added.every(([k, v]) => separating.has(k) && claimsOriginOrTarget(k, v))
+  )
     return false
   const stripped = strippedRequest(witness)
   return (
     stripped !== null &&
-    bareCandidates.some(c => nonTransport(c).length === 0 && strippedRequest(c) === stripped)
+    bareCandidates.some(
+      c =>
+        nonTransport(c).length === 0 &&
+        !isThrottledOrWafAnswer(c.responseHeaders) &&
+        strippedRequest(c) === stripped,
+    )
   )
 }
 
@@ -737,7 +782,12 @@ function hasAnonymousSameRoutePublicAccess(
     if (
       spec.id === 'auth_bypass' &&
       sameVerb &&
-      witnessUsesProbeBypassHeader(step, probe, differential, bareCandidates)
+      witnessUsesProbeBypassHeader(
+        step,
+        probe,
+        differential,
+        denialsAfterWitness(steps, step, bareCandidates),
+      )
     )
       continue
     const stepIsRead = bodyLost(step) ? probeIsRead : isStepReadOp(step, stepReq) // C60: a lost body keeps the veto

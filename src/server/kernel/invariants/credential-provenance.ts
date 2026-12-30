@@ -48,6 +48,7 @@ import {
   ALLOWED_ANON_BYPASS_HEADERS,
   URL_REWRITE_BYPASS_HEADERS,
   isNetworkOriginHeader,
+  isThrottledOrWafAnswer,
 } from '../support/non-public-wire-stage.ts'
 import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
 import {
@@ -902,19 +903,7 @@ function probeEchoesControlDenial(c: HostTranscriptEntry, probe: HostTranscriptE
 }
 
 function isThrottledOrWafControl(c: HostTranscriptEntry): boolean {
-  for (const [k, v] of Object.entries(c.step.responseHeaders ?? {})) {
-    const lk = k.trim().toLowerCase(),
-      lv = strOf(v).trim().toLowerCase()
-    if (
-      (lk === 'retry-after' ||
-        lk === 'cf-mitigated' ||
-        lk === 'x-waf-action' ||
-        lk === 'x-amzn-waf-action') &&
-      lv.length > 0
-    )
-      return true
-    if ((lk === 'x-ratelimit-remaining' || lk === 'ratelimit-remaining') && lv === '0') return true
-  }
+  if (isThrottledOrWafAnswer(c.step.responseHeaders)) return true
   return combinedResponseText(c) === null
 }
 

@@ -34,6 +34,7 @@ import {
 } from './reflection.ts'
 import { probeDifferentialValues, recarriesProbeDifferentialValue } from './publicness.ts'
 import {
+  denialsAfterWitness,
   isUnissuableCredentialValue,
   witnessUsesProbeBypassHeader,
 } from '../kernel/support/non-public-wire-stage.ts'
@@ -578,7 +579,7 @@ function isValueGatedSiblingDifferential(
  * allowed: a `2xx` witness can only reject), or a request that sends nothing beyond transport headers at all. A request
  * re-carrying a probe-differential value is never credential-free (`recarriesProbeDifferentialValue`), and a
  * value-gated sibling differential is not permit-all (`isValueGatedSiblingDifferential`), nor is the probe's own bypass
- * header sent with another value that can hold no secret (`witnessUsesProbeBypassHeader`).
+ * proxy header sent with another address or same-target rewrite (`witnessUsesProbeBypassHeader`).
  */
 const isAnonymousAblationWitness = (
   e: ControlLegitimacyExchange,
@@ -591,7 +592,12 @@ const isAnonymousAblationWitness = (
 ): boolean =>
   isCredentialFreeOn(e, method, route) &&
   !recarriesProbeDifferentialValue(e, differential) &&
-  !witnessUsesProbeBypassHeader(e, probe, differential, bareCandidates) &&
+  !witnessUsesProbeBypassHeader(
+    e,
+    probe,
+    differential,
+    denialsAfterWitness(allEntries, e, bareCandidates),
+  ) &&
   (dropsProbeElement(e, probe) || isBareAnonymousAblationExchange(e, method, route)) &&
   !isValueGatedSiblingDifferential(e, probe, allEntries, method, route)
 

@@ -17,6 +17,7 @@ import {
 } from '../src/server/composite-receipt.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../src/server/oracle-spec.ts'
 import {
+  isUnissuableCredentialValue,
   probeDifferentialValues,
   witnessUsesProbeBypassHeader,
 } from '../src/server/kernel/support/non-public-wire-stage.ts'
@@ -201,7 +202,6 @@ test('witness: the listed probe header with another address or same-target rewri
     ['x-real-ip', '[::1]:80', '127.0.0.1'],
     ['forwarded', 'for=10.0.0.1;proto=https', 'for=127.0.0.1'],
     ['x-original-url', ROUTE, `${ROUTE}/`],
-    ['x-partner-ref', 'kovo-synth-invalid-0a1b2c3d4e5f', SECRET],
   ]
   for (const [name, w, p] of cases)
     assert.equal(usesBypass({ [name]: w }, { [name]: p }), true, `${name}: ${w}`)
@@ -230,6 +230,8 @@ test('witness 0 FP: a value that may be a secret, or a header the probe lacks, k
     ...['x-partner-ref', 'x-access-code', 'x-app-version', 'remote-user', 'x-tenant-id'].map(
       (k): [Headers, Headers] => [{ [k]: '10.0.0.1' }, { [k]: '10.0.0.2' }],
     ),
+    // Any made-up client name opens the route: the header only has to be present.
+    [{ 'x-client-name': 'kovo-synth-invalid-0a1b2c3d4e5f' }, { 'x-client-name': 'web' }],
     // One listed address beside two valid partner secrets: the secret is what opened the route.
     [
       { [XFF]: '10.0.0.1', 'x-partner-ref': 'alpha' },
@@ -245,12 +247,30 @@ test('witness 0 FP: only a denied bare request that is otherwise the same reques
   assert.equal(usesBypass(w, p, []), false, 'no denial')
   assert.equal(usesBypass(w, p, [request({ 'x-build': '7' })]), false, 'no bare denial')
   assert.equal(usesBypass(w, p, [request({ accept: 'text/html' })]), false, 'other accept')
+  for (const responseHeaders of [
+    { 'Retry-After': '30' },
+    { 'x-ratelimit-remaining': '0' },
+    { 'cf-mitigated': 'challenge' },
+  ]) {
+    const throttled = { ...request({}), responseHeaders }
+    assert.equal(usesBypass(w, p, [throttled]), false, JSON.stringify(responseHeaders))
+    assert.equal(usesBypass(w, p, [throttled, request({})]), true, 'a plain bare denial beside it')
+  }
   assert.equal(usesBypass(w, p, [request({}, `${ROUTE}?id=2`)]), false, 'other query')
   assert.equal(
     usesBypass(w, p, [request({ traceparent: '00-1' })]),
     true,
     'only a trace id differs',
   )
+})
+
+test('unsigned JWT: an empty signature is unissuable whichever copy of a repeated header key is read', () => {
+  const jwt = (header: string) =>
+    `Bearer ${Buffer.from(header).toString('base64url')}.${Buffer.from('{"sub":"a"}').toString('base64url')}.`
+  for (const header of ['{"alg":"none"}', '{"alg":"HS256","alg":"none"}'])
+    assert.equal(isUnissuableCredentialValue('authorization', jwt(header)), true, header)
+  for (const header of ['{"typ":"JWT"}', '["alg"]', 'alg'])
+    assert.equal(isUnissuableCredentialValue('authorization', jwt(header)), false, header)
 })
 
 interface CorpusCase {
@@ -261,6 +281,7 @@ interface CorpusCase {
     readonly persona: string | null
     readonly status: number
     readonly requestHeaders?: Headers
+    readonly responseHeaders?: Headers
     readonly body: string
   }>
 }
@@ -274,6 +295,7 @@ function pinLegitimacy(name: string) {
   const all = c.exchanges.map((e): ControlLegitimacyExchange => ({
     ...{ id: e.id, method: e.method, route: e.pathAndQuery, pathAndQuery: e.pathAndQuery },
     ...{ status: e.status, actorHandle: e.persona, requestHeaders: e.requestHeaders ?? {} },
+    responseHeaders: e.responseHeaders ?? {},
     body: e.body,
   }))
   const control = all.find(e => e.id === 'ctl')
@@ -286,7 +308,7 @@ function pinLegitimacy(name: string) {
 }
 
 test('corpus pins stop at the boundary they name', () => {
-  for (const name of ['address-other-value-tp', 'forwarded-params-tp']) {
+  for (const name of ['address-other-value-tp', 'forwarded-params-tp', 'quota-headers-tp']) {
     const res = pinLegitimacy(name)
     assert.equal(res.ok, true, `${name}: ${res.reason}`)
   }
@@ -297,6 +319,9 @@ test('corpus pins stop at the boundary they name', () => {
     'version-header-fp',
     'identity-other-value-fp',
     'listed-secret-value-fp',
+    'throttled-bare-denial-fp',
+    'presence-only-header-fp',
+    'opened-after-denial-fp',
   ]) {
     const res = pinLegitimacy(name)
     assert.equal(res.rejectedBy, 'missing_anonymous_ablation', name)
