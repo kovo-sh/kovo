@@ -118,7 +118,12 @@ export type PoolOutcome = Exclude<OffloadOutcome, { readonly where: 'local' }>
 
 const fold = (r: ReturnType<typeof spawnSync>, what: string): RunResult =>
   r.error
-    ? { status: null, stdout: String(r.stdout ?? ''), stderr: `${what}: ${r.error.message}` }
+    ? {
+        status: null,
+        stdout: String(r.stdout ?? ''),
+        // What it had printed until then (a wait that ran out), then why it ended.
+        stderr: [r.stderr, `${what}: ${r.error.message}`].filter(Boolean).join('\n'),
+      }
     : {
         status: r.status,
         stdout: String(r.stdout ?? ''),

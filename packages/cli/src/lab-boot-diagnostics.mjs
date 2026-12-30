@@ -75,6 +75,8 @@ const ENGINE_STOPPED = Object.freeze({
     'there. Run `kovo setup --json` to start the engine again, then boot the lab again. If setup reports that the engine ' +
     'cannot be stopped, ask the user to restart the computer, then run `kovo setup --json` again.',
   fixes: [{ text: "Start Kovo's sandbox engine again", command: 'kovo setup --json' }],
+  // The engine comes first, also when the lab file is gone.
+  labFileGone: undefined,
 })
 
 /**
