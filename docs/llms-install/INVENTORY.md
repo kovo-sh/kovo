@@ -314,6 +314,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
 - FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
+- FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,

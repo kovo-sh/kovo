@@ -775,7 +775,7 @@ async function bootFirestoreLab(engine) {
     }
     return { code: 0, stdout: args[0] === 'run' ? '{"kind":"downloaded"}' : 'id', stderr: '' }
   }
-  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}) }
+  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}, 'app-a') }
   const got = await getFirestoreEmulator({ docker }, JSON.stringify({ services }), () => {})
   assert.deepEqual(got, { kind: 'ready' })
   assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))

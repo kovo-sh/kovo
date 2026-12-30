@@ -245,8 +245,8 @@ Kovo checks the file before it starts anything. It stops a lab that still runs w
   `kovo guide supabase`);
 - a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`: Kovo's Firebase sign-in service (see
   `kovo guide firebase`), and with it a service that sets `FIREBASE_AUTH_EMULATOR_HOST`;
-- a service or alias named `kovo-firestore` or `kovo-firestore-emulator`, and a volume named `kovo-firestore-emulator`: Kovo's Firestore
-  (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`;
+- a service or alias named `kovo-firestore` or `kovo-firestore-emulator`, and a volume named `kovo-firestore-emulator` or
+  `kovo-firestore-data`: Kovo's Firestore (same page), and with it a service that sets `FIRESTORE_EMULATOR_HOST`;
 - an `emulate` service that breaks the Emulate rules in the external-services page;
 - a dotted network alias, `hostname`, `container_name` or service name, unless it ends in `.test`, `.internal` or
   `.localhost`;
