@@ -130,7 +130,8 @@ test('a checkout whose standbys and cold retry all failed names every cause', as
   await h.fork()
   const failed = assert.rejects(h.fork(), /both failed: boot 2 broke; boot 3 broke; boot 4 broke$/)
   await settle()
-  for (let [at] = h.booting; at !== undefined; [at] = h.booting) await h.fail(at, `boot ${at} broke`)
+  for (let [at] = h.booting; at !== undefined; [at] = h.booting)
+    await h.fail(at, `boot ${at} broke`)
   await failed
 })
 
@@ -161,11 +162,7 @@ function startWorker(t: TestContext, docker: DockerRunner) {
   t.after(() => stopForkIsolation(io, ledger))
   const bridges = mirroredBridges([{ networkName: NET, bridge: 'kovo-lab-fork-net-a' }])
   const input = { siblings: [WORKER], bridges, sources: new Map(), helperImage: 'relay:1', env: {} }
-  return startOpaqueSiblingClones(
-    io,
-    { ...input, readyTimeoutMs: 2_000, signal: t.signal },
-    ledger,
-  )
+  return startOpaqueSiblingClones(io, { ...input, readyTimeoutMs: 2_000, signal: t.signal }, ledger)
 }
 
 test('a clone nobody dials that exits right after it ran is refused with its exit diagnostics', async t => {

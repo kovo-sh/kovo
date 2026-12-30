@@ -20,7 +20,8 @@ import type {
 import type { DockerRunner } from './lab-proxy-spec.ts'
 import { settledWithin } from './until-aborted.ts'
 
-export const errDetail = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+export const errDetail = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err)
 
 /** Hold `work` in `held` until it settles, whatever its outcome (its own owner reads that). */
 export function hold(held: Set<Promise<void>>, work: Promise<unknown>): void {

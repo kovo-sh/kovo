@@ -66,7 +66,6 @@ const PRIMARY_DRIFTED = { kind: 'unavailable', reason: 'fork_primary_drifted' } 
 /** One message per fork delivered after its containers were read alive: `{ runId, forkId }`. */
 const handoverAlive = channel('lab.fork.handover_alive')
 
-
 const throwAll = (failures: readonly unknown[], message: string): void => {
   if (failures.length === 1) throw failures[0]
   if (failures.length > 1) throw new AggregateError(failures, message)
