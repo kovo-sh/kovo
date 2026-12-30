@@ -67,6 +67,7 @@ export function recordAttemptFailure(
   if (!emitTelemetry) return
   const maxEventLoopDelayMs = attempt.loopDelay.maxMs()
   const event = {
+    ...(attempt.telemetryRecorded ? {} : attempt.permit),
     profileId: candidate.id,
     providerName: candidate.name,
     model: candidate.model,

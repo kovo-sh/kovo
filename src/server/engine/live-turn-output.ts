@@ -106,6 +106,7 @@ export function createLlmTurnTally(): LlmTurnTally {
       bump(c.reasoningTokens, e.reasoningTokens ?? 0)
       bump(c.http429, typeof e.http429 === 'number' ? e.http429 : e.http429 ? 1 : 0)
       bump(c.retryWaitMs, Math.round(e.retryWaitMs ?? 0))
+      bump(c.permitWaitMs, e.permitWaitMs ?? 0)
       if (e.retried) bump(c.retries, Math.max(1, e.retryCount ?? 0))
       if (e.refused) bump(c.refusals)
       if (e.empty) bump(c.emptyResponses)
