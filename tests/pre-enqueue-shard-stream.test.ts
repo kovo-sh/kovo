@@ -80,9 +80,10 @@ async function shard(
   const env = {
     ...base,
     KOVO_ALLOW_LOCAL_HEAVY: '1',
-    KOVO_CACHE_DIR: join(repo, '.cache'),
+    // Bytecode and guard derivations of the shards before this one, never the host's.
+    KOVO_CACHE_DIR: join(scratch, 'cache'),
     KOVO_DATA_DIR: join(repo, '.data'),
-    KOVO_FAST_TEST_COMPILE_CACHE: '0',
+    KOVO_FAST_TEST_COMPILE_CACHE: join(scratch, 'compile-cache'),
     KOVO_FAST_TEST_JOBS: '2',
     KOVO_FAST_TEST_TIMINGS: '0',
     KOVO_FLAKE_LEDGER: join(repo, '.flakes.jsonl'),

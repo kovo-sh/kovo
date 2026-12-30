@@ -11,11 +11,11 @@
  * processes; the others call the same `main` in-process, because ~50 CLI boots outgrew the file budget on a busy host.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   clearOwnedRedLock,
@@ -34,6 +34,8 @@ import { readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
 import { fastTestsReachedVerdict } from '../scripts/lib/ci-heal-sweep-settle.mts'
 import { classifyFailedLogRead } from '../scripts/lib/ci-log-readability.mts'
 import { formatTimingsSeed, TIMINGS_SEED_REL } from '../scripts/lib/fast-test-timings-refresh.mts'
+import { fakeGh } from './helpers/fake-gh.ts'
+import { COPYABLE, copyPrepared, gitScript } from './helpers/git-script.ts'
 
 type Write = (text: string) => void
 const { main: healMain } = (await import('../scripts/ci-auto-heal.mjs' as string)) as {
@@ -72,6 +74,48 @@ const TYPECHECK_RED: GhFixture = {
   logExit: 0,
 }
 
+const GIT_ID = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+}
+/** Prepared sandbox repositories by stub dispatcher body, each built once per test process. */
+const prepared = new Map<string, { readonly root: string; readonly head: string }>()
+after(() => {
+  for (const { root } of prepared.values()) rmSync(dirname(root), { recursive: true, force: true })
+})
+
+/** The repository of `sandbox`: its stubs log and lock beside the repo, so every copy finds its own files. */
+function prepare(dispatchBody: string) {
+  const root = join(mkdtempSync(join(tmpdir(), 'ci-red-never-locks-base-')), 'repo')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  writeFileSync(
+    join(root, 'scripts', 'kovo-dispatch.mjs'),
+    [
+      "import { appendFileSync, writeFileSync } from 'node:fs'",
+      "const LOCK = new URL('../../state/main-red.lock', import.meta.url)",
+      "appendFileSync(new URL('../../dispatch.log', import.meta.url), process.argv.slice(2).join(' ') + '\\n')",
+      dispatchBody,
+    ].join('\n'),
+  )
+  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
+  writeFileSync(
+    join(root, 'scripts', 'merge-stream.sh'),
+    [
+      'echo "$*" >> "$(dirname "$0")/../../merge.log"',
+      `echo '{"status":"BLOCKED_RED_MAIN","reason":"main became locked red while the gate ran"}'`,
+      'exit 1',
+    ].join('\n'),
+  )
+  const init = `git init -q -b main\n${COPYABLE}\ngit add -A; git commit -q -m base
+git branch "$1"; git rev-parse HEAD`
+  const at = { cwd: root, env: { ...process.env, ...GIT_ID } }
+  const repo = { root, head: gitScript(at, init, `agents/ci-heal-${RUN_ID}`) }
+  prepared.set(dispatchBody, repo)
+  return repo
+}
+
 /**
  * `dispatchBody`: the stub kovo-dispatch.mjs body after it logs its argv (`LOCK` = the sandbox main-red.lock path,
  * `writeFileSync` in scope). The stub merge-stream.sh answers BLOCKED_RED_MAIN (exit 1) and logs its argv.
@@ -90,38 +134,17 @@ function sandbox(
   })
   const root = join(dir, 'repo')
   const state = join(dir, 'state')
-  mkdirSync(join(root, 'scripts'), { recursive: true })
   mkdirSync(state)
+  const base = prepared.get(dispatchBody) ?? prepare(dispatchBody)
+  copyPrepared(base.root, root)
+  const { head } = base
   const dispatchLog = join(dir, 'dispatch.log')
   const mergeLog = join(dir, 'merge.log')
   const lockFile = join(state, 'main-red.lock')
-  writeFileSync(
-    join(root, 'scripts', 'kovo-dispatch.mjs'),
-    [
-      "import { appendFileSync, writeFileSync } from 'node:fs'",
-      `const LOCK = ${JSON.stringify(lockFile)}`,
-      `appendFileSync(${JSON.stringify(dispatchLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      dispatchBody,
-    ].join('\n'),
-  )
-  writeFileSync(join(root, 'scripts', 'kernel-manifest.json'), JSON.stringify({ files: [] }))
-  writeFileSync(
-    join(root, 'scripts', 'merge-stream.sh'),
-    [
-      `echo "$*" >> ${JSON.stringify(mergeLog)}`,
-      `echo '{"status":"BLOCKED_RED_MAIN","reason":"main became locked red while the gate ran"}'`,
-      'exit 1',
-    ].join('\n'),
-  )
+  // Whatever the case put in process.env (`useConfigOnly`): the fixture's own commits bring their identity.
+  const fixtureEnv = { ...process.env, ...GIT_ID }
   const git = (...args: string[]) =>
-    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', '-C', root, ...args], {
-      encoding: 'utf8',
-    }).trim()
-  git('init', '-q', '-b', 'main')
-  git('add', '-A')
-  git('commit', '-q', '-m', 'base')
-  const head = git('rev-parse', 'HEAD')
-  git('branch', `agents/ci-heal-${RUN_ID}`)
+    gitScript({ cwd: root, env: fixtureEnv }, 'exec git "$@"', ...args)
   const run = {
     databaseId: RUN_ID,
     headSha: head,
@@ -136,41 +159,21 @@ function sandbox(
     jobs: JSON.stringify(fixture.jobs),
     '--log-failed': fixture.log,
   }
-  const exits: Record<string, number> = { '--log-failed': fixture.logExit }
-  const repliesFile = join(dir, 'gh-replies.json')
+  const gh = fakeGh(dir, { '--log-failed': fixture.logExit })
   /** Replace what `gh run list` / `gh run view --json jobs` answer from the next call on. */
   const github = (runs: readonly object[], jobs: object | string, log = '') =>
-    writeFileSync(
-      repliesFile,
-      JSON.stringify({
-        ...replies,
-        list: JSON.stringify(runs),
-        jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
-        '--log': log,
-      }),
-    )
+    gh.reply({
+      ...replies,
+      list: JSON.stringify(runs),
+      jobs: typeof jobs === 'string' ? jobs : JSON.stringify(jobs),
+      '--log': log,
+    })
   github([run], fixture.jobs)
-  const gh = join(dir, 'fake-gh')
-  const ghLog = join(dir, 'gh.log')
-  writeFileSync(
-    gh,
-    [
-      `#!${process.execPath}`,
-      `require('node:fs').appendFileSync(${JSON.stringify(ghLog)}, process.argv.slice(2).join(' ') + '\\n')`,
-      `const replies = JSON.parse(require('node:fs').readFileSync(${JSON.stringify(repliesFile)}, 'utf8'))`,
-      `const exits = ${JSON.stringify(exits)}`,
-      "const key = process.argv[3] === 'list' ? 'list' : process.argv.at(-1)",
-      'if (!(key in replies)) process.exit(1)',
-      'process.stdout.write(replies[key])',
-      'process.exitCode = exits[key] ?? 0',
-    ].join('\n'),
-    { mode: 0o755 },
-  )
   const gitConfig = join(dir, 'gitconfig')
   writeFileSync(gitConfig, '[user]\n\tuseConfigOnly = true\n')
   const env = {
     ...baseEnv(),
-    KOVO_GH_BIN: gh,
+    KOVO_GH_BIN: gh.bin,
     KOVO_CI_HEAL_STATE_DIR: state,
     KOVO_GATE_STATE_DIR: state,
     KOVO_DATA_DIR: join(dir, 'data'),
@@ -238,7 +241,8 @@ function sandbox(
         (source === null ? '' : `source=${source}\n`),
       'create',
     )
-  const ghCalls = () => (existsSync(ghLog) ? readFileSync(ghLog, 'utf8').trim().split('\n') : [])
+  const ghCalls = () =>
+    existsSync(gh.callsLog) ? readFileSync(gh.callsLog, 'utf8').trim().split('\n') : []
   const healState = () =>
     JSON.parse(readFileSync(join(state, 'ci-heal-state.json'), 'utf8')) as {
       consecutive: number
@@ -246,8 +250,8 @@ function sandbox(
     }
   const ledgerFile = join(state, 'post-merge-full-sweep.jsonl')
   const land = (name: string, ageMs: number) => {
-    git('commit', '-q', '--allow-empty', '-m', name)
-    const sha = git('rev-parse', 'HEAD')
+    const commit = 'git commit -q --allow-empty -m "$1"; git rev-parse HEAD'
+    const sha = gitScript({ cwd: root, env: fixtureEnv }, commit, name)
     const at = new Date(Date.now() - ageMs).toISOString()
     const row = { at, sha, event: 'scheduled', base: 'main' }
     writeFileSync(ledgerFile, `${JSON.stringify(row)}\n`, { flag: 'a' })

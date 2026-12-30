@@ -1,29 +1,41 @@
 /**
  * Real-git fixture of the `--dag` early-start tests: the real dispatcher (`runKovoDispatch`), the real `job-done` hook
- * child and the real pre-enqueue check. Only the LLM worker (a scripted commit in a worktree of the planned base) and
+ * and the real pre-enqueue check. The first hook of a test process, and the first one an early start runs itself, is the
+ * real child; later ones call the same `main` in this process, since loading the dispatcher costs more CPU than the hook's
+ * own work. Only the LLM worker (a scripted commit in a worktree of the planned base) and
  * the merge train (a scripted `git merge --no-ff`) are replaced. The fixture's gate plan names the docs lane, so a check
  * costs git only.
  */
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import childProcess, { execFile, spawnSync, type ChildProcess } from 'node:child_process'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { PassThrough } from 'node:stream'
 import { after } from 'node:test'
 import { promisify } from 'node:util'
 import type { Git } from '../../scripts/lib/kovo-dispatch-dag-early-replay.mts'
 import { jobDoneEnv } from '../../scripts/run-batch-report.mts'
+import { COPYABLE, copyPrepared, gitScript } from './git-script.ts'
 import { hermeticHostEnv } from './hermetic-host-env.ts'
+import { exactEnv, runCliInProcess, type CliMain } from './run-cli-in-process.ts'
+import { spawnFromSmallParent } from './spawn-from-small-parent.ts'
 
 export type Rec = Record<string, any>
 // A literal import (the test graph reads it); the dispatcher ships no declarations.
 // @ts-expect-error TS7016: untyped .mjs
 const dispatcher: unknown = await import('../../scripts/kovo-dispatch.mjs')
-const { runKovoDispatch } = dispatcher as {
+const { main: dispatchMain, runKovoDispatch } = dispatcher as {
+  main: CliMain
   runKovoDispatch: (argv: string[], deps: Rec) => Promise<number>
 }
 
+// Read once: a CLI running in this process swaps TMPDIR for its own case's.
+const TMP = tmpdir()
+// One case starts over 100 git children from this process, which holds the whole dispatcher.
+after(spawnFromSmallParent())
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
 
@@ -31,17 +43,42 @@ const GATE = `#!/usr/bin/env bash
 echo '{"mode":"docs-only","reason":"fixture","fastTestMode":"none","runStrictScope":false}'
 `
 
+/** The repository every fixture copies, committed once per test process. */
+let prepared: { readonly repo: string; readonly base: string } | undefined
+function preparedRepo(env: NodeJS.ProcessEnv) {
+  if (prepared) return prepared
+  const root = realpathSync(mkdtempSync(join(TMP, 'kovo-dag-early-base-')))
+  roots.push(root)
+  const repo = join(root, 'repo')
+  const files = {
+    'docs/shared.md': 'one\ntwo\nthree\n',
+    'scripts/kovo-dispatch.mjs': '// fixture\n',
+    'scripts/worker-gate.sh': GATE,
+    'scripts/kernel-manifest.json': '{"files":["src/kernel.md"]}\n',
+  }
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true })
+    writeFileSync(join(repo, rel), body)
+  }
+  const init = `git init -q -b main\n${COPYABLE}\ngit add -A; git commit -q -m init; git rev-parse HEAD`
+  return (prepared = { repo, base: gitScript({ cwd: repo, env }, init) })
+}
+
 export function fixture() {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-dag-early-')))
+  const root = realpathSync(mkdtempSync(join(TMP, 'kovo-dag-early-')))
   roots.push(root)
   const env = hermeticHostEnv(join(root, 'host'), {
     KOVO_POOL_OFF: '1',
     KOVO_WORKTREES_DIR: join(root, 'wt'),
   })
   const repo = join(root, 'repo')
-  mkdirSync(repo)
-  const git = (cwd: string, ...args: string[]) =>
-    execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env, stdio: 'pipe' }).trim()
+  // Throws with `status` / `stdout` / `stderr` like execFileSync: `gitPort` reads them.
+  const git = (cwd: string, ...args: string[]) => {
+    const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env })
+    if (r.status === 0) return r.stdout.trim()
+    const { status, stdout, stderr } = r
+    throw Object.assign(new Error(`git ${args.join(' ')}: ${stderr}`), { status, stdout, stderr })
+  }
   const put = (cwd: string, files: Record<string, string | null>, msg: string) => {
     for (const [rel, body] of Object.entries(files)) {
       const path = join(cwd, rel)
@@ -49,21 +86,10 @@ export function fixture() {
       if (body === null) rmSync(path)
       else writeFileSync(path, body)
     }
-    git(cwd, 'add', '-A')
-    git(cwd, 'commit', '-q', '-m', msg)
-    return git(cwd, 'rev-parse', 'HEAD')
+    return gitScript({ cwd, env }, 'git add -A; git commit -q -m "$1"; git rev-parse HEAD', msg)
   }
-  git(repo, 'init', '-q', '-b', 'main')
-  const base = put(
-    repo,
-    {
-      'docs/shared.md': 'one\ntwo\nthree\n',
-      'scripts/kovo-dispatch.mjs': '// fixture\n',
-      'scripts/worker-gate.sh': GATE,
-      'scripts/kernel-manifest.json': '{"files":["src/kernel.md"]}\n',
-    },
-    'init',
-  )
+  const { repo: from, base } = preparedRepo(env)
+  copyPrepared(from, repo)
   return { root, env, repo, base, git, put }
 }
 export type Fixture = ReturnType<typeof fixture>
@@ -109,7 +135,75 @@ export const writes =
   (wt, f) =>
     void f.put(wt, files, msg)
 
+const isJobDone = (argv: readonly string[]) =>
+  argv[0]?.endsWith('/scripts/kovo-dispatch.mjs') === true && argv[1] === 'job-done'
+const jobDone = (argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv) =>
+  runCliInProcess(dispatchMain, argv.slice(1), { cwd, env: exactEnv(env) })
+
+/** The `job-done` hook command run-batch would start: the first as that child, the rest through its `main`. */
+let hookChildRan = false
+async function runHook(f: Fixture, command: string, env: NodeJS.ProcessEnv): Promise<string> {
+  if (!hookChildRan) {
+    hookChildRan = true
+    return (await promisify(execFile)('sh', ['-c', command], { cwd: f.repo, env })).stderr
+  }
+  // The shell itself splits the command, so the quoting run-batch relies on stays covered.
+  const split = `eval "set -- $1"; for a; do printf '%s\\n' "$a"; done`
+  const argv = gitScript({ cwd: f.repo, env }, split, command).split('\n').slice(1)
+  assert.ok(isJobDone(argv), command)
+  const r = await jobDone(argv, f.repo, env)
+  assert.equal(r.status, 0, r.stderr)
+  return r.stderr
+}
+
+/** A `job-done` an early start runs itself (`runJobDoneHook`): the same rule, behind the child it asks `spawn` for. */
+function jobDoneChild(argv: readonly string[], cwd: string, env: NodeJS.ProcessEnv): ChildProcess {
+  const [stdout, stderr] = [new PassThrough(), new PassThrough()]
+  const child = Object.assign(new EventEmitter(), { stdout, stderr, kill: () => false })
+  const settled = jobDone(argv, cwd, env).then(
+    r => {
+      stdout.end(r.stdout)
+      stderr.end(r.stderr)
+      return r.status
+    },
+    (error: Error) => void child.emit('error', error),
+  )
+  const drained = [stdout, stderr].map(s => new Promise(r => s.once('end', r)))
+  void Promise.all([settled, ...drained]).then(([code]) => child.emit('close', code, null))
+  return child as unknown as ChildProcess
+}
+const nodeSpawn = childProcess.spawn
+let ownHookChildRan = false
+childProcess.spawn = new Proxy(nodeSpawn, {
+  apply(target, self, params) {
+    const [, argv, options] = params as [string, readonly string[] | undefined, Rec | undefined]
+    if (!Array.isArray(argv) || !isJobDone(argv) || !ownHookChildRan) {
+      ownHookChildRan ||= Array.isArray(argv) && isJobDone(argv)
+      return Reflect.apply(target, self, params)
+    }
+    return jobDoneChild(argv, options!.cwd, options!.env)
+  },
+})
+syncBuiltinESMExports()
+after(() => {
+  childProcess.spawn = nodeSpawn
+  syncBuiltinESMExports()
+})
+
+/** Housekeeping starts once per test process; later runs find it done a moment ago (housekeeping-throttle.mts). */
+let housekept = false
+function throttleHousekeeping(env: Rec): void {
+  // The one real run finds a ledger to measure, as the later ones used to.
+  writeFileSync(join(env.KOVO_STATE_DIR, housekept ? 'housekeeping.last-run' : 'notes.jsonl'), '')
+  housekept = true
+}
+
+/** What `branch` would add to main: its files, its commits, its parent and main, in one git child. */
+const ADDS = `git diff --name-only "main...$1"; echo --; git log --format=%s "main..$1"; echo --
+git rev-parse "$1^" main`
+
 export async function run(f: Fixture, s: Scenario) {
+  throttleHousekeeping(f.env)
   const brief = join(f.root, 'brief.md')
   writeFileSync(brief, 'Write the fixture note under docs/.\n')
   const manifest = join(f.root, 'jobs.json')
@@ -169,12 +263,7 @@ export async function run(f: Fixture, s: Scenario) {
         tail: '',
       }
       if (opts.onJobDone) {
-        const hook = promisify(execFile)
-        const r = await hook('sh', ['-c', opts.onJobDone], {
-          cwd: f.repo,
-          env: jobDoneEnv(done, f.env),
-        })
-        stderr.write(r.stderr)
+        stderr.write(await runHook(f, opts.onJobDone, jobDoneEnv(done, f.env)))
       }
       out.push(done)
     }
@@ -182,13 +271,9 @@ export async function run(f: Fixture, s: Scenario) {
   }
   const land = async (branch: string) => {
     const stream = branch.slice('agents/'.length)
-    const main = f.git(f.repo, 'rev-parse', 'main')
-    enqueued[stream] = {
-      files: f.git(f.repo, 'diff', '--name-only', `main...${branch}`).split('\n').filter(Boolean),
-      commits: f.git(f.repo, 'log', '--format=%s', `main..${branch}`).split('\n').filter(Boolean),
-      parent: f.git(f.repo, 'rev-parse', `${branch}^`),
-      main,
-    }
+    const parts = gitScript({ cwd: f.repo, env: f.env }, ADDS, branch).split(/^--$/m)
+    const [files, commits, heads] = parts.map(p => p.split('\n').filter(Boolean))
+    enqueued[stream] = { files: files!, commits: commits!, parent: heads![0]!, main: heads![1]! }
     events.push(`enqueue:${stream}`)
     const l = s.landing?.[stream] ?? {}
     await l.when
