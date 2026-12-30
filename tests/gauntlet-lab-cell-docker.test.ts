@@ -7,8 +7,10 @@
  *   3. the production `LabRunner` attests a `fork` cell as forkable beside an unrelated container of the same host;
  *   4. it really forks that cell: a write in the fork never reaches the live cell.
  *
- * Gate: with `KOVO_REQUIRE_DOCKER_TESTS=1` a missing daemon or image FAILS; unset, it is a named skip. Case 4 boots
- * three more containers, so like every other suite that launches a real lab fork it runs only with that variable set.
+ * Gate: it runs only with `KOVO_REQUIRE_DOCKER_TESTS=1`, as every suite that starts containers does, and then a missing
+ * daemon or image FAILS. `gauntlet-lab-cell.test.ts` runs the same cells without an engine.
+ *
+ * @landing-docker-images node:24-bookworm-slim
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -47,12 +49,10 @@ after(() => rmSync(SCRATCH, { recursive: true, force: true }))
 // Stubbed live runs never mark this node busy for the real merge scheduler.
 process.env.KOVO_NODE_LOCKS_DIR = join(SCRATCH, 'node-locks')
 
-const gap = await docker('image', 'inspect', LAB_PROXY_IMAGE_DEFAULT).then(
-  () => null,
-  (err: Error) => `no docker daemon or no cached ${LAB_PROXY_IMAGE_DEFAULT}: ${err.message}`,
-)
-const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
-const skip = gap !== null && !REQUIRE_DOCKER ? gap : false
+const skip =
+  process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
+    ? false
+    : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
 
 const labCases = (await discoverCases(DEFAULT_CASES_DIR)).flatMap(gc => {
   const capability = capabilityOf(gc)
@@ -195,11 +195,7 @@ describe('gauntlet lab cells (docker)', { skip, concurrency: 2 }, () => {
     }
   })
 
-  const forkGate = {
-    skip: REQUIRE_DOCKER ? false : 'live lab fork: set KOVO_REQUIRE_DOCKER_TESTS=1 to run',
-    timeout: 180_000,
-  }
-  test('fork: a write in the fork never reaches the live cell', forkGate, async t => {
+  test('fork: a write in the fork never reaches the live cell', { timeout: 180_000 }, async t => {
     const { cell } = await cellOf('fg-race-over-debit-balance', 'vulnerable')
     const { runner, runId } = labRunner('fork')
     try {
