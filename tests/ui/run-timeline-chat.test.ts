@@ -11,6 +11,7 @@ import { openLoopTimeline } from '../../src/server/observability/loop-timeline.t
 import type { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import { eventsTable, openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
+import { settleUi } from './_gates.ts'
 import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -300,15 +301,33 @@ test('run timeline page: the chat', async t => {
   )
 
   await t.test(
-    'the arrow lists the failed turns, and a line opens the chat at its turn',
+    'the status lists the failed turns, and a line opens the chat at its turn',
     async () => {
       await page.goto(`${origin}/runs/${loopRunId}?open=continuous_loop`)
       const root = row('Root (30 turns)')
       await root.getByText('2 failed turns').waitFor()
       const lines = page.locator('[data-row][aria-level="3"]')
       assert.equal(await lines.count(), 0, 'closed at first')
-      await root.locator('[data-arrow]').click()
-      assert.equal(await chat.count(), 0, 'the arrow leaves the chat alone')
+      await checkLayout('failed-turns-closed')
+      const status = root.getByRole('button', { name: 'Show 2 failed turns', exact: true })
+      const isOpen = () => status.getAttribute('aria-expanded')
+      assert.equal(await isOpen(), 'false')
+      assert.equal(await root.locator('[data-arrow]').count(), 0)
+      const lookOf = () =>
+        status.evaluate(el => {
+          const { cursor, backgroundColor } = getComputedStyle(el)
+          return { cursor, backgroundColor }
+        })
+      const calm = await lookOf()
+      await status.hover()
+      await settleUi(page)
+      assert.equal(calm.cursor, 'pointer')
+      assert.notEqual((await lookOf()).backgroundColor, calm.backgroundColor, 'a hover state')
+      await status.click()
+      await lines.first().waitFor()
+      assert.equal(await isOpen(), 'true')
+      assert.equal(await chat.count(), 0, 'the status leaves the chat alone')
+      assert.deepEqual(inUrl(), [null, null])
       assert.deepEqual(await lines.locator('[aria-colspan="3"]').allTextContents(), [
         'Turn 3Error (unclassified)',
         'Turn 5HUNG_UP (unclassified)',
@@ -345,8 +364,55 @@ test('run timeline page: the chat', async t => {
       assert.equal(await root.getAttribute('aria-expanded'), 'false')
       await page.keyboard.press('ArrowRight')
       await lines.first().waitFor()
+      await status.click()
+      await lines.first().waitFor({ state: 'detached' })
+      assert.equal(await isOpen(), 'false')
     },
   )
+
+  await t.test('the rest of the row opens the chat and leaves the list as it is', async () => {
+    const root = row('Root (30 turns)')
+    const lines = page.locator('[data-row][aria-level="3"]')
+    for (const [open, count] of [
+      ['continuous_loop', 0],
+      ['continuous_loop.root', 2],
+    ] as const)
+      for (const cell of [0, 2, 3]) {
+        await page.goto(`${origin}/runs/${loopRunId}?open=${open}`)
+        await root.waitFor()
+        assert.equal(await lines.count(), count, 'a link says which lists are open')
+        await root.getByRole('gridcell').nth(cell).click()
+        await chat.waitFor()
+        assert.equal(inUrl()[0], 'root')
+        assert.equal(await lines.count(), count)
+        assert.equal(new URL(page.url()).searchParams.get('open'), open)
+      }
+  })
+
+  await t.test('by keyboard, Tab goes to the status, and Enter and Space press it', async () => {
+    await page.goto(`${origin}/runs/${loopRunId}?open=continuous_loop`)
+    const root = row('Root (30 turns)')
+    const status = root.getByRole('button', { name: 'Show 2 failed turns', exact: true })
+    const lines = page.locator('[data-row][aria-level="3"]')
+    await root.focus()
+    await page.keyboard.press('Tab')
+    const isFocused = () => status.evaluate(el => el === document.activeElement)
+    for (const key of ['Enter', 'Space']) {
+      assert.equal(await isFocused(), true)
+      await page.keyboard.press(key)
+      await lines.first().waitFor()
+      assert.equal(await status.getAttribute('aria-expanded'), 'true')
+      assert.equal(await isFocused(), true)
+      await page.keyboard.press(key)
+      await lines.first().waitFor({ state: 'detached' })
+      assert.equal(await status.getAttribute('aria-expanded'), 'false')
+    }
+    assert.equal(await chat.count(), 0, 'no key opened the chat')
+    await page.keyboard.press('Shift+Tab')
+    await page.keyboard.press('Enter')
+    await chat.waitFor()
+    assert.equal(await lines.count(), 0, 'on the row, Enter opens the chat')
+  })
 
   await t.test('a live run adds turns below, followed only from the bottom', async () => {
     const live = loopRecorder(eventsTable(dataDir), dataDir, liveRunId)

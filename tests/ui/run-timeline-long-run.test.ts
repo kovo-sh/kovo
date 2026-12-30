@@ -93,7 +93,7 @@ test('run timeline page: a long run', async t => {
       }
       await page.goto(`${origin}/runs/${failingRunId}?open=continuous_loop`)
       await row('Root (400 turns)').getByText('some turns failed').waitFor()
-      await row('Root (400 turns)').locator('[data-arrow]').click()
+      await row('Root (400 turns)').getByRole('button', { name: 'Show 1 failed turn' }).click()
       await line.getByText('Used Kovo’s proof tools the wrong way').click()
       await untilTurnInUrl(12)
       await check()
