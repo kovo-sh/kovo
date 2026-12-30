@@ -36,6 +36,7 @@ import {
   hydrateTenancyCanaryInput,
   kisFactOf,
   readKernelInputSnapshot,
+  sanitizeKernelInputSnapshot,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { KIS_INLINE_ONLY } from '../src/server/verify/replay/kis-v3-store-codec.ts'
@@ -181,9 +182,30 @@ describe('the capsule replays the sealed route', () => {
     assert.equal(codeOf('k1b-unauth-unserved-trailing-token-fp'), UNDECLARED)
   })
 
+  test('a token spelled like a declared word stays bound to its issuance once sanitized', () => {
+    const { victimSetupExchange: setup } = tp
+    assert.ok(setup)
+    const issued = { ...(setup.responseJson as object), access_token: 'documents' }
+    const reply = { responseJson: issued, responseBody: JSON.stringify(issued) }
+    const word = { ...tp, victimSetupExchange: { ...setup, ...reply } }
+    const twin = pinned('r305-k1b-declared-literal-reused-in-param-slot-fp')
+    // Under this field name only the token's match with the path refuses the round: a split one would confirm.
+    const named = { ...twin, victimSetupExchange: { ...twin.victimSetupExchange!, ...reply } }
+    for (const [name, input, rejectedBy] of [
+      ['TP: only the declared position holds it', word, null],
+      ['CLEAN: a parameter holds it too', twin, ISSUED],
+      ['CLEAN: the same under another field name', named, ISSUED],
+    ] as const) {
+      assert.equal(evaluateAnonymousPrivateRead(input).rejectedBy, rejectedBy, name)
+      const sanitized = sanitizeKernelInputSnapshot(stored(input))
+      const replayed = evaluateAnonymousPrivateRead(hydrateTenancyCanaryInput(sanitized))
+      assert.equal(replayed.rejectedBy, rejectedBy, name)
+    }
+  })
+
   test('a malformed route refuses the capsule', () => {
     const s = stored()
-    for (const bad of ['share', [], [1], [''], ['a/b'], null]) {
+    for (const bad of ['share', [], [1], ['share'], [null], [true, 'share'], null]) {
       const claims = { ...s.claims, declaredProbeRoute: bad }
       const read = readKernelInputSnapshot(JSON.stringify({ ...s, claims }), KIS_INLINE_ONLY)
       assert.deepEqual(read, { ok: false, reason: 'invalid_capsule' }, JSON.stringify(bad))

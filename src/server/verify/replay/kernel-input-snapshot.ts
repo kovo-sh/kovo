@@ -558,7 +558,7 @@ export function captureTenancyCanarySnapshot(
       ...(w ? { secondaryFkAttachWitness: ownFkWitnessClaimOf(w) } : {}),
       ...windowPremises(input),
       ...encodeKisTenantHierarchy(input.tenantHierarchy),
-      ...encodeKisDeclaredProbeRoute(input.declaredProbeRoute),
+      ...encodeKisDeclaredProbeRoute(input.declaredProbeRoute, input.probeExchange.path),
     },
   })
 }

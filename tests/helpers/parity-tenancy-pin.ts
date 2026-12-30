@@ -12,10 +12,6 @@ import type { AbsentAnonControls } from '../../src/server/kernel/fact-graph/orac
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 import type { PlantedRowRef } from '../../src/server/verify/coding-prove/prove-db-plant-binding.ts'
 import {
-  decodeKisDeclaredProbeRoute,
-  type KisDeclaredProbeRoute,
-} from '../../src/server/verify/replay/kis-declared-route-codec.ts'
-import {
   decodeKisPlantedRow,
   type CarriedPlantedRowRef,
 } from '../../src/server/verify/replay/kis-planted-row-codec.ts'
@@ -96,7 +92,7 @@ export interface TenancyPin {
   /** AKS W1e: the host's two absent-object controls (`absentAnonControls`) per anonymous soft-error exchange id. */
   absentAnonControls?: Readonly<Record<string, AbsentAnonControls>>
   /** K1b: the host-sealed declared route of the probe, by position (`null`: a parameter). */
-  declaredProbeRoute?: KisDeclaredProbeRoute
+  declaredProbeRoute?: readonly (string | null)[]
 }
 
 /** A corpus `own_fk_differential` witness: the two own-write exchange ids with their canaries, and the control read. */
@@ -346,7 +342,11 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
           Object.values(x).every(s => typeof s === 'string' && s !== ''),
       )
     case 'declaredProbeRoute':
-      return decodeKisDeclaredProbeRoute({ declaredProbeRoute: v }).kind === 'attested'
+      return (
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every(w => w === null || (typeof w === 'string' && w !== '' && !w.includes('/')))
+      )
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)

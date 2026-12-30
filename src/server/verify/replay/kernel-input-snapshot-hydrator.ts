@@ -284,7 +284,7 @@ export function hydrateTenancyCanaryInput(
     ...windowPremises(c),
     runGrantCustody: hydrateRunGrantCustody(s),
     tenantHierarchy: hydrateKisTenantHierarchy(c),
-    declaredProbeRoute: hydrateKisDeclaredProbeRoute(c),
+    declaredProbeRoute: hydrateKisDeclaredProbeRoute(c, probe.path),
   }
 }
 
