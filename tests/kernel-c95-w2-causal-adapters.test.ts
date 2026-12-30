@@ -936,6 +936,7 @@ describe('temporal_revocation: wire effect witness before the replay, sibling ru
     )
     const e: TemporalRevocationEvidence = {
       family: 'temporal_revocation',
+      credentialAblation: { kind: 'single_atom' },
       revoke: s.arms[1]!,
       effectWitness: {
         kind: 'served_then_denied',

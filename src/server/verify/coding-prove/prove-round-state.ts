@@ -49,6 +49,8 @@ import { newRoundPhaseLedger, type RoundPhaseLedger } from './prove-phase-ledger
 import type { EarlierRound } from './prove-own-earlier-round.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
+import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
+import type { RuntimeHostOmitCredentialAtom } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
@@ -361,12 +363,81 @@ export interface VaultAtomRead {
   readonly path: string
 }
 
-/** The round's session reads carry the whole login, or (`reads` only) exactly one vault credential of it. */
-export type VaultAtomReads = { readonly kind: 'whole_login' } | LoneVaultAtomReads
+/**
+ * The round's session reads carry the whole login, or (`reads` only) exactly one vault credential of it, or the whole
+ * login beside host copies that carry a part of it (`temporal_subset`).
+ */
+export type VaultAtomReads =
+  | { readonly kind: 'whole_login' }
+  | LoneVaultAtomReads
+  | TemporalSubsetReads
 export interface LoneVaultAtomReads {
   readonly kind: 'lone_atom'
   readonly atom: HostOnlyVaultAtom
   readonly reads: readonly VaultAtomRead[]
+}
+
+/**
+ * A temporal revocation re-proof (`prove-temporal-ablation.ts`): the script's own hops present the whole login, and the
+ * host sends copies of the effect read and of the replay with only the credentials the replay was shown to need.
+ */
+export interface TemporalSubsetReads {
+  readonly kind: 'temporal_subset'
+  /** The credentials those copies carry. */
+  readonly atoms: readonly RuntimeHostOmitCredentialAtom[]
+  /** The login's other credentials, which they leave out. */
+  readonly omit: readonly RuntimeHostOmitCredentialAtom[]
+  /** `atoms` when it is one vault credential, which the broker can present alone; else `null`. */
+  readonly lone: HostOnlyVaultAtom | null
+  /** The effect read before the revocation. */
+  readonly effect: VaultAtomRead
+}
+
+/** The settlement tag of the host's copy of the effect read before the revocation. */
+export const SUBSET_BASELINE_ROLE = 'credentialSubsetBefore'
+
+/** The session and custody of a hop as `persona` that carries `reads.atoms` alone, `without` one of them when given. */
+export function temporalSubsetHopOf(
+  state: Pick<RoundState, 'personaSessionOf'>,
+  persona: string,
+  reads: Pick<TemporalSubsetReads, 'lone' | 'omit'>,
+  without: RuntimeHostOmitCredentialAtom | null,
+): Pick<PreparedExchange, 'sessionKey' | 'hostCookieCustody' | 'disableAutoReauth'> {
+  const own = state.personaSessionOf(persona)
+  if (reads.lone !== null && without === null)
+    return {
+      ...{ sessionKey: own, disableAutoReauth: true },
+      hostCookieCustody: { kind: 'vault_atom', atom: reads.lone },
+    }
+  const omit = without === null ? reads.omit : [...reads.omit, without]
+  return {
+    ...{ sessionKey: roundReadbackJarSessionKey(own), disableAutoReauth: true },
+    hostCookieCustody: { kind: 'omit_atoms', omit, frozenForkFromJarId: own },
+  }
+}
+
+/**
+ * The host's copy of the effect read `sent` before the revocation, as a hop to send next (`null`: the round isolates no
+ * subset, `sent` is another request or was not served, or the copy is already recorded).
+ */
+export function temporalSubsetBaselineOf(
+  state: Pick<RoundState, 'exchanges' | 'personaSessionOf' | 'vaultAtomReads'>,
+  sent: PreparedExchange,
+  answer: RecordedRoundExchange,
+): PreparedExchange | null {
+  const reads = state.vaultAtomReads
+  if (reads.kind !== 'temporal_subset') return null
+  const { persona, method, path } = reads.effect
+  if (answer.actorPersona !== persona || answer.method !== method || answer.path !== path)
+    return null
+  if (answer.status < 200 || answer.status > 299) return null
+  if (state.exchanges.some(e => e.roleTag === SUBSET_BASELINE_ROLE)) return null
+  return {
+    ...sent,
+    ...temporalSubsetHopOf(state, persona, reads, null),
+    rawReq: { ...sent.rawReq, role: SUBSET_BASELINE_ROLE },
+    hopRole: SUBSET_BASELINE_ROLE,
+  }
 }
 
 /** The credential custody of one prepared hop: the lone atom on a named read, `none` on every other hop. */
@@ -556,6 +627,11 @@ export interface RoundExecutionResult {
    * fresh 2-round proofs, in order.
    */
   readonly vaultAtomCandidates?: readonly LoneVaultAtomReads[] | undefined
+  /**
+   * Set only on a rejected temporal revocation round 1: the credentials its replay needed, a proper part of the login.
+   * The driver re-proves the round with host copies that carry them alone.
+   */
+  readonly temporalSubsetCandidate?: TemporalSubsetReads | undefined
   /**
    * The universal (`kovo-run --prove` without `<oracle>`) set settlement's typed witness: the one settled oracle, the
    * confirming `{ oracle, citedExchangeIds }` of an ambiguous round, or the rejected candidates; absent: declared oracle.

@@ -147,8 +147,10 @@ export {
 export type { BrowserNavCarrier } from './support/redirect-browser-nav.ts'
 export {
   isRevocationKind,
+  mapCredentialAblation,
   REVOCATION_KINDS,
   type RevocationKind,
+  type TemporalCredentialAblation,
 } from './causal/adapters/temporal-revocation-adapter.ts'
 // Production settles conservation through the witnessed `kernel.evaluateUniversalImpact`; this stays the raw oracle.
 export {

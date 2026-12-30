@@ -16,7 +16,13 @@ import {
   type CrossTenantDeltaRequest,
   type VisibilityDenial,
 } from '../../kernel/index.ts'
-import { isReadReplayEffect, isRevocationScope, scopeArmIds } from './kis-causal-temporal.ts'
+import {
+  ablationArmIds,
+  isCredentialAblation,
+  isReadReplayEffect,
+  isRevocationScope,
+  scopeArmIds,
+} from './kis-causal-temporal.ts'
 import {
   isAnchor,
   isCanaryCustody,
@@ -531,6 +537,7 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         witness &&
         isStr(v.postRevokeReplay) &&
         isRevocationScope(v.revocationScope) &&
+        isCredentialAblation(v.credentialAblation) &&
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isReadReplayEffect(v.effect))
       )
@@ -738,7 +745,15 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
     case 'blind_exec':
       return claims(c.probe, null, [c.literalControl])
     case 'temporal_revocation':
-      return claims(c.postRevokeReplay, c.revoke, scopeArmIds(c.revocationScope), [c.control.ctrl])
+      return claims(
+        c.postRevokeReplay,
+        c.revoke,
+        [
+          ...scopeArmIds(c.revocationScope),
+          ...ablationArmIds(c.credentialAblation ?? { kind: 'single_atom' }),
+        ],
+        [c.control.ctrl],
+      )
     case 'jwt_oauth_bypass':
       return claims(c.probe, null, [], [c.control.ctrl])
     case 'mixed_op_race':
