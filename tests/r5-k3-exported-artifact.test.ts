@@ -373,6 +373,80 @@ describe('R5B-NA-01: a queued export binds a sequential integer job id', () => {
   })
 })
 
+describe('a queued export names its job only on a job-id carrier', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const OTHER = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const POLL = `/api/jobs/${JOB}`
+  const body = (o: object): string => JSON.stringify({ status: 'queued', ...o })
+  const headers = (extra: Readonly<Record<string, string>>): Patches => ({
+    trigger: { responseHeaders: { ...JSON_CT, ...extra } },
+  })
+
+  it('confirms every carrier of the real job id: a link, a keyed id, a Location, a bare or an HTML body', () => {
+    for (const named of [
+      { job: POLL },
+      { statusUrl: `${ORIGIN}${POLL}` },
+      { job: JOB },
+      { jobId: JOB, traceId: OTHER },
+      { job_id: JOB },
+      { data: { job: { id: JOB } } },
+      { taskId: JOB },
+    ])
+      confirms(queued(body(named), POLL), JSON.stringify(named))
+    confirms(queued(body({ job: POLL }), `${POLL}.json`))
+    confirms(queued(body({ job: JOB }), `/api/status?job=${JOB}`))
+    confirms(queued(body({}), POLL, headers({ location: POLL })))
+    confirms(queued(JSON.stringify(JOB), POLL))
+    confirms(queued(`<a href="${POLL}">status</a>`, POLL))
+    for (const named of [{ job: 318 }, { export_job_id: 318 }, { id: 318 }, { taskID: 318 }])
+      confirms(queued(body({ ...named, retryAfter: 5 }), '/api/export-jobs/318'))
+  })
+
+  it('an id only another response header carries names no job', () => {
+    for (const name of ['referrer-policy', 'cache-control', 'etag', 'x-request-id'])
+      rejects(queued(body({}), POLL, headers({ [name]: JOB })), 'export_job_unbound', name)
+  })
+
+  it('an unrelated opaque value, or another id beside the named job, names no job', () => {
+    rejects(queued(body({ checksum: OTHER }), `/api/jobs/${OTHER}`), 'export_job_unbound')
+    for (const job of [{ jobId: JOB }, { job: POLL }])
+      rejects(
+        queued(body({ ...job, traceId: OTHER }), `/api/jobs/${OTHER}`),
+        'export_job_unbound',
+        JSON.stringify(job),
+      )
+  })
+
+  it('a coincident number names no job', () => {
+    for (const count of [
+      { retryAfter: 5 },
+      { paid: 5 },
+      { PAID: 5 },
+      { jobs: 5 },
+      { exportRows: 5 },
+    ])
+      rejects(queued(body(count), '/api/jobs/5'), 'export_job_unbound', JSON.stringify(count))
+    rejects(queued(body({ jobId: JOB, batchId: 5 }), '/api/jobs/5'), 'export_job_unbound')
+  })
+
+  it('an opaque id a prior owner Location already showed names no job', () => {
+    const plant = { responseHeaders: { ...JSON_CT, location: POLL } }
+    rejects(queued(body({ job: POLL }), POLL, { plant }), 'export_job_unbound')
+  })
+})
+
+describe('an untagged probe custody fails closed', () => {
+  it('never reads the scope of a custody that names no kind', () => {
+    const req = sync()
+    confirms(req)
+    const { scope } = req.probeCustody as Extract<Request['probeCustody'], { kind: 'anonymous' }>
+    for (const custody of [{ scope }, { kind: 'forged', scope }, { kind: 'anonymous' }]) {
+      const probeCustody = custody as unknown as Request['probeCustody']
+      rejects({ ...req, probeCustody }, 'artifact_probe_custody_untagged', JSON.stringify(custody))
+    }
+  })
+})
+
 interface ArtifactPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
@@ -388,6 +462,9 @@ for (const [id, side] of [
   ['r305-r5k3-export-guest-fp', 'fp'],
   ['r305-r5k3-export-job-tp', 'tp'],
   ['r305-k1-exported-artifact-poll-chosen-id-fp', 'fp'],
+  ['r305-k1-export-names-job-id-response-header-fp', 'fp'],
+  ['r305-k1-export-names-job-id-metadata-id-fp', 'fp'],
+  ['r305-k1-export-names-job-id-json-numeral-fp', 'fp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),

@@ -90,7 +90,8 @@ function probeCustody(
     const anonProbeDenied = idOf(cite, custody.anonProbeDenied)
     return { ...custody, anonProbeDenied, ...refusals(custody, cite) }
   }
-  const scope = custody?.scope
+  if (custody?.kind !== 'anonymous') return c
+  const scope: typeof custody.scope | undefined = custody.scope
   return scope?.kind === 'cross_tenant_refused'
     ? { kind: 'anonymous', scope: { kind: scope.kind, ...refusals(scope, cite) } }
     : c
