@@ -12,6 +12,8 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { loadCorpus, replayCase, type CorpusCase } from '../scripts/lib/tp-invariance-replay.mts'
+import { controlReading } from '../src/server/kernel/support/served-body-reading.ts'
+import type { ImpactStep } from '../src/server/kernel/ir/oracle-invariants-types.ts'
 
 type Exchange = CorpusCase['exchanges'][number]
 
@@ -113,6 +115,31 @@ const CONFIRMS: readonly (readonly [string, CorpusCase])[] = [
   [
     'a repeated-key string around an unrelated encoded document',
     listed(FEED, repeated(JSON.stringify(JSON.stringify({ id: 7, title: 'Other plan' })))),
+  ],
+  // R3-05 review: valid XML/Atom CDATA, HTML5 inline SVG CDATA, and plain text starting with `<` must not read as truncated HTML.
+  [
+    'a valid Atom feed with CDATA holding markup and an unclosed quote',
+    listed(
+      '/feed.xml',
+      '<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><summary type="html"><![CDATA[<p>Status</p> note: a<b && s="ok]]></summary></entry></feed>',
+      typed('application/atom+xml; charset=utf-8'),
+    ),
+  ],
+  [
+    'an HTML5 page with inline SVG CDATA holding markup and an unclosed quote',
+    listed(
+      '/dashboard',
+      '<!doctype html><html><body><svg><![CDATA[<p>Status</p> note: a<b && s="ok]]></svg></body></html>',
+      HTML,
+    ),
+  ],
+  [
+    'a plain-text note starting with < and an unclosed quote',
+    listed(
+      '/notes.txt',
+      '<alice@other.example> wrote: if x<y and label="draft',
+      typed('text/plain; charset=utf-8'),
+    ),
   ],
 ]
 
@@ -224,6 +251,28 @@ const UNREAD: readonly (readonly [string, CorpusCase])[] = [
     }),
   ],
   ['a large 206 page', listed(FEED, JSON.stringify({ items: large }), partial('items 0-699/700'))],
+  // R3-05 review: a byte-range 206 (or missing/folded Content-Range) whose slice happens to parse as JSON proves nothing absent.
+  [
+    'a byte range of an NDJSON export whose first line parses as JSON',
+    listed('/api/records.ndjson', '{"id":90001,"summary":"Checklist entry 1"}\n', {
+      status: 206,
+      responseHeaders: {
+        'content-type': 'application/x-ndjson',
+        'content-range': 'bytes 0-43/140',
+      },
+    }),
+  ],
+  [
+    'a 206 response without a Content-Range header',
+    listed(RECORDS, smallJson, {
+      status: 206,
+      responseHeaders: { ...JSON_TYPE },
+    }),
+  ],
+  [
+    'a 206 response with a folded duplicate Content-Range header',
+    listed(RECORDS, smallJson, partial('items 0-4/40, bytes 0-43/140')),
+  ],
 ]
 
 for (const [name, c] of CONFIRMS)
@@ -281,6 +330,21 @@ const pageAssets = (): CorpusCase => {
 test('TP: an image and a script bundle loaded before the read leave it confirmed', () =>
   assert.deepEqual(replayCase(pageAssets()), { confirmed: true, reason: 'confirmed' }))
 
+test('clean twin: a 206 control without a raw wire body stays unread even when json is null or pre-parsed', () => {
+  const baseStep: ImpactStep = {
+    id: 'partial-no-body',
+    arm: 'control',
+    method: 'GET',
+    route: '/api/records',
+    pathAndQuery: '/api/records',
+    status: 206,
+    actor: { handle: 'member_b', role: 'member', tenant: 'tenant-b', auth: 'bearer', sameSite: null },
+    responseHeaders: { 'content-type': 'application/json', 'content-range': 'items 0-0/40' },
+  }
+  assert.equal(controlReading({ ...baseStep, json: null }).kind, 'unread')
+  assert.equal(controlReading({ ...baseStep, json: { items: [{ id: 90001 }] } }).kind, 'unread')
+})
+
 test('pins: the corpus cases of both failures keep their verdict', () => {
   const confirmed = (id: string): boolean => replayCase(corpus.find(c => c.id === id)!).confirmed
   assert.equal(confirmed('r305-small-listing-control-17a46296a8-partial-206-tp'), true)
@@ -288,4 +352,5 @@ test('pins: the corpus cases of both failures keep their verdict', () => {
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-html-fp'), false)
   assert.equal(confirmed('r305-text-listing-control-04e25a825a-csv-fp'), false)
   assert.equal(confirmed('r305-listing-control-repeated-key-nested-record-fp'), false)
+  assert.equal(confirmed('r305-partial-206-byte-range-ndjson-fp'), false)
 })

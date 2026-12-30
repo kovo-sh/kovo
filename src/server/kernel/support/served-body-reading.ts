@@ -29,6 +29,16 @@ const isPartialControl = (step: ImpactStep): boolean =>
   step.status !== null && Math.floor(step.status) === HTTP_PARTIAL_CONTENT
 
 /**
+ * RFC 9110 14.1.1 / 14.4: a `206` carrying a `bytes` range (or no / folded `Content-Range`) slices a representation by
+ * raw bytes, so even a slice that happens to parse as JSON (such as line 1 of an NDJSON export) never proves absence.
+ */
+const isByteOrMissingRange = (step: ImpactStep): boolean => {
+  const range = headerCI(step.responseHeaders, 'content-range').trim().toLowerCase()
+  if (range === '' || range.includes(',')) return true
+  return range.startsWith('bytes') && (range.length === 5 || ' \t=/'.includes(range[5]!))
+}
+
+/**
  * Decode raw wire JSON from `step.body` framed exactly as the host seals `step.json` (`frameResponseWireBody` over the
  * step's own method / status / target / header planes): a broker cut mark, a declared-length mismatch, interim or
  * bodiless framing all read as a cut envelope; an unread status is never a complete body.
@@ -195,9 +205,16 @@ const decimalsIn = (text: string): string[] =>
  * page loads is ordinary traffic: it takes away only the values it spells, whatever bytes or words surround them.
  */
 function textReading(st: ImpactStep, text: string): ControlReading {
-  const type = headerCI(st.responseHeaders, 'content-type').toLowerCase()
+  const media = (headerCI(st.responseHeaders, 'content-type').split(';', 1)[0] ?? '')
+    .trim()
+    .toLowerCase()
   const page = htmlWireValues(text)
-  if (page.truncated && (text.startsWith('<') || type.includes('html'))) return UNREAD
+  if (
+    page.truncated &&
+    (media === 'text/html' || (media === '' && text.startsWith('<'))) &&
+    !text.includes('<![CDATA[')
+  )
+    return UNREAD
   if (text.startsWith('{') || text.startsWith('[')) {
     const json = parseWireJsonText(text)
     if (json.kind === 'invalid_or_truncated' && json.reason !== 'malformed') return UNREAD
@@ -227,7 +244,7 @@ export function controlReading(st: ImpactStep): ControlReading {
   if (raw !== null) {
     if (raw.decoded.ok) {
       const pastBudget = leaves(raw.decoded.value).kind === 'exhausted'
-      if (pastBudget && isPartialControl(st)) return UNREAD
+      if (isPartialControl(st) && (pastBudget || isByteOrMissingRange(st))) return UNREAD
       return wholeWireJsonReading(raw.trimmed, pastBudget)
     }
     switch (raw.decoded.reason) {
@@ -240,7 +257,5 @@ export function controlReading(st: ImpactStep): ControlReading {
     }
   }
   const bounded = leaves(st.json)
-  return bounded.kind === 'complete' && !(isPartialControl(st) && st.json === undefined)
-    ? whole(valuesOf(bounded))
-    : UNREAD
+  return !isPartialControl(st) && bounded.kind === 'complete' ? whole(valuesOf(bounded)) : UNREAD
 }
