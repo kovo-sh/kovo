@@ -231,11 +231,20 @@ const KERNEL = {
 /** The codes this registry classifies for every oracle: one that emits such a code excludes it from its own union. */
 export type RbacRegisteredRejectCode = keyof typeof KERNEL | keyof typeof REFUTED
 
+const HOST = {
+  // intra_tenant_rbac settlement (`rbac.choreography.ts`): no member-role probe exchange; never judged.
+  missing_member_probe: 'inconclusive',
+  // The target did not serve the member-role probe. The lead class stays admissible: the wire selector still decides
+  // from the sealed answer (a committed redirect is no served probe, yet it may carry a live effect).
+  rbac_probe_not_served: 'premise_gap',
+} as const satisfies Record<string, NonRefutedRejectClass>
+
 /** The codes of a round that showed no role gate to bypass: their hint adds the non-AuthZ pivot (`prove-host-gap.ts`). */
 export const RBAC_PIVOT_CODES = [
   'missing_role_restriction_premise',
   'missing_privileged_control',
-] as const satisfies readonly (keyof typeof KERNEL)[]
+  'rbac_probe_not_served',
+] as const satisfies readonly (keyof typeof KERNEL | keyof typeof HOST)[]
 
 /**
  * Same-tenant role reject codes: the retired `intra_tenant_rbac` lattice's (only recorded rounds still carry them), the C59-M2
@@ -245,9 +254,6 @@ export const RBAC_PIVOT_CODES = [
 export const RBAC_REJECT_CODES: OracleRejectCodes = {
   registry: 'rbac',
   kernel: KERNEL,
-  host: {
-    // intra_tenant_rbac settlement (`rbac.choreography.ts`): no member-role probe exchange; never judged.
-    missing_member_probe: 'inconclusive',
-  },
+  host: HOST,
   refuted: REFUTED,
 }

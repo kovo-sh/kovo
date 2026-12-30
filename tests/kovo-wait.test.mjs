@@ -607,6 +607,10 @@ test('the admin script in the terminal of the user: done, or ended with an error
     assert.equal(out.data.next.command, SETUP)
     await sameAsStatus(h, out)
     assert.equal((await wait(h)).data.message, said, 'also when it was over before')
+    writeFileSync(enableEnded, '')
+    const byHand = await wait(h, () => writeFileSync(enableEnded, `${code}\n`), { args: [] })
+    const line = 'Kovo waits for the admin script that you run. Ctrl+C ends only this wait.\n'
+    assert.equal(byHand.stderr, line)
   }
 })
 

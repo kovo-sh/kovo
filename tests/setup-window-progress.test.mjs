@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { readJob } from '../packages/cli/src/background-job.mjs'
+import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import {
   downloadAmount,
   imageArchivePath,
@@ -18,7 +18,8 @@ import {
 import { feedDistro } from '../packages/cli/src/runtime/windows.mjs'
 import { provisionDistro } from '../packages/cli/src/runtime/windows-distro.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
-import { loadImages, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
+import { identityOf } from '../packages/cli/src/process-identity.mjs'
+import { labJobName, loadImages, runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { resolveStackConfig } from '../packages/cli/src/stack.mjs'
 import {
   elapsedText,
@@ -335,7 +336,7 @@ function drawingProcess(t, then) {
     import { writeSync } from 'node:fs'
     import { stepLines } from ${JSON.stringify(url.href)}
     const screen = { kind: 'console', columns: () => 80, rows: () => 25, marks: ${JSON.stringify(ASCII)} }
-    const steps = stepLines({ screen, print: text => writeSync(1, text + '\\n'), margin: '', now: Date.now })
+    const steps = stepLines({ screen, print: text => writeSync(1, text + '\\n'), margin: '', now: Date.now, goesOn: 'The job goes on.' })
     steps.begin({ line: '', head: '[3/7]', title: 'Starting Kovo (minutes)' })
     ${then}`
   const { child, output } = startForTest(
@@ -360,6 +361,18 @@ test(
     waiting.child.kill('SIGINT')
     const stopped = await waiting.ended
     assert.equal(stopped.signal, 'SIGINT')
+    const withJob = drawingProcess(t, 'steps.hasJob(); setTimeout(() => {}, 60_000)')
+    await withJob.drew
+    withJob.child.kill('SIGINT')
+    const left = await withJob.ended
+    assert.equal(left.signal, 'SIGINT')
+    const goesOn = fakeConsole({ columns: 80 })
+    goesOn.write(left.out)
+    assert.equal(goesOn.cursor(), true)
+    assert.match(
+      goesOn.shown().join('\n'),
+      /^> {2}\[3\/7\] Starting Kovo - goes on in the background \(\d s so far\)\nThe job goes on\.$/m,
+    )
     const thrown = await drawingProcess(t, "throw new Error('broken')").ended
     assert.equal(thrown.code, 1)
     for (const { out } of [stopped, thrown]) {
@@ -735,4 +748,146 @@ test('a step that fails says so in its own line, and the reason follows under it
   assert.match(shown.slice(at + 1).join(' '), /port 8000 is in use/)
   assert.ok(shown.every(line => line.length < 60))
   assert.equal(w.screen.cursor(), true)
+})
+
+// ---- `kovo lab boot`
+
+/** `kovo lab boot` over a clock that runs only while it waits, in a terminal or for an agent. `boot` is the work of its job. */
+function labTerminal(t, boot) {
+  const h = harness(t)
+  const file = join(h.repo, '.kovo', 'lab.compose.yml')
+  mkdirSync(dirname(file))
+  writeFileSync(file, 'services: {}\n')
+  writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
+  let now = Date.now()
+  let asked = 0
+  const starts = []
+  let over = false
+  t.after(() => (over = true))
+  const until = async ms => {
+    const end = now + ms
+    while (now < end && !over) await new Promise(resolve => setImmediate(resolve))
+  }
+  const { labBoot } = h.setup
+  Object.assign(h.setup, {
+    labBoot: async (ctx, input) => {
+      starts.push(input.composeFile)
+      return boot({ ...input, until, healthy: () => labBoot(ctx, input) })
+    },
+    askLabVendors: async () => void (asked += 1),
+    spawnJob: (ctx, deps) => async (home, name, task, startedAt) => {
+      void runJobTask(ctx, home, name, task, deps, startedAt)
+      return process.pid
+    },
+  })
+  const sleep = async ms => {
+    now += ms
+    await new Promise(resolve => setImmediate(resolve))
+  }
+  const run = (...args) => h.cli(['lab', 'boot', ...args], { now: () => now, sleep })
+  return { h, run, until, starts, asked: () => asked }
+}
+
+const longBoot = async ({ onProgress, until, healthy }) => {
+  onProgress({ label: 'building web', step: 2, total: 6 })
+  await until(40_000)
+  onProgress({ label: 'waiting for the app', step: 5, total: 6 })
+  await until(30_000)
+  return healthy()
+}
+
+test('a lab boot in a terminal waits for as long as the boot takes, with the progress lines of setup', async t => {
+  const lab = labTerminal(t, longBoot)
+  const out = await lab.run()
+  assert.equal(out.code, 0, out.stderr)
+  assert.match(
+    out.stderr,
+    /^\[kovo\] Starting the app in the lab \(typically a few minutes\)\n {3}building web\n {3}waiting for the app\nok \[kovo\] Starting the app in the lab - 1 min \d+ s\n$/,
+  )
+  assert.match(out.stdout, /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./)
+  assert.doesNotMatch(out.stdout + out.stderr, /in progress|Check again|--json/)
+  assert.deepEqual([lab.starts.length, lab.asked()], [1, 1])
+})
+
+test('with --json a lab boot reports the job as before, and never waits for it', async t => {
+  const lab = labTerminal(t, longBoot)
+  const { envelope } = await lab.run('--json')
+  const { startedAt } = envelope.data.job
+  assert.deepEqual(
+    { ...envelope, telemetry: null },
+    {
+      ...{ schemaVersion: 'kovo.agent/v1', command: 'lab boot', status: 'ok', exitCode: 0 },
+      data: {
+        job: {
+          kind: 'running',
+          progress: { label: 'building web', step: 2, total: 6 },
+          startedAt,
+        },
+        source: { kind: 'not_copied' },
+        labRepo: { source: 'cwd', path: lab.h.repo },
+        message:
+          'Lab boot in progress: building web (step 2 of 6). Run `kovo wait --json`: it ends as soon as there is ' +
+          `something for you to do. Lab folder: ${lab.h.repo}.`,
+      },
+      warnings: [],
+      remediation: [
+        {
+          code: 'next_step',
+          message: 'Wait until it is over or needs you',
+          command: 'kovo wait --json',
+        },
+      ],
+      telemetry: null,
+    },
+  )
+  assert.equal(lab.asked(), 0)
+  // A person who looks at the same boot joins it.
+  const out = await lab.run()
+  assert.equal(out.code, 0, out.stderr)
+  assert.match(out.stdout, /^The lab is healthy/)
+  assert.equal(lab.starts.length, 1)
+})
+
+test('a lab boot that fails in a terminal ends its line, then the logs and the reason follow', async t => {
+  const lab = labTerminal(t, async ({ until }) => {
+    await until(30_000)
+    return {
+      ...{ kind: 'failed', stage: 'health', fixBy: 'compose_file', hint: 'web never answered.' },
+      services: [{ name: 'web', healthy: false, logTail: ['cannot find module'] }],
+      ...{ blockedHosts: [], baseImageRegistries: [], credentialChecks: [], fixes: [] },
+      buildHosts: { kind: 'not_built' },
+    }
+  })
+  const out = await lab.run()
+  assert.equal(out.code, 5, out.stderr)
+  assert.match(
+    out.stderr,
+    /\nx \[kovo\] Starting the app in the lab - failed after 3\d s\n {2}web: cannot find module\nweb never answered\./,
+  )
+  assert.match(out.stderr, /\(kovo lab boot --repo [^)]*\)\n$/)
+  assert.doesNotMatch(out.stderr, /--json/)
+  assert.equal(lab.starts.length, 1)
+})
+
+test('a lab boot in a terminal first waits for a restore at work, which an agent only hears of', async t => {
+  const lab = labTerminal(t, ({ healthy }) => healthy())
+  const name = labJobName(lab.h.repo)
+  const task = { kind: 'lab_restore', repo: lab.h.repo, sameApp: null }
+  const owner = {
+    ...{ schema: 'kovo.job/v1', pid: process.pid, identity: identityOf(process.pid), task },
+    startedAt: Date.now(),
+  }
+  const progress = { label: 'starting the containers', step: 1, total: null }
+  publishJob(lab.h.home, name, { ...owner, kind: 'running', progress })
+  const agent = await lab.run('--json')
+  assert.match(agent.data.message, /^Lab boot in progress: starting the containers/)
+  const person = lab.run()
+  await Promise.race([lab.until(60_000), person])
+  const result = { kind: 'error', reason: 'the restore failed', fixes: [] }
+  publishJob(lab.h.home, name, { ...owner, kind: 'finished', result })
+  const out = await person
+  assert.equal(out.code, 0, out.stderr)
+  assert.match(out.stderr, /\n {3}starting the containers\n/)
+  assert.match(out.stdout, /^The lab is healthy/)
+  assert.equal(lab.starts.length, 1)
 })

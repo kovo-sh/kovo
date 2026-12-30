@@ -9,9 +9,11 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { personText } from './setup-person.mjs'
 import { FINISH_MODEL_KEY, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { shownSteps } from './setup-shown-steps.mjs'
-import { isPassed, loadSetupState } from './setup-state.mjs'
+import { isPassed, loadSetupState, SETUP_STEPS } from './setup-state.mjs'
 import { answerStatus } from './setup-status.mjs'
 import { setupDeps } from './setup-deps.mjs'
+import { stepNumber } from './setup-windows.mjs'
+import { goesOnText } from './terminal-jobs.mjs'
 import { screenOf, stepLines } from './terminal-progress.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { isQuestion } from './util.mjs'
@@ -62,9 +64,11 @@ async function waitForTurn(ctx, home, sources, show) {
 function progressLines(ctx, home, overrides) {
   const lines = stepLines({
     ...{ screen: overrides.screen ?? screenOf(process.stderr, ctx), print: ctx.err, margin: '', now: ctx.now, every: overrides.every },
+    goesOn: goesOnText('kovo wait'),
   })
   const shown = shownSteps({
     lines,
+    headOf: step => stepNumber(SETUP_STEPS, step),
     keyTitle: () => 'Connecting OpenRouter',
     plainLine: (_head, title) => `[kovo] ${title}`,
     isOpen: step => !isPassed(loadSetupState(home, ctx.now()).steps[step]),
@@ -84,7 +88,7 @@ function progressLines(ctx, home, overrides) {
       }
       for (const { id, line } of going) {
         if (line === null || told.get(id) === line) continue
-        lines.note(line)
+        lines.note(personText(line))
         told.set(id, line)
       }
       if (jobs.length === 0) return
@@ -105,7 +109,7 @@ function progressLines(ctx, home, overrides) {
 const listed = items => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
 /** @param {Going[]} going */
-const goesOnText = going =>
+const restText = going =>
   going.length === 0 ? '' : ` Not over yet: ${listed(going.map(one => one.what))}. \`${WAIT_COMMAND}\` waits for that.`
 
 /** What an answer says of the rest. @param {Going[]} going */
@@ -139,7 +143,7 @@ export function cmdWait(ctx, flags, overrides = {}, positionals = []) {
 
 /** @param {WaitEnd} end */
 async function answer(ctx, flags, overrides, emit, home, { over, going, waited, warnings }) {
-  const rest = goesOnText(going)
+  const rest = restText(going)
   const [first, ...others] = over
   const scans = over.filter(one => one.runId !== null)
   const waitForScan = ({ runId }) => remediation('The answer about that scan', kovoCommand(['wait', runId, '--json']))
@@ -173,7 +177,7 @@ async function answer(ctx, flags, overrides, emit, home, { over, going, waited, 
     return await answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], more = []) => {
       // The answer itself is about the job that goes on.
       const apart = data.next?.kind === 'running' ? going.filter(one => one.id !== 'setup') : going
-      const text = `${whole(message)}${goesOnText(apart)}`
+      const text = `${whole(message)}${restText(apart)}`
       const all = { ...data, stillGoingOn: goingData(going) }
       const isNamed = fixes.some(fix => fix.command === WAIT_COMMAND)
       const steps = [...fixes, ...scans.map(waitForScan), ...(apart.length > 0 && !isNamed ? [WAIT_ON] : [])]

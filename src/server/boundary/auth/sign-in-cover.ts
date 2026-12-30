@@ -5,6 +5,7 @@
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
+import type { SignInStepHandle } from './form-login-write-guard.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { seeing } from './sign-in-fields.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
@@ -168,6 +169,20 @@ export async function actOn(
     if (path.kind === 'opened') return await actOn(page, control, { ...on, form: 'keep_open' }, act)
     throw new CoveredFormError(on.could, { ...path.cover, element: on.shown(path.cover.element) })
   }
+}
+
+/** Press `control` in the step under way; until it can take a click, whatever the page sends is not the press's. */
+export async function pressControl(
+  page: AuthBrowserPage,
+  control: AuthBrowserLocator,
+  on: { readonly could: 'open' | 'submit'; readonly shown: (text: string) => string },
+  { press }: Pick<SignInStepHandle, 'press'>,
+): Promise<void> {
+  await actOn(page, control, { ...on, form: 'none' }, async () => {
+    await control.hover?.({ timeout: 5_000 })
+  })
+  press()
+  await control.click({ timeout: 5_000 })
 }
 
 /** Runs in the page: whether the first element is empty and the focus is elsewhere. */

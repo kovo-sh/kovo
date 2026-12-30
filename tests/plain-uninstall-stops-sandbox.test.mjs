@@ -16,6 +16,7 @@ import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { PINNED_ASSETS } from '../packages/cli/src/runtime/macos-programs.mjs'
 import { RESUME_TASK } from '../packages/cli/src/runtime/windows.mjs'
 import { initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import { cmdUninstall } from '../packages/cli/src/setup-uninstall.mjs'
 import { stackPaths } from '../packages/cli/src/stack.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { runScheduledRemoval } from './helpers/windows-scheduled-removal.mjs'
@@ -66,12 +67,35 @@ function computer(t, platform, { files, commands, state = {} }) {
     })
     return JSON.parse(stdout)
   }
+  /** Typed by a person. `answer`: what they type at the question; null: Ctrl+C. */
+  const typed = async (answer, flags = {}) => {
+    const said = { out: '', err: '', asked: [] }
+    const output = { stdout: text => (said.out += text), stderr: text => (said.err += text) }
+    const ask = async (question, onLeft) => {
+      said.asked.push(question)
+      said.before = existsSync(join(home, 'bin', 'kovo')) && world.running
+      return answer === null ? (onLeft(), '') : answer
+    }
+    const code = await cmdUninstall(createContext({ ...host, ...output }), flags, {
+      ...{ interactive: true, ask },
+    })
+    return { code, ...said }
+  }
   const ctx = createContext(host)
   const install = async () => {
     await allowWslUp(ctx)
     return runtimeFor(ctx, false).install()
   }
-  return { homedir, home, world, data, uninstall, install, command: join(home, 'bin', 'kovo') }
+  return {
+    homedir,
+    home,
+    world,
+    data,
+    uninstall,
+    typed,
+    install,
+    command: join(home, 'bin', 'kovo'),
+  }
 }
 
 function mac(t) {
@@ -239,6 +263,10 @@ function insideWsl(t) {
         return ok()
       }
       if (cmd === 'sh') return ok('/usr/bin/x\n')
+      if (cmd === p.rootlesskit && args[0] === 'rm') {
+        rmSync(args.at(-1), { recursive: true, force: true })
+        return ok()
+      }
       if (args.includes(p.docker) && args.includes('--version'))
         return ok('Docker version 29.0.0\n')
       if ([cmd, ...args].includes(p.docker)) return world.running ? onEngine(args) : failed()
@@ -283,7 +311,67 @@ const SYSTEMS = {
   },
 }
 
+/** What deletes the data without Kovo, on each system. */
+const BY_HAND = {
+  macOS: ({ homedir, home }) => {
+    const vm = ['_lima/_disks/colima-kovo', '_store/colima-kovo.json', 'kovo']
+    return [`rm -rf ${[home, ...vm.map(rel => join(homedir, '.colima', rel))].join(' ')}`]
+  },
+  Windows: ({ home }) => [
+    'wsl --unregister kovo',
+    `Remove-Item -Recurse -Force ${/^[\w./-]+$/.test(home) ? home : `'${home}'`}`,
+  ],
+  'inside WSL': ({ home }) => [
+    `${home}/runtime/docker/bin/rootlesskit rm -rf ${home}/runtime/docker`,
+    `rm -rf ${home}`,
+  ],
+}
+
 for (const [system, { make, name, file, refusal }] of Object.entries(SYSTEMS)) {
+  test(`${system}: an uninstall typed by a person says what stays before it stops anything, and asks once`, async t => {
+    const kept = make(t)
+    // 3 MB of data, and 5 MB of a program that goes: only the data counts.
+    const more = join(kept.home, 'apps', 'shop', 'seed.bin')
+    put(more, 'x'.repeat(3e6))
+    put(join(kept.home, 'cli', 'big.bin'), 'x'.repeat(5e6))
+    const commands = BY_HAND[system](kept)
+      .map(command => `\`${command}\``)
+      .join(', then ')
+    const no = await kept.typed('')
+    assert.equal(no.code, 0, no.err)
+    assert.equal(no.asked.length, 1)
+    assert.ok(no.before, 'the question comes before anything stops')
+    assert.match(no.asked[0], /^Delete the data now, too .* \[y\/N\]\n> $/)
+    for (const text of [no.err, no.out]) {
+      assert.match(text, /What stays in \S*\.kovo.* takes 3 MB\./)
+      assert.ok(text.includes(`To delete it later without Kovo: ${commands}.`), text)
+    }
+    assert.equal(readFileSync(file(kept.data), 'utf8'), DATA)
+    assert.ok(!existsSync(kept.command))
+
+    const all = make(t)
+    const yes = await all.typed('y')
+    assert.equal(yes.code, 0, yes.err)
+    assert.match(yes.out, /^Kovo was uninstalled\./)
+    assert.doesNotMatch(yes.out, /To delete it later/)
+    assert.ok(!existsSync(all.data) && !existsSync(all.home))
+
+    const none = make(t)
+    const left = await none.typed(null)
+    assert.equal(left.code, 9)
+    assert.match(left.err, /Nothing was removed: Kovo is still installed\.\n$/)
+    assert.ok(existsSync(none.command) && none.world.running)
+
+    // An agent is not asked: its answer has the same words, and `--purge` is its way to say yes.
+    const agent = make(t)
+    const json = await agent.typed('y', { json: true })
+    assert.deepEqual(json.asked, [])
+    const { data } = JSON.parse(json.out)
+    assert.match(data.message, /What stays in .* To delete it later without Kovo: `/)
+    assert.ok(existsSync(agent.data))
+    assert.deepEqual((await make(t).typed('n', { purge: true })).asked, [])
+  })
+
   test(`${system}: a plain uninstall stops the sandbox and names the data, and a reinstall starts it on that data`, async t => {
     const pc = make(t)
     const { status, data } = await pc.uninstall()

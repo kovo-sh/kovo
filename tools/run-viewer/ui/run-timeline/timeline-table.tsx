@@ -8,6 +8,7 @@ import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
 import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
+import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import { ColumnHeaderRow, ColumnName, useResizableColumns } from '../resizable-columns.tsx'
 import { failedTurnsText } from './failed-turn-reasons.ts'
 import type { FailedTurnLine } from './failed-turn-reasons.ts'
@@ -23,6 +24,7 @@ import {
   timeText,
   withRowOpen,
 } from './model.ts'
+import { failedTurnSubject } from './prompt-subjects.ts'
 import type { ChatPlace, RowStatus, TimeAxis, TimelineRow } from './model.ts'
 
 /** The minimum widths fit beside the side panel's default width in a 1440px window (`side-panel.tsx`). */
@@ -278,6 +280,7 @@ export function TimelineTable({
             'h-[26px] border-b border-line outline-none hover:bg-hover',
             'focus:bg-sel focus-visible:shadow-[inset_0_0_0_1px_var(--sel-line)]',
             row.action.kind !== 'none' && 'cursor-pointer',
+            row.failedTurn && 'group/prompt',
             (row.id === panelRowId || isOpenTurn(row)) && 'bg-sel',
             row.status.tone === 'failed' ? 'text-danger' : 'text-fg',
           )}
@@ -357,7 +360,7 @@ const TimeText = ({ text }: { text: string }) => (
 
 /** A failed turn and why, over the Name, Status and Result columns: no single one of them has room for the words. */
 function FailedTurnCell({
-  row: { level, name, result },
+  row: { level, name, result, action },
   line: { count, causes },
   isOpen,
 }: {
@@ -384,6 +387,18 @@ function FailedTurnCell({
           </Fragment>
         ))}
       </span>
+      {action.kind === 'open_chat_part' && (
+        <span className="inline-flex flex-none empty:hidden">
+          <CopyPromptButton
+            about={`${name} of ${action.agentId}`}
+            look="icon"
+            subject={(page, signal) => {
+              const { agentId, place } = action
+              return failedTurnSubject(page, { agentId, turn: place.turn }, signal)
+            }}
+          />
+        </span>
+      )}
     </span>
   )
 }

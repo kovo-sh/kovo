@@ -42,6 +42,7 @@ import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecrets } fr
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { personText } from './setup-person.mjs'
 import { remediation, waitForKey } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -448,7 +449,7 @@ export async function askLabVendors(repo, output, git) {
   const settled = await settleLabVendors(repo, git)
   if (settled.kind !== 'ask') return
   for (const q of settled.questions) {
-    output.write(`${q.question}\n`)
+    output.write(`${personText(q.question)}\n`)
     const rl = createInterface({ input: process.stdin, output: process.stderr })
     const picks = q.options.map(o => o.use).join('/')
     const answer = (await rl.question(`${picks} [${q.recommended}]: `)).trim().toLowerCase() || q.recommended
@@ -459,6 +460,6 @@ export async function askLabVendors(repo, output, git) {
       continue
     }
     const chosen = await chooseVendor(repo, q.vendor, option.use, terminalKeyPrompt, git)
-    output.write(`${chosen.kind === 'recorded' ? chosen.message : chosen.reason}\n`)
+    output.write(`${personText(chosen.kind === 'recorded' ? chosen.message : chosen.reason)}\n`)
   }
 }

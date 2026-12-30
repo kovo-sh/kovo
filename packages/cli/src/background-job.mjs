@@ -29,7 +29,8 @@ export const JOB_WAIT_MS = 25_000
 export const JOB_STARTING = Object.freeze({ label: 'starting', step: 0, total: null })
 /** Shortest wait even when the call's budget is spent, so quick jobs still finish in the same call. */
 const JOB_MIN_WAIT_MS = 1_000
-const JOB_POLL_MS = 500
+/** How often a caller that waits looks at the job. */
+export const JOB_POLL_MS = 500
 /** `os.uptime()` has whole-second precision. */
 const BOOT_SLACK_MS = 5_000
 

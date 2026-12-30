@@ -264,7 +264,7 @@ const presentedByLinksOf = perFact(() => new Map<string, Presented | null>())
  * (never a header name). `null`: its arguments cannot be read whole. `path` and `queryLinks`: the request's path and query
  * values, or what is left of them; each query value also counts whole, as it was sent.
  */
-function presentedValuesOf(
+export function presentedValuesOf(
   f: KisFact,
   path = f.path,
   queryLinks = queryValuesOf(f),
@@ -697,7 +697,7 @@ type PresentedTokenOrigin =
   | 'unattributed_capability'
 
 /** Whose value a request presents, as far as the host itself can say; a hidden one is hidden for the same reason. */
-type RedactionSource =
+export type RedactionSource =
   /** The host minted it, and it is recorded as minted or as the seal of that mint. */
   | 'host_mint'
   /** The host's vault filled the header it is in, or it equals a value the vault put on the same request. */
@@ -706,7 +706,7 @@ type RedactionSource =
   | 'unknown'
 
 /** `mints`: the host's own values, folded, each also as its seal (`foldedMintsOf`). */
-function redactionSourceOf(
+export function redactionSourceOf(
   v: string,
   plane: PresentedPlane,
   { planes }: Presented,
@@ -725,7 +725,7 @@ function redactionSourceOf(
   }
 }
 
-const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string> =>
+export const foldedMintsOf = (hostMints: readonly string[]): ReadonlySet<string> =>
   new Set(
     hostMints
       .map(mint => mint.trim())

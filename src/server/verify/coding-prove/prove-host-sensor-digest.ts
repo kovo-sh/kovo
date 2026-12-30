@@ -7,6 +7,12 @@
  * Each sensor names what it saw. An effect the host cannot tie to one exchange, or to another principal's row, has its own
  * arm (`landed_unattributed`, `mutated_unattributed`): it is never reported as silence, nor credited.
  */
+import type {
+  ExploreSensorFacts,
+  HostSensorDigest,
+  NonEmpty,
+  OobSensorHit,
+} from '../../core/ports/host-sensor-digest.ts'
 import type { HostDbMutationWitness, RowOwnerCustody } from '../../host-db-snapshot-log.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { type OobCustodySnapshot, peerAttestationAdmits } from './oob/custody-snapshot.ts'
@@ -14,43 +20,13 @@ import { carriedMints } from './oob/trigger-lineage.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { type FsSentinelRecord, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
-import { evidenceFactLog, type ProveOobMint } from './prove-host-ports.ts'
+import { evidenceFactLog, type ProveOobCallback, type ProveOobMint } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type {
   BrowserAttestationRecord,
   BrowserExecNonceMintRecord,
   RoundState,
 } from './prove-round-state.ts'
-
-type NonEmpty<T> = readonly [T, ...T[]]
-
-interface OobSensorHit {
-  readonly exchangeId: string
-  /** `broker_custody`: the broker also holds a receipt of its own on the token; `external_blind`: the callback alone. */
-  readonly tier: 'external_blind' | 'broker_custody'
-}
-
-export interface HostSensorDigest {
-  readonly oob:
-    | { readonly kind: 'none' }
-    | { readonly kind: 'minted_silent'; readonly liveCount: number }
-    | { readonly kind: 'landed'; readonly hits: NonEmpty<OobSensorHit> }
-    /** Callbacks landed, and none of their tokens rode exactly one recorded exchange. */
-    | { readonly kind: 'landed_unattributed' }
-  readonly browserExec:
-    | { readonly kind: 'none' }
-    | { readonly kind: 'minted_silent' }
-    | { readonly kind: 'fired'; readonly navigationIds: NonEmpty<string> }
-  readonly fsSentinel:
-    | { readonly kind: 'none' }
-    | { readonly kind: 'planted'; readonly hasSnapshots: boolean }
-    | { readonly kind: 'disclosed'; readonly exchangeIds: NonEmpty<string> }
-  readonly dbDiff:
-    | { readonly kind: 'unavailable' | 'no_mutation' }
-    | { readonly kind: 'mutated'; readonly foreignActorExchangeIds: NonEmpty<string> }
-    /** Rows changed, and the host attests none of them as another principal's. */
-    | { readonly kind: 'mutated_unattributed' }
-}
 
 /** One recorded exchange, with the host mints its request carried in plaintext. */
 export type SensedExchange = Pick<
@@ -91,16 +67,21 @@ export interface HostSensorReadings {
 const nonEmpty = <T>([first, ...rest]: readonly T[]): NonEmpty<T> | null =>
   first === undefined ? null : [first, ...rest]
 
-function oobOf({ oob }: HostSensorReadings): HostSensorDigest['oob'] {
+/** The round's live mints: an inert one is the control, so its callback is no effect of the probe. */
+const liveMintsOf = ({ oob }: HostSensorReadings): readonly ProveOobMint[] =>
+  oob.mints.filter(m => m.carrier !== 'inert')
+
+const admits = (
+  custody: NonNullable<HostSensorReadings['oob']['custody']>,
+  { peerAttestation }: ProveOobCallback,
+): boolean => peerAttestationAdmits(peerAttestation, custody.runId, custody.targetScope)
+
+function oobOf(readings: HostSensorReadings): HostSensorDigest['oob'] {
+  const { oob } = readings
   const { custody } = oob
-  // An inert mint is the control: its callback is no effect of the probe.
-  const live = oob.mints.filter(m => m.carrier !== 'inert')
+  const live = liveMintsOf(readings)
   if (live.length === 0 || custody === null) return { kind: 'none' }
-  const landed = live.filter(m =>
-    custody
-      .callbacksOn([m.token])
-      .some(c => peerAttestationAdmits(c.peerAttestation, custody.runId, custody.targetScope)),
-  )
+  const landed = live.filter(m => custody.callbacksOn([m.token]).some(c => admits(custody, c)))
   if (landed.length === 0) return { kind: 'minted_silent', liveCount: live.length }
   const hits = nonEmpty(
     landed.flatMap((mint): OobSensorHit[] => {
@@ -204,4 +185,20 @@ export function countHostSensors(core: ProveHostCore, state: RoundState): void {
   core.onCounter?.(`coding_prove.sensors.browser_exec.${digest.browserExec.kind}`)
   core.onCounter?.(`coding_prove.sensors.fs_sentinel.${digest.fsSentinel.kind}`)
   core.onCounter?.(`coding_prove.sensors.db_diff.${digest.dbDiff.kind}`)
+}
+
+/**
+ * What the sensors of an explore round saw so far. An observation for the script's author: an explore round never settles,
+ * so nothing reads it as a proof.
+ */
+export function exploreSensorsOf(core: ProveHostCore, state: RoundState): ExploreSensorFacts {
+  const readings = sensorReadingsOf(core, state)
+  const { custody } = readings.oob
+  const callbacks = custody?.callbacksOn(liveMintsOf(readings).map(m => m.token)) ?? []
+  core.onCounter?.('coding_prove.explore.sensor_digest_emitted')
+  return {
+    digest: buildHostSensorDigest(readings),
+    universe: state.fork.served.length > 0 ? 'fork' : 'canonical',
+    unadmittedOobCallbacks: callbacks.filter(c => custody !== null && !admits(custody, c)).length,
+  }
 }

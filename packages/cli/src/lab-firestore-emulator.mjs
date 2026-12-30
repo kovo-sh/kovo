@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs'
 import { missingImages, ociArch } from './image-prefetch.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { HELPER_HEALTH_TIMING } from './lab-ext.mjs'
-import { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
+import { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE, SHARED_LABEL } from './lab-firebase-names.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
 import { RETRY_PAUSES_MS } from './stack-release.mjs'
@@ -70,7 +70,7 @@ export const emulatorService = labels => ({
   volumes: [{ type: 'volume', source: FIRESTORE_EMULATOR_VOLUME, target: FOLDER, read_only: true, volume: { nocopy: true } }],
   healthcheck: { test: ['CMD', 'bash', '-c', LISTENING], ...HELPER_HEALTH_TIMING },
 })
-/** The volume all labs share. It is no lab's own, so no `kovo lab down` removes it. */
+/** The volume all labs share. It is no lab's own, so no `kovo lab down` removes it; a purge does (`volumeOwner`). */
 export const EMULATOR_VOLUMES = Object.freeze({
   [FIRESTORE_EMULATOR_VOLUME]: { external: true, name: FIRESTORE_EMULATOR_VOLUME },
 })
@@ -118,7 +118,7 @@ async function getFile(engine, file, onDownload) {
   const failed = (fixBy, reason) => ({ kind: /** @type {const} */ ('failed'), fixBy, reason })
   const { hostname } = new URL(file.url)
   const head = `Kovo could not get ${FILE_LABEL} from Google (${hostname})`
-  const made = await engine.docker(['volume', 'create', '--label', 'dev.kovo.shared=firestore-emulator', FIRESTORE_EMULATOR_VOLUME])
+  const made = await engine.docker(['volume', 'create', '--label', `${SHARED_LABEL}=firestore-emulator`, FIRESTORE_EMULATOR_VOLUME])
   if (made.code !== 0) return failed('this_computer', `Kovo could not make the volume for ${WHAT}: ${lastLine(made)}.`)
   const program = readFileSync(new URL('../assets/lab-firestore/fetch-emulator.mjs', import.meta.url), 'utf8')
   const input = Buffer.from(`${program}\nawait fetchAsContainer('${FILE_VARIABLE}', '${FETCH_FOLDER}')\n`)

@@ -191,7 +191,7 @@ test('a typed boot asks about a lab without a start on record behind a link, whi
   // In a terminal, where an answer may say a long command twice.
   const args = ['lab', 'boot', '--repo', pc.desk.repo, '--compose-file', '.kovo/more.yml']
   const { stderr } = await pc.h.cli(args, pc.run)
-  const command = `kovo lab boot --repo ${pc.desk.repo} --compose-file .kovo/more.yml --same-app --json`
+  const command = `kovo lab boot --repo ${pc.desk.repo} --compose-file .kovo/more.yml --same-app`
   assert.ok(stderr.includes(`\`${command}\``), stderr)
   const yes = await pc.desk.boot('--same-app')
   assert.equal(yes.envelope.status, 'ok', yes.stdout)

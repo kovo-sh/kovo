@@ -243,8 +243,9 @@ after that, and opens its link or types its code. This works only in a lab: Kovo
 URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `data.origin`. Create the user in the seed, unless the app signs up
 whoever asks for a link.
 
-The page may have a form for a password too: Kovo sends the one that takes the address alone. When every form there also asks for a
-password, name the page whose form does not with `--login-url`.
+The page may have a form for a password too: Kovo sends the one that takes the address alone. When every form it shows also asks for a
+password, Kovo presses the page's controls, such as a tab, to find that form. Name its page with `--login-url` when one press does not
+show it, or when Kovo names several controls that open one: a form to reset a password looks the same.
 
 You can mark the accounts in `.kovo/lab.json` instead of passing the flag. Give a `hint` when the mail has more than one link
 to the app, or more than one word that could be the code: a part of the link that signs in, or the words right before the code
@@ -262,7 +263,9 @@ to the app, or more than one word that could be the code: a part of the link tha
 ```
 
 `kovo persona add` saves the hint with the account: after changing it, remove the persona and add it again. The link must sign
-the account in when it is opened: Kovo does not press a second button on its page, and lets that page send no write. For a code, the
+the account in when it is opened, or by one press: when its page shows one form without a field, with one button that leads to the app,
+Kovo presses that once. With a field to fill in or several forms it presses nothing and says what the page shows. Before the press that
+page can send no write, so a script that signs in by a write of its own does not work. For a code, the
 page must show one input with `autocomplete="one-time-code"` (or `otp` as a word of its name). An app that works another way needs a
 cookie account (below).
 

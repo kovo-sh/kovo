@@ -621,12 +621,9 @@ for (const [what, [change, says]] of Object.entries(PLACES)) {
     h.setup.labRestore = async () => assert.fail('no restore begins')
     change(t, pc)
     const run = { cwd: h.home, runner: async () => ({ code: 0, stdout: '', stderr: '' }) }
-    for (const [command, status] of [
-      ['status', 'ok'],
-      ['setup', 'needs_human'],
-    ]) {
+    for (const command of ['status', 'setup']) {
       const { envelope, stdout } = await h.cli([command, '--json'], run)
-      assert.equal(envelope.status, status, stdout)
+      assert.equal(envelope.status, 'needs_human', stdout)
       assert.ok(envelope.data.message.includes(says), stdout)
       assert.deepEqual(envelope.data.live, { kind: 'lab_folder_unclear' })
     }

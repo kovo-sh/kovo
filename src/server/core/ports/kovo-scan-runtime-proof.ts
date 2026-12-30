@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
+import type { ExploreSensorFacts } from './host-sensor-digest.ts'
 import type { RedirectTargetFact } from '../http/redirect-target-types.ts'
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
@@ -459,6 +460,8 @@ interface ExploreScriptRoundFacts {
   readonly exchanges: readonly ExploreScriptExchange[]
   /** Same-origin XHR / fetch exchanges the round's `kovo.browser` visits captured (live browser recon). */
   readonly browserExchanges: number
+  /** What the host's physical sensors saw before `afterEach` (absent: the round never opened). Never a proof. */
+  readonly sensors?: ExploreSensorFacts
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
   /** What the run had already drawn on the round's operations before it (absent: nothing, or no route ledger). */

@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { JOB_STARTING } from '../packages/cli/src/background-job.mjs'
 import { shownSteps } from '../packages/cli/src/setup-shown-steps.mjs'
+import { SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
+import { stepNumber } from '../packages/cli/src/setup-windows.mjs'
 
 /** @param {string[]} open the steps setup has not passed */
 function recorded(open) {
@@ -11,8 +13,10 @@ function recorded(open) {
     lines: {
       begin: ({ head }) => seen.push(`begin ${head}`),
       progress: label => seen.push(label),
+      hasJob: () => {},
       end: how => seen.push(how),
     },
+    headOf: step => stepNumber(SETUP_STEPS, step),
     keyTitle: () => 'Saving the OpenRouter key you typed',
     plainLine: head => head,
     isOpen: step => open.includes(step),

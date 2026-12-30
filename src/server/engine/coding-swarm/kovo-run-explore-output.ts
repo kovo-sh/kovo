@@ -7,6 +7,9 @@
  * Prior: one `prior:` line per operation of the round the run had already drawn an answer on (JSON: `prior`), naming each
  * earlier persona, status and worker round. Raw facts of THIS new output only: no earlier output is ever rewritten.
  *
+ * Sensors: a round that armed one (`kovo.mint('oobCanary')`, a nonce, a planted file) prints what the host saw before
+ * `afterEach` (`kovo-run-explore-sensors.ts`; JSON: `sensors`, the raw digest).
+ *
  * Target logs: a round whose `kovo.targetLogs` is bound and that saw a 5xx or an empty-body 422 renders ONE `hint:`
  * line pointing at the redacted log read (JSON: `hint`); a clean round or an unbound reader renders none.
  */
@@ -28,6 +31,7 @@ import {
   SHARED_BUNDLES_SUBDIR,
 } from '../../verify/coding-prove/prove-shared-plane.ts'
 import { cleanupWarningsKey, renderCleanupWarningLine } from './kovo-run-cleanup-warnings.ts'
+import { renderExploreSensors } from './kovo-run-explore-sensors.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SHARED_PLANE_README_FILE } from './shared-plane-readme.ts'
 
@@ -136,7 +140,14 @@ function foreignCanaryLinesOf(ex: ProveExploreExchange): string[] {
   return (ex.foreignCanaryHits ?? []).map(hit => `   ${renderForeignCanaryHit(hit)}`)
 }
 
-/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, console, return value. */
+/** The round's sensor lines, naming each exchange by its row (`#2`). */
+const sensorLinesOf = (out: ExploreScriptOutcome): readonly string[] =>
+  renderExploreSensors(out.sensors, id => {
+    const row = out.exchanges.findIndex(ex => ex.exchangeId === id)
+    return row === -1 ? id : `#${row + 1}`
+  })
+
+/** Explore round as a compact table: `[r<N>]` header, notes, one line per exchange, sensors, console, return value. */
 export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): string {
   const n = out.exchanges.length
   const lines = [`[${scriptId}] explore ${out.ok ? 'ok' : 'failed'}: ${n} exchange(s)`]
@@ -164,6 +175,7 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     ex.exchangeId ? [`#${i + 1}=${ex.exchangeId}`] : [],
   )
   if (ids.length > 0) lines.push(`ids: ${ids.join(' ')}`)
+  lines.push(...sensorLinesOf(out))
   if (out.consoleLines.length > 0) {
     lines.push('console:', ...out.consoleLines.flatMap(l => indentedLines('  ', l, '  ')))
   }
@@ -224,6 +236,7 @@ export function renderExploreOutput(
       exchanges,
       console: out.consoleLines,
       notes: out.notes,
+      ...(sensorLinesOf(out).length > 0 ? { sensors: out.sensors } : {}),
       ...(out.returnValue !== undefined ? { return: out.returnValue } : {}),
       ...(out.error ? { error: out.error } : {}),
       ...(hint.length > 0 ? { hint: hint[0] } : {}),
