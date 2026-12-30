@@ -76,3 +76,12 @@ export const object =
       readers.map(([name, read]) => [name, read(fields[name], `${at}.${name}`)]),
     ) as Flat<{ [K in keyof R]: Read<R[K]> } & { [K in keyof O]?: Read<O[K]> | undefined }>
   }
+
+/** `read`, but only for an object with no fields beside those it keeps. */
+export const nothingElseIn =
+  <T extends object>(read: Reader<T>): Reader<T> =>
+  (value, at = WHOLE) => {
+    const kept = read(value, at)
+    const extra = Object.keys(fieldsOf(value, at)).find(name => !Object.hasOwn(kept, name))
+    return extra === undefined ? kept : wrong(at, `without a field ${JSON.stringify(extra)}`)
+  }

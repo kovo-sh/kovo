@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Keeps the devbox viewer at the newest commit of main. A commit that changes what the viewer is made of is built on a
- * worker, brought here beside the running release, checked on a socket of its own, and only then switched to; a release that does not come up is taken
- * back. Whatever fails, the running release stays. This needs Node alone, not the repository's packages.
+ * worker, brought here beside the running release, checked on a socket of its own, and only then switched to; a release
+ * that does not come up is taken back. Whatever fails, the running release stays. This needs Node alone, not the
+ * repository's packages.
  *
  * In the --app folder: `releases/<commit>/`, `packages/<lock file>/`, `status.json` and these links to a release:
  *   current   what the service runs

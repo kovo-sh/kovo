@@ -1,12 +1,32 @@
 /** The two programs the devbox runs on a timer need Node alone: no package, installed or not, is among their imports. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { isBuiltin, stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import ts from 'typescript-v6'
+import {
+  isoTime,
+  listOf,
+  literal,
+  matching,
+  nothingElseIn,
+  nullable,
+  number,
+  object,
+  recordOf,
+  text,
+} from '../tools/run-viewer/json-shape.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const PULL = 'tools/run-viewer/collect/pull-sweep.mts'
@@ -77,4 +97,29 @@ test('without node_modules the updater runs up to the fetch it cannot make', t =
   const { status, stderr } = start(dir, UPDATE, args)
   assert.equal(status, 1, stderr)
   assert.equal(JSON.parse(readFileSync(join(app, 'status.json'), 'utf8')).stage, 'fetch', stderr)
+})
+
+test('saved JSON of another shape is refused with the place that differs', () => {
+  const run = object({ id: matching(/^r\d$/), cost: nullable(number) }, { note: text })
+  const list = object({ version: literal(1), runs: recordOf(run), names: listOf(text) })
+  const good = { version: 1, runs: { a: { id: 'r1', cost: null, more: 1 } }, names: ['x'] }
+  assert.deepEqual(list(good), { ...good, runs: { a: { id: 'r1', cost: null } } })
+  for (const [change, reason] of [
+    [{ version: 2 }, /^the JSON\.version is not 1$/],
+    [{ names: ['x', 3] }, /^the JSON\.names\[1\] is not a text$/],
+    [{ names: {} }, /names is not a list/],
+    [{ runs: [] }, /runs is not an object/],
+    [{ runs: { a: { id: 'r1' } } }, /runs\.a\.cost is not a number/],
+    [{ runs: { a: { id: 'x', cost: 1 } } }, /runs\.a\.id is not of the form/],
+    [{ runs: { a: { id: 'r1', cost: 1, note: null } } }, /runs\.a\.note is not a text/],
+  ] as const)
+    assert.throws(
+      () => list({ ...good, ...change }),
+      (error: Error) => reason.test(error.message),
+      JSON.stringify(change),
+    )
+  assert.throws(() => list(null), /the JSON is not an object/)
+  assert.throws(() => nothingElseIn(run)({ id: 'r1', cost: 1, more: 1 }), /without a field "more"/)
+  assert.equal(isoTime('2026-01-01T00:00:00.000Z'), '2026-01-01T00:00:00.000Z')
+  for (const wrong of ['soon', '2026-01-01', 5]) assert.throws(() => isoTime(wrong))
 })

@@ -6,7 +6,15 @@ import { readFileSync, realpathSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { isIP } from 'node:net'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { listOf, literal, nullable, object, type Reader, recordOf, text } from '../json-shape.ts'
+import {
+  listOf,
+  literal,
+  nothingElseIn,
+  nullable,
+  object,
+  recordOf,
+  text,
+} from '../json-shape.ts'
 
 /** The Tailscale tags of the machines people read runs on. A machine that runs scans carries none of them. */
 export const READER_TAGS: readonly string[] =
@@ -101,7 +109,7 @@ export function callerIpOf({ rawHeaders, remoteAddress }: Caller): string | null
 }
 
 const ALLOW_LIST = 'kovo.allowed-client-ips.v1'
-const allowListSchema = object({ schema: literal(ALLOW_LIST), ips: listOf(text) })
+const allowListSchema = nothingElseIn(object({ schema: literal(ALLOW_LIST), ips: listOf(text) }))
 
 export const allowListText = (ips: readonly string[]): string =>
   `${JSON.stringify({ schema: ALLOW_LIST, ips })}\n`
