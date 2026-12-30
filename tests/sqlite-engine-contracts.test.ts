@@ -25,6 +25,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   truncateSync,
   writeFileSync,
 } from 'node:fs'
@@ -33,6 +34,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { type TestContext, test } from 'node:test'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { sourceKeyOfMount } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import type { CanonicalMount } from '../src/server/runtime/lab/lab-fork-host-paths.ts'
 import { refusedSqliteOf } from '../src/server/runtime/lab/lab-fork-sqlite-check.ts'
 import { frozenCopyOf } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
@@ -51,6 +53,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { hostVolumes } from './helpers/host-volumes.ts'
+import { flagValues } from './helpers/pg-fork-server-engine.ts'
 
 const LIVE = 'app-a_data'
 const USER = '1000:1000' as NonRootUidGid
@@ -101,8 +104,12 @@ function lab(t: TestContext) {
   const [liveDir, state] = [join(dir, 'live'), join(dir, 'state')]
   for (const path of [liveDir, state]) mkdirSync(path)
   const volumes = hostVolumes(t, state, { [LIVE]: liveDir })
+  /** The `--mount` values of every helper that copied a file out. */
+  const shown: string[][] = []
   const docker: DockerRunner = async argv => {
     assertSandboxRuleArgv(argv, 'lab')
+    if (flagValues(argv, '--name')[0]?.startsWith('kovo-lab-sqlcopy-'))
+      shown.push(flagValues(argv, '--mount'))
     return volumes.answer(argv) ?? ''
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir: state, ownerPid: process.pid })
@@ -119,8 +126,12 @@ function lab(t: TestContext) {
     const mount = `type=volume,source=${volumeName},target=/data,volume-subpath=kovo-clone`
     return volumes.pathIn(['run', '--mount', mount], '/data')
   }
-  /** What the check says of `files` in the frozen volume `s0`. */
-  const refusal = (s0: string, ...files: readonly string[]) => {
+  /** What the check says of `files` in the frozen volume `s0`, for an app that also has the mounts `beside`. */
+  const refusalBeside = (
+    beside: readonly CanonicalMount[],
+    s0: string,
+    ...files: readonly string[]
+  ) => {
     const id = 'a'.repeat(64) as LiveContainerId
     const key = `volume:${LIVE}` as SourceKey
     const mount: CanonicalMount = {
@@ -134,9 +145,17 @@ function lab(t: TestContext) {
     const input: Parameters<typeof refusedSqliteOf>[1] = {
       ...{ runId: 'run-contract', appImage: 'app-a:1', helperImage: 'relay:1', signal: signal() },
       s0: {
-        app: { id, user: USER, rootfs: { kind: 'own_image' }, mounts: [mount] },
+        app: { id, user: USER, rootfs: { kind: 'own_image' }, mounts: [mount, ...beside] },
         siblings: [],
-        sources: new Map([[key, frozenCopyOf(source, s0 as S0VolumeName)]]),
+        sources: new Map(
+          [mount, ...beside].map(held => [
+            sourceKeyOfMount(held),
+            frozenCopyOf(
+              source,
+              (held === mount ? s0 : `s0-of-${held.target.slice(1)}`) as S0VolumeName,
+            ),
+          ]),
+        ),
         observers: files.map(name => ({
           ...{ kind: 'sqlite', ownerId: id, physicalKey: `${key}/${name}` },
           live: { engine: 'sqlite', container: id, file: `/data/${name}` },
@@ -145,7 +164,8 @@ function lab(t: TestContext) {
     }
     return refusedSqliteOf(io, input, ledger)
   }
-  return { liveDir, volumes, cloned, refusal }
+  const refusal = (s0: string, ...files: readonly string[]) => refusalBeside([], s0, ...files)
+  return { liveDir, volumes, cloned, refusal, refusalBeside, shown }
 }
 
 const bytesIn = (dir: string): Record<string, string> =>
@@ -193,6 +213,49 @@ test('check: SQLite looks at a copy of each frozen file, and refuses a damaged o
   assert.deepEqual(bytesIn(s0), before, 'S_0 keeps its journals as they were')
   assert.deepEqual(h.volumes.left(), ['s0'], 'nothing of the check is left')
   assert.equal(rows(live).length, 400)
+})
+
+test('check: a database that is a symlink is read with the journals beside the file it leads to', async t => {
+  const h = lab(t)
+  liveWalDb(t, join(h.liveDir, 'v1.db'), 400)
+  // Only the WAL still has page 1 whole: without it SQLite calls the file damaged.
+  const main = readFileSync(join(h.liveDir, 'v1.db'))
+  writeFileSync(join(h.liveDir, 'v1.db'), main.fill(0xff, 100))
+  copyFileSync(join(h.liveDir, 'v1.db'), join(h.liveDir, 'no-wal.db'))
+  for (const name of ['v1', 'no-wal', 'gone'])
+    symlinkSync(`${name}.db`, join(h.liveDir, `to-${name}.db`))
+  await h.cloned(LIVE, 's0')
+  assert.equal(await h.refusal('s0', 'v1.db', 'to-v1.db'), null)
+  const damaged = await h.refusal('s0', 'to-no-wal.db')
+  assert.match(damaged?.detail ?? '', /the copy of \/data\/to-no-wal\.db is damaged/)
+  const dangling = await h.refusal('s0', 'to-gone.db')
+  assert.match(dangling?.detail ?? '', /could not look at the frozen files/)
+})
+
+test('check: the helper has every frozen mount at its own path, read-only, but no host path a container may write', async t => {
+  const h = lab(t)
+  liveWalDb(t, join(h.liveDir, 'app.db'), 4)
+  await h.cloned(LIVE, 's0')
+  const bind = (target: string, canonicalSource: string, readOnly: boolean): CanonicalMount => ({
+    ...{ kind: 'bind', locality: 'local_realpath', target, canonicalSource, readOnly },
+  })
+  const beside: CanonicalMount[] = [
+    { kind: 'volume', name: 'app-a_more', subpath: 'db', target: '/more', readOnly: false },
+    bind('/fixed', '/srv/fixed', true),
+    bind('/written', '/srv/written', false),
+    bind('/below', '/srv/written/below', true),
+  ]
+  assert.equal(await h.refusalBeside(beside, 's0', 'app.db'), null)
+  const [mounts = []] = h.shown
+  assert.deepEqual(mounts.slice(0, -1), [
+    'type=volume,source=s0,target=/data,volume-subpath=kovo-clone,readonly',
+    'type=volume,source=s0-of-more,target=/more,volume-subpath=kovo-clone/db,readonly',
+    'type=volume,source=s0-of-fixed,target=/fixed,volume-subpath=kovo-clone,readonly',
+  ])
+  assert.match(
+    mounts.at(-1) ?? '',
+    /^type=volume,source=kovo-lab-sqlcheck-\w+,target=\/kovo-check$/,
+  )
 })
 
 test('isolation: sibling forks of one S_0 write only their own WAL; live and forks never see each other', async t => {

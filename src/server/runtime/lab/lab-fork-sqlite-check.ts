@@ -3,8 +3,11 @@
  * crash copy is whole only when SQLite can recover it, and a fork of a damaged one would prove nothing.
  *
  *   - The check settles the journals, so it never runs on `S_0` itself. Each file is copied with its journals into a scratch
- *     volume, read where its live container has it: on the frozen copy of the mount over it, or in the image its container
+ *     volume, read where its live container has it: under the frozen copies of that container's mounts, each at its own
+ *     path, so a symlink leads where it does live and in a fork. A file no mount covers is read in the image its container
  *     was frozen to.
+ *   - A host path a container may write is left out: a host process may have written it while it was copied. A link that
+ *     leads there, or to anything else the freeze holds no copy of, dangles, and no fork starts.
  *   - The scratch volume is mounted by an idle reader of the helper image, one for each user the files belong to; only
  *     there does SQLite open them ({@link checkFrozenSqlite}). Nothing of the target runs beside it: its own image only
  *     lends the shell that copies a file out of it.
@@ -21,6 +24,7 @@ import { hex, labelArgs } from './lab-fork-cloned-server-s0.ts'
 import { checkFrozenSqlite, mountOver } from './lab-fork-db-rebind.ts'
 import type { SqliteObserver, SqliteReaderCopy } from './lab-fork-db-rebind.ts'
 import { endingItsHelper } from './lab-fork-opaque-volumes.ts'
+import { overlaps } from './lab-fork-pg-mounts.ts'
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import type { CanonicalMount, ForkVolumeName } from './lab-fork-stack-closure.ts'
@@ -41,26 +45,28 @@ import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 /** One message per run whose files were looked at: `{ by, runId, files, notChecked }`. */
 const sqliteChecked = channel('lab.fork.s0_sqlite_checked')
 
-/** Where a helper that copies a file out has the scratch volume, and the frozen mount the file is on. */
+/** Where a helper that copies a file out has the scratch volume. */
 const SCRATCH = '/kovo-check'
-const FROZEN = '/kovo-s0'
 /** The directory of the scratch volume its reader makes: it owns what is in there, whatever the image left beside it. */
 const COPIES = 'kovo-sqlite'
 
 /**
  * Copies the database `$1` to `$2` with the journals beside it. SQLite makes the shared memory file anew, and `cat` leaves
- * the copy writable to its new owner whatever the mode of the file is.
+ * the copy writable to its new owner whatever the mode of the file is. SQLite keeps the journals of a database that is
+ * itself a symlink beside the file it leads to.
  */
 const COPY_OUT = [
-  'cat -- "$1" > "$2" || exit 1',
+  'file=$1',
+  'if [ -L "$file" ]; then file=$(readlink -f -- "$file") || exit 1; fi',
+  'cat -- "$file" > "$2" || exit 1',
   'for side in -wal -journal; do',
-  '  if [ -e "$1$side" ]; then cat -- "$1$side" > "$2$side" || exit 1; fi',
+  '  if [ -e "$file$side" ]; then cat -- "$file$side" > "$2$side" || exit 1; fi',
   'done',
 ].join('\n')
 
 type FrozenFiles = Pick<RunS0, 'app' | 'siblings' | 'observers' | 'sources'>
 
-/** One frozen file: who owns it, and the helper mount and path it is copied from. */
+/** One frozen file: who owns it, and the helper mounts and path it is copied from. */
 interface FrozenFile {
   readonly observer: SqliteObserver
   readonly user: string
@@ -81,7 +87,23 @@ function frozenMountValue({ sources }: FrozenFiles, mount: CanonicalMount): stri
     source.kind === 'writer_free_ro'
       ? source
       : ({ kind: 'fork_copy', volume: String(source.s0Volume) as ForkVolumeName } as const)
-  return stackMountValue(from, { ...mount, target: FROZEN, readOnly: true })
+  return stackMountValue(from, { ...mount, readOnly: true })
+}
+
+/** Those of `mounts` whose frozen copy is of one instant: all but the host paths a container of the stack may write. */
+function quiescedMounts(
+  { app, siblings }: FrozenFiles,
+  mounts: readonly CanonicalMount[],
+): CanonicalMount[] {
+  const written = [app, ...siblings].flatMap(member =>
+    member.mounts.flatMap(mount =>
+      mount.kind === 'bind' && !mount.readOnly ? [mount.canonicalSource] : [],
+    ),
+  )
+  return mounts.filter(
+    mount =>
+      mount.kind === 'volume' || !written.some(path => overlaps(path, mount.canonicalSource)),
+  )
 }
 
 function frozenFileOf(
@@ -95,13 +117,13 @@ function frozenFileOf(
   const holder =
     ownerId === app.id ? { ...app, image: appImageOf(app.rootfs, appImage) } : (sibling ?? null)
   if (holder === null) throw new Error(`lab fork: S_0 holds no copy of ${live.container}`)
-  const { user, image, mounts } = holder
-  const file = posix.normalize(live.file)
-  const mount = mountOver(mounts, file)
-  if (mount === null) return { observer, user, image, mounts: [], path: file }
+  const { user, mounts } = holder
+  const path = posix.normalize(live.file)
   return {
-    ...{ observer, user, image: helperImage, mounts: [frozenMountValue(s0, mount)] },
-    path: posix.join(FROZEN, posix.relative(mount.target, file)),
+    ...{ observer, user, path },
+    // The image of the container may ship no shell; only a file that no mount covers needs it.
+    image: mountOver(mounts, path) === null ? holder.image : helperImage,
+    mounts: quiescedMounts(s0, mounts).map(mount => frozenMountValue(s0, mount)),
   }
 }
 
