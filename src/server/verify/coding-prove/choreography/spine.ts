@@ -122,7 +122,11 @@ export function armRouteSettlements<R>(
  * admitted one) alike. While a pass confirms nothing, its open goals are tried in menu order until a broker sends, then
  * the WHOLE pass settles again over the grown transcript: every candidate through the untouched kernel, a universal
  * round's ambiguity check included. Termination is structural: the round's attempt ledger discharges each of the
- * finitely many {@link DischargerTactic}s at most once (no step cap, no retry count).
+ * finitely many {@link DischargerTactic}s at most once per candidate (no step cap, no retry count). One candidate's
+ * discharge is no evidence of a sibling's (`transcript-overlay.ts`), so it never spends the sibling's own attempt.
+ *
+ * Open goals are tried in {@link SettlementPhase} order, menu order within a phase: every read a candidate still lacks
+ * is sent before any candidate's write, and a send that disposes the round's fork is the round's last.
  *
  * A discharger only ever adds the evidence a confirmation still lacks. An arm whose answer would veto the claim is an
  * eager `RefuterArm` (`choreography/refuters.ts`), sent before the first verdict and never a tactic here.
@@ -164,9 +168,32 @@ export type GoalState =
   | { readonly kind: 'refuted'; readonly refutation: Refutation }
   | { readonly kind: 'open_goals'; readonly goals: readonly [HostGoal, ...HostGoal[]] }
 
+/**
+ * What a host send does to the state a sibling candidate is still judged on (closed): nothing, a write on the target, or
+ * the disposal of the round's fork.
+ */
+export type SettlementPhase = 'read_only_prep' | 'mutates_target' | 'terminal_fork_dispose'
+
+/** The order the phases of one round run in. */
+const PHASE_ORDER = {
+  read_only_prep: 0,
+  mutates_target: 1,
+  terminal_fork_dispose: 2,
+} as const satisfies Record<SettlementPhase, number>
+
 /** A call's binding of one host tactic: a host broker that sends its arm, or why the host sends none (closed). */
 export type DischargerBinding =
-  | { readonly kind: 'broker'; readonly discharge: (goal: HostGoal) => Promise<TacticDischarge> }
+  | {
+      readonly kind: 'broker'
+      readonly phase: Exclude<SettlementPhase, 'terminal_fork_dispose'>
+      readonly discharge: (goal: HostGoal) => Promise<TacticDischarge>
+    }
+  | {
+      /** A broker that moves the round off its fork. `validate` names a missing premise while that fork still stands. */
+      readonly kind: 'terminal_broker'
+      readonly validate: (goal: HostGoal) => TacticRefusalCode | null
+      readonly discharge: (goal: HostGoal) => Promise<TacticDischarge>
+    }
   | { readonly kind: 'declined'; readonly reason: TacticDeclineReason }
 export type TacticDeclineReason =
   /** The call's registry gate declines the control (e.g. its kernel consumes no anonymous control). */
@@ -197,6 +224,8 @@ export type TacticRefusalCode =
   | 'mint_not_in_raw_request'
   | `structured_body_mint_unswappable: ${string}`
   | GuardWitnessRefusal
+  /** An earlier terminal send of the round disposed the fork its evidence was recorded on. */
+  | 'round_fork_disposed'
   /** A thrown send, with its message. */
   | `host_send_failed: ${string}`
 /** What one broker discharge did: sent its arm (re-judge), or found nothing to send. */
@@ -417,6 +446,9 @@ export function goalStateOf(result: RoundExecutionResult, plan: AutoArmerPlan): 
  * `NeedSecondMetamorphicPair` / `NeedFreshPersistenceRead` on every plan (each broker fails closed on the round's own
  * recorded facts). A declined anonymous gate is `gate_declined`; a principal control the route row's persona pairing
  * does not name has no host broker on this arm.
+ *
+ * Each broker's phase is what it sends: the anonymous control replays the round's probe, so it only reads when the plan's
+ * mode is `read`; a guard witness replays a recorded create.
  */
 export function settlementTacticTableOf(
   brokers: SettlementBrokers,
@@ -427,24 +459,63 @@ export function settlementTacticTableOf(
   const ungated: DischargerBinding =
     gate === 'declined' ? { kind: 'declined', reason: 'gate_declined' } : none
   const armed = gate === 'armed'
+  const replayPhase = plan.mode === 'read' ? 'read_only_prep' : 'mutates_target'
   return {
-    NeedAnonControl: armed ? { kind: 'broker', discharge: brokers.anonControl() } : ungated,
+    NeedAnonControl: armed
+      ? { kind: 'broker', phase: replayPhase, discharge: brokers.anonControl() }
+      : ungated,
     NeedThirdTenantControl:
       pairingOf(plan) === 'cross_tenant'
-        ? { kind: 'broker', discharge: brokers.thirdTenantControl() }
+        ? { kind: 'broker', phase: 'read_only_prep', discharge: brokers.thirdTenantControl() }
         : none,
-    NeedFreshRebracket: armed ? { kind: 'broker', discharge: brokers.freshRebracket() } : ungated,
-    NeedSecondMetamorphicPair: { kind: 'broker', discharge: brokers.secondMetamorphicPair() },
-    NeedFreshPersistenceRead: { kind: 'broker', discharge: brokers.freshPersistenceRead() },
+    NeedFreshRebracket: armed
+      ? { kind: 'broker', phase: 'mutates_target', discharge: brokers.freshRebracket() }
+      : ungated,
+    NeedSecondMetamorphicPair: {
+      kind: 'broker',
+      phase: 'read_only_prep',
+      discharge: brokers.secondMetamorphicPair(),
+    },
+    NeedFreshPersistenceRead: {
+      kind: 'broker',
+      phase: 'read_only_prep',
+      discharge: brokers.freshPersistenceRead(),
+    },
     NeedUnauthPrivateWitness: anonymousProbeMode(plan)
-      ? { kind: 'broker', discharge: brokers.unauthPrivateWitness() }
+      ? { kind: 'broker', phase: 'mutates_target', discharge: brokers.unauthPrivateWitness() }
       : none,
-    NeedSiblingGuardWitness: { kind: 'broker', discharge: brokers.siblingGuard() },
+    NeedSiblingGuardWitness: {
+      kind: 'broker',
+      phase: 'mutates_target',
+      discharge: brokers.siblingGuard(),
+    },
+  }
+}
+
+/** `table` with every broker sending inside `inView`: a candidate's discharge is recorded as that candidate's own. */
+export function tacticsInView(
+  table: DischargerTable,
+  inView: (send: () => Promise<TacticDischarge>) => Promise<TacticDischarge>,
+): DischargerTable {
+  const scoped = (binding: DischargerBinding): DischargerBinding =>
+    binding.kind === 'declined'
+      ? binding
+      : { ...binding, discharge: goal => inView(() => binding.discharge(goal)) }
+  return {
+    NeedAnonControl: scoped(table.NeedAnonControl),
+    NeedThirdTenantControl: scoped(table.NeedThirdTenantControl),
+    NeedFreshRebracket: scoped(table.NeedFreshRebracket),
+    NeedSecondMetamorphicPair: scoped(table.NeedSecondMetamorphicPair),
+    NeedFreshPersistenceRead: scoped(table.NeedFreshPersistenceRead),
+    NeedUnauthPrivateWitness: scoped(table.NeedUnauthPrivateWitness),
+    NeedSiblingGuardWitness: scoped(table.NeedSiblingGuardWitness),
   }
 }
 
 /** One candidate a pass settled: its kernel result, and the plan and live brokers its open goal discharges through. */
 export interface SettledCandidate {
+  /** Names the candidate across the round's passes (its oracle and mode): the attempt ledger is kept per key. */
+  readonly candidateKey: string
   readonly result: RoundExecutionResult
   readonly plan: AutoArmerPlan
   readonly tactics: DischargerTable
@@ -485,10 +556,10 @@ export type TacticLoopEnd =
       readonly tactic: DischargerTactic
       readonly reason: TacticRefusalCode
     }
-  /** The re-settled round re-opened a tactic this round already discharged: no host progress is left. */
+  /** The re-settled candidate re-opened a tactic it already discharged: no host progress is left. */
   | { readonly kind: 'no_progress'; readonly tactic: DischargerTactic }
 
-/** The pass whose result stands, how the loop ended and the tactics the round discharged (in order). */
+/** The pass whose result stands, how the loop ended and the tactics the round discharged (in order, one per candidate). */
 export interface TacticLoopOutcome<P extends SettlementPass> {
   readonly settled: P
   readonly end: TacticLoopEnd
@@ -512,13 +583,30 @@ const endTag = (end: TacticLoopEnd): string => {
   }
 }
 
+/** The phase `c`'s next send belongs to; a candidate that sends nothing holds no phase back. */
+function phaseOf(c: SettledCandidate): SettlementPhase {
+  const state = goalStateOf(c.result, c.plan)
+  if (state.kind !== 'open_goals') return 'read_only_prep'
+  const binding = c.tactics[state.goals[0].tactic]
+  switch (binding.kind) {
+    case 'broker':
+      return binding.phase
+    case 'terminal_broker':
+      return 'terminal_fork_dispose'
+    case 'declined':
+      return 'read_only_prep'
+    default:
+      return assertNever(binding, 'DischargerBinding')
+  }
+}
+
 /** Counter prefix of a round's loop: a declared oracle's, or a universal round's. */
 export type TacticLoopScope = 'coding_prove.opengoal' | 'coding_prove.universal.opengoal'
 
 /**
  * Settle a round (module doc): `pass`, then a full re-settlement after each live discharge of a tactic the round has not
- * discharged yet. A pass that leaves nothing to send stands; its end is the first open goal's, else the first
- * candidate's refutation.
+ * discharged yet for that candidate. A pass that leaves nothing to send stands; its end is the first open goal's in menu
+ * order, else the first candidate's refutation.
  */
 export async function runOpenGoalTactics<P extends SettlementPass>(input: {
   readonly scope: TacticLoopScope
@@ -526,33 +614,45 @@ export async function runOpenGoalTactics<P extends SettlementPass>(input: {
   readonly onCounter: (name: string, delta?: number) => void
 }): Promise<TacticLoopOutcome<P>> {
   const { scope, pass, onCounter } = input
-  /** The round attempt ledger: each tactic is discharged at most once, whichever candidate opened it. */
   const discharged: DischargerTactic[] = []
+  /** The round attempt ledger: each candidate discharges each tactic at most once. */
+  const attempted = new Map<string, Set<DischargerTactic>>()
+  /** Set once a terminal broker started: the fork the round's evidence was recorded on is gone, sent or not. */
+  let isForkDisposed = false
   /** Why `c` sends nothing now, or `sent` once its open goal's broker did. */
   const attempt = async (c: SettledCandidate): Promise<TacticLoopEnd | 'sent'> => {
     const state = goalStateOf(c.result, c.plan)
     if (state.kind !== 'open_goals') return state
     const [goal] = state.goals
     const { tactic } = goal
-    if (discharged.includes(tactic)) return { kind: 'no_progress', tactic }
+    const own = attempted.get(c.candidateKey) ?? new Set()
+    if (own.has(tactic)) return { kind: 'no_progress', tactic }
     onCounter(`${scope}.goal_from_${goal.source}`)
     const binding = c.tactics[tactic]
     if (binding.kind === 'declined') return { kind: 'declined', tactic, reason: binding.reason }
+    if (isForkDisposed) return { kind: 'unavailable', tactic, reason: 'round_fork_disposed' }
+    if (binding.kind === 'terminal_broker') {
+      const miss = binding.validate(goal)
+      if (miss !== null) return { kind: 'unavailable', tactic, reason: miss }
+      isForkDisposed = true
+    }
     const sent = await binding.discharge(goal)
     onCounter(`${scope}.${tactic}.${sent.kind}`)
     if (sent.kind === 'unavailable') return { kind: 'unavailable', tactic, reason: sent.reason }
+    attempted.set(c.candidateKey, own.add(tactic))
     discharged.push(tactic)
     onCounter(`${scope}.discharged.${tactic}`)
     return 'sent'
   }
-  /** Try the pass's candidates in menu order until one sends (`null`), else the end the round halts on. */
+  /** Try the pass's candidates in phase order until one sends (`null`), else the end the round halts on. */
   const advance = async ({ out, candidates }: P): Promise<TacticLoopEnd | null> => {
     if (out.confirmed) return { kind: 'qed' }
+    const queue = candidates.map((c, menu) => ({ c, menu, rank: PHASE_ORDER[phaseOf(c)] }))
     const ends: TacticLoopEnd[] = []
-    for (const c of candidates) {
+    for (const { c, menu } of queue.toSorted((a, b) => a.rank - b.rank)) {
       const end = await attempt(c)
       if (end === 'sent') return null
-      ends.push(end)
+      ends[menu] = end
     }
     const { reasonCode } = out
     return (
