@@ -56,7 +56,7 @@ describe('lab transport cutover', () => {
   test('no default NODE_ENV is injected; an explicit app value passes through untouched', () => {
     const defaults = envPairs(buildSyntheticEnvArgs(3000, undefined))
     assert.ok(!defaults.some(pair => pair.startsWith('NODE_ENV=')))
-    assert.deepEqual(defaults, ['PORT=3000', 'HOST=0.0.0.0', 'KOVO_LAB=1'])
+    assert.deepEqual(defaults, ['PORT=3000', 'HOST=0.0.0.0'])
     const explicit = envPairs(
       buildLabContainerRunArgs(runInput({ env: { NODE_ENV: 'production' } })),
     )
