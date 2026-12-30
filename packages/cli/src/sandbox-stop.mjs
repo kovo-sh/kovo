@@ -158,6 +158,9 @@ const FREED = {
   other: 'its memory is free again',
 }
 
+/** @param {string} machine @param {string} why a clause without its period */
+export const stillRunsText = (machine, why) => `${machine} still runs and uses memory, because ${why}.`
+
 /** What `kovo down` says about the machine; null when Kovo has none. @param {MachineStop} stop @param {{ platform: string }} ctx */
 export function machineStopText(stop, { platform }) {
   switch (stop.kind) {
@@ -167,7 +170,7 @@ export function machineStopText(stop, { platform }) {
       return `Stopped ${stop.machine} too: ${platform === 'win32' ? FREED.win32 : FREED.other}. ` +
         'The next start of Kovo takes a little longer, because it starts first.'
     case 'left_on':
-      return `${capital(stop.machine)} still runs and uses memory, because ${stop.why}. Once that has ended, run \`kovo down\` again.`
+      return `${capital(stillRunsText(stop.machine, stop.why))} Once that has ended, run \`kovo down\` again.`
     case 'failed':
       return `Kovo and the labs were stopped, but ${stop.machine} still runs and uses memory: ${stop.reason}.`
     default:

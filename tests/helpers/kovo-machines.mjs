@@ -136,11 +136,24 @@ export function computer(t, platform, system) {
   return { homedir, home, platform, world, cli: (...args) => cliIn({}, ...args), cliIn }
 }
 
-/** What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. */
+/**
+ * What QEMU does for Kovo here: it answers on its socket, and ends when the guest is told to power off, unless `$2` is there. The ports of
+ * this computer that it holds are in a file beside the socket, and as QEMU does it, it also says so when it gave one back.
+ */
 const FAKE_QEMU = `${UNTIL_THE_TEST_ENDS}
 const [, socket, stays] = process.argv
-const { existsSync, rmSync } = require('node:fs')
+const { existsSync, rmSync, writeFileSync } = require('node:fs')
 rmSync(socket, { force: true })
+const ports = new Set()
+const monitor = line => {
+  const [command, , rule] = line.split(' ')
+  const port = Number(rule?.split(':')[2]?.replace('-', ''))
+  const had = command === 'hostfwd_remove' ? ports.delete(port) : ports.has(port)
+  if (command === 'hostfwd_add') ports.add(port)
+  writeFileSync(socket + '.ports', JSON.stringify([...ports]))
+  if (command === 'hostfwd_remove') return 'host forwarding rule for ' + rule + (had ? ' removed' : ' not found') + '\\r\\n'
+  return had ? "could not set up host forwarding rule '" + rule + "'\\r\\n" : ''
+}
 require('node:net').createServer(client => {
   const say = message => client.write(JSON.stringify(message) + '\\n')
   client.on('error', () => {})
@@ -149,8 +162,8 @@ require('node:net').createServer(client => {
   client.on('data', chunk => {
     const lines = (text += chunk).split('\\n')
     text = lines.pop()
-    for (const { execute, id } of lines.map(line => JSON.parse(line))) {
-      say({ id, return: execute === 'query-status' ? { status: 'running' } : execute === 'human-monitor-command' ? '' : {} })
+    for (const { execute, id, arguments: asked } of lines.map(line => JSON.parse(line))) {
+      say({ id, return: execute === 'query-status' ? { status: 'running' } : execute === 'human-monitor-command' ? monitor(asked['command-line']) : {} })
       if (execute === 'system_powerdown' && !existsSync(stays)) client.end(() => process.exit())
     }
   })
@@ -223,6 +236,8 @@ function linux(t) {
     world.ready = async () => {
       while (!existsSync(vm.qmpSocket)) await delay(5, undefined, { signal: t.signal })
     }
+    /** The ports of this computer that the VM holds. */
+    world.ports = () => (world.on ? JSON.parse(readFileSync(`${vm.qmpSocket}.ports`, 'utf8')) : [])
     Object.defineProperty(world, 'stops', {
       set: value => (value === true ? rmSync(stays, { force: true }) : put(stays)),
     })

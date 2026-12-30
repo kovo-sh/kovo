@@ -99,6 +99,7 @@ export function harness(t: TestContext, platform = 'linux') {
     probeKvm: async (): Promise<Record<string, unknown>> => ({ kind: 'kvm' }),
     stopSandbox: async (_ctx: unknown, _home: string, engine: string) => {
       vm.push(`stop:${engine}`)
+      return { kind: 'stopped' }
     },
     vmState: async (): Promise<string | null> => null,
     mirrorLabRepo: async (_ctx: unknown, path: string): Promise<Record<string, unknown>> => {
