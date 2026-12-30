@@ -142,7 +142,8 @@ const stuckFiles = (): void => {
 
     test(`the outer stop ends a file its own clock has not stopped (${name})`, async () => {
       const file = fixture(`${name}-outer`, HANGS['a silent, idle hang'])
-      assert.equal((await run(file, STUCK_MS / 2)).how, '0.75s wall cap')
+      // Time enough for the start of a runner process, which has the same limits.
+      assert.equal((await run(file, 3_000, FAR_MS)).how, '3s wall cap')
     })
   }
 
@@ -215,14 +216,14 @@ describe('both runners', { concurrency: true }, () => {
 
 // Alone, so no other file takes the warm process in between.
 test('the clock of a warm file starts at that file', async () => {
-  const file = fixture('busy', `burn(${0.6 * STUCK_MS})`) // two of them are beyond the limit
-  const runs = []
-  for (let i = 0; i < 2; i += 1) runs.push(await warm(file))
-  assert.deepEqual(
-    runs.map(r => r.how),
-    ['passed', 'passed'],
-  )
-  assert.equal(new Set(runs.map(r => r.worker)).size, 1)
+  const idle = `await new Promise(done => setTimeout(done, ${CROWDED_MS / 2}))`
+  const first = await warm(fixture('idle', idle), FAR_MS, CROWDED_MS)
+  assert.equal(first.how, 'passed')
+  const next = await warm(fixture('hangs', HANGS['a silent, idle hang']), FAR_MS, CROWDED_MS)
+  assert.equal(next.worker, first.worker)
+  assert.equal(next.how, '3s limit that leaves out waits for a core')
+  // With the time of the first file on its clock it would have been stopped sooner, however busy the host is.
+  assert.ok(next.wallMs >= CROWDED_MS, `${next.wallMs}ms`)
 })
 
 test('every reader of a timeout verdict reads each limit as one', () => {
