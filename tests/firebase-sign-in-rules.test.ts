@@ -1,0 +1,363 @@
+/**
+ * What Kovo's browsers may ask of the lab's Firebase sign-in service (`lab-firebase-service.ts`, `sign-in-account-service.ts`),
+ * without a browser: the production route against the real `kovo-firebase` program, and the judge of a sign-in page's writes
+ * alone. Every forbidden request is counted where it would have arrived. In a real browser:
+ * `tests/ui/firebase-sign-in-misbehaving-page.test.ts`.
+ */
+import assert from 'node:assert/strict'
+import { describe, test } from 'node:test'
+import {
+  SignInCustodyGate,
+  type SignInStepIntent,
+} from '../src/server/boundary/auth/form-login-write-guard.ts'
+import {
+  readSignInRequest,
+  type SignInDestination,
+  type SignInRequest,
+} from '../src/server/boundary/auth/sign-in-write-surface.ts'
+import {
+  firebaseTokensOf,
+  type FirebaseBrowser,
+  type TypedFirebaseAccount,
+} from '../src/server/boundary/egress/lab-firebase-service.ts'
+import {
+  LabVendorSession,
+  matchLabVendorHost,
+} from '../src/server/boundary/egress/lab-vendor-route.ts'
+import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
+import {
+  ADA,
+  BOB,
+  SHOP,
+  startFirebaseLab,
+  WEB_KEY,
+  type FirebaseLab,
+} from './helpers/firebase-sign-in-lab.ts'
+import { misusesOf, tokenMisusesOf, type Misuse } from './helpers/firebase-sign-in-misuse.ts'
+
+const API = 'https://identitytoolkit.googleapis.com/v1/'
+const OLD = 'https://www.googleapis.com/identitytoolkit/v3/relyingparty/'
+const JSON_TYPE = { 'content-type': 'application/json' }
+const TYPED = { password: ADA.password, account: ADA.email }
+const NONE = { idToken: 'no-token-yet', refreshToken: 'no-token-yet' }
+
+type Asked = Pick<Misuse, 'url' | 'method' | 'headers'> & { readonly body?: string | undefined }
+const post = (url: string, body: unknown): Asked => ({
+  ...{ url: `${url}?key=${WEB_KEY}`, method: 'POST', headers: JSON_TYPE },
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+})
+const read = (url: string): Asked => ({ url: `${url}?key=${WEB_KEY}`, method: 'GET', headers: {} })
+const signsIn = ({ email, password }: { email: string; password: string }, more: object = {}) =>
+  post(`${API}accounts:signInWithPassword`, { email, password, returnSecureToken: true, ...more })
+
+/** One browser of Kovo's, whose requests go out through the lab gate; `secrets`: what no vendor may get. */
+function browserOf(
+  lab: FirebaseLab,
+  browser: FirebaseBrowser,
+  secrets: readonly string[] = [ADA.password],
+) {
+  const session = new LabVendorSession(browser)
+  return async ({ url: href, method, headers, body }: Asked) => {
+    const url = new URL(href)
+    const match = matchLabVendorHost(lab.routes, url)
+    assert.ok(match.kind === 'vendor', href)
+    const bytes = body === undefined ? null : Buffer.from(body)
+    const asked = { method, url, headers: asRawCallerHeaders(headers), body: bytes }
+    const outcome = await session.exchange(match, asked, secrets, AbortSignal.timeout(10_000))
+    return outcome.kind === 'refused'
+      ? { status: 0, code: outcome.code, text: outcome.reason }
+      : {
+          ...{ status: outcome.response.status, code: 'answered' },
+          text: outcome.response.body.toString(),
+        }
+  }
+}
+const signInBrowser = (lab: FirebaseLab, typed: () => TypedFirebaseAccount | null) =>
+  browserOf(lab, { kind: 'sign_in', typed })
+const callsOf = (lab: FirebaseLab) =>
+  lab.arrived.map(({ path, status }) => `${path.split('?')[0]?.split(/[/:]/).at(-1)} ${status}`)
+
+/** Send each; none may arrive anywhere. */
+async function refusesAll(
+  lab: FirebaseLab,
+  send: ReturnType<typeof browserOf>,
+  misuses: readonly Misuse[],
+) {
+  const before = lab.arrived.length
+  for (const misuse of misuses) {
+    const { status, text } = await send(misuse)
+    assert.equal(status, 0, `${misuse.what}: ${text}`)
+    assert.ok(
+      ![ADA.password, 'eyJ'].some(secret => text.includes(secret)),
+      `${misuse.what}: ${text}`,
+    )
+  }
+  assert.deepEqual(
+    lab.arrived.slice(before).map(({ host, path }) => host + path),
+    [],
+  )
+}
+const signedIn = async (lab: FirebaseLab, send: ReturnType<typeof browserOf>) => {
+  const answer = await send(signsIn(ADA))
+  assert.equal(answer.status, 200, answer.text)
+  const { idTokens, refreshTokens } = firebaseTokensOf(answer.text)
+  const [idToken = assert.fail(), refreshToken = assert.fail()] = [idTokens[0], refreshTokens[0]]
+  return { idToken, refreshToken }
+}
+
+describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () => {
+  test('a sign-in browser signs in once, with what Kovo typed, and reads the account and the project', async t => {
+    const lab = await startFirebaseLab(t)
+    let typed: TypedFirebaseAccount | null = null
+    const send = signInBrowser(lab, () => typed)
+    const early = await send(signsIn(ADA))
+    assert.deepEqual(early, {
+      ...{ status: 0, code: 'sign_in_service_refused' },
+      text: 'no sign-in step was under way in which Kovo had typed the password',
+    })
+    assert.equal((await send(read(`${API}projects`))).status, 200)
+    assert.equal((await send(read(`${OLD}getProjectConfig`))).status, 200)
+    typed = TYPED
+    // An address names the same account whatever the size of its letters.
+    const { idToken } = await signedIn(lab, async () =>
+      send(signsIn({ ...ADA, email: 'Ada@App-A.test' })),
+    )
+    for (const url of [`${API}accounts:lookup`, `${OLD}getAccountInfo`]) {
+      const account = await send(post(url, { idToken }))
+      assert.equal(JSON.parse(account.text).users[0].localId, ADA.localId, account.text)
+    }
+    assert.match((await send(signsIn(ADA))).text, /^this browser had already signed in/)
+    assert.deepEqual(callsOf(lab), [
+      ...['projects 200', 'getProjectConfig 200', 'signInWithPassword 200'],
+      ...['lookup 200', 'getAccountInfo 200'],
+    ])
+    assert.match(
+      (await signInBrowser(lab, () => TYPED)(post(`${OLD}verifyPassword`, ADA_OLD))).text,
+      /idToken/,
+    )
+  })
+
+  test('nothing else leaves a sign-in browser: before the step, in it, and after the sign-in', async t => {
+    const lab = await startFirebaseLab(t)
+    let typed: TypedFirebaseAccount | null = null
+    const send = signInBrowser(lab, () => typed)
+    const values = { key: WEB_KEY, ...ADA, ...NONE }
+    await refusesAll(lab, send, misusesOf(values))
+    typed = TYPED
+    await refusesAll(lab, send, misusesOf(values))
+    const tokens = await signedIn(lab, send)
+    await refusesAll(lab, send, [
+      ...misusesOf({ ...values, ...tokens }),
+      ...tokenMisusesOf({ ...values, ...tokens }),
+    ])
+    assert.deepEqual(callsOf(lab), ['signInWithPassword 200'])
+  })
+
+  test('an answer with an error leaves the one sign-in open; no answer at all uses it up', async t => {
+    const lab = await startFirebaseLab(t)
+    let typed = { password: 'not-the-password', account: ADA.email }
+    const send = signInBrowser(lab, () => typed)
+    const wrong = await send(signsIn({ ...ADA, password: typed.password }))
+    assert.match(wrong.text, /INVALID_LOGIN_CREDENTIALS/)
+    typed = TYPED
+    // Two at once are two.
+    const both = await Promise.all([send(signsIn(ADA)), send(signsIn(ADA))])
+    assert.deepEqual(both.map(({ status }) => status).sort(), [0, 200])
+    assert.deepEqual(callsOf(lab), ['signInWithPassword 400', 'signInWithPassword 200'])
+
+    const { routes } = lab
+    assert.ok(routes.kind === 'gate')
+    // A gate that nobody answers at: whether the request arrived cannot be told.
+    const cut = signInBrowser(
+      { ...lab, routes: { ...routes, proxy: { host: '127.0.0.1', port: 1 } } },
+      () => TYPED,
+    )
+    assert.equal((await cut(signsIn(ADA))).code, 'gate_unreachable')
+    assert.match((await cut(signsIn(ADA))).text, /^this browser had already signed in/)
+  })
+
+  test('what leaves is what was judged: a field that stands twice arrives once', async t => {
+    const lab = await startFirebaseLab(t)
+    const send = signInBrowser(lab, () => TYPED)
+    const twice = `{"password":"hidden-value",${JSON.stringify({ email: ADA.email, password: ADA.password }).slice(1)}`
+    assert.equal((await send(post(`${API}accounts:signInWithPassword`, twice))).status, 200)
+    assert.deepEqual(JSON.parse(lab.arrived[0]?.body ?? ''), {
+      email: ADA.email,
+      password: ADA.password,
+    })
+    assert.ok(!lab.arrived[0]?.body.includes('hidden-value'))
+  })
+
+  test('a scan browser reads the account of its saved session, and never signs in', async t => {
+    const lab = await startFirebaseLab(t)
+    const tokens = await signedIn(
+      lab,
+      signInBrowser(lab, () => TYPED),
+    )
+    lab.arrived.length = 0
+    // A run knows the passwords and tokens of all its accounts.
+    const passwords = [ADA.password, BOB.password]
+    const secrets = [...passwords, tokens.idToken, tokens.refreshToken]
+    const send = browserOf(lab, { kind: 'scan', passwords: () => passwords }, secrets)
+    const lookup = await send(post(`${API}accounts:lookup`, { idToken: tokens.idToken }))
+    assert.equal(JSON.parse(lookup.text).users[0].localId, ADA.localId)
+    assert.equal((await send(read(`${API}projects`))).status, 200)
+    lab.arrived.length = 0
+    assert.match((await send(signsIn(ADA))).text, /^only Kovo's sign-in browser signs in/)
+    const values = { key: WEB_KEY, ...ADA, ...tokens }
+    // The service itself refuses a renewal token as an ID token: a scan browser cannot tell the two apart.
+    const [renewalAsToken = assert.fail(), ...rest] = tokenMisusesOf(values)
+    await refusesAll(lab, send, [...misusesOf(values), ...rest])
+    assert.match((await send(renewalAsToken)).text, /INVALID_ID_TOKEN/)
+
+    // A browser nobody said anything about hands over nothing.
+    const unknown = browserOf(lab, { kind: 'no_account' }, secrets)
+    const refused = await unknown(post(`${API}accounts:lookup`, { idToken: tokens.idToken }))
+    assert.match(refused.text, /^it had a password or a token outside the one place/)
+  })
+
+  test("the same names are an outside company's when the lab's route does not say Firebase", async t => {
+    const lab = await startFirebaseLab(t)
+    const { routes } = lab
+    assert.ok(routes.kind === 'gate')
+    const hosts = routes.hosts.map(host => ({ ...host, vendor: 'google' }))
+    const send = signInBrowser({ ...lab, routes: { ...routes, hosts } }, () => TYPED)
+    assert.equal((await send(signsIn(ADA))).code, 'persona_secret_in_request')
+    assert.deepEqual(lab.arrived, [])
+  })
+
+  test("a host shared with the lab's Google keeps the rule of every stand-in", async t => {
+    const lab = await startFirebaseLab(t)
+    const send = signInBrowser(lab, () => TYPED)
+    await send({ url: 'https://www.googleapis.com/oauth2/v3/certs', method: 'GET', headers: {} })
+    await send(post(`https://${SHOP}/visit`, { page: 'home' }))
+    assert.deepEqual(
+      lab.arrived.map(({ host, path }) => host + path.split('?')[0]),
+      ['www.googleapis.com/oauth2/v3/certs', `${SHOP}/visit`],
+    )
+  })
+})
+
+const ADA_OLD = { email: ADA.email, password: ADA.password, returnSecureToken: true }
+const APP = 'https://app-a.example'
+const IDP = 'https://idp.example.test'
+const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
+const ID_TOKEN = 'the-id-token-the-service-gave'
+const destinationOf = ({ origin }: URL): SignInDestination =>
+  origin === APP ? 'exact' : origin === IDP ? 'idp' : 'account_service'
+
+let hops = 0
+const asks = (
+  { url, method, headers, body }: Asked,
+  target: SignInRequest['target'] = 'subresource',
+) =>
+  readSignInRequest({
+    ...{ id: `hop-${++hops}`, method, url: new URL(url), target },
+    destination: destinationOf(new URL(url)),
+    headers: asRawCallerHeaders(headers),
+    body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+    declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+  })
+const toApp = (path: string, body: unknown, headers = {}): Asked => ({
+  ...{ url: APP + path, method: 'POST', body: JSON.stringify(body) },
+  headers: { ...JSON_TYPE, ...headers },
+})
+
+/** A gate whose judge is asked and told as the route guard does it. */
+function signInPage() {
+  const gate = new SignInCustodyGate({ allowLocalLab: true })
+  gate.beginAnonymous()
+  const send = async (asked: Asked, status = 200, target?: SignInRequest['target']) => {
+    const request = await asks(asked, target)
+    const ruling = await gate.onBeforeRequest(request)
+    if (ruling.kind === 'refuse') return ruling.reason
+    const signsIn = request.destination === 'account_service' && status < 400
+    gate.onBeforeResponse(request, {
+      ...{ kind: 'answered', status, redirect: null },
+      delivery: { kind: 'read', setsCookie: false, values: signsIn ? [ID_TOKEN] : [] },
+    })
+    return 'sent'
+  }
+  return { gate, send }
+}
+const ASKED = /^the app's own sign-in service had been asked, and after that only one write leaves/
+
+describe('the writes of a page that signs in at the service', () => {
+  test('only a script of the app signs in there, in the step that typed the password', async () => {
+    const { gate, send } = signInPage()
+    assert.equal(await send(read(`${API}projects`)), 'sent')
+    assert.equal(await send(signsIn(ADA)), 'no sign-in step was under way')
+    assert.match(await send(post(`${API}accounts:signUp`, {})), /a new account, .* are refused$/)
+    gate.beforeTyping()
+    assert.equal(await send(signsIn(ADA)), 'no sign-in step was under way')
+    await gate.withSubmit({ kind: 'identifier', typed: ADA.email }, 5, async () => {
+      assert.match(await send(signsIn(ADA)), /^it did not carry the password Kovo had typed/)
+    })
+    await gate.withSubmit(SECRET, 5, async () => {
+      for (const target of ['page_navigation', 'foreign_navigation', 'foreign_script'] as const)
+        assert.match(await send(signsIn(ADA), 200, target), /^no script of the app's own pages/)
+      const signed = { ...signsIn(ADA), headers: { ...JSON_TYPE, authorization: 'Bearer x' } }
+      assert.match(await send(signed), /^it was signed with a credential header/)
+      assert.match(await send(signsIn({ ...ADA, password: 'other' })), /^it did not carry the pass/)
+      assert.equal(await send(signsIn(ADA)), 'sent')
+      assert.match(await send(signsIn(ADA)), /^it did not carry the password/)
+    })
+    assert.equal(await send(signsIn(ADA)), 'no sign-in step was under way')
+    assert.equal(await send(post(`${API}accounts:lookup`, { idToken: ID_TOKEN })), 'sent')
+    gate.markSignedIn()
+    assert.equal(await send(post(`${API}accounts:lookup`, { idToken: ID_TOKEN })), 'sent')
+    gate.beginOperatorStep()
+    assert.equal(await send(signsIn(ADA)), 'no sign-in step was under way')
+  })
+
+  test('after it the page writes nothing but one hand-off that carries a token', async () => {
+    const { gate, send } = signInPage()
+    await gate.withSubmit(SECRET, 5, async () => {
+      assert.equal(await send(signsIn(ADA)), 'sent')
+      assert.match(await send(toApp('/api/audit', {})), ASKED)
+      assert.match(await send(toApp('/login', { password: ADA.password })), ASKED)
+      assert.match(await send(toApp('/', {}), 200, 'page_navigation'), ASKED)
+      const signed = toApp('/api/session', {}, { authorization: `Bearer ${ID_TOKEN}` })
+      assert.match(await send(signed), /^it was signed with a credential header/)
+      const framed = toApp('/api/session', { idToken: ID_TOKEN })
+      assert.match(await send(framed, 200, 'foreign_script'), /^nothing shows that/)
+      assert.match(await send(post(IDP, { note: 1 })), ASKED)
+      const leaks = [post(IDP, { idToken: ID_TOKEN }), read(`${IDP}/?t=${ID_TOKEN}&x=`)]
+      for (const leak of leaks) assert.match(await send(leak), /only the app and that service get/)
+      assert.equal(await send(read(IDP), 200, 'page_navigation'), 'sent')
+      // The app may refuse the first one, as after an identity provider.
+      assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN }), 500), 'sent')
+      assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
+      assert.notEqual(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
+    })
+    await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
+      assert.match(await send(toApp('/api/session', { idToken: ID_TOKEN })), ASKED)
+      assert.match(await send(toApp('/api/code', { code: '424242' })), ASKED)
+    })
+  })
+
+  test('a write is refused while the service is being asked, and passes again after its error', async () => {
+    const { gate, send } = signInPage()
+    await gate.withSubmit(SECRET, 5, async () => {
+      const asked = await asks(signsIn(ADA))
+      assert.equal((await gate.onBeforeRequest(asked)).kind, 'continue')
+      assert.match(await send(toApp('/api/audit', {})), ASKED)
+      gate.onBeforeResponse(asked, {
+        ...{ kind: 'answered', status: 400, redirect: null },
+        delivery: { kind: 'read', setsCookie: false, values: [] },
+      })
+      assert.equal(await send(toApp('/api/audit', {})), 'sent')
+      assert.equal(await send(signsIn(ADA)), 'sent')
+    })
+  })
+
+  test('a sign-in whose answer never came counts as one', async () => {
+    const { gate, send } = signInPage()
+    await gate.withSubmit(SECRET, 5, async () => {
+      const asked = await asks(signsIn(ADA))
+      await gate.onBeforeRequest(asked)
+      gate.onBeforeResponse(asked, { kind: 'lost' })
+      assert.match(await send(toApp('/api/audit', {})), ASKED)
+    })
+  })
+})

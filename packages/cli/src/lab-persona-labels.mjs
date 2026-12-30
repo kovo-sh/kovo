@@ -1,5 +1,5 @@
-// The `persona` block of a test account in `.kovo/lab.json` (`signIn.accounts`, `signIn.mail`, `supabase.accounts`): what the
-// agent knows of the account and no sign-in service says, for `kovo persona add --all-lab-accounts`:
+// The `persona` block of a test account in `.kovo/lab.json` (`signIn.accounts`, `signIn.mail`, `supabase.accounts`,
+// `firebase.accounts`): what the agent knows of the account and no sign-in service says, for `kovo persona add --all-lab-accounts`:
 //
 //   { "email": "ada@app-a.test", "password": "lab-ada", "persona": { "tenant": "org-a", "privilege": "admin" } }
 //
