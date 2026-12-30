@@ -100,7 +100,8 @@ export async function joinAsExistingUser(fetch, clerk, { email, tenant, privileg
 }
 
 /**
- * Whether Clerk has an account in no organization at all. `unknown`: Clerk does not have the account, or did not say.
+ * Whether Clerk has an account in no organization at all, while the organizations of the app are on. While they are off nobody is in
+ * one, and every user signs in without. `unknown`: they are off, Clerk does not have the account, or did not say.
  * @param {import('./lab-clerk.mjs').ClerkFetch} fetch @param {Extract<import('./lab-clerk.mjs').PersonaClerk, { kind: 'clerk' }>} clerk
  * @param {string} email @returns {Promise<'in_one' | 'in_none' | 'unknown'>}
  */
@@ -109,12 +110,10 @@ export async function organizationsOf(fetch, clerk, email) {
   if (user.kind !== 'user') return 'unknown'
   const backend = clerkBackend(fetch, clerk.secretKey)
   const memberships = await membershipsOf(backend, user.id)
-  if (memberships.kind === 'all') return memberships.entries.length === 0 ? 'in_none' : 'in_one'
-  // Clerk may list no memberships while the organizations of the app are off, and then nobody is in one. In the user's own instance
-  // that means that their app does not use them.
-  if (memberships.status === null || clerk.devApp === 'user') return 'unknown'
+  if (memberships.kind === 'failed') return 'unknown'
+  if (memberships.entries.length > 0) return 'in_one'
   const settings = await backend('GET', '/v1/instance/organization_settings')
-  return settings.kind === 'answer' && settings.body?.enabled === false ? 'in_none' : 'unknown'
+  return settings.kind === 'answer' && settings.body?.enabled === true ? 'in_none' : 'unknown'
 }
 
 /** What to say of a membership, with a space before it. @param {string} tenant @param {Exclude<Membership, { kind: 'failed' }>} membership

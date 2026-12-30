@@ -1,12 +1,12 @@
 // The lab's sign-in provider for `kovo persona add`: its Clerk (and the user `--create-in-clerk` makes there), and whether
 // a login account signs in through the provider or with what the app mails it.
 import { randomUUID } from 'node:crypto'
-import { clerkNotDone, clerkTestAddress, createClerkUser, findClerkUser, personaClerk } from './lab-clerk.mjs'
+import { clerkNotDone, createClerkUser, findClerkUser, personaClerk } from './lab-clerk.mjs'
 import { clerkWebhook, sendClerkUserEvent } from './lab-clerk-events.mjs'
 import { joinAsExistingUser, joinOrganization, membershipNote } from './lab-clerk-organizations.mjs'
 import { labEngine } from './lab-engine.mjs'
 import { MAIL_SIGN_INS, readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
-import { sameAdd } from './persona-add-input.mjs'
+import { madeInClerk, storedAdd } from './persona-add-again.mjs'
 import { personaLab } from './persona-context.mjs'
 import { emailAccountKey } from './persona-scan.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -26,7 +26,9 @@ import { CliError } from './util.mjs'
  */
 const clerkRefusal = ({ reason, check }, undone, again) =>
   new CliError(`${reason}. ${undone}.${check === null ? '' : ` ${check}, then run the same command again.`}`,
-    { hint: check === null ? 'kovo persona add --help' : again })
+    check === null
+      ? { hint: 'kovo persona add --help' }
+      : { hint: again, remediation: [{ code: 'next_step', message: 'Run again', command: again }] })
 
 /**
  * The lab's Clerk (`lab-clerk.mjs`) when the persona's project is the lab a command here acts on: its
@@ -174,17 +176,13 @@ export async function joinExistingClerkUser(io, clerk, account, again) {
  * @returns {import('./persona-test-output.mjs').Fix[]}
  */
 export function joinAgainFixes(ctx, clerk, projectId, { persona, login }, first) {
-  const { handle, tenantRef, privilege, roleLabel, verifyPath } = persona
-  const byKovo = clerkTestAddress(login.email) === login.email
+  const { handle, tenantRef } = persona
+  const byKovo = madeInClerk(login)
   if (!byKovo && clerk.devApp === 'user') {
     return [{ text: `Ask the user to make ${login.email} a member of an organization in their own Clerk instance`, command: null }]
   }
   const byMail = MAIL_SIGN_INS.includes(login.signInVia)
-  const add = sameAdd({
-    handle, kind: 'login', email: login.email, 'login-url': login.loginUrl, 'sign-in-via': byKovo && byMail ? undefined : login.signInVia,
-    tenant: tenantRef ?? '<tenant>', privilege: privilege ?? undefined,
-    role: roleLabel === '' || roleLabel === privilege ? undefined : roleLabel, 'verify-path': verifyPath ?? undefined,
-  }, { projectId })
+  const add = storedAdd({ persona, login }, projectId, tenantRef ?? '<tenant>')
   const secret = byKovo ? ['--create-in-clerk'] : byMail ? [] : ['--secret-stdin']
   const how = byKovo ? 'Kovo gives its Clerk user a new password and' : `${byMail ? '' : 'pass its password on stdin, and '}Kovo`
   return [
@@ -204,13 +202,14 @@ export function joinAgainFixes(ctx, clerk, projectId, { persona, login }, first)
  * What `--create-in-clerk` did, and in whose Clerk instance. Without a registered sign-in provider (`signIn` null: no
  * publishable key at hand) it promises no answered code.
  * @param {ClerkOfLab} clerk @param {string} email
- * @param {string} userId
+ * @param {{ id: string, created: boolean }} user `created`: Clerk did not have it before
  */
-export function clerkUserNote(clerk, email, userId) {
-  const made = ` Kovo created the Clerk user ${email} (a Clerk test address; user id ${userId})`
+export function clerkUserNote(clerk, email, { id, created }) {
+  const who = `${email} (a Clerk test address; user id ${id})`
+  const made = created ? ` Kovo created the Clerk user ${who}` : ` Clerk had the user ${who} already, and Kovo gave it a new password`
   if (clerk.devApp === 'kovo') return `${made}.`
   const code = clerk.signIn === null ? '' : ", and Kovo answers its email-code step with Clerk's fixed development code"
-  return `${made} in your own Clerk development instance, where it stays until you delete it. Clerk sends no email to a `
+  return `${made}${created ? ' in' : '. It is in'} your own Clerk development instance, where it stays until you delete it. Clerk sends no email to a `
     + `+clerk_test address${code}.`
 }
 

@@ -52,8 +52,8 @@ export const vendor = {
       gap: 'Clerk cannot deliver webhooks into the lab',
       withAddress: {
         id: 'webhooks on organizations, sessions and deletions',
-        gap: 'Clerk cannot deliver them into the lab, and Kovo sends the app only `user.created` and `user.updated`, about the accounts '
-          + 'it adds',
+        gap: 'Clerk cannot deliver webhooks into the lab, and Kovo sends the app only `user.created` and `user.updated`, about the '
+          + 'accounts it adds',
       },
     },
   ],
