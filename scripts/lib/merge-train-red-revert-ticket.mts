@@ -4,11 +4,13 @@
  *   - the revert landed and the queue could not be written: its ticket stays `owed`;
  *   - nobody could read whether the revert landed (`landing_unknown`): the record keeps the gated reverts (`unread`) until
  *     the base can be read. Holds it: the record becomes REVERTED and its tickets re-open as if the gate had said so.
- *     Does not hold it: nothing landed, nothing is owed.
+ *     Does not hold it: nothing landed, nothing is owed, and the left-over branch is dropped.
+ * The second is also what the ledger says from before a landing starts until the attempt ends (`noteLanding`), so a consumer
+ * killed in between leaves the debt on disk.
  */
 import { withQueue } from './merge-train-queue-store.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import { observeBase } from './merge-train-red-revert-landing.mts'
+import { dropRevertBranch, observeBase, pinnedGateRuns } from './merge-train-red-revert-landing.mts'
 import {
   type JoinedRevert,
   type RecordBase,
@@ -108,6 +110,21 @@ export function revertedRecord(
   return { ...base, outcome: 'REVERTED', ...last, revertBranch, landedSha, joined }
 }
 
+/**
+ * Ledger `reverts` (the gated branch's, its last one on top) as `unread`, before their branch and its gate exist. The end
+ * of the attempt overwrites it; if this process dies first, the next wake reads whether they landed.
+ */
+export function noteLanding(
+  d: { readonly stateDir: string },
+  base: RecordBase,
+  reverts: readonly JoinedRevert[],
+): void {
+  const culprit = reverts.at(-1)?.culprit ?? null
+  const detail = 'the gate of the revert has not reported yet'
+  const open = { reason: 'landing_unknown', detail, culprit, unread: reverts } as const
+  writeRedRevertRecord(d.stateDir, { ...base, outcome: 'INTERRUPTED', ...open })
+}
+
 const owes = (rec: RevertedRecord): boolean =>
   [rec, ...rec.joined].some(r => r.ticket.kind === 'owed')
 
@@ -127,18 +144,28 @@ export function settleOwedReopen(d: SettleIo): boolean {
   return !owes(next)
 }
 
-/** Read the base again for the reverts of an attempt that could not (`landing_unknown`). */
+/** Read the base for the reverts of an attempt that could not (`landing_unknown`), or that died before it did. */
 function settleUnread(d: SettleIo, rec: UnlandedRecord): boolean {
   const last = rec.unread.at(-1)
   if (!last) return true
+  const branch = revertBranchOf(last.culprit)
+  const what = `branch=${branch} sha=${short(last.revertSha)}`
+  const gateRuns = pinnedGateRuns(branch, last.revertSha) // asked first: it may land and exit while the base is read
   const seen = observeBase(d.repo, d.base, d.push, last.revertSha)
-  const what = `branch=${revertBranchOf(last.culprit)} sha=${short(last.revertSha)}`
   switch (seen.kind) {
     case 'unknown':
       d.log(`RED_REVERT_LANDING_UNREAD ${what} ${seen.detail} (read again on every wake)`)
       return false
     case 'absent':
+      if (gateRuns) {
+        d.log(`RED_REVERT_LANDING_UNREAD ${what} its gate still runs (read again on every wake)`)
+        return false
+      }
       d.log(`RED_REVERT_LANDING_OBSERVED ${what} observed=absent`)
+      if (!dropRevertBranch(d.repo, branch, last.revertSha)) {
+        d.log(`RED_REVERT_BRANCH_KEPT ${what} git did not delete it (tried again on every wake)`)
+        return false
+      }
       writeRedRevertRecord(d.stateDir, { ...rec, unread: [] })
       return true
     case 'landed': {
