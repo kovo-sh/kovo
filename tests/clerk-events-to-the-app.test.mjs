@@ -139,9 +139,7 @@ function fakeClerk() {
       const mine = m => m.organization.id === id
       if (init.method === 'GET') {
         const asked = url.searchParams.get('user_id')
-        return list(
-          state.memberships.filter(m => mine(m) && m.public_user_data.user_id === asked),
-        )
+        return list(state.memberships.filter(m => mine(m) && m.public_user_data.user_id === asked))
       }
       if (!state.roles.includes(body.role)) return json(404, { errors: [{ code: 'no_role' }] })
       if (init.method === 'PATCH') {
@@ -968,7 +966,10 @@ test('an app that refuses the event about an organization still gets the one abo
     added.message,
     /did not take 1 of the 3 events Kovo sent it\. organization\.created: HTTP 422 no such event\. Common causes.*no use for events about organizations, that it refuses them does no harm/,
   )
-  assert.match(again(added).message, /`organization\.created` and `organizationMembership\.created`/)
+  assert.match(
+    again(added).message,
+    /`organization\.created` and `organizationMembership\.created`/,
+  )
 })
 
 test("in the Clerk app Kovo made, a role of the app's own is made once and given also to an account that is in the organization already", async t => {
