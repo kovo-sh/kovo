@@ -2,7 +2,7 @@
  * Wire-level publicness: a bare unauthenticated exchange that already succeeds on the probed operation proves the surface is
  * public, so the probe crossed no boundary. Reads recorded exchanges only (no replay, no budget).
  */
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { TRACE_CORRELATION_REQUEST_HEADERS, type HeaderBag } from '../../core/http/header-read.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
@@ -12,6 +12,7 @@ import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import { isSyntheticProbeSentinelHeader } from './request-credentials.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
 import { flattenJson } from './origin-and-body-primitives.ts'
@@ -263,6 +264,7 @@ export function isAnonymousActor(actor: ActorIdentity): boolean {
 
 /** Request elements compared by the value-based credential-free check (`ImpactStep`, `ControlLegitimacyExchange`). */
 export interface ProbeValueCarrier {
+  readonly origin?: string | null
   readonly requestHeaders?: NonNullable<HeaderBag> | null
   readonly pathAndQuery?: string | null
   readonly requestJson?: unknown
@@ -349,13 +351,178 @@ export function recarriesProbeDifferentialValue(
   return false
 }
 
+/** Proxy headers a request can forge to claim a network origin or a rewritten target; none is a credential carrier. */
+// @syntactic-regex: rfc RFC 7239 `Forwarded` and its de-facto single-address and URL-rewrite siblings
+export const ALLOWED_ANON_BYPASS_HEADERS: ReadonlySet<string> = new Set([
+  'x-forwarded-for',
+  'x-real-ip',
+  'x-client-ip',
+  'true-client-ip',
+  'cf-connecting-ip',
+  'forwarded',
+  'x-original-url',
+  'x-rewrite-url',
+])
+export const URL_REWRITE_BYPASS_HEADERS: ReadonlySet<string> = new Set([
+  'x-original-url',
+  'x-rewrite-url',
+])
+
+const isDecimalUpTo = (s: string, max: number): boolean =>
+  s !== '' && String(Number(s)) === s && Number.isInteger(Number(s)) && +s >= 0 && +s <= max
+const isIpv4Literal = (s: string): boolean => {
+  const octets = s.split('.')
+  return octets.length === 4 && octets.every(o => isDecimalUpTo(o, 255))
+}
+const isIpv6Literal = (s: string): boolean =>
+  s.includes(':') &&
+  [...s.toLowerCase()].every(c => '0123456789abcdef:.'.includes(c)) &&
+  URL.canParse(`http://[${s}]/`)
+const unquoted = (s: string): string =>
+  s.length >= 2 && s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s
+
+/** One IPv4 / IPv6 literal, with optional quotes, IPv6 brackets and port. Names and obfuscated nodes are none. */
+function isAddressNode(raw: string): boolean {
+  const node = unquoted(raw.trim())
+  if (isIpv4Literal(node) || isIpv6Literal(node)) return true
+  const colon = node.lastIndexOf(':')
+  const hasPort = colon > 0 && isDecimalUpTo(node.slice(colon + 1), 65_535)
+  const host = hasPort ? node.slice(0, colon) : node
+  return host.startsWith('[') && host.endsWith(']')
+    ? isIpv6Literal(host.slice(1, -1))
+    : hasPort && isIpv4Literal(host)
+}
+
+/**
+ * One RFC 7239 `forwarded-element`: a `for` address, plus at most one each of `by` (an address), `proto` (`http` /
+ * `https`) and `host` (an address, `localhost` or the request's own host). Any other text could hold a secret.
+ */
+function isForwardedElement(element: string, ownHost: string | null): boolean {
+  const seen = new Set<string>()
+  for (const pair of element.split(';')) {
+    const eq = pair.indexOf('=')
+    const name = pair.slice(0, Math.max(eq, 0)).trim().toLowerCase()
+    const value = unquoted(pair.slice(eq + 1).trim()).toLowerCase()
+    if (seen.has(name)) return false
+    seen.add(name)
+    if (name === 'for' || name === 'by') {
+      if (!isAddressNode(value)) return false
+    } else if (name === 'proto') {
+      if (value !== 'http' && value !== 'https') return false
+    } else if (name === 'host') {
+      if (value !== 'localhost' && value !== ownHost && !isAddressNode(value)) return false
+    } else return false
+  }
+  return seen.has('for')
+}
+
+/** `value` of the listed address header `name` holds network addresses and nothing else, so it can carry no secret. */
+export function isNetworkOriginHeader(
+  name: string,
+  value: string,
+  origin: string | null | undefined,
+): boolean {
+  if (!ALLOWED_ANON_BYPASS_HEADERS.has(name) || URL_REWRITE_BYPASS_HEADERS.has(name)) return false
+  if (name !== 'forwarded') return value.split(',').every(isAddressNode)
+  const ownHost = origin && URL.canParse(origin) ? new URL(origin).host : null
+  return value.split(',').every(e => isForwardedElement(e, ownHost))
+}
+
+const isJsonObject = (v: unknown): v is Record<string, unknown> =>
+  v !== null && typeof v === 'object' && !Array.isArray(v)
+/** Whole host-minted synthetic invalid credential value (broker auth-probe / API-key-probe nonce, kernel synth namespace). */
+const HOST_MINTED_INVALID_CRED_RE =
+  /^(?:Bearer[ \t]+)?kovo-(?:invalid-auth-probe|invalid-api-key-probe|synth-invalid)-[0-9a-f]{8,64}$/i
+/** Whole empty-signature JWT (`header.payload.`), optionally `Bearer`-prefixed: carries no signature to verify. */
+const UNSIGNED_JWT_RE = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
+
+/**
+ * A credential value no target can have issued, so its acceptance is the bypass itself: the exact fixed synthetic
+ * sentinel, a whole host-minted synthetic invalid credential, or an unsigned JWT whose header segment decodes to a JSON
+ * object naming a string `alg` (the broker's only admitted caller-minted bearer shapes). Anything else, including
+ * redacted or opaque values, is indistinguishable from a valid issued credential.
+ */
+export function isUnissuableCredentialValue(name: string, value: string): boolean {
+  if (isSyntheticProbeSentinelHeader(name, value) || HOST_MINTED_INVALID_CRED_RE.test(value))
+    return true
+  const header = UNSIGNED_JWT_RE.exec(value)?.[1]
+  if (!header) return false
+  let decoded: unknown
+  try {
+    decoded = JSON.parse(Buffer.from(header, 'base64url').toString('utf8'))
+  } catch {
+    return false // undecodable header: not a provable unsigned JWT, so the value stays a credential (fail closed)
+  }
+  return isJsonObject(decoded) && typeof decoded.alg === 'string'
+}
+
+/** Headers that differ on every send whatever the caller asks for. */
+const PER_SEND_HEADERS: ReadonlySet<string> = new Set([
+  ...TRACE_CORRELATION_REQUEST_HEADERS,
+  'x-kovo-trace-id',
+  'x-kovo-verify-nonce',
+  'date',
+])
+const filledHeaders = (c: ProbeValueCarrier): (readonly [name: string, value: string])[] =>
+  Object.entries(c.requestHeaders ?? {})
+    .map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as const)
+    .filter(([k, v]) => v !== '' && !PER_SEND_HEADERS.has(k))
+
+/** The request minus its non-transport headers, as one comparable text; `null` when its body has no single reading. */
+function strippedRequest(c: ProbeValueCarrier): string | null {
+  const body = wireRequestBody(c)
+  if (!hasSingleReading(body) || !c.pathAndQuery) return null
+  const transport = filledHeaders(c).filter(([k]) => !isNonTransportRequestHeader(k))
+  const lines = transport.map(h => h.join(': ')).sort()
+  return JSON.stringify([c.pathAndQuery, wireText(body) ?? '', lines])
+}
+
+/**
+ * The anonymous `2xx` `witness` got in through the probe's own bypass header, sent with another value, so it does not
+ * show the route public. All must hold:
+ * - a bare anonymous denial (no filled non-transport header) is otherwise the same request as the witness;
+ * - every non-transport header the witness adds is one that separates the probe from its denied controls;
+ * - no such value can be a valid secret: an address or same-target rewrite in a listed proxy header, or a value no
+ *   target can have issued. Any other header (a partner code, an identity name) keeps the witness's veto.
+ * `bareCandidates` are anonymous `401/403` exchanges the caller has bound to the probe's operation.
+ */
+export function witnessUsesProbeBypassHeader(
+  witness: ProbeValueCarrier,
+  probe: ProbeValueCarrier,
+  differential: ReadonlySet<string>,
+  bareCandidates: readonly ProbeValueCarrier[],
+): boolean {
+  const nonTransport = (c: ProbeValueCarrier) =>
+    filledHeaders(c).filter(([k]) => isNonTransportRequestHeader(k))
+  const separating = new Set(
+    nonTransport(probe).flatMap(([k, v]) => (differential.has(`h\u0000${k}\u0000${v}`) ? [k] : [])),
+  )
+  const added = nonTransport(witness)
+  const target = witness.pathAndQuery ?? ''
+  const holdsNoSecret = (k: string, v: string): boolean =>
+    isUnissuableCredentialValue(k, v) ||
+    isNetworkOriginHeader(k, v, witness.origin) ||
+    (URL_REWRITE_BYPASS_HEADERS.has(k) && (v === target || v === target.split('?')[0]))
+  if (added.length === 0 || !added.every(([k, v]) => separating.has(k) && holdsNoSecret(k, v)))
+    return false
+  const stripped = strippedRequest(witness)
+  return (
+    stripped !== null &&
+    bareCandidates.some(c => nonTransport(c).length === 0 && strippedRequest(c) === stripped)
+  )
+}
+
 /**
  * Auth-denied (`401/403`) control steps: the baseline for the probe's differential values. Empty unless >= 1 denied
  * control is bound to the probe's own decoded operation (a denial elsewhere separates nothing on this surface). Bound via
  * the evidence-binding `operation` delegate plus the decoded operation key and origin (this file cannot import
  * `bindEvidence`: import cycle). Otherwise unscoped on purpose: an extra denied control only shrinks the differential.
+ * `bareCandidates`: the bound ones an anonymous caller sent.
  */
-function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): ImpactStep[] {
+function deniedControlSteps(
+  steps: readonly ImpactStep[],
+  probe: ImpactStep,
+): { readonly denied: readonly ImpactStep[]; readonly bareCandidates: readonly ImpactStep[] } {
   const denied = steps.filter(s => s !== probe && s.arm === 'control' && isHttpAuthDenied(s.status))
   const pReq = decodeStepRequest(probe)
   const bound = (s: ImpactStep): boolean => {
@@ -368,11 +535,17 @@ function deniedControlSteps(steps: readonly ImpactStep[], probe: ImpactStep): Im
       sReq.key.origin === pReq.key.origin
     )
   }
-  return denied.some(bound) ? denied : []
+  const boundDenials = denied.filter(bound)
+  return {
+    denied: boundDenials.length > 0 ? denied : [],
+    bareCandidates: boundDenials.filter(
+      s => isAnonymousActor(s.actor) && !['cookie', 'bearer', 'header'].includes(s.actor.auth),
+    ),
+  }
 }
 
 const NO_ATTESTED_HEADERS: ReadonlySet<string> = new Set()
-const NO_DIFFERENTIAL_VALUES: ReadonlySet<string> = new Set()
+const NO_DENIED_CONTROLS = { denied: [], bareCandidates: [] } as const
 const SIGNED_OR_BYPASS_QUERY_RE =
   /[?&](?:sig|signature|hmac|mac|token|jwt|auth|access_token|id_token|api_key|apikey|x-amz-signature|x-goog-signature|bypass|impersonate|as_user)=/i
 
@@ -547,10 +720,11 @@ function hasAnonymousSameRoutePublicAccess(
 
   // Credential-free probes on unauth-bypass surfaces only: an authenticated probe's 2xx is not a bypass value working for
   // anonymous callers, and on other specs a re-carried object selector is not a bypass value (R3-05 review 2).
-  const differential =
+  const { denied, bareCandidates } =
     isUnauthBypassSurface && isAnonymousActor(probe.actor)
-      ? probeDifferentialValues(probe, deniedControlSteps(steps, probe))
-      : NO_DIFFERENTIAL_VALUES
+      ? deniedControlSteps(steps, probe)
+      : NO_DENIED_CONTROLS
+  const differential = probeDifferentialValues(probe, denied)
   for (const step of steps) {
     if (step === probe || step.id === probe.id) continue
     const stepReq = decodeStepRequest(step)
@@ -560,6 +734,12 @@ function hasAnonymousSameRoutePublicAccess(
     if (stepCarriesAuthOrSignatureArtifact(step, probe, differential)) continue
     if (!hasPayload(step)) continue
     const sameVerb = step.method.toUpperCase() === probe.method.toUpperCase()
+    if (
+      spec.id === 'auth_bypass' &&
+      sameVerb &&
+      witnessUsesProbeBypassHeader(step, probe, differential, bareCandidates)
+    )
+      continue
     const stepIsRead = bodyLost(step) ? probeIsRead : isStepReadOp(step, stepReq) // C60: a lost body keeps the veto
     if (!sameVerb && !stepIsRead) continue
     // SE-53-09: a bare anonymous read dismisses only a read probe (a GET 200 never vetoes a mutating probe on

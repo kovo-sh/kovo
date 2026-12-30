@@ -44,6 +44,11 @@ import {
 import { actorOfEntry as actorOf } from '../support/hydrate-1.ts'
 import { readStepJson } from '../support/json-leaves.ts'
 import { hasVaultScrubbedRequestPlane } from '../../host-fact-log.ts'
+import {
+  ALLOWED_ANON_BYPASS_HEADERS,
+  URL_REWRITE_BYPASS_HEADERS,
+  isNetworkOriginHeader,
+} from '../support/non-public-wire-stage.ts'
 import { codepointCmp, sha256Hex } from './crypto-forgery.ts'
 import {
   KERNEL_SYNTHETIC_INVALID_BEARER_SENTINEL,
@@ -71,17 +76,6 @@ const CRED_QUERY_KEY_RES: readonly RegExp[] = [
   /^(?:auth_?ticket|ticket|sig|signature|hmac|mac|secret|password|passwd|pwd|pass|pw|pin|passcode|passphrase|otp|credential)$/i,
   /^x[-_](?:amz|goog)[-_](?:signature|credential|security[-_]token)$/i,
 ]
-const ALLOWED_ANON_BYPASS_HEADERS: ReadonlySet<string> = new Set([
-  'x-forwarded-for',
-  'x-real-ip',
-  'x-client-ip',
-  'true-client-ip',
-  'cf-connecting-ip',
-  'forwarded',
-  'x-original-url',
-  'x-rewrite-url',
-])
-const URL_REWRITE_BYPASS_HEADERS: ReadonlySet<string> = new Set(['x-original-url', 'x-rewrite-url'])
 const ISO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i
 const JWT_SHAPE_RE = /^[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}$/
@@ -678,6 +672,8 @@ function hasSmuggledRequestCredential(
       if (matchesGrantSecretPrefixForSentinel(v, grantPrefixes)) return true
       continue
     }
+    // Address literals (IPv6, a port) mix letters and digits, but name hosts.
+    if (isNetworkOriginHeader(lk, strOf(v), e.origin)) continue
     if (matchesAny(UNAUTH_CRED_HEADER_RES, lk) || isHighEntropyCredentialValue(strOf(v)))
       return true
   }
@@ -1019,7 +1015,7 @@ function isBoundAnonDeniedControl(
     if (
       pv === undefined ||
       !ALLOWED_ANON_BYPASS_HEADERS.has(hk) ||
-      isHighEntropyCredentialValue(pv) ||
+      (!isNetworkOriginHeader(hk, pv, probe.origin) && isHighEntropyCredentialValue(pv)) ||
       grantPrefixes.has(sha256Prefix12(pv))
     )
       return false
