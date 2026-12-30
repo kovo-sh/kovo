@@ -432,7 +432,7 @@ export function buildCodingSwarmRuntimeFromSeam(
   const { send, proveSend, servedIdParamsOf } = createSeamSend(
     st,
     personaIds,
-    hop => hopTap.record(hop),
+    (hop, sent) => hopTap.record(hop, sent),
     seam.v9Transport!,
   )
   const runScratchDir = seam.swarmRuntime?.runScratchDir ?? null
