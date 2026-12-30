@@ -256,6 +256,7 @@ function formActionsOf(
   })
 }
 
+// @syntactic-regex: wire-grammar GraphQL spec §7.1 Response Format — response member names, not a semantic wordlist
 const GRAPHQL_RESPONSE_KEYS: ReadonlySet<string> = new Set(['data', 'errors', 'extensions'])
 
 /** An execution result (GraphQL spec §7.1): `data`, `errors` or both, and nothing else but `extensions`. */

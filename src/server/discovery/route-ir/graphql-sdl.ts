@@ -109,6 +109,7 @@ interface SdlField extends GraphqlInputField {
 }
 
 /** Keywords followed by the name of the type they define. */
+// @syntactic-regex: lexer GraphQL spec §3.4 Types — TypeDefinition keywords, not a semantic wordlist
 const NAMED_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'interface',
