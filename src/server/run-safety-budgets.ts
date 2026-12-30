@@ -668,10 +668,10 @@ export const BROWSER_TEARDOWN_STEP_DEADLINE_MS = 10_000
 // kovo-cap: physical:LAB_CONTAINER_RM_TIMEOUT (wedged docker rm; retained as an orphan with a warning, never dropped)
 export const LAB_CONTAINER_RM_TIMEOUT_MS = 30_000
 /**
- * Backoff (ms) before the single re-issue of a `container rm` Docker refused as transiently busy (`removal of container
- * ... is already in progress`, `device or resource busy`): the competing removal usually settles within it.
+ * Backoff (ms) before a `container rm` Docker refused as busy is re-issued: once for `device or resource busy`, and for
+ * `removal of container ... is already in progress` until that removal ends or `LAB_CONTAINER_RM_TIMEOUT_MS` has passed.
  */
-// kovo-cap: physical:LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF (one re-issue after a transient busy refusal)
+// kovo-cap: physical:LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF (pause between re-issues after a busy refusal)
 export const LAB_CONTAINER_RM_BUSY_RETRY_BACKOFF_MS = 250
 
 // ---- Snapshot-VM port forwards (`runtime/lab/vm/vm-guest-engine.ts` `launchVm`) ----
