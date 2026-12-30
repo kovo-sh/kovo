@@ -296,6 +296,18 @@ test('a scan sends the token where the page did, and the answer says exactly wha
   assert.deepEqual(social.result.wireCredentialProvenance?.vaultHeaderNames, ['authorization'])
 })
 
+test('a request that takes a refusal as its answer is sent once, and asks the app nothing', async t => {
+  const app = await appA(t, { parts: { '/api': cookieOnly }, page: [['/live', 'token']] })
+  await app.signIn()
+  const refused = await app.send('/api/me', { disableAutoReauth: true })
+  assert.equal(refused.result.status, 401)
+  assert.deepEqual(refused.asked.map(show), ['good cookie + good token'])
+  // Control: the same request without it asks which credentials that part takes.
+  const asks = await app.send('/api/me')
+  assert.equal(asks.result.status, 200)
+  assert.ok(asks.asked.length > 1)
+})
+
 test('a part the page never used is asked about once, and a write there is accepted once', async t => {
   const app = await appA(t, ONE_TOKEN_PART)
   await app.signIn()

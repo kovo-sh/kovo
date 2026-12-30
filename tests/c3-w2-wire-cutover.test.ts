@@ -327,6 +327,7 @@ describe('seam host facts', () => {
       swarmRuntime: { personas: new Map([['alice', persona]]) },
       v9ForkUniverse: bound,
       v9LabCopy: { state: () => ({ kind: 'preparing', elapsedSec: 7 }) as const },
+      hostPassiveIntrospect: { kind: 'unavailable' } as const,
     }
     const facts = seamHostFactsOf(seam, 'http://127.0.0.1:8080')
     const values = () => facts.vaultSecrets().map(s => s.value)

@@ -103,6 +103,7 @@ async function proveBesideLead(t: TestContext, twin: 'vulnerable' | 'clean', par
         browser: null,
         v9CrossOriginRead: null,
         v9CrossSiteOrigin: null,
+        hostPassiveIntrospect: { kind: 'unavailable' },
         v9TargetLogs: unavailable('no_lab_target'),
         v9DbSnapshot: unavailable('no_lab_db'),
         v9PlaneCaptures: unavailable('no_lab_ext'),
