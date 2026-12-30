@@ -138,9 +138,11 @@ export const signInPage = (init: ResponseInit = {}, message = ''): Response =>
     init,
   )
 
+/** `alsoSet` gives the cookies that a sign-in sets beside the session cookie. */
 export function signInRoutes(
   accounts: Accounts,
   check: (username: string, password: string) => SignIn,
+  alsoSet: (user: User) => readonly string[] = () => [],
 ): Routes {
   return {
     'GET /sign-in': () => signInPage(),
@@ -148,9 +150,10 @@ export function signInRoutes(
       const form = await formOf(request)
       const result = check(form('username'), form('password'))
       if (result.kind === 'refused') return signInPage({ status: result.status }, result.message)
-      return redirect('/', {
-        'set-cookie': setCookie('session', accounts.openSession(result.user)),
-      })
+      const cookies = new Headers()
+      cookies.append('set-cookie', setCookie('session', accounts.openSession(result.user)))
+      for (const line of alsoSet(result.user)) cookies.append('set-cookie', line)
+      return redirect('/', cookies)
     },
     'POST /sign-out': request => {
       accounts.endSession(request)
