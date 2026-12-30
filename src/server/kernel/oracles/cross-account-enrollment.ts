@@ -387,25 +387,27 @@ interface JsonShape {
   readonly voids: readonly (readonly [at: string, value: string])[]
 }
 /** The object keys and valueless positions of a parsed JSON body (its depth is bounded: the leaf walk read it whole). */
-function jsonShapeOf(node: unknown, path: readonly string[] = []): JsonShape {
+function jsonShapeOf(node: unknown, path: readonly (string | number)[] = []): JsonShape {
   const at = `flag:${JSON.stringify(path)}`
   if (node === null) return { names: [], voids: [[at, 'null']] }
   if (typeof node !== 'object') return { names: [], voids: [] }
   const entries = Object.entries(node)
   if (entries.length === 0) return { names: [], voids: [[at, Array.isArray(node) ? '[]' : '{}']] }
-  const inner = entries.map(([key, v]) => jsonShapeOf(v, [...path, key]))
+  const inner = entries.map(([key, v]) =>
+    jsonShapeOf(v, [...path, Array.isArray(node) ? Number(key) : key]),
+  )
   const own = Array.isArray(node) ? [] : entries.map(([key]) => key)
   return { names: [...own, ...inner.flatMap(x => x.names)], voids: inner.flatMap(x => x.voids) }
 }
 
-/** Whether every field name of the body format is read: an element or record without a value leaves no leaf. */
+/** Whether every field name and part of the body format is read: an element, nameless part or record without a value leaves no leaf. */
 function showsNames(format: WireBodyFormat | 'none'): boolean {
   switch (format) {
     case 'none':
     case 'json':
     case 'form':
-    case 'multipart':
       return true
+    case 'multipart':
     case 'ndjson':
     case 'flight':
     case 'sse':
@@ -417,9 +419,9 @@ function showsNames(format: WireBodyFormat | 'none'): boolean {
 }
 
 /**
- * Every request leaf by position, and every body or query field name (a header slot shows its own). A boolean, `null` or
- * empty container is a `flag:` slot, never equal to a string. A cookie slot is the HMAC of its value: the sealed identity
- * shows no more. Only a `content-length` that is the length of the body is no slot: it says nothing of its own.
+ * Every request leaf by position, and every body or query field name (a header slot shows its own). A number (`num:`),
+ * boolean, `null` or empty container (`flag:`) never equals a string. A cookie slot is the HMAC of its value: the sealed
+ * identity shows no more. Only a `content-length` that is the length of the body is no slot: it says nothing of its own.
  */
 function requestOf(
   view: EvidenceView,
@@ -434,14 +436,19 @@ function requestOf(
   const credentials = new Set(atoms.filter(a => a.carrier === 'header').map(a => a.name))
   const slots: (readonly [string, string])[] = [['method', arm.method.toUpperCase()]]
   const path = arm.pathAndQuery.split('?', 1)[0]!
-  path.split('/').forEach((s, i) => slots.push([`path:${i}`, percentDecodedOnce(s)]))
+  path.split('/').forEach((s, i) => {
+    const decoded = percentDecodedOnce(s)
+    slots.push([`path:${i}`, decoded])
+    if (s !== decoded) slots.push([`flag:path:${i}`, s])
+  })
   // A bare `?code` is its own value.
   for (const [k, v] of pairs.value) slots.push([`query:${k}`, v === '' ? k : v])
   for (const a of atoms) if (a.carrier === 'cookie') slots.push([`cookie:${a.name}`, a.valueHmac])
   const names = pairs.value.map(([k]) => k)
   for (const l of set.leaves) {
     if (l.format !== 'hdr') {
-      slots.push([`${isOpaqueLeaf(l) ? 'body' : 'flag'}:${l.path}`, l.value])
+      const kind = l.kind === 'number' ? 'num' : l.kind === 'string' ? 'body' : 'flag'
+      slots.push([`${kind}:${l.path}`, l.value])
       if (l.format !== 'json') names.push(l.key ?? '')
     } else if (l.key !== null && l.key !== 'cookie') {
       const { length } = new TextEncoder().encode(body)
@@ -451,7 +458,7 @@ function requestOf(
   }
   if (set.bodyFormat === 'json') {
     const json = parseWireJsonText(body)
-    if (json.kind !== 'unique') return null
+    if (json.kind !== 'unique' || json.exactNumerals.size > 0) return null
     const shape = jsonShapeOf(json.value)
     slots.push(...shape.voids)
     names.push(...shape.names)
@@ -838,7 +845,7 @@ const isFresh = (k: Round, v: string): boolean =>
 /** A leaf some arm of `xs` was served or sent in a body (a target word is no leaf). */
 const holds = (xs: readonly Sealed[], v: string): boolean =>
   xs.some(s => s.served.has(v) || [...(s.slots ?? [])].some(([at, w]) => w === v && isBody(at)))
-const isBody = (at: string): boolean => at.startsWith('body:')
+const isBody = (at: string): boolean => at.startsWith('body:') || at.startsWith('num:')
 const isDigit = (c = ''): boolean => c >= '0' && c <= '9'
 const isLetter = (c = ''): boolean => c.toLowerCase() !== c.toUpperCase()
 const isNameChar = (c = ''): boolean => isLetter(c) || isDigit(c) || c === '_'
@@ -1142,10 +1149,16 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
   let [presented, swapped] = [false, false]
   // What names B is the same for everyone and is never used up.
   const names = [k.input.owner.loginIdentifier, k.input.targetName, ...ownIdentifiers(k)]
-  const isSharedIssue = (v: string): boolean =>
-    !names.includes(v) &&
-    !k.mints.has(v) &&
-    k.publicReads.some(p => p.issued.some(([, w]) => w === v))
+  const isSharedIssue = (at: string, v: string): boolean => {
+    if (at === 'method' || at.startsWith('flag:')) return false
+    if ((at === 'hdr:accept' || at === 'hdr:content-type') && MEDIA_TYPES.has(v)) return false
+    const field =
+      at.startsWith('hdr:') || at.startsWith('cred:') ? at.slice(at.indexOf(':') + 1) : ''
+    const values = field === '' ? [v] : [...new Set([v, bareToken(field, v)])]
+    return values.some(
+      w => !names.includes(w) && !k.mints.has(w) && k.publicReads.some(p => p.served.has(w)),
+    )
+  }
   for (const [hop, ctl] of c.ceremony.entries()) {
     const real = k.ceremony[hop]!
     if (!real.slots || !ctl.slots) return 'cae_arm_unobserved'
@@ -1162,7 +1175,7 @@ function controlGap(k: Round, c: ControlRound, value: string): Code | null {
       } else if (!isFactor(v)) {
         const places = names.includes(v) ? [] : placesOf(k, real, k.enrolled, v)
         // The real login may have used up a value both took from one anonymous reply.
-        if (places.length === 0 && isSharedIssue(v)) return 'ceremony_slot_parity_mismatch'
+        if (places.length === 0 && isSharedIssue(at, v)) return 'ceremony_slot_parity_mismatch'
         // The hop that served it last: an earlier one may have served the control a value since replaced.
         const latest = places.filter(p => p.hop === places.at(-1)!.hop)
         const own = placesOf(k, ctl, c.session, w)

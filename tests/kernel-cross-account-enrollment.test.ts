@@ -61,7 +61,7 @@ test('37 clean twins reject with their named code, 9 noisy true positives confir
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 15)
+  assert.equal(seeds.length, 16)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -578,11 +578,109 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
         'cae_session_not_isolated',
       ] as const,
   ),
+  [
+    'a decoy login sending a string where the real login sent a number',
+    RECOVERY,
+    (i, a) => {
+      a('app-page').responseBody += ' version '
+      i.hostMints.push({ value: '1', source: 'version', entropyBits: 0 })
+      addField(a('real-verify'), 'version', 1)
+      addField(a('decoy-verify'), 'version', '1')
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a decoy login carrying a lossy 64-bit JSON numeral',
+    RECOVERY,
+    (i, a) => {
+      a('app-page').responseBody += ' accountId '
+      i.hostMints.push({ value: '9007199254740992', source: 'acct', entropyBits: 0 })
+      a('real-verify').requestBody = a('real-verify').requestBody.replace(
+        '}',
+        ',"accountId":9007199254740993}',
+      )
+      a('decoy-verify').requestBody = a('decoy-verify').requestBody.replace(
+        '}',
+        ',"accountId":9007199254740992}',
+      )
+    },
+    'cae_arm_unobserved',
+  ],
+  [
+    'a decoy login with a null object key where the real login sent a null array slot',
+    RECOVERY,
+    (_, a) => {
+      a('app-page').responseBody += ' 0 '
+      addField(a('real-verify'), 'device', [null])
+      addField(a('decoy-verify'), 'device', { '0': null })
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a decoy login repeating a custom response header nonce from an anonymous read',
+    RECOVERY,
+    (_, a) => {
+      a('app-page').responseHeaders['x-login-nonce'] = 'nonce-once-1'
+      a('app-page').responseBody += ' X-Login-Nonce '
+      for (const id of ['real-verify', 'decoy-verify'])
+        a(id).requestHeaders['X-Login-Nonce'] = 'nonce-once-1'
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a decoy login repeating a public-read nonce under Authorization: Bearer',
+    RECOVERY,
+    (_, a) => {
+      a('app-page').responseHeaders['x-csrf-token'] = 'nonce-once-2'
+      for (const id of ['real-verify', 'decoy-verify'])
+        a(id).requestHeaders.Authorization = 'Bearer nonce-once-2'
+    },
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'a decoy login with a percent-encoded route segment',
+    RECOVERY,
+    (_, a) => void (a('decoy-verify').pathAndQuery = '/auth/recovery/%76%65%72%69%66%79'),
+    'ceremony_slot_parity_mismatch',
+  ],
+  [
+    'an enrollment carrying an unobserved multipart body with a nameless part',
+    RECOVERY,
+    (_, a) => {
+      delete a('enroll').requestHeaders['content-type']
+      a('enroll').requestBody =
+        '--b1\r\nContent-Disposition: form-data; name="account"\r\n\r\nbea@corp.test\r\n' +
+        '--b1\r\nContent-Disposition: form-data; filename="invite"\r\n\r\nSECRET-7731\r\n--b1--'
+    },
+    'cae_arm_unobserved',
+  ],
 ]
 for (const [name, base, edit, code] of REJECTS)
   test(`rejects ${name}`, () => assert.equal(codeOf(edited(base, edit)), code))
 
 const CONFIRMS: readonly (readonly [string, string, Parameters<typeof edited>[1]])[] = [
+  [
+    'a decoy login matching the real login in a JSON number field and percent-encoded path',
+    RECOVERY,
+    (i, a) => {
+      a('app-page').responseHeaders['content-type'] = 'application/json'
+      a('app-page').responseBody = JSON.stringify({
+        routes: [
+          '/me',
+          '/vault',
+          '/auth/signup',
+          '/auth/recovery/codes',
+          '/auth/recovery/:account/verify',
+        ],
+        fields: ['email', 'password', 'account', 'code', 'version'],
+      })
+      i.hostMints.push({ value: '1', source: 'version', entropyBits: 0 })
+      for (const id of ['real-verify', 'decoy-verify']) {
+        a(id).pathAndQuery = '/auth/recovery/bea%40corp.test/verify'
+        addField(a(id), 'version', 1)
+      }
+    },
+  ],
   [
     'a control read with the cookie its login set in place of the old one',
     PASSKEY,
