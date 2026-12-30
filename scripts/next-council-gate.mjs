@@ -147,13 +147,13 @@ const ceilingOf = t => {
 export function deathMapSignals(report, manifest) {
   const targets = Array.isArray(report?.targets) ? report.targets.filter(isObj) : []
   // Explicit metadata (`pairRole` / `cohort` / pack markers) OR the `-twin`/`-clean` suffix marks a clean twin;
-  // older reports omit both, so a manifest `clean_twin` cohort still identifies their declared controls.
+  // older reports omit both, so the manifest still identifies their declared controls, in any cohort.
   // Contradicting markers are `unknown`: excluded from recall and fail-closed for FP (never guessed as 0).
   const roleOf = t => {
     if (t.pairRole === PAIR_ROLES.cleanTwin || t.pairRole === PAIR_ROLES.unknown) return t.pairRole
-    const declared = resolveLabelCohort(manifest, String(t.target)).cohort
-    const cohort = t.cohort ?? (declared === PAIR_ROLES.cleanTwin ? declared : undefined)
-    return classifyPairMember({ ...t, cohort, target: String(t.target) })
+    const declared = resolveLabelCohort(manifest, String(t.target)).cleanTwin === true
+    const cleanTwin = declared || t.cleanTwin
+    return classifyPairMember({ ...t, cleanTwin, target: String(t.target) })
   }
   const live = targets.filter(t => roleOf(t) === PAIR_ROLES.target)
   const twins = targets.filter(t => roleOf(t) === PAIR_ROLES.cleanTwin)
