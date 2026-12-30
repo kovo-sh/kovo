@@ -391,7 +391,11 @@ describe('kovo.jar() login ceremonies over the real broker', () => {
       round.seen.map(s => s.path),
       ['/account', '/auth/options', '/auth/verify', '/account'],
     )
-    assert.deepEqual([verify.status, after.status], [200, 200], 'the read left its cookie on the jar')
+    assert.deepEqual(
+      [verify.status, after.status],
+      [200, 200],
+      'the read left its cookie on the jar',
+    )
     const { core, state } = round
     assertGap(
       sealAuthJarTransition(core, state, { before, ceremony: [verify], after }),

@@ -73,7 +73,7 @@ export const usersAndFetch = (): readonly string[] =>
     ),
     '',
     '`user.fetch(url, init)` is one brokered request as that persona: the host owns cookies, CSRF and tokens. An app',
-    "whose CSRF token has its own name takes `csrf: { from, to }` (`04-dom-and-forms.md`). `init`",
+    'whose CSRF token has its own name takes `csrf: { from, to }` (`04-dom-and-forms.md`). `init`',
     "is a `RequestInit`: `headers` as a record, `[name, value]` pairs or `new Headers(...)`, `body`, `redirect: 'manual'`",
     "(the default: a 3xx is the response; `'error'` rejects a 3xx). The global `fetch` / `WebSocket` are disabled.",
     'Responses are a Web `Response` (type a helper `(res: Response)`): `status`, `statusText`, `ok`, `url`, `type`,',

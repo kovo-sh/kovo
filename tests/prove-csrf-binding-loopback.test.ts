@@ -80,10 +80,14 @@ async function appFor(t: TestContext, build: Build) {
     if (path === '/token-cookie')
       return reply(200, {}, { 'set-cookie': `my_csrf_val=${tokenOf(sid)}; Path=/` })
     if (path === '/form')
-      return reply(200, `<form><input type="hidden" name="my_tok" value="${tokenOf(sid)}"></form>`, {
-        ...html,
-        'set-cookie': `sid=${sid}; Path=/; Secure; SameSite=None`,
-      })
+      return reply(
+        200,
+        `<form><input type="hidden" name="my_tok" value="${tokenOf(sid)}"></form>`,
+        {
+          ...html,
+          'set-cookie': `sid=${sid}; Path=/; Secure; SameSite=None`,
+        },
+      )
     if (path === '/profile') {
       if (method === 'GET') return reply(200, { profile: { bio: bios.get(who) ?? 'initial' } })
       if (build === 'clean' && token !== tokenOf(sid)) return reply(403, { error: 'token' })
@@ -137,7 +141,11 @@ const itemWrite = (from: string, to: string): string => `
 describe('one declared binding carries an authenticated write', () => {
   for (const [name, from, to] of [
     ['a JSON leaf to a header', JSON_LEAF, HEADER],
-    ['a cookie to a header', "{ kind: 'cookie', name: 'my_csrf_val', primePath: '/token-cookie' }", HEADER],
+    [
+      'a cookie to a header',
+      "{ kind: 'cookie', name: 'my_csrf_val', primePath: '/token-cookie' }",
+      HEADER,
+    ],
     ['a hidden input to a body field', FORM, FIELD],
   ] as const)
     it(`${name}: each user sends their own token, and the clean twin rejects`, async t => {
@@ -267,9 +275,9 @@ describe('the anonymous control of a bound write', () => {
       for await (const chunk of req) raw += String(chunk)
       const user = String(req.headers['x-session'] ?? '')
       const reply = (status: number, value: unknown, headers: Record<string, string> = {}) =>
-        void res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(
-          typeof value === 'string' ? value : JSON.stringify(value),
-        )
+        void res
+          .writeHead(status, { 'content-type': 'application/json', ...headers })
+          .end(typeof value === 'string' ? value : JSON.stringify(value))
       if (req.url === '/token') return reply(user ? 200 : 401, { token: tokenOf(user) })
       if (req.url === '/') {
         const guest = `af-guest-${++guests}-0123456789`
