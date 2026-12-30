@@ -124,6 +124,20 @@ test('F-11: a guard attribute is shown tagged, never live; a commented-out one s
   assert.match(flat(SPAN_CLAIM_SYSTEM_PROMPT), /but alone it never establishes a restriction/)
 })
 
+test('F-11: a Rust attribute and a wrapped operand are shown untagged; prose stays masked', () => {
+  const shown = (path: string, text: string) => LEXICAL_SPAN_LIVENESS.maskedLines(path, text)
+  const rust = ['#![allow(dead_code)]', '#[protect("ROLE_ADMIN")]', '// #[attr]', 'fn f() {}']
+  assert.deepEqual(shown('src/keys.rs', rust.join('\n')), [rust[0], rust[1], '[masked]', rust[3]])
+  assert.deepEqual(shown('src/keys.rs', '#[protect("A")] // why'), ['#[protect("A")] [masked]'])
+  assert.deepEqual(shown('app/keys.py', '#[note]'), ['#[note] [attribute or comment]'])
+  assert.deepEqual(shown('src/Keys.php', '# comment\n// #[attr]'), ['[masked]', '[masked]'])
+  const call = ['authorize(', '  user,', "  'project:delete'", ')']
+  assert.deepEqual(shown('src/keys.ts', call.join('\n')), call)
+  assert.deepEqual(shown('src/keys.ts', "'use strict'\nf()"), ['[masked]', 'f()'])
+  const py = 'def f(user):\n    "Owners only."\n    return 1'
+  assert.deepEqual(shown('app/keys.py', py), ['def f(user):', '[masked]', '    return 1'])
+})
+
 test('F-12: contradictions are a list; any entry beside consistent, or a malformed list, fails closed', () => {
   const decode = (contradictions: unknown, verdict: string) =>
     decodeSpanClaimReport(JSON.stringify({ contradictions, verdict }), () => ['  #[IsGranted]'])
