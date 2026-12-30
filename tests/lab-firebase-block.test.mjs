@@ -202,6 +202,7 @@ test('the service has no rights and no port, and only it gets its files; the app
     ['node', true, ['ALL'], ['no-new-privileges:true'], undefined, undefined],
   )
   assert.match(own.image, /^node:22-bookworm-slim@sha256:/)
+  assert.deepEqual([own.healthcheck.interval, own.healthcheck.start_interval], ['10s', '1s'])
   const mounts = own.volumes.map(v => [v.source, v.target, v.read_only === true])
   assert.deepEqual(mounts, [
     ['kovo-firebase-data', '/home/node', false],

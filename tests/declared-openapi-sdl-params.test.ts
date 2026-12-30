@@ -215,6 +215,7 @@ test('both nested surfaces survive the shared-plane write and read', async t => 
       args: ['input', 'dryRun', 'input.ownerId', 'input.visibility', 'input.parent'],
       declaringFile: 'app-a/schema.graphql',
       line: 2,
+      schemaGroup: 'sdl-1',
     },
   ])
 })

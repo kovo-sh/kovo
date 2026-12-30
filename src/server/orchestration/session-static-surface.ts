@@ -24,9 +24,9 @@ import {
 import { readSdlDocuments } from '../discovery/providers/phase0/static-routes.ts'
 import { buildSurfaceTopology, type SurfaceTopology } from '../discovery/surface-topology.ts'
 import {
-  parseGraphqlSdlOperations,
-  type GraphqlSdlOperation,
-} from '../discovery/route-ir/graphql-sdl.ts'
+  groupSdlDocuments,
+  type GroupedSdlOperation,
+} from '../discovery/route-ir/graphql-sdl-groups.ts'
 import type { RouteGuardIRRecord } from '../discovery/route-ir/types.ts'
 import type { LiveRunGraph } from '../engine/live-adapters.ts'
 import {
@@ -40,7 +40,7 @@ export interface SessionStaticSurface {
   /** Declared-spec (OpenAPI / Swagger) route IR of the mounted repo(s). */
   readonly routeIr: readonly RouteGuardIRRecord[]
   /** Root operations of the repo's declared GraphQL SDL documents. */
-  readonly diskSdlOperations: readonly GraphqlSdlOperation[]
+  readonly diskSdlOperations: readonly GroupedSdlOperation[]
 }
 
 export interface BuildSessionStaticSurfaceInput {
@@ -76,15 +76,18 @@ function declaredSdlOperations(
   repoDir: string,
   topology: SurfaceTopology,
 ): {
-  readonly operations: readonly GraphqlSdlOperation[]
+  readonly operations: readonly GroupedSdlOperation[]
   readonly walkedRels: readonly string[]
   readonly truncated: boolean
+  readonly groupingConflicts: number
 } {
   const { documents, unread } = readSdlDocuments(repoDir, topology)
+  const { operations, conflictCount } = groupSdlDocuments(documents)
   return {
-    operations: documents.flatMap(d => parseGraphqlSdlOperations(d.code, d.rel)),
+    operations,
     walkedRels: documents.map(d => d.rel),
     truncated: topology.digest.telemetry.truncated > 0 || unread > 0,
+    groupingConflicts: conflictCount,
   }
 }
 
@@ -152,6 +155,7 @@ export function buildSessionStaticSurface(
     routeIrServerMountGaps: routeIrStage.value?.diagnostics.serverMountGaps ?? null,
     sdlOperations: surface.diskSdlOperations.length,
     sdlTruncated: sdlStage.value?.truncated ?? false,
+    sdlGroupingConflicts: sdlStage.value?.groupingConflicts ?? 0,
     ...labProvisioningCounts(lab),
   })
   if (lab)

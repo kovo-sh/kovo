@@ -1,14 +1,17 @@
 /**
  * The repo's declared GraphQL root fields on the run's surface. A schema document names no URL, so its operations wait
- * here, attributed to the declaring file, until an answered GraphQL request shows the path that serves them; only then do
+ * here, attributed to the declaring file and its schema (`groupSdlDocuments`), until an answered GraphQL request shows the path that serves them; only then do
  * they enter the surface ledger, under the exact `POST <path>#gql:<kind>:<field>` key the wire spells.
  *
- * A file is bound to a path by evidence alone: the path answered a root field only that file declares, or that file is the
+ * A schema is bound to a path by evidence alone: the path answered a root field only that schema declares, or it is the
  * only one declaring every declared field the path answered. Two schemas sharing a field stay unbound until another field
  * tells them apart. Advisory facts: nothing is ranked or gated, and nothing here confirms a finding.
  *
- * A schema the target itself answers with (introspection) needs none of that: the path that answered it serves it
- * (`parseGraphqlIntrospectionOperations`, `introspectedPathOf`).
+ * "Answered" means executed: a server that does not declare a field refuses the request, often with a `200` too, so the
+ * response has to carry the field (`GraphqlResponseEnvelopeFact`).
+ *
+ * A schema the target itself answers with (introspection) is served by the path that answered it (`introspectedPathOf`);
+ * the repo's own copy of it is then bound there too (`observeIntrospection`).
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,6 +19,7 @@ import type { OperationIdentity } from '../../core/coverage/operation-identity.t
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
+import type { CanonicalRouteTemplate } from '../../core/url/route-template.ts'
 import {
   graphqlOpTypeOf,
   type DeclaredSpecOperation,
@@ -23,16 +27,19 @@ import {
 } from '../../discovery/declared-spec-operation.ts'
 import { readSdlDocuments } from '../../discovery/providers/phase0/static-routes.ts'
 import {
-  argPathsOf,
-  parseGraphqlSdlOperations,
-  type GraphqlInputField,
-} from '../../discovery/route-ir/graphql-sdl.ts'
+  parseGraphqlIntrospectionOperations,
+  type GraphqlRootField,
+} from '../../discovery/route-ir/graphql-introspection.ts'
+import {
+  groupSdlDocuments,
+  type SchemaGroupId,
+} from '../../discovery/route-ir/graphql-sdl-groups.ts'
 import type { SurfaceTopology } from '../../discovery/surface-topology.ts'
+import { readGraphqlOpId, type GraphqlCallReading } from '../../protocol/graphql-op-id.ts'
+import { assertNever } from './seam-contracts.ts'
 import { GRAPHQL_OPERATIONS_DOC } from './shared-plane-readme.ts'
+import type { GraphqlResponseEnvelopeFact } from './swarm-hop-tap.ts'
 import { isMissingFile } from './wire-index-tail.ts'
-
-/** One root field and its argument paths (`input.ownerId`), whoever declares it. */
-type GraphqlRootField = Pick<DeclaredGraphqlRow, 'opType' | 'field' | 'args'>
 
 /** One declared root field, its argument paths (`input.ownerId`) and where it is declared (a `graphql-operations.jsonl` row). */
 export interface DeclaredGraphqlRow {
@@ -41,7 +48,15 @@ export interface DeclaredGraphqlRow {
   readonly args: readonly string[]
   readonly declaringFile: RepoRelativePath
   readonly line: number
+  /** The schema the declaring document belongs to. */
+  readonly schemaGroup: SchemaGroupId
 }
+
+/** What shows that a `2xx` answer executed the fields its request selected. */
+export type GraphqlAnswerBasis =
+  | { readonly kind: 'wire'; readonly envelope: GraphqlResponseEnvelopeFact }
+  /** A browser frame or an answer kept from before the seed: its response body was not kept. */
+  | { readonly kind: 'status_only' }
 
 /** A declared root field on the path that serves it, with its argument paths. */
 export interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'> {
@@ -50,9 +65,20 @@ export interface PlacedGraphqlOperation extends Pick<DeclaredGraphqlRow, 'args'>
 
 const fieldKey = (opType: string, field: string): string => `${opType}:${field}`
 
+/** Root fields on the path that serves them. */
+export const placedOn = (
+  path: CanonicalRouteTemplate,
+  fields: readonly GraphqlRootField[],
+): PlacedGraphqlOperation[] =>
+  fields.map(({ opType, field, args }) => ({
+    operation: { kind: 'graphql_sdl', transport: { kind: 'observed', path }, opType, field },
+    args,
+  }))
+
 /**
- * Every root field the walk's SDL documents declare, once per file. A document whose path is withheld by custody is only
- * counted (`withheldDocuments`): its path must not reach a worker.
+ * Every root field the walk's SDL documents declare, once per file. A document whose path is withheld by custody still
+ * completes the schema it belongs to, but its own fields are only counted (`withheldDocuments`): its path must not reach a
+ * worker.
  */
 export function declaredGraphqlRowsOf(
   repoRoot: string,
@@ -63,90 +89,79 @@ export function declaredGraphqlRowsOf(
   readonly withheldDocuments: number
 } {
   const { documents, unread } = readSdlDocuments(repoRoot, topology)
+  const { operations, groupings } = groupSdlDocuments(documents)
+  const withheldDocuments = [...groupings].filter(
+    ([rel, { kind }]) =>
+      kind !== 'no_root_operations' && parseRepoRelativePath(rel).kind === 'rejected',
+  ).length
   const rows: DeclaredGraphqlRow[] = []
-  let withheldDocuments = 0
-  for (const { rel, code } of documents) {
-    const file = parseRepoRelativePath(rel)
-    if (file.kind === 'rejected') {
-      withheldDocuments += 1
-      continue
-    }
-    const seen = new Set<string>()
-    for (const { type, field, args, line } of parseGraphqlSdlOperations(code, rel)) {
-      const opType = graphqlOpTypeOf(type)
-      const key = fieldKey(opType, field)
-      if (seen.has(key)) continue
-      seen.add(key)
-      rows.push({ opType, field, args, declaringFile: file.path, line })
-    }
+  const seen = new Set<string>()
+  for (const { type, field, args, file, line, schemaGroup } of operations) {
+    const declaring = parseRepoRelativePath(file)
+    if (declaring.kind === 'rejected') continue
+    const opType = graphqlOpTypeOf(type)
+    const key = `${declaring.path} ${fieldKey(opType, field)}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    rows.push({ opType, field, args, declaringFile: declaring.path, line, schemaGroup })
   }
   return { rows, unread, withheldDocuments }
 }
 
-const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
-const recordsOf = (v: unknown): readonly Readonly<Record<string, unknown>>[] =>
-  Array.isArray(v) ? v.filter(isRecord) : []
-
-/** The named type below every `NON_NULL` / `LIST` wrapper (`''`: the query asked for too few `ofType` levels to show it). */
-function namedTypeOf(type: unknown): string {
-  let at = type
-  while (isRecord(at) && isRecord(at['ofType'])) at = at['ofType']
-  return isRecord(at) && typeof at['name'] === 'string' ? at['name'] : ''
-}
-
-const inputFieldsOf = (v: unknown): GraphqlInputField[] =>
-  recordsOf(v).flatMap(({ name, type }) =>
-    typeof name === 'string' ? [{ name, type: namedTypeOf(type) }] : [],
-  )
-
-/**
- * The root fields an introspection answer (`data.__schema.types`) declares, in type order, each with the argument paths a
- * schema document of it would give (`argPathsOf`: an input type is expanded once per operation, so a cycle ends). `[]`: any
- * other JSON. A root the query did not ask for has its default name; one answered `null` does not exist.
- */
-export function parseGraphqlIntrospectionOperations(json: unknown): GraphqlRootField[] {
-  const data = isRecord(json) ? json['data'] : null
-  const schema = isRecord(data) ? data['__schema'] : null
-  if (!isRecord(schema)) return []
-  const types = recordsOf(schema['types'])
-  const roots = new Map<unknown, GraphqlOpType>()
-  for (const type of ['Query', 'Mutation', 'Subscription'] as const) {
-    const opType = graphqlOpTypeOf(type)
-    const root = schema[`${opType}Type`]
-    if (root === undefined) roots.set(type, opType)
-    else if (isRecord(root) && typeof root['name'] === 'string') roots.set(root['name'], opType)
+/** The operations of a decoded request (`[]`: none, or more were sent than were read). */
+function callsOf(opId: string): readonly GraphqlCallReading[] {
+  const reading = readGraphqlOpId(opId)
+  switch (reading.kind) {
+    case 'single':
+      return [reading.call]
+    case 'batch':
+      return reading.calls
+    case 'batch_overflow':
+    case 'not_graphql':
+    case 'malformed':
+      return []
+    default:
+      return assertNever(reading, 'GraphqlOpIdReading')
   }
-  const inputs = new Map(
-    types.flatMap(({ kind, name, inputFields }) =>
-      kind === 'INPUT_OBJECT' && typeof name === 'string'
-        ? [[name, inputFieldsOf(inputFields)] as const]
-        : [],
-    ),
-  )
-  return types.flatMap(({ name, fields }) => {
-    const opType = roots.get(name)
-    if (opType === undefined) return []
-    return recordsOf(fields).flatMap(({ name: field, args }) =>
-      typeof field === 'string'
-        ? [{ opType, field, args: argPathsOf(inputFieldsOf(args), inputs) }]
-        : [],
-    )
-  })
 }
 
 /**
- * The path a GraphQL answer came from (`null`: not one). A schema dump a plain `GET` downloads carries the same JSON, but
- * says nothing of where its operations are served.
+ * The path an introspection answer came from (`null`: not one). `opId` is the operation the host decoded from the request:
+ * a schema dump a plain `GET` downloads, or a REST route echoing one, carries the same JSON but says nothing of where its
+ * operations are served.
  */
-export function introspectedPathOf(ex: {
-  readonly method: string
-  readonly path: string
-}): string | null {
-  const url = URL.parse(ex.path, 'http://path.invalid')
-  if (url === null) return null
-  return ex.method.toUpperCase() === 'POST' || url.searchParams.has('query') ? url.pathname : null
+function introspectedPathOf(ex: { readonly path: string; readonly opId: string }): string | null {
+  const introspects = callsOf(ex.opId).some(
+    c => c.kind === 'root_fields' && c.opType === 'query' && c.fields.includes('__schema'),
+  )
+  return introspects ? (URL.parse(ex.path, 'http://path.invalid')?.pathname ?? null) : null
+}
+
+/** The schema a served body declares; `path`: where it is served (`introspectedPathOf`). */
+type IntrospectionReading =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unparsable' }
+  | {
+      readonly kind: 'schema'
+      readonly fields: readonly GraphqlRootField[]
+      readonly path: string | null
+    }
+
+export function readIntrospection(
+  text: string,
+  ex: Parameters<typeof introspectedPathOf>[0],
+): IntrospectionReading {
+  if (!text.includes('"__schema"')) return { kind: 'none' }
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    return { kind: 'unparsable' }
+  }
+  const fields = parseGraphqlIntrospectionOperations(json)
+  return fields.length === 0
+    ? { kind: 'none' }
+    : { kind: 'schema', fields, path: introspectedPathOf(ex) }
 }
 
 export function writeDeclaredGraphqlDoc(rows: readonly DeclaredGraphqlRow[], outDir: string): void {
@@ -169,75 +184,106 @@ export function planeDeclaredGraphqlOf(planeHostDir: string): DeclaredGraphqlRow
     .map(line => JSON.parse(line) as DeclaredGraphqlRow)
 }
 
-/** The root fields of a decoded `gql:<kind>:<a,b>` opId, as field keys (`[]`: persisted, batched or truncated). */
-function rootFieldKeysOf(opId: string): readonly string[] {
-  const [protocol, kind, names, ...rest] = opId.split(':')
-  if (protocol !== 'gql' || names === undefined || rest.length > 0) return []
-  switch (kind) {
-    case 'query':
-    case 'mutation':
-    case 'subscription':
-      return names.split(',').map(name => fieldKey(kind, name))
-    default:
-      return []
-  }
+/** The root fields a request selected and its answer shows were executed, as field keys. */
+function executedFieldKeysOf(opId: string, basis: GraphqlAnswerBasis): readonly string[] {
+  const selected = callsOf(opId).flatMap(c =>
+    c.kind === 'root_fields'
+      ? c.fields.map(field => ({ field, key: fieldKey(c.opType, field) }))
+      : [],
+  )
+  if (basis.kind === 'status_only') return selected.map(s => s.key)
+  const { envelope } = basis
+  if (envelope.kind === 'none') return []
+  const executed = new Set([...envelope.dataKeys, ...envelope.forbiddenPaths])
+  return selected.filter(s => executed.has(s.field)).map(s => s.key)
+}
+
+/** The declared operations an answer newly binds to its path. */
+export interface GraphqlPlacement {
+  readonly origin: CanonicalOrigin
+  readonly operations: readonly PlacedGraphqlOperation[]
 }
 
 /** Run-scoped, owned by the run's `RunSurfaceAdapter`; bounded by the declared documents. */
 export class DeclaredGraphqlSurface {
-  private readonly rowsByFile = new Map<RepoRelativePath, DeclaredGraphqlRow[]>()
-  private readonly filesByField = new Map<string, Set<RepoRelativePath>>()
+  private readonly rowsByGroup = new Map<SchemaGroupId, DeclaredGraphqlRow[]>()
+  private readonly groupsByField = new Map<string, Set<SchemaGroupId>>()
   /** Declared fields each `<origin> <path>` answered. */
   private readonly answered = new Map<string, Set<string>>()
-  /** `<origin> <path>`s each file is bound to. */
-  private readonly places = new Map<RepoRelativePath, Set<string>>()
+  /** `<origin> <path>`s each schema is bound to. */
+  private readonly places = new Map<SchemaGroupId, Set<string>>()
 
   seed(rows: readonly DeclaredGraphqlRow[]): void {
     for (const row of rows) {
+      const { schemaGroup } = row
       const key = fieldKey(row.opType, row.field)
-      this.rowsByFile.set(row.declaringFile, [
-        ...(this.rowsByFile.get(row.declaringFile) ?? []),
-        row,
-      ])
-      this.filesByField.set(
-        key,
-        new Set([...(this.filesByField.get(key) ?? []), row.declaringFile]),
-      )
+      const known = this.rowsByGroup.get(schemaGroup) ?? []
+      this.rowsByGroup.set(schemaGroup, [...known, row])
+      this.groupsByField.set(key, (this.groupsByField.get(key) ?? new Set()).add(schemaGroup))
     }
   }
 
   /** A GraphQL request the target answered `2xx`: the declared operations it newly binds to that request's path. */
-  observe({ origin, operation }: OperationIdentity): {
-    readonly origin: CanonicalOrigin
-    readonly operations: readonly PlacedGraphqlOperation[]
-  } {
-    const declared = rootFieldKeysOf(operation.opId).filter(k => this.filesByField.has(k))
+  observe({ origin, operation }: OperationIdentity, basis: GraphqlAnswerBasis): GraphqlPlacement {
+    const executed = executedFieldKeysOf(operation.opId, basis)
+    const declared = executed.filter(k => this.groupsByField.has(k))
     if (declared.length === 0) return { origin, operations: [] }
     const place = `${origin} ${operation.template}`
     const answered = new Set([...(this.answered.get(place) ?? []), ...declared])
     this.answered.set(place, answered)
-    const transport = { kind: 'observed', path: operation.template } as const
-    const operations: PlacedGraphqlOperation[] = []
-    for (const file of this.filesServing(answered)) {
-      const places = this.places.get(file) ?? new Set<string>()
-      if (places.has(place)) continue
-      this.places.set(file, places.add(place))
-      for (const { opType, field, args } of this.rowsByFile.get(file) ?? [])
-        operations.push({ operation: { kind: 'graphql_sdl', transport, opType, field }, args })
-    }
-    return { origin, operations }
+    const serving = this.groupsServing(answered, new Set(this.rowsByGroup.keys()))
+    return { origin, operations: this.bind(serving, origin, operation.template) }
   }
 
-  /** The declared operations of every file no path is known to serve, in document order. */
+  /**
+   * The whole schema a path answered an introspection query with: the declared operations it newly binds there. Only a
+   * declared schema every field of which the answer holds can be that one.
+   */
+  observeIntrospection(
+    { origin, path }: { readonly origin: CanonicalOrigin; readonly path: CanonicalRouteTemplate },
+    fields: readonly GraphqlRootField[],
+  ): GraphqlPlacement {
+    const served = new Set(fields.map(f => fieldKey(f.opType, f.field)))
+    const held = [...this.rowsByGroup].flatMap(([group, rows]) =>
+      rows.every(r => served.has(fieldKey(r.opType, r.field))) ? [group] : [],
+    )
+    const eligible = new Set(held)
+    const shared = [...served].filter(k => this.declarersOf(k, eligible).length > 0)
+    return { origin, operations: this.bind(this.groupsServing(shared, eligible), origin, path) }
+  }
+
+  /** The declared operations of every schema no path is known to serve, schema by schema. */
   unplaced(): readonly DeclaredGraphqlRow[] {
-    return [...this.rowsByFile].flatMap(([file, rows]) => (this.places.has(file) ? [] : rows))
+    return [...this.rowsByGroup].flatMap(([group, rows]) => (this.places.has(group) ? [] : rows))
   }
 
-  private filesServing(answered: ReadonlySet<string>): ReadonlySet<RepoRelativePath> {
-    const declarers = [...answered].map(k => this.filesByField.get(k) ?? new Set<never>())
-    const serving = new Set(declarers.flatMap(files => (files.size === 1 ? [...files] : [])))
+  private bind(
+    groups: ReadonlySet<SchemaGroupId>,
+    origin: CanonicalOrigin,
+    path: CanonicalRouteTemplate,
+  ): PlacedGraphqlOperation[] {
+    const place = `${origin} ${path}`
+    return [...groups].flatMap(group => {
+      const places = this.places.get(group) ?? new Set<string>()
+      if (places.has(place)) return []
+      this.places.set(group, places.add(place))
+      return placedOn(path, this.rowsByGroup.get(group) ?? [])
+    })
+  }
+
+  private declarersOf(key: string, eligible: ReadonlySet<SchemaGroupId>): SchemaGroupId[] {
+    return [...(this.groupsByField.get(key) ?? [])].filter(g => eligible.has(g))
+  }
+
+  /** The schemas among `eligible` that `answered` singles out. */
+  private groupsServing(
+    answered: Iterable<string>,
+    eligible: ReadonlySet<SchemaGroupId>,
+  ): ReadonlySet<SchemaGroupId> {
+    const declarers = [...answered].map(k => this.declarersOf(k, eligible))
+    const serving = new Set(declarers.flatMap(groups => (groups.length === 1 ? groups : [])))
     const [first, ...others] = declarers
-    const covering = [...(first ?? [])].filter(f => others.every(files => files.has(f)))
+    const covering = (first ?? []).filter(g => others.every(groups => groups.includes(g)))
     if (covering.length === 1) serving.add(covering[0]!)
     return serving
   }
