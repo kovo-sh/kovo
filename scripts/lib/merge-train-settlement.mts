@@ -281,7 +281,8 @@ const HEAD_MISMATCH_PATCH = Object.freeze({
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; RETRY_STATUSES (conflict / base moved / ff race / ...) -> re-queued (until MAX_ATTEMPTS);
  * red-main / MAIN_RED / dry-run / an `infra_fault` row -> re-queued without spending an attempt (a head's repeating infra
- * fault ends failed after RETRY_BUDGET: merge-infra-verdict settleRow); everything else -> failed.
+ * fault ends failed after RETRY_BUDGET: merge-infra-verdict settleRow); a DROPPED row is no verdict on its head: a ticket
+ * still claimed (an operator hold stopped it) is released as it was claimed, a dropped one stays put; the rest -> failed.
  * Also folds a sized-lane batch's outcome into that lane's adaptive batch size (`q.batchSize` | `q.kernelBatchSize`).
  */
 export function applyBatchResults(
@@ -306,6 +307,10 @@ export function applyBatchResults(
       const attempts = cur ? cur.attempts || 0 : 0
       // A row naming another head than the claim (merge-batch-pin.mts) never settles it landed: failed, typed.
       const moved = rowHeadMismatch(c.sha, r)
+      if (!moved && r.status === MERGE_STATUS.DROPPED) {
+        out[releaseClaimIn(q, landed, c) ? 'requeued' : 'stale'].push(c.branch)
+        continue
+      }
       const [patch, bucket, requeue = null]: Verdict = moved
         ? [{ ...HEAD_MISMATCH_PATCH, reason: moved }, 'failed']
         : verdictPatch(r, attempts, cur ? cur.infraFaults || 0 : 0)
@@ -324,17 +329,20 @@ export function applyBatchResults(
   })
 }
 
+/** Put one claim back to `queued` with its attempt refunded; its place, enqueue time and last verdict stay. */
+function releaseClaimIn(q: TrainQueue, landed: string[], c: ClaimedHead): boolean {
+  const e = q.entries.find(x => x.branch === c.branch)
+  const attempts = Math.max(0, (e?.attempts || 1) - 1)
+  return settle(q, landed, c.branch, c.sha, { state: 'queued', attempts }, CLAIMED, 'released')
+}
+
 /** Put claims back (consumer crashed before producing verdicts). */
 export function releaseClaims(
   claimed: readonly ClaimedHead[],
   { file = queuePath() }: { readonly file?: string } = {},
 ): boolean {
   return withQueue(file, (q, landed) => {
-    for (const c of claimed) {
-      const e = q.entries.find(x => x.branch === c.branch)
-      const attempts = Math.max(0, (e?.attempts || 1) - 1)
-      settle(q, landed, c.branch, c.sha, { state: 'queued', attempts }, CLAIMED, 'released')
-    }
+    for (const c of claimed) releaseClaimIn(q, landed, c)
     return true
   })
 }
@@ -358,8 +366,7 @@ export function releaseOwnedClaim(
       e.claimedBy === claim.claimedBy &&
       e.claimedAt === claim.claimedAt
     if (!owned) return e && superseded.endSupersededClaim(e, claim) ? 'superseded' : 'not_owned'
-    const attempts = Math.max(0, (e.attempts || 1) - 1)
-    settle(q, landed, claim.branch, claim.sha, { state: 'queued', attempts }, CLAIMED, 'released')
+    releaseClaimIn(q, landed, claim)
     return 'released'
   })
 }

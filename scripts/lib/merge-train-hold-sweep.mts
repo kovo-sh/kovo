@@ -12,6 +12,7 @@
  *     has no live (queued / in-flight) ticket and no live `kovo-dispatch` declares it.
  *   - expire (`HOLD_EXPIRED branch=… age_h=…`): a stale hold older than HOLD_EXPIRE_MS is dropped. A hold whose
  *     target is still queued, in flight, or declared by a live dispatcher is never expired.
+ * A landing asks the same verdict right before it publishes (`landingHold`): a hold the next tick would drop stops none.
  */
 import { LandedOnMainGitError, landedOnMain, spawnGitRun } from './landed-on-main.mts'
 import {
@@ -87,6 +88,18 @@ export function holdVerdict(
     return { kind: 'keep' }
   const ageH = Math.floor(ageMs / HOUR_MS)
   return ageMs >= HOLD_EXPIRE_MS ? { kind: 'expire', ageH } : { kind: 'stale', ageH }
+}
+
+/** The hold that keeps `branch` from landing now, or null: none, or one the next sweep would release or expire. */
+export function landingHold(
+  q: { readonly entries: readonly HoldTicket[]; readonly holds?: readonly OperatorHold[] },
+  branch: string,
+  facts: HoldFacts,
+): OperatorHold | null {
+  const h = (q.holds ?? []).find(x => x.branch === branch)
+  if (!h) return null
+  const { kind } = holdVerdict(h, q.entries, facts)
+  return kind === 'release' || kind === 'expire' ? null : h
 }
 
 /** Drop every released / expired hold from `q` (under the queue flock); returns the log lines. */

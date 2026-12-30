@@ -91,7 +91,8 @@ import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import { type LandedBase, reviewLanding } from './merge-train-force-land-review.mts'
 import { landingLine, landingNoteOf } from './merge-train-landing-note.mts'
 import { beginLanding } from './merge-train-noted-landing.mts'
-import { activeHold, heldLine } from './merge-train-operator.mts'
+import { type HoldFacts, hostHoldFacts, landingHold } from './merge-train-hold-sweep.mts'
+import { heldLine } from './merge-train-operator.mts'
 import { QUEUE_LOCK_BUSY, type TrainQueue } from './merge-train-queue-store.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import type { markLandedIn } from './merge-train-settlement.mts'
@@ -374,10 +375,14 @@ function ticketMoved(q: TrainQueue, read: ForceLandTicket): TicketMoved | null {
 }
 
 /** Why the checked ticket may not publish now: it moved, or an operator holds its branch. */
-function publishBlock(q: TrainQueue, read: ForceLandTicket): TicketMoved | null {
+function publishBlock(
+  q: TrainQueue,
+  read: ForceLandTicket,
+  holdFacts: HoldFacts,
+): TicketMoved | null {
   const moved = ticketMoved(q, read)
   if (moved) return moved
-  const hold = activeHold(q, read.branch)
+  const hold = landingHold(q, read.branch, holdFacts)
   return hold && { code: 'ticket_held', detail: heldLine(hold) }
 }
 
@@ -615,7 +620,8 @@ export async function forceLandCli(
   const landing = { group: 1, sha: tip, branches: [branch], passedAt: Date.now() }
   let begun: ReturnType<typeof begin>
   try {
-    begun = begin(t, publishBlock)
+    const holdFacts = hostHoldFacts(repo, process.env, Date.now())
+    begun = begin(t, (q, read) => publishBlock(q, read, holdFacts))
   } catch (err) {
     const busy = (err as { readonly code?: unknown }).code === QUEUE_LOCK_BUSY
     const fault = { kind: 'infra_fault', fault: 'no_verdict', detail: message(err) } as const

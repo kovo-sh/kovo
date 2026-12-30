@@ -3,12 +3,14 @@
  * the queue lock is free while the push runs, and the ticket is noted as being landed, so a drop, a hold or a new head
  * of that branch is refused with the reason instead of being accepted and then ignored. Other tickets change as usual.
  * A landing process that died leaves no lasting note.
+ * One rule for "this branch is held" too: a standing hold stops each path before its push, and a hold the sweep would
+ * expire stops none.
  *
  * Real: the spawned force-land verb and merge-batch, their push into a bare origin, the queue file and its lock.
  */
 import assert from 'node:assert/strict'
 import { type TestContext, test } from 'node:test'
-import { dropBranch, enqueueBranch } from '../scripts/lib/merge-train-queue-store.mts'
+import { dropBranch, enqueueBranch, withQueue } from '../scripts/lib/merge-train-queue-store.mts'
 import { markLanded } from '../scripts/lib/merge-train-settlement.mts'
 import {
   LANDING_PATHS,
@@ -99,5 +101,36 @@ for (const path of LANDING_PATHS) {
     assert.deepEqual([s.stored().state, s.stored().landedSha], ['landed', tip])
     assert.equal(s.stored().landingBy, undefined)
     assert.equal(s.originMain(), tip)
+  })
+}
+
+const HOUR_MS = 3_600_000
+/** An operator hold on the rig's branch, set `ageH` hours ago, waiting for a branch nobody queued or works on. */
+function holdSince(file: string, ageH: number) {
+  const at = new Date(Date.now() - ageH * HOUR_MS).toISOString()
+  withQueue(file, q => {
+    q.holds = [{ branch: BRANCH, untilLanded: 'agents/never-queued', reason: 'wait', at }]
+  })
+}
+
+for (const path of LANDING_PATHS) {
+  test(`${path}: a standing hold stops the landing before its push`, t => {
+    const s = landingRig(t, path)
+    holdSince(s.queueFile, 1)
+    const before = s.stored()
+    const r = s.land()
+    assert.equal(r.status, 1, r.stderr + r.stdout)
+    assert.match(r.stderr, /HELD branch=agents\/tool until-landed=agents\/never-queued/)
+    assert.equal(s.originMain(), s.base, 'nothing was pushed')
+    assert.deepEqual(s.stored(), before, 'the ticket is left as it was')
+  })
+
+  test(`${path}: a hold the sweep would expire stops no landing`, t => {
+    const s = landingRig(t, path)
+    holdSince(s.queueFile, 73)
+    const r = s.land()
+    assert.equal(r.status, 0, r.stderr + r.stdout)
+    assert.equal(s.originMain(), s.sha)
+    assert.equal(s.stored().state, 'landed')
   })
 }
