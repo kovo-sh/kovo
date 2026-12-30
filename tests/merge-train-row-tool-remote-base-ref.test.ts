@@ -48,6 +48,8 @@ import { preEnqueueMerge } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
 import type { LandingCheckResult } from '../scripts/lib/merge-batch-landing.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { spawnPoolScheduler } from '../scripts/lib/post-job-remote-offload.mts'
+import { awaitsRecheck } from '../scripts/lib/merge-train-batch-size.mts'
+import { recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 import {
@@ -58,6 +60,10 @@ import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const queue = {
+  ...(await import(pathToFileURL(join(ROOT, 'scripts/lib/merge-train-queue-store.mts')).href)),
+  ...(await import(pathToFileURL(join(ROOT, 'scripts/lib/merge-train-queue.mjs')).href)),
+}
 const NODE = 'kovo-test-a'
 const OTHER_NODE = 'kovo-test-b'
 const lib = (rel: string) => pathToFileURL(join(ROOT, 'scripts/lib', rel)).href
@@ -607,6 +613,30 @@ test('a landing suite that waits goes before a pre-queue one, even of a critical
   const held = preQueue(criticalJob)
   assert.ok(held.got.ok && held.got.skipped, JSON.stringify(held.got))
   waited(held.log, 'pick: priority_yield', 'pre-queue')
+  // pmr-168550fa165c: yielding costs the critical branch no wait. The pool is asked once, and the branch, queued without
+  // a verdict, is parked for no re-check and claimed ahead of a checked one.
+  assert.equal(held.log.match(/^POST_JOB_OFFLOAD /gm)?.length, 1, held.log)
+  assert.deepEqual(readdirSync(l.board), ['live.json'])
+  const dir = dirname(l.board)
+  const at = { file: join(dir, 'merge-train-queue.json'), env: hermeticHostEnv(join(dir, 'queue')) }
+  const passed = { ...held.got, skipped: undefined }
+  for (const [branch, sha, result] of [
+    ['agents/checked', 'a'.repeat(40), passed],
+    ['agents/urgent', 'b'.repeat(40), held.got],
+  ] as const) {
+    recordPreEnqueueVerdict(dir, { branch, sha, result })
+    queue.enqueueBranch({ branch, sha, nonKernel: true }, at)
+  }
+  const urgent = queue.withQueue(at.file, (s: { entries: Record<string, unknown>[] }) =>
+    Object.assign(
+      s.entries.find(e => e.branch === 'agents/urgent')!,
+      {
+        ...{ priority: 'critical', laneAdmission: { kind: 'critical', via: { kind: 'main_red' } } },
+      },
+    ),
+  )
+  assert.deepEqual([urgent.preEnqueue.kind, awaitsRecheck(urgent)], ['unverified', false])
+  assert.equal(queue.dequeueReadyBatch(at)[0]?.branch, 'agents/urgent')
   const next = l.landing()
   assert.ok(next.got.ok, next.stderr)
   // Nobody waits any more.
