@@ -31,6 +31,10 @@ export interface PortClaimant<T extends NetnsMember> {
 const JOINED = 'container:'
 const NS_PATH = 'ns:'
 
+/** Whether a `HostConfig.NetworkMode` runs its container in the network namespace of another. */
+export const joinsNetns = (networkMode: unknown): networkMode is string =>
+  typeof networkMode === 'string' && networkMode.startsWith(JOINED)
+
 /** The container `ref` names by full id, name or short id (or a longer prefix); none or several is `null`. */
 function namedBy<T extends NetnsMember>(ref: string, listed: readonly T[]): T | null {
   const [only, ...others] = listed.filter(
@@ -71,8 +75,7 @@ export function netnsOwnerOf<T extends NetnsMember>(
     if (mode === 'host') return { kind: 'host', via: at }
     if (mode.startsWith(NS_PATH))
       return { kind: 'ns_path', path: mode.slice(NS_PATH.length), via: at }
-    if (!mode.startsWith(JOINED))
-      return at === member ? { kind: 'own' } : { kind: 'joined', owner: at }
+    if (!joinsNetns(mode)) return at === member ? { kind: 'own' } : { kind: 'joined', owner: at }
     at = namedBy(mode.slice(JOINED.length), listed)
   }
   return UNRESOLVED
