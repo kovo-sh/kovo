@@ -6,6 +6,7 @@
  */
 import { rmSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
 import {
   bridgeMirroring,
@@ -80,7 +81,12 @@ export interface ForkIsolation {
   readonly appBridges: readonly BridgeEndpoint[]
   /** Which bridge stands in for each live network. */
   readonly bridges: MirroredBridges
-  readonly clones: readonly { readonly live: ClonedServerLive; readonly container: string }[]
+  readonly clones: readonly {
+    readonly live: ClonedServerLive
+    readonly container: string
+    /** The clone's own statement journal. */
+    readonly journal: ForkStatementJournalSpec
+  }[]
   /** Per frozen sibling the clone answering its names there. */
   readonly siblings: readonly OpaqueSiblingClone[]
   readonly resolver: LabContainerResolver
@@ -300,7 +306,8 @@ export async function startForkIsolation(
     const probe = adapter.readinessProbe(name, spec)
     const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
     await requireReady(io, wait, signal)
-    return { live: spec.live, container: name }
+    const journal = Object.freeze(adapter.statementJournal(name, spec))
+    return { live: spec.live, container: name, journal }
   }
   const [clones, sources] = await settleForkSteps(
     [settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal), input.sources],

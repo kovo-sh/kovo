@@ -58,7 +58,15 @@ const CLONE_OWNED_SETTINGS = new Set([
   'log_parameter_max_length',
   'log_parameter_max_length_on_error',
   'log_connections',
+  'log_disconnections',
 ])
+
+/** The clone's journal directory, inside its data directory. */
+const STATEMENT_JOURNAL_DIR = 'kovo-journal'
+
+/** The clone's statement `csvlog`: the server swaps the `.log` of `log_filename` for `.csv`. */
+export const pgStatementCsvlogPath = (dataDir: string): string =>
+  posix.join(dataDir, STATEMENT_JOURNAL_DIR, 'kovo-statements.csv')
 
 /**
  * The clone's statement journal: `csvlog` under its data directory (`kovo-journal/kovo-statements.csv`, one file, never
@@ -67,7 +75,7 @@ const CLONE_OWNED_SETTINGS = new Set([
 const STATEMENT_JOURNAL_SETTINGS = [
   'logging_collector=on',
   'log_destination=csvlog',
-  'log_directory=kovo-journal',
+  `log_directory=${STATEMENT_JOURNAL_DIR}`,
   'log_filename=kovo-statements.log',
   'log_rotation_age=0',
   'log_rotation_size=0',
@@ -81,6 +89,8 @@ const STATEMENT_JOURNAL_SETTINGS = [
   // Every session leaves a row naming its role, whatever it then does to its own logging. Defense in depth only: the
   // setting is `PGC_SU_BACKEND`, so a superuser may still start a session with it off.
   'log_connections=on',
+  // And one when it ends, so a superuser session that is over no longer weakens what a later window proves.
+  'log_disconnections=on',
 ] as const
 
 /**

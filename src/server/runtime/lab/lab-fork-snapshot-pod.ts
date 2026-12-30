@@ -42,7 +42,7 @@ import type { MirroredBridges } from './lab-fork-cloned-server-contracts.ts'
 import { forkVolumeIo, startForkIsolation } from './lab-fork-cloned-server.ts'
 import type { ClonedServerS0, ForkIo, ForkLedger } from './lab-fork-cloned-server.ts'
 import type { ForkRunInput } from './lab-fork-coordinator.ts'
-import { clonesIn, forkSqlOf } from './lab-fork-launch-pipeline.ts'
+import { clonesIn, forkSqlOf, journalsOf } from './lab-fork-launch-pipeline.ts'
 import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import { cloneStackSources } from './lab-fork-opaque-clone.ts'
 import type { ForkSources, PerUserCopies } from './lab-fork-opaque-clone.ts'
@@ -381,6 +381,7 @@ async function startPod(
   return {
     containers: [containerName, ...beside],
     sql: guestSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), images),
+    journals: journalsOf(whole),
   }
 }
 

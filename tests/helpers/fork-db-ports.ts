@@ -51,11 +51,18 @@ export const OWN_BOOT = independentBootOf({
   startedAt: '2026-01-01T00:00:00Z',
 })
 
+/** What a fake fork's own sensors attest: it holds no database server and no witness. */
+export const NO_FORK_SENSORS = Object.freeze({
+  statementJournal: { kind: 'unavailable', reason: 'test_fork_db_unbound' },
+  witness: { kind: 'unavailable', reason: 'no_lab' },
+} satisfies Pick<LaunchedForkUniverse, 'statementJournal' | 'witness'>)
+
 /** A fake fork's pod facts: it booted on the host's engine and nobody dialed it. */
 export const FRESH_FORK_POD = Object.freeze({
   heap: attestCleanS0Heap({ kind: 'independent_boot', boot: OWN_BOOT }),
   entropy: OWN_BOOT,
-} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy'>)
+  ...NO_FORK_SENSORS,
+} satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy' | keyof typeof NO_FORK_SENSORS>)
 
 /** What `startForkIsolation` needs of an app on `appNetworks` whose every other container is a database or a peer. */
 export const noSiblings = (...appNetworks: readonly string[]) =>

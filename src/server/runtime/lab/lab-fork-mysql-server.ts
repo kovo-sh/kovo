@@ -69,6 +69,8 @@ interface MysqlEngineFacts {
   readonly flavor: MysqlFlavor
   /** The admin login every read and the dump run through. */
   readonly login: MysqlLiveConnection
+  /** Whether `login` is the server's admin: only that one may read `mysql.general_log`. */
+  readonly loginRights: 'admin' | 'app_only'
   readonly serverBin: string
   readonly clientBin: string
   readonly dumpBin: string
@@ -376,12 +378,13 @@ async function engineLogin(
   exec: DbPlantExecutor,
   live: MysqlLiveConnection,
   signal: AbortSignal,
-): Promise<MysqlLiveConnection> {
+): Promise<Pick<MysqlEngineFacts, 'login' | 'loginRights'>> {
   const admin = await resolveAdminDbConnection(live, exec, signal)
   switch (admin.kind) {
     case 'admin':
+      return { login: { ...admin.conn, engine: live.engine }, loginRights: 'admin' }
     case 'app_login_only':
-      return { ...admin.conn, engine: live.engine }
+      return { login: { ...admin.conn, engine: live.engine }, loginRights: 'app_only' }
     case 'refused':
       throw new Error(`lab fork mysql: admin login of ${live.container} refused: ${admin.detail}`)
     default:
@@ -397,7 +400,7 @@ async function inspectMysqlEngine(input: {
   readonly signal: AbortSignal
 }): Promise<ClonedServerEngineFacts<MysqlEngineFacts>> {
   const { exec, live, run, signal } = input
-  const login = await engineLogin(exec, live, signal)
+  const { login, loginRights } = await engineLogin(exec, live, signal)
   const bin = (kind: 'client' | 'dump' | 'admin'): Promise<string> =>
     resolveMysqlFamilyBin(exec, live.container, live.engine, kind, signal)
   const [clientBin, dumpBin, adminBin] = [
@@ -438,6 +441,7 @@ async function inspectMysqlEngine(input: {
   const facts: MysqlEngineFacts = {
     flavor,
     login,
+    loginRights,
     serverBin,
     clientBin,
     dumpBin,
@@ -593,6 +597,19 @@ function mysqlFamilyAdapter(
       ...['exec', container, spec.adminBin, 'ping', '--protocol=TCP'],
       ...['-h127.0.0.1', `-P${spec.port}`],
     ],
+    statementJournal: (container, { flavor, clientBin, login, loginRights }) => {
+      switch (loginRights) {
+        case 'admin': {
+          const { user, auth } = login
+          const journal = { kind: 'mysql_admin', engine: flavor, container, clientBin } as const
+          return { ...journal, login: { argv: [`--user=${user}`], auth } }
+        }
+        case 'app_only':
+          return { kind: 'no_admin_login', engine: flavor, container }
+        default:
+          return assertNever(loginRights)
+      }
+    },
   }
 }
 

@@ -177,9 +177,11 @@ test('general_log TABLE: hex arguments decode byte-exact; session events are ski
     ['exec kovo-myfork-1 mysql --user=kovo_host --batch --skip-column-names -e', `${tsv}\n`],
   ])
   const source = {
+    kind: 'mysql_admin',
     engine: 'mysql',
     container: 'kovo-myfork-1',
-    client: ['mysql', '--user=kovo_host'],
+    clientBin: 'mysql',
+    login: { argv: ['--user=kovo_host'], auth: { kind: 'container_local' } },
   } as const
   const out = await readForkStatements(mysql.run, source, 0, NO_SIGNAL)
   assert.equal(out.kind === 'complete' ? out.statements.length : -1, 3)

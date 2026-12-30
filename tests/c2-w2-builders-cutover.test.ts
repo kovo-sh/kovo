@@ -162,9 +162,9 @@ test('readForkStatements reads the Postgres clone journal under its superuser ro
   const admin = pgRow({ message: 'statement: SELECT 1', location: STATEMENT_LOGGER, user: 'root' })
   const run = async (argv: string[]) => (calls.push(argv), csv([admin]))
   const source = {
-    engine: 'postgres',
+    kind: 'postgres',
     container: 'kovo-pgfork-a',
-    csvlogFile: '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
+    dataDirectory: '/var/lib/postgresql/data',
   } as const
   const asUser = await readForkStatements(
     run,
@@ -180,7 +180,10 @@ test('readForkStatements reads the Postgres clone journal under its superuser ro
     NO_SIGNAL,
   )
   assert.deepEqual(asAdmin, { kind: 'unattested', reason: 'csvlog_superuser_session' })
-  assert.deepEqual(calls[0], ['exec', 'kovo-pgfork-a', 'cat', source.csvlogFile])
+  assert.deepEqual(calls[0], [
+    ...['exec', 'kovo-pgfork-a', 'cat'],
+    '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
+  ])
 })
 
 /** One MySQL classic-protocol packet. */

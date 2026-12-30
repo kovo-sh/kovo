@@ -67,6 +67,8 @@ interface PgEngineFacts {
   readonly restoreArgs: readonly string[]
   /** The clone's statement journal, with the settings the live server has. */
   readonly journalArgs: readonly string[]
+  /** Roles that are, or may `SET ROLE` to, a superuser: each can turn its own statement logging off. */
+  readonly superuserRoles: readonly string[]
 }
 
 /** One live PostgreSQL server as the engine and the server itself attest it. */
@@ -153,6 +155,11 @@ function s0EpilogueSql(spec: PgServerSpec, identities: readonly PgLiveConnection
   return `\n${statements.join('\n')}\n`
 }
 
+/** One hex-encoded role name per line, so no name can forge a line of the answer. */
+const SUPERUSER_ROLES_SQL =
+  "SELECT encode(convert_to(r.rolname, 'UTF8'), 'hex') FROM pg_catalog.pg_roles r WHERE EXISTS " +
+  "(SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER'))"
+
 /** The server's own settings, its `pg_hba.conf`, bootstrap role and `pg_authid` privilege; any odd answer throws. */
 async function inspectPgEngine(input: {
   readonly exec: DbPlantExecutor
@@ -198,6 +205,10 @@ async function inspectPgEngine(input: {
     passthroughArgs: clonePgServerArgs(args),
     restoreArgs: restorePgServerArgs(args),
     journalArgs: pgStatementJournalArgs(await sql(PG_PARAMETER_JOURNAL_SQL, 'read', signal)),
+    superuserRoles: (await sql(SUPERUSER_ROLES_SQL, 'read', signal))
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => Buffer.from(line, 'hex').toString('utf8')),
   }
   return { port, dataDirectory, socketDirs, facts }
 }
@@ -275,4 +286,7 @@ export const PG_ADAPTER: ClonedServerAdapter<PgLiveConnection, PgEngineFacts> = 
   readinessProbe: (container, spec) => [
     ...['exec', container, 'pg_isready', '--host=127.0.0.1', `--port=${spec.port}`, '--quiet'],
   ],
+  statementJournal: (container, { dataDirectory, superuserRoles }) => ({
+    ...{ kind: 'postgres', container, dataDirectory, superuserRoles },
+  }),
 }

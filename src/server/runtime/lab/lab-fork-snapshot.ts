@@ -14,12 +14,14 @@
 import { randomBytes } from 'node:crypto'
 import { channel } from 'node:diagnostics_channel'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { bindForkDbSnapshotPort } from './lab-db-snapshot-binding.ts'
 import type {
   ForkTarget,
   LabForkCoordinatorDeps,
   LaunchedForkUniverse,
 } from './lab-fork-coordinator.ts'
+import { bindForkStatementJournals } from './lab-fork-journal-binding.ts'
 import { boundSqlOf } from './lab-fork-launch-pipeline.ts'
 import type { RunS0 } from './lab-fork-run-s0.ts'
 import type { ForkIo } from './lab-fork-cloned-server.ts'
@@ -63,6 +65,8 @@ export interface RunningPod {
   readonly containers: readonly [string, ...string[]]
   /** Its databases, index-aligned with the live ones they stand for. */
   readonly sql: ForkSqlState
+  /** The statement journal of each of its cloned servers. */
+  readonly journals: readonly ForkStatementJournalSpec[]
 }
 
 /** The run's stack as a guest's engine runs it. */
@@ -261,7 +265,7 @@ export class RunForkTemplate {
   }
 
   #leaseOf(
-    { containers, sql }: RunningPod,
+    { containers, sql, journals }: RunningPod,
     target: ForkTarget,
     backend: LabForkBackend,
     clone: ServingClone,
@@ -275,12 +279,16 @@ export class RunForkTemplate {
     this.#input.rss.sampleWithin(this.#input.runId, 'template_clone', lifetime, signal =>
       measureVmClonePrivateBytes(clone.process, signal),
     )
+    const executor = createGuestDbExecutor(engine)
     const universe: LaunchedForkUniverse = {
       ...{ forkId, backend, entropy, heap },
-      sql: boundSqlOf(sql, () => createGuestDbExecutor(engine)),
+      sql: boundSqlOf(sql, () => executor),
       origin: forkOriginAt(target.originBase, Number(new URL(clone.appOrigin).port)),
       containerName: containers[0],
       fsSentinel: { kind: 'not_carried', why: 'template_clone' },
+      statementJournal: bindForkStatementJournals(journals, executor, lifetime),
+      // The guest agent's own witness is not bound yet, and the guest mounts no directory of the host.
+      witness: { kind: 'unavailable', reason: 'witness_mount_occupied' },
     }
     return {
       ...{ universe, lifetime },

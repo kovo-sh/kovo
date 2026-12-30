@@ -268,6 +268,8 @@ export function pgForkEngine(input: {
       return `${PG_FORK_ENGINE_SOCKET_DIR}\n`
     if (argv.includes('--command=SHOW hba_file')) return `${PG_FORK_ENGINE_HBA_FILE}\n`
     if (argv.includes('--command=SELECT rolname FROM pg_roles WHERE oid = 10')) return 'postgres\n'
+    if (argv.some(a => a.startsWith('--command=SELECT encode(convert_to(r.rolname')))
+      return `${Buffer.from('postgres').toString('hex')}\n`
     if (argv.includes('--command=SHOW config_file')) return `${PG_FORK_ENGINE_CONFIG_FILE}\n`
     if (argv.some(a => a.startsWith("--command=SELECT has_table_privilege('pg_catalog.pg_file_")))
       return `${input.fileSettingsReadable ?? input.authid ?? 't'}\n`

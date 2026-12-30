@@ -248,7 +248,7 @@ function kvmHost(
       backend: stack === 'sqlite' ? 'sqlite_s0' : 'opaque_s0',
       images: ['app-a:1'],
       cachedImages: [],
-      start: async () => ({ containers: ['guest-app'], sql }),
+      start: async () => ({ containers: ['guest-app'], sql, journals: [] }),
     },
   }
   const snapshots: ForkSnapshots = {

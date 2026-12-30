@@ -3,6 +3,7 @@
  * every step runs through, one live server's attested spec, its frozen `S_0`, and the adapter each engine plugs in.
  */
 import type { EngineEndpoint, HostEngineEndpoint } from '../../core/ports/engine-endpoint.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ContainerSupervisor } from '../sandbox/container-supervisor.ts'
 import type { DbConnection, DbPlantExecutor } from './db-plant.ts'
@@ -184,6 +185,8 @@ export interface ClonedServerAdapter<
   }
   /** The `docker exec` readiness probe argv of a started clone. */
   readinessProbe(container: string, spec: ClonedServerSpec<L, X>): string[]
+  /** The statement journal the clone `container` keeps, from what the live server attested (never the live container's). */
+  statementJournal(container: string, spec: ClonedServerSpec<L, X>): ForkStatementJournalSpec
 }
 
 /** A live server's frozen `S_0` data volume and the adapter that froze (and clones) it. */
