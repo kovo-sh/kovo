@@ -249,6 +249,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
     n += 1
     adapter.recordHop({
       lane: { kind: 'settled', workerId: 'w1', roundId: `r${n}` },
+      isProveRound: false,
       origin: TARGET,
       method: 'POST',
       opId: `POST ${path}`,
@@ -257,8 +258,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       persona: 'bob',
       status,
       exchangeId: `ex-${n}`,
-      redirectLocationTemplate: null,
-      redirectCarriesValue: false,
+      redirectTarget: null,
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],
@@ -288,7 +288,7 @@ describe('source without a grammar is a gap', () => {
     const b = await booted(t, { 'src/a.ts': 'export {}\n', 'app/Orders.kt': 'class Orders\n' })
     assert.equal(b.counts['surface.code_graph.skipped.no_grammar'], 1)
     assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['app/Orders.kt', 'src/a.ts'])
-    b.adapter.recordLeadFile('app/Orders.kt')
+    b.adapter.recordLeadAnchor('app/Orders.kt', 1)
     assert.deepEqual(b.adapter.coverage().unvisited_graph_files, ['src/a.ts'])
   })
 
@@ -415,4 +415,20 @@ describe('every in-scope declared server is published', () => {
       ['/v9/items/:id'],
     )
   })
+})
+
+test('a file 18 directories deep is indexed; one past the walk ceiling is a named gap', t => {
+  const deep = (levels: number) =>
+    `${Array.from({ length: levels }, (_, i) => `d${i}`).join('/')}/handler.ts`
+  const root = repo(t, { [deep(18)]: 'export const a = 1\n', [deep(30)]: 'export const b = 1\n' })
+  const budgets = resolveDataAccessObligationScanBudgets({ env: {} })
+  const index = buildRepoSourceIndex(root, budgets, { exts: new Set(['.ts']) })
+  assert.deepEqual(
+    index.files.map(f => f.rel),
+    [deep(18)],
+  )
+  assert.deepEqual(
+    index.skipped.map(s => [s.rel.split('/').length, s.reason]),
+    [[budgets.maxDepth + 1, 'max_depth']],
+  )
 })

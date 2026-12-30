@@ -8,11 +8,12 @@ import type {
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { FrontierClaim, SourceDirRow } from './board-frontier.ts'
+import { dirOf } from './live-source-dirs.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
 import { WHOLE_TARGET_LEASE_AREA } from './swarm-board.ts'
 import { wireWorkCountsOf } from './surface-readings.ts'
 import type { OpenWorkCounts, RouteLedgerTally, SurfaceWorkCounts } from './surface-rows.ts'
-import type { UnprovedOperationRow } from './unproved-operations.ts'
+import { openOpOf } from './unproved-operations.ts'
 import type { MinimalWorkerOptions } from './worker-session-options.ts'
 
 /** One sub-worker, as its share of the surface is told. */
@@ -52,23 +53,23 @@ export function workerWorkCountsOf(
     for (const { key } of [o.identity.operation, ...spellingsOf(o).map(m => m.operation)])
       ownPlaces.add(placeOf(o.identity.origin, key))
   }
-  const own = <T extends Pick<UnprovedOperationRow, 'op' | 'origin'>>(rows: readonly T[]): T[] =>
-    rows.filter(r => ownPlaces.has(placeOf(r.origin, r.op)))
-  const { rows } = tally.unproved
   const unreadSiblingDirs = tally.unreadSiblingDirs.filter(isOwnDir)
   return {
     ...wireWorkCountsOf({
-      crossPersona2xx: own(rows.crossPersona2xx),
-      singlePersona2xx: own(rows.singlePersona2xx),
-      untriedWrites: own(rows.untriedWrites),
-      redirectOnly: own(rows.redirectOnly),
-      unsentMutating: own(tally.siblings.unsentMutating),
+      open: tally.unproved.rows.open.filter(r => ownPlaces.has(placeOf(r.origin, openOpOf(r)))),
+      unsentMutating: tally.siblings.unsentMutating.filter(r =>
+        ownPlaces.has(placeOf(r.origin, r.op)),
+      ),
       unplacedGraphql: tally.unplacedGraphql.filter(r => isInArea(r.declaringFile)),
     }),
     unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
     unreadSiblingDirCount: unreadSiblingDirs.length,
     unreadDirsCount: dirs.filter(d => d.readFiles === 0 && d.anchoredFiles === 0 && isOwnDir(d))
       .length,
+    partlyReadDirsCount: tally.partlyReadDirs.filter(dir => isOwnDir({ dir })).length,
+    unreadHandlersCount: tally.unreadHandlers.filter(
+      ({ path }) => isInArea(path) || claimedDirs.has(dirOf(path)),
+    ).length,
   }
 }
 

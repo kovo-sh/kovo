@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import { redirectTargetOf } from '../src/server/core/http/redirect-location.ts'
 import type { ExploreForeignCanaryHit } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   renderFrontierItem,
@@ -26,6 +27,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-explore-foreign-canary.ts'
 
 const ORIGIN = 'https://app-a.test'
+const redirectTo = (location: string, status: number) =>
+  redirectTargetOf({ status, headers: { location }, requestUrl: ORIGIN }, part => part)
 const SEED = 'planted-seed-4be1'
 const MINT = 'round-mint-77aa'
 
@@ -81,7 +84,7 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
         {
           ...{ method, path, persona, status, exchangeId: id, foreignCanaryHits },
           ...{ bodyDigest: id, bytes: responseBody.length, previewBytes: responseBody },
-          ...(o.to === undefined ? {} : { redirectLocationTemplate: o.to }),
+          ...(o.to === undefined ? {} : { redirectTarget: redirectTo(o.to, status) }),
         },
       ],
     } as unknown as Parameters<RunSurfaceAdapter['foldExplore']>[0])
@@ -131,10 +134,10 @@ describe('a signed-out redirect', () => {
     s.explore('DELETE /orders/7', 'anonymous', 302, { to: '/welcome' })
     assert.equal(wireStateOf(s.item('DELETE /orders/:id')), 'unsent_write_beside_2xx')
     assert.deepEqual(s.order(), [
-      'DELETE /orders/:id',
-      'PATCH /orders/:id',
       'PUT /profile',
+      'DELETE /orders/:id',
       'GET /orders/:id',
+      'PATCH /orders/:id',
     ])
   })
 

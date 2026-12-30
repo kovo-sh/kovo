@@ -174,7 +174,7 @@ describe('the parameter names a send carried', () => {
             },
           ],
         },
-        ['body:title body:file'],
+        ['body:title body:file header:file.filename'],
       ],
       ['/items', { headers: { 'content-type': 'text/plain' }, body: VALUE }, ['!']],
       ['/items', { headers: json(0).headers!, body: `{"title":"${VALUE}` }, ['!']],

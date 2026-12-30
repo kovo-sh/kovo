@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
@@ -127,6 +127,14 @@ function engine(...ctrs: readonly Ctr[]): DbPlantExecutor {
           .map(c => c.id)
           .join('\n')
       }
+      if (verb === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: dir })
+      if (verb === 'inspect' && !argv.includes('--format'))
+        return JSON.stringify(
+          argv.slice(3).map(id => {
+            // What the engine holds of its mounts is unreadable in its listing.
+            return { ...documentOf(ctrs.find(c => c.id === id)!), Mounts: 'unlisted' }
+          }),
+        )
       if (verb === 'inspect') {
         const at = argv.indexOf('--format')
         return argv
@@ -289,9 +297,10 @@ describe('attestation producers', () => {
     const gap = await unsettledOf(t, new Set())
     assert.equal(gap.fault, 'db_discovery_incomplete')
     assert.match(gap.detail, /no_engine_env/)
-    // This app has no database at all: the next gate attests its mounts, which this engine does not list.
+    // This app has no database at all: the next gate attests its mounts, which this engine's listing garbles.
     const none = await unsettledOf(t, attested)
     assert.equal(none.fault, 'fork_mounts_unattested')
+    assert.match(none.detail, /\.Mounts/)
   })
 
   function descriptor(origin: string): string {

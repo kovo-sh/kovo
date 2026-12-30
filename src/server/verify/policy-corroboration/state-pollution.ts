@@ -36,12 +36,24 @@ import {
   forkScopeClauseOf,
   handedNothingTo,
   hidValueNonePresented,
+  ownStateReaderOf,
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
-import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-candidates.ts'
+import {
+  evidenceOfTie,
+  grantCandidatesOf,
+  surelyBefore,
+  type GrantCandidate,
+} from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import { claimReferencedIds, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
+import {
+  claimReferencedIds,
+  EFFECT_MINT,
+  mintedValuesOf,
+  rankingReadsOf,
+  wirePeerDenialsOf,
+} from './wire-facts.ts'
 
 export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
@@ -176,6 +188,21 @@ function restsOnMoved(
   )
 }
 
+/**
+ * The principals who set the round up: whoever holds a planted mint, and the senders of its anchor, its first read and its
+ * privileged control. Never the prober.
+ */
+function roundOwnersOf({ claims, canaries, facts }: KernelInputSnapshotV1, probe: KisFact) {
+  const arms = [claims.anchor, claims.before, claims.privilegedControl]
+  const owners = new Set([
+    ...canaries.filter(c => c.purpose !== EFFECT_MINT).map(c => c.ownerPersona),
+    ...facts.filter(f => arms.includes(f.exchangeId)).map(f => f.actorPersona),
+  ])
+  owners.delete(probe.actorPersona)
+  owners.delete(null)
+  return owners
+}
+
 /** A grant candidate that counts, and the clause that kept it. */
 interface WindowGrant extends GrantCandidate {
   readonly clause: ForkScopeClause
@@ -187,7 +214,7 @@ interface WindowGrant extends GrantCandidate {
  * does not hold without what the grants moved. A safe read that only its route word calls a grant changed nothing on a
  * fork the probe is attested off, so it counts there only by a value it handed to one of the round's reads. One that
  * counts for a hidden value alone (`hidden_value_shown`), which no exchange of the probe's state or of the round's evidence
- * presented, is tied by nothing.
+ * presented, is tied by nothing. An owner's own setup there (an upload, a password it set) redeems nothing for the prober.
  */
 function windowGrantsOf(
   snapshot: KernelInputSnapshotV1,
@@ -197,44 +224,49 @@ function windowGrantsOf(
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   if (scanned.length === 0 || probe === undefined) return []
   const { own, foreign } = restingReadsOf(snapshot, probe)
-  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
-    basis === 'route_word' &&
-    ranOnForeignFork(grant, [probe]) &&
-    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes))
-  const candidates = scanned.filter(c => !isInertWord(c))
-  const movedBy = (g: KisFact): readonly KisFact[] =>
-    foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes) !== null)
-  const rests = restsOnMoved(snapshot, probe, [
-    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
-  ])
-  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
-    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes) !== 'hidden_value_shown')
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
   const isBefore = (a: KisFact, b: KisFact): boolean =>
     surelyBefore(a, b, !runWide.has(a.exchangeId) && !runWide.has(b.exchangeId))
-  const besideProbe = snapshot.facts.filter(f => !ranOnForeignFork(f, [probe]))
+  const isKnown = ownStateReaderOf(snapshot.facts, isBefore)
+  const isInertWord = ({ grant, basis }: GrantCandidate): boolean =>
+    basis === 'route_word' &&
+    ranOnForeignFork(grant, [probe]) &&
+    [...own, ...foreign].every(r => r === grant || handedNothingTo(grant, r, routes, isKnown))
+  const candidates = scanned.filter(c => !isInertWord(c))
+  const movedBy = (g: KisFact): readonly KisFact[] =>
+    foreign.filter(r => r !== g && evidenceScopeClauseOf(g, r, routes, isKnown) !== null)
+  const rests = restsOnMoved(snapshot, probe, [
+    ...new Set(candidates.flatMap(c => movedBy(c.grant))),
+  ])
+  const stateMovedBy = (g: KisFact): readonly KisFact[] =>
+    movedBy(g).filter(r => evidenceScopeClauseOf(g, r, routes, isKnown) !== 'hidden_value_shown')
+  const owners = roundOwnersOf(snapshot, probe)
+  const besideProbe = snapshot.facts.filter(
+    f => !owners.has(f.actorPersona) && !ranOnForeignFork(f, [probe]),
+  )
   const isUnpresented = (g: KisFact, clause: ForkScopeClause): boolean =>
     clause === 'hidden_value_shown' &&
     hidValueNonePresented(
       g,
       [...new Set([...own, ...foreign, ...besideProbe])].filter(r => r !== g),
       routes,
-      isBefore,
+      isKnown,
+      mintedValuesOf(snapshot),
     ) &&
     (stateMovedBy(g).length === 0 ||
       !restsOnMoved(snapshot, probe, [...new Set(candidates.flatMap(c => stateMovedBy(c.grant)))]))
   const clauseOf = (g: KisFact): ForkScopeClause | null => {
     const others = own.filter(r => r !== g)
-    const reachedOwn = forkScopeClauseOf(g, others, routes)
+    const reachedOwn = forkScopeClauseOf(g, others, routes, isKnown)
     if (reachedOwn !== null || !rests) return reachedOwn
     const [first] = movedBy(g)
-    return first === undefined ? null : evidenceScopeClauseOf(g, first, routes)
+    return first === undefined ? null : evidenceScopeClauseOf(g, first, routes, isKnown)
   }
   return candidates.flatMap(candidate => {
     const clause = clauseOf(candidate.grant)
     if (clause === null) return []
-    const tie = isUnpresented(candidate.grant, clause) ? 'window_only' : candidate.tie
+    const tie = isUnpresented(candidate.grant, clause) ? 'unpresented_hidden_value' : candidate.tie
     return [{ ...candidate, tie, clause }]
   })
 }
@@ -289,7 +321,7 @@ const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
- * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
+ * all `window_only` (`evidenceOfTie`) go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
  * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
  * pollutes any claim.
  */
@@ -329,7 +361,7 @@ function capsulePollutionOf(
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
     causes: causesFrom(shown.map(f => f.exchangeId)),
   }
-  if (code !== undefined || kept.some(({ tie }) => tie === 'tied')) return pollution
+  if (code !== undefined || kept.some(({ tie }) => evidenceOfTie(tie) === 'tied')) return pollution
   switch (run.windowGrants.kind) {
     case 'pollute':
       return pollution
@@ -361,7 +393,7 @@ export interface RunAuthority {
   readonly flips: AuthorityFlipReader
   /** The exchanges and flips themselves; empty where no run is recorded around the capsule. */
   readonly record: () => AuthorityRecord
-  /** Told of a probe that kept its own settlement because the grant that would have polluted it ran on another fork. */
+  /** Told of a probe that kept its own settlement because the grant or flip that would have polluted it ran on another fork. */
   readonly onForkScoped: (probeExchangeId: string) => void
   /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
   readonly declaredRoute: DeclaredRouteReader
@@ -397,8 +429,13 @@ export const flipPollution = (
   causes: causesFrom(causedBy),
 })
 
-function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
+function flipPollutionOf(
+  { flips, onForkScoped }: RunAuthority,
+  facts: readonly KisFact[],
+): PollutionFact | null {
   const reach = flips(facts)
+  const [probe] = facts
+  if (reach.kind === 'other_universe' && probe !== undefined) onForkScoped(probe.exchangeId)
   return reach.kind === 'flipped' ? flipPollution(reach.flip, reach.causedBy) : null
 }
 

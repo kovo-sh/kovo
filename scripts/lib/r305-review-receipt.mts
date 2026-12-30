@@ -19,12 +19,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { CLEAN_TWIN_FUZZER_REL, TP_INVARIANCE_FUZZER_REL } from './kernel-clean-twin-precheck.mts'
-import {
-  KERNEL_GUARD_CHECK_IDS,
-  KERNEL_GUARD_SUITES,
-  type KernelFastGuardVerdict,
-  runKernelFastGuard,
-} from './pre-enqueue-static-ratchets.mts'
+import { KERNEL_GUARD_CHECK_IDS, KERNEL_GUARD_SUITES } from './pre-enqueue-guard-suites.mts'
+import { type KernelFastGuardVerdict, runKernelFastGuard } from './pre-enqueue-static-ratchets.mts'
 
 /** dispatch-worker `--prompt-cache-ttl` for Claude R3-05 reviewer sessions (gaps between turns can exceed 5m). */
 export const R305_PROMPT_CACHE_TTL = '1h'

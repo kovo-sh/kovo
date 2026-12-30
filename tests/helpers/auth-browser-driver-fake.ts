@@ -37,8 +37,11 @@ export const evaluateFieldOf =
         form,
         ...{ checkVisibility: () => true, getRootNode: () => ({ querySelectorAll: () => [] }) },
         scrollIntoView: () => {},
-        getBoundingClientRect: () => ({ x: 0, y: 0, width: 0, height: 0 }),
-        ownerDocument: { elementFromPoint: () => null },
+        getBoundingClientRect: () => ({ x: 0, y: 0, width: 10, height: 10 }),
+        ownerDocument: {
+          elementFromPoint: () => null,
+          defaultView: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) },
+        },
       },
     ] as unknown as Element[])
 

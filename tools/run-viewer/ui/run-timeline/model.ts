@@ -4,11 +4,20 @@ import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
 import type { ChatStep, ChatTurn, TimelineStepPage } from './shown-answers.ts'
 import { argumentsPreview, type LongText } from '../../shared.ts'
+import {
+  failedTurnLine,
+  failedTurnsText,
+  lineText,
+  SOME_STEPS_FAILED,
+  SOME_TURNS_FAILED,
+  type FailedTurnLine,
+} from './failed-turn-reasons.ts'
 import { postLoopRows, reviewTitleOf } from './post-loop-rows.ts'
 
 type Phase = RunTimeline['phases'][number]
 type Atom = TimelineStepPage['row']
 type LoopPhase = Extract<Phase, { kind: 'loop' }>
+type LoopAgent = LoopPhase['agents'][number]
 type LoopEnd = LoopPhase['ends'][number]
 type LoopEndResult = NonNullable<LoopEnd['steps'][number]['result']>
 /** Turn-0: phase, step, atomic step. */
@@ -20,14 +29,23 @@ type TurnZeroAtom = Step['steps'][number]
 /** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
 const DEFAULT_OPEN: readonly string[] = []
 
-/** The `open` search value holds the open row IDs, joined by dots. */
+/** The `open` search value holds the open row IDs, joined by dots. A dot inside an ID, as a review's has, is written `*`. */
 export function parseOpen(value: string | undefined): ReadonlySet<string> {
-  return new Set(value === undefined ? DEFAULT_OPEN : value.split('.').filter(Boolean))
+  if (value === undefined) return new Set(DEFAULT_OPEN)
+  return new Set(
+    value
+      .split('.')
+      .filter(Boolean)
+      .map(id => id.replaceAll('*', '.')),
+  )
 }
 
 /** `undefined` (no search value) for the default view. */
 export function serializeOpen(open: ReadonlySet<string>): string | undefined {
-  const value = [...open].sort().join('.')
+  const value = [...open]
+    .map(id => id.replaceAll('.', '*'))
+    .sort()
+    .join('.')
   return value === [...DEFAULT_OPEN].sort().join('.') ? undefined : value
 }
 
@@ -38,39 +56,76 @@ export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boole
   return next
 }
 
-/** `failed`: the row itself failed. `has_failure`: only something under it did. */
+/** `failed`: the row itself failed. `has_failure`, a warning: only something under it did. `waiting`: a wait, which has no status. */
 export interface RowStatus {
-  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none'
+  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none' | 'waiting'
   readonly label: string
 }
 
 /** A row's recorded time. `unknown`: something under it never finished, so it has no end and no duration. */
-export type RowTime =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'recorded'
-      readonly startedAt: number
-      readonly end:
-        | { readonly kind: 'at'; readonly at: number }
-        | { readonly kind: 'running' }
-        | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-    }
+export type RowTime = { readonly kind: 'none' } | RecordedTime | SplitTime | PiecedTime
+interface RecordedTime {
+  readonly kind: 'recorded'
+  readonly startedAt: number
+  readonly end:
+    | { readonly kind: 'at'; readonly at: number }
+    | { readonly kind: 'running' }
+    | { readonly kind: 'unknown'; readonly lastSeenAt: number }
+}
+/** A time known to be part work, part waiting. */
+export interface SplitTime extends RecordedTime {
+  /** Oldest first, never two at once. */
+  readonly waits: readonly Pick<RecordedTime, 'startedAt' | 'end'>[]
+  /** How much of the work was turns that read code alone. */
+  readonly readingCodeMs: number
+}
+/** The time of several stretches, from the start of the first to the end of the last. */
+export interface PiecedTime extends RecordedTime {
+  /** Oldest first, never two at once. */
+  readonly pieces: readonly { readonly startedAt: number; readonly endedAt: number }[]
+  /** The row's own time. A piece also spans what other rows count between two of its turns. */
+  readonly tookMs: number
+}
 
 export interface TimelineRow {
   readonly id: string
-  readonly level: 1 | 2 | 3
+  readonly level: 1 | 2 | 3 | 4 | 5
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
   /** What came of it; null for Turn-0's rows, and for a step that only has a status. */
   readonly result: string | null
   readonly time: RowTime
+  /** Set on a line of an agent's failed-turns list alone; `result` says the same in one text. */
+  readonly failedTurn?: FailedTurnLine
   readonly action:
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
     | { readonly kind: 'open_chat'; readonly agentId: string }
+    /** A chat whose row has rows of its own under it. */
+    | { readonly kind: 'open_chat'; readonly agentId: string; readonly expanded: boolean }
+    | OpenChatPart
+    | (OpenChatPart & { readonly expanded: boolean })
     | { readonly kind: 'none' }
 }
+
+interface OpenChatPart {
+  readonly kind: 'open_chat_part'
+  readonly agentId: string
+  readonly place: ChatPlace
+}
+
+/**
+ * A part of a chat (`data-part`), and the turn to open at when the chat does not show that part. Null: the turn itself.
+ */
+export interface ChatPlace {
+  readonly part: string | null
+  readonly turn: number
+}
+
+/** Null for a row that does not expand. */
+export const expandedOf = ({ action }: TimelineRow): boolean | null =>
+  'expanded' in action ? action.expanded : null
 
 type StepRow = Atom | ChatStep['row']
 
@@ -164,9 +219,33 @@ export const reasonOf = (result: StepResult | null): string | null =>
 const NO_RESULT = '—'
 const confirmedText = (count: number | null): string[] => (count ? [`${count} confirmed`] : [])
 
-export function agentResult({ confirmed, stop, finished }: LoopPhase['agents'][number]): string {
+const failedText = (count: number): string[] => (count ? [failedTurnsText(count)] : [])
+
+export function agentResult({ confirmed, stop, finished, failedTurns }: LoopAgent): string {
   const ending = stop === null ? (finished ? ['finished'] : []) : [ENDINGS[stop]]
-  return [...confirmedText(confirmed), ...ending].join(', ') || NO_RESULT
+  const parts = [...confirmedText(confirmed), ...ending, ...failedText(failedTurns.length)]
+  return parts.join(', ') || NO_RESULT
+}
+
+/** How an agent ended comes first; the turns that failed on the way are a warning. */
+export function agentStatus({ state, died, stop, failedTurns }: LoopAgent): RowStatus {
+  if (state.kind !== 'recorded') return groupStatus(state)
+  if (died) return { tone: 'failed', label: 'failed' }
+  if (stop !== null) return groupStatus({ ...state, outcome: 'stopped' })
+  if (state.end.kind === 'running') return groupStatus({ ...state, outcome: 'running' })
+  return failedTurns.length ? SOME_TURNS_FAILED : groupStatus(state)
+}
+
+/** The loop ended as its Root did. */
+function loopStatus({ state, agents }: LoopPhase): RowStatus {
+  if (state.kind !== 'recorded') return groupStatus(state)
+  const root = agents.find(({ id }) => id === 'root')
+  if (root?.died) return agentStatus(root)
+  if (state.end.kind === 'running') return groupStatus({ ...state, outcome: 'running' })
+  if (root && root.stop !== null) return agentStatus(root)
+  return agents.some(({ failedTurns }) => failedTurns.length)
+    ? SOME_TURNS_FAILED
+    : groupStatus(state)
 }
 
 /** Why the loop stopped. */
@@ -220,10 +299,11 @@ function endResult({ steps }: LoopEnd): string {
   return endResultLabel(why?.result ?? null) ?? NO_RESULT
 }
 
-/** The confirmations of every agent. */
+/** The confirmations and failed turns of every agent. */
 function phaseResult(agents: LoopPhase['agents']): string {
   const confirmed = agents.reduce((sum, agent) => sum + (agent.confirmed ?? 0), 0)
-  return confirmedText(confirmed)[0] ?? NO_RESULT
+  const failed = agents.reduce((sum, agent) => sum + agent.failedTurns.length, 0)
+  return [...confirmedText(confirmed), ...failedText(failed)].join(', ') || NO_RESULT
 }
 
 const SAVED_OUTCOMES = {
@@ -241,7 +321,7 @@ export function groupStatus(state: GroupState | LoopSpan | LoopPhase['state']): 
     case 'succeeded':
       return { tone: 'ok', label: 'ok' }
     case 'failed':
-      return { tone: 'has_failure', label: 'has failure' }
+      return SOME_STEPS_FAILED
     case 'partially_recorded':
       return { tone: 'partial', label: 'partly recorded' }
     case 'stopped':
@@ -321,24 +401,50 @@ const spanTime = (state: LoopPhase['state']): RowTime =>
     ? { kind: 'recorded', startedAt: state.startedAt, end: state.end }
     : { kind: 'none' }
 
+/** One line per failed turn of an agent; each opens the chat at its turn. */
+const failedTurnRows = ({ id, failedTurns }: LoopAgent): TimelineRow[] =>
+  failedTurns.map(turn => {
+    const line = failedTurnLine(turn)
+    return {
+      ...{ id: `${id}.turn-${turn.position}`, level: 3, parentId: id, name: turn.name },
+      ...{ status: SOME_STEPS_FAILED, result: lineText(line), failedTurn: line },
+      time: {
+        ...{ kind: 'recorded', startedAt: turn.startedAt },
+        end: { kind: 'unknown', lastSeenAt: turn.startedAt },
+      },
+      action: {
+        ...{ kind: 'open_chat_part', agentId: id },
+        place: { part: null, turn: turn.position },
+      },
+    }
+  })
+
 /**
- * The loop's phase, one row per agent, and its end. An agent does not expand: its turns are a chat beside the table. The
- * end has no turns, so it opens into its steps, as a Turn-0 step does.
+ * The loop's phase, one row per agent, and its end. An agent's turns are a chat beside the table, so it expands to its
+ * failed turns alone. The end has no turns, so it opens into its steps, as a Turn-0 step does.
  */
 function loopRows(phase: LoopPhase, open: ReadonlySet<string>): TimelineRow[] {
   const { key, name, state, agents, ends } = phase
   const phaseRow: TimelineRow = {
     ...{ id: key, level: 1, parentId: null, name },
-    ...{ status: groupStatus(state), result: phaseResult(agents), time: spanTime(state) },
+    ...{ status: loopStatus(phase), result: phaseResult(agents), time: spanTime(state) },
     action: toggleOf(key, agents.length + ends.length, open),
   }
   if (!open.has(key)) return [phaseRow]
-  const agentRows = agents.map((agent): TimelineRow => ({
-    ...{ id: agent.id, level: 2, parentId: key, name: agent.name },
-    ...{ status: groupStatus(agent.state), result: agentResult(agent) },
-    time: spanTime(agent.state),
-    action: { kind: 'open_chat', agentId: agent.id },
-  }))
+  const agentRows = agents.flatMap((agent): TimelineRow[] => {
+    const { id } = agent
+    const chat = { kind: 'open_chat', agentId: id } as const
+    const row: Omit<TimelineRow, 'action'> = {
+      ...{ id, level: 2, parentId: key, name: agent.name },
+      ...{ status: agentStatus(agent), result: agentResult(agent), time: spanTime(agent.state) },
+    }
+    if (!agent.failedTurns.length) return [{ ...row, action: chat }]
+    const expanded = open.has(id)
+    return [
+      { ...row, action: { ...chat, expanded } },
+      ...(expanded ? failedTurnRows(agent) : []),
+    ]
+  })
   const endRows = ends.flatMap((end): TimelineRow[] => [
     {
       ...{ id: end.key, level: 2, parentId: key, name: end.name },
@@ -437,7 +543,67 @@ export function barOf(
 /** Null when the row has no duration to show. */
 export function durationOf(time: RowTime, now: number): number | null {
   if (time.kind === 'none' || time.end.kind === 'unknown') return null
+  if ('tookMs' in time) return time.tookMs
   return Math.max(0, (time.end.kind === 'running' ? now : time.end.at) - time.startedAt)
+}
+
+/** A span of a bar, in percent of that bar. */
+interface BarPart {
+  readonly kind: 'work' | 'waiting'
+  readonly left: number
+  readonly width: number
+}
+
+/** How a time divides into work and waiting. Together the two are the whole time. */
+export function splitOf(time: SplitTime, now: number) {
+  const { startedAt, waits } = time
+  const at = (end: RecordedTime['end']) =>
+    end.kind === 'at' ? end.at : end.kind === 'running' ? now : end.lastSeenAt
+  const endAt = Math.max(startedAt, at(time.end))
+  const totalMs = endAt - startedAt
+  const parts: BarPart[] = []
+  let waitingMs = 0
+  let from = startedAt
+  const add = (kind: BarPart['kind'], to: number) => {
+    const percent = (ms: number) => (ms / totalMs) * 100
+    if (to > from) parts.push({ kind, left: percent(from - startedAt), width: percent(to - from) })
+    from = Math.max(from, to)
+  }
+  for (const wait of waits) {
+    add('work', Math.min(endAt, wait.startedAt))
+    const before = from
+    add('waiting', Math.min(endAt, at(wait.end)))
+    waitingMs += from - before
+  }
+  add('work', endAt)
+  return { totalMs, waitingMs, workMs: totalMs - waitingMs, parts }
+}
+
+/** What a bar is drawn in; null for a bar in one piece. */
+export function barPartsOf(
+  time: Extract<RowTime, { kind: 'recorded' }>,
+  now: number,
+): readonly BarPart[] | null {
+  if ('waits' in time) return time.waits.length ? splitOf(time, now).parts : null
+  if (!('pieces' in time) || time.pieces.length < 2) return null
+  const { startedAt: from, pieces } = time
+  const percent = (ms: number) => (ms / Math.max(1, lastSeen(time) - from)) * 100
+  return pieces.map(({ startedAt, endedAt }) => ({
+    ...{ kind: 'work', left: percent(startedAt - from), width: percent(endedAt - startedAt) },
+  }))
+}
+
+/** The Time column. A closed review says how much of its time was reading code and waiting; an open one has rows for that. */
+export function timeText(row: TimelineRow, now: number): string {
+  const { time } = row
+  const total = fmtDuration(durationOf(time, now))
+  if (!('waits' in time) || time.end.kind === 'unknown' || expandedOf(row)) return total
+  const { workMs, waitingMs } = splitOf(time, now)
+  const { readingCodeMs } = time
+  if (readingCodeMs === 0)
+    return waitingMs > 0 ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
+  const waiting = waitingMs > 0 ? `, ${fmtMinutes(waitingMs)} waiting` : ''
+  return `${fmtMinutes(workMs)} work (${fmtMinutes(readingCodeMs)} reading code)${waiting}`
 }
 
 export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
@@ -465,6 +631,7 @@ export type KeyAction =
   | { readonly kind: 'set_open'; readonly id: string; readonly open: boolean }
   | { readonly kind: 'open_step'; readonly stepId: string }
   | { readonly kind: 'open_chat'; readonly agentId: string }
+  | OpenChatPart
 
 /** Standard tree keys. Null when the key does nothing here. */
 export function keyAction(
@@ -478,6 +645,7 @@ export function keyAction(
   const focus = (target: TimelineRow | undefined): KeyAction | null =>
     target && target.id !== row.id ? { kind: 'focus', id: target.id } : null
   const { action } = row
+  const expanded = expandedOf(row)
   switch (key) {
     case 'ArrowDown':
       return focus(rows[index + 1])
@@ -488,16 +656,14 @@ export function keyAction(
     case 'End':
       return focus(rows.at(-1))
     case 'ArrowRight':
-      if (action.kind !== 'toggle') return null
-      return action.expanded ? focus(rows[index + 1]) : { kind: 'set_open', id: row.id, open: true }
+      if (expanded === null) return null
+      return expanded ? focus(rows[index + 1]) : { kind: 'set_open', id: row.id, open: true }
     case 'ArrowLeft':
-      if (action.kind === 'toggle' && action.expanded)
-        return { kind: 'set_open', id: row.id, open: false }
+      if (expanded) return { kind: 'set_open', id: row.id, open: false }
       return focus(rows.find(candidate => candidate.id === row.parentId))
     case 'Enter':
-      if (action.kind === 'open_step' || action.kind === 'open_chat') return action
       if (action.kind === 'toggle') return { kind: 'set_open', id: row.id, open: !action.expanded }
-      return null
+      return action.kind === 'none' ? null : action
     default:
       return null
   }
@@ -624,6 +790,10 @@ export function fmtSpan(ms: number): string {
   if (minutes < 60) return `${minutes} min ${seconds % 60} s`
   return `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
+
+/** Three times have to fit in one cell, so from a minute on each is in whole minutes. The rows below have the seconds. */
+const fmtMinutes = (ms: number): string =>
+  ms < 59_950 || ms >= 3_570_000 ? fmtSpan(ms) : `${Math.round(ms / 60_000)} min`
 
 export const fmtDuration = (ms: number | null): string => (ms === null ? '—' : fmtSpan(ms))
 

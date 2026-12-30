@@ -15,7 +15,6 @@ export const EMPTY_TALLY: RouteLedgerTally = {
       sourceRoutes: [],
       crossPersona2xx: [],
       singlePersona2xx: [],
-      untriedWrites: [],
       redirectOnly: [],
       deleteBesideCollection403: [],
       partlyJudged: [],
@@ -40,12 +39,20 @@ export const EMPTY_TALLY: RouteLedgerTally = {
     unsettledWritesCount: 0,
     unprovedReadsCount: 0,
     unprovedRedirectsCount: 0,
+    unprovedInputExecutionCount: 0,
+    unprovedHeaderContractCount: 0,
+    untriedInputExecutionWritesCount: 0,
+    untriedHeaderContractWritesCount: 0,
     unplacedGraphqlCount: 0,
     unreadSiblingsTotal: 0,
     unreadSiblingDirCount: 0,
     unreadDirsCount: 0,
+    partlyReadDirsCount: 0,
+    unreadHandlersCount: 0,
   },
   unreadSiblingDirs: [],
+  partlyReadDirs: [],
+  unreadHandlers: [],
 }
 
 export const EMPTY_COVERAGE: RouteCoverageFacts = {
@@ -67,6 +74,7 @@ export const EMPTY_COVERAGE: RouteCoverageFacts = {
   unvisited_graph_dirs: null,
   unvisited_graph_files: null,
   source_dirs: null,
+  unread_handlers: null,
   anchoredDirs: [],
   unvisitedDirs: [],
 }

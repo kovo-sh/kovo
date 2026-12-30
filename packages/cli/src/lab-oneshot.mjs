@@ -13,10 +13,9 @@
  * it again while the lab keeps its volumes (`lab-seed-once.mjs`).
  */
 import { posix } from 'node:path'
-import { currentOverride, EGRESS_SERVICE, TRUST_SERVICE } from './lab-egress.mjs'
+import { currentOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { runsKovoEmulate } from './lab-emulate-layer.mjs'
-import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
+import { isInEveryLab, isVendorCopy } from './lab-helpers.mjs'
 import { LAB_PROBE_PAUSE_MS, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { COMPLETED, leadsOn, serviceLinks, writtenBy } from './lab-seed-reach.mjs'
 
@@ -236,8 +235,8 @@ export async function statesOfStart(engine, { project, before }, states, leftAlo
 const forgotSince = (service, seed) =>
   !['running', 'paused'].includes(service.state) || service.startedAt > seed.finishedAt
 
-/** What Kovo adds to every lab: a seed waits for these and fills none of them. */
-const isKovoOwn = (/** @type {string} */ name) => [TRUST_SERVICE, EGRESS_SERVICE, LAB_EXT_SERVICE, FIREBASE_SERVICE].includes(name)
+/** What of Kovo's a seed waits for and never fills. Supabase is none of it: a seed does fill its database. */
+const isKovoOwn = (/** @type {string} */ name) => isInEveryLab(name) || (isVendorCopy(name) && !isSupabase(name))
 /** A service of Kovo's Supabase; no lab file may use such a name. Its database has a volume. */
 const isSupabase = (/** @type {string} */ name) => name.startsWith('supabase-')
 

@@ -8,12 +8,12 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { createBuilder, type Plugin } from 'vite'
+import type { Plugin } from 'vite'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const SMOKE_ID = 'virtual:kovo-bundle-smoke'
@@ -64,6 +64,11 @@ async function runBundled(body: string): Promise<unknown> {
 }
 
 before(async () => {
+  // Size the native pools for the merge test runner before Vite loads Rolldown.
+  const threads = String(Math.min(4, availableParallelism()))
+  process.env.ROLLDOWN_WORKER_THREADS ??= process.env.TOKIO_WORKER_THREADS ?? threads
+  process.env.RAYON_NUM_THREADS ??= threads
+  const { createBuilder } = await import('vite')
   app = mkdtempSync(join(tmpdir(), 'kovo-built-bundle-'))
   copyFileSync(join(REPO, 'package.json'), join(app, 'package.json'))
   for (const dir of ['src', 'worker', 'node_modules']) symlinkSync(join(REPO, dir), join(app, dir))

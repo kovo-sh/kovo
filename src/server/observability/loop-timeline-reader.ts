@@ -12,6 +12,7 @@ import {
   endStartedSchema,
   type LoopEndDetail,
 } from './loop-end.ts'
+import { failedTurnsOf, rootDiedIn } from './loop-failed-turns.ts'
 import { phaseSpanOf, spanOf, type AgentRef } from './loop-span.ts'
 import {
   append,
@@ -68,6 +69,7 @@ export { SHARED_CALL_ID } from './loop-step-facts.ts'
 export type {
   AgentLifeDetail,
   AgentLifeStep,
+  FailedTurn,
   LeadHistory,
   LoopEndPage,
   LoopPhase,
@@ -85,7 +87,8 @@ interface LoopTurn extends LoopTurnRow {
 }
 
 interface ReadAgent {
-  readonly row: LoopAgentRow
+  /** Without its failed turns: which of its calls ran inside another is known once every agent is read. */
+  readonly row: Omit<LoopAgentRow, 'failedTurns'>
   /** By start time. */
   readonly steps: readonly ReadStep[]
 }
@@ -231,7 +234,7 @@ export class LoopReader {
   /** The phase with its agents' summaries: no turn, and no step but the end's. */
   phase(clean: Clean = text => redact(text)): LoopPhase {
     const agents = [...this.agents.values()]
-      .map(({ row }) => row)
+      .map(agent => this.agentRowOf(agent, clean))
       .sort((a, b) => rootFirst(a, b) || a.state.startedAt - b.state.startedAt)
     const head = { kind: 'loop', key: 'continuous_loop', name: 'Continuous loop' } as const
     const ends = endRows(this.ends, this.attempts, this.runIsExecuting, clean)
@@ -275,9 +278,10 @@ export class LoopReader {
           const start = agent?.steps.find(({ row }) => row.kind === 'agent_started')
           const step = start?.stored.record.step
           if (!agent || step?.kind !== 'agent_started')
-            return { agentId, row: agent?.row ?? null, work: null }
+            return { agentId, row: agent ? this.agentRowOf(agent, clean) : null, work: null }
           const { role, area, route, lead } = step
-          return { agentId, row: agent.row, work: cleanTexts({ role, area, route, lead }, clean) }
+          const work = cleanTexts({ role, area, route, lead }, clean)
+          return { agentId, row: this.agentRowOf(agent, clean), work }
         })
         return { kind: detail.kind, agents }
       }
@@ -329,20 +333,28 @@ export class LoopReader {
     return senders
   }
 
+  private agentRowOf(agent: ReadAgent, clean: Clean): LoopAgentRow {
+    const shellOf = ({ stored }: ReadStep) => this.shellOf(stored.record)
+    return { ...agent.row, failedTurns: failedTurnsOf(this.turnsOf(agent), shellOf, clean) }
+  }
+
+  /** An agent's turns in the order they started. */
+  private turnsOf({ steps }: Pick<ReadAgent, 'steps'>) {
+    const inTurns = steps.filter(({ stored }) => stored.record.turn !== null)
+    return [...Map.groupBy(inTurns, ({ stored }) => turnIdOf(stored.record))].map(([id, own]) => ({
+      ...{ id, name: this.turnNameOf(own[0]!.stored.record), steps: own },
+    }))
+  }
+
   /** One agent's turns, and its steps before and after them; null when the run recorded no such agent. */
   chat(agentId: string) {
     const agent = [...this.agents.values()].find(({ row }) => row.id === agentId)
     if (!agent) return null
     const life = agent.steps.filter(({ stored }) => stored.record.turn === null)
-    const inTurns = agent.steps.filter(({ stored }) => stored.record.turn !== null)
-    const turns = [...Map.groupBy(inTurns, ({ stored }) => turnIdOf(stored.record))].map(
-      ([id, steps]): LoopTurn => ({
-        id,
-        name: this.turnNameOf(steps[0]!.stored.record),
-        state: spanOf(steps.map(({ row }) => row)),
-        stepIds: steps.map(({ row }) => row.stepId),
-      }),
-    )
+    const turns = this.turnsOf(agent).map(({ id, name, steps }): LoopTurn => ({
+      ...{ id, name, state: spanOf(steps.map(({ row }) => row)) },
+      stepIds: steps.map(({ row }) => row.stepId),
+    }))
     const lifeSteps = (closing: boolean): AgentLifeStep[] =>
       life
         .filter(({ row }) => (row.kind === 'agent_stopped') === closing)
@@ -404,7 +416,9 @@ export class LoopReader {
       const turns = new Set(inTurns.map(({ record }) => turnIdOf(record))).size
       const name = `Root (${turns} ${turns === 1 ? 'turn' : 'turns'})`
       const finished = steps.some(({ row }) => row.result?.kind === 'accepted')
-      const ending = { stop: cutOffOf(span, steps), finished, confirmed: confirmedIn(steps) }
+      const stopped = cutOffOf(span, steps)
+      const died = !finished && stopped === null && this.rootDied(steps)
+      const ending = { stop: stopped, finished, confirmed: confirmedIn(steps), died }
       return { row: { id: ROOT_AGENT_ID, name, state: span, ...ending }, steps }
     }
     const start = own.find(({ record }) => record.step.kind === 'agent_started')?.record.step
@@ -416,9 +430,21 @@ export class LoopReader {
         name: this.attempts.length > 1 ? `${name} (attempt ${attempt})` : name,
         ...{ state, stop: cutOffOf(state, steps), confirmed: confirmedIn(steps) },
         finished: stop?.kind === 'ended' && stop.record.outcome.kind === 'succeeded',
+        died: stop ? stop.kind === 'ended' && stop.record.outcome.kind === 'failed' : !live,
       },
       steps,
     }
+  }
+
+  /** While the loop goes on, the Root may still ask the model again. */
+  private rootDied(steps: readonly ReadStep[]): boolean {
+    const latest = this.attempts.at(-1)
+    const reason = this.ends
+      .flatMap(end => (end.kind === 'ended' && end.record.attemptId === latest ? [end.record] : []))
+      .map(({ detail }) => (detail.kind === 'stop_reason_recorded' ? detail.reason : null))
+      .find(found => found !== null)
+    if (this.runIsExecuting && reason === undefined) return false
+    return rootDiedIn(this.turnsOf({ steps }).at(-1)?.steps ?? [], reason === 'error')
   }
 
   private rowOf(stored: StoredStep, stop: StoredStep | undefined): LoopStepRow {

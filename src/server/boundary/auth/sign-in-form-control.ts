@@ -19,8 +19,14 @@ import {
   type ProviderSearch,
   type SignInTab,
 } from './provider-control.ts'
-import { clearPath, coverMessage, coverOf, type ClickCover } from './sign-in-cover.ts'
-import { firstReached, type StepWait } from './sign-in-fields.ts'
+import {
+  clearPath,
+  closedCoverMessage,
+  coverMessage,
+  coverOf,
+  type ClickCover,
+} from './sign-in-cover.ts'
+import { firstReached, isShown, type StepWait } from './sign-in-fields.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 export interface FormSearch<Tab extends SignInTab> extends ProviderSearch<Tab> {
@@ -61,8 +67,6 @@ interface FoundForm {
 }
 
 const visible = (selector: string): StepWait => ({ selector, state: 'visible' })
-const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean> =>
-  (await page.locator(selector).filter({ visible: true }).count()) > 0
 
 /** Runs in the page: each control's accessible name (its markup when it has none) and where a link leads. */
 function describeControls(elements: Element[]): { name: string; to: string | null }[] {
@@ -138,12 +142,14 @@ function searchFailure(
     readonly found: readonly FoundForm[]
     readonly pressed: readonly PageControl[]
     readonly cover: ClickCover | null
+    /** What lay over a control until Escape closed it. */
+    readonly closed: string | null
     readonly ended: SearchEnd
     /** The search has no time left. */
     readonly late: boolean
   },
 ): PersonaAuthError {
-  const { found, pressed, cover, ended, late } = seen
+  const { found, pressed, cover, closed, ended, late } = seen
   const say = (what: string) => new PersonaAuthError('AUTH_FAILED', `${noForm} ${what}`)
   const byHand = 'sign in by hand and add the account with `--storage-state <file>`.'
   if (found.length > 1) {
@@ -153,7 +159,10 @@ function searchFailure(
         `account's, so it typed nothing. Give the address that shows the right form as the sign-in URL, or ${byHand}`,
     )
   }
-  const covered = cover === null ? '' : ` ${coverMessage(cover)}`
+  // What stayed took a click; what Escape closed only took time.
+  const over =
+    cover !== null ? coverMessage(cover) : closed !== null ? closedCoverMessage(closed) : null
+  const covered = over === null ? '' : ` ${over}`
   if (found.length === 1) {
     const lost = late
       ? "Kovo's time was over before it could open that form again"
@@ -187,6 +196,7 @@ async function openForm<Tab extends SignInTab>(
   const forms = new Map<string, FoundForm>()
   const pressed: PageControl[] = []
   let cover: ClickCover | null = null
+  let closed: string | null = null
   let ended: SearchEnd = 'all_tried'
   let tab = first
   /** The page of `tab` is as it opened: no control was pressed on it. */
@@ -225,6 +235,7 @@ async function openForm<Tab extends SignInTab>(
   const press = async ({ control }: PageControl) => {
     const path = await clearPath(tab.page, tab.page.locator(control), 'none')
     if (path.kind === 'covered') return path
+    if (path.kind === 'opened') closed ??= path.closed
     untouched = false
     let shows = false
     void firstReached(tab.page, [visible(identifier), visible(password)], left()).then(
@@ -293,7 +304,7 @@ async function openForm<Tab extends SignInTab>(
   const [[key, form] = [null, null], ...others] = fitting
   const failed = () =>
     searchFailure(search.noForm, {
-      ...{ found: fitting.map(([, f]) => f), pressed, cover, ended },
+      ...{ found: fitting.map(([, f]) => f), pressed, cover, closed, ended },
       late: Date.now() >= deadlineMs,
     })
   if (form === null || others.length > 0) throw failed()
@@ -307,7 +318,7 @@ async function openForm<Tab extends SignInTab>(
   if (!untouched) await openAgain()
   const again = await press(by)
   if (again.kind === 'form') return tab
-  cover = again.kind === 'covered' ? again.cover : null
+  if (again.kind === 'covered') cover = again.cover
   throw failed()
 }
 

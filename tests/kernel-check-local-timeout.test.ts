@@ -1,5 +1,6 @@
 /**
- * A local kernel check honours `KernelCheckSpec.timeoutMs` in the R3-05 lane, real processes in a temp git repo: a
+ * What a judged branch's own checker copy can and cannot do in the R3-05 lane. It never decides whether the review is skipped:
+ * only landed code does. And a local kernel check honours `KernelCheckSpec.timeoutMs` there, real processes in a temp git repo: a
  * hung checker child is killed at the timeout and never read as a verdict, and the host-wide `kernel-check` lock is free
  * for the lane's next check. Each hung stub ignores SIGTERM and prints a passing verdict if it is ever left to
  * finish, so an unapplied timeout shows as that pass. Only the timeout's length is shortened (`shortTimeout`).
@@ -12,6 +13,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { kernelGatesFailure } from '../scripts/lib/kovo-dispatch-kernel-review-gates.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from '../scripts/lib/merge-train-kernel-review.mts'
 
 const LIB = fileURLToPath(new URL('../scripts/lib/', import.meta.url))
@@ -31,7 +33,7 @@ const printing = (verdict: object) => `console.log(${JSON.stringify(JSON.stringi
 const hanging = (verdict: object) =>
   `process.on('SIGTERM', () => {})\nsetTimeout(() => { ${printing(verdict).trim()}; process.exit(0) }, 4000)\n`
 
-/** A repo checked out at BRANCH, one `Kernel-move:` kernel commit on top of main, with `files` as its checkers. */
+/** A repo checked out at BRANCH, one kernel commit (`Kernel-move:`, a retired claim) on top of main, with `files` as its checkers. */
 function fixture(name: string, files: Record<string, string>) {
   const repo = join(root, name)
   const env = {
@@ -79,18 +81,40 @@ const shortTimeout = ((cmd: string, args: readonly string[], opts: SpawnSyncOpti
     opts.timeout === KERNEL_REVIEW_CHILD_TIMEOUT_MS ? { ...opts, timeout: 1000 } : opts,
   )) as typeof spawnSync
 
-test('a hung checker proves nothing, and the next check runs on the released lock', () => {
-  const { job, deps, lines } = fixture('sync', {
-    [FORMAT_CHECKER]: hanging({ formatEquivalent: [KERNEL_FILE], behavioral: [] }),
+test('a branch whose own checkers call every edit harmless is still reviewed', () => {
+  const { job, deps, lines } = fixture('lying', {
+    [FORMAT_CHECKER]: printing({ formatEquivalent: [KERNEL_FILE], behavioral: [] }),
     [CHECKER]: printing({
       ok: true,
       violations: [],
       kernelMove: { ticket: 'T-1', verifiedFiles: [KERNEL_FILE] },
     }),
   })
-  const r = runKernelReviewChain(job, deps)
-  const log = lines.join('\n')
-  assert.equal(r.ok, true, log)
-  assert.doesNotMatch(log, /format-equivalent/)
-  assert.match(log, /KERNEL_REVIEW_SKIP job=s \(AST-verified pure Kernel-move: T-1\)/)
+  // The first process of the review itself: the pre-review fuzzers or the reviewer session.
+  class ReviewStarted extends Error {}
+  const ran: string[] = []
+  const spawn = ((cmd: string, args: readonly string[], opts: SpawnSyncOptions) => {
+    if (cmd === 'git') return spawnSync(cmd, args, opts)
+    ran.push(String(args[0]))
+    if ([FORMAT_CHECKER, CHECKER].includes(String(args[0]))) return spawnSync(cmd, args, opts)
+    throw new ReviewStarted()
+  }) as typeof spawnSync
+  assert.throws(() => runKernelReviewChain(job, { ...deps, spawnSync: spawn }), ReviewStarted)
+  assert.doesNotMatch(lines.join('\n'), /KERNEL_REVIEW_SKIP/)
+  assert.equal(ran.length, 1, `the branch's checker ran before its review: ${ran.join(', ')}`)
+})
+
+test('a hung checker proves nothing, and the next check runs on the released lock', () => {
+  const pass = { ok: true, violations: [] }
+  const { job, deps } = fixture('sync', { [CHECKER]: hanging(pass) })
+  const opts = {
+    cwd: job.localWorktree,
+    env: deps.env,
+    encoding: 'utf8',
+    maxBuffer: 1 << 20,
+  } as const
+  const gates = () => kernelGatesFailure(job, { spawnSync: shortTimeout, opts })
+  assert.match(gates() ?? 'passed', /check-kernel-review\.ts --base main exit=signal: .*ETIMEDOUT/)
+  writeFileSync(join(job.localWorktree, CHECKER), printing(pass))
+  assert.equal(gates(), null)
 })

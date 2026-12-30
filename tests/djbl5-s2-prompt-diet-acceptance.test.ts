@@ -160,7 +160,6 @@ const fullFacts: RootFooterFacts = {
       sourceRoutes: 4,
       deleteBesideCollection403: 1,
       rows: {
-        untriedWrites: [],
         partlyJudged: [],
         open: [],
         sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({
@@ -249,11 +248,19 @@ const fullFacts: RootFooterFacts = {
       unsettledWritesCount: 1,
       unprovedReadsCount: 3,
       unprovedRedirectsCount: 1,
+      unprovedInputExecutionCount: 0,
+      unprovedHeaderContractCount: 0,
+      untriedInputExecutionWritesCount: 0,
+      untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,
       unreadSiblingsTotal: 3,
       unreadSiblingDirCount: 2,
       unreadDirsCount: 1,
+      partlyReadDirsCount: 0,
+      unreadHandlersCount: 0,
     },
+    partlyReadDirs: [],
+    unreadHandlers: [],
     unreadSiblingDirs: [
       { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts', served2xxRoutes: 1 },
       { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts', served2xxRoutes: 0 },
@@ -342,6 +349,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
     ],
     frontier: {
       untriedServedWrites: ['POST /a'],
+      untriedFamilyWrites: [],
       unreadSiblingDirs: [
         { dir: 'src/a/', unreadCount: 1, sample: 'src/a/b.ts', served2xxRoutes: 0 },
       ],

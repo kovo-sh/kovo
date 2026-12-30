@@ -36,8 +36,8 @@
  * merge-lock wait budget first: `land_deadline` when it never settles; merge-train-terminal-state.mts). A gate child that
  * left no verdict row is settled by reading the base (merge-train-red-revert-landing.mts): a revert that reached it is
  * REVERTED, an unreadable base is `landing_unknown` (read again on every wake: once the base holds the revert the
- * attempt is REVERTED and its tickets re-open, merge-train-red-revert-ticket.mts). Never force-pushes, never reverts
- * more than one culprit per red set.
+ * attempt is REVERTED and its tickets re-open, merge-train-red-revert-ticket.mts); so is an attempt killed while it landed
+ * (`noteLanding`). Never force-pushes, never reverts more than one culprit per red set.
  *
  * Two independent reds can each fail the other's revert gate. A gate that ends MAIN_RED only on reds this attempt was not
  * meant to cure (merge-batch stamps them on the same lock) is no verdict on the revert: `revertCulprits` finds the one
@@ -80,6 +80,7 @@ import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import {
   type ClearProvenLock,
   type LandingRow,
+  durableGitEnv,
   landRevertBranch,
   proveOwedRedLock,
   rowFault,
@@ -87,6 +88,7 @@ import {
 } from './merge-train-red-revert-landing.mts'
 import {
   REVERTED_RED_STATUS,
+  noteLanding,
   owedRevert,
   revertBranchOf,
   revertedRecord,
@@ -186,7 +188,7 @@ const short = (sha: string) => sha.slice(0, 8)
  * timeout) is `inconclusive`; any other exit git gave by itself (128 / 129) is `git_exit` (both retried after a backoff).
  */
 function git(repo: string, args: readonly string[], codes: readonly number[]) {
-  const run = trainGit(repo, args, process.env)
+  const run = trainGit(repo, args, durableGitEnv())
   const r = gitVerdict(run, `git ${args[0] ?? ''}`, codes)
   if (r.kind !== 'verdict')
     throw new FailClosed(
@@ -437,7 +439,7 @@ function kernelFiles(d: RedRevertDeps, revs: readonly string[], changed: string[
   return kernelReview.kernelLaneFilesTouched(changed, manifest)
 }
 
-/** Commit the tree-level revert of `pre..post` onto `head` as `agents/revert-<post8>` (never forced). */
+/** Commit the tree-level revert of `pre..post` onto `head`, for a branch `agents/revert-<post8>` that must not exist. */
 function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: string) {
   const { pre, post: culprit } = landing
   const mergeArgs = ['merge-tree', '--write-tree', `--merge-base=${culprit}`, head, pre]
@@ -460,9 +462,7 @@ function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: stri
     // The explicit revert the stale-revert guard (stale-revert-guard.mts) exempts in merge-batch's preflight.
     `${revertOfTrailer(pre, culprit)}\n`
   const tree = merged.out.split('\n')[0] as string
-  const sha = mustGit(d.repo, ['commit-tree', tree, '-p', head, '-m', msg])
-  mustGit(d.repo, ['update-ref', `refs/heads/${branch}`, sha, ''])
-  return { branch, sha }
+  return { branch, sha: mustGit(d.repo, ['commit-tree', tree, '-p', head, '-m', msg]) }
 }
 
 /**
@@ -544,15 +544,18 @@ async function buildCulpritRevert(
   return { culprit, tests, branch, sha, ticket: landing.ticket, why }
 }
 
-/** Gate and land the last of `reverts` (a stacked one carries the reverts under it). */
-async function landBuilt(d: RedRevertDeps, lockToken: string, reverts: readonly BuiltRevert[]) {
+/** Gate and land the last of `reverts` (a stacked one carries the reverts under it): ledgered, then its branch created. */
+async function landBuilt(d: RedRevertDeps, base: RecordBase, reverts: readonly BuiltRevert[]) {
   const rev = reverts.at(-1) as BuiltRevert
+  const owed = reverts.map(r => owedRevert(d.base, r))
+  noteLanding(d, base, owed)
+  mustGit(d.repo, ['update-ref', `refs/heads/${rev.branch}`, rev.sha, ''])
   // An unlanded revert branch an infra retry will rebuild is dropped (only at our sha), never a revert_branch_exists.
   const dropRevert = () =>
     mustGit(d.repo, ['update-ref', '-d', `refs/heads/${rev.branch}`, rev.sha])
   let landed: Awaited<ReturnType<typeof landRevertBranch>>
   try {
-    landed = await landRevertBranch({ ...d, lockToken, branch: rev.branch, sha: rev.sha })
+    landed = await landRevertBranch({ ...d, lockToken: base.lockId, ...rev })
   } catch (err) {
     if (err instanceof FailClosed) throw err
     // The gate child never gave a verdict (merge-batch spawn_error): a fault, retried after the backoff.
@@ -561,11 +564,10 @@ async function landBuilt(d: RedRevertDeps, lockToken: string, reverts: readonly 
   }
   if (landed.kind === 'failed') {
     if (landed.reason === 'land_deadline') dropRevert()
-    const unread =
-      landed.reason === 'landing_unknown' ? reverts.map(r => owedRevert(d.base, r)) : []
+    const unread = landed.reason === 'landing_unknown' ? owed : []
     throw new FailClosed(landed.reason, landed.detail, rev.culprit, unread)
   }
-  return landed
+  return landed.kind === 'landed' ? { ...landed, owed } : landed
 }
 
 /**
@@ -596,7 +598,6 @@ function redsOfOthers(
 async function revertCulprits(
   d: RedRevertDeps,
   base: RecordBase,
-  lockToken: string,
   searched: string[],
 ): Promise<RevertedRecord> {
   if (!REVERTIBLE_SOURCES.includes(base.source))
@@ -616,12 +617,9 @@ async function revertCulprits(
   for (;;) {
     const rev = await buildCulpritRevert(d, base.source, green, want, reverts.at(-1) ?? null)
     reverts.push(rev)
-    const landed = await landBuilt(d, lockToken, reverts)
-    if (landed.kind === 'landed') {
-      const owed = reverts.map(r => owedRevert(d.base, r))
-      return revertedRecord(d, base, owed, landed.landedSha)
-    }
-    want = redsOfOthers(d, lockToken, reverts)
+    const landed = await landBuilt(d, base, reverts)
+    if (landed.kind === 'landed') return revertedRecord(d, base, landed.owed, landed.landedSha)
+    want = redsOfOthers(d, base.lockId, reverts)
     if (!want || base.settled.includes(redSetOf(want.tests)) || d.landingWait.signal.aborted)
       throw new FailClosed('land_failed', landed.detail, rev.culprit)
     searched.push(redSetOf(want.tests))
@@ -683,7 +681,7 @@ async function revertOnce(d: RedRevertDeps): Promise<RedRevertRecord | null> {
   )
   let rec: RedRevertRecord
   try {
-    rec = await revertCulprits(d, base, lockId, searched)
+    rec = await revertCulprits(d, base, searched)
     d.log(
       `RED_REVERT_REVERTED culprit=${[...rec.joined, rec].map(r => short(r.culprit)).join('+')} revert=${rec.revertBranch} landed=${short(rec.landedSha)}`,
     )
@@ -799,7 +797,7 @@ export async function defaultRedRevertDeps(
         ...{ verdict: 'reported', status: g.row.status, sha: g.row.sha, note: g.row.note ?? '' },
         fault: rowFault(g.row, io.stateDir),
       }
-    return { verdict: 'unreported', status: g.status, sha: '', note: '', fault: null }
+    return { verdict: 'unreported', status: g.status }
   }
   return {
     repo: opts.repo,

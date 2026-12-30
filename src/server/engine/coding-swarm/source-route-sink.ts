@@ -7,7 +7,8 @@
  *     `/kovo-shared/source-routes.jsonl` and to the route
  *     ledger as `source_attested` with their handler files (raw coverage telemetry). Never a board note, never a lead:
  *     `board_messages` stays the evidenced-lead queue. A route whose words the anchored file spells is recorded as such
- *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there.
+ *     (`sourceSpellsRoute`): the anchor alone proves a line, not the route a worker says is there. `--params` names the
+ *     handler reads are declared on the route once the anchored files spell them (`source-param-verifier.ts`).
  *   - `readAnchor` verifies one anchor and returns its repo-relative `path:line`.
  *   - `followLead` keeps a posted lead's anchor; `leadPacket` reads the lines around it for the worker spawned on it.
  *   - `anchoredDirs` lists the source directories a verified anchor of the run names (`anchored_dirs`).
@@ -31,6 +32,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { parseRepoRelativePath, type RepoRelativePath } from '../../core/path/repo-relative-path.ts'
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
+import type { ParamName } from '../../protocol/param-name.ts'
 import { redact } from '../../redact.ts'
 import { sourceSpellsRoute } from '../../verify/policy-corroboration/declared-route-words.ts'
 import { loadJailedSourceLines, type JailedSourceLines } from '../source-tools.ts'
@@ -40,6 +42,7 @@ import { namedSourcePathsOf } from './named-source-paths.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import { SOURCE_ROUTES_FILE } from './shared-plane-readme.ts'
 import type { RunSurfaceAdapter } from './seam-surface-adapter.ts'
+import { verifySourceParams, type ParamSourceFile } from './source-param-verifier.ts'
 import type { SurfaceWorkCounts } from './surface-rows.ts'
 import type { WorkerScope } from './worker-open-work.ts'
 import { freezeAppPrelude, type AppPreludeFreeze } from './worker-prelude.ts'
@@ -78,6 +81,8 @@ type RouteRegistration =
       readonly known: number
       readonly discovered: number
       readonly wireSent: number
+      /** Parameters the added rows declared (`--params`). */
+      readonly declaredParams: number
       /** Why each other line of the batch was refused, by its row number (`[]`: every line was taken). */
       readonly refusedRows: readonly string[]
     }
@@ -95,6 +100,8 @@ interface SourceRouteRow {
   readonly at: string
   /** The worker's own words on the route's guards (`''`: none). */
   readonly note: string
+  /** The verified `--params` names (`[]`: the worker named none). */
+  readonly params: readonly ParamName[]
 }
 
 /** The run a sink serves; `repoRoot` is `null` on a black-box run. */
@@ -150,7 +157,8 @@ function fileSpells(load: SourceLoader, row: SourceRouteRow): boolean {
   )
 }
 
-const ROUTE_ROW_FORM = 'not METHOD[,METHOD] /path file:line [guard]'
+const ROUTE_ROW_FORM =
+  'not METHOD[,METHOD] /path file:line [--params plane:name,...] [--params-at file:line] [guard]'
 
 const UNBOUND = 'no run is bound to the source-route sink'
 
@@ -182,28 +190,100 @@ function anchoredFileOf(load: SourceLoader, { path, line }: SourceAnchorPacket) 
   return { kind: 'verified', lines: lines.slice(0, total) } as const
 }
 
-/** The leading `METHOD[,METHOD]` list of a row's cells (blanks around a comma allowed), and the cells after it. */
-function methodListOf(cells: readonly string[]): { list: string; rest: readonly string[] } {
+/** The leading comma list of `cells` (blanks around a comma allowed), and the cells after it. */
+function commaListOf(cells: readonly string[]): { list: string; rest: readonly string[] } {
   let list = cells[0] ?? ''
   let i = 1
   for (; i < cells.length; i += 1) {
     const cell = cells[i]!
-    if (cell.startsWith('/') || !(list.endsWith(',') || cell.startsWith(','))) break
+    if (
+      cell.startsWith('/') ||
+      cell.startsWith('--') ||
+      !(list.endsWith(',') || cell.startsWith(','))
+    )
+      break
     list += cell
   }
   return { list, rest: cells.slice(i) }
 }
 
+/** What follows a row's path; `list` is the unread `--params` value (`null`: not given). */
+interface RouteRowTail {
+  readonly at: string
+  readonly list: string | null
+  readonly paramsAt: readonly string[]
+  readonly note: readonly string[]
+}
+
+/** The anchor and the flags of a row, in any order, then its guard note (`string`: why the row is refused). */
+function rowTailOf(cells: readonly string[]): RouteRowTail | string {
+  let at = ''
+  let list: string | null = null
+  const paramsAt: string[] = []
+  let rest = cells
+  while (rest.length > 0) {
+    const [cell = '', value = ''] = rest
+    if (cell === '--params') {
+      if (list !== null) return 'duplicate --params: give one list'
+      const read = commaListOf(rest.slice(1))
+      list = read.list
+      rest = read.rest
+    } else if (cell === '--params-at') {
+      paramsAt.push(value)
+      rest = rest.slice(2)
+    } else if (at === '' && cell === '--at') {
+      at = value
+      rest = rest.slice(2)
+    } else if (at === '') {
+      at = cell
+      rest = rest.slice(1)
+    } else break
+  }
+  if (at === '') return ROUTE_ROW_FORM
+  // In the note a flag would be lost without a word (`--params=x` included).
+  const misplaced = rest.find(cell => cell.startsWith('--params'))
+  if (misplaced !== undefined)
+    return `'${misplaced}' in the guard note: write --params <list> and --params-at <file:line> before it`
+  if (list === null && paramsAt.length > 0) return '--params-at needs --params'
+  return { at, list, paramsAt, note: rest }
+}
+
+/** The parameters `list` names, spelled by the handler's file or one of the `--params-at` files (`string`: the refusal). */
+function rowParamsOf(
+  load: SourceLoader,
+  { list, paramsAt }: RouteRowTail,
+  handler: ParamSourceFile,
+): readonly ParamName[] | string {
+  if (list === null) return []
+  const files = [handler]
+  for (const raw of paramsAt) {
+    const read = anchorPacketOf(load, raw)
+    if (read.kind === 'refused') return `--params-at ${read.reason}`
+    const source = anchoredFileOf(load, read.packet)
+    if (source.kind === 'refused') return `--params-at ${source.reason}`
+    files.push({ path: read.packet.path, lines: source.lines })
+  }
+  const verified = verifySourceParams(list, files)
+  return verified.kind === 'refused' ? verified.reason : verified.params
+}
+
+/** The non-empty cells of a tab- or blank-separated row; a tabbed cell may hold a flag and its value. */
+function rowCellsOf(raw: string): string[] {
+  const cells = raw.includes('\t')
+    ? raw.split('\t').flatMap(c => (c.trim().startsWith('--') ? c.split(' ') : [c]))
+    : raw.split(' ')
+  return cells.map(c => c.trim()).filter(Boolean)
+}
+
 /**
- * One `METHOD[,METHOD] /path [--at] file:line [guard note]` line, tab- or blank-separated, as one row per distinct method
- * and declared branch parameter (`string`: why the whole line is refused, e.g. a branch its anchored file never spells).
+ * One `METHOD[,METHOD] /path [--at] file:line [--params list] [--params-at file:line] [guard note]` line, as one row per
+ * distinct method and declared branch parameter (`string`: why the whole line is refused, e.g. a branch its anchored file never spells).
  */
 function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[] | string {
-  const cells = raw.includes('\t') ? raw.split('\t') : raw.split(' ')
-  const { list, rest } = methodListOf(cells.map(c => c.trim()).filter(Boolean))
-  const [path = '', ...tail] = rest
-  const [at = '', ...note] = tail[0] === '--at' ? tail.slice(1) : tail
-  if (at === '') return ROUTE_ROW_FORM
+  const { list, rest } = commaListOf(rowCellsOf(raw))
+  const [path = '', ...cells] = rest
+  const tail = rowTailOf(cells)
+  if (typeof tail === 'string') return tail
   const templates = new Map<string, readonly string[]>()
   const branches = new Set<string>()
   for (const token of list.split(',')) {
@@ -220,16 +300,21 @@ function routeRowsOf(load: SourceLoader, raw: string): readonly SourceRouteRow[]
       names.length === 0 ? [`${template}${declared}`] : names.map(name => `${template}?${name}`),
     )
   }
-  const read = anchorPacketOf(load, at)
+  if (tail.list !== null && templates.size > 1)
+    return `--params with '${list}': methods read different parameters, so give each its own row`
+  const read = anchorPacketOf(load, tail.at)
   if (read.kind === 'refused') return read.reason
   const source = anchoredFileOf(load, read.packet)
   if (source.kind === 'refused') return source.reason
   for (const name of branches)
     if (!source.lines.some(l => l.includes(name)))
       return `${read.packet.path} never spells the query parameter '${name}': anchor the code that branches on it`
+  const params = rowParamsOf(load, tail, { path: read.packet.path, lines: source.lines })
+  if (typeof params === 'string') return params
   const anchored = {
     at: `${read.packet.path}:${read.packet.line}`,
-    note: redact(note.join(' ')),
+    note: redact(tail.note.join(' ')),
+    params,
   }
   return [...templates].flatMap(([method, paths]) =>
     paths.map(pathTemplate => ({ method, pathTemplate, ...anchored })),
@@ -286,13 +371,17 @@ export class SourceRouteSink {
     if (rows.length === 0) return { kind: 'refused', reasons }
     const fresh = new Map(rows.map(r => [JSON.stringify(r), r]))
     for (const key of fresh.keys()) if (this.rows.has(key)) fresh.delete(key)
+    let declaredParams = 0
     if (fresh.size > 0) {
-      const lines = [...fresh.values()].map(r => JSON.stringify({ workerId, ...r }))
+      const lines = [...fresh.values()].map(({ params, ...r }) =>
+        JSON.stringify({ workerId, ...r, ...(params.length > 0 ? { params } : {}) }),
+      )
       mkdirShared(plane.hostDir)
       appendLineShared(join(plane.hostDir, SOURCE_ROUTES_FILE), lines.join('\n'))
       const taken = routeLedger.declareSource([...fresh.values()])
       for (const r of fresh.values()) {
         if (!taken.has(r)) continue
+        declaredParams += r.params.length
         routeLedger.recordSourceHandler(r, r.at)
         if (fileSpells(load, r)) routeLedger.recordSourceSpelling(r)
       }
@@ -315,6 +404,7 @@ export class SourceRouteSink {
       known: rows.length - fresh.size,
       discovered,
       wireSent,
+      declaredParams,
       refusedRows: reasons,
     }
   }
@@ -334,7 +424,8 @@ export class SourceRouteSink {
   followLead(leadSeq: number, anchor: SourceAnchorPacket): void {
     this.leadAnchors.set(leadSeq, anchor)
     this.dirs.add(dirOf(anchor.path))
-    if (this.state.kind === 'bound') this.state.run.routeLedger.recordLeadFile(anchor.path)
+    if (this.state.kind === 'bound')
+      this.state.run.routeLedger.recordLeadAnchor(anchor.path, anchor.line)
   }
 
   /** One shell command that exited 0 (`words`: its quote-removed words): the source files it names count as read. */

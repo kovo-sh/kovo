@@ -32,7 +32,7 @@ const OFFERED: LabelPermutation = [
 const flat = (s: string): string => s.replace(/\s+/g, ' ')
 
 /** A recorded broker row with its state universe (`null`: unattested, as offline fixtures are). */
-type BrokerRow = BrokerExchangeOriginLike & { readonly forkId: string | null }
+type BrokerRow = BrokerExchangeOriginLike & { readonly id: string; readonly forkId: string | null }
 
 test('the submit_verdict description no longer restates the system-prompt essay', () => {
   const prompt = flat(defenseAttorneySystemPromptOf())
@@ -120,6 +120,7 @@ test('the case file keeps a same-tenant refusal as a raw host fact; another tena
     ['member_b', { privilege: 'member' as const, tenantRef: 'tenant-b' }],
   ])
   const row = (pathAndQuery: string, personaHandle: string, status: number): BrokerRow => ({
+    id: `${pathAndQuery} ${personaHandle} ${status}`,
     origin,
     method: 'GET',
     pathAndQuery,

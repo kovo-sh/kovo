@@ -11,6 +11,9 @@ import { spawnCollect } from './kovo-dispatch-merge-spawn.mts'
 import type { MainAloneVerdict } from './main-health-verdict.mts'
 import { REPAIR_BASE_REF } from './kovo-dispatch-repair-brief.mts'
 import type { PreEnqueueFailure, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
+import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
+import { runPoolOp } from './pool-op.mts'
+import { poolOpMain } from './pool-op-main.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
@@ -33,6 +36,8 @@ export interface MainAloneProbeInput {
   readonly repoRoot: string
   readonly env: NodeJS.ProcessEnv
   readonly git: Git
+  /** The commit of main to probe. */
+  readonly main: string
   readonly warmBuildInfo?: string
 }
 
@@ -50,7 +55,7 @@ function mainHeadSha(repoRoot: string, git: Git): string {
 /**
  * Main ALONE on the whole-tree pre-enqueue checks: `checkMergedTree` on a scratch worktree of main (the same
  * typecheck + static ratchets, no branch, no suites) plus the ungated Proof-GT replay. `green` / `red` are verdicts on
- * the tree; an unknown base state (main unresolved, no scratch worktree, an inconclusive or throwing run) is a
+ * the tree; an unknown base state (no scratch worktree, an inconclusive or throwing run) is a
  * `fault` (unknown = red for the caller, kovo-dispatch-red-main.mts, but never cached per sha); a `host-deps` failure
  * (pre-enqueue-host-deps.mts) is a host fault, neither red nor green. A recall-ratchet failure is also a `fault`, never
  * `red`: its graders (the loopback gauntlet smoke, the Tier 2 replay) exit 1 on a host fault too (a loopback, fd or
@@ -62,10 +67,9 @@ export function probeMainPreEnqueueRed({
   repoRoot,
   env,
   git,
+  main,
   warmBuildInfo,
 }: MainAloneProbeInput): MainAloneVerdict {
-  const main = mainHeadSha(repoRoot, git)
-  if (!main) return { kind: 'fault', main: '', why: `${REPAIR_BASE_REF} unresolved` }
   const stats = (selected: number, deferredBuild: number, selection: string): PreEnqueueStats => ({
     elapsedMs: 0,
     selected,
@@ -204,12 +208,34 @@ function runProbeChildMain(input: string): void {
     repoRoot: string
     warmBuildInfo: string | null
   }
-  const v = probeMainPreEnqueueRed({
-    repoRoot,
-    env: process.env,
-    git: defaultGit,
-    ...(warmBuildInfo ? { warmBuildInfo } : {}),
+  const main = mainHeadSha(repoRoot, defaultGit)
+  if (!main) {
+    const why = `${REPAIR_BASE_REF} unresolved`
+    process.stdout.write(
+      JSON.stringify({ kind: 'fault', main: '', why } satisfies MainAloneVerdict),
+    )
+    return
+  }
+  const at = { env: process.env, git: defaultGit, main }
+  // The whole-tree check needs the compiler: a host without packages has it run on a pool node. This child waits for it,
+  // so an abort of its process group reaches the remote run.
+  const r = runPoolOp<MainAloneVerdict>({
+    label: 'main-alone-probe',
+    script: 'scripts/lib/kovo-dispatch-main-alone-probe.mts',
+    input: main,
+    repo: repoRoot,
+    tree: 'none',
+    refs: [main],
+    waitForCapacity: true,
+    timeoutMs: PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
+    here: () =>
+      probeMainPreEnqueueRed({ ...at, repoRoot, ...(warmBuildInfo ? { warmBuildInfo } : {}) }),
+    decode: v => parseMainAloneVerdict(JSON.stringify(v)),
   })
+  const v: MainAloneVerdict =
+    r.kind === 'answered'
+      ? r.value
+      : { kind: 'fault', main, why: `no verdict (infrastructure): ${r.reason}` }
   process.stdout.write(JSON.stringify(v))
 }
 
@@ -225,4 +251,7 @@ if (isMain && process.argv[2] === PROBE_CHILD_FLAG) {
     process.stderr.write(`${err instanceof Error ? (err.stack ?? err.message) : String(err)}\n`)
     process.exitCode = 1
   }
-}
+} else
+  poolOpMain(import.meta.url, (repoRoot: string, main: string) =>
+    probeMainPreEnqueueRed({ repoRoot, env: process.env, git: defaultGit, main }),
+  )

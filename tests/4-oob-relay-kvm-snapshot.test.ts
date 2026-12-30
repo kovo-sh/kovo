@@ -29,7 +29,13 @@ import type { SnapshotCandidate } from '../src/server/runtime/lab/lab-fork-snaps
 import '../src/server/store.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
-import { NO_RUN_RELAYS, published, routedBy } from './helpers/vm-host-artifacts.ts'
+import {
+  NO_RUN_RELAYS,
+  appNetworkOf,
+  peerOn,
+  published,
+  routedBy,
+} from './helpers/vm-host-artifacts.ts'
 
 const launcher = { argv: [], env: {} }
 const host: Parameters<typeof eligibleOn>[0] = {
@@ -78,7 +84,7 @@ async function relayLab(t: TestContext) {
     Config: { ExposedPorts: { '8080/tcp': {} } },
     NetworkSettings: {
       Ports: {},
-      Networks: { [candidate.target.networkName]: { IPAddress: '10.89.0.9' } },
+      Networks: { app: { NetworkID: appNetworkOf(candidate), IPAddress: '10.89.0.9' } },
     },
     Mounts: [bind] as object[] | null,
   }
@@ -103,7 +109,7 @@ async function relayLab(t: TestContext) {
       {
         ...{ ...candidate, env },
         io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-        peers: [{ ...peer, attestedBy }],
+        peers: [peerOn(candidate, { ...peer, attestedBy })],
       },
       { ...NO_RUN_RELAYS, ...routedBy(candidate, peerRoute) },
     )
@@ -121,7 +127,7 @@ async function relayLab(t: TestContext) {
     t.after(release)
     return { listener: await listen(), release }
   }
-  const { networkName } = candidate.target
+  const networkName = appNetworkOf(candidate)
   return { ask, bind, dir, listen, listenBound, networkName, relay, socketPath }
 }
 
@@ -136,11 +142,11 @@ describe('a canary relay beside the target', () => {
   })
 
   it('is relayed while a broker listens behind it, where a guest is routed to it', async t => {
-    const { ask, listenBound, socketPath } = await relayLab(t)
+    const { ask, listenBound, networkName, socketPath } = await relayLab(t)
     await listenBound()
     const out = await ask(ROUTED)
     assert.ok(out.kind === 'eligible' && out.plan.relayed.kind === 'run_services')
-    const live = { networkName: 'app-a_default', name: NAME, ip: '10.89.0.9', port: 8080 }
+    const live = { networkName, name: NAME, ip: '10.89.0.9', port: 8080 }
     assert.deepEqual(out.plan.relayed.peers, [live])
     assert.ok(existsSync(socketPath), 'the live socket of the broker is left alone')
   })

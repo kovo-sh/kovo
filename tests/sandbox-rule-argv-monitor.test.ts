@@ -520,7 +520,7 @@ describe('SANDBOX-RULE argv monitor: rejected run/create flags', () => {
   test('every helper that prints what it reads is unlogged; the volume reader admits nothing else', () => {
     const reader = volumeReaderArgv(
       { volume: 'app-1_data', mountedAt: '/kovo-from', entry: '.' },
-      { image: IMAGE, name: 'kovo-lab-volread-1', labels: [] },
+      { image: IMAGE, name: 'kovo-lab-volread-1', labels: [], reader: { kind: 'root' } },
     )
     const probe = seededRootProbeArgv({ user: '1000:1000', seed: { image: IMAGE, dir: '/data' } })
     const sqlite = sqliteClientArgv(

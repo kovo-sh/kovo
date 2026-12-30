@@ -220,3 +220,11 @@ export function readKernelManifestAtGitRef(
   const raw = gitReadOrThrow(rootDir, ['show', `${commit}:${KERNEL_MANIFEST_REL_PATH}`], label)
   return parseKernelManifestText(raw, label)
 }
+
+const KERNEL_DIRS = ['src/server/kernel/', 'src/server/proof-kernel/'] as const
+
+/** Whether a repo-relative path is confirmation-kernel code, by the manifest or its directory. */
+export function kernelMembership(rootDir: string): (rel: string) => boolean {
+  const { files } = loadKernelManifestStrict(rootDir)
+  return rel => files.has(rel) || KERNEL_DIRS.some(dir => rel.startsWith(dir))
+}

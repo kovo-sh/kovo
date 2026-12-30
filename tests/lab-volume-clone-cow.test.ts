@@ -1,7 +1,7 @@
 /**
  * One helper per fork volume, every volume at once (`<5s`, `$0`; only the container CLI is scripted).
- *  1. A SQLite fork's copy, journal cleanup and `S_0` install are ONE helper on the primary's image. Its real script runs
- *     under the real `sh` and `cp`, `--reflink=auto` only where `cp` lists it (BusyBox refuses the option).
+ *  1. A data volume is copied whole, journals included, by ONE helper. Its real script runs under the real `sh` and `cp`,
+ *     `--reflink=auto` only where `cp` lists it (BusyBox refuses the option).
  *  2. App mounts, each alone at `/tmp` of its own helper, and cloned servers fill side by side; a failure surfaces only
  *     after every sibling ended, and teardown goes by phase whatever order the ledger holds.
  *  3. A MySQL-family reset replays the one dump taken of the running clone, and refuses an empty, cut short or second one.
@@ -10,7 +10,6 @@ import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import {
   chmodSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,7 +25,13 @@ import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { cloneFrozenAppMounts } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
+import { cloneStackSources } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
+import { frozenCopyOf } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type {
+  NonRootUidGid,
+  S0VolumeName,
+  SourceKey,
+} from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import {
   inspectClonedServerSpec,
   startForkIsolation,
@@ -44,15 +49,14 @@ import {
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
-import { flagValues, idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
+import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
 const signal = (): AbortSignal => AbortSignal.timeout(4_000)
 const RUN = 'run-cow'
 const NETWORK = 'app-a_default'
-const FORK_FILE = 'kovo-fork-00112233aabbccdd.sqlite'
 const isCloneHelper = (argv: readonly string[]): boolean =>
   argv[0] === 'run' && (flagValues(argv, '--name')[0] ?? '').startsWith('kovo-lab-volclone-')
 
@@ -84,13 +88,12 @@ const cpShim = (dir: string, reflink: boolean, then: string): string =>
     'PATH=${PATH#*:}',
     'cp "$@"',
     'status=$?',
-    // Only the walk of the whole source meets a vanishing file, never the install of `S_0` after it.
-    `case "$*" in *'/. '*) ${then || ':'} ;; esac`,
+    then || ':',
     'exit "$status"',
   ].join('\n')
 
 /** A live SQLite volume and an empty fork volume on disk, behind the clone helper's `docker run`. */
-function sqliteBench(t: TestContext, opts: { readonly reflink: boolean; readonly then?: string }) {
+function cloneBench(t: TestContext, opts: { readonly reflink: boolean; readonly then?: string }) {
   const dir = scratch(t)
   const [live, fork, bin] = ['live', 'fork', 'bin'].map(name => join(dir, name)) as [
     string,
@@ -98,7 +101,7 @@ function sqliteBench(t: TestContext, opts: { readonly reflink: boolean; readonly
     string,
   ]
   for (const path of [live, fork, bin]) mkdirSync(path)
-  const files = { 'app.db': 'live', [FORK_FILE]: 's0', 'upload.txt': 'upload' }
+  const files = { 'app.db': 'live', 'upload.txt': 'upload' }
   for (const [name, text] of Object.entries(files)) writeFileSync(join(live, name), text)
   for (const suffix of ['-wal', '-shm', '-journal'])
     writeFileSync(join(live, `app.db${suffix}`), 'live')
@@ -123,7 +126,7 @@ function sqliteBench(t: TestContext, opts: { readonly reflink: boolean; readonly
       throw new EngineArgvExitError(stderr, err.exitCode, stderr)
     }
   }
-  const clone = (liveFile = '/app/data/app.db') =>
+  const clone = () =>
     copyIntoLabVolumeClone(
       docker,
       {
@@ -132,7 +135,6 @@ function sqliteBench(t: TestContext, opts: { readonly reflink: boolean; readonly
           ...{ baselineVolume: null, user: '1000:1000' },
         },
         ...{ fromVolume: 'app-a-data', imageName: 'app-a:latest', labels: [], context: 'cow' },
-        content: { kind: 'sqlite_fork', liveFile, forkFile: `/app/data/${FORK_FILE}` },
       },
       signal(),
     )
@@ -140,8 +142,8 @@ function sqliteBench(t: TestContext, opts: { readonly reflink: boolean; readonly
 }
 
 for (const reflink of [true, false])
-  test(`a SQLite fork is one helper: copy, journals dropped, S_0 installed (cp --reflink: ${reflink})`, async t => {
-    const b = sqliteBench(t, { reflink })
+  test(`a data volume is copied whole by one helper (cp --reflink: ${reflink})`, async t => {
+    const b = cloneBench(t, { reflink })
     const before = readdirSync(b.live).sort()
     await b.clone()
     assert.equal(b.calls.length, 1)
@@ -150,9 +152,7 @@ for (const reflink of [true, false])
       'type=volume,source=app-a-data,target=/kovo-baseline,readonly',
       'type=volume,source=app-a-fork,target=/app/data',
     ])
-    // `S_0` stays beside the file it was installed over: a warm reset goes back to it.
-    assert.deepEqual(readdirSync(b.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
-    assert.equal(readFileSync(join(b.fork, 'app.db'), 'utf8'), 's0')
+    assert.deepEqual(readdirSync(b.fork).sort(), before, 'a database keeps its journals')
     assert.deepEqual(readdirSync(b.live).sort(), before, 'the live volume never changes')
     assert.equal(readFileSync(join(b.live, 'app.db'), 'utf8'), 'live')
     const ran = readFileSync(join(b.dir, 'cp.log'), 'utf8')
@@ -163,33 +163,13 @@ const complain = (path: string): string =>
   `echo "cp: cannot stat '$(dirname "$0")/../live/${path}': No such file or directory" ` +
   `| sed 's#/bin/../#/#' >&2; status=1`
 
-test('a tolerated partial copy still installs S_0; a vanished app file or S_0 itself fails the clone', async t => {
-  const journal = sqliteBench(t, { reflink: true, then: complain('./app.db-wal') })
-  await journal.clone()
-  assert.deepEqual(readdirSync(journal.fork).sort(), ['app.db', FORK_FILE, 'upload.txt'])
-  assert.equal(readFileSync(join(journal.fork, 'app.db'), 'utf8'), 's0')
-
-  const upload = sqliteBench(t, { reflink: true, then: complain('./upload.txt') })
-  await assert.rejects(upload.clone(), LabVolumeCloneError)
-
-  // `cp` naming the fork's own pool file reads as tolerable: the install is what refuses a clone without it.
-  const lost = `rm ../fork/${FORK_FILE}`.replace('..', '"$(dirname "$0")/.."')
-  const gone = sqliteBench(t, { reflink: true, then: `${lost}; ${complain(`./${FORK_FILE}`)}` })
-  await assert.rejects(
-    gone.clone(),
-    (err: unknown) =>
-      err instanceof LabVolumeCloneError &&
-      err.cause instanceof EngineArgvExitError &&
-      err.cause.exitCode === 71,
-  )
-})
-
-test('a failed install or a killed copy is never a clone', async t => {
-  const missingDir = sqliteBench(t, { reflink: true })
-  await assert.rejects(missingDir.clone('/app/data/no/such/app.db'), LabVolumeCloneError)
-  const killed = sqliteBench(t, { reflink: true, then: 'status=137' })
+test('a vanished file or a killed copy is never a clone', async t => {
+  for (const path of ['./upload.txt', './app.db-wal']) {
+    const partial = cloneBench(t, { reflink: true, then: complain(path) })
+    await assert.rejects(partial.clone(), LabVolumeCloneError)
+  }
+  const killed = cloneBench(t, { reflink: true, then: 'status=137' })
   await assert.rejects(killed.clone(), LabVolumeCloneError)
-  assert.ok(existsSync(join(killed.fork, 'app.db-wal')), 'a killed copy installs nothing')
 })
 
 /** Resolves every waiter once `count` of them wait: a serial caller never gets past the first. */
@@ -228,39 +208,43 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
   return { io, calls, engine, servers }
 }
 
-const MOUNTS = ['/srv/a', '/srv/b', '/srv/c'].map(target => ({
-  ...{ kind: 'bind' as const, source: `/opt/app-a${target}`, target, readOnly: false },
-}))
-const APP_MOUNTS = {
-  ...{ runId: RUN, mounts: MOUNTS, forkUser: '1000:1000', imageName: 'kovo-relay:local' },
-  frozen: MOUNTS.map(live => ({
-    ...{ kind: 'copied' as const, live, volume: `app-a-s0${live.target.replaceAll('/', '-')}` },
-  })),
+const PATHS = ['/srv/a', '/srv/b', '/srv/c']
+const FROZEN = PATHS.map(canonicalSource =>
+  frozenCopyOf(
+    {
+      ...{ kind: 'copied_bind', key: `bind:${canonicalSource}` as SourceKey, canonicalSource },
+      ownerUser: '1000:1000' as NonRootUidGid,
+    },
+    `app-a-s0${canonicalSource.replaceAll('/', '-')}` as S0VolumeName,
+  ),
+)
+const STACK = {
+  ...{ runId: RUN, helperImage: 'kovo-relay:local' },
+  sources: new Map(FROZEN.map(source => [source.key, source])),
 }
 
-test('app mounts copy side by side, one /tmp volume per helper, and stay in mount order', async t => {
-  const h = harness(t, rendezvous(MOUNTS.length))
+test('a stack copies its sources side by side, one /tmp volume per helper, and keeps their order', async t => {
+  const h = harness(t, rendezvous(PATHS.length))
   const clones: AttachForkVolumeClone[] = []
-  const own = await cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal())
+  const own = await cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal())
   const helpers = h.calls.filter(isCloneHelper)
-  assert.equal(helpers.length, MOUNTS.length)
+  assert.equal(helpers.length, PATHS.length)
   for (const argv of helpers) {
     const [, into = '', ...more] = flagValues(argv, '--mount')
     assert.ok(into.endsWith(',target=/tmp') && more.length === 0, into)
   }
   assert.deepEqual(
-    own.map(o => o.live),
-    MOUNTS,
-  )
-  assert.deepEqual(
-    own.map(o => o.value.split(',')[1]),
-    clones.map(c => `source=${c.volume.volumeName}`),
+    [...own],
+    FROZEN.map(({ key }, at) => [
+      key,
+      { kind: 'fork_copy', volume: clones[at]?.volume.volumeName },
+    ]),
   )
 })
 
 test('a failed mount copy surfaces only after every sibling copy ended, as the typed clone failure', async t => {
   for (const failing of [['s0-srv-a'], ['s0-srv-a', 's0-srv-b']]) {
-    const meet = rendezvous(MOUNTS.length)
+    const meet = rendezvous(PATHS.length)
     let ended = 0
     const h = harness(t, async argv => {
       await meet()
@@ -271,15 +255,15 @@ test('a failed mount copy surfaces only after every sibling copy ended, as the t
     })
     const clones: AttachForkVolumeClone[] = []
     await assert.rejects(
-      cloneFrozenAppMounts(forkVolumeIo(h.io), APP_MOUNTS, clones, signal()),
+      cloneStackSources(forkVolumeIo(h.io), STACK, clones, signal()),
       (err: unknown) => err instanceof LabVolumeCloneError && /disk full/.test(err.message),
     )
-    assert.equal(ended, MOUNTS.length - failing.length, 'no copy still runs when the caller reaps')
-    assert.equal(clones.length, MOUNTS.length, 'every volume is the caller to reap')
+    assert.equal(ended, PATHS.length - failing.length, 'no copy still runs when the caller reaps')
+    assert.equal(clones.length, PATHS.length, 'every volume is the caller to reap')
   }
 })
 
-test('several failures: a caller abort stays that abort, and an unremoved helper is never hidden', async () => {
+test('several failures: a caller abort stays that abort, an unremoved helper is never hidden, a shared one is one', async () => {
   const caller = new AbortController()
   const gone = new Error('caller gone')
   caller.abort(gone)
@@ -291,6 +275,9 @@ test('several failures: a caller abort stays that abort, and an unremoved helper
     settleForkSteps(rejected(gone, unremoved), 'cow', caller.signal),
     (err: unknown) => err instanceof AggregateError && err.errors.includes(unremoved),
   )
+  // Two steps that waited for the one copy that failed.
+  const live = new AbortController().signal
+  await assert.rejects(settleForkSteps(rejected(other, other), 'cow', live), other)
 })
 
 async function frozenServers(h: ReturnType<typeof harness>) {
@@ -314,7 +301,14 @@ test('cloned servers boot side by side, index-aligned, and are reaped by phase',
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
+  const input = {
+    runId: RUN,
+    servers,
+    peers: [],
+    resolver,
+    ...noSiblings(NETWORK),
+    readyTimeoutMs: 3_000,
+  }
   const isolation = await startForkIsolation(h.io, { ...input, signal: signal() }, ledger)
   assert.deepEqual(
     isolation.clones.map(c => c.live.container),
@@ -345,7 +339,14 @@ test('one failed server clone leaves no sibling still booting, and everything is
   const servers = await frozenServers(h)
   const ledger: ForkLedger = { runId: RUN, created: [] }
   const resolver = { kind: 'engine_internal' } as const
-  const input = { runId: RUN, servers, peers: [], resolver, ...NO_SIBLINGS, readyTimeoutMs: 3_000 }
+  const input = {
+    runId: RUN,
+    servers,
+    peers: [],
+    resolver,
+    ...noSiblings(NETWORK),
+    readyTimeoutMs: 3_000,
+  }
   await assert.rejects(
     startForkIsolation(h.io, { ...input, signal: signal() }, ledger),
     LabVolumeCloneError,

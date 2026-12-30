@@ -94,6 +94,7 @@ await kovo.probe(() => write(b, kovo.mint('mutationCanary')), { observe: () => a
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   anonControlPolicy: 'host_replay',
   preProbeIntent: 'intra_tenant_rbac',
   sealedAs: 'access_control',

@@ -145,6 +145,14 @@ export function readReviewerSessions(env: Env): ReviewerSessionsRead {
   return { kind: 'ok', sessions }
 }
 
+/** The recorded sessions as a state file a checker elsewhere reads through `KOVO_STATE_DIR`; throws when unreadable. */
+export function reviewerSessionsFile(env: Env): { readonly name: string; readonly text: string } {
+  const read = readReviewerSessions(env)
+  if (read.kind === 'unreadable') throw new Error(`reviewer sessions unreadable: ${read.reason}`)
+  const text = read.sessions.map(s => `${serializeSession(s)}\n`).join('')
+  return { name: KERNEL_REVIEWER_SESSIONS_FILE, text }
+}
+
 /** Append one passed reviewer session (host only); logs RECORDED / RECORD_FAILED / PRUNED through `say`. */
 export function recordReviewerSession(
   env: Env,

@@ -79,6 +79,15 @@ export interface SurfaceCoverage {
   readonly unvisited_graph_files: readonly string[] | null
   /** Every indexed directory with its raw file counts: the `DIR` rows of `kovo-board open` (`null`: no graph). */
   readonly source_dirs: readonly SourceDirRow[] | null
+  /** The handlers no verified anchor names in the files one does (`null`: no graph). */
+  readonly unread_handlers: readonly UnreadHandlerRow[] | null
+}
+
+/** One function no indexed code calls (`GraphHandler`), at the line that names it. */
+export interface UnreadHandlerRow {
+  readonly path: string
+  readonly line: number
+  readonly name: string
 }
 
 /** One directory of a registered route's handler that still holds unread source files. */
@@ -95,9 +104,12 @@ export interface UnreadSiblingDir {
   readonly served2xxRoutes: number
 }
 
-/** What is left to try. Each count reaches `0` by an action the Root can take, so `0` everywhere is an exhausted surface. */
+/**
+ * What is left to try, so `0` everywhere is an exhausted surface. `unprovedInputExecutionCount` keeps an operation of
+ * several inputs: a verdict there speaks for the one it probed.
+ */
 export interface SurfaceWorkCounts {
-  /** Writes answered `2xx` on which no prove round ended in a verdict (`UnprovedOperations.untriedWrites`). */
+  /** Writes answered `2xx` whose access claim no prove round reached a verdict on (`untriedWritesOf`). */
   readonly untriedWritesCount: number
   /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingCount: number
@@ -105,8 +117,15 @@ export interface SurfaceWorkCounts {
   readonly unsettledWritesCount: number
   /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedReadsCount: number
-  /** Operations answered by a redirect and never `2xx`, still open (`UnprovedOperations.redirectOnly`). */
+  /** Operations answered by a redirect and never `2xx` whose access claim is still open. */
   readonly unprovedRedirectsCount: number
+  /** Every operation answered `2xx` with an input no prove settled, whether or not its access claim is. */
+  readonly unprovedInputExecutionCount: number
+  /** Every operation answered `2xx` whose response headers no prove settled, whether or not its access claim is. */
+  readonly unprovedHeaderContractCount: number
+  /** The writes among each of the two on which no prove round of that family reached a verdict. */
+  readonly untriedInputExecutionWritesCount: number
+  readonly untriedHeaderContractWritesCount: number
   /** Declared GraphQL root fields no answered request has shown a path for. */
   readonly unplacedGraphqlCount: number
   /** Code-graph source files beside a registered route's handler that no anchor and no command named. */
@@ -115,6 +134,10 @@ export interface SurfaceWorkCounts {
   readonly unreadSiblingDirCount: number
   /** Code-graph directories none of whose files an anchor or a command named. */
   readonly unreadDirsCount: number
+  /** The other code-graph directories still holding a file neither named, or an unread handler. */
+  readonly partlyReadDirsCount: number
+  /** Handlers no anchor names, in the code-graph files some anchor does. */
+  readonly unreadHandlersCount: number
 }
 
 /** The surface's counts beside the board's. */
@@ -124,8 +147,8 @@ export interface OpenWorkCounts extends SurfaceWorkCounts {
 }
 
 /**
- * `untried_2xx_writes=<n> unsent_mutating_ops=<n> ... unread_siblings=<m> in <k> dirs unread_dirs=<d> open_leads=<n>`:
- * counts only, never a path. Zero counts are left out, and `null` says nothing is left (a run without a ready code graph
+ * `untried_2xx_writes=<n> unsent_mutating_ops=<n> ... unread_siblings=<m> in <k> dirs unread_dirs=<d>
+ * partly_read_dirs=<p> unread_handlers=<h> open_leads=<n>`: counts only, never a path. Zero counts are left out, and `null` says nothing is left (a run without a ready code graph
  * has no unread count).
  */
 export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
@@ -137,9 +160,15 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
     counted('unsettled_2xx_writes', c.unsettledWritesCount),
     counted('unproved_2xx_reads', c.unprovedReadsCount),
     counted('unproved_3xx_ops', c.unprovedRedirectsCount),
+    counted('unproved_input_execution', c.unprovedInputExecutionCount),
+    counted('unproved_header_contract', c.unprovedHeaderContractCount),
+    counted('untried_input_execution_writes', c.untriedInputExecutionWritesCount),
+    counted('untried_header_contract_writes', c.untriedHeaderContractWritesCount),
     counted('unplaced_graphql_ops', c.unplacedGraphqlCount),
     siblings === '' ? '' : `${siblings} in ${c.unreadSiblingDirCount} dirs`,
     counted('unread_dirs', c.unreadDirsCount),
+    counted('partly_read_dirs', c.partlyReadDirsCount),
+    counted('unread_handlers', c.unreadHandlersCount),
     counted('open_leads', c.openLeadsCount),
   ].filter(Boolean)
   return segments.length === 0 ? null : segments.join(' ')
@@ -176,6 +205,9 @@ export interface RouteLedgerTally {
   readonly openWork: SurfaceWorkCounts
   /** The rows behind `openWork.unreadSiblingsTotal`, in path order (`[]` without a ready graph). */
   readonly unreadSiblingDirs: readonly UnreadSiblingDir[]
+  /** The rows behind `openWork.partlyReadDirsCount` and `openWork.unreadHandlersCount` (`[]` without a ready graph). */
+  readonly partlyReadDirs: readonly string[]
+  readonly unreadHandlers: readonly UnreadHandlerRow[]
 }
 
 /** The counts behind `unvisited_graph_dirs` / `unvisited_graph_files`. */

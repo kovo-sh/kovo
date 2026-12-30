@@ -7,6 +7,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'usage_limit',
   anonControlPolicy: 'none',
   preProbeIntent: 'none',
   menuRank: 250,

@@ -81,6 +81,7 @@ describe('render sweep: every distinct viewer until one executes', () => {
       exchanges,
       personas: ['alice', ...viewers],
       credentialOf: p => p,
+      log: undefined,
       budget: { remainingMs: () => (written && left-- <= 0 ? 0 : 1_000) },
       attestationNonce: 'nk3-nonce-0123456789abcdef',
       emitCounter: () => {},
@@ -100,7 +101,7 @@ describe('render sweep: every distinct viewer until one executes', () => {
         },
       },
     }
-    const twins = await capturePrewriteTwins(host, 'alice')
+    const twins = await capturePrewriteTwins(host, 'alice', 'POST /comments')
     exchanges.push(
       exchange({
         exchangeId: 'write',

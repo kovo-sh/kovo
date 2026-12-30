@@ -47,6 +47,15 @@ export function isFlashFamilyModelId(model: string | undefined | null): boolean 
   )
 }
 
+/** Whether two profiles serve the same model: equal ids, or two providers' spellings of Flash. An unknown id never matches. */
+export function sameModelFamily(a?: string, b?: string): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    (a === b || (isFlashFamilyModelId(a) && isFlashFamilyModelId(b)))
+  )
+}
+
 /**
  * Default context window when a profile omits `contextWindow`: only the known 1M Flash family inherits
  * `DEFAULT_PROVIDER.contextWindow`; every other model gets the 200K unknown-model default (never a silent 1M).

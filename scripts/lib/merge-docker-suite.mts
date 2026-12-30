@@ -13,11 +13,18 @@
  * fails on an image its node lacks and never pulls one, so a missing image is checked first.
  *
  * The node ends the suite itself, with every process it started, before the wait here is over: the end of the wait stops
- * the transport only, and the suite's output would be lost. A container the suite started detached is the daemon's: the
- * suite's own cleanup removes those, and a suite that is ended runs none.
+ * the transport only, and the suite's output would be lost. What the suite started on the engine is the daemon's, and a
+ * suite that is ended runs no cleanup: once its processes are gone, the node removes what a gone process owns
+ * (docker-owner-sweep.mts). It does so before each suite as well, which then finds free addresses whatever an earlier run
+ * left. A sweep that fails is said and changes no verdict. No sweep runs while another suite does (`docker-suites.lock`): a
+ * case that kills an owner on purpose still needs what it left.
  *
  * The node passes the suite's output on while it runs, so what it printed is here whatever ends it; all of it goes to
  * stderr for a run without a pass, above the line that sums it up, and the check that asked keeps it (`keepLaneLog`).
+ *
+ * `--lane` says who asks. A landing holds the merge lock, so its pick is `critical`; a pre-queue check's is `low` and yields
+ * to a landing's that waits (pool-scheduler-priority.mts), whatever lane that check's own job has. Each routing line of the
+ * suite ends with `caller=<lane> suite=<file>`.
  *
  * `--require-kvm` (the suite's header carries `@landing-requires-kvm`, read by the caller): it boots real guests, so it runs
  * with `KOVO_REQUIRE_KVM_TESTS=1`, and a node without a usable `/dev/kvm` is no verdict (its cases would skip and pass).
@@ -46,13 +53,26 @@ import {
   runRowTool,
   toolFail,
 } from './merge-train-manifest-conflict.mts'
+import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
+
+/** Who asks for the suite, and the fleet lane of its pool pick. */
+const LANE_PRIORITY = {
+  landing: 'critical',
+  'pre-queue': 'low',
+} as const satisfies Readonly<Record<string, TicketPriority>>
+const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
+  v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
 /** The whole wait for a row tool, and the last tenth of it: half to end the suite, half to bring its output back. */
 const WAIT_SEC = KERNEL_REVIEW_CHILD_TIMEOUT_MS / 1000
 const KILL_AFTER_SEC = TRAIN_CHILD_KILL_AFTER_MS / 1000
+/** Of the half that brings the output back: until killed processes are gone, and for the sweep after a suite that was ended. */
+const STRAYS_GONE_SEC = KILL_AFTER_SEC / 6
+const END_SWEEP_SEC = KILL_AFTER_SEC / 2
 /** Starts the line that names each failed test and its cause; the suite's own last lines come before it. */
 const WHY_MARK = 'suite failed because: '
 
@@ -103,6 +123,17 @@ export const RUN_SUITE = [
   '  docker image inspect "$image" >/dev/null 2>&1 ||',
   `    { echo "image $image is missing on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   'done',
+  // `$@`: a command to run it under.
+  `end_sweep() { sweep timeout --signal=TERM --kill-after=1 ${END_SWEEP_SEC}; }`,
+  // Held shared while a suite runs, alone for a sweep; no process of a suite keeps it.
+  'mkdir -p ~/.cache/kovo && exec 8>>~/.cache/kovo/docker-suites.lock',
+  'sweep() {',
+  '  flock --exclusive --nonblock 8 || return 0',
+  '  local engines=(docker)',
+  '  [ "$podman" = 0 ] || engines+=(podman)',
+  '  "$@" node scripts/lib/docker-owner-sweep.mts "${engines[@]}" >&2 8>&- || echo "the owner sweep failed on $(hostname)" >&2',
+  '}',
+  'sweep; flock --shared 8',
   `limit=$(( \${${ROW_TOOL_DEADLINE_ENV}:-0} - EPOCHSECONDS - ${2 * KILL_AFTER_SEC} ))`,
   `[ "$limit" -gt 0 ] || { echo "no time left to run the suite on $(hostname)" >&2; exit ${INFRA_FAULT_EXIT}; }`,
   // A file, not a pipe: a process the suite leaves behind would hold the pipe open, and this shell with it.
@@ -115,16 +146,21 @@ export const RUN_SUITE = [
   '  for at in $(grep -lszxF -e "$mark" /proc/[0-9]*/environ); do',
   '    at="${at%/environ}"; kill -s KILL "${at#/proc/}" 2>/dev/null',
   '  done',
+  // A killed process owns its containers until it is gone.
+  `  for (( at = SECONDS + ${STRAYS_GONE_SEC}; SECONDS < at; )); do`,
+  '    grep -qszxF -e "$mark" /proc/[0-9]*/environ || return 0',
+  '    sleep 0.05',
+  '  done',
   '}',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
   `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
-  '  node --test "$suite" >"$log" 2>&1 &',
+  '  node --test "$suite" >"$log" 2>&1 8>&- &',
   'pid=$!; began=$SECONDS',
   // Ends by itself once the suite has, after a last read of the file.
-  'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 &',
+  'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 8>&- &',
   'shown=$!',
   // The dispatcher's abort reaches this shell's group; `timeout` leads one of its own and passes the signal on.
-  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; wait "$shown"; exit 143' TERM`,
+  `trap 'kill -s TERM "$pid" 2>/dev/null; wait "$pid"; end_strays; wait "$shown"; end_sweep; exit 143' TERM`,
   'wait "$pid"; rc=$?',
   'wait "$shown"',
   'out="$(<"$log")"',
@@ -132,6 +168,7 @@ export const RUN_SUITE = [
   // 124: ended by TERM at the limit; 137 past the limit: only KILL ended it. Any other 137 is the node's (out of memory).
   'if [ "$rc" = 124 ] || { [ "$rc" = 137 ] && [ $(( SECONDS - began )) -ge "$limit" ]; }; then',
   '  end_strays',
+  '  end_sweep',
   '  echo "the suite was ended after its $limit s on $(hostname)" >&2',
   // The node's own preparation (an image build) took most of the wait: the suite never had its time.
   `  [ $(( limit * 2 )) -ge ${WAIT_SEC} ] || exit ${INFRA_FAULT_EXIT}`,
@@ -233,6 +270,7 @@ function main(argv: readonly string[]): number {
   const { values } = parseArgs({
     args: [...argv],
     options: {
+      lane: { type: 'string' },
       root: { type: 'string' },
       images: { type: 'string' },
       'require-kvm': { type: 'boolean', default: false },
@@ -240,10 +278,11 @@ function main(argv: readonly string[]): number {
       test: { type: 'string' },
     },
   })
-  const { root, images, test } = values
-  if (!root || !images || !test)
+  const { lane, root, images, test } = values
+  if (!isLane(lane) || !root || !images || !test)
     throw new Error(
-      'usage: merge-docker-suite.mts --root <worktree> --images "<ref> ..." [--require-kvm] [--require-podman] --test <file>',
+      'usage: merge-docker-suite.mts --lane <landing|pre-queue> --root <worktree> --images "<ref> ..." ' +
+        '[--require-kvm] [--require-podman] --test <file>',
     )
   const refs = images.split(' ').filter(Boolean)
   const [kvm, podman] = [values['require-kvm'], values['require-podman']].map(on =>
@@ -261,8 +300,10 @@ function main(argv: readonly string[]): number {
   }
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
+  const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
+  const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
   const run = (avoid: string | null): RowToolOutcome => {
-    const out = runRowTool(tool, resolve(root), process.env, avoid)
+    const out = runRowTool(tool, resolve(root), env, avoid, route)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,

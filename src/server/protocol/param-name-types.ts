@@ -1,13 +1,31 @@
 /** The shapes of request parameter names, apart from the reader that mints them (`param-name.ts`) so a store can hold them. */
 import type { GraphqlOperationType } from '../core/graphql/lexer.ts'
 
-/** Where a parameter rides: a server reads `?role=` and a body `role` as different inputs. */
-export type ParamPlane = 'query' | 'body' | 'graphql_arg'
+/**
+ * Where a parameter rides: a server reads `?role=` and a body `role` as different inputs. A `header` name is lower case; the
+ * headers of a multipart part are named by their field (`file.filename`, `file.content-type`).
+ */
+export const PARAM_PLANES = ['query', 'body', 'graphql_arg', 'header', 'cookie'] as const
+export type ParamPlane = (typeof PARAM_PLANES)[number]
+
+/** What declared a parameter. `source_anchored`: a `file:line` of the repo holds the declaration. */
+export const PARAM_DECLARATION_SOURCES = [
+  'openapi',
+  'graphql',
+  'html_form',
+  'source_anchored',
+] as const
+export type ParamDeclarationSource = (typeof PARAM_DECLARATION_SOURCES)[number]
 
 export interface ParamName {
   readonly plane: ParamPlane
   /** As spelled on the wire (`ids[]` is not `ids`); a GraphQL argument is its schema path (`input.title`). */
   readonly name: string
+}
+
+/** A parameter the app declares, and everything that declares it (each source once, first-seen order). */
+export interface DeclaredParam extends ParamName {
+  readonly sources: readonly ParamDeclarationSource[]
 }
 
 /** The parameter names of one operation of a request. */

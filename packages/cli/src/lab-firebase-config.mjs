@@ -3,24 +3,27 @@
 //
 //   { "firebase": { "projectId": "my-app", "webKey": "AIza...", "authDomain": "my-app.firebaseapp.com",
 //                   "signInMethods": ["password", "emailLink"], "hideAddresses": true,
-//                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "ada", "claims": { "role": "admin" } }] } }
+//                   "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "ada", "claims": { "role": "admin" },
+//                                  "persona": { "privilege": "admin" } }] } }
 //
+// `persona` is for `kovo persona add --all-lab-accounts` (`lab-persona-labels.mjs`); the service never hears of it.
 // The web key is no secret: it stands in every page of such an app (https://firebase.google.com/docs/projects/api-keys). A key
 // of the user's service account never belongs here. No message repeats the web key or a password.
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { CHECK_ACCOUNT, firstUsers } from '../assets/lab-firebase/users.mjs'
+import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { isHostName, readManifestObject } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('../assets/lab-firebase/settings.mjs').FirstAccount} FirstAccount
  * @typedef {{ kind: 'on', block: Record<string, unknown>, projectId: string, webKey: string, authDomain: string,
  *   signInMethods: ('password' | 'emailLink')[], hideAddresses: boolean, accounts: FirstAccount[] }} FirebaseOn `block`: as the
- *   lab file has it
+ *   lab file has it, but for what it says of the accounts to Kovo alone: a change of that is none of the service
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string } | FirebaseOn} LabFirebase
  */
 
 const KEYS = ['projectId', 'webKey', 'authDomain', 'signInMethods', 'hideAddresses', 'accounts']
-const ACCOUNT_KEYS = ['email', 'password', 'id', 'name', 'claims', 'emailVerified', 'disabled']
+const ACCOUNT_KEYS = ['email', 'password', 'id', 'name', 'claims', 'emailVerified', 'disabled', 'persona']
 const METHODS = /** @type {const} */ (['password', 'emailLink'])
 
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
@@ -70,8 +73,9 @@ export function readLabFirebase(repo) {
   const both = [...googles, domain].find(host => outside.includes(host))
   if (both !== undefined)
     return invalid(` answers for ${both}, which externalServices also lists; Kovo never forwards such a host. Remove it there`)
+  const ofService = accounts.accounts.length === 0 ? block : { ...block, accounts: listed.map(({ persona: _, ...account }) => account) }
   return {
-    kind: 'on', block, projectId, webKey, authDomain: domain, signInMethods: [...new Set(signInMethods)], hideAddresses,
+    kind: 'on', block: ofService, projectId, webKey, authDomain: domain, signInMethods: [...new Set(signInMethods)], hideAddresses,
     accounts: accounts.accounts,
   }
 }
@@ -89,6 +93,8 @@ function readAccounts(listed) {
     const extra = Object.keys(account).find(key => !ACCOUNT_KEYS.includes(key))
     if (extra !== undefined) return invalid(`${at} has "${extra}"; an account takes ${ACCOUNT_KEYS.join(', ')}`)
     const { email, password, id, name, claims, emailVerified = true, disabled = false } = account
+    const labels = parsePersonaLabels(account.persona)
+    if (labels.kind === 'wrong') return invalid(`${at}${labels.why}`)
     if (id !== undefined && !(isText(id) && id.length <= 128)) return invalid(`${at}.id must be a text of 1 to 128 characters`)
     if (name !== undefined && !isText(name)) return invalid(`${at}.name must be a text`)
     if (claims !== undefined && !isObject(claims)) return invalid(`${at}.claims must be an object`)
@@ -112,4 +118,20 @@ function readAccounts(listed) {
     accounts.push(first)
   }
   return { kind: 'accounts', accounts }
+}
+
+/**
+ * The accounts of `firebase.accounts` that can sign in, for `kovo persona add --all-lab-accounts`; none without the block. An account
+ * that the lab file disables is there to be refused.
+ * @param {string} repo host path
+ * @returns {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] } | { kind: 'invalid', reason: string }}
+ */
+export function labFirebaseAccounts(repo) {
+  const firebase = readLabFirebase(repo)
+  if (firebase.kind === 'invalid') return firebase
+  if (firebase.kind === 'off') return { kind: 'accounts', accounts: [] }
+  const read = readManifestObject(repo)
+  if (read.kind === 'invalid') return read
+  const listed = read.value.firebase.accounts ?? []
+  return { kind: 'accounts', accounts: listed.filter((/** @type {{ disabled?: boolean }} */ { disabled }) => disabled !== true) }
 }

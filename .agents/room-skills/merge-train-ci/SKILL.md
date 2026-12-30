@@ -49,22 +49,21 @@ Publish them in one `<pino-live>` doc ([Write for Pino](../room-manager/SKILL.md
   `merge-queue-daemon.mjs --status` reports every open P0's age, owner stream, claim state, and `last_error`. Landing a
   fix-forward commit with the `Fixes-post-merge: <id>` trailer auto-closes the P0 (`POST_MERGE_P0_CLOSED`); The consumer
   retries unowned, dead and stalled claims with backoff (`P0_RETRY id=… next_in=…`). Merge Ops steps in when a P0
-  shows `next_in=never` or approaches `60 min` open age.
+  shows `next_in=never` or `claim=needs_owner`, or approaches `60 min` open age.
 
 ## 2. Operate loop (every tick)
 
 1. Drain: every failed entry gets exactly one owner (its dispatcher, the orphan sweeper, or Merge Ops).
 2. Triage by failure class, not by branch: `MAIN_RED` → fix main first; `CONFLICT` → rebase repair; `GATE_FAILED` → real
    vs flake (merge-batch re-runs on main, never quarantines, and dispatches one `fix-flaky-*` worker; step in only when `--status` shows no live owner. `owner=load_only` means the test has only timed out since its last fix: leave it, `@perf-velocity-ops` shortens it, and one real failure brings the fix worker back); `BLOCKED_KERNEL_REVIEW` → kernel repair lane;
-   `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never` or age breaches). A paused P0
+   `POST_MERGE_P0` → §1 auto-ownership (triage only `next_in=never`, `claim=needs_owner` or age breaches). A paused P0
    counts as owned only while the stream named in its pause is running; judge ownership by attempt count and last worker
    outcome, not just a live claim. Past 60 min with no running stream, Merge Ops dispatches the fix itself or posts a
    decision card. The pause file `<state>/post-merge-p0-defer.json` belongs to `@coordinator`; Merge Ops never
    hand-edits it (a hand-written pause makes the dispatcher and queue supersede the fix stream it names). To stop a fix
    loop, dispatch a wider fix or post a decision card. Route per routing ladder (Codex `sol` (local or a `codexAttested` node) for mechanical
    non-kernel; Opus for kernel / repeats). **Counts before blame:** call a worker host or test unhealthy only with
-   per-host failure counts per gate run over a stated window (e.g. `node scripts/lib/gate-worker-health.mts --status`;
-   sharded gates count under `sharded`). Two incidents alone are not evidence.
+   per-host failure counts per gate run over a stated window (e.g. `node scripts/lib/gate-worker-health.mts --status`). Two incidents alone are not evidence.
 3. Same failure class twice in a day → stop patching branches, fix the class at the source ([AGENTS.md systemic fix 6](../../../AGENTS.md#systemic-fixes-over-point-patches)).
 
 ## 3. Train stall runbook (act first)

@@ -10,6 +10,9 @@ import { type App, serve } from '../shared/app.ts'
 
 const WRONG_PASSWORDS_IN_A_ROW = 5
 const LOCKED_MINUTES = 15
+const LOCKED =
+  `Too many wrong passwords for this username. Nobody can sign in with it for up to ${LOCKED_MINUTES} minutes. ` +
+  'Browsers that are already signed in stay signed in.'
 
 export const app: App = context => {
   const { db, now } = context
@@ -24,8 +27,7 @@ export const app: App = context => {
     const wrong = db
       .prepare('SELECT count, locked_until AS until FROM wrong_passwords WHERE username = ?')
       .get(username)
-    if (Number(wrong?.until ?? 0) > now())
-      return { kind: 'refused', status: 429, message: 'Too many wrong passwords. Try again later.' }
+    if (Number(wrong?.until ?? 0) > now()) return { kind: 'refused', status: 429, message: LOCKED }
     const result = accounts.checkPassword(username, password)
     if (result.kind === 'user') {
       db.prepare('DELETE FROM wrong_passwords WHERE username = ?').run(username)
@@ -38,8 +40,6 @@ export const app: App = context => {
       locks ? 0 : count,
       locks ? now() + LOCKED_MINUTES * 60_000 : 0,
     )
-    const user = locks ? accounts.byUsername(username) : null
-    if (user !== null) accounts.endAllSessions(user)
     return result
   }
 

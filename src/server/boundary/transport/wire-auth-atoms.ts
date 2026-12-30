@@ -25,7 +25,7 @@
  *
  * Both registries are run-keyed and released by the broker's `disposeRun`.
  */
-import { createHash, createHmac, randomBytes, randomInt } from 'node:crypto'
+import { createHash, createHmac, randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
@@ -36,7 +36,6 @@ import {
 } from '../../core/http/html-wire-codec.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { joinedHeaderValue } from '../egress/wire-header-value.ts'
-import { parseCompactJws } from './broker-wire-custody.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
@@ -159,42 +158,6 @@ const HMAC_DOMAIN = 'kovo-wire-auth-atom:v1\0'
 /** Separation tag of the {@link HmacDomainId} commitment (distinct from every value HMAC's tag). */
 const ARM_DOMAIN = 'kovo-arm-identity-hmac-domain:v1\0'
 
-const LOWER = 'abcdefghijklmnopqrstuvwxyz'
-const DIGITS = '0123456789'
-/** The shortest random tail a decoy keeps behind a public prefix (`sk_live_`, `ghp_`, a key id). */
-const MIN_DECOY_TAIL_CHARS = 16
-
-/**
- * A wrong credential that parses like `source`: a compact JWS keeps its header and claims under random signature bytes of
- * the same length; any other token keeps its length, separators and public prefix, each letter or digit behind it redrawn
- * from its own class (hex stays hex).
- */
-function sameFormatDecoy(source: string): string {
-  const jws = parseCompactJws(source)
-  if (jws !== null && jws.signatureBytes > 0) {
-    const signature = randomBytes(jws.signatureBytes).toString('base64url')
-    return `${source.slice(0, source.lastIndexOf('.') + 1)}${signature}`
-  }
-  let cut = 0
-  for (let i = 0; i <= source.length - MIN_DECOY_TAIL_CHARS; i += 1)
-    if (i > 0 && '_-.:'.includes(source[i - 1]!)) cut = i
-  const tail = source.slice(cut)
-  const isLetter = (c: string): boolean => LOWER.includes(c.toLowerCase())
-  const letters = [...tail].filter(isLetter)
-  const alphabet = letters.every(c => 'abcdef'.includes(c.toLowerCase())) ? 'abcdef' : LOWER
-  const drawOther = (from: string, c: string): string => {
-    const others = [...from].filter(o => o !== c)
-    return others[randomInt(others.length)]!
-  }
-  const redrawn = [...tail].map(c => {
-    if (DIGITS.includes(c)) return drawOther(DIGITS, c)
-    if (!isLetter(c)) return c
-    const lower = drawOther(alphabet, c.toLowerCase())
-    return c === c.toLowerCase() ? lower : lower.toUpperCase()
-  })
-  return source.slice(0, cut) + redrawn.join('')
-}
-
 /**
  * Run-scoped broker custody: per-run HMAC keys, the host JWS derivation ledger, and the DJ-7 S2 guest / principal
  * provenance ledgers (module doc).
@@ -283,15 +246,7 @@ export class BrokerWireAuthCustody {
     return true
   }
 
-  /** Mint and record a wrong stand-in for `source` in the same format ({@link sameFormatDecoy}). */
-  deriveCredentialDecoy(runKey: string, source: string): string {
-    const decoy = sameFormatDecoy(source)
-    if (!this.registerDerivedJws(runKey, decoy, source))
-      throw new TypeError('credential decoy: the source has no character to replace')
-    return decoy
-  }
-
-  /** Whether `digestSha256` (hex SHA-256 of a compact JWS or decoy) is a host derivation of this run. */
+  /** Whether `digestSha256` (hex SHA-256 of a compact JWS) is a host derivation of this run. */
   isDerivedJws(runKey: string, digestSha256: string): boolean {
     return this.#derived.get(runKey)?.has(digestSha256) === true
   }

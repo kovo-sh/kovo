@@ -32,6 +32,8 @@ const newRound = (): RoundState =>
     explore: true,
     mints: new Map(),
     canaries: [],
+    exchanges: [],
+    secretCustody: [],
     deferred: [] as (() => void)[],
     seq: 0,
   }) as unknown as RoundState
@@ -85,6 +87,7 @@ function fixture() {
     runId: 'run-c104a-password-canary',
     personaMap: new Map([[SHARED, { id: SHARED }]]),
     hostPersonaSessions: sessions,
+    evidence: { kind: 'unbound', reason: 'test records no fact log' },
     onCounter: (c: string) => counters.push(c),
   } as unknown as ProveHostCore
   return { core, state, counters }

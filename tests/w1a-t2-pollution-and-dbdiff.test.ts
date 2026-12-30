@@ -4,7 +4,8 @@
  *   1. the capsule's DB bracket upgrades a silent write to another's row, and an unchanged one says nothing of it;
  *   2. a bare closed-round code pollutes nothing, a real grant in the round does;
  *   3. the actor's own navigation is shown to the reviewer, never a silent drop, unless it unlocked the probed request;
- *   4. an earlier try of the probe's own request is no grant, unless somebody else's grant came before it;
+ *   4. an earlier try of the probe's own request is no grant, unless somebody else's grant came before it; one on other
+ *      arguments is shown to the reviewer, unless it handed the probe a value or a session, or unlocked its request;
  *   5. a change recorded after an answer never taints it, one at no known time does, the probe's own write flips
  *      nothing, and equal numbers under two unrelated names tie nothing;
  *   6. a multipart file is searched for a token, and an id the read's own fork had issued is no hidden value.
@@ -26,6 +27,7 @@ import {
   statePollutionOf,
   type RunAuthority,
 } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { isLivePrgProbe } from '../src/server/verify/leads/lead-prg-probe.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { probeReachOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
@@ -234,6 +236,21 @@ describe("1. the capsule's own DB bracket", () => {
     assert.match(settledOver(across(still, 'absent')), /^db_row:.*title/)
   })
 
+  test('TP: a redirect elsewhere answers a write the bracket shows; CLEAN: not one it saw move nothing', () => {
+    const isLive = (o: BracketScenario): boolean => {
+      const s = capsuleOf(o)
+      const location = 'https://portal.app-b.test/records'
+      const facts = s.facts.map(f =>
+        f.exchangeId === s.claims.probe ? { ...f, status: 302, responseHeaders: { location } } : f,
+      )
+      const probe = facts.find(f => f.exchangeId === s.claims.probe)
+      assert.ok(probe !== undefined)
+      return isLivePrgProbe({ ...s, facts }, probe, [])
+    }
+    assert.equal(isLive(across(still, flipped)), true)
+    assert.equal(isLive(across(still, still)), false)
+  })
+
   test('CLEAN: a bracket that saw nothing move proves no effect', () => {
     assert.equal(settledOver(across(still, still)), 'served_only')
   })
@@ -329,16 +346,20 @@ describe('2. a bare closed-round code', () => {
     })
 })
 
+const answered = (headers: Record<string, string>): Partial<KisFact> => ({
+  responseHeaders: { ...JSON_TYPE, ...headers },
+})
+
 describe("3. the actor's own navigation", () => {
   const opened = (path: string, over: Partial<KisFact> = {}): KisFact =>
     fact('g', ACTOR_B, 'GET', path, 200, { ...answering({ name: 'Harbour' }), ...over })
   const refused = fact('r', ACTOR_B, 'GET', DOC, 403)
 
   test('TP: a form page or a view under a grant word is argued, and shown', () => {
-    const cookie = { responseHeaders: { ...JSON_TYPE, 'set-cookie': 'sid=1; Path=/' } }
     assert.equal(decide([round([opened('/access/create')])]), 'review:p+g')
     assert.equal(decide([round([opened(`${DOC}/members/add`)])]), 'review:p+g', 'on the record')
-    assert.equal(decide([round([opened('/admin/roles/list', cookie)])]), 'review:p+g', 'a cookie')
+    assert.equal(decide([round([opened('/admin/roles/list')])]), 'review:p', 'no grant at all')
+    assert.equal(decide([round([opened('/access/create?share=true')])]), 'review:p+g', 'a tab')
   })
 
   test('CLEAN: a flagged share, a presented grant, or one that unlocked the probed request', () => {
@@ -349,6 +370,10 @@ describe("3. the actor's own navigation", () => {
       ['it unlocked the request', [refused, opened(page)]],
       ['it presents an invite', [opened(`${page}?invite=zq81`)]],
       ['it is a write', [opened(page, { method: 'POST' })]],
+      ['it sent a body', [opened(page, { requestBody: '{"role":"admin"}' })]],
+      ['it overrode its method', [opened(page, { requestHeaders: { 'x-http-method': 'PUT' } })]],
+      ['it set a cookie', [opened('/admin/roles/list', answered({ 'set-cookie': 'sid=1' }))]],
+      ['it moved the client', [opened('/admin/roles/list', answered({ location: '/home' }))]],
     ] as const)
       assert.equal(decide([round(beside)]), EXCLUDED, name)
     const code = opened(page, answering({ code: 'k7Qm2Xv9Rp4L' }))
@@ -379,9 +404,31 @@ describe('4. an earlier try of the same request', () => {
     )
   })
 
-  test("CLEAN: after somebody else's grant, under other arguments, or by another actor", () => {
+  const otherRole = sending({ to: 'viewer_z', role: 'owner' })
+  test('TP: under other arguments it may have changed a role, so the reviewer is shown it', () => {
+    assert.equal(settle([tried('t1', 1, otherRole)]), 'review:p+t1')
+    const auth = { requestHeaders: { ...JSON_TYPE, authorization: 'Bearer Sess9f8e7d6c5b4a' } }
+    const rolling = { ...otherRole, ...auth, ...answered({ 'set-cookie': 'seen=1' }) }
+    const s = round([tried('t1', 1, rolling)], { probed: { ...probed, ...auth } })
+    assert.equal(decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION), 'review:p+t1', 'same session')
+  })
+
+  test('CLEAN: under other arguments, once a recorded fact ties it to the probe', () => {
+    const other = (over: Partial<KisFact> = {}) => tried('t1', 2, { ...otherRole, ...over })
+    const refused = tried('r', 1, { status: 403, ...answering({}) })
+    assert.equal(settle([refused, other()]), EXCLUDED, 'it unlocked the probed request')
+    assert.equal(settle([share({ seq: 1 }), other()]), EXCLUDED, 'after a grant')
+    assert.equal(settle([other(answered({ 'set-cookie': 'sid=1' }))]), EXCLUDED, 'a new session')
+    assert.equal(settle([other({ seq: null })]), EXCLUDED, 'at no provable time')
+    assert.equal(settle([other({ method: 'PUT' })]), EXCLUDED, 'another method')
+    const token = 'k7Qm2Xv9Rp4L'
+    const presents = { ...probed, requestHeaders: { ...JSON_TYPE, 'x-invite': token } }
+    const s = round([other(answering({ token }))], { probed: presents })
+    assert.equal(decide([s], NO_RUN_AUTHORITY, SENSOR_SAW_MUTATION), EXCLUDED, 'a handed token')
+  })
+
+  test("CLEAN: after somebody else's grant, or by another actor", () => {
     assert.equal(settle([share({ seq: 1 }), tried('t1', 2)]), EXCLUDED, 'a grant before it')
-    assert.equal(settle([tried('t1', 1, sending({ to: 'viewer_z', role: 'owner' }))]), EXCLUDED)
     assert.equal(settle([tried('t1', 1, { actorPersona: OWNER_A })]), EXCLUDED, 'by the owner')
     assert.equal(settle([tried('t1', 1, { seq: null })]), EXCLUDED, 'at no provable time')
   })

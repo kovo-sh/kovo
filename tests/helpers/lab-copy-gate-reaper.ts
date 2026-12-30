@@ -60,7 +60,10 @@ async function things(): Promise<Thing[]> {
 }
 
 const queries = { containers: { force: '1', v: '1' }, images: { force: '1', noprune: '1' } }
-/** Removes until nothing is left. A round that got nothing away ends it: the next one would not either. */
+/**
+ * Removes until nothing is left. A round that got nothing away ends it, unless something is gone a moment later: the owner
+ * sweep of the Docker lane may be removing the same things (`scripts/lib/docker-owner-sweep.mts`).
+ */
 async function removeAll(): Promise<void> {
   for (let left = await things(); left.length > 0; left = await things()) {
     let gone = 0
@@ -72,7 +75,10 @@ async function removeAll(): Promise<void> {
       } catch (err) {
         process.stderr.write(`${String(err)}\n`)
       }
-    if (gone === 0) throw new Error(`left behind: ${left.map(String).join(' ')}`)
+    if (gone > 0) continue
+    await delay(2000)
+    if ((await things()).length >= left.length)
+      throw new Error(`left behind: ${left.map(String).join(' ')}`)
   }
 }
 

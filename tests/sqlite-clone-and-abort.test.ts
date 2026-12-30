@@ -1,5 +1,5 @@
 /**
- * P33 (`<5s`, `$0`): the `S_0` clone of a live volume races the live app, and a cancelled checkout is not a lab failure.
+ * P33 (`<5s`, `$0`): a clone of a volume something still writes is no clone, and a cancelled checkout is not a lab failure.
  *  1. Files vanish from a data dir while the real clone path copies it through the real engine runner; only the
  *     container CLI is a PATH shim, which runs the real `cp`. The shim splits `cp`'s own walk in two (list the source,
  *     then copy what was listed), so a removal lands in the race window on every run.
@@ -59,8 +59,6 @@ while (!fs.existsSync(path.join(dir, 'go'))) Atomics.wait(wait, 0, 0, 5)
 const out = spawnSync('cp', ['-a', '--', ...listed.map(f => vol(src.source) + '/./' + f), vol(dst.source) + '/'],
   { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
 const err = (out.stderr.replaceAll(vol(src.source), src.target).replaceAll(vol(dst.source), dst.target))
-const noise = path.join(dir, 'noise')
-if (fs.existsSync(noise)) fs.writeSync(2, fs.readFileSync(noise))
 fs.writeSync(2, err)
 const forced = path.join(dir, 'exit')
 process.exit(fs.existsSync(forced) ? Number(fs.readFileSync(forced, 'utf8')) : out.status)
@@ -112,11 +110,6 @@ function bench(t: TestContext): Bench {
           imageName: 'app-a:latest',
           labels: [],
           context: 'p33 clone',
-          content: {
-            kind: 'sqlite_fork',
-            liveFile: '/app/data/app.sqlite',
-            forkFile: '/app/data/s0.sqlite',
-          },
         },
         signal,
       )
@@ -140,7 +133,7 @@ function bench(t: TestContext): Bench {
 const JOURNAL = 'app.sqlite-wal'
 
 describe('volume clone vs. a live SQLite app', () => {
-  it('a vanished journal of the live file or S_0 snapshot of another run is fine; any other file fails the clone', async t => {
+  it('any file that vanishes while it is copied fails the clone, a journal or an older snapshot too', async t => {
     const clones = (names: readonly string[]) => {
       const b = bench(t)
       for (const name of names) writeFileSync(join(b.live, name), 'x')
@@ -148,39 +141,20 @@ describe('volume clone vs. a live SQLite app', () => {
         for (const name of names) rmSync(join(b.live, name))
       })
     }
+    await clones([])
     const minted = `kovo-s0-${'0f'.repeat(8)}.sqlite`
-    for (const names of [[JOURNAL], [minted], [`${minted}-journal`, minted, JOURNAL]])
-      await clones(names)
-    const nearMiss = 'kovo-s0-notes.sqlite'
-    for (const names of [
-      ['app.key'],
-      ['app.key', JOURNAL],
-      ['app.key', minted],
-      ['notes.sqlite-wal'],
-      [nearMiss],
-    ])
+    for (const name of [JOURNAL, minted, 'app.key', 'notes.sqlite-wal'])
       await assert.rejects(
-        clones(names),
-        (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(names[0]!),
+        clones([name]),
+        (err: unknown) => err instanceof LabVolumeCloneError && err.message.includes(name),
       )
   })
 
-  it('a cp killed after it named only the vanished journal is a partial copy, never a clone', async t => {
+  it('a killed cp is never a clone', async t => {
     const b = bench(t)
-    writeFileSync(join(b.live, JOURNAL), 'x')
     writeFileSync(join(b.dir, 'exit'), '137')
     await assert.rejects(
-      b.clone(() => rmSync(join(b.live, JOURNAL))),
-      LabVolumeCloneError,
-    )
-  })
-
-  it('any other stderr line beside the vanished journal fails the clone', async t => {
-    const b = bench(t)
-    writeFileSync(join(b.live, JOURNAL), 'x')
-    writeFileSync(join(b.dir, 'noise'), 'engine: write error\n')
-    await assert.rejects(
-      b.clone(() => rmSync(join(b.live, JOURNAL))),
+      b.clone(() => {}),
       LabVolumeCloneError,
     )
   })

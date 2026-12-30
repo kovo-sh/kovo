@@ -15,6 +15,7 @@ import { liveHostRuntime, type HostRuntime } from '../core/fx/host-runtime.ts'
 import { redact } from '../redact.ts'
 import { LoopReader, type LoopPhase } from './loop-timeline-reader.ts'
 import { LOOP_EVENT_KINDS } from './loop-timeline.ts'
+import { NO_TRANSCRIPTS, type ReviewTurnKindOf } from './post-loop-review-pieces.ts'
 import {
   buildPostLoopPhase,
   POST_LOOP_EVENT_KINDS,
@@ -539,16 +540,17 @@ function stepState(children: readonly AtomicRow[], blocked: boolean): StepRow['s
 
 /**
  * The three-phase tree. `runIsExecuting` is false for a paused or finished run. `clean` redacts post-loop texts once
- * more before they are served.
+ * more before they are served; `kindOf` reads what a saved turn of a post-loop reviewer did.
  */
 export function buildRunTimeline(
   events: readonly RunTimelineEvent[],
   runIsExecuting: boolean,
   clean: (text: string) => string = text => redact(text),
+  kindOf: ReviewTurnKindOf = NO_TRANSCRIPTS,
 ): RunTimeline {
   const { steps: stored, lostWrites, unreadableRecords } = readRecords(events)
   const loop = new LoopReader(events, runIsExecuting)
-  const postLoop = buildPostLoopPhase(events, clean, runIsExecuting)
+  const postLoop = buildPostLoopPhase(events, clean, runIsExecuting, kindOf)
   const rows = atomicRows(stored, runIsExecuting)
   const rowsOf = (key: Turn0StepKey) => rows.filter(row => ATOMIC_STEPS[row.kind].step === key)
   const blocked = signInNeverPassed(rowsOf('persona_auth'))

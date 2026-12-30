@@ -23,7 +23,6 @@ import {
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
 import { showsSealedCredential } from '../replay/kis-fingerprint.ts'
-import { flipped } from './anonymous-write-effect.ts'
 import {
   askedKeyOf,
   inFlippedFamily,
@@ -31,10 +30,16 @@ import {
   type AuthorityRecord,
 } from './authority-flips.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
-import { handedNothingTo } from './fork-universe-scope.ts'
+import { handedNothingTo, NO_OWN_STATE } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
 import { namingIdentitiesOf, recordedPrincipalIdsOf } from './prober-recipient.ts'
-import { pathIdsOf, readWindowsOf, sentScalarsOf, type ReadWindow } from './readback-delta.ts'
+import {
+  flipped,
+  pathIdsOf,
+  readWindowsOf,
+  sentScalarsOf,
+  type ReadWindow,
+} from './readback-delta.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -165,11 +170,11 @@ export function opensAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact
   return window !== null && isAloneInCapsule(snapshot, window, () => true)
 }
 
+/** A flip that refused by status or type is a policy line whatever its method: a protocol read may be sent over `POST`. */
 const isFlipOf =
   ({ before, after }: ReadWindow) =>
   (flip: AuthorityFlip): boolean =>
     flip.direction === 'granted' &&
-    flip.reach === 'resource_family' &&
     flip.refusedExchangeId === before.exchangeId &&
     flip.servedExchangeId === after.exchangeId
 
@@ -258,6 +263,6 @@ export function issuancesBehind(
       !cited.has(f.exchangeId) &&
       outcomeIsOk(foldStatus(f.status)) &&
       !surelyBefore(cause, f, !runWide.has(f.exchangeId)) &&
-      !handedNothingTo(f, cause, routes),
+      !handedNothingTo(f, cause, routes, NO_OWN_STATE),
   )
 }

@@ -32,11 +32,7 @@ import type {
 } from './pre-enqueue-check.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import type { CheckedTsc } from './pre-enqueue-tree-result.mts'
-import {
-  bundleMissingFor,
-  PRODUCTION_BUNDLE,
-  selectPreEnqueueTests,
-} from './preflight-test-select.ts'
+import { bundleMissingFor, PRODUCTION_BUNDLE } from './production-bundle.mts'
 
 type Env = NodeJS.ProcessEnv
 export const PRE_ENQUEUE_TSC_TIMEOUT_MS = 120_000
@@ -96,7 +92,8 @@ function fastTestFailure(output: string): Pick<PreEnqueueFailure, 'failedFiles' 
 type TreeCheckDeps = PreEnqueueDeps & {
   git: NonNullable<PreEnqueueDeps['git']>
   warmBuildInfo?: string
-  tests?: readonly string[]
+  /** The suites to run, selected by the caller (pre-enqueue-test-scope.mts): this check never selects any. */
+  tests: readonly string[]
   /**
    * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
    * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
@@ -195,9 +192,8 @@ function checkMergedTreeTimed(
     return conclusive({ ok: false, ...recall.value, ...stats(0, 0, 'recall-ratchet') })
   if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
     deps.shard.checksPassed(tscSkip ?? 'ok')
-  const { tests, selection } = deps.tests
-    ? { tests: [...deps.tests], selection: `pin-only: ${deps.tests.length} file(s)` }
-    : clock.time('plan', () => selectPreEnqueueTests(wt, prep.changedFiles, childEnv))
+  const tests = [...deps.tests]
+  const selection = `pin-only: ${tests.length} file(s)`
   const tscState = tscSkip ?? 'ok'
   // An empty pass still attests its suite list: `ran: []` is shard 1's checks-only receipt (its handed files are none).
   if (tests.length === 0)

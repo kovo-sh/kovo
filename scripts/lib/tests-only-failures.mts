@@ -8,8 +8,8 @@
  * passed than total cases, or none at all. A receipt without rows (an older checkout, or a red run that names no file)
  * leaves every file open.
  *
- * Not seen: a skipped `describe` block beside cases that passed. `parseTapOutput` drops it before the runner counts, so
- * such a file reads as fully run until the runner's row carries `skipped` with those blocks counted in.
+ * A skipped `describe` block counts as one skipped case, however many cases it holds: node:test never names them. So a
+ * file with such a block beside cases that passed stays open too.
  *
  * Record: `<state dir>/tests-only-second-runs.jsonl`, append-only, one row per file that failed only on the tests-only
  * machine or skipped cases there (`SecondRunRow`). It is no flake ledger: no timeout or flake rate reads it. A file with

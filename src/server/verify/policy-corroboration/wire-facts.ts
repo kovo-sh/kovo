@@ -29,6 +29,7 @@ export {
   maskMinted,
   objectArgsOf,
   probedObjectOf,
+  restWitnessArgsKeyOf,
   argumentValuesOf,
   namesProbedObject,
   graphqlDocumentsOf,
@@ -51,6 +52,7 @@ export {
 export {
   servesAnonymously,
   publicServeRefutes,
+  objectExposureOf,
   probedObjectServedAnonymously,
   servesProbeAnonymously,
 } from './wire-public-serving.ts'

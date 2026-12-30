@@ -22,14 +22,14 @@ Ask the user with **one cohesive `<pino-action>` XML card** per independent deci
 
 ```xml
 <pino-action
-  tag="RELEASE-2"
-  context="KVM smoke passed on main; ready to cut a release."
-  question="Which release channel should we ship?"
-  supersedes="RELEASE"
+  tag="SOAK-2"
+  context="KVM smoke passed on main; the soak has not run yet."
+  question="How should we start the soak?"
+  supersedes="SOAK"
 >
-  <option key="a" title="Prerelease now, :latest after soak" recommended>Cut -rc.1 now (~10m), run soak, then promote by digest. Reversible before promotion.</option>
-  <option key="b" title="Review PR #123 first" kind="link" url="https://github.com/kovo-sh/kovo/pull/123">Inspect the release diff before tagging.</option>
-  <option key="c" title="Merge agents/foo first" kind="command" cmd="scripts/merge-stream.sh agents/foo">Fold the pending fix before cutting the build.</option>
+  <option key="a" title="Start the soak now" recommended>Takes ~45m on remote workers. Can be stopped at any time.</option>
+  <option key="b" title="Review PR #123 first" kind="link" url="https://github.com/kovo-sh/kovo/pull/123">Inspect the diff before the soak.</option>
+  <option key="c" title="Merge agents/foo first" kind="command" cmd="scripts/merge-stream.sh agents/foo">Fold the pending fix in before the soak.</option>
 </pino-action>
 
 <pino-action

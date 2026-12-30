@@ -138,8 +138,6 @@ export function kernelRepo(t: TestContext) {
       if (cmd === 'git') return spawnSync(cmd, args, { ...opts, env })
       if (args[0] === 'scripts/check-kernel-review.ts')
         return node([CHECKER, '--root', repo, ...args.slice(1)], opts)
-      if (args[0] === 'scripts/lib/kernel-format-equivalence.ts')
-        return node([join(REPO_ROOT, args[0]), ...args.slice(1)], opts)
       if (args.includes('train-parity')) return node([...args, '--script', CHECKER], opts)
       if (args[0]?.endsWith('kernel-review-repro-gate-cli.mts')) return node(args, opts)
       if (args.includes('--update-baseline')) return node(args, opts) // the repo's own (planted) fuzzer

@@ -29,7 +29,6 @@ import type {
   LaunchedLabService,
   LaunchLabServiceParams,
 } from './lab-runner-types.ts'
-import type { LabVolumeCloneContent } from './lab-fork-volume-clone.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   type LabPatchRebuildOutcome,
@@ -120,7 +119,6 @@ export interface LabPrimaryVolumePort {
   /**
    * Creates a fresh labelled data volume holding a copy of `fromVolume`, made by an unprivileged `--network none`
    * helper on `imageName`; returns the primary data that mounts it. Removes its own volume on failure.
-   * `content` says what the copy holds (`copyIntoLabVolumeClone`).
    */
   clone(
     runId: string,
@@ -128,7 +126,6 @@ export interface LabPrimaryVolumePort {
     fromVolume: string,
     imageName: string,
     signal: AbortSignal | undefined,
-    content: LabVolumeCloneContent,
   ): Promise<LabPrimaryVolume>
 }
 
@@ -206,7 +203,7 @@ function volumeCloneSwap(
     },
     cloneVolume: async from => {
       clone = {
-        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal, { kind: 'whole' })),
+        ...(await ctx.volumes.clone(runId, data, from, swap.prevImage, signal)),
         baselineVolume,
       }
       activeRun().volumes.push(clone.volumeName)

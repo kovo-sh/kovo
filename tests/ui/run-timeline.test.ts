@@ -380,7 +380,7 @@ test('run timeline page', async t => {
       prover,
     ])
     await row('w1 finder').getByText('stopped by the Root').waitFor()
-    await row('w2 prover').getByText('has failure').waitFor()
+    await row('w2 prover').getByText('failed', { exact: true }).waitFor()
     assert.equal(await page.locator('[data-row] [data-bar]').count(), 4)
     await checkLayout('agents')
 

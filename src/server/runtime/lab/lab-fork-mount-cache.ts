@@ -1,6 +1,6 @@
 /**
  * What the container engine never changes about a container while its id exists (`layer: runtime`, read by
- * `lab-fork-pg-mounts.ts` and `lab-fork-netns-peers.ts`): its labels, mounts and network mode, fixed when it is
+ * `lab-fork-pg-mounts.ts`): its labels, mounts and network mode, fixed when it is
  * created, plus whether the engine runs on this host. Every fork admission asks for them again, so one
  * {@link LabForkMountCache} per coordinator answers all but the first.
  *
@@ -8,7 +8,7 @@
  *     (`docker rename`), so it only ever labels a diagnostic. A settled {@link EngineLocality} is kept too; one that did
  *     not settle is a fault of the moment and is asked again.
  *   - Never kept: a container's state, its network endpoints, volume documents, canonical host paths and any verdict
- *     drawn from them (`writerFreeVolumes`, a mount share). Callers read those from the engine or the host each time.
+ *     drawn from them (a closed stack, a mount share). Callers read those from the engine or the host each time.
  *   - Never trusted for existence: the caller lists the engine's containers first (`ps --all`) and hands that listing to
  *     {@link LabForkMountCache.retainListed}, which forgets every container that left. The map is so bounded by what the
  *     engine holds.

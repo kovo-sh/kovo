@@ -53,6 +53,7 @@ export function AgentChat({
   timeline,
   now,
   turn,
+  part,
   coveredBy,
   stepHref,
   onOpenStep: openStep,
@@ -66,8 +67,13 @@ export function AgentChat({
   title: string
   timeline: RunTimeline
   now: number
-  /** The turn to open at; null opens at the newest. Read once: from then on the chat reports the turn in view. */
+  /**
+   * The turn to open at; null opens at the newest. Read once for that: from then on the chat reports the turn in view, and
+   * comes back here with it. That turn is marked if it failed.
+   */
   turn: number | null
+  /** The part to open at, before the turn; null for none, and passed over when the chat does not show it. Read once. */
+  part: string | null
   /** The step shown over the chat, if any. The chat stays as it is under it, for the way back. */
   coveredBy: string | null
   onTurnChange: (turn: number) => void
@@ -81,12 +87,13 @@ export function AgentChat({
   /** Whether the next change keeps the newest turn in view. */
   const following = useRef(false)
   const jumping = useRef(false)
-  /** The turn to open at, until the reader scrolls: turns that load around it must not push it away. */
-  const aiming = useRef(turn)
+  /** Where to open, until the reader scrolls: turns that load around it must not push it away. */
+  const aiming = useRef(turn === null && part === null ? null : { turn, part })
   /** The turn being read and where it was, so what is added above it does not move it. */
   const anchor = useRef({ position: 0, top: 0 })
   const ownScrollTop = useRef(-1)
-  const reported = useRef(turn)
+  /** The URL still names the part until a turn is reported. */
+  const reported = useRef(part === null ? turn : null)
   const reportTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const [atNewest, setAtNewest] = useState(true)
 
@@ -97,6 +104,11 @@ export function AgentChat({
   /** The turns on screen now, for what runs between two renders. */
   const shownTurns = useRef<readonly ChatTurn[]>([])
   const topOf = (position: number) => turnNodes.current.get(position)?.offsetTop ?? 0
+  const aimedPart = () => {
+    const name = aiming.current?.part ?? null
+    if (name === null) return null
+    return scroller.current?.querySelector<HTMLElement>(`[data-part="${CSS.escape(name)}"]`) ?? null
+  }
   /** The turn at the top edge. */
   const turnInView = () => {
     const readingAt = (scroller.current?.scrollTop ?? 0) + 1
@@ -150,14 +162,17 @@ export function AgentChat({
     const toBottom = () => void (el.scrollTop = el.scrollHeight)
     if (!opened.current) {
       opened.current = true
-      const node = aiming.current === null ? undefined : turnNodes.current.get(aiming.current)
-      if (node && aiming.current !== chat.turnCount) el.scrollTop = node.offsetTop
+      const at = aiming.current?.turn ?? null
+      const turnNode = at === null || at === chat.turnCount ? undefined : turnNodes.current.get(at)
+      const node = aimedPart() ?? turnNode
+      if (node) el.scrollTop = node.offsetTop
       else {
         aiming.current = null
         toBottom()
         report()
       }
-    } else if (aiming.current !== null) el.scrollTop = topOf(aiming.current)
+    } else if (aiming.current !== null)
+      el.scrollTop = aimedPart()?.offsetTop ?? topOf(aiming.current.turn ?? chat.turnCount)
     else if (following.current) {
       toBottom()
       report()
@@ -293,6 +308,7 @@ export function AgentChat({
                   turn={chatTurn}
                   // Only a running turn reads the clock, so a tick leaves every other turn alone.
                   now={isRunning(chatTurn) ? now : 0}
+                  isMarked={chatTurn.position === turn && hasFailed(chatTurn)}
                   stepHref={stepHref}
                   onOpenStep={onOpenStep}
                   agentHref={agentHref}
@@ -360,6 +376,10 @@ const isRunning = ({ state }: ChatTurn): boolean =>
 const hasFailed = ({ state }: ChatTurn): boolean =>
   state.kind === 'recorded' && state.outcome === 'failed'
 
+/** Around a failed command of the turn that is marked. */
+const IN_MARKED_TURN =
+  'group-aria-[current=true]/turn:shadow-[0_0_0_2px_var(--danger)]'
+
 function dividerText(turn: ChatTurn, now: number): string {
   const usage = turnUsage(turn.steps)
   return [
@@ -374,10 +394,18 @@ const Turn = memo(function Turn({
   turn,
   now,
   speaker,
+  isMarked,
   ...links
-}: { turn: ChatTurn; now: number; speaker: string } & CardLinks) {
+}: { turn: ChatTurn; now: number; speaker: string; isMarked: boolean } & CardLinks) {
   return (
-    <section aria-label={turn.name} className="flex flex-col gap-2.5 pb-4">
+    <section
+      aria-label={turn.name}
+      aria-current={isMarked || undefined}
+      className={cn(
+        'group/turn flex flex-col gap-2.5 pb-4',
+        isMarked && '-mx-2.5 rounded-[7px] bg-warn-soft px-2.5',
+      )}
+    >
       <h3
         data-testid="turn-divider"
         className={cn(
@@ -386,6 +414,7 @@ const Turn = memo(function Turn({
           hasFailed(turn) ? 'text-danger' : 'text-fg-muted',
         )}
       >
+        {isMarked && <Icon name="alert" size={12} className="flex-none" />}
         {dividerText(turn, now)}
       </h3>
       {turnBlocks(turn).map((block, index) => (
@@ -576,6 +605,7 @@ function ToolCard({
         'flex min-w-0 flex-col gap-1 rounded-[7px] border px-2.5 py-2 text-[12px] leading-[17px] no-underline outline-none',
         'hover:bg-hover focus:shadow-[0_0_0_1px_var(--sel-line)]',
         failed ? 'border-danger bg-danger-soft text-danger' : 'border-line-2 bg-panel text-fg',
+        failed && IN_MARKED_TURN,
       )}
     >
       <span className="flex min-w-0 items-center gap-2">
@@ -677,7 +707,10 @@ function RelayedLine({
     <span
       data-relayed=""
       data-failed={status.tone === 'failed' || undefined}
-      className="flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted"
+      className={cn(
+        'flex min-w-0 flex-wrap items-center gap-x-2 text-[12px] leading-[17px] text-fg-muted',
+        status.tone === 'failed' && cn('rounded-[3px]', IN_MARKED_TURN),
+      )}
     >
       <PageLink href={href} onOpen={onOpen} stepId={row.stepId}>
         {row.name}

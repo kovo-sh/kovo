@@ -194,6 +194,7 @@ async function settledRound(
     port: scopedRenderSweepPort(runtime, state.signal, () => undefined),
     personas: ['alice', ...viewers],
     credentialOf: p => `fp-${p}`,
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     openWriteSeal: openTestWriteSeal,
     emitCounter: () => undefined,

@@ -153,6 +153,10 @@ test('forced_session_invalidation over 127.0.0.1 confirms on the vulnerable targ
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(out.round, 2, JSON.stringify(out))
+  assert.deepEqual(out.calibration, {
+    ...{ severity: 'medium', cvssScore: 5.4 },
+    primitive: 'forced_session_invalidation',
+  })
 })
 
 // ===== forced_session_invalidation: a live bystander page that moves on every read =====

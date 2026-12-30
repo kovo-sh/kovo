@@ -11,6 +11,7 @@ import { updateKovo } from './install-behind.mjs'
 import {
   diagnoseOutOfMemory,
   diagnoseRegistryFault,
+  killedNote,
   ranOutOfTime,
   sandboxHost,
   stillStarting,
@@ -22,6 +23,7 @@ import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { FIREBASE_SERVICE } from './lab-firebase-names.mjs'
+import { isInEveryLab } from './lab-helpers.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
   completedOneShot, labelledOneShots, oneShotOutcome, oneShotServices, oneShotsToRefill, statesOfStart, withHandedOnWaits,
@@ -297,13 +299,14 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     return known(stage, 'kovo', services, stillStartingHint(slow, waitedMs, up), [
       { text: 'Go on with the start: nothing has to change first', command: 'kovo lab boot --json' },
     ])
+  const killed = killedNote(oom)
   const hint =
-    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}. ` +
-    `Fix ${shown} using the log tails, ${retry}.`
+    `The lab did not ${unhealthy ? 'become healthy' : 'start'}${again}: ${lastLine(up)}.${killed} ` +
+    `${killed === '' ? 'Fix' : 'If the log tails show another error, fix'} ${shown} using the log tails, ${retry}.`
   return { stage, fixBy: 'compose_file', services, hint, fixes: [], known: false }
 }
 
-/** The containers only Kovo's override defines, besides `kovo-ext` and the Supabase stack, which have their own diagnosis. */
+/** What a failure calls each container only Kovo's override defines. `kovo-ext` and the Supabase stack have a diagnosis of their own. */
 const OWN_HELPERS = Object.freeze([
   Object.freeze([EGRESS_SERVICE, "Kovo's network gate for the lab"]),
   Object.freeze([TRUST_SERVICE, "Kovo's container that hands the lab its certificates"]),
@@ -365,7 +368,8 @@ export async function diagnoseStoppedFake(ctx, engine, { attempt, home, shown, m
   const oom = await diagnoseOutOfMemory(engine, { what, texts: [logTail.join('\n')], boot, host: sandboxHost(home) })
   if (oom.kind === 'out_of_memory') return { kind: 'stopped', fixBy: oom.fixBy, services, hint: oom.hint }
   const { again, retry } = WORDS[attempt]
-  return { kind: 'stopped', services, ...blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry }) }
+  const { fixBy, hint } = blameFake(ctx, state, logTail, { did: `stopped just after it started${again}`, shown, retry })
+  return { kind: 'stopped', services, fixBy, hint: hint + killedNote(oom) }
 }
 
 /**
@@ -426,7 +430,7 @@ export async function leftRunning(ctx, lab, repo) {
   const read = await readServiceStates(lab)
   if (read.kind === 'unknown') return ` Kovo could not see what of the lab still runs: ${redactText(read.reason)}.`
   const running = read.states.filter(({ service, state }) =>
-    ![EGRESS_SERVICE, TRUST_SERVICE, LAB_EXT_SERVICE, FIREBASE_SERVICE].includes(service) && !['created', 'exited', 'dead'].includes(state))
+    !isInEveryLab(service) && !['created', 'exited', 'dead'].includes(state))
   if (running.length === 0) return ' Nothing of the lab runs now.'
   const names = running.map(({ service }) => service).join(', ')
   const stop = kovoCommand(['lab', 'stop', '--app-folder', repo, '--json'], ctx)

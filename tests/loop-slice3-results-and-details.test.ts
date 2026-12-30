@@ -353,7 +353,7 @@ test('one run: every result and every detail page, with no credential saved or s
     )
     assert.deepEqual(
       loopRows.slice(0, 2).map(({ result }) => result),
-      ['1 confirmed', '1 confirmed, finished'],
+      ['1 confirmed, 1 failed turn', '1 confirmed, finished, 1 failed turn'],
     )
     const others = rows.filter(row => !loopRows.includes(row))
     assert.ok(others.length > 10)

@@ -11,7 +11,7 @@
  *     existing mailbox is no minted address: an approved digest to it is never sealed;
  *   - the probe is the only cause: it alone ever sent the address, or a mint the content carries;
  *   - it landed after the probe was sent, and no other write of that fork may have been in flight by then;
- *   - the captured bytes match the digest the journal sealed;
+ *   - the captured bytes are still kept, and match the digest the journal sealed;
  *   - the content holds another principal's host mint the probe never sent, and no answer to the prober or to an anonymous
  *     caller ever showed it: a comment notice on a thread the prober reads itself discloses nothing. An answer of theirs
  *     that was not kept whole may have shown it.
@@ -186,8 +186,10 @@ export interface DeliveryAttributionInput {
   readonly causeMints: readonly string[]
   /** Host mints another recorded principal owns. */
   readonly counterpartyMints: readonly string[]
-  /** The bytes captured of a delivery, and the text a reader of it would see. */
-  readonly contentOf: (record: DeliveryRecord) => { readonly bytes: Buffer; readonly text: string }
+  /** The bytes captured of a delivery, and the text a reader of it would see (`null`: the capture is no longer kept). */
+  readonly contentOf: (
+    record: DeliveryRecord,
+  ) => { readonly bytes: Buffer; readonly text: string } | null
   /** The round's own exchanges, on which `order` is stamped. */
   readonly round: readonly Hop[]
   readonly order: SendOrderPorts
@@ -242,7 +244,9 @@ export function attributeSealedDeliveries(
   )
   return addressed.flatMap((record): SealedDeliveryFact[] => {
     if (sendWindowRefusalOf(round, contenders, probeExchangeId, record, order) !== null) return []
-    const { bytes, text } = input.contentOf(record)
+    const content = input.contentOf(record)
+    if (content === null) return []
+    const { bytes, text } = content
     const contentSha256 = sealedDigestOf(record, bytes)
     const link = linkOf(record, text)
     if (contentSha256 === null || link === null) return []

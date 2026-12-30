@@ -157,10 +157,12 @@ export const USAGE = `Usage:
   node scripts/pool-scheduler.mjs gc [--node-name <name>] [--dry-run] [--json]
   node scripts/pool-scheduler.mjs remote-gate --host <host> [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--sha <sha>] [--base-sha <sha>] [--base-ref <ref>] [--gate-cmd <cmd>] [--full]
-      [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep] [--json]
+      [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep]
+      [--test-only-shard] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
       (--gate-role: dispatch-ledger the run + the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, or enforce when this
        coordinator runs with KOVO_GATE_UNIT_CACHE=enforce; seed + pull)
+      (--test-only-shard: a pre-enqueue gate cmd that only runs test files, the one run a testsOnly node takes)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
@@ -199,6 +201,7 @@ export function parseCliArgs(argv) {
     gateCmd: undefined,
     shardFilesFrom: undefined,
     forceFullGate: false,
+    testOnlyShard: false,
     execCmd: undefined,
     jobName: undefined,
     jobKind: undefined,
@@ -224,6 +227,7 @@ export function parseCliArgs(argv) {
     if (flag === '-h' || flag === '--help') opts.help = true
     else if (flag === '--json') opts.json = true
     else if (flag === '--full') opts.forceFullGate = true
+    else if (flag === '--test-only-shard') opts.testOnlyShard = true
     else if (flag === '--no-lease') opts.noLease = true
     else if (flag === '--dry-run') opts.dryRun = true
     else if (flag === '--lease-id') opts.leaseId = take()
@@ -278,6 +282,7 @@ export function parseCliArgs(argv) {
   if (opts.minHeadroom !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--min-headroom applies to pick only')
   if (opts.priority !== undefined && opts.cmd !== 'pick') throw new PoolConfigError('--priority applies to pick only')
   if (opts.gateRole !== undefined && opts.cmd !== 'remote-gate') throw new PoolConfigError('--gate-role applies to remote-gate only')
+  if (opts.testOnlyShard && opts.gateRole !== 'pre-enqueue') throw new PoolConfigError('--test-only-shard applies to remote-gate --gate-role pre-enqueue only')
   if (opts.cmd === 'pick') {
     if (!opts.job) throw new PoolConfigError('pick requires --job <kind>')
     resolveProfile(opts.job)
@@ -448,8 +453,10 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (gateCores) scoreLines.push(gateCores)
     if (reserveDemandLine) scoreLines.push(reserveDemandLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
-    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently.
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: takers, now })
+    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a merge gate permanently, and
+    // one without `--require-cap` (a suite that needs Podman) refuses every such pick.
+    const { capable } = partitionByCapability(takers, requiredCap)
+    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: capable, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
@@ -509,11 +516,8 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       gateRole: opts.gateRole ?? null,
       stdout: opts.json ? stderr : stdout,
       stderr,
-      // A test-only shard may run on a testsOnly node, whose own layout and name it needs; no other run sees one.
-      deps: {
-        signalTarget: process,
-        loadPool: (o) => loadPoolConfig({ ...o, includeTestsOnlyNodes: opts.gateRole === 'pre-enqueue' }),
-      },
+      testOnlyShard: opts.testOnlyShard,
+      deps: { signalTarget: process },
     }).then((r) => {
       // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
       // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.

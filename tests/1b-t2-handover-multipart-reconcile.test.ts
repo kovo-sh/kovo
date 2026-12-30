@@ -11,6 +11,7 @@ import { NO_DECLARED_ROUTES } from '../src/server/verify/policy-corroboration/de
 import {
   forkScopeClauseOf,
   handedNothingTo,
+  NO_OWN_STATE,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import {
   siblingSpanLines,
@@ -39,7 +40,8 @@ const fact = (exchangeId: string, forkId: string, over: Partial<KisFact>): KisFa
 const shows = (value: unknown, forkId = 'fork-a'): KisFact =>
   fact('g', forkId, { responseBody: JSON.stringify({ value }) })
 const sends = (value: string): KisFact => fact('p', 'fork-b', { query: { q: value } })
-const clauseOf = (g: KisFact, read: KisFact) => forkScopeClauseOf(g, [read], NO_DECLARED_ROUTES)
+const clauseOf = (g: KisFact, read: KisFact) =>
+  forkScopeClauseOf(g, [read], NO_DECLARED_ROUTES, NO_OWN_STATE)
 
 const TOKENS = [
   'k7Qm2Xv9Rp4L',
@@ -68,10 +70,15 @@ describe('1. a value handed from one fork to another', () => {
         assert.equal(clauseOf(shows(shown), sends(token)), 'shown_value_presented', shown)
   })
 
-  test('CLEAN: a bare long word may be a letters-only token, wherever the read presents it', () => {
-    const word = 'workspaces'
-    for (const read of [sends(word), fact('p', 'fork-b', { path: `/api/${word}/config` })])
-      assert.equal(clauseOf(shows(word), read), 'shown_value_presented')
+  test('CLEAN: a long run of letters nobody can speak may be a token, wherever the read presents it', () => {
+    const presenting = (word: string) => [
+      sends(word),
+      fact('p', 'fork-b', { path: `/api/${word}/config` }),
+    ]
+    for (const read of presenting('crmwrkspcs'))
+      assert.equal(clauseOf(shows('crmwrkspcs'), read), 'shown_value_presented')
+    for (const read of presenting('workspaces'))
+      assert.equal(clauseOf(shows('workspaces'), read), null, 'TP: a spoken word is none')
   })
 
   test('CLEAN: an answer that hides a value, or that nobody can read, still counts', () => {
@@ -88,7 +95,7 @@ describe('1. a value handed from one fork to another', () => {
 
   test('CLEAN: on one fork a plain value still ties two exchanges', () => {
     const [g, p] = [shows('alice42', 'fork-b'), sends('alice42')]
-    assert.equal(handedNothingTo(g, p, NO_DECLARED_ROUTES), false)
+    assert.equal(handedNothingTo(g, p, NO_DECLARED_ROUTES, NO_OWN_STATE), false)
     assert.equal(clauseOf(g, p), 'same_fork')
   })
 })

@@ -7,6 +7,7 @@
 import {
   BOLA_READ,
   BOLA_WRITE,
+  OVERLAPPING_CELLS,
   stackAxes,
   type MatrixDefect,
   type ShardSpec,
@@ -93,5 +94,6 @@ export const AUTHZ_SHARD: ShardSpec = {
   axes: stackAxes(AXIS_IDS),
   conflicts: [],
   solo: [],
+  cellsInFlight: OVERLAPPING_CELLS,
   budgetMs: 8_000,
 }

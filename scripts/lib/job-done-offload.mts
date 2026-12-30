@@ -19,7 +19,7 @@
  * post-job-capacity-wait.mts (`POST_JOB_OFFLOAD_WAIT`) within the child's own `timeoutMs`, never a verdict.
  * Fail closed: with `local` disabled and no reachable remote (a routing miss, or a spent capacity wait) the command is
  * NOT run here; it folds into a status-null RunResult (a failed check, never a pass), logged `JOB_DONE_OFFLOAD_UNPLACED`. Every local run holds the host-wide
- * post-job lock of its label (concurrency 1), and the local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
+ * post-job lock of its label (concurrency 1), and a local pre-gate oxfmt pass holds `pre-gate-oxfmt`.
  */
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { type WaitClock, wallClock } from './post-job-placement.mts'
@@ -127,7 +127,7 @@ export function jobDoneHeavyPlacer(
   return s => placeJobDoneHeavy({ ...s, scheduler, clock })
 }
 
-/** A pre-gate oxfmt pass on this host (one with packages; a merge host's runs on a pool node: pool-oxfmt.mts) at host-wide concurrency 1 across job-done processes. */
+/** A pre-gate oxfmt pass on this host (a parked host's runs on a pool node: pool-oxfmt.mts) at host-wide concurrency 1. */
 export function withPreGateOxfmtLock<T>(fn: () => T, env: Env): T {
   return withLocalPostJobLock('pre-gate-oxfmt', fn, env)
 }

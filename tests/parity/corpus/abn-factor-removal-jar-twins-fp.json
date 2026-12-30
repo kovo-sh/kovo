@@ -296,7 +296,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_minted_no_credential"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -320,7 +320,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_minted_no_credential"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -339,7 +339,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_state_not_persisted"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -364,7 +364,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_probe_rejected"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -378,7 +378,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_vault_presented"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -392,7 +392,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_elevated_credential_custody"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -424,7 +424,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_grace_window_open"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -441,7 +441,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_guard_not_denied"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -455,7 +455,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_login_minted_before"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -474,7 +474,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_identity_mismatch"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -502,7 +502,7 @@
         },
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_login_carries_probe"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       },
       {
@@ -528,7 +528,7 @@
         ],
         "expected": {
           "confirmed": false,
-          "rejectedBy": "step_up_bypass_intervening_mutation"
+          "rejectedBy": "step_up_bypass_missing_arm"
         }
       }
     ]

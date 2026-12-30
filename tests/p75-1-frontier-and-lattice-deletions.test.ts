@@ -121,12 +121,12 @@ describe('the frontier', () => {
     const rows = s.rows()
     assert.deepEqual(
       rows.map(r => r.op),
-      ['POST /orders', 'POST /gate', 'POST /bare', 'GET /mine', 'GET /old', 'POST /unsent'],
+      ['POST /orders', 'POST /unsent', 'POST /gate', 'POST /bare', 'GET /mine', 'GET /old'],
     )
     const targets = rows.map(r => r.facts.filter(f => f.startsWith('redirectsTo=')))
     assert.deepEqual(targets, [
-      ...[['redirectsTo=/orders/:id'], ['redirectsTo=/login'], []],
-      ...[[], ['redirectsTo=/new'], []],
+      ...[['redirectsTo=/orders/:id'], [], ['redirectsTo=/login']],
+      ...[[], [], ['redirectsTo=/new']],
     ])
   })
 })

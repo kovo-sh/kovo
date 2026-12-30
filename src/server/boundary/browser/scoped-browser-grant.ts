@@ -10,6 +10,7 @@ import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthent
 import { resolveHostComputePoolConcurrency } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type {
   RuntimeBrowserHydration,
+  RuntimeBrowserNonceDom,
   RuntimeBrowserSubresources,
   RuntimeBrowserScratch,
   RuntimeBrowserStep,
@@ -318,6 +319,29 @@ function hydrationOutcomeOf(
   }
 }
 
+/** The armed visit's CSP tallies, relayed as the host read them (`unarmed`: nothing was watched, so nothing is said). */
+function cspOf(
+  { csp }: BrowserVisitResult['hydration'],
+  scrub: (text: string) => string,
+): Pick<RuntimeBrowserVisitResult, 'csp'> {
+  switch (csp.kind) {
+    case 'unarmed':
+      return {}
+    case 'unavailable':
+      return { csp: { kind: csp.kind, reason: redact(scrub(csp.reason)) } }
+    case 'observed':
+      return { csp }
+    default:
+      return assertNever(csp, 'BrowserCspTelemetry')
+  }
+}
+
+const scrubNonceDom = (
+  nonceDom: RuntimeBrowserNonceDom,
+  scrub: (text: string) => string,
+): RuntimeBrowserNonceDom =>
+  nonceDom.kind === 'found' ? { ...nonceDom, excerpt: scrub(nonceDom.excerpt) } : nonceDom
+
 /** A live page's pool slot that failed to release: surfaced, never swallowed. */
 function reportLiveLeaseCloseFailure(error: unknown): void {
   console.warn(
@@ -419,6 +443,8 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
       domText: domHtml,
       domHtml,
       domHtmlTruncated: r.domSnippetTruncated === true,
+      ...(r.nonceDom ? { nonceDom: scrubNonceDom(r.nonceDom, scrub) } : {}),
+      ...cspOf(r.hydration, scrub),
       exchangesOmitted: exchangesOmittedOf(r, xhr.length - inScope.length),
       exchanges: inScope.map(x => ({
         method: x.method,

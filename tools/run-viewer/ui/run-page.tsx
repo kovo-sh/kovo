@@ -6,6 +6,7 @@ import type { RunTimeline } from '../../../src/actions/run-timeline.ts'
 import type { LoopStepPage, TimelineStepPage } from './run-timeline/shown-answers.ts'
 import { AgentChat } from './run-timeline/agent-chat.tsx'
 import { chatTitleOf, hasRunningRow, parseOpen, serializeOpen } from './run-timeline/model.ts'
+import type { ChatPlace } from './run-timeline/model.ts'
 import { MissingRecords } from './run-timeline/missing-records.tsx'
 import { LiveContent, Notice, TimelineFrame } from './run-timeline/page-frame.tsx'
 import { isKeyboardInTable, SidePanel } from './run-timeline/side-panel.tsx'
@@ -24,14 +25,16 @@ import { useJson } from './use-json.ts'
 import { lastSeenSearch } from './use-runs-list.ts'
 
 /**
- * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `step`:
- * the step whose details are open; with an `agent`, over that agent's chat. `view` and `file`: the working files, and the
- * one being read. `flaw`: the open one of the known vulnerabilities.
+ * `open`: the open rows. `agent`: whose chat is open. `turn`: the 1-based place of the turn in view in that chat. `part`:
+ * the part of a review's chat it was opened at, until the reader scrolls. `step`: the step whose details are open; with an
+ * `agent`, over that agent's chat. `view` and `file`: the working files, and the one being read. `flaw`: the open one of the
+ * known vulnerabilities.
  */
 export interface RunSearch {
   open?: string
   agent?: string
   turn?: number
+  part?: string
   step?: string
   view?: 'files' | 'known'
   file?: string
@@ -181,7 +184,7 @@ function LoadedTimeline({
     [runId, openRows, agent],
   )
   const openChatStep = useCallback(
-    (stepId: string, turn: number) => void onSearch({ step: stepId, turn }),
+    (stepId: string, turn: number) => void onSearch({ step: stepId, turn, part: undefined }),
     [onSearch],
   )
   const chatHref = useCallback(
@@ -193,16 +196,26 @@ function LoadedTimeline({
       void onSearch(
         agentId === agent
           ? { step: undefined }
-          : { agent: agentId, turn: undefined, step: undefined },
+          : { agent: agentId, turn: undefined, part: undefined, step: undefined },
       ),
     [agent, onSearch],
   )
+  /** Counts the parts opened in the chat that was already open: a chat reads its place once, so each needs a new one. */
+  const [visit, setVisit] = useState(0)
+  const openChatPart = useCallback(
+    async (agentId: string, place: ChatPlace) => {
+      const { part, turn } = place
+      await onSearch({ agent: agentId, turn, part: part ?? undefined, step: undefined })
+      if (agentId === agent) setVisit(count => count + 1)
+    },
+    [agent, onSearch],
+  )
   const closePanel = useCallback(
-    () => void onSearch({ agent: undefined, turn: undefined, step: undefined }),
+    () => void onSearch({ agent: undefined, turn: undefined, part: undefined, step: undefined }),
     [onSearch],
   )
   const backToChat = useCallback(() => void onSearch({ step: undefined }), [onSearch])
-  const showTurn = useCallback((turn: number) => void onSearch({ turn }), [onSearch])
+  const showTurn = useCallback((turn: number) => void onSearch({ turn, part: undefined }), [onSearch])
   return (
     <>
       <MissingRecords {...timeline} />
@@ -213,24 +226,30 @@ function LoadedTimeline({
           now={now}
           activeId={activeId}
           panelRowId={agent ?? step ?? null}
+          panelTurn={search.turn ?? null}
           isStepOpen={step !== undefined}
           onActivate={setActiveId}
           stepHref={stepId => stepHrefOf(runId, stepId, { open: openRows })}
           onOpenChange={next => void onSearch({ open: serializeOpen(next) })}
-          onOpenStep={stepId => void onSearch({ step: stepId, agent: undefined, turn: undefined })}
-          onOpenChat={openChat}
+          onOpenStep={stepId =>
+            void onSearch({ step: stepId, agent: undefined, turn: undefined, part: undefined })
+          }
+          onOpenChat={(agentId, place) =>
+            place === null ? openChat(agentId) : void openChatPart(agentId, place)
+          }
         />
         {(hasChat || step !== undefined) && (
           <SidePanel onClose={closePanel}>
             {hasChat && (
               <AgentChat
-                key={agent}
+                key={`${agent}#${visit}`}
                 runId={runId}
                 agentId={agent}
                 title={chatTitleOf(timeline.phases, agent)}
                 timeline={timeline}
                 now={now}
                 turn={search.turn ?? null}
+                part={search.part ?? null}
                 coveredBy={step ?? null}
                 stepHref={chatStepHref}
                 onOpenStep={openChatStep}

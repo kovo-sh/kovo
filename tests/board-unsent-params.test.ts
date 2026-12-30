@@ -198,23 +198,32 @@ describe('an operation a spec declares', () => {
     const s = run()
     s.adapter.seedDeclaredRoutes(specRows())
     assert.deepEqual(s.cells(ITEM), [
-      'unsentParams=query:sortBy,body:title,body:sortBy,body:meta.{source,locale,tz}',
+      'unsentParams=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}',
     ])
     await s.post('/items/7', json({ sortBy: VALUE, meta: { source: VALUE } }))
-    assert.deepEqual(s.cells(ITEM), ['unsentParams=query:sortBy,body:title,body:meta.{locale,tz}'])
+    assert.deepEqual(s.cells(ITEM), [
+      'unsentParams=query:sortBy,header:x-trace,body:title,body:meta.{locale,tz}',
+    ])
     await s.post('/items/7?sortBy=asc', json({ meta: { locale: VALUE } }))
-    assert.deepEqual(s.cells(ITEM), ['unsentParams=body:title,body:meta.tz'])
+    assert.deepEqual(s.cells(ITEM), ['unsentParams=header:x-trace,body:title,body:meta.tz'])
   })
 
-  it('has the row of an operation that declares none once all were sent', async () => {
+  it('has the row of an operation that declares none, plus what was only explored, once all were sent', async () => {
     const [declared, bare] = [run(), run()]
     declared.adapter.seedDeclaredRoutes(specRows())
     bare.adapter.seedDeclaredRoutes(specRows().map(r => ({ ...r, paramSlots: [] })))
     const names = (s: ReturnType<typeof run>) => s.rows().map(r => r.split('\t')[1])
     assert.deepEqual(names(declared), names(bare))
     const all = { title: 1, sortBy: 1, meta: { source: 1, locale: 1, tz: 1 } }
-    for (const s of [declared, bare]) await s.post('/items/7?sortBy=asc', json(all))
-    assert.deepEqual(declared.rows(), bare.rows())
+    const sent = json(all)
+    const headers = { ...sent.headers, 'X-Trace': VALUE }
+    for (const s of [declared, bare]) await s.post('/items/7?sortBy=asc', { ...sent, headers })
+    const explored =
+      'explored_only=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}'
+    assert.deepEqual(
+      declared.rows(),
+      bare.rows().map(row => (row.split('\t')[1] === ITEM ? `${row}\t${explored}` : row)),
+    )
     assert.deepEqual(declared.adapter.tally().openWork, bare.adapter.tally().openWork)
   })
 
@@ -246,9 +255,11 @@ describe('an operation a spec declares', () => {
     answer('/items/7', 404)
     answer('/api/items/7', 200)
     const MOUNTED = 'POST /api/items/:id'
-    assert.match(s.cells(MOUNTED).join(), /query:sortBy,body:title/)
+    assert.match(s.cells(MOUNTED).join(), /query:sortBy,header:x-trace,body:title/)
     await s.post('/api/items/7?sortBy=asc', json({ title: VALUE }))
-    assert.deepEqual(s.cells(MOUNTED), ['unsentParams=body:sortBy,body:meta.{source,locale,tz}'])
+    assert.deepEqual(s.cells(MOUNTED), [
+      'unsentParams=header:x-trace,body:sortBy,body:meta.{source,locale,tz}',
+    ])
   })
 })
 

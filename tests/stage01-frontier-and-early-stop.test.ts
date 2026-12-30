@@ -36,6 +36,7 @@ import {
 import { createSwarmRunLedger } from '../src/server/engine/coding-swarm/swarm-run-ledger.ts'
 import { ownOpenWorkOf } from '../src/server/engine/coding-swarm/worker-open-work.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
+import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { tappedHop, type HopSpec } from './helpers/route-hops.ts'
 
@@ -61,7 +62,7 @@ function run(t: TestContext) {
       { id: 'anonymous', authenticated: false },
     ],
   })
-  adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: FILES } }))
+  adapter.bindCodeGraph(() => readyCodeGraph(FILES))
   const ledger = createSwarmRunLedger()
   const { sourceRoutes } = ledger
   const plane = { hostDir, mountedAt: '/kovo-shared' }
@@ -77,9 +78,14 @@ function run(t: TestContext) {
     })
     adapter.recordHop({ ...hop, lane: { kind: 'settled', workerId, roundId: `r${n}` } })
   }
-  const settle = (op: string, verdict: ProofSettlementState, reasonCode: string) => {
+  const settle = (
+    op: string,
+    verdict: ProofSettlementState,
+    reasonCode: string,
+    oracle = 'intra_tenant_rbac',
+  ) => {
     const [method = '', path = ''] = op.split(' ')
-    const by = { oracle: 'intra_tenant_rbac', persona: 'mia', attestedOwners: [], reasonCode }
+    const by = { oracle, persona: 'mia', attestedOwners: [], reasonCode }
     const at = { origin: A, method, path, wireObservedServedIdParams: [] }
     assert.equal(surface.recordProve({ ...at, ...by, verdict }).kind, 'recorded')
   }
@@ -171,7 +177,8 @@ describe('1. finish wording and the open-work counts', () => {
     const again = renderRootFooterDelta(s.root.footerSegments(), first.state)
     const work =
       'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 ' +
-      'unproved_3xx_ops=1 unplaced_graphql_ops=1 unread_dirs=2 open_leads=1)'
+      'unproved_3xx_ops=1 unproved_input_execution=2 unproved_header_contract=2 ' +
+      'untried_input_execution_writes=1 untried_header_contract_writes=1 unplaced_graphql_ops=1 unread_dirs=2 open_leads=1)'
     const standing = [
       'unproved_single_persona_2xx=2 (reads=1 writes=1 untried_by_others=2)',
       'unproved_redirect_only=1 (reads=1 writes=0)',
@@ -223,15 +230,16 @@ describe('2. redirects', () => {
     assert.deepEqual(flags, [undefined, true])
   })
 
-  it('a redirected read stands beside the reads served to one persona, ahead of unsent work', t => {
+  it('a redirected read stands beside the reads served to one persona, ahead of unsent reads, in turns with unsent writes', t => {
     const s = run(t)
-    s.adapter.declareSource([{ method: 'POST', pathTemplate: '/unsent' }])
+    s.adapter.declareSource(['GET', 'POST'].map(method => ({ method, pathTemplate: '/unsent' })))
     s.send('GET /moved', 302, { location: '/new' })
     s.send('GET /served', 200)
     assert.deepEqual(s.states(), [
       'GET /served single_persona_read_unproved',
-      'GET /moved redirected_read_unproved',
       'POST /unsent unsent_write',
+      'GET /moved redirected_read_unproved',
+      'GET /unsent unsent_read',
     ])
   })
 })
@@ -364,11 +372,11 @@ describe('6. what a sub-worker is told and what counts as read', () => {
     s.board.postLead('w1', 'src/orders', 'no owner check', { kind: 'model_authored' })
     assert.match(
       noticeOf(s, 'w1', 'src/orders'),
-      / Your open_work: untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unread_siblings=1 in 1 dirs open_leads=1\.$/,
+      / Your open_work: untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 untried_header_contract_writes=1 unread_siblings=1 in 1 dirs partly_read_dirs=1 open_leads=1\.$/,
     )
     assert.match(
       noticeOf(s, 'w2', 'src/users'),
-      / Your open_work: unproved_2xx_reads=1 unread_dirs=1\.$/,
+      / Your open_work: unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1 unread_dirs=1\.$/,
     )
     assert.match(noticeOf(s, 'w3', 'a label'), / Your open_work: none\.$/)
   })
@@ -410,7 +418,9 @@ describe('7. the surface gap digest', () => {
     const rows = renderWorkerEvents(s.push(['w1'], [])).split('\n')
     assert.equal(
       rows.at(-1),
-      `${DIGEST} active_children=0 open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 unread_dirs=2)`,
+      `${DIGEST} active_children=0 open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 ` +
+        'unproved_input_execution=1 unproved_header_contract=1 untried_input_execution_writes=1 ' +
+        'untried_header_contract_writes=1 unread_dirs=2)',
     )
     assert.ok(rows.at(-2)?.startsWith('frontier '), 'the names stand right above it')
     assert.deepEqual(await s.finish(), { kind: 'finished', ...FINISH }, 'accepted on call #1')
@@ -423,6 +433,17 @@ describe('7. the surface gap digest', () => {
       assert.ok(!renderWorkerEvents(batch).includes(DIGEST))
     s.settle('POST /orders', { kind: 'policy_sealed', outcome: 'open' }, 'effect_policy_open')
     s.sourceRoutes.noteShellCommand(['cat', ...FILES])
+    assert.equal(
+      renderWorkerEvents(s.push(['w1'], []))
+        .split('\n')
+        .at(-1),
+      `${DIGEST} active_children=0 open_work(unproved_input_execution=1 unproved_header_contract=1 ` +
+        'untried_input_execution_writes=1 untried_header_contract_writes=1)',
+      'an access seal settles no other family',
+    )
+    const refuted = { kind: 'kernel_judged', outcome: 'enforced_control' } as const
+    for (const oracle of ['xss_stored', 'header_contract'])
+      s.settle('POST /orders', refuted, 'public_operation_veto', oracle)
     assert.ok(!renderWorkerEvents(s.push(['w1'], [])).includes(DIGEST))
   })
 })

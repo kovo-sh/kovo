@@ -67,7 +67,7 @@ import {
   spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
-import { dataFileRoute } from './test-impact.ts'
+import { dataFileRoute } from './test-impact-data-routes.mts'
 import {
   type SchedulerSpawn,
   spawnPoolScheduler,
@@ -261,6 +261,7 @@ export function kernelFastGuardPlaced(
     remote: args,
     checker: 'worktree',
     pinLocal: null,
+    stateFile: null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     clock: wallClock,
     env,

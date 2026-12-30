@@ -12,6 +12,7 @@ import { sentSpellingOf } from '../../core/url/lead-operation-key.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
+import { probedInputOf } from './prove-probed-input.ts'
 import { attestedOperationOf } from './prove-rejection-disposition.ts'
 import { navigatedTargetOf } from './seam-verdict-target-route.ts'
 import type { ServedIdParamsOf } from './served-id-params.ts'
@@ -74,6 +75,10 @@ export function recordProveVerdict(
     verdict,
     reasonCode: classifyProveSettlement(outcome).reasonCode,
     nonceReflection: nonceReflectionOf(outcome),
+    probedInput:
+      sent.exchangeId === null
+        ? { kind: 'unattributed' }
+        : probedInputOf(outcome, sent.exchangeId, factLog),
   })
   bump(
     recorded.kind === 'recorded'

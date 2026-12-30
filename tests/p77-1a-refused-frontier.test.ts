@@ -64,14 +64,14 @@ describe('an operation that only refused', () => {
       assert.deepEqual(
         rows.map(r => [r.op, r.state]),
         [
-          ['DELETE /items/:id', 'unsent_write_beside_2xx'],
-          ['PUT /items/:id', 'unsent_write_beside_2xx'],
           ['POST /drafts', 'single_persona_write_unproved'],
+          ['DELETE /items/:id', 'unsent_write_beside_2xx'],
           ['GET /items/:id', 'single_persona_read_unproved'],
-          ['POST /refused', 'unsent_write'],
-          ['POST /unsent', 'unsent_write'],
+          ['PUT /items/:id', 'unsent_write_beside_2xx'],
           ['GET /refused', 'unsent_read'],
+          ['POST /refused', 'unsent_write'],
           ['GET /unsent', 'unsent_read'],
+          ['POST /unsent', 'unsent_write'],
         ],
       )
       assert.deepEqual(
@@ -104,14 +104,16 @@ describe('sibling2xxPersonas', () => {
     const s = surface()
     s.source('DELETE /items/:id', 'PATCH /items/:id', 'DELETE /other/:id')
     s.hop('GET /items/7', 'ada', 200)
-    s.hop('GET /items/7', 'root', 200) // declared admin: no sibling persona
+    s.hop('GET /items/7', 'root', 200) // declared admin: its `2xx` shows the path is live too
     s.hop('DELETE /items/7', 'bob', 403)
     s.hop('DELETE /other/7', 'bob', 403)
     s.hop('GET /other/7', 'ada', 200, 'http://app-b.test')
     const at = (op: string) => s.rows().find(r => r.op === op)
     for (const op of ['DELETE /items/:id', 'PATCH /items/:id']) {
-      assert.deepEqual(at(op)?.siblings, ['ada'], op)
-      assert.deepEqual(cellsOf(at(op)?.facts, 'sibling2xxPersonas'), ['sibling2xxPersonas=ada'])
+      assert.deepEqual(at(op)?.siblings, ['ada', 'root'], op)
+      assert.deepEqual(cellsOf(at(op)?.facts, 'sibling2xxPersonas'), [
+        'sibling2xxPersonas=ada,root',
+      ])
     }
     assert.deepEqual(at('DELETE /other/:id')?.siblings, [])
   })

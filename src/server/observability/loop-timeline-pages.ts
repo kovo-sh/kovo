@@ -40,6 +40,23 @@ export interface LoopTurnRow {
   readonly state: LoopSpan
 }
 
+/** A step of a turn that failed. */
+export interface FailedStep {
+  readonly stepId: string
+  /** The error's code, or its name when it has none. */
+  readonly code: string
+  /** Its first line; the step's own page has the rest. */
+  readonly message: string
+}
+export interface FailedTurn {
+  /** 1-based place among all of the agent's turns, as in its chat. */
+  readonly position: number
+  readonly name: string
+  readonly startedAt: number
+  /** By start time. A failed shell command is left out when a call inside it failed too. */
+  readonly failures: readonly FailedStep[]
+}
+
 /** One agent's summary. Its turns, and their steps, are read on their own. */
 export interface LoopAgentRow extends AgentRef {
   readonly state: LoopSpan
@@ -49,6 +66,10 @@ export interface LoopAgentRow extends AgentRef {
   readonly finished: boolean
   /** Confirmations it scored; null when a call's result was not recorded. */
   readonly confirmed: number | null
+  /** It ended by an error of its own, or was lost with its host. A failed turn it went on from is no death. */
+  readonly died: boolean
+  /** Oldest first. */
+  readonly failedTurns: readonly FailedTurn[]
 }
 
 export interface LoopPhase {

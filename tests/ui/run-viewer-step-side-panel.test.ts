@@ -14,6 +14,7 @@ import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-ti
 import { StepAttempt } from '../../src/server/observability/run-timeline-tracer.ts'
 import { Store } from '../../src/server/store.ts'
 import { RunViewer } from '../../tools/run-viewer/server/app.ts'
+import { LINES, openReviewRun, reviewed, saveTurns } from '../helpers/review-steps-run.ts'
 import { recordSyntheticLoop } from '../helpers/synthetic-loop-run.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { resolveSharedChromium } from './shared-browser-fixture.ts'
@@ -92,6 +93,66 @@ async function recordAttempts(store: Store, runId: string) {
   }))
 }
 
+/** A lead reviewed twice, with a fact check of each answer and every kind of wait. */
+function recordReviews(store: Store, runId: string) {
+  const { at, endLoop, openClose } = openReviewRun(store, runId, Date.now())
+  const { review, packet, plan, turn, verdict } = openClose()
+  const [first, second] = [packet('a'), { leadId: 'a', packetSha256: 'sha-a-again' }]
+  const check = (own: typeof first, until: number) => {
+    verdict(own)
+    const { ended } = review.factChecking(own, [LINES])
+    at(until)
+    ended({ kind: 'consistent' })
+  }
+  review.opened(first)
+  for (let i = 0; i < 15; i += 1) turn(first, i * 10_000, (i + 1) * 10_000)
+  check(first, 170_000)
+  endLoop(200_000)
+  plan(reviewed('a'), reviewed('b'))
+  at(260_000)
+  review.reopened(first, { ...second, caseFile: `The second case.\n${'one line\n'.repeat(30)}` })
+  for (let i = 26; i < 38; i += 1) turn(second, i * 10_000, (i + 1) * 10_000)
+  check(second, 400_000)
+  at(420_000)
+  review.settled(first, { kind: 'settled', result: { kind: 'flaw_seen_live' } })
+  review.opened(packet('b'))
+  at(425_000)
+  review.settled(packet('b'), { kind: 'settled', result: { kind: 'no_violation' } })
+  review.ended(null)
+}
+
+/** A lead reviewed twice, its conversations saved: each turn takes 20 s, and its commands 2 s. */
+async function recordReading(store: Store, runId: string) {
+  const { at, endLoop, openClose } = openReviewRun(store, runId, Date.now())
+  const { review, packet, plan, turn, verdict } = openClose()
+  const [first, second] = [packet('a'), { leadId: 'a', packetSha256: 'sha-a-again' }]
+  const code = 'rg -n rotate src'
+  const requests = 'jq . /kovo-shared/prior-exchanges/one.json'
+  const answer = { tool: 'submit_verdict', arguments: { label: 'EXPLICIT_RESTRICTION_VIOLATED' } }
+  const saved: Parameters<typeof saveTurns>[2][number][] = []
+  let now = 0
+  const ask = (own: typeof first, ...calls: (typeof saved)[number]['calls']) => {
+    saved.push({ at: turn(own, now, now + 20_000), calls })
+    now += 22_000
+  }
+  review.opened(first)
+  for (const calls of [[code], [code], [requests], [code], [], [code, requests], ['ls /tmp']])
+    ask(first, ...calls)
+  ask(first, answer)
+  verdict(first)
+  endLoop(now)
+  plan(reviewed('a'))
+  now += 60_000
+  at(now)
+  review.reopened(first, { ...second, caseFile: 'The second case.' })
+  for (const calls of [[requests], [code], [code]]) ask(second, ...calls)
+  ask(second, answer)
+  verdict(second)
+  review.settled(first, { kind: 'settled', result: { kind: 'flaw_seen_live' } })
+  review.ended(null)
+  await saveTurns(store.directory, runId, saved)
+}
+
 const paramsOf = (page: Page) => new URL(page.url()).searchParams
 const row = (page: Page, name: string) => page.locator('[data-row]').filter({ hasText: name })
 const heading = (page: Page, name: string) =>
@@ -119,6 +180,10 @@ test('step details open in the side panel beside the timeline', async t => {
   await recordSyntheticLoop(store, runId, TURNS)
   const attemptsRunId = createRun(store, projectId)
   await recordAttempts(store, attemptsRunId)
+  const reviewsRunId = createRun(store, projectId)
+  recordReviews(store, reviewsRunId)
+  const readingRunId = createRun(store, projectId)
+  await recordReading(store, readingRunId)
   store.close()
   const viewer = new RunViewer({
     roots: [dataDir],
@@ -396,5 +461,154 @@ test('step details open in the side panel beside the timeline', async t => {
     await checkWidths('panel-brief')
     await page.context().close()
   })
+
+  await t.test('a review opens to its sub-steps, and each opens the chat at its part', async () => {
+    const page = await openPage(`/runs/${reviewsRunId}?open=post_loop_review.review_leads`)
+    const lead = row(page, 'POST /a')
+    await lead.waitFor()
+    assert.match(await lead.innerText(), /5 min 10 s work, 1 min 50 s waiting/)
+    assert.equal(await row(page, 'POST /b').locator('[data-arrow]').count(), 0)
+    const shoot = async (name: string) => {
+      for (const [width, height] of [
+        [1280, 720],
+        [1440, 900],
+      ] as const)
+        for (const colorScheme of ['light', 'dark'] as const) {
+          await page.setViewportSize({ width, height })
+          await page.emulateMedia({ colorScheme })
+          await settleUi(page)
+          await assertLayoutGates(page, { label: `${name} ${width} ${colorScheme}` })
+          if (!SHOTS_DIR) continue
+          mkdirSync(SHOTS_DIR, { recursive: true })
+          await page.screenshot({ path: join(SHOTS_DIR, `${name}-${width}-${colorScheme}.png`) })
+        }
+    }
+    await shoot('review-closed')
+    await lead.locator('[data-arrow]').click()
+    const steps = page.locator('[data-row][aria-level="4"]')
+    await steps.first().waitFor()
+    assert.equal(await page.getByTestId('agent-chat').count(), 0, 'the arrow opens no chat')
+    assert.deepEqual(await steps.locator('[role=gridcell]:first-child').allTextContents(), [
+      ...['First review', 'Fact check', 'Waiting for the loop to end'],
+      ...['Waiting for the second review', 'Second review', 'Fact check'],
+      'Waiting for the final result',
+    ])
+    await shoot('review-open')
+
+    await steps.nth(2).click()
+    assert.equal(await page.getByTestId('side-panel').count(), 0, 'a wait opens nothing')
+    const partTop = async (part: string) => {
+      const node = chatTurns(page).locator(`[data-part^="${part}"]`)
+      await node.waitFor()
+      await settleUi(page)
+      return Math.round((await node.boundingBox())!.y - (await chatTurns(page).boundingBox())!.y)
+    }
+    const isInView = (top: number) => top >= -1 && top < 700
+    // One after the other in the chat that is already open: each click moves it.
+    await steps.nth(4).click()
+    assert.ok(Math.abs(await partTop('second-')) <= 2, 'the second review is at the top')
+    await steps.nth(0).click()
+    await page.waitForURL(url => url.searchParams.get('part') === 'first')
+    assert.ok(Math.abs(await partTop('first')) <= 2, 'the first review is at the top')
+    await steps.nth(5).focus()
+    await page.keyboard.press('Enter')
+    await page.waitForURL(url => url.searchParams.get('part')!.startsWith('check-'))
+    assert.ok(isInView(await partTop('check-')), 'the fact check is in view')
+    await shoot('review-chat')
+    // The first review's check is not on the page: the turn that asked for it is.
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await steps.nth(1).click()
+    await page.waitForURL(url => url.searchParams.get('turn') === '15')
+    const asked = chatTurns(page).locator('[data-turn="15"]')
+    await asked.waitFor()
+    await settleUi(page)
+    const view = (await chatTurns(page).boundingBox())!
+    assert.ok(Math.abs((await asked.boundingBox())!.y - view.y) <= 2)
+
+    // The address alone brings back the open review and the place in its chat.
+    await steps.nth(4).click()
+    await page.waitForURL(url => url.searchParams.get('part')!.startsWith('second-'))
+    await page.reload()
+    await steps.first().waitFor()
+    assert.ok(Math.abs(await partTop('second-')) <= 2, 'the same place after a reload')
+    await chatTurns(page).evaluate(element => element.scrollBy(0, 900))
+    await page.waitForURL(url => !url.searchParams.has('part'))
+    await steps.nth(4).focus()
+    await page.keyboard.press('Escape')
+    await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+    const isSecond = await steps.nth(4).evaluate(element => element === document.activeElement)
+    assert.equal(isSecond, true, 'the keyboard stays on the sub-step')
+
+    await page.keyboard.press('ArrowLeft')
+    assert.equal(await isFocused(page, 'POST /a'), true)
+    await page.keyboard.press('ArrowLeft')
+    await steps.first().waitFor({ state: 'detached' })
+    await page.keyboard.press('ArrowRight')
+    await steps.first().waitFor()
+    await page.keyboard.press('Enter')
+    await page.getByTestId('agent-chat').waitFor()
+    assert.equal(paramsOf(page).get('part'), null)
+    await page.context().close()
+  })
+
+  await t.test(
+    'a review opens to what its turns did, and each row opens its first turn',
+    async () => {
+      const page = await openPage(`/runs/${readingRunId}?open=post_loop_review.review_leads`)
+      const lead = row(page, 'POST /a')
+      await lead.waitFor()
+      const time = '4 min work (2 min reading code), 1 min waiting'
+      assert.match(await lead.innerText(), new RegExp(time.replaceAll(/[()]/g, '\\$&')))
+      const shoot = async (name: string) => {
+        for (const [width, height] of [
+          [1280, 720],
+          [1440, 900],
+        ] as const)
+          for (const colorScheme of ['light', 'dark'] as const) {
+            await page.setViewportSize({ width, height })
+            await page.emulateMedia({ colorScheme })
+            await settleUi(page)
+            await assertLayoutGates(page, { label: `${name} ${width} ${colorScheme}` })
+            if (!SHOTS_DIR) continue
+            mkdirSync(SHOTS_DIR, { recursive: true })
+            await page.screenshot({ path: join(SHOTS_DIR, `${name}-${width}-${colorScheme}.png`) })
+          }
+      }
+      await shoot('reading-closed')
+      await lead.locator('[data-arrow]').click()
+      await row(page, 'First review').locator('[data-arrow]').click()
+      const kinds = page.locator('[data-row][aria-level="5"]')
+      await kinds.first().waitFor()
+      assert.equal(await page.getByTestId('agent-chat').count(), 0, 'the arrow opens no chat')
+      assert.deepEqual(await kinds.locator('[role=gridcell]:first-child').allTextContents(), [
+        ...['Reading code', 'Running commands', 'Reading recorded requests', 'Thinking only'],
+        ...['Reading code and requests', 'Other', 'Giving the verdict'],
+      ])
+      assert.equal(await kinds.nth(0).locator('[data-bar-part]').count(), 2)
+      await row(page, 'Second review').locator('[data-arrow]').click()
+      await kinds.nth(10).waitFor()
+      await shoot('reading-open')
+      await page.setViewportSize({ width: 1440, height: 900 })
+      const opensAt = async (index: number, turn: number) => {
+        await kinds.nth(index).click()
+        await page.waitForURL(url => url.searchParams.get('turn') === String(turn))
+        assert.equal(paramsOf(page).get('part'), null)
+        const node = chatTurns(page).locator(`[data-turn="${turn}"]`)
+        await node.waitFor()
+        await settleUi(page)
+        const [box, view] = [await node.boundingBox(), await chatTurns(page).boundingBox()]
+        assert.ok(box!.y < view!.y + view!.height && box!.y + box!.height > view!.y, 'in view')
+      }
+      await opensAt(2, 3)
+      await shoot('reading-chat')
+      await opensAt(9, 10)
+      await kinds.nth(9).focus()
+      await page.keyboard.press('Escape')
+      await page.getByTestId('side-panel').waitFor({ state: 'detached' })
+      const isKept = await kinds.nth(9).evaluate(element => element === document.activeElement)
+      assert.equal(isKept, true, 'the keyboard stays on the row')
+      await page.context().close()
+    },
+  )
   assert.deepEqual(problems, [])
 })

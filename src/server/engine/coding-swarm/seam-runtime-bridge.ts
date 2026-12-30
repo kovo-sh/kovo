@@ -75,7 +75,7 @@ import {
   untestedIn,
   writeSurfaceCheckpoint,
 } from './seam-surface-checkpoint.ts'
-import { spelledRoutesOf } from '../../verify/policy-corroboration/declared-route-words.ts'
+import { seedAuthCustodyRoutes } from './mounted-source-spelling.ts'
 import { recordProveVerdict } from './seam-surface-adapter.ts'
 import {
   assertNever,
@@ -474,6 +474,10 @@ export function buildCodingSwarmRuntimeFromSeam(
     timeline,
   )
   const factLog = seam.swarmRuntime!.factLog!
+  st.bump(
+    'surface.auth_custody_routes_seeded',
+    seedAuthCustodyRoutes(surfaceLedger, factLog.authCustody(), allowedOrigins),
+  )
   // A re-proof of an already-confirmed finding row carries the `duplicate_of_confirmed` host fact (never refused).
   const duplicates = createConfirmedDuplicateTracker(st.bump)
   // `--parent-receipt` preflight + raw post-confirm escalation facts on every confirmed proof (host reads only).
@@ -528,10 +532,7 @@ export function buildCodingSwarmRuntimeFromSeam(
               }),
           {
             kind: 'bound',
-            held: () => [
-              ...(seam.routes ?? []),
-              ...spelledRoutesOf(surfaceLedger.snapshot().operations),
-            ],
+            held: () => seam.routes ?? [],
           },
         ),
       ),

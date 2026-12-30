@@ -22,18 +22,13 @@
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { ForkDiff } from './fork-diff.mts'
 import {
   dataFileRoute,
   listFastTests,
   type ImportGraph,
   type ImportGraphSession,
 } from './test-impact.ts'
-
-/** Files a diff changed: the branch's own (fork point..tip) and main's since that fork point (fork point..main). */
-export interface ForkDiff {
-  readonly changed: readonly string[]
-  readonly mainChanged: readonly string[]
-}
 
 export interface MatchedGuards {
   /** Sorted matched guard suites (none of them in `selected`). */

@@ -6,6 +6,7 @@
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
+import { seeing } from './sign-in-fields.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const POLL_MS = 50
@@ -22,17 +23,17 @@ export interface ClickCover {
  */
 type FormToKeep = AuthBrowserLocator | 'none' | 'keep_open' | 'escape_pressed'
 
-/** `opened`: something lay over it and Escape closed that, so the page may offer other controls now. */
+/** `opened`: `closed` lay over it and Escape closed that, so the page may offer other controls now. */
 export type ClickPath =
   | { readonly kind: 'clear' }
-  | { readonly kind: 'opened' }
+  | { readonly kind: 'opened'; readonly closed: string }
   | { readonly kind: 'covered'; readonly cover: ClickCover }
 
 /**
  * Runs in the page: what takes a click at the middle of the first element. Null when that is the element's own, or when
  * nothing lies over it and it takes no click by itself (disabled or inert).
  */
-function elementOver(elements: Element[]): string | null {
+function elementOver(elements: Element[], isShown: (element: Element) => boolean): string | null {
   const [target] = elements
   if (target === undefined) return null
   target.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' })
@@ -56,8 +57,12 @@ function elementOver(elements: Element[]): string | null {
   const dialogs = 'dialog, [popover], [role="dialog"], [role="alertdialog"], [aria-modal="true"]'
   const inert = target.closest('[inert]') !== null
   const onPage = hit.contains(target)
+  // A window may be an empty box around what it shows.
   const windows = [...doc.querySelectorAll(dialogs)].filter(
-    element => (inert || onPage) && !element.contains(target) && element.checkVisibility(),
+    element =>
+      (inert || onPage) &&
+      !element.contains(target) &&
+      [element, ...element.querySelectorAll('*')].some(isShown),
   )
   const modal =
     windows.findLast(element => element.matches(':modal, [aria-modal="true"]')) ??
@@ -85,7 +90,7 @@ function insideDialog(elements: Element[]): boolean {
 
 /** What takes the click on `control` right now, or null. */
 export const coverOf = (control: AuthBrowserLocator): Promise<string | null> =>
-  control.evaluateAll(elementOver)
+  control.evaluateAll(seeing(elementOver))
 
 /** Make sure a click on `control` can reach it: Escape is pressed once when something lies over it and `form` allows it. */
 export async function clearPath(
@@ -102,23 +107,29 @@ export async function clearPath(
     return { kind: 'covered', cover: { element, escape: 'not_pressed' } }
   await page.keyboard.press('Escape')
   const deadlineMs = Date.now() + SIGN_IN_STEP_BUDGET.quietSettleMs
+  const closed = element
   while (element !== null && Date.now() < deadlineMs) {
     await page.waitForTimeout(POLL_MS)
     const still = await coverOf(control)
-    if (still === null) return { kind: 'opened' }
+    if (still === null) return { kind: 'opened', closed }
     element = still
   }
   return { kind: 'covered', cover: { element, escape: 'pressed' } }
 }
 
+const COVER_HELP =
+  'What helps: turn that window off for the lab (a setting of the app, or a seeded "already seen"), or use a sign-in address ' +
+  'that does not show it.'
+
 /** What lies over the page, what Kovo tried, and what helps. */
 export function coverMessage({ element, escape }: ClickCover): string {
   const tried = escape === 'pressed' ? ' Kovo pressed Escape once, and it stayed.' : ''
-  return (
-    `Another element of the page takes the click: ${element} lies over the control.${tried} What helps: turn that window off for ` +
-    'the lab (a setting of the app, or a seeded "already seen"), or use a sign-in address that does not show it.'
-  )
+  return `Another element of the page takes the click: ${element} lies over the control.${tried} ${COVER_HELP}`
 }
+
+/** What lay over a page that Kovo opened, and may have taken the time for something else. */
+export const closedCoverMessage = (element: string): string =>
+  `Another element of the page lay over its controls: ${element}. Kovo closed it with Escape and went on. ${COVER_HELP}`
 
 /** What Kovo could not do to the sign-in form because `cover` lies over it. */
 export class CoveredFormError extends PersonaAuthError {

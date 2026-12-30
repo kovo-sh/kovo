@@ -1,7 +1,7 @@
 /**
  * Non-vault token custody of the run broker over a recorded transport edge: the `(run, egress.roundId, fork, origin)`
  * allowlist, redemption under any RFC 9110 auth-scheme and custom header, the persona vault secrets no anonymous request
- * may smuggle in a header, the sealed `vaultSecretAbsent` fact of every carrier, and same-format decoys.
+ * may smuggle in a header, the sealed `vaultSecretAbsent` fact of every carrier, and the bearer wire binding.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -299,32 +299,23 @@ describe('persona vault secrets on an anonymous request', () => {
   })
 })
 
-describe('same-format decoys', () => {
-  test('a decoy keeps the format, differs, and is admitted as a caller-minted credential', async t => {
+describe('bearer wire binding', () => {
+  test('binds only a token registered on the scope, as the atom its own hop carries', async t => {
     const { broker, send, register, scope } = harness(t)
-    assert.equal(broker.deriveRedeemedTokenDecoy(scope, TOKEN), null, 'unregistered source')
+    assert.equal(broker.bindRedeemedBearer(scope, TOKEN), null, 'unregistered token')
     register()
-    const decoy = broker.deriveRedeemedTokenDecoy(scope, TOKEN)
-    assert.ok(decoy)
-    assert.notEqual(decoy, TOKEN)
-    assert.match(decoy, /^pat_live_[0-9a-f]{20}$/)
-    const res = await send({ headers: { Authorization: `ApiKey ${decoy}` } })
-    assert.equal(res.wireCredentialProvenance?.source, 'caller_self_minted')
-    await assert.rejects(
-      send({ headers: { Authorization: `ApiKey ${decoy}` }, runId: 'run-other' }),
-      forbidden,
+    const bound = broker.bindRedeemedBearer(scope, TOKEN)
+    assert.ok(bound)
+    const res = await send({ headers: { Authorization: `Bearer ${TOKEN}` } })
+    assert.deepEqual(
+      res.wireAuth?.wireCredentialAtoms.map(a => [a.carrier, a.name, a.valueHmac]),
+      [['header', 'authorization', bound]],
     )
-  })
-
-  test('a JWS decoy keeps header and claims under a wrong signature of the same length', t => {
-    const { broker, register, scope } = harness(t)
-    const part = (v: unknown) => Buffer.from(JSON.stringify(v)).toString('base64url')
-    const jws = `${part({ alg: 'HS256' })}.${part({ sub: 'u1' })}.${Buffer.alloc(32, 7).toString('base64url')}`
-    register(jws)
-    const decoy = broker.deriveRedeemedTokenDecoy(scope, jws)
-    assert.ok(decoy)
-    assert.equal(decoy.length, jws.length)
-    assert.deepEqual(decoy.split('.').slice(0, 2), jws.split('.').slice(0, 2))
-    assert.notEqual(decoy, jws)
+    for (const other of [
+      { ...scope, round: 'round-b' },
+      { ...scope, runId: 'run-other' },
+      { ...scope, forkScope: { kind: 'fork', forkId: 'f1' } as const },
+    ])
+      assert.equal(broker.bindRedeemedBearer(other, TOKEN), null)
   })
 })

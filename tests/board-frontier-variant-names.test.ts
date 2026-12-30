@@ -59,7 +59,8 @@ const at = (...ops: string[]): string[] => ops.map(op => `${op} @${A}`)
 
 describe('the open rows of one path', () => {
   it('each print their own name, and each name claims only its own row', t => {
-    const ops = [APPROVE, CANCEL, BARE, BY_SOURCE, BY_TEMPLATE]
+    // Reads and unsent writes take turns.
+    const ops = [BY_SOURCE, APPROVE, BY_TEMPLATE, CANCEL, BARE]
     const h = harness(t, ...ops)
     assert.deepEqual(h.names('w0'), at(...ops))
     for (const [i, name] of at(...ops).entries()) {

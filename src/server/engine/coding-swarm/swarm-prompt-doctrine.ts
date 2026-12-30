@@ -201,6 +201,16 @@ function runFactsOracleLine(
     .join('\n')
 }
 
+/** The persona roster's lead: no guessed sign-ins, while an account the source itself seeds is a checkable fact. */
+const CONFIGURED_PERSONAS_LEAD =
+  'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos initialization code ' +
+  'may be checked): '
+
+/** Run fact, rendered only when a configured persona has an enrolled factor: elsewhere the mint is always refused. */
+const STEP_UP_FACTOR_FACT =
+  "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
+  'decoy: true returns an invalid one.'
+
 /** Static Root mission framing (C49 Move 6B): the run's `$` / time runway is for full-surface coverage. */
 export const ROOT_RUNWAY_FRAMING =
   'You have a dedicated $ / time runway, reported every turn in [host progress]: use it to cover the full codebase ' +
@@ -327,10 +337,11 @@ export function buildWorkerSystemPrompt(
     'Run facts:',
     `Target: ${target}`,
     `In-scope origins: ${origins.join(', ')}`,
-    'Configured personas (never invent credentials): ' +
+    CONFIGURED_PERSONAS_LEAD +
       (personas.length > 0
         ? personaPromptLabels(personas, rt.exploreCustody ?? 'shared_recon_readonly').join(', ')
         : ANONYMOUS_PERSONA),
+    personas.some(p => p.hasStepUpFactor === true) ? STEP_UP_FACTOR_FACT : '',
     rt.repo
       ? 'A read-only source checkout is mounted at /repos.'
       : 'Black-box run: no source checkout is mounted.',

@@ -32,6 +32,7 @@ await kovo.probe(() => anon.fetch('/fixture-a/admin', { headers: { 'X-User-Id': 
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   // The bypassing probe is itself anonymous, so its own answer never shows the object public.
   publicServe: { auth_bypass: 'immaterial' },
   anonControlPolicy: 'script_bound',

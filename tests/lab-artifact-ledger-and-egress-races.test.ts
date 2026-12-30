@@ -41,7 +41,7 @@ import type {
   SupervisedTargetState,
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const SUPERVISOR = new URL('../src/server/runtime/sandbox/container-supervisor.ts', import.meta.url)
   .href
@@ -292,7 +292,7 @@ describe('a fork bridge whose create was aborted', () => {
         servers: [],
         peers: [],
         resolver: { kind: 'engine_internal' } as const,
-        ...NO_SIBLINGS,
+        ...noSiblings('app-a_default'),
         readyTimeoutMs: 1_000,
         signal: new AbortController().signal,
       }

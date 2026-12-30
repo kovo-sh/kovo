@@ -238,7 +238,7 @@ export function compileRoutePolicy(
 /**
  * One discovered route row as its compiled spec. `id` is the row's discovery key (its `oracles/<id>.route.ts` file);
  * the row's canonical name must equal it. `menuRank` only orders discovery, never reaches the compiled spec; neither do the
- * row's control policies ({@link compileRoutePolicy} compiles them onto the routing table).
+ * row's control policies ({@link compileRoutePolicy} compiles them onto the routing table) and its `proofFamily`.
  */
 export function compileRouteRow(
   id: string,
@@ -252,6 +252,7 @@ export function compileRouteRow(
     menuRank: _rank,
     anonControlPolicy: _anon,
     preProbeIntent: _intent,
+    proofFamily: _family,
     personas,
     isolation,
     ...rest

@@ -80,9 +80,10 @@ async function shard(
   const env = {
     ...base,
     KOVO_ALLOW_LOCAL_HEAVY: '1',
-    KOVO_CACHE_DIR: join(repo, '.cache'),
+    // Bytecode and guard derivations of the shards before this one, never the host's.
+    KOVO_CACHE_DIR: join(scratch, 'cache'),
     KOVO_DATA_DIR: join(repo, '.data'),
-    KOVO_FAST_TEST_COMPILE_CACHE: '0',
+    KOVO_FAST_TEST_COMPILE_CACHE: join(scratch, 'compile-cache'),
     KOVO_FAST_TEST_JOBS: '2',
     KOVO_FAST_TEST_TIMINGS: '0',
     KOVO_FLAKE_LEDGER: join(repo, '.flakes.jsonl'),
@@ -208,12 +209,21 @@ test('bundle', () => void readFileSync('build/server/server.js'))
 
 test('the receipt counts the cases of every file, so one that skipped some is told apart', async t => {
   const [ok, part, red] = ['tests/ok.test.ts', 'tests/part.test.ts', 'tests/red.test.ts']
-  const suites = { [ok]: PASS, [part]: `${PASS}test('needs a daemon', { skip: true }, () => {})\n` }
-  const green = (await shard(t, 'cases', suites, [ok], [[part]])).only.result
+  const block = 'tests/block.test.ts'
+  const suites = {
+    [ok]: PASS,
+    [part]: `${PASS}test('needs a daemon', { skip: true }, () => {})\n`,
+    [block]: `${PASS}import { describe } from 'node:test'
+describe('needs a daemon', { skip: true }, () => { test('a', () => {}); test('b', () => {}) })\n`,
+  }
+  const green = (await shard(t, 'cases', suites, [ok], [[part, block]])).only.result
   assert.ok(green.kind === 'conclusive' && green.value.ok, JSON.stringify(green))
   assert.deepEqual(
-    openFiles(green.value, [ok, part]).map(o => [o.file, o.why]),
-    [[part, 'skipped']],
+    openFiles(green.value, [ok, part, block]).map(o => [o.file, o.why, o.reason]),
+    [
+      [part, 'skipped', '1 of 2 cases skipped'],
+      [block, 'skipped', '1 of 2 cases skipped'],
+    ],
   )
   const failed = (await shard(t, 'cases-red', { ...suites, [red]: failing('boom') }, [red], [[ok]]))
     .only.result

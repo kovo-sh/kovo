@@ -40,6 +40,7 @@ import type { CausalEdgeBinding, HopReceipt } from '../../core/receipts/receipt-
 import type { HostOobCallbackFact } from '../../host-fact-log.ts'
 import { asJson, repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { getJsonAtPath } from '../../protocol/json-path-helpers.ts'
+import { formRecordOf } from '../../protocol/request-body-encoder.ts'
 import {
   deliveryAddressOf,
   deliveryIdOf,
@@ -189,10 +190,8 @@ function bodyDocumentOf(doc: DeliveryDocument, where: string): unknown {
       )
     return parsed
   }
-  if (mediaType === 'application/x-www-form-urlencoded') {
-    const grouped = headerMapOf(new URLSearchParams(doc.body))
-    return Object.fromEntries([...grouped].map(([k, v]) => [k, v.length === 1 ? v[0] : v]))
-  }
+  // Raw trailing whitespace (a mail's final CRLF) is framing: urlencoding escapes any that belongs to a value.
+  if (mediaType === 'application/x-www-form-urlencoded') return formRecordOf(doc.body.trimEnd())
   return doc.body
 }
 

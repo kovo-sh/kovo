@@ -10,6 +10,7 @@ import {
   type LeadReviewRow,
 } from './post-loop-passes.ts'
 import { cleanTexts, type BodyOf, type Clean, type ReviewBody } from './post-loop-review.ts'
+import { reviewPartsIn } from './post-loop-review-steps.ts'
 import type {
   CitedLines,
   FactCheck,
@@ -164,12 +165,9 @@ export function buildReviewPage(
       lead => lead.reviewId === reviewId,
     )
     if (!row) continue
-    const recordsOf = (packets: ReadonlySet<string>) =>
-      bodies.filter(body => 'packetSha256' in body && packets.has(body.packetSha256))
-    const { packetSha256: packet } = row
-    const first = recordsOf(new Set(packet === null ? [] : [packet]))
-    const reopened = allOf(bodies, 'review_reopened').findLast(({ reopens }) => reopens === packet)
-    const later = reopened ? recordsOf(new Set([reopened.packetSha256])) : []
+    const parts = row.packetSha256 === null ? [] : reviewPartsIn(bodies)(row.packetSha256)
+    const first = parts[0]?.records ?? []
+    const { reopening: reopened = null, records: later = [] } = parts.slice(1).at(-1) ?? {}
     const own = [...first, ...later]
     const files = lastOf(bodies, 'case_files_written')
     const file = files?.cases.find(({ packetSha256 }) => packetSha256 === row.packetSha256)

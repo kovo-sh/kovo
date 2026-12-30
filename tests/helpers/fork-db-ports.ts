@@ -56,8 +56,12 @@ export const FRESH_FORK_POD = Object.freeze({
   entropy: OWN_BOOT,
 } satisfies Pick<LaunchedForkUniverse, 'heap' | 'entropy'>)
 
-/** What `startForkIsolation` needs of a stack whose every other container is a database or a peer. */
-export const NO_SIBLINGS = { siblings: [], helperImage: 'kovo-relay:local', env: {} } as const
+/** What `startForkIsolation` needs of an app on `appNetworks` whose every other container is a database or a peer. */
+export const noSiblings = (...appNetworks: readonly string[]) =>
+  ({
+    ...{ siblings: [], helperImage: 'kovo-relay:local', env: {}, appNetworks },
+    sources: Promise.resolve(new Map()),
+  }) as const
 
 /** A fake fork's own databases, on an engine that runs nothing. */
 export const testForkSql = (...connections: NonEmptySqlMembers): BoundForkSql => ({

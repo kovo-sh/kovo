@@ -28,7 +28,7 @@ export function newLabLaunchProfile(
 
 /** The run's fork template, or `undefined` while the run has no launch profile, live primary or proxy. */
 export function labForkTemplateOf(input: {
-  readonly profile: Pick<LabLaunchProfile, 'primaryLaunch' | 'primaryData'> | undefined
+  readonly profile: Pick<LabLaunchProfile, 'primaryLaunch'> | undefined
   readonly target:
     | { readonly origin: string; readonly internalPort: number; readonly healthPath: string }
     | undefined
@@ -38,12 +38,11 @@ export function labForkTemplateOf(input: {
 }): LabForkTemplate | undefined {
   const { profile, target, proxy } = input
   if (profile === undefined || target === undefined || proxy === undefined) return undefined
-  const { primaryLaunch: launch, primaryData } = profile
+  const { primaryLaunch: launch } = profile
   if (launch.kind !== 'launched') return undefined
   return {
     runArgs: launch.runArgs,
     primaryContainer: launch.container,
-    primaryData,
     proxyContainer: proxy.proxyContainerName,
     proxyDir: proxy.proxyDir,
     liveOrigin: target.origin,

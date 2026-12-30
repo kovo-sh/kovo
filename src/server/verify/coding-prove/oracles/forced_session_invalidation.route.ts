@@ -11,7 +11,7 @@ import {
 
 export const spec: RouteRow = {
   personas: 'any',
-  route: ['forced_session_invalidation', 'protocol_state', 'auth_bypass'],
+  route: ['forced_session_invalidation', 'protocol_state', 'forced_session_invalidation'],
   summary:
     "A non-elevated actor's request ends another principal's live session; a bystander session survives.",
   defaultMode: 'isolated_generation_target',
@@ -55,6 +55,7 @@ await kovo.control('controlAfter', bystander)`,
   isolation: { kind: 'plant_scoped' },
   nonAuthz: true,
   effectPlane: 'state',
+  proofFamily: 'protocol_state',
   // The kernel's revocation capsule, which has no route of its own, rests on a session that outlived its end.
   publicServe: { temporal_revocation: 'immaterial' },
   anonControlPolicy: 'none',

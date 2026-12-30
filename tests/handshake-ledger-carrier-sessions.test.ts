@@ -78,6 +78,7 @@ function vaultOf(
     ...{ yieldQuiesceLease: unused },
     ...{ releaseRoundSessionJar: unused, quiesceTelemetry: unused },
     ...{ snapshotQuiesceLease: unused, registerRedeemedTokenDigests: unused },
+    ...{ bindRedeemedBearer: unused },
     ...{ openSessionEndingRound: unused, addressesSharedPrincipal: unused },
   }
   const personas = new Map([[persona.handle, persona]])

@@ -20,7 +20,7 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
-import type { HostExchangeFact, HostFactLog } from '../src/server/host-fact-log.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import {
   loopbackProveHost,
@@ -83,9 +83,11 @@ async function harness(t: TestContext, records: Records) {
   const { host } = loopbackProveHost(t, origin, PERSONAS)
   const ledger = new RunSurfaceLedger()
   const prove = async (script: string, actor = PROBER) => {
-    const factLog = {
-      getExchange: () => ({ origin, actor }) as Partial<HostExchangeFact>,
-    } as unknown as Pick<HostFactLog, 'getExchange'>
+    const factLog = new HostFactLog()
+    factLog.recordExchange({
+      ...{ exchangeId: 'probe', origin, method: 'GET', actor },
+      ...{ pathAndQuery: '/api/records/501', status: 403 },
+    })
     const out = await host.runProofScript({ oracle: 'cross_tenant_read', script })
     recordProveVerdict(
       { ledger, factLog, servedIdParamsOf: () => [], bump: () => {} },

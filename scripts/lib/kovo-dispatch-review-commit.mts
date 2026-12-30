@@ -22,7 +22,7 @@
 import type { SpawnSyncOptions } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
+import { CHECK_KERNEL_REVIEW_EXITS } from './check-kernel-review-exits.mts'
 import { REVIEW_VERDICT_MARKER } from './dispatch-summary-marker.mts'
 import { isRejectingFpCase } from './kernel-post-review.ts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
@@ -32,7 +32,8 @@ import {
   verdictExits,
   verdictExitsReading,
 } from './merge-infra-verdict.mts'
-import { KERNEL_GUARD_SUITES, type KernelFastGuardVerdict } from './pre-enqueue-static-ratchets.mts'
+import { KERNEL_GUARD_SUITES } from './pre-enqueue-guard-suites.mts'
+import type { KernelFastGuardVerdict } from './pre-enqueue-static-ratchets.mts'
 import { poolTestCommand } from '../pool-test.mts'
 
 /** `git commit`: 0 written, 1 refused (a hook, nothing to commit); 128 (fatal: index.lock, ENOSPC) names no verdict. */
@@ -82,8 +83,8 @@ export interface ReviewCommitInput {
   readonly reviewerModel: string
   /** The branch's `Fixes:` trailer values, carried verbatim (fix provenance). */
   readonly fixesTrailers: readonly string[]
-  /** argv of the range gate (`[node, 'scripts/check-kernel-review.ts', '--base', base]`), run in `worktree`. */
-  readonly baseGate: readonly string[]
+  /** The range gate (`check-kernel-review.ts --base <base>`) on `worktree`: its command line, and one run where placed. */
+  readonly baseGate: { readonly label: string; readonly run: () => SpawnResult }
   /**
    * A stale-review delta passed on an unchanged branch: commit the new `Reviewed-by:` even though the earlier one still
    * passes the range gate, so the delta session ends at a head of its own.
@@ -199,15 +200,6 @@ function git(c: WorktreeGit, args: readonly string[]): SpawnResult {
   })
 }
 
-function runInWorktree(c: ReviewCommitInput, argv: readonly string[]): SpawnResult {
-  return c.spawnSync(argv[0]!, argv.slice(1), {
-    cwd: c.worktree,
-    env: c.env,
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
-}
-
 function requireReviewVerdict<T>(verdict: InfraVerdict<T>): T {
   if (verdict.kind === 'conclusive') return verdict.value
   // A job-done hook without a verdict uses the dispatcher's merge-train recovery path.
@@ -221,7 +213,7 @@ function checkReviewRange(
   label: string,
 ): { passed: boolean; code: number; output: string } {
   const check = () => {
-    const r = runInWorktree(c, c.baseGate)
+    const r = c.baseGate.run()
     return syncGateVerdict(
       r,
       label,
@@ -264,7 +256,7 @@ export function buildReviewCommitMessage(c: {
 /** Validate a pass and add its trailer commit. Unresolved process faults abort the hook for merge-train recovery. */
 export function commitReviewVerdict(c: ReviewCommitInput): ReviewCommitOutcome {
   const failed = (detail: string): ReviewCommitOutcome => ({ kind: 'failed', detail })
-  const gateLabel = c.baseGate.slice(1).join(' ')
+  const gateLabel = c.baseGate.label
   const gatePassed = checkReviewRange(c, gateLabel).passed
   // The pin check precedes the already-reviewed return: a reviewer self-closed branch with a broken pin
   // fails closed here instead of passing review-commit and bouncing later in the merge gate.

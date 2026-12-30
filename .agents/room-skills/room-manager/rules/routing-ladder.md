@@ -33,7 +33,7 @@ node scripts/kovo-dispatch.mjs --stream <slug> --model neon-low|neon-medium|neon
 
 Order: **(1)** Codex `--model sol` (`gpt-6.2-sol`, effort `high`, standard tier; `--service-tier fast` on explicit opt-in) → **(2)** Codex `--model sol-6` → **(3)** Claude Opus → **(4)** Gemini Neon (needs the Opus `exit=42` handoff plus failed `sol-fast` + `sol-6` `codexAttempts`) → **(5)** OpenCode. Manual: `sol` jobs never auto-escalate — re-dispatch the same `--stream` one rung down.
 
-- **Scope & neutral framing:** applies to non-kernel implementation, research, codebase/JSON debugging, and non-security `--mode ops` (placed via `--pool auto`; `--mode ops` local by default via `scripts/lib/dispatch-ops-mode.mjs`). Frame briefs in neutral systems-engineering/QA terms; an `exit 42` or refusal on an earlier stream never skips `sol` on a new non-security task.
+- **Scope & neutral framing:** applies to non-kernel implementation, research, codebase/JSON debugging, and non-security `--mode ops` (placed via `--pool auto`; `--mode ops` runs on `local`, or on a remote node when the pool registry parks `local`). Frame briefs in neutral systems-engineering/QA terms; an `exit 42` or refusal on an earlier stream never skips `sol` on a new non-security task.
 - **Canary / race / `--prove`-transcript ops exception:** live `recall-canary.mjs`, benchmark race runners, and `--prove`-transcript forensics consistently trip OpenAI's Daybreak Blue gate on Codex `sol`; route them straight to **Claude Opus (`--model opus --mode ops`)** even in rush mode (on Opus `exit=42`, rerun with `--model opus-cyber`; never Gemini `invoke_subagent` for these runners — [`gemini-workers.md`](gemini-workers.md)).
 
 ## Foundry Ops investigation lane

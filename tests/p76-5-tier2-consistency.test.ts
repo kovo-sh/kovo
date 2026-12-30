@@ -135,6 +135,19 @@ describe('1. whether the written record was the actor own', () => {
         [created(ACTOR, { userId: 2, projectId: 7 }), patch({ projectId: 9 })],
         'is_owner_moving_record',
       ],
+      ...[{ tagIds: [3, 4] }, { label_ids: [3] }, { 'tag_id[]': 3 }, { userIds: [2, 9] }].map(
+        list =>
+          [
+            `CLEAN: the write sends the id list ${JSON.stringify(list)}`,
+            [created(ACTOR, { userId: 2, ...list }), patch(list)],
+            'is_owner',
+          ] as const,
+      ),
+      [
+        'TP: an id list beside a move hides nothing',
+        [created(ACTOR, { userId: 2, projectId: 7 }), patch({ tagIds: [3], projectId: 9 })],
+        'is_owner_moving_record',
+      ],
       [
         'TP: a serial id alone may name another record',
         [read({ projectId: 2 }), DELETE],
@@ -258,7 +271,7 @@ describe('1. whether the written record was the actor own', () => {
   })
 
   test('CLEAN: a read scope restricts nothing for the owner of the written record', () => {
-    for (const write of [DELETE, patch({ title: 'x' })])
+    for (const write of [DELETE, patch({ title: 'x' }), patch({ tagIds: [3, 4] })])
       assert.equal(settledOn([OWN, write], 'same_entity_read_restricted'), 'actor_owns_record')
   })
 
@@ -266,6 +279,11 @@ describe('1. whether the written record was the actor own', () => {
     const cases: readonly (readonly [string, readonly Hit[], RestrictionBasis])[] = [
       ['a role guard on the action', [OWN, DELETE], 'same_entity_same_operation_restricted'],
       ['a move', [OWN, patch({ projectId: 9 })], 'same_entity_read_restricted'],
+      [
+        'a move beside an id list',
+        [OWN, patch({ tagIds: [3], projectId: 9 })],
+        'same_entity_read_restricted',
+      ],
       ['a serial match', [read({ projectId: 2 }), DELETE], 'same_entity_read_restricted'],
       [
         'another owner',

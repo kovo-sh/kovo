@@ -301,6 +301,6 @@ test('a damaged copy refuses the freeze; one only its app can check is named', a
 
 test('a stack without a database is `none`, and never when one was left out', () => {
   assert.deepEqual(rebindForkSql([], new Map()), { kind: 'none' })
-  const gap = { permanence: 'standing', reason: 'primary_sqlite_unobserved', detail: 'x' } as const
+  const gap = { permanence: 'standing', reason: 'no_tables', detail: 'x' } as const
   assert.throws(() => forkSqlStateOf([], [gap]), /left out and none read/)
 })

@@ -19,12 +19,13 @@
  * LAN worker), `standby{provider,resourceGroup,vmName}` (the deallocated cloud VM scripts/standby-worker.mts drives),
  * `disabled`, `brokerNode` (a home broker that runs `git push` / `gh` / pool ssh through the node channel as the same OS
  * user every process there shares: NEVER takes a dispatched job; `loadPoolConfig` drops it unless `includeBrokerNodes`,
- * `partitionByLifecycle` parks it as `broker_node`, and `assertNotBrokerTarget` refuses any remote run aimed at it
+ * `partitionByLifecycle` parks it as `broker_node`, and `assertDispatchTarget` refuses any remote run aimed at it
  * with BROKER_NODE_FORBIDDEN; not allowed on `local`), `gateDisabled` (the node never takes a merge gate or a
  * merge-train check; pool-profiles `partitionByNodeRole` + gate-worker-health `drainUnhealthyGateNodes`; pre-enqueue
  * checks, worker gates and coding / research / ops jobs still place there), `testsOnly` (a machine that only runs test
- * files: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`; not allowed on
- * `local` or with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
+ * files: `loadPoolConfig` drops it unless `includeTestsOnlyNodes`, even under `includeBrokerNodes`, and
+ * `assertDispatchTarget` refuses any other run aimed at it with TESTS_ONLY_NODE_FORBIDDEN; not allowed on `local` or
+ * with `brokerNode`), `os` (`linux` | `darwin`; unset = `linux`; `darwin` requires `testsOnly`). `arch` is
  * `x86_64` | `aarch64` (`arm64`, the macOS `uname -m`, is read as `aarch64`).
  * Pool-level option (object form only): `autoBurstOnSaturation` (default `false`: standby VMs start only on LAN outage or a manual `--burst`). The legacy remote `repoDir` maps to
  * `layout.repo`. Unknown `layout` keys are rejected; unknown node keys only warn. Every consumer discovers nodes through
@@ -326,8 +327,10 @@ export function nodeLifecycle(node: Pick<PoolNodeConfig, 'state'>): NodeLifecycl
 
 /** Placement refusal reason of a `brokerNode: true` registry entry (never takes a dispatched job). */
 export const BROKER_NODE_REASON = 'broker_node'
-/** Fail-closed code of a remote run aimed at a `brokerNode: true` entry (`assertNotBrokerTarget`). */
+/** Fail-closed code of a remote run aimed at a `brokerNode: true` entry (`assertDispatchTarget`). */
 export const BROKER_NODE_FORBIDDEN = 'BROKER_NODE_FORBIDDEN'
+/** The same for a `testsOnly: true` entry and a run that is not a test-only shard. */
+const TESTS_ONLY_NODE_FORBIDDEN = 'TESTS_ONLY_NODE_FORBIDDEN'
 
 /** A home broker node: its OS user holds `git push` / `gh` / pool ssh custody, so no dispatched job runs there. */
 export function isBrokerNode(node: Pick<PoolNodeConfig, 'brokerNode'>): boolean {
@@ -696,9 +699,9 @@ function poolSource({
 /**
  * Resolve the pool registry: KOVO_COMPUTE_POOL, then compute-pool.json, then DEFAULT_POOL. `includeDisabled`
  * keeps `disabled: true` entries (pool-join re-enrollment reads a parked node's layout); `includeBrokerNodes` keeps
- * `brokerNode: true` entries (inventory / layout readers and `assertNotBrokerTarget` only: every placement consumer
+ * `brokerNode: true` entries (inventory / layout readers and `assertDispatchTarget` only: every placement consumer
  * takes the default, so a broker node is never probed or placed on); `includeTestsOnlyNodes` keeps `testsOnly: true`
- * entries (test-file runners only; independent of `includeBrokerNodes`); `warn` receives the unknown-key warnings
+ * entries (test-file runners, layout / lifecycle readers and `assertDispatchTarget`; independent of `includeBrokerNodes`); `warn` receives the unknown-key warnings
  * (default: stderr). A registry whose every entry is dropped throws (nothing is dispatchable).
  */
 export function loadPoolConfig({
@@ -726,24 +729,34 @@ export function loadPoolConfig({
 }
 
 /**
- * Fail closed (PoolConfigError `BROKER_NODE_FORBIDDEN`) when a remote run's ssh `host` or placed `nodeName` names a
- * `brokerNode: true` registry entry (by name, ssh alias, or `poolNodeName`): the last-mile guard every remote run
- * resolves through (kovo-paths `resolveRemoteTarget`), so an explicit / ad-hoc target can never reach a broker.
+ * Fail closed (PoolConfigError) when a remote run's ssh `host` or placed `nodeName` names (by name, ssh alias, or
+ * `poolNodeName`) a `brokerNode: true` entry (`BROKER_NODE_FORBIDDEN`), or a `testsOnly: true` one without
+ * `allowTestsOnly` (`TESTS_ONLY_NODE_FORBIDDEN`): the last-mile guard every remote run resolves through (kovo-paths
+ * `resolveRemoteTarget`), so an explicit / ad-hoc target can never reach either.
  */
-export function assertNotBrokerTarget(
+export function assertDispatchTarget(
   nodes: readonly PoolNodeConfig[],
-  { host, nodeName }: { host: string; nodeName: string | null },
+  {
+    host,
+    nodeName,
+    allowTestsOnly,
+  }: { host: string; nodeName: string | null; allowTestsOnly: boolean },
 ): void {
   const targets = new Set([host, ...(nodeName === null ? [] : [nodeName])])
-  const hit = nodes.find(
-    n =>
-      isBrokerNode(n) &&
-      [n.name, n.host, n.poolNodeName].some(id => id !== undefined && targets.has(id)),
+  const named = nodes.filter(n =>
+    [n.name, n.host, n.poolNodeName].some(id => id !== undefined && targets.has(id)),
   )
-  if (hit)
+  const broker = named.find(isBrokerNode)
+  if (broker)
     throw new PoolConfigError(
-      `${BROKER_NODE_FORBIDDEN}: node "${hit.name}" is a brokerNode (${BROKER_NODE_REASON}): ` +
+      `${BROKER_NODE_FORBIDDEN}: node "${broker.name}" is a brokerNode (${BROKER_NODE_REASON}): ` +
         'no dispatched job, gate, or rerun may run on it',
+    )
+  const testsOnly = allowTestsOnly ? undefined : named.find(n => n.testsOnly === true)
+  if (testsOnly)
+    throw new PoolConfigError(
+      `${TESTS_ONLY_NODE_FORBIDDEN}: node "${testsOnly.name}" is testsOnly: ` +
+        'only the test-only shards of the pre-queue check may run on it',
     )
 }
 

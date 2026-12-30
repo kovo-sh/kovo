@@ -1,7 +1,7 @@
 /**
  * Three Tier 2 precision and cost rules (rung 1, `<5s`, `$0`, SYNTHETIC generic app):
  *   1. a signed small integer (`?o=-1`) is no value one exchange handed another; a minted code still is;
- *   2. nor are the words of a declared route a query value links to (`?next=/workspaces/settings`); any other value is;
+ *   2. nor are the words of a declared route a query value links to (`?next=/crmwrkspcs/settings`); any other value is;
  *   3. a conviction that is already its lead's second answer settles, and is not argued a third time.
  */
 import assert from 'node:assert/strict'
@@ -18,6 +18,7 @@ import {
 import {
   forkScopeClauseOf,
   handedNothingTo,
+  NO_OWN_STATE,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import type { KisFact } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -67,10 +68,11 @@ describe('1. a signed small integer', () => {
           shows(value),
           { ...read, stateUniverse: { kind: 'fork', forkId: 'fork-a' } },
           NONE,
+          NO_OWN_STATE,
         ),
     )
   const underPage = (value: string) =>
-    sending('o', value).map(read => forkScopeClauseOf(PAGE, [read], NONE))
+    sending('o', value).map(read => forkScopeClauseOf(PAGE, [read], NONE, NO_OWN_STATE))
 
   test('TP: `?o=-1` ties two exchanges no more than `?o=1` does', () => {
     for (const value of ['-1', '-42', '-999', '1']) {
@@ -85,34 +87,42 @@ describe('1. a signed small integer', () => {
       assert.deepEqual(underPage(value), ['hidden_value_shown', 'hidden_value_shown'], value)
     }
     for (const read of sending('o', '482913'))
-      assert.equal(forkScopeClauseOf(shows('482913'), [read], NONE), 'shown_value_presented')
+      assert.equal(
+        forkScopeClauseOf(shows('482913'), [read], NONE, NO_OWN_STATE),
+        'shown_value_presented',
+      )
   })
 })
 
 describe('2. a declared route inside a query value', () => {
-  const SETTINGS = '/workspaces/settings'
-  const clausesOf = (routes: readonly HeldRoute[], next: string, shown = 'workspaces') =>
+  /** Letters nobody can speak: without a route that spells them, they may be a token. */
+  const SETTINGS = '/crmwrkspcs/settings'
+  const clausesOf = (routes: readonly HeldRoute[], next: string, shown = 'crmwrkspcs') =>
     sending('next', next).map(read =>
-      forkScopeClauseOf(shows(shown), [read], declaredRouteReaderOf(routes)),
+      forkScopeClauseOf(shows(shown), [read], declaredRouteReaderOf(routes), NO_OWN_STATE),
     )
   const HANDED = ['shown_value_presented', 'shown_value_presented']
 
   test('TP: its literal words are no token', () => {
     assert.deepEqual(clausesOf([declared(SETTINGS)], SETTINGS), [null, null])
     assert.deepEqual(clausesOf([declared(SETTINGS)], `${SETTINGS}?tab=2#top`), [null, null])
-    assert.deepEqual(clausesOf([declared('/workspaces/{id}')], '/workspaces/7'), [null, null])
+    assert.deepEqual(clausesOf([declared('/crmwrkspcs/{id}')], '/crmwrkspcs/7'), [null, null])
+  })
+
+  test('TP: a long spoken word is no token, whether or not a route spells it', () => {
+    assert.deepEqual(clausesOf([], '/workspaces/settings', 'workspaces'), [null, null])
   })
 
   test('CLEAN: a token in the link, or the word where no route spells it', () => {
-    const routes = [declared('/workspaces/{id}'), declared('/workspaces')]
+    const routes = [declared('/crmwrkspcs/{id}'), declared('/crmwrkspcs')]
     for (const [next, shown] of [
-      ['/workspaces/xkqvbmzt', 'xkqvbmzt'],
-      ['/workspaces/workspaces', 'workspaces'],
-      ['/workspaces/7?invite=xkqvbmzt', 'xkqvbmzt'],
-      ['/workspaces/7#xkqvbmzt', 'xkqvbmzt'],
-      ['workspaces', 'workspaces'],
-      ['//app-b.test/workspaces', 'workspaces'],
-      ['/join/workspaces', 'workspaces'],
+      ['/crmwrkspcs/xkqvbmzt', 'xkqvbmzt'],
+      ['/crmwrkspcs/crmwrkspcs', 'crmwrkspcs'],
+      ['/crmwrkspcs/7?invite=xkqvbmzt', 'xkqvbmzt'],
+      ['/crmwrkspcs/7#xkqvbmzt', 'xkqvbmzt'],
+      ['crmwrkspcs', 'crmwrkspcs'],
+      ['//app-b.test/crmwrkspcs', 'crmwrkspcs'],
+      ['/join/crmwrkspcs', 'crmwrkspcs'],
     ] as const)
       assert.deepEqual(clausesOf(routes, next, shown), HANDED, next)
   })
@@ -130,20 +140,21 @@ describe('2. a declared route inside a query value', () => {
   test('CLEAN: the same word in a header or a body field beside the link, or a link on a write', () => {
     const [link] = sending('next', SETTINGS)
     const besides: readonly Partial<KisFact>[] = [
-      { requestHeaders: { 'x-invite': 'workspaces' } },
+      { requestHeaders: { 'x-invite': 'crmwrkspcs' } },
       { method: 'POST' },
       {
         method: 'POST',
         requestHeaders: { 'content-type': 'application/json' },
-        requestBody: '{"invite":"workspaces"}',
+        requestBody: '{"invite":"crmwrkspcs"}',
       },
     ]
     for (const over of besides)
       assert.equal(
         forkScopeClauseOf(
-          shows('workspaces'),
+          shows('crmwrkspcs'),
           [{ ...link!, ...over }],
           declaredRouteReaderOf([declared(SETTINGS)]),
+          NO_OWN_STATE,
         ),
         'shown_value_presented',
       )

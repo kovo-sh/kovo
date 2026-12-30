@@ -121,7 +121,7 @@ function hermeticTest(env) {
 export function nodeRole(env = process.env, registry = undefined) {
   const name = String(env?.KOVO_POOL_NODE ?? '').trim()
   if (!name) return 'unknown'
-  const node = (registry ?? loadPoolConfig({ env: env ?? {} })).find((n) => n?.name === name)
+  const node = (registry ?? loadPoolConfig({ env: env ?? {}, includeTestsOnlyNodes: true })).find((n) => n?.name === name)
   if (!node) return 'unknown'
   return (node.interactive ?? node.local) ? 'local' : 'headless'
 }

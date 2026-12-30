@@ -5,7 +5,8 @@
 //   - the boot reused named volumes from an earlier boot of the same repo (compose derives one project name per repo
 //     path): a database in them keeps the users and passwords it was first created with, which `kovo lab down` clears
 //   - the sandbox ran out of memory (a build or container killed for memory): say so with the sandbox's and the host's
-//     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox)
+//     memory, never blame the lab file, and give the fixes in order (a lighter build, then a bigger sandbox). A container that
+//     Docker was asked to end can have the same exit code (137), so its events say which of the two it was
 //   - the engine itself stopped answering (asked, never read from an error text): Kovo's problem, not the lab file's
 //   - Docker refused to create or start one container: name its service and show Docker's own error
 //   - the connection to an image registry broke (reset, timeout, a 5xx answer), or the registry has had too many requests: a
@@ -16,6 +17,7 @@ import { STAND_IN_VOLUME_PREFIX } from './lab-emulate-layer.mjs'
 import { APP_FOLDER_VOLUME } from './lab-mount-policy.mjs'
 import { boundedLogTail, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { completedOneShot, ONE_SHOT_LABEL, onceSeeds, oneShotServices, serviceRuns, statesOfStart } from './lab-oneshot.mjs'
+import { engineTime } from './lab-start-logs.mjs'
 import { insideWsl2Now } from './runtime/wsl-guest.mjs'
 import { selectedLinuxEngine } from './setup-state.mjs'
 import { elapsedText } from './terminal-progress.mjs'
@@ -217,7 +219,9 @@ export function diagnoseRegistryFault(what, text) {
  * @typedef {{ kind: 'linux', engine: 'vm' | 'native' } | { kind: 'wsl2' } | { kind: 'darwin' } | { kind: 'win32' }
  *   | { kind: 'other', platform: string }} SandboxKind
  * @typedef {{ sandbox: SandboxKind, hostMemoryBytes: number }} SandboxHost
- * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint: string }} MemoryDiagnosis
+ * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint: string }
+ *   | { kind: 'killed', note: string }} MemoryDiagnosis `killed`: with exit code 137, but not known to be for memory; `note` says
+ *   what is known and what to do first, for the hint of whatever else the failure is told as
  * @typedef {{ kind: 'known', bytes: number } | { kind: 'unknown', reason: string }} SandboxMemory
  */
 
@@ -236,21 +240,24 @@ export function sandboxHost(kovoHome) {
   return { sandbox, hostMemoryBytes: totalmem() }
 }
 
-// Fixed messages the kernel (ENOMEM), BuildKit / the engine (exit code 137 = SIGKILL, the OOM killer's signal) and
-// V8 print when memory runs out.
+// Fixed messages the kernel (ENOMEM) and V8 print when memory runs out, and how BuildKit or a program says that a process was
+// killed (exit code 137 = SIGKILL): the OOM killer's signal, but also the one that ends a process nobody waits for any longer.
 const ENOMEM = 'cannot allocate memory'
 const V8_HEAP = 'JavaScript heap out of memory'
 const SIGKILL_EXIT = /\bcode:? 137\b/
 
-/** The first output line that shows memory ran out, else null. @param {string[]} texts */
-export function memoryEvidenceLine(texts) {
-  for (const text of texts)
-    for (const line of text.split(/\r?\n/)) {
-      const lower = line.toLowerCase()
-      if (lower.includes(ENOMEM) || line.includes(V8_HEAP) || SIGKILL_EXIT.test(line)) return line.trim()
-    }
-  return null
-}
+/** @param {string[]} texts @param {(line: string) => boolean} shows @returns {string | null} the first such line */
+const firstLineThat = (texts, shows) => texts.flatMap(text => text.split(/\r?\n/)).find(shows)?.trim() ?? null
+/** @param {string} line */
+const saysNoMemory = line => line.toLowerCase().includes(ENOMEM) || line.includes(V8_HEAP)
+/** @param {string} line */
+const saysKilled = line => SIGKILL_EXIT.test(line)
+
+/**
+ * The first line of a build's output that shows memory ran out, else null. Nobody stops a single build step, and Docker keeps no
+ * events of one, so there exit code 137 counts too. @param {string[]} texts
+ */
+export const memoryEvidenceLine = texts => firstLineThat(texts, line => saysNoMemory(line) || saysKilled(line))
 
 /**
  * How each lab container last stopped. Docker keeps `FinishedAt`, and can keep `OOMKilled`, when a container starts
@@ -312,17 +319,67 @@ export async function stoppedBeforeBoot(engine, boot, service) {
 }
 
 /**
- * Lab containers the engine killed during this boot, for memory (`State.OOMKilled`) or with exit code 137.
- * @param {LabEngine} engine @param {BootStops} boot @returns {Promise<string | null>} the evidence, else null
+ * Who ended a container that has exit code 137. Every stop and kill through Docker's API leaves a `kill` event with its signal; an end
+ * by the kernel leaves none.
+ * @typedef {{ kind: 'asked', signals: string[] } | { kind: 'nobody' } | { kind: 'unknown', reason: string }} EndedBy
+ * @typedef {{ kind: 'none' } | { kind: 'out_of_memory', evidence: string } | { kind: 'asked', service: string, signals: string[] }
+ *   | { kind: 'unknown', service: string, reason: string }} KilledContainer
  */
-async function killedContainers(engine, boot) {
+const EVENT_FORMAT = '{{.Actor.ID}} {{.Action}} {{index .Actor.Attributes "signal"}}'
+
+/**
+ * Docker keeps only its newest events (256, of all containers together, and each run of a health check makes three), and none from
+ * before its own last start. So that there is no `kill` event says something only when the start of that run is still among them.
+ * @param {LabEngine} engine @param {string[]} ids in full @returns {Promise<(id: string) => EndedBy>}
+ */
+async function endedBy(engine, ids) {
+  // Without an end, or with one in the engine's future, `docker events` goes on to wait for new ones.
+  const until = await engineTime(engine)
+  if (until === null) return () => ({ kind: 'unknown', reason: 'Docker did not say what time it is' })
+  const filters = [...['start', 'kill', 'die'].map(event => `event=${event}`), ...ids.map(id => `container=${id}`)]
+  const res = await engine.docker(
+    ['events', '--since', '0', '--until', until, ...filters.flatMap(filter => ['--filter', filter]), '--format', EVENT_FORMAT])
+  if (res.code !== 0) return () => ({ kind: 'unknown', reason: `Docker did not list its events: ${lastLine(res)}` })
+  const events = res.stdout.split(/\r?\n/).map(line => line.trim().split(/\s+/))
+  return id => {
+    const own = events.filter(event => event[0] === id)
+    const died = own.findLastIndex(([, action]) => action === 'die')
+    const run = own.slice(0, Math.max(died, 0))
+    const started = run.findLastIndex(([, action]) => action === 'start')
+    const signals = run.slice(started + 1).filter(([, action]) => action === 'kill').map(([, , signal]) => signal)
+    if (signals.length > 0) return { kind: 'asked', signals }
+    return started === -1 ? { kind: 'unknown', reason: 'Docker no longer has the events of that time' } : { kind: 'nobody' }
+  }
+}
+
+/**
+ * The lab container that was killed during this start and says most about memory: one the engine marked (`State.OOMKilled`), then one
+ * with exit code 137 that nobody asked Docker to end, then one Docker cannot tell this of, then one it was asked to end.
+ * @param {LabEngine} engine @param {BootStops} boot @returns {Promise<KilledContainer>}
+ */
+async function killedContainer(engine, boot) {
   const stops = await stopsInBoot(engine, boot)
-  if (stops.kind === 'unknown') return null
-  const oom = stops.rows.find(row => row.oomKilled)
-  if (oom !== undefined) return `the engine killed ${oom.service} for running out of memory (OOMKilled)`
-  const sigkill = stops.rows.find(row => row.exitCode === '137')
-  if (sigkill !== undefined) return `${sigkill.service} was killed with exit code 137 (SIGKILL, what the out-of-memory killer sends)`
-  return null
+  if (stops.kind === 'unknown') return { kind: 'none' }
+  // A boot stops what ran before, which is not of this start.
+  const rows = stops.rows.filter(row => !(Date.parse(row.finishedAt) < Date.parse(boot.since ?? '')))
+  const oom = rows.find(row => row.oomKilled)
+  if (oom !== undefined)
+    return { kind: 'out_of_memory', evidence: `the engine killed ${oom.service} for running out of memory (OOMKilled)` }
+  const killed = rows.filter(row => row.exitCode === '137')
+  if (killed.length === 0) return { kind: 'none' }
+  const by = await endedBy(engine, killed.map(row => row.id))
+  /** @type {KilledContainer} */
+  let found = { kind: 'none' }
+  for (const { id, service } of killed) {
+    const end = by(id)
+    if (end.kind === 'nobody') {
+      const evidence = `${service} was killed with exit code 137, and nobody asked Docker to end it: the kernel does that when ` +
+        'memory runs out'
+      return { kind: 'out_of_memory', evidence }
+    }
+    if (found.kind === 'none' || (found.kind === 'asked' && end.kind === 'unknown')) found = { ...end, service }
+  }
+  return found
 }
 
 // What `docker compose up` prints (plain progress) when the engine refuses a container: the engine's error alone on the
@@ -437,37 +494,78 @@ function biggerSandbox(sandbox) {
   }
 }
 
+/** @param {SandboxMemory} memory @param {SandboxHost} host */
+const memorySizes = (memory, host) =>
+  memory.kind === 'known'
+    ? `The sandbox has ${gib(memory.bytes)} of memory; this host has ${gib(host.hostMemoryBytes)}.`
+    : `Kovo could not read the sandbox's memory size (${memory.reason}); this host has ${gib(host.hostMemoryBytes)}.`
+
 /**
  * The hint for a lab that ran out of sandbox memory. @param {string} what e.g. "Building web"
  * @param {string} evidence @param {SandboxMemory} memory @param {SandboxHost} host
  */
 export function outOfMemoryHint(what, evidence, memory, host) {
-  const size =
-    memory.kind === 'known'
-      ? `The sandbox has ${gib(memory.bytes)} of memory; this host has ${gib(host.hostMemoryBytes)}.`
-      : `Kovo could not read the sandbox's memory size (${memory.reason}); this host has ${gib(host.hostMemoryBytes)}.`
   return (
-    `${what} ran out of memory in Kovo's sandbox (${evidence}). ${size} This is not a mistake in the lab file. ` +
+    `${what} ran out of memory in Kovo's sandbox (${evidence}). ${memorySizes(memory, host)} This is not a mistake in the lab file. ` +
     'Fixes, in order: 1) make the lab build lighter: use the prebuilt image the app publishes (`image:` instead of ' +
     '`build:`) if it has one, or skip build steps the app can run without, then retry; 2) give the sandbox more ' +
     `memory: ${biggerSandbox(host.sandbox)}`
   )
 }
 
+const BOOT_AGAIN = 'change nothing and run `kovo lab boot --json` again'
+
 /**
- * Whether a failed boot ran out of memory, from the failing output and (with `project`) the lab containers' state.
+ * What to say of a kill that may have been for memory and may have been a stop. The stop comes first: Docker marks a container the
+ * kernel killed for memory, and did not mark this one.
+ * @param {string} killed what was killed, and how Kovo knows @param {SandboxMemory} memory @param {SandboxHost} host
+ */
+const unsureNote = (killed, memory, host) =>
+  `${killed}. That can be a stop that took too long, or a lack of memory. Look at the stop first, because Docker did not mark a ` +
+  `container as out of memory: if someone or something may have stopped it, ${BOOT_AGAIN}. If it is killed again and nobody stopped ` +
+  `it, look at the memory. ${memorySizes(memory, host)} To give the sandbox more: ${biggerSandbox(host.sandbox)}`
+
+/** The note of a {@link MemoryDiagnosis} as the next sentences of a hint; empty when it has none. @param {MemoryDiagnosis} diagnosis */
+export const killedNote = diagnosis => (diagnosis.kind === 'killed' ? ` ${diagnosis.note}` : '')
+
+/**
+ * Whether a failed boot ran out of memory, from the failing output and (with `boot`) the lab containers' state and events.
  * @param {LabEngine} engine
  * @param {{ what: string, texts: string[], boot: BootStops | null, host: SandboxHost }} input `boot` null for a
  *   build (no lab container of this boot exists yet)
  * @returns {Promise<MemoryDiagnosis>}
  */
-export async function diagnoseOutOfMemory(engine, input) {
-  const line = memoryEvidenceLine(input.texts)
-  const evidence =
-    line !== null ? `its output shows ${quoted(line)}` : input.boot === null ? null : await killedContainers(engine, input.boot)
-  if (evidence === null) return { kind: 'none' }
-  const hint = outOfMemoryHint(input.what, evidence, await sandboxMemory(engine), input.host)
-  return { kind: 'out_of_memory', fixBy: 'sandbox_memory', hint }
+export async function diagnoseOutOfMemory(engine, { what, texts, boot, host }) {
+  /** @param {string} evidence @returns {Promise<MemoryDiagnosis>} */
+  const outOfMemory = async evidence => ({
+    kind: 'out_of_memory', fixBy: 'sandbox_memory', hint: outOfMemoryHint(what, evidence, await sandboxMemory(engine), host),
+  })
+  const line = boot === null ? memoryEvidenceLine(texts) : firstLineThat(texts, saysNoMemory)
+  if (line !== null) return outOfMemory(`its output shows ${quoted(line)}`)
+  if (boot === null) return { kind: 'none' }
+  const killed = await killedContainer(engine, boot)
+  switch (killed.kind) {
+    case 'out_of_memory':
+      return outOfMemory(killed.evidence)
+    case 'asked': {
+      const signals = `signal ${killed.signals.join(', then ')}`
+      const note = `${killed.service} has exit code 137 because Docker was asked to end it (${signals}), which says nothing about ` +
+        `memory. If nothing else failed, ${BOOT_AGAIN}.`
+      return { kind: 'killed', note }
+    }
+    case 'unknown': {
+      const how = `${killed.service} was killed with exit code 137, and Kovo cannot tell why (${killed.reason})`
+      return { kind: 'killed', note: unsureNote(how, await sandboxMemory(engine), host) }
+    }
+    case 'none': {
+      // A program in a container says that one of its own processes was killed: Docker has no event of that.
+      const said = firstLineThat(texts, saysKilled)
+      if (said === null) return { kind: 'none' }
+      return { kind: 'killed', note: unsureNote(`A process in the lab was killed: ${quoted(said)}`, await sandboxMemory(engine), host) }
+    }
+    default:
+      throw new Error(`unexpected end of a container ${JSON.stringify(killed)}`)
+  }
 }
 
 /** What `compose up --wait` prints when its time is over: while a service waits for another one, and at the end. */

@@ -12,6 +12,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
 import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-browser-isolated-visit.ts'
+import { bindDocumentNavigation } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
 import {
@@ -396,7 +397,7 @@ describe('page hops with no round exchange', () => {
     const r = openRound()
     const write = await r.submit('writer', JSON.stringify({ text: r.mint.nonce }))
     await r.tap.beforeSend(clean)
-    r.tap.onUnrecorded(clean)
+    r.tap.onUnrecorded({ ...clean, sentAtMs: Date.now() })
     r.tap.onStaticHop(clean)
     assert.equal(r.egress(write).kind, 'sealed')
   })
@@ -414,7 +415,10 @@ describe('page hops with no round exchange', () => {
     'a repeated query key': (r: ReturnType<typeof openRound>) =>
       r.tap.beforeSend({ ...clean, url: new URL(`/a?x=1&x=${r.mint.nonce}`, ORIGIN) }),
     'an unanswered request': (r: ReturnType<typeof openRound>) =>
-      r.tap.onUnrecorded({ ...clean, body: { kind: 'text', text: btoa(r.mint.nonce) } }),
+      r.tap.onUnrecorded({
+        ...{ ...clean, sentAtMs: Date.now() },
+        body: { kind: 'text', text: btoa(r.mint.nonce) },
+      }),
     'a static resource': (r: ReturnType<typeof openRound>) =>
       r.tap.onStaticHop({ ...clean, url: new URL(`/p.png?${r.mint.nonce}`, ORIGIN) }),
   }
@@ -425,6 +429,101 @@ describe('page hops with no round exchange', () => {
       const write = await r.submit('writer', JSON.stringify({ text: r.mint.nonce }))
       assert.deepEqual(r.egress(write), unsealed('uncommitted_hop_carried_nonce'))
     })
+})
+
+describe('when, and by whose page, a breach was sent', () => {
+  const none = { headers: asRawCallerHeaders({}), body: { kind: 'none' } } as const
+  /** `persona`'s page is answered a top-level document the run recorder filed as `ref`. */
+  const show = (r: ReturnType<typeof openRound>, persona: string, ref: string) => {
+    const url = new URL(`/posts/${ref}`, ORIGIN)
+    const exchange = {
+      ...{ personaHandle: persona, status: 200, body: '<p>post</p>', respHeaders: {} },
+      credentialFingerprint: testCredentialFingerprint(persona),
+    } as unknown as BrokerExchangeResult
+    bindDocumentNavigation(exchange, { kind: 'top_level_document', method: 'GET' }, url, null)
+    const tap = openPlaywrightRoundRecorder(r.core, r.state, CANONICAL_DIAL)
+    tap.commit({
+      ...{ url, request: { method: 'GET', resourceType: 'document', ...none }, exchange },
+      ...{ wireView: null, exchangeRef: ref, redirectedFrom: null },
+      ...{ sentOrder: tap.tick(), doneOrder: tap.tick() },
+    })
+    return tap
+  }
+  /** The round's egress when the viewer executed in document `judged` at `executedAtMs`. */
+  const egressIn = (
+    r: ReturnType<typeof openRound>,
+    write: (typeof r.state.exchanges)[number],
+    executedAtMs = Date.now(),
+  ) =>
+    storedNonceEgressOf(
+      r.state,
+      {
+        ...{ persona: 'viewer', callback: { attestedAtMs: executedAtMs } },
+        documentLoad: { hops: [{ exchangeId: 'judged' }] },
+      } as unknown as BrowserAttestationRecord,
+      r.mint,
+      write,
+      testCredentialFingerprint,
+    )
+  const planted = async () => {
+    const r = openRound()
+    const write = await r.submit('writer', JSON.stringify({ text: r.mint.nonce }))
+    const avatar = { url: new URL(`/avatar?name=${r.mint.nonce}`, ORIGIN), ...none }
+    return { r, write, avatar }
+  }
+  const uncommitted = unsealed('uncommitted_hop_carried_nonce')
+
+  test('an image the judged document asked for is sealed; the same image of any other page is not', async () => {
+    const own = await planted()
+    show(own.r, 'viewer', 'judged').onStaticHop(own.avatar)
+    assert.equal(own.r.state.nonceEgress.breaches.length, 1, 'still on the ledger')
+    assert.equal(egressIn(own.r, own.write).kind, 'sealed')
+    for (const [persona, ref] of [
+      ['viewer', 'earlier'],
+      ['admin', 'judged'],
+      ['admin', 'other'],
+    ] as const) {
+      const { r, write, avatar } = await planted()
+      show(r, persona, ref).onStaticHop(avatar)
+      assert.deepEqual(egressIn(r, write), uncommitted, `${persona} ${ref}`)
+    }
+  })
+
+  test('only a static resource is exempt: another send of the judged page still unseals', async () => {
+    const lost = await planted()
+    const sentAtMs = Date.now()
+    show(lost.r, 'viewer', 'judged').onUnrecorded({ ...lost.avatar, sentAtMs })
+    assert.deepEqual(egressIn(lost.r, lost.write), uncommitted)
+    const socket = await planted()
+    show(socket.r, 'viewer', 'judged').onExposedSocketFrame([socket.r.mint.nonce])
+    assert.deepEqual(egressIn(socket.r, socket.write), unsealed('unrecorded_nonce_release'))
+  })
+
+  test('a request sent before the execution and lost after it unseals; one sent after it does not', async () => {
+    const { r, write, avatar } = await planted()
+    const sentAtMs = Date.now() - 1_000
+    show(r, 'admin', 'other').onUnrecorded({ ...avatar, sentAtMs })
+    assert.deepEqual(egressIn(r, write, sentAtMs), uncommitted, 'the very same millisecond counts')
+    assert.equal(egressIn(r, write, sentAtMs - 1).kind, 'sealed')
+  })
+
+  test("a writer page's frame unseals up to the execution, before its write included (an autosaved draft)", async () => {
+    const r = openRound()
+    const tap = show(r, 'writer', 'form')
+    tap.onExposedSocketFrame([r.mint.nonce])
+    const sentAtMs = r.state.nonceEgress.breaches[0]!.sentAtMs
+    const write = await r.submit('writer', JSON.stringify({ text: r.mint.nonce }))
+    assert.deepEqual(egressIn(r, write, sentAtMs), unsealed('unrecorded_nonce_release'))
+    assert.equal(egressIn(r, write, sentAtMs - 1).kind, 'sealed', 'a keepalive after it')
+  })
+
+  test('a page the host cannot name unseals whatever the time', async () => {
+    const { r, write, avatar } = await planted()
+    r.tap.onStaticHop(avatar)
+    assert.equal(egressIn(r, write, Date.now() - 1_000).kind, 'sealed', 'the writer page is named')
+    openPlaywrightRoundRecorder(r.core, r.state, CANONICAL_DIAL).onStaticHop(avatar)
+    assert.deepEqual(egressIn(r, write, Date.now() - 1_000), uncommitted)
+  })
 })
 
 describe('text that is already plaintext', () => {
@@ -515,7 +614,13 @@ describe('the lease taint ledger', () => {
 })
 
 describe('a live lease on the wire', () => {
-  const server = createServer((_req, res) => {
+  /** Held answers of `/held.png`: each entry answers one request. */
+  const held: (() => void)[] = []
+  const server = createServer((req, res) => {
+    if (req.url?.startsWith('/held.png')) {
+      held.push(() => void res.writeHead(200, { 'content-type': 'image/png' }).end())
+      return void server.emit('held')
+    }
     res.writeHead(200, { 'content-type': 'text/html' }).end('<html><body>app</body></html>')
   })
   let origin = ''
@@ -653,5 +758,16 @@ describe('a live lease on the wire', () => {
       assert.deepEqual(lease.breaches, [])
       await lease.browser.request(`${origin}/logo.png?ref=${btoa(lease.nonce)}`, 'image')
       assert.deepEqual(lease.breaches, ['uncommitted_hop_carried_nonce'])
+    }))
+
+  test('a static resource is on the ledger before its answer lands, so its send time is no later than the send', () =>
+    onLease(async lease => {
+      const reached = once(server, 'held')
+      const loaded = lease.browser.request(`${origin}/held.png?ref=${lease.nonce}`, 'image')
+      await reached
+      assert.deepEqual(lease.breaches, ['uncommitted_hop_carried_nonce'])
+      held.pop()!()
+      await loaded
+      assert.equal(lease.breaches.length, 1)
     }))
 })

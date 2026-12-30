@@ -120,6 +120,7 @@ function host(exchanges: RecordedProveExchange[], port: RenderSweepBrowserPort) 
     personas: ['alice', 'bob'],
     credentialOf: p => p,
     port,
+    log: undefined,
     budget: { remainingMs: () => 30_000 },
     attestationNonce: 'prg-nonce-0123456789abcdef',
     emitCounter: name => void counters.push(name),

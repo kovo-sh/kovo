@@ -25,6 +25,7 @@ import { promisify } from 'node:util'
 import { claimPort } from './helpers/claimed-port.ts'
 import { composeProjectLabel, removeEngineLeftovers } from './helpers/engine-leftovers.ts'
 import { idleSandbox } from './helpers/idle-sandbox.ts'
+import { strangerOwned } from './helpers/owner-labels.ts'
 
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
@@ -92,6 +93,7 @@ async function start(project: string, args: string[], serve: string[] = []): Pro
   return docker(
     'run',
     '-d',
+    ...strangerOwned,
     '--rm',
     '--label',
     testLabel(project),

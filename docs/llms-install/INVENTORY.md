@@ -292,7 +292,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-01 [core] When the app signs people in with Firebase, read the Firebase page. «When the app signs people in with Firebase, also read `kovo guide firebase`»
 - FB-02 [ref:external-services] The vendor page leads to the Firebase page, and leaves the `auth` emulator out. «Turn it on as `kovo guide firebase` says»
 - FB-03 [ref:firebase] The app stays as it is; no service of its own, never the real project. «it goes on calling Google's addresses» «never point the lab at the user's real Firebase project»
-- FB-04 [ref:firebase] Kovo's browser cannot sign in there yet: another way for the test accounts, or say so. «**Kovo's own browser cannot sign in there yet.**» «the scan covers only what a visitor without an account reaches»
+- FB-04 [ref:firebase] Kovo's browser signs in there by password: the block's accounts, added in one command; without a password, say so. «**Kovo's own browser signs in there with an email and a password.**» «them all with `kovo persona add --all-lab-accounts --json`» «that the scan covers only what a visitor without an account reaches»
 - FB-05 [ref:firebase] Copy the app's three public values; never the user's service account key. «the service takes exactly this web key» «**Never copy the user's service account key**»
 - FB-06 [ref:firebase] The sign-in methods the lab has; Google not yet. «`google` is refused for now»
 - FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
@@ -303,6 +303,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
 - FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
+- FB-15 [ref:firebase] What Kovo's browser sends to the service, and the one write after the sign-in. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may write once, to the app»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -320,6 +321,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BT-07 [ref:lab-file] What each `fixBy` means. «an app listening on `127.0.0.1` instead of `0.0.0.0`»
 - BT-08 [cli:lab-boot-reach.mjs] The unreachable-app message compares the two addresses. «inside Kovo, but »
 - BT-09 [cli:lab-boot-diagnostics.mjs] Out of memory: fixes in order. «Fixes, in order: 1) make the lab build lighter»
+- BT-20 [ref:troubleshooting] Exit code 137 alone is no lack of memory; boot again before a change of the memory. «It alone does not say that memory ran out» «look at the memory only if the container is killed again and nobody stopped it»
 - BT-10 [core] Several published ports: pick the app's one. «`kovo lab boot --json --service <name> --port <n>`» «Ask the user only if you cannot tell.»
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
 - BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»
@@ -375,7 +377,8 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization while Clerk has them on: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
-- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the ready message names the command that tells it again. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
+- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
+- PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»

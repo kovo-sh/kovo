@@ -118,6 +118,8 @@
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
  * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
  * with `a` as the owner re-pinned exported_artifact_download.
+ * The kernel class naming the route's own taxonomy entry (it was `auth_bypass`) re-pinned forced_session_invalidation, the
+ * rest of its spec byte-identical.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -155,7 +157,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:signed_url_upload_policy', '940e77d19580f48a'],
   ['route:egress_exfil', '50ad6a1fd41f91c9'],
   ['route:protocol_state', 'f46abf2146b1f96f'],
-  ['route:forced_session_invalidation', '594854b21b18deb0'],
+  ['route:forced_session_invalidation', '5f7e55312a56a003'],
   ['route:credential_redemption', '10dacc6bf9de5d92'],
   ['route:timing_dose', '57b925afeb46f55e'],
   ['route:blind_exec_sentinel', 'bb128085fbe78ff8'],
@@ -174,7 +176,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '14dfa1ab43a96ee2733478d3dbc3f11577fb36024b35642b4fc03bc6492e9015'
+const PRE_SPLIT_REGISTRY_SHA256 = '784511f80004fb5acc479f883b322ad632e9632544615e04a365d8b8eedf9e02'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

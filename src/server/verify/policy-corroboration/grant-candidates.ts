@@ -2,6 +2,8 @@
  * The sealed exchanges of a round that may have granted the probe's actor something before the probe
  * (`state-pollution.ts` scopes them to the state the round read, and weighs them).
  */
+import { isDeepStrictEqual } from 'node:util'
+import { REDACTED } from '../../../secret-redaction.ts'
 import { hasShareOrGrantInput, isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
 import type { FactExchange } from '../../kernel/fact-graph/types.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
@@ -9,19 +11,23 @@ import {
   buildOracleFactGraph,
   isEffectiveGrant,
 } from '../../kernel/support/share-grant-visibility.ts'
+import { credentialHeaderEntries } from '../../kernel/support/request-credentials.ts'
 import { inertSuccess } from '../../kernel/support/tenancy-third-party-reach.ts'
 import {
   isMethodOverridden,
   isOpenGrantSegment,
   safeReadGrantVerb,
 } from '../../kernel/support/tenancy-visibility-helpers.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
-import { handedNothingTo, ranOnForeignFork } from './fork-universe-scope.ts'
+import { handedNothingTo, NO_OWN_STATE, ranOnForeignFork } from './fork-universe-scope.ts'
+import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import {
   claimReferencedIds,
@@ -54,12 +60,15 @@ export function isGrantOnWire(f: KisFact): boolean {
 const namesGrantRoute = (read: KisFact, sealed: FactExchange): boolean =>
   safeReadGrantVerb(sealed, read.path.split('?', 1)[0] ?? '')
 
+/** What `read` carries of a grant: nothing, a grant name beside plain words (`?share=true`), or one beside an issued value. */
+type GrantInput = 'none' | 'named' | 'names_issued_value'
+
 /**
- * `read` carries a grant: a share input in its query, or a grant name on a query parameter or on a header the probe did
- * not send alike. An id, a cursor or a request id is none, whatever its value looks like.
+ * A share input in the query, or a grant name on a query parameter or on a header the probe did not send alike. An id, a
+ * cursor or a request id is none, whatever its value looks like. A share input counts by every value of its query.
  */
-function carriesGrantName(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
-  if (hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })) return true
+function grantInputOf(read: KisFact, sealed: FactExchange, probe: KisFact): GrantInput {
+  const sharesByQuery = hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })
   const [, query = ''] = read.path.split('?', 2)
   const sent = new Set(
     Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
@@ -67,9 +76,14 @@ function carriesGrantName(read: KisFact, sealed: FactExchange, probe: KisFact): 
   const headers = Object.entries(read.requestHeaders ?? {}).filter(
     ([k, v]) => !isTransportHeaderKey(k) && !sent.has(`${k.toLowerCase()}: ${v}`),
   )
-  return [...new URLSearchParams(query), ...kisQueryPairsOf(read), ...headers].some(([name]) =>
-    isOpenGrantSegment(name),
-  )
+  const queried = [...new URLSearchParams(query), ...kisQueryPairsOf(read)]
+  const named = [
+    ...queried.filter(([name]) => sharesByQuery || isOpenGrantSegment(name)),
+    ...headers.filter(([name]) => isOpenGrantSegment(name)),
+  ]
+  if (named.some(([, value]) => readsAsIssued(String(value).toLowerCase())))
+    return 'names_issued_value'
+  return sharesByQuery || named.length > 0 ? 'named' : 'none'
 }
 
 /** The round a safe read is judged in. */
@@ -98,39 +112,77 @@ const mayHaveUnlocked = (read: KisFact, { probe, facts, isBefore }: ReadRound): 
 const isHostFlagged = (f: KisFact): boolean =>
   f.isShareOrGrantMutation === true || f.shareGrant !== undefined
 
-/**
- * The actor's own `GET` / `HEAD` merely opened something: it sent no body, no method override and no grant name, and its
- * answer handed the probe no value. A word in its path, the format of its answer, a cookie or a redirect never says more.
- */
-const isPlainNavigation = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
+/** A safe read (RFC 9110 §9.2.1) the host did not flag, with no body and no method override, that handed the probe no value. */
+const isBareSafeRead = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
+  isSafeMethod(read.method) &&
+  !isHostFlagged(read) &&
   sealed.isReadOperation &&
   !isMethodOverridden(sealed) &&
   (read.requestBody === undefined || read.requestBody === null || read.requestBody === '') &&
-  !carriesGrantName(read, sealed, round.probe) &&
-  handedNothingTo(read, round.probe, round.routes)
+  handedNothingTo(read, round.probe, round.routes, NO_OWN_STATE)
+
+/** What joins a grant to the probe. Only `tied` is a recorded fact; the reviewer weighs a grant any other one holds. */
+export type GrantEvidenceTie =
+  /** It names the actor or the object, the actor sent it, it handed the probe a value, or it cannot be read whole. */
+  | 'tied'
+  /** Nothing but its place in the round's window. */
+  | 'window_position'
+  /** The actor's own bare safe read, whose answer set no session and sent the client nowhere. */
+  | 'inert_safe_read'
+  /** The actor's own earlier try of the probed write on another object: it may have changed the actor's own role. */
+  | 'earlier_try'
+  /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
+  | 'unpresented_hidden_value'
+
+/** `window_only`: no recorded fact joins the grant to the probe. */
+export function evidenceOfTie(tie: GrantEvidenceTie): 'tied' | 'window_only' {
+  switch (tie) {
+    case 'tied':
+      return 'tied'
+    case 'window_position':
+    case 'inert_safe_read':
+    case 'earlier_try':
+    case 'unpresented_hidden_value':
+      return 'window_only'
+    default:
+      return assertNever(tie, 'GrantEvidenceTie')
+  }
+}
 
 /** An effective grant the probe may have run under. */
 export interface GrantCandidate {
   readonly grant: KisFact
-  /**
-   * `tied`: a recorded fact joins it to the probe (it names the actor or the object, the actor itself sent it, it handed
-   * the probe a value, or it cannot be read whole). `window_only`: nothing but its place in the round's window does, it is
-   * the actor's own plain navigation (`isPlainNavigation`), or it is the sealed value a foreign fork's answer showed and
-   * nobody presented (`windowGrantsOf`).
-   */
-  readonly tie: 'tied' | 'window_only'
+  readonly tie: GrantEvidenceTie
   /** `route_word`: the actor's own safe read, a grant by a verb in its route alone (`namesGrantRoute`). */
   readonly basis: 'wire' | 'route_word'
 }
 
-/** `f` is the very request of the probe, sent by the probe's own actor: every argument is the same, host mints aside. */
-const isSameRequest = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean =>
+/** The actor sent the probe's own operation before, on whichever object. */
+const isSameActorOperation = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact) =>
   f !== probe &&
   f.actorPersona === probe.actorPersona &&
   f.method.toUpperCase() === probe.method.toUpperCase() &&
-  isSameOperation(f, probe, snapshot.opId) &&
+  isSameOperation(f, probe, snapshot.opId)
+
+/** `f` is the very request of the probe, sent by the probe's own actor: every argument is the same, host mints aside. */
+const isSameRequest = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFact): boolean =>
+  isSameActorOperation(snapshot, f, probe) &&
   namesProbedObject(snapshot, f, probe) &&
   namesProbedObject(snapshot, probe, f)
+
+/**
+ * The probe may have run under a session `f` set: not on another fork, whose jar is its own, nor when both requests carry
+ * the same recorded credential. A credential no header records may have changed (fail closed).
+ */
+function mayHaveSetCredentialOf(f: KisFact, probe: KisFact): boolean {
+  if (headerCI(f.responseHeaders, 'set-cookie') === '' || ranOnForeignFork(f, [probe])) return false
+  const [before, after] = [f, probe].map(x => {
+    const sealed = sealedFactOf(x)
+    return sealed === undefined ? [] : credentialHeaderEntries(sealed)
+  })
+  const isRecorded = before!.length > 0 && before!.every(([, v]) => !v.includes(REDACTED))
+  return !isRecorded || !isDeepStrictEqual(before, after)
+}
 
 /**
  * The sealed exchanges behind `SEALED_GRANT_BEFORE_PROBE`: each is an effective grant (the kernel's own `isEffectiveGrant`) that is
@@ -139,12 +191,14 @@ const isSameRequest = (snapshot: KernelInputSnapshotV1, f: KisFact, probe: KisFa
  * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch. A
  * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
  * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
- * The actor's own is one only on wire evidence that it conferred something, or by a grant verb in its route. A plain
- * navigation is tied to the probe only when the probed request was refused before it (`mayHaveUnlocked`); else the
- * reviewer weighs it.
+ * The actor's own is one only on wire evidence that it conferred something, or by a grant verb in its route. A bare one
+ * whose answer is inert (`inert_safe_read`) is tied to the probe only when it presented an issued value under a grant name,
+ * or when the probed request was refused before it (`mayHaveUnlocked`); else the reviewer weighs it.
  *
  * An earlier try of the probe's own request (`isSameRequest`) is the claimed act itself, never a grant that explains it,
- * unless somebody else's grant may have come before that try.
+ * unless somebody else's grant may have come before that try. An earlier try on another object may have changed the
+ * actor's own role, so the reviewer weighs it (`earlier_try`), unless it handed the probe a value or a session, or the
+ * probed request was refused before it: then it is tied.
  * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
  */
 export function grantCandidatesOf(
@@ -174,23 +228,26 @@ export function grantCandidatesOf(
     if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
     const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return null
-    const isNavigation =
-      isSafeMethod(f.method) && !isHostFlagged(f) && isPlainNavigation(f, sealed, round)
+    const isBare = isBareSafeRead(f, sealed, round)
+    const grantInput = isBare ? grantInputOf(f, sealed, probe) : 'none'
+    const isNavigation = isBare && grantInput === 'none'
+    const isInert = isBare && grantInput !== 'names_issued_value' && inertSuccess(sealed)
     const isUnlocking = mayHaveUnlocked(f, round)
     const isOnWire = mayGrant || isHostFlagged(f) || !isNavigation || !inertSuccess(sealed)
     if (!isOnWire && !isUnlocking && !namesGrantRoute(f, sealed)) return null
     const basis = isOnWire || isUnlocking ? 'wire' : 'route_word'
-    const tie = isNavigation && !isUnlocking ? 'window_only' : 'tied'
+    const tie = isInert && !isUnlocking ? 'inert_safe_read' : 'tied'
     if (reach.actor(f)) return { grant: f, tie, basis }
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return { grant: f, tie, basis }
     if (!inRound(f) || (open !== undefined && isBefore(f, open))) return null
-    const isUntied = f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes)
-    return { grant: f, tie: isUntied ? 'window_only' : tie, basis }
+    const isUntied =
+      f.actorPersona !== probe.actorPersona && handedNothingTo(f, probe, routes, NO_OWN_STATE)
+    return { grant: f, tie: isUntied ? 'window_position' : tie, basis }
   }
   const candidates = facts.flatMap(f => candidateOf(f) ?? [])
-  const isEarlierTry = (f: KisFact): boolean =>
-    isSameRequest(snapshot, f, probe) && (isBefore(f, probe) || recordedBefore(f, probe))
+  const isEarlier = (f: KisFact): boolean => isBefore(f, probe) || recordedBefore(f, probe)
+  const isEarlierTry = (f: KisFact): boolean => isSameRequest(snapshot, f, probe) && isEarlier(f)
   const others = candidates.map(c => c.grant).filter(g => !isEarlierTry(g))
   const mayFollowGrant = (f: KisFact): boolean =>
     others.some(
@@ -200,5 +257,19 @@ export function grantCandidatesOf(
         !recordedBefore(f, g) &&
         !ranOnForeignFork(g, [f]),
     )
-  return candidates.filter(({ grant }) => !isEarlierTry(grant) || mayFollowGrant(grant))
+  // A safe read is judged by what it carried and answered alone (`inert_safe_read`).
+  const isEarlierTryElsewhere = (f: KisFact): boolean =>
+    !isSafeMethod(f.method) &&
+    isSameActorOperation(snapshot, f, probe) &&
+    isEarlier(f) &&
+    !mayHaveUnlocked(f, round) &&
+    handedNothingTo(f, probe, routes, NO_OWN_STATE) &&
+    !mayHaveSetCredentialOf(f, probe) &&
+    !mayFollowGrant(f)
+  return candidates.flatMap(candidate => {
+    const { grant, tie } = candidate
+    if (isEarlierTry(grant)) return mayFollowGrant(grant) ? [candidate] : []
+    if (tie !== 'tied' || !isEarlierTryElsewhere(grant)) return [candidate]
+    return [{ ...candidate, tie: 'earlier_try' }]
+  })
 }

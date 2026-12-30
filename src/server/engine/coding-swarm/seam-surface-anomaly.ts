@@ -14,10 +14,8 @@ import {
   parseCanonicalOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import {
-  resolveOracleRoute,
-  routeSettlesNonAuthz,
-} from '../../verify/coding-prove/prove-oracle-routing.ts'
+import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
+import { proofFamiliesOf } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -94,30 +92,13 @@ function statusSplitsOf(
   ].filter(({ split }) => split.length >= 2)
 }
 
-/** What a confirmation answers: who may reach the operation, or another defect of it (injection, throttle, framing). */
-type SettledFamily = 'access_control' | 'other_defect'
-
-/**
- * Read off the route row: an AuthZ route answers who may reach the operation when it pairs principals (`personas`), or when
- * its claim is itself a serve past the access check (`publicServe`). An AuthZ route that declares neither (a rate limit,
- * a cross-site page, an upload bound) proves another defect, as does an oracle no route names.
- */
-function settledFamilyOf(oracle: string): SettledFamily {
-  const route = resolveOracleRoute(oracle)
-  if (route === null || routeSettlesNonAuthz(route)) return 'other_defect'
-  const { personas, publicServe = {} } = route.spec
-  return personas !== 'any' || Object.values(publicServe).includes('immaterial')
-    ? 'access_control'
-    : 'other_defect'
-}
-
 /**
  * Which confirmations retire an anomaly (and keep it from posting). One oracle's `not_applicable` says nothing about the
  * others, so it retires none.
  */
 type AnomalyRetirement =
   | { readonly kind: 'any_confirmation' }
-  | { readonly kind: 'confirmation_of'; readonly family: 'access_control' }
+  | { readonly kind: 'confirmation_of'; readonly family: ProofFamily }
   | { readonly kind: 'never' }
 
 /**
@@ -125,9 +106,9 @@ type AnomalyRetirement =
  * confirmation shows an unexplored template was explored; a host canary that crossed principals is never answered.
  */
 const ANOMALY_RETIREMENT = {
-  authentication_split: { kind: 'confirmation_of', family: 'access_control' },
-  principal_split: { kind: 'confirmation_of', family: 'access_control' },
-  multi_persona_write: { kind: 'confirmation_of', family: 'access_control' },
+  authentication_split: { kind: 'confirmation_of', family: 'authz' },
+  principal_split: { kind: 'confirmation_of', family: 'authz' },
+  multi_persona_write: { kind: 'confirmation_of', family: 'authz' },
   unexplored_template: { kind: 'any_confirmation' },
   foreign_canary: { kind: 'never' },
   redirect_canary: { kind: 'never' },
@@ -137,16 +118,16 @@ const ANOMALY_RETIREMENT = {
 /** The verdict one oracle settled an operation with (`settlesOperation`), and what that oracle's verdicts answer. */
 interface SettledVerdict {
   readonly verdict: 'confirmed' | 'not_applicable'
-  readonly family: SettledFamily
+  readonly families: readonly ProofFamily[]
 }
 
-function retiredBy(kind: WireAnomalyKind, { verdict, family }: SettledVerdict): boolean {
+function retiredBy(kind: WireAnomalyKind, { verdict, families }: SettledVerdict): boolean {
   const r: AnomalyRetirement = ANOMALY_RETIREMENT[kind]
   switch (r.kind) {
     case 'any_confirmation':
       return verdict === 'confirmed'
     case 'confirmation_of':
-      return verdict === 'confirmed' && family === r.family
+      return verdict === 'confirmed' && families.includes(r.family)
     case 'never':
       return false
     default:
@@ -208,7 +189,7 @@ export class RouteLedgerSettlement {
     const at = { origin: d.origin ?? this.target, route }
     const key = `${at.origin} ${route}`
     const verdict = d.kind === 'confirmed' ? 'confirmed' : 'not_applicable'
-    const settled: SettledVerdict = { verdict, family: settledFamilyOf(oracle) }
+    const settled: SettledVerdict = { verdict, families: proofFamiliesOf(oracle) }
     const { oracles } = this.settledOps.get(key) ?? { oracles: new Map<string, SettledVerdict>() }
     this.settledOps.set(key, { at, oracles })
     // A later confirmation still upgrades the same oracle's `not_applicable`; it is never downgraded.

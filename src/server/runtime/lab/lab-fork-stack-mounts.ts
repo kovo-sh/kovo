@@ -18,12 +18,17 @@
  *   - A volume nothing on the engine can write is not copied: clones mount it live, read-only.
  */
 import { randomBytes } from 'node:crypto'
+import { posix } from 'node:path'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { DbPlantExecutor } from './db-plant.ts'
 import { createForkCloneVolume } from './lab-attach-fork-launch.ts'
-import type { AttachForkVolumeClone, AttachForkVolumeIo } from './lab-attach-fork-launch.ts'
+import type {
+  AttachForkVolumeClone,
+  AttachForkVolumeIo,
+  AttachMount,
+} from './lab-attach-fork-launch.ts'
 import { forkUserOf } from './lab-attach-fork-template.ts'
-import { sourceKeyOfMount } from './lab-fork-host-paths.ts'
+import { canonicalHostPath, sourceKeyOfMount } from './lab-fork-host-paths.ts'
 import type { FreezeRefusalReason } from './lab-fork-opaque-sibling.ts'
 import { endingItsHelper, foreignOwnerOf } from './lab-fork-opaque-volumes.ts'
 import type { VolumeReadInput } from './lab-fork-opaque-volumes.ts'
@@ -98,7 +103,7 @@ export interface LiveUser {
   readonly gid: number
 }
 
-type Holder = Omit<ClosedStackMember, 'netns'> & { readonly user: LiveUser }
+type Holder = Omit<ClosedStackMember, 'netns' | 'labels'> & { readonly user: LiveUser }
 
 /** One source as the members that need a copy of it mount it. */
 interface HeldSource {
@@ -323,6 +328,25 @@ export async function copyStackSource(
     await copyRootOnlyVolume(io.docker, { ...copy, volume: source.liveVolume }, signal)
   }
   return { kind: 'copied', s0Volume: volumeName as S0VolumeName }
+}
+
+/** Mount `live` of the primary as the engine attested it among `held`, or `undefined` when it holds none like it. */
+export function heldMountOf(
+  held: readonly CanonicalMount[],
+  live: AttachMount,
+): CanonicalMount | undefined {
+  const plain = (path: string): string => posix.join('/', path, '.')
+  const target = plain(live.target)
+  const isHeld = (mount: CanonicalMount): boolean => {
+    if (mount.target !== target || mount.readOnly !== live.readOnly) return false
+    if (mount.kind === 'volume') return live.kind === 'volume' && live.name === mount.name
+    if (live.kind !== 'bind') return false
+    const { canonicalSource, locality } = mount
+    const source =
+      locality === 'local_realpath' ? canonicalHostPath(live.source) : plain(live.source)
+    return source === canonicalSource
+  }
+  return held.find(isHeld)
 }
 
 /** What a clone mounts a source from: the fork's own copy of it, or the live volume nothing can write. */

@@ -1,8 +1,8 @@
 /**
- * The request parameters the app declares on an operation and no request has sent there yet: a spec's `paramSlots`, a
- * GraphQL schema's arguments and the fields of an answered page's forms, less every name the run sent. One raw
- * subtraction: nothing here ranks, counts or gates work (Harness Law 3). The run's surface ledger holds both sides, so
- * this keeps no copy of either.
+ * How far the run got on each request parameter the app declares on an operation ({@link ParamCoverageState}): a spec's
+ * `paramSlots`, a GraphQL schema's arguments and the fields of an answered page's forms, against the names the run sent and
+ * the ones its settling verdicts tested. Raw facts: nothing here ranks or gates work (Harness Law 3). The run's surface
+ * ledger holds every side, so this keeps no copy of any.
  *
  * Only declared names ever leave this module. A sent name may be data (a JSON map keyed by e-mail), so it is only ever
  * taken away. Query, body and GraphQL names stay apart: sending a body `sortBy` says nothing of `?sortBy=`.
@@ -14,25 +14,58 @@ import {
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
 import type {
   DeclaredParamSlot,
+  SentParam,
   SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
-import { paramNamesOf, type ParamName, type ParamPlane } from '../../protocol/param-name.ts'
-import type { SentParams } from '../../protocol/sent-params.ts'
+import {
+  type DeclaredParam,
+  type ParamDeclarationSource,
+  type ParamName,
+  type ParamPlane,
+  paramNamesOf,
+} from '../../protocol/param-name.ts'
+import { isParamHeader, type SentParams } from '../../protocol/sent-params.ts'
+import type { ProofFamily } from '../../verify/coding-prove/oracle-spec-row-helpers.ts'
+import { assertNever } from './seam-contracts.ts'
 import { spelledOperation } from './surface-spelling.ts'
 
-/** What one operation declares and no request sent it. */
+/** What one operation declares and nothing explored there or tested. */
 export interface UnsentParams {
   /** Declared order, one per place a value goes; a board row prints them grouped ({@link groupUnsentParamNames}). */
-  readonly names: readonly ParamName[]
+  readonly names: readonly DeclaredParam[]
   /** Requests there whose names the host could not all read: any of `names` may have been in one of them. */
   readonly unreadRequests: number
 }
 
-const NOTHING_UNSENT: UnsentParams = Object.freeze({ names: [], unreadRequests: 0 })
+/**
+ * How far this run got on one declared parameter. `unsent`: no request that sent it was served, whatever refused it
+ * (`400`, `401`, `403`, `422`). `explored_only`: a request outside a prove round sent it and was answered `2xx` / `3xx`.
+ * `proved`: a settling verdict tested it, for each family that verdict answers.
+ */
+export type ParamCoverageState =
+  | { readonly kind: 'unsent' }
+  | { readonly kind: 'explored_only' }
+  | { readonly kind: 'proved'; readonly families: readonly ProofFamily[] }
 
-/** The plane a spec's location is sent on; `null` for a path, header or cookie, which no sent name is read from. */
+/** One parameter a settling verdict tested, for one family it answers. */
+export interface ProvedParam {
+  readonly param: ParamName
+  readonly family: ProofFamily
+}
+
+/** The declared parameters of one row by how far this run got on them. */
+export interface ParamCoverage {
+  readonly unsent: UnsentParams
+  /** Explored, or proved for other families alone: none has an `input_execution` verdict of its own. */
+  readonly exploredOnly: readonly DeclaredParam[]
+}
+
+const NOTHING_UNSENT: UnsentParams = Object.freeze({ names: [], unreadRequests: 0 })
+const NOTHING_DECLARED: ParamCoverage = Object.freeze({ unsent: NOTHING_UNSENT, exploredOnly: [] })
+
+/** The plane a spec's location is sent on; `null` for a path, which is the operation's own template. */
 function planeOfLocation(location: string): ParamPlane | null {
   switch (location) {
     case 'query':
@@ -41,6 +74,10 @@ function planeOfLocation(location: string): ParamPlane | null {
     case 'form':
     case 'xml':
       return 'body'
+    case 'header':
+      return 'header'
+    case 'cookie':
+      return 'cookie'
     default:
       return null
   }
@@ -55,6 +92,9 @@ function* parentsOf(key: string): Generator<string> {
   for (let dot = key.lastIndexOf('.'); dot > 0; dot = key.lastIndexOf('.', dot - 1))
     yield key.slice(0, dot)
 }
+
+/** Whether `held` is the place `key` names, or one inside it. */
+const isWithin = (held: string, key: string): boolean => held === key || held.startsWith(`${key}.`)
 
 /** `names` with those sharing a parent object written once (`body:meta.{source,locale}`); expanding the braces gives them back. */
 export function groupUnsentParamNames(names: readonly ParamName[]): readonly string[] {
@@ -74,32 +114,45 @@ export function groupUnsentParamNames(names: readonly ParamName[]): readonly str
 export class ParamFrontier {
   private readonly ledger: RunSurfaceLedger
   /** Schema name per declared slot already read: the lists are read again after every round. */
-  private readonly slotNames = new Map<string, readonly ParamName[]>()
+  private readonly slotNames = new Map<string, readonly DeclaredParam[]>()
 
   constructor(ledger: RunSurfaceLedger) {
     this.ledger = ledger
   }
 
   /** Names a GraphQL schema or a page's form declares on an operation (a spec's slots are read off its record). */
-  declare(key: ScopedOperationKey, names: readonly ParamName[]): void {
-    this.ledger.recordDeclaredParams(key, names)
+  declare(
+    key: ScopedOperationKey,
+    names: readonly ParamName[],
+    sources: readonly ParamDeclarationSource[],
+  ): void {
+    this.ledger.recordDeclaredParams(key, names, sources)
   }
 
-  /** What one request sent an operation. */
-  observe(key: ScopedOperationKey, sent: SentParams): void {
-    this.ledger.recordSentParams(key, sent)
+  /** What one request sent an operation (`explored`: `SentParam.explored`). */
+  observe(
+    key: ScopedOperationKey,
+    sent: Pick<SentParams, 'names' | 'unread'>,
+    explored: boolean,
+  ): void {
+    this.ledger.recordSentParams(key, sent, explored)
   }
 
   /**
-   * What `declaredBy` (each record that spells the operation) or a form on `sentAt` declares, less what was sent there. An
-   * object is named by its fields alone. A name is sent once a request sent it or anything inside it.
+   * How far the run got on what `declaredBy` (each record that spells the operation) or a form on it declares, for an
+   * operation spelled on its origin, whether or not the ledger holds a record of it. An object is named by its fields
+   * alone. A name is reached once a request or a verdict (`proved`) reached it or anything inside it.
    */
-  unsentOf(
+  coverageOn(
     declaredBy: readonly SurfaceOperationRecord[],
-    sentAt: ScopedOperationKey,
-  ): UnsentParams {
-    const at = this.ledger.paramsAt(sentAt)
-    const declared = new Map<string, ParamName>()
+    origin: CanonicalOrigin,
+    route: CanonicalOperationKey,
+    proved: readonly ProvedParam[],
+  ): ParamCoverage {
+    const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
+    if (named.kind === 'rejected') return NOTHING_DECLARED
+    const at = this.ledger.paramsAt(named.identity.key)
+    const declared = new Map<string, DeclaredParam>()
     for (const param of [
       ...declaredBy.flatMap(o => [
         ...o.paramSlots.flatMap(slot => this.namesOfSlot(slot)),
@@ -108,33 +161,39 @@ export class ParamFrontier {
       ...at.declaredParams,
     ]) {
       const key = pathKeyOf(param)
-      if (!declared.has(key)) declared.set(key, param)
+      const { plane, name, sources } = declared.get(key) ?? param
+      declared.set(key, { plane, name, sources: [...new Set([...sources, ...param.sources])] })
     }
-    if (declared.size === 0) return NOTHING_UNSENT
+    if (declared.size === 0) return NOTHING_DECLARED
     const objects = new Set([...declared.keys()].flatMap(key => [...parentsOf(key)]))
-    const sent = at.sentParams.map(pathKeyOf)
-    const isSent = (key: string): boolean => sent.some(s => s === key || s.startsWith(`${key}.`))
-    const unsent = [...declared].flatMap(([key, param]) =>
-      objects.has(key) || isSent(key) ? [] : [param],
-    )
-    return unsent.length === 0
-      ? NOTHING_UNSENT
-      : { names: unsent, unreadRequests: at.unreadRequests }
+    const stateOf = coverageStateReader(at.sentParams, proved)
+    const unsent: DeclaredParam[] = []
+    const exploredOnly: DeclaredParam[] = []
+    for (const [key, param] of declared) {
+      if (objects.has(key)) continue
+      const state = stateOf(key)
+      switch (state.kind) {
+        case 'unsent':
+          unsent.push(param)
+          break
+        case 'explored_only':
+          exploredOnly.push(param)
+          break
+        case 'proved':
+          if (!state.families.includes('input_execution')) exploredOnly.push(param)
+          break
+        default:
+          assertNever(state, 'ParamCoverageState')
+      }
+    }
+    const { unreadRequests } = at
+    return {
+      unsent: unsent.length === 0 ? NOTHING_UNSENT : { names: unsent, unreadRequests },
+      exploredOnly,
+    }
   }
 
-  /** {@link unsentOf} for an operation spelled on its origin, whether or not the ledger holds a record of it. */
-  unsentOn(
-    declaredBy: readonly SurfaceOperationRecord[],
-    origin: CanonicalOrigin,
-    route: CanonicalOperationKey,
-  ): UnsentParams {
-    const named = sourceIdentityOf({ origin, ...spelledOperation(route) })
-    return named.kind === 'rejected'
-      ? NOTHING_UNSENT
-      : this.unsentOf(declaredBy, named.identity.key)
-  }
-
-  private namesOfSlot(slot: DeclaredParamSlot): readonly ParamName[] {
+  private namesOfSlot(slot: DeclaredParamSlot): readonly DeclaredParam[] {
     const key = `${slot.location}:${slot.name}`
     const known = this.slotNames.get(key)
     if (known !== undefined) return known
@@ -144,25 +203,105 @@ export class ParamFrontier {
   }
 }
 
-const slotNamesOf = ({ name, location }: DeclaredParamSlot): readonly ParamName[] => {
-  const plane = planeOfLocation(location)
-  return plane === null ? [] : paramNamesOf(plane, [name])
+/** Reads the state of one declared place (`pathKeyOf`), strongest first. */
+function coverageStateReader(
+  sentParams: readonly SentParam[],
+  proved: readonly ProvedParam[],
+): (key: string) => ParamCoverageState {
+  const explored = sentParams.filter(p => p.explored).map(pathKeyOf)
+  const tested = proved.map(({ param, family }) => ({ at: pathKeyOf(param), family }))
+  return key => {
+    const families = new Set(tested.filter(t => isWithin(t.at, key)).map(t => t.family))
+    if (families.size > 0) return { kind: 'proved', families: [...families] }
+    return explored.some(at => isWithin(at, key)) ? { kind: 'explored_only' } : { kind: 'unsent' }
+  }
 }
 
+/** The inputs of one operation no verdict has tested; `unread`: a request there held names the host could not all read. */
+export type InputsLeft =
+  | { readonly kind: 'unread' }
+  | {
+      readonly kind: 'read'
+      /** Those the app declares, or that sit inside an object it declares. */
+      readonly declared: number
+      readonly observed: number
+    }
+
 /**
- * Reads the part of an operation's sent names a checkpoint may hold: each name some operation of the surface declares
- * that was sent there, spelled as declared. A name nothing declares may be data, so it is left out.
+ * Counts the distinct inputs `records` (every spelling of one operation) declare or were sent, an object named by its
+ * fields alone, less the names in `elsewhere` and the ones `tested` names. A header or cookie counts only once declared: any
+ * request may carry one no app reads. Never shown or ranked. A checkpoint keeps no undeclared sent name, so a resumed run
+ * counts those it sends itself.
  */
-export function sentDeclaredParamsReader(
+export function inputsLeftOf(
+  records: readonly SurfaceOperationRecord[],
+  elsewhere: readonly string[],
+  tested: readonly ParamName[],
+): InputsLeft {
+  if (records.some(o => o.unreadRequests > 0)) return { kind: 'unread' }
+  const keysOf = (params: readonly ParamName[]): Set<string> =>
+    new Set(params.filter(({ name }) => !elsewhere.includes(name)).map(pathKeyOf))
+  const declared = keysOf(records.flatMap(declaredParamsOf))
+  const sent = records.flatMap(o => o.sentParams)
+  const named = keysOf(sent.filter(({ plane }) => plane !== 'header' && plane !== 'cookie'))
+  const keys = new Set([...declared, ...named])
+  const objects = new Set([...keys].flatMap(key => [...parentsOf(key)]))
+  const done = tested.map(pathKeyOf)
+  const left = [...keys].filter(key => !objects.has(key) && !done.some(at => isWithin(at, key)))
+  const isDeclared = (key: string): boolean =>
+    declared.has(key) || [...parentsOf(key)].some(parent => declared.has(parent))
+  const declaredLeft = left.filter(isDeclared).length
+  return { kind: 'read', declared: declaredLeft, observed: left.length - declaredLeft }
+}
+
+/** A header that carries a credential or only shapes the request is no parameter, whatever a spec declares. */
+const slotNamesOf = ({ name, location }: DeclaredParamSlot): readonly DeclaredParam[] => {
+  const plane = planeOfLocation(location)
+  const spelled = plane === 'header' ? name.toLowerCase() : name
+  if (plane === null || (plane === 'header' && !isParamHeader(spelled))) return []
+  return paramNamesOf(plane, [spelled]).map(param => ({ ...param, sources: ['openapi'] }))
+}
+
+/** What one record declares: its spec slots, then what a schema or form names. */
+const declaredParamsOf = (o: SurfaceOperationRecord): readonly DeclaredParam[] => [
+  ...o.paramSlots.flatMap(slotNamesOf),
+  ...o.declaredParams,
+]
+
+/**
+ * Reads the part of an operation's sent and tested names a checkpoint or a worker may see: each name some operation of the
+ * surface declares, spelled as declared. A name nothing declares may be data, so it is left out.
+ */
+export function declaredNamesReader(
   operations: readonly SurfaceOperationRecord[],
-): (o: SurfaceOperationRecord) => ParamName[] {
+): (o: SurfaceOperationRecord) => Pick<SurfaceOperationRecord, 'sentParams' | 'proofs'> {
   const declared = new Map(
     operations
-      .flatMap(o => [...o.paramSlots.flatMap(slotNamesOf), ...o.declaredParams])
-      .map(param => [pathKeyOf(param), param]),
+      .flatMap(declaredParamsOf)
+      .map(({ plane, name }) => [pathKeyOf({ plane, name }), { plane, name }] as const),
   )
-  return ({ sentParams }) => {
-    const keys = sentParams.map(pathKeyOf).flatMap(key => [key, ...parentsOf(key)])
-    return [...new Set(keys)].flatMap(key => declared.get(key) ?? [])
+  /** Each declared place `params` reach. */
+  const reachedBy = (params: readonly ParamName[]): Set<string> => {
+    const keys = params.map(pathKeyOf).flatMap(key => [key, ...parentsOf(key)])
+    return new Set(keys.filter(key => declared.has(key)))
+  }
+  const declaredIn = (params: readonly ParamName[]): ParamName[] =>
+    [...reachedBy(params)].flatMap(key => declared.get(key) ?? [])
+  return ({ sentParams, proofs }) => {
+    const explored = reachedBy(sentParams.filter(p => p.explored))
+    return {
+      sentParams: declaredIn(sentParams).map(param => ({
+        ...param,
+        explored: explored.has(pathKeyOf(param)),
+      })),
+      proofs: proofs.map(proof =>
+        proof.probedInput?.kind === 'params'
+          ? {
+              ...proof,
+              probedInput: { kind: 'params', params: declaredIn(proof.probedInput.params) },
+            }
+          : proof,
+      ),
+    }
   }
 }

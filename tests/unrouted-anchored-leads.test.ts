@@ -32,7 +32,7 @@ import { leadWitnessesOf } from './helpers/lead-witness.ts'
 const ORIGIN = 'https://app-a.example'
 const FILE = 'src/notes.ts'
 const ROUTE = 'POST /api/notes/:id'
-const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'stored_xss', 'body is stored raw']
+const LEAD = ['lead', '--at', `${FILE}:3`, '--oracle', 'cross_tenant_write', 'body is stored raw']
 const ATTACH = ['--route', 'POST /api/notes/{id}']
 const GUARD = ['--basis', 'source', '--at', `${FILE}:2`, 'escape() covers the body']
 
@@ -180,7 +180,7 @@ describe('kovo-board attach', () => {
     assert.deepEqual(others, [])
     assert.deepEqual(
       [stored?.route, stored?.routePath, stored?.oracle],
-      [ROUTE, '/api/notes/{id}', 'stored_xss'],
+      [ROUTE, '/api/notes/{id}', 'cross_tenant_write'],
     )
     assert.equal(h.stored().length, 1)
     assert.deepEqual(h.intake(), [])
@@ -227,13 +227,13 @@ describe('kovo-board attach', () => {
     const h = await harness(t)
     h.ok('w1', ...LEAD)
     h.board.markConfirmed({
-      ...{ kind: 'floor', workerId: 'w3', oracle: 'stored_xss', receiptId: 'rcpt-1' },
+      ...{ kind: 'floor', workerId: 'w3', oracle: 'cross_tenant_write', receiptId: 'rcpt-1' },
       ...{ operationKey: parseSourceOperationKey(ROUTE)!, origin: toCanonicalOrigin(ORIGIN) },
     })
     assert.deepEqual(h.openSeqs(), [1])
     assert.match(
       h.ok('w2', 'attach', '1', ...ATTACH),
-      /\(confirmed stored_xss \(receipt rcpt-1\)\)$/,
+      /\(confirmed cross_tenant_write \(receipt rcpt-1\)\)$/,
     )
     assert.deepEqual(h.openSeqs(), [])
   })
@@ -277,7 +277,7 @@ describe('kovo-board acquit of an unrouted lead', () => {
     h.refused('w2', /not executable source/, 'acquit', '1', ...GUARD.slice(0, 3), `${FILE}:1`, 'x')
     assert.match(
       h.ok('w2', 'acquit', '1', ...GUARD),
-      /^acquitted #1 for \[no route stored_xss\] on source evidence/,
+      /^acquitted #1 for \[no route cross_tenant_write\] on source evidence/,
     )
     assert.deepEqual([h.states(), h.openSeqs()], [['acquitted'], []])
     assert.equal(h.events[0]?.['route'], null)

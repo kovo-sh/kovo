@@ -65,6 +65,7 @@ function artifact(script: string) {
   })
 }
 
+const WHOLE = { kind: 'whole_operation' } as const
 const CALIBRATED = { severity: 'high' as const, cvssScore: 7.7, primitive: 'cross_tenant_read' }
 
 test('every new confirmed row writes one capsule + index line; duplicates write nothing', t => {
@@ -86,6 +87,7 @@ test('every new confirmed row writes one capsule + index line; duplicates write 
     'run-capsules-a',
     { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED },
     artifact(SCRIPT),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -136,6 +138,7 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
     'run-capsules-b',
     { findingId: 'rcpt-3', created: true, calibration: CALIBRATED },
     artifact(leaky),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -193,6 +196,7 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
     'run-capsules-c',
     { findingId: 'rcpt-6', created: true, calibration: CALIBRATED },
     planted,
+    WHOLE,
   )
   const p = {
     oracle: 'cross_tenant_read',
@@ -231,11 +235,13 @@ test('an uncalibrated persistence ref publishes no host proof; the README docume
     'run-capsules-d',
     { findingId: 'rcpt-7', created: true },
     artifact(SCRIPT),
+    WHOLE,
   )
   publishHostConfirmedProof(
     'run-capsules-d',
     { findingId: 'rcpt-8', created: true, calibration: CALIBRATED },
     null,
+    WHOLE,
   )
   assert.equal(h.board.takeHostProof('rcpt-7'), null)
   assert.equal(h.board.takeHostProof('rcpt-8'), null)

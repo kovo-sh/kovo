@@ -10,6 +10,7 @@ import { agenticConfirmationOf } from '../src/server/engine/coding-swarm/shared-
 import {
   AttemptGroupForks,
   confirmationSettlesLead,
+  leadInputOf,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import {
   confirmedOracleRefs,
@@ -18,6 +19,7 @@ import {
   parseOracleRef,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { hostProofOf } from './helpers/host-proof.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 
 const ROUTE = 'POST /api/items/:id'
@@ -111,6 +113,9 @@ describe('a lead settles on the proof of the oracle it names', () => {
   })
 })
 
+const INPUT = { kind: 'param', name: 'expr' } as const
+const MUTATION = { kind: 'input', input: INPUT } as const
+
 /** One boarded `--prove compute_expr --mode cmdi` confirmation by `w9`. */
 const commandProof = {
   oracle: 'compute_expr',
@@ -137,8 +142,11 @@ describe('the board and the fork registry compare oracle classes', () => {
         `lead ${oracle}`,
         { kind: 'model_authored' },
         { ...anchor, oracle },
+        ...([null, null, INPUT] as const),
       )
-    const event = board.markConfirmed(agenticConfirmationOf(board, 'w9', commandProof, 'return 1'))
+    const event = board.markConfirmed(
+      agenticConfirmationOf(hostProofOf('rcpt-1', MUTATION), 'w9', commandProof, 'return 1'),
+    )
     assert.ok(event?.kind === 'confirmed')
     assert.deepEqual(event.settles, commandProof.settles)
     assert.deepEqual(
@@ -156,11 +164,18 @@ describe('the board and the fork registry compare oracle classes', () => {
       ['w9', 'compute_expr'],
     ] as const)
       forks.join('g', id, {
-        isSettledBy: c => confirmationSettlesLead({ origin: null, route: ROUTE_KEY, oracle }, c),
+        isSettledBy: c =>
+          confirmationSettlesLead(
+            { origin: null, route: ROUTE_KEY, oracle, input: leadInputOf(oracle, INPUT) },
+            c,
+          ),
         cancel: () => void cancelled.push(id),
       })
     const { oracle, settles: proved } = commandProof
-    const c = { workerId: 'w9', oracle, settles: proved, operationKey: ROUTE_KEY, origin: null }
+    const c = {
+      ...{ workerId: 'w9', oracle, settles: proved, operationKey: ROUTE_KEY, origin: null },
+      mutation: MUTATION,
+    }
     assert.deepEqual(forks.onConfirmed(c), ['w1'])
     assert.deepEqual(cancelled, ['w1'])
   })

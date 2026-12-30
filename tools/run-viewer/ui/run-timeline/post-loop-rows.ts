@@ -2,7 +2,9 @@
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { assertNever } from '../../../../src/shared/run-status.ts'
 import { plural } from '../../../../src/components/run/format.ts'
+import { SOME_STEPS_FAILED } from './failed-turn-reasons.ts'
 import type { RowStatus, RowTime, TimelineRow } from './model.ts'
+import { THINNEST, tookIn, turnRows, type ReviewStep } from './review-turn-rows.ts'
 import { skipSentence } from './skip-reasons.ts'
 
 type PostLoopPhase = Extract<RunTimeline['phases'][number], { kind: 'post_loop' }>
@@ -10,13 +12,14 @@ type Close = PostLoopPhase['closes'][number]
 type Pass = PostLoopPhase['passes'][number]
 type PassStep = Pass['disconnect'][number]
 type Lead = Pass['leads'][number]
+type WaitStep = Extract<ReviewStep, { kind: 'waiting' }>
+type WorkStep = Exclude<ReviewStep, WaitStep>
 export type LeadResult = Lead['result']
 type SpanState = PostLoopPhase['state']
 type AtomRow = PostLoopPhase['steps'][number]['steps'][number] | PostLoopPhase['results']['steps'][number]
 
 const OK: RowStatus = { tone: 'ok', label: 'ok' }
 const FAILED: RowStatus = { tone: 'failed', label: 'failed' }
-const HAS_FAILURE: RowStatus = { tone: 'has_failure', label: 'has failure' }
 const NOT_RUN: RowStatus = { tone: 'none', label: 'not run' }
 const NOT_REACHED: RowStatus = { tone: 'none', label: 'not reached' }
 const NOT_RECORDED: RowStatus = { tone: 'none', label: 'not recorded for this run' }
@@ -147,7 +150,7 @@ function spanStatus(state: SpanState): RowStatus {
     case 'succeeded':
       return OK
     case 'failed':
-      return HAS_FAILURE
+      return SOME_STEPS_FAILED
     case 'partially_recorded':
       return PARTLY
     default:
@@ -155,7 +158,10 @@ function spanStatus(state: SpanState): RowStatus {
   }
 }
 
-interface Child extends Pick<TimelineRow, 'id' | 'name' | 'status' | 'result' | 'time' | 'action'> {}
+interface Child extends Pick<TimelineRow, 'id' | 'name' | 'status' | 'result' | 'time' | 'action'> {
+  /** The sub-steps of a lead's review, and what the turns of one of them did. */
+  readonly children: readonly Child[]
+}
 
 /** One of the five steps with what it opens to. */
 interface Group extends Pick<TimelineRow, 'name' | 'status' | 'result' | 'time'> {
@@ -170,6 +176,7 @@ const atomChild = ({ stepId, name, startedAt, state }: AtomRow): Child => ({
   ...{ id: stepId, name, time: timeOf(startedAt, state.durationMs), action: openStep(stepId) },
   status: state.kind === 'succeeded' ? OK : state.kind === 'failed' ? FAILED : NOT_RUN,
   result: state.kind === 'not_run' ? state.why : null,
+  children: [],
 })
 
 function passStatus({ state }: Pick<PassStep, 'state'>): RowStatus {
@@ -197,13 +204,13 @@ const passChild =
     status: step.state.kind === 'not_reached' ? unreached : passStatus(step),
     result: 'why' in step.state ? step.state.why : null,
     time: timeOf(step.startedAt, step.durationMs),
-    action: openStep(step.stepId),
+    ...{ action: openStep(step.stepId), children: [] },
   })
 
 /** Over the rows of "Disconnect from the target" or "Prepare the review". */
 function stepsStatus(steps: readonly PassStep[], live: boolean): RowStatus {
   const has = (kind: PassStep['state']['kind']) => steps.some(({ state }) => state.kind === kind)
-  if (has('failed')) return HAS_FAILURE
+  if (has('failed')) return SOME_STEPS_FAILED
   if (!has('not_reached')) return OK
   if (steps.every(({ state }) => state.kind === 'not_reached')) return NOT_REACHED
   return live ? RUNNING : PARTLY
@@ -234,18 +241,98 @@ function reviewResult({ skipped, leads }: Pass): string | null {
   )
 }
 
-function leadChildren({ attemptId, leads }: Pass): Child[] {
+const WORK_NAMES: Record<WorkStep['kind'], string> = {
+  first_review: 'First review',
+  second_review: 'Second review',
+  fact_check: 'Fact check',
+}
+const WAIT_NAMES: Record<WaitStep['until'], string> = {
+  loop_end: 'Waiting for the loop to end',
+  second_review: 'Waiting for the second review',
+  final_result: 'Waiting for the final result',
+  unclear: 'Waiting',
+}
+const WORK_STATUS: Record<WorkStep['state'], RowStatus> = {
+  finished: OK,
+  failed: FAILED,
+  did_not_finish: { tone: 'failed', label: 'did not finish' },
+  running: RUNNING,
+}
+const WAITING: RowStatus = { tone: 'waiting', label: '' }
+
+const TURN_STATUS = { ok: OK, failed: FAILED, running: RUNNING, waiting: WAITING }
+
+/** The rows under a review. Its own time counts every wait, also one without a row. */
+function stepRows(reviewId: string, steps: readonly ReviewStep[], time: RowTime): Child[] {
+  const totalMs =
+    time.kind === 'recorded' && time.end.kind === 'at' ? time.end.at - time.startedAt : 0
+  const seen = new Map<ReviewStep['kind'], number>()
+  return steps.flatMap((step): Child[] => {
+    const { kind, startedAt, end } = step
+    const place = (seen.get(kind) ?? 0) + 1
+    seen.set(kind, place)
+    const own = {
+      ...{ id: `${reviewId}.${kind}-${place}`, result: null },
+      time: { kind: 'recorded', startedAt, end },
+    } as const
+    if (step.kind !== 'waiting')
+      return [
+        {
+          ...{ ...own, name: WORK_NAMES[step.kind], status: WORK_STATUS[step.state] },
+          action: { kind: 'open_chat_part', agentId: reviewId, place: step.place },
+          children: turnRows(own.id, reviewId, step.pieces, TURN_STATUS).map(row => ({
+            ...{ ...row, children: [] },
+          })),
+        },
+      ]
+    if (end.kind === 'at' && end.at - startedAt < totalMs * THINNEST) return []
+    const name = WAIT_NAMES[step.until]
+    return [{ ...own, name, status: WAITING, action: { kind: 'none' }, children: [] }]
+  })
+}
+
+/** A review's time with its waits. A review that never ended was last seen at the end of its last sub-step. */
+function splitTime(time: RowTime, steps: readonly ReviewStep[]): RowTime {
+  if (time.kind === 'none' || !steps.length) return time
+  const { startedAt, end } = time
+  const lastSeenAt = Math.max(
+    ...steps.map(step =>
+      step.end.kind === 'at'
+        ? step.end.at
+        : step.end.kind === 'unknown'
+          ? step.end.lastSeenAt
+          : step.startedAt,
+    ),
+  )
+  return {
+    ...{ kind: 'recorded', startedAt: Math.round(startedAt) },
+    // The sub-steps are in whole milliseconds, and add up to the review's own time.
+    end:
+      end.kind === 'at'
+        ? { kind: 'at', at: Math.round(end.at) }
+        : end.kind === 'unknown'
+          ? { kind: 'unknown', lastSeenAt }
+          : end,
+    waits: steps.filter(step => step.kind === 'waiting'),
+    readingCodeMs: tookIn(steps, 'reading_code'),
+  }
+}
+
+function leadChildren({ attemptId, leads, reviewSteps }: Pass): Child[] {
   const names = new Map(leads.map(lead => [lead.leadId, leadName(lead)]))
   const uses = Map.groupBy(leads, leadName)
   return leads.map((lead, index) => {
     const { reviewId, result, vulnClass, startedAt, durationMs } = lead
+    const steps = (reviewId === null ? null : reviewSteps[reviewId]) ?? []
+    const time = splitTime(timeOf(startedAt, durationMs, result.kind === 'running'), steps)
     const isShared = uses.get(leadName(lead))!.length > 1 && vulnClass !== null
     return {
       id: reviewId ?? `${attemptId}.lead-${index + 1}`,
       name: isShared ? `${leadName(lead)} (${vulnClass})` : leadName(lead),
       status: leadStatus(result),
       result: leadResult(result, id => names.get(id) ?? 'another lead'),
-      time: timeOf(startedAt, durationMs, result.kind === 'running'),
+      time,
+      children: reviewId === null ? [] : stepRows(reviewId, steps, time),
       action: reviewId === null ? { kind: 'none' } : { kind: 'open_chat', agentId: reviewId },
     }
   })
@@ -283,12 +370,12 @@ function passGroups(pass: Pass | undefined, { attemptId, live }: Close): Group[]
     },
     {
       ...heads[1],
-      status: skipped && prepared !== HAS_FAILURE ? NOT_RUN : prepared,
+      status: skipped && prepared !== SOME_STEPS_FAILED ? NOT_RUN : prepared,
       result: why ?? (leads.length ? plural(leads.length, 'lead') : null),
       ...{ time: timeOver(prepare.map(({ time }) => time)), children: prepare },
     },
     {
-      ...{ ...heads[2], status: review.kind === 'failed' ? HAS_FAILURE : passStatus({ state: review }) },
+      ...{ ...heads[2], status: review.kind === 'failed' ? SOME_STEPS_FAILED : passStatus({ state: review }) },
       ...{ result: reviewResult(pass), children: reviewed },
       time: timeOver(reviewed.map(({ time }) => time)),
     },
@@ -313,6 +400,25 @@ function closeGroups(phase: PostLoopPhase, close: Close): Group[] {
       status: isUnreached ? NOT_REACHED : spanStatus(results),
       children: own(phase.results.steps).map(atomChild),
     },
+  ]
+}
+
+/** A row and, when it is open, those under it. `levels`: its own, then theirs. */
+function childRows(
+  { children, ...child }: Child,
+  parentId: string,
+  [level, ...deeper]: readonly [TimelineRow['level'], ...TimelineRow['level'][]],
+  open: ReadonlySet<string>,
+): TimelineRow[] {
+  const row: TimelineRow = { ...child, level, parentId }
+  const [next, ...rest] = deeper
+  const { action } = child
+  if (!children.length || next === undefined) return [row]
+  if (action.kind !== 'open_chat' && action.kind !== 'open_chat_part') return [row]
+  const expanded = open.has(child.id)
+  return [
+    { ...row, action: { ...action, expanded } },
+    ...(expanded ? children.flatMap(step => childRows(step, child.id, [next, ...rest], open)) : []),
   ]
 }
 
@@ -345,7 +451,7 @@ export function postLoopRows(phase: PostLoopPhase, open: ReadonlySet<string>): T
     ...groups.flatMap(({ children, key: id, ...group }): TimelineRow[] => [
       { ...group, id, level: 2, parentId: key, action: toggle(id, children.length) },
       ...(open.has(id)
-        ? children.map((child): TimelineRow => ({ ...child, level: 3, parentId: id }))
+        ? children.flatMap(child => childRows(child, id, [3, 4, 5], open))
         : []),
     ]),
   ]

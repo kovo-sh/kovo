@@ -10,6 +10,7 @@ export const spec: RouteRow = {
   isolation: { kind: 'quiet_window', hold: 'exclusive_prove' },
   nonAuthz: false,
   effectPlane: 'state',
+  proofFamily: 'authz',
   // The kernel capsule's claim is the credential-free download itself.
   publicServe: { exported_artifact_read: 'immaterial' },
   anonControlPolicy: 'none',

@@ -2,8 +2,9 @@
  * What an operator typed is what the merge train runs. An explicit `--no-push` survives KOVO_MERGE_AUTO_PUSH=1 through
  * every merge-batch child the train spawns, a gate placement the train cannot honor is refused instead of run as
  * `auto`, and the queue CLI refuses a flag it does not know instead of dropping it with the next argument.
- * Real process: the consumer, the fast lane and merge-batch land on a scratch repo with a bare origin; only the gate
- * command is a stub.
+ * The consumer, the fast lane and merge-batch land on a scratch repo with a bare origin; only the gate command is a stub.
+ * Each CLI and exit code runs once as a real process; the other cases call the same entry point in this one, whose load
+ * costs more CPU than the case.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -12,7 +13,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { COPYABLE, gitScript } from './helpers/git-script.ts'
+import { mergeBatchMain } from './helpers/merge-batch-cli.ts'
 import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+import { exactEnv, runCliInProcess, type CliMain } from './helpers/run-cli-in-process.ts'
 
 const SCRIPTS = join(resolve(dirname(fileURLToPath(import.meta.url)), '..'), 'scripts')
 const load = (rel: string) => import(pathToFileURL(join(SCRIPTS, rel)).href)
@@ -21,7 +25,13 @@ const { batchLandingArgs, resolveBatchPush } = await load('lib/merge-batch-ticke
 const { computeVelocity } = await load('velocity-gate.mjs')
 const DAEMON = 'merge-queue-daemon.mjs'
 const QUEUE_CLI = 'lib/merge-train-queue.mjs'
+const MERGE_BATCH = 'merge-batch.mjs'
 const BRANCH = 'agents/app-a'
+const MAINS: Readonly<Record<string, CliMain>> = {
+  [DAEMON]: (await load(DAEMON)).main,
+  [QUEUE_CLI]: (await load('lib/merge-train-queue-cli.mts')).cli,
+  [MERGE_BATCH]: mergeBatchMain,
+}
 
 /** `main` checked out with one branch ready to land, a bare origin, and KOVO_MERGE_AUTO_PUSH=1 in the environment. */
 function rig(t: TestContext) {
@@ -55,26 +65,25 @@ function rig(t: TestContext) {
     assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
     return r.stdout.trim()
   }
-  git('init', '-q', '-b', 'main')
-  git('commit', '-q', '--allow-empty', '-m', 'base')
-  git('checkout', '-q', '-b', BRANCH)
-  writeFileSync(join(repo!, 'note.md'), 'note\n')
-  git('add', '.')
-  git('commit', '-q', '-m', 'note')
-  const sha = git('rev-parse', 'HEAD')
-  git('checkout', '-q', 'main')
-  git('clone', '-q', '--bare', repo!, origin!)
-  git('remote', 'add', 'origin', origin!)
-  const base = git('rev-parse', 'main')
+  // `$1` the branch, `$2` the bare origin.
+  const build = `git init -q -b main\n${COPYABLE}
+git commit -q --allow-empty -m base; git checkout -q -b "$1"; echo note > note.md; git add .; git commit -q -m note
+git checkout -q main; git clone -q --bare . "$2"; git remote add origin "$2"; git rev-parse "$1" main`
+  const [sha, base] = gitScript({ cwd: repo!, env }, build, BRANCH, origin!).split('\n')
   const queue = join(state!, 'merge-train-queue.json')
-  const run = (script: string, ...args: string[]) => {
+  /** The CLI in this process, with exactly the environment a child would get. */
+  const run = async (script: string, ...args: string[]) => {
+    const r = await runCliInProcess(MAINS[script]!, args, { cwd: repo!, env: exactEnv(env) })
+    return { status: r.status, stderr: r.stderr, ctx: `${r.stdout}\n${r.stderr}` }
+  }
+  const spawn = (script: string, ...args: string[]) => {
     const r = spawnSync(process.execPath, [join(SCRIPTS, script), ...args], {
       ...{ cwd: repo, env, encoding: 'utf8' },
     })
     return { status: r.status, stderr: r.stderr, ctx: `${r.stdout}\n${r.stderr}` }
   }
   return {
-    ...{ repo: repo!, env, sha, base, queue, run },
+    ...{ repo: repo!, env, sha, base, queue, run, spawn },
     enqueue: () => enqueueBranch({ branch: BRANCH, sha, nonKernel: true }, { file: queue, env }),
     main: () => git('rev-parse', 'main'),
     originMain: () => git('ls-remote', origin!, 'refs/heads/main').split('\t')[0],
@@ -84,15 +93,15 @@ function rig(t: TestContext) {
 const LANDINGS = {
   'the queue consumer': [DAEMON, '--drain', '--remote-gate', 'local'],
   'the fast lane': [DAEMON, '--fast-lane', BRANCH, '--remote-gate', 'local'],
-  'merge-batch itself': ['merge-batch.mjs', BRANCH, '--remote-gate', 'off'],
+  'merge-batch itself': [MERGE_BATCH, BRANCH, '--remote-gate', 'off'],
 } as const
 
 for (const [who, [script, ...args]] of Object.entries(LANDINGS))
   for (const flag of ['--no-push', '--push'] as const)
-    test(`${who} with ${flag} lands, and origin ${flag === '--push' ? 'follows' : 'never moves'}`, t => {
+    test(`${who} with ${flag} lands, and origin ${flag === '--push' ? 'follows' : 'never moves'}`, async t => {
       const r = rig(t)
       r.enqueue()
-      const { ctx } = r.run(script, ...args, flag)
+      const { ctx } = await (flag === '--push' ? r.run : r.spawn)(script, ...args, flag)
       assert.equal(r.main(), r.sha, ctx)
       assert.equal(r.originMain(), flag === '--push' ? r.sha : r.base, ctx)
     })
@@ -113,36 +122,39 @@ test('push precedence: the kill switch, then the flag, then the opt-in', () => {
   assert.deepEqual(batchLandingArgs({ remoteGate: 'local', push: null }), ['--remote-gate', 'off'])
 })
 
-test('a gate placement the train cannot honor is refused, never run as auto', t => {
+test('a gate placement the train cannot honor is refused, never run as auto', async t => {
   const r = rig(t)
   r.enqueue()
-  for (const value of ['node-a', 'off']) {
-    const { status, stderr } = r.run(DAEMON, '--drain', '--remote-gate', value)
+  for (const [value, run] of [
+    ['node-a', r.spawn],
+    ['off', r.run],
+  ] as const) {
+    const { status, stderr } = await run(DAEMON, '--drain', '--remote-gate', value)
     assert.equal(status, 2, stderr)
     assert.ok(stderr.includes(`invalid --remote-gate '${value}'`), stderr)
   }
   assert.equal(r.main(), r.base, 'nothing landed')
 })
 
-test("a gate host exported for merge-stream.sh is not the train's: a consumer that inherits it still lands", t => {
+test("a gate host exported for merge-stream.sh is not the train's: a consumer that inherits it still lands", async t => {
   const r = rig(t)
   r.enqueue()
   r.env.KOVO_MERGE_REMOTE_GATE = 'node-a'
-  const { status, ctx } = r.run(DAEMON, '--once', '--queued-only', '--no-push')
+  const { status, ctx } = await r.run(DAEMON, '--once', '--queued-only', '--no-push')
   assert.equal(status, 0, ctx)
   assert.equal(r.main(), r.sha, ctx)
 })
 
-test('the queue CLI refuses an unknown flag or a missing value and leaves the queue alone', t => {
+test('the queue CLI refuses an unknown flag or a missing value and leaves the queue alone', async t => {
   const r = rig(t)
   const enqueue = ['enqueue', '--branch', BRANCH]
-  for (const [args, message] of [
-    [[...enqueue, '--prioritty', 'critical'], 'unknown flag: --prioritty'],
-    [['status', '--bogus', 'x'], 'unknown flag: --bogus'],
-    [[...enqueue, '--sha'], '--sha requires a value'],
-    [[...enqueue, '--sha', '--skip-check'], '--sha requires a value'],
+  for (const [run, args, message] of [
+    [r.spawn, [...enqueue, '--prioritty', 'critical'], 'unknown flag: --prioritty'],
+    [r.run, ['status', '--bogus', 'x'], 'unknown flag: --bogus'],
+    [r.run, [...enqueue, '--sha'], '--sha requires a value'],
+    [r.run, [...enqueue, '--sha', '--skip-check'], '--sha requires a value'],
   ] as const) {
-    const { status, stderr } = r.run(QUEUE_CLI, ...args)
+    const { status, stderr } = await run(QUEUE_CLI, ...args)
     assert.deepEqual([status, stderr.trim()], [2, `merge-train-queue: ${message}`])
   }
   assert.equal(existsSync(r.queue), false)

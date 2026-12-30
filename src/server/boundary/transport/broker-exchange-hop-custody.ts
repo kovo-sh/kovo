@@ -32,6 +32,7 @@ import {
   type WireCredentialProvenance,
 } from './broker-types.ts'
 import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
+import { authorizationCredentialOf } from './request-admission-headers.ts'
 import {
   type JarCaptureHost,
   setCookieLinesOf,
@@ -202,6 +203,16 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   ): boolean {
     const runTokens = this.ephemeralTokenDigestsByRun.get(runKey)
     if (!runTokens || !runTokens.has(tokenDigestSha256)) return false
+    // A proof round's script redeems only what its round registered; the run-wide channel carries just the bearer the
+    // host itself put there (a `user.loginAs` sign-in's own session).
+    if (
+      req.hopCustody === 'isolated_prove' &&
+      req.egress.plane === 'script_http' &&
+      !(req.hostVaultSecrets ?? []).some(
+        v => authorizationCredentialOf(v)?.sha256 === tokenDigestSha256,
+      )
+    )
+      return false
     // H-8 defense-in-depth: refuse even if a Vault secret was added/rotated after observation.
     const vaultDigests = this.collectVaultSecretDigests(req, grant)
     if (vaultDigests.has(tokenDigestSha256)) return false

@@ -270,9 +270,9 @@ test('failed, cut off and skipped leads are rows, and one failure marks the step
   )
   const step = says(phases).find(([name]) => name === 'Review the leads')
   assert.deepEqual(step, [
-    ...['Review the leads', 'has failure', '1 advisory flaw, 2 failed, 2 skipped'],
+    ...['Review the leads', 'some steps failed', '1 advisory flaw, 2 failed, 2 skipped'],
   ])
-  assert.equal(says(phases, 1)[0]![1], 'has failure')
+  assert.equal(says(phases, 1)[0]![1], 'some steps failed')
   const containers = rowsOf(phases).filter(({ name }) =>
     ['Tier 2 policy reviewer', 'Review the leads'].includes(name),
   )
@@ -294,7 +294,7 @@ test('the time limit reads "time ran out", and every other result has its own wo
     { wallMs: 50 },
   )
   const { phases } = await get<RunTimeline>(s)
-  assert.deepEqual(says(phases, 1)[0]!.slice(0, 2), ['Tier 2 policy reviewer', 'has failure'])
+  assert.deepEqual(says(phases, 1)[0]!.slice(0, 2), ['Tier 2 policy reviewer', 'some steps failed'])
   assert.deepEqual(
     leadsIn(phases).map(row => [row.status.label, row.result]),
     [['failed', 'time ran out']],
@@ -380,7 +380,7 @@ test('a review under way is running, not failed, until the run stops', async t =
   s.storage.updateRun(s.runId, { status: 'stopped' })
   const stopped = (await get<RunTimeline>(s)).phases
   assert.equal(leadsIn(stopped)[0]!.status.label, 'did not finish')
-  assert.equal(says(stopped, 1)[0]![1], 'has failure')
+  assert.equal(says(stopped, 1)[0]![1], 'some steps failed')
   assert.equal(hasRunningRow(stopped), false)
 })
 

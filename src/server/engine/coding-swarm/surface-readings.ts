@@ -13,13 +13,22 @@ import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { dirOf } from './live-source-dirs.ts'
 import { wasSent, type MethodSiblings } from './method-sibling-frontier.ts'
 import { mountedSpellingsOf, placeOf } from './mounted-source-spelling.ts'
-import type { ParamFrontier } from './param-frontier.ts'
-import type { RouteLedgerTally, SurfaceCoverage, SurfaceWorkCounts } from './surface-rows.ts'
+import { declaredNamesReader, type ParamFrontier } from './param-frontier.ts'
+import type {
+  RouteLedgerTally,
+  SurfaceCoverage,
+  SurfaceWorkCounts,
+  UnreadHandlerRow,
+} from './surface-rows.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import {
   is2xx,
+  openServedOf,
   unprovedOperationsOf,
   unprovedTallyOf,
-  type UnprovedOperations,
+  untriedWritesOf,
+  type AskedProofFamily,
+  type OpenOperationRow,
 } from './unproved-operations.ts'
 
 /** One moment of the run's surface, as its owner read it. */
@@ -57,25 +66,41 @@ function servedByDir(
 }
 
 /** The rows the wire and spec half of the open-work counts stand for. */
-export interface OpenWireRows extends Pick<
-  UnprovedOperations,
-  'crossPersona2xx' | 'singlePersona2xx' | 'untriedWrites' | 'redirectOnly'
-> {
+export interface OpenWireRows {
+  /** `UnprovedOperations.open`: each family's counts are read off it, whatever another family's verdict was. */
+  readonly open: readonly OpenOperationRow[]
   readonly unsentMutating: MethodSiblings['unsentMutating']
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
 }
 
-export function wireWorkCountsOf(
-  r: OpenWireRows,
-): Omit<SurfaceWorkCounts, 'unreadSiblingsTotal' | 'unreadSiblingDirCount' | 'unreadDirsCount'> {
-  const served = [...r.crossPersona2xx, ...r.singlePersona2xx]
-  const writes = served.filter(row => row.access === 'write').length
+type SourceCountKey =
+  | 'unreadSiblingsTotal'
+  | 'unreadSiblingDirCount'
+  | 'unreadDirsCount'
+  | 'partlyReadDirsCount'
+  | 'unreadHandlersCount'
+
+export function wireWorkCountsOf(r: OpenWireRows): Omit<SurfaceWorkCounts, SourceCountKey> {
+  const served = openServedOf(r.open)
+  const untried = untriedWritesOf(r.open)
+  const owing = (rows: readonly OpenOperationRow[], family: AskedProofFamily) =>
+    rows.filter(row => row.outstandingProofFamilies.includes(family))
+  const untriedCount = (family: AskedProofFamily): number =>
+    untried.filter(row => row.untriedProofFamilies.includes(family)).length
+  const access = owing(served, 'authz')
+  const writes = access.filter(row => isStateChangingMethod(row.method)).length
   return {
-    untriedWritesCount: r.untriedWrites.length,
+    untriedWritesCount: untriedCount('authz'),
     unsentMutatingCount: r.unsentMutating.length,
     unsettledWritesCount: writes,
-    unprovedReadsCount: served.length - writes,
-    unprovedRedirectsCount: r.redirectOnly.length,
+    unprovedReadsCount: access.length - writes,
+    unprovedRedirectsCount: owing(r.open, 'authz').filter(
+      row => row.personaCoverage === 'redirect_only',
+    ).length,
+    unprovedInputExecutionCount: owing(served, 'input_execution').length,
+    unprovedHeaderContractCount: owing(served, 'header_contract').length,
+    untriedInputExecutionWritesCount: untriedCount('input_execution'),
+    untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
   }
 }
@@ -127,15 +152,19 @@ export function surfaceTallyOf({
     unplacedGraphql: unplaced,
     openWork: {
       ...wireWorkCountsOf({
-        ...unproved.rows,
+        open: unproved.rows.open,
         unsentMutating: siblings.unsentMutating,
         unplacedGraphql: unplaced,
       }),
       unreadSiblingsTotal: unreadSiblingDirs.reduce((sum, d) => sum + d.unreadCount, 0),
       unreadSiblingDirCount: unreadSiblingDirs.length,
       unreadDirsCount: unread?.dirCount ?? 0,
+      partlyReadDirsCount: unread?.partlyReadDirs.length ?? 0,
+      unreadHandlersCount: unread?.handlers.length ?? 0,
     },
     unreadSiblingDirs,
+    partlyReadDirs: unread?.partlyReadDirs ?? [],
+    unreadHandlers: unread?.handlers ?? [],
   }
 }
 
@@ -147,10 +176,15 @@ export function surfaceCoverageOf({
   siblings,
   unplaced,
   sourceDirs,
-}: SurfaceReading & { readonly sourceDirs: readonly SourceDirRow[] | null }): SurfaceCoverage {
+  unreadHandlers,
+}: SurfaceReading & {
+  readonly sourceDirs: readonly SourceDirRow[] | null
+  readonly unreadHandlers: readonly UnreadHandlerRow[] | null
+}): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
   const unproved = unprovedOperationsOf(operations, mounts, params)
   const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
+  const declaredNamesOf = declaredNamesReader(operations)
   return {
     operations: operations.map(o => ({
       op: o.identity.operation.key,
@@ -159,7 +193,7 @@ export function surfaceCoverageOf({
       sources: o.sources,
       paramSlots: o.paramSlots,
       authEvidence: o.answers,
-      proofs: o.proofs,
+      proofs: declaredNamesOf(o).proofs,
       liveExemplar: o.liveExemplar,
     })),
     mounts,
@@ -179,5 +213,6 @@ export function surfaceCoverageOf({
     unvisited_graph_dirs: graph?.dirs ?? null,
     unvisited_graph_files: graph?.files ?? null,
     source_dirs: sourceDirs,
+    unread_handlers: unreadHandlers,
   }
 }

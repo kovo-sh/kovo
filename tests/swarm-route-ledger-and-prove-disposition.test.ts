@@ -132,8 +132,10 @@ describe('(a) RunSurfaceAdapter', () => {
       bytes: 2,
       bodyDigest: `sha256:${seq - 1}`,
       redirectLocationTemplate: null,
+      redirectTarget: null,
       ...{ origin: TARGET, fork: 'canonical', opId: 'PATCH /api/items/:id' },
       surfacePath: '/api/items/:id',
+      wireRoute: '/api/items/34',
     })
   })
 
@@ -418,7 +420,7 @@ describe('(c2) what a verdict may retire', () => {
           persona: 'witness',
           method: 'GET',
           path: '/api/items/7',
-          wireRoute: '/api/items/7',
+          wireRoute: '/api/items/34',
           status: 403,
         },
       ]

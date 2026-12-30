@@ -285,9 +285,18 @@ test('vitality: a missing or stopped container is dead, an engine that gives no 
   }
   const running = `/${set[0]}\trunning\n/${set[1]}\trunning\n`
   assert.deepEqual(await readForkVitality(answers(running), set, never()), { kind: 'alive' })
-  const exited = answers(running.replace('running\n/', 'exited\n/'))
+  const listed = answers(running.replace('running\n/', 'exited\n/'))
+  const exited = async (args: string[]) => {
+    if (args[0] === 'logs') return ''
+    if (args.includes('{{json .Config.Env}}')) return '[]'
+    if (args.includes('{{json .State}}'))
+      return JSON.stringify({ Status: 'exited', ExitCode: 137, OOMKilled: true })
+    return listed(args)
+  }
+  const state = 'status=exited exitCode=137 oomKilled=true; logs: (empty)'
   assert.deepEqual(await readForkVitality(exited, set, never()), {
-    ...{ kind: 'dead', container: set[0], detail: 'container is exited' },
+    ...{ kind: 'dead', container: set[0] },
+    detail: `container is exited (lab container ${set[0]}: ${state})`,
   })
   const gone = await readForkVitality(
     () => Promise.reject(new Error(`Error: No such container: ${set[1]}`)),

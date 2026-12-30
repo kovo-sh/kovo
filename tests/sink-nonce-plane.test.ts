@@ -29,13 +29,20 @@ const CARRYING: Readonly<Record<string, string>> = {
   'Base64 at alignment 2': base64(`ab${NONCE}zz`),
   Base64URL: Buffer.from(`??${NONCE}`).toString('base64url'),
   'Base64 percent-encoded': encodeURIComponent(base64(`x${NONCE}`)),
-  // A run that is not UTF-8 has no single reading: fail closed.
-  'an undecodable percent run': '/search?q=%ff%fe',
+  'verbatim beside a legacy Latin-1 escape': `/uploads/caf%E9.png?ref=${NONCE}`,
+  'percent-encoded in one run with bytes that are not UTF-8': `/a?q=%ff%e2%82${percent}%c3`,
+  'percent-encoded around bytes a lenient reader drops': `/a?q=${each(c => `%${hex(c, 2)}%ff`)}`,
+  'percent-encoded around Latin-1 soft hyphens': `/a?q=${each(c => `${c}%AD`)}`,
+  'Base64 percent-encoded beside a legacy escape': `/caf%E9?q=${encodeURIComponent(base64(`x${NONCE}`))}`,
 }
 
 const CLEAN: Readonly<Record<string, string>> = {
   empty: '',
   'a clean url': 'http://127.0.0.1:9/items/9f2c?tab=all&q=caf%C3%A9#top',
+  'a legacy Latin-1 file name': '/uploads/caf%E9.png',
+  'a percent run that is not UTF-8': '/search?q=%ff%fe',
+  'a cut UTF-8 sequence before plain text': '/search?q=%e2%82abc',
+  'a truncated nonce beside a legacy escape': `/caf%E9?q=${percent.slice(0, -3)}`,
   'a literal percent': 'save 100% today, 50 % off',
   'a truncated nonce': NONCE.slice(0, -1),
   'the nonce reversed': [...NONCE].reverse().join(''),

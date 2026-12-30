@@ -24,9 +24,6 @@ import { WORKER_IPC_CONTAINER_DIR } from './worker-ipc.ts'
 /** Non-root UID every worker container runs as (`--user 10001:10001`). */
 export const WORKER_UID = 10001
 
-/** The pinned worker image tag (`resolveWorkerImage` default; `kovo-runtime-smoke` boots the same image). */
-export const WORKER_IMAGE_TAG = 'kovo-worker:v4'
-
 interface MountSpec {
   /** Absolute container path. */
   readonly target: string

@@ -60,8 +60,14 @@ describe('resolvePersonas: summaries keep the host-attested (tenant, role) topol
     const { summaries, prove } = resolvePersonas(seam)
     assert.deepEqual(summaries, [
       ANON,
-      { id: 'member-b', authenticated: true, tenant: null, role: 'member' },
-      { id: 'owner-a', authenticated: true, tenant: 'tenant-alpha', role: 'admin' },
+      { id: 'member-b', authenticated: true, tenant: null, role: 'member', hasStepUpFactor: false },
+      {
+        id: 'owner-a',
+        authenticated: true,
+        tenant: 'tenant-alpha',
+        role: 'admin',
+        hasStepUpFactor: false,
+      },
     ])
     for (const p of prove) {
       const s = summaries.find(x => x.id === p.id)!
@@ -108,7 +114,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
     assert.ok(Buffer.byteLength(shared) >= KB4, `shared prefix ${Buffer.byteLength(shared)} B`)
     assert.ok(
       promptA.includes(
-        'Configured personas (never invent credentials): anonymous (unauthenticated), ' +
+        'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos ' +
+          'initialization code may be checked): anonymous (unauthenticated), ' +
           'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)',
       ),
     )
@@ -132,7 +139,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
       'root',
     )
     const labels =
-      'Configured personas (never invent credentials): anonymous (unauthenticated), ' +
+      'Configured personas (never invent sign-in values; bootstrap accounts declared in /repos ' +
+      'initialization code may be checked): anonymous (unauthenticated), ' +
       'owner-a (tenant=tenant-alpha, role=admin), member-a (tenant=tenant-alpha, role=member)'
     assert.ok(root.indexOf(labels) > staticHead(root).length)
   })

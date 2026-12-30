@@ -569,6 +569,16 @@ function mutationIdentityOf(
   return { kind: 'input', input }
 }
 
+/** {@link mutationIdentityOf} of a persisted receipt: what its finding row is keyed by. */
+export function hostReceiptMutationOf(
+  r: HostConfirmedProofReceipt,
+  factLog: HostFactLog,
+): MutationIdentity {
+  const recorded = factLog.orderedExchanges([...new Set(r.exchangeIds)])
+  const target = resolveReceiptTarget(r, factLog, recorded)
+  return target === null ? { kind: 'unrecorded' } : mutationIdentityOf(r, target, recorded)
+}
+
 /** The HTTP method a finding on this wire verb names. A verb with no HTTP request behind it fails closed (`null`). */
 const findingMethodOf = (wireVerb: string): HttpMethod | null =>
   httpMethods.find(m => m === requestMethodOf(wireVerb)) ?? null

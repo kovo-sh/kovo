@@ -102,17 +102,15 @@ describe('surface readings', () => {
   const ledger = seededLedger()
   const snapshot = ledger.snapshot()
   const params = new ParamFrontier(ledger)
-  const siblings = new MethodSiblingFrontier([{ id: 'alice', authenticated: true }]).read(
-    snapshot.operations,
-    snapshot.mounts,
-  )
+  const siblings = new MethodSiblingFrontier().read(snapshot.operations, snapshot.mounts)
   const graph = { indexedDirs: 3, indexedFiles: 5, dirs: ['src'], files: ['src/a.ts', 'src/b.ts'] }
 
   test('the tally counts sent, unsent, named and live operations and the graph it was handed', () => {
     const verbsSent = new Map([['GET', 2]])
     const reading = { snapshot, params, siblings, unplaced: [], verbsSent }
     const siblingDirs = [{ dir: 'src/', unreadCount: 2, sample: 'src/a.ts' }]
-    const tally = surfaceTallyOf({ ...reading, graph, unread: { siblingDirs, dirCount: 1 } })
+    const unread = { siblingDirs, dirCount: 1, partlyReadDirs: [], handlers: [] }
+    const tally = surfaceTallyOf({ ...reading, graph, unread })
     assert.deepEqual(
       tally.unreadSiblingDirs,
       siblingDirs.map(d => ({ ...d, served2xxRoutes: 0 })),
@@ -124,10 +122,16 @@ describe('surface readings', () => {
       unsettledWritesCount: 0,
       unprovedReadsCount: 1,
       unprovedRedirectsCount: 0,
+      unprovedInputExecutionCount: 1,
+      unprovedHeaderContractCount: 1,
+      untriedInputExecutionWritesCount: 0,
+      untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,
       unreadSiblingsTotal: 2,
       unreadSiblingDirCount: 1,
       unreadDirsCount: 1,
+      partlyReadDirsCount: 0,
+      unreadHandlersCount: 0,
     })
     assert.deepEqual(
       [tally.discovered, tally.wireSent, tally.unsent, tally.live, tally.declaredSpecOps],
@@ -144,7 +148,10 @@ describe('surface readings', () => {
   })
 
   test('the coverage lists every operation and keeps an absent graph apart from an empty one', () => {
-    const reading = { snapshot, params, siblings, unplaced: [], sourceDirs: null }
+    const reading = {
+      ...{ snapshot, params, siblings, unplaced: [] },
+      ...{ sourceDirs: null, unreadHandlers: null },
+    }
     const none = surfaceCoverageOf({ ...reading, graph: null })
     assert.deepEqual(
       none.operations.map(o => [o.op, o.state]),

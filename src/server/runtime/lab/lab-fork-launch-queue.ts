@@ -25,7 +25,7 @@ import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import type { ForkServedFrom } from '../../core/ports/target-forkability.ts'
 import type { LabForkStandbySizing } from '../../run-safety-budgets.ts'
 import { inRunContracts } from './lab-fork-contracts.ts'
-import { hold } from './lab-fork-lifetime.ts'
+import { errDetail, hold } from './lab-fork-lifetime.ts'
 import type { ForkEntropyGrade } from './lab-fork-memory.ts'
 import type {
   BootedFork,
@@ -478,8 +478,9 @@ export class LabForkLaunchQueue<
     run.waiters.splice(at, 1)
     switch (fault.kind) {
       case 'failed': {
+        const errors = [...waiter.failed, fault.error]
         const message = `${this.#engine.label}: standby launch and its cold retry both failed`
-        return waiter.reject(asThrown([...waiter.failed, fault.error], message))
+        return waiter.reject(asThrown(errors, `${message}: ${errors.map(errDetail).join('; ')}`))
       }
       case 'unavailable':
         // Its own boot launched nothing: the failure thrown while it waited stays the cause.

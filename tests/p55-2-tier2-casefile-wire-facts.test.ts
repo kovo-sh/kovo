@@ -158,19 +158,54 @@ describe('baseline denials across universes', () => {
       }
   })
 
-  test('CLEAN: a persona whose authority flipped across a write yields none, on whichever universe', () => {
+  test('TP: a refusal recorded before the write that flipped it still stands; CLEAN: one after it does not', () => {
     const write = hit(OWNER, '/tasks', 201, { method: 'POST', forkId: 'f1' })
     const granted = hit(ACTOR, HISTORY, 200, { forkId: 'f1' })
     const baseline = [refused(CANONICAL_UNIVERSE), served(CANONICAL_UNIVERSE)]
     assert.equal(shownOf([...baseline, write]).denials.length, 1, 'a write alone flips nothing')
-    assert.deepEqual(shownOf([...baseline, write, granted]).denials, [])
+    assert.equal(shownOf([...baseline, write, granted]).denials.length, 1)
+    // The owner lost the record across a write of the same universe: what it answers from then on is no baseline.
+    const revoked = [
+      hit(ACTOR, HISTORY, 200, { forkId: 'f1' }),
+      write,
+      hit(ACTOR, HISTORY, 403, { forkId: 'f1' }),
+      hit(OWNER, HISTORY, 200, { forkId: 'f1' }),
+    ]
+    assert.deepEqual(shownOf(revoked).denials, [])
     // Another persona's flip is not this actor's.
     const other = [PEER].flatMap(who => [
       hit(who, HISTORY, 403, { forkId: 'f1' }),
       write,
       hit(who, HISTORY, 200, { forkId: 'f1' }),
     ])
-    assert.equal(shownOf([...baseline, ...other]).denials.length, 1)
+    const parties = shownOf([...baseline, ...other]).doc.observedDenials.map(d => d.refusedParty)
+    assert.equal(
+      new Set(parties).size,
+      2,
+      'the actor and the peer were each refused before that write',
+    )
+    assert.equal(parties.length, 2)
+  })
+})
+
+describe('an identity read beside a later flip', () => {
+  const me = (forkId: string): Hit => hit(ACTOR, '/me', 200, { forkId, body: { login: ACTOR } })
+  const shown = (hits: readonly Hit[]) => shownOf(hits).doc.actorIdentity.length
+  const write = (forkId: string): Hit => hit(OWNER, '/tasks', 201, { method: 'POST', forkId })
+
+  test('TP: a live GET /me outlives a flip that came later or ran on a fork; CLEAN: one after the flip is left out', () => {
+    const lost = (forkId: string) => [write(forkId), hit(ACTOR, '/me', 403, { forkId })]
+    const live = me(CANONICAL_UNIVERSE)
+    assert.equal(shown([live]), 1)
+    assert.equal(shown([live, ...lost(CANONICAL_UNIVERSE)]), 1)
+    assert.equal(
+      shown([live, ...lost('f1')]),
+      1,
+      'a fork that flipped says nothing of the live target',
+    )
+    assert.equal(shown([me('f1'), ...lost('f1')]), 1, 'the fork flipped after its own read')
+    const refused = hit(ACTOR, '/me', 403, { forkId: CANONICAL_UNIVERSE })
+    assert.equal(shown([refused, write(CANONICAL_UNIVERSE), live]), 0)
   })
 })
 

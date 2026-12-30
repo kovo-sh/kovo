@@ -7,12 +7,15 @@
  *
  * The same cleanup trap therefore runs `prune_stale_job_refs` after its own branch delete. It deletes a ref only when
  * ALL of these hold:
- *   - it is `refs/heads/kovo-job-<runId>` or `refs/remotes/<remote>/kovo-job-<runId>` with the exact runId grammar;
+ *   - it is `refs/heads/kovo-job-<runId>`, `refs/remotes/<remote>/kovo-job-<runId>` or a transfer ref
+ *     `refs/kovo-transfer/<runId>[-base|-x<n>]` (pool-remote-script.mts: what a run was shipped, often unlanded code) with
+ *     the exact runId grammar;
  *   - the runId's creation stamp (its 13-digit ms prefix) is older than STALE_JOB_REF_TTL_MS;
  *   - (local branches) it is not checked out in any `git worktree list` entry, and `git branch -D` itself still
- *     refuses a checked-out branch;
+ *     refuses a checked-out branch; (transfer refs) the job branch of its run is not checked out;
  *   - no `<tmpRoot>/kovo-remote-*` job dir is in the remote-tmp-gc `kept` state for it (`REMOTE_OUT_KEPT_FILE` names
  *     the branch): a KEEP_OUT=1 result's branch can be the only ref to its finished commits, even once unattached.
+ *     Its transfer refs stay with it.
  * `main`, `agents/*`, any other name, a fresh job branch, and every checked-out branch are never touched. A failed
  * `git worktree list` / `for-each-ref` prunes nothing (fail closed). It prints one stderr line only when it acted:
  * `KOVO_STALE_JOB_REFS_PRUNED <n>` or `KOVO_STALE_JOB_REFS_PRUNE_FAILED <reason>`. It never changes the job's exit code.
@@ -27,16 +30,20 @@ export const STALE_JOB_REFS_PRUNE_FAILED_MARKER = 'KOVO_STALE_JOB_REFS_PRUNE_FAI
 
 /**
  * awk over `<checked-out refs>\n--\n<candidate refs>`: prints each stale, unattached kovo-job ref. Only an exact
- * `kovo-job-<13-digit ms>-<pid>-<hex>` leaf under refs/heads/ or refs/remotes/<one segment>/ ever qualifies.
+ * `kovo-job-<13-digit ms>-<pid>-<hex>` leaf under refs/heads/ or refs/remotes/<one segment>/, or that run id under
+ * refs/kovo-transfer/, ever qualifies.
  */
 const STALE_JOB_REFS_AWK = [
   'phase == 0 && $0 == "--" { phase = 1; next }',
   'phase == 0 { if ($0 != "") active[$0] = 1; next }',
-  '$0 !~ /^refs\\/(heads|remotes\\/[^\\/]+)\\/kovo-job-[0-9]+-[0-9]+-[0-9a-f]+$/ { next }',
-  '{ leaf = $0; sub(/^.*\\/kovo-job-/, "", leaf); split(leaf, p, "-")',
+  '{ job = $0 ~ /^refs\\/(heads|remotes\\/[^\\/]+)\\/kovo-job-[0-9]+-[0-9]+-[0-9a-f]+$/ }',
+  '{ sent = $0 ~ /^refs\\/kovo-transfer\\/[0-9]+-[0-9]+-[0-9a-f]+(-base|-x[0-9]+)?$/ }',
+  '!job && !sent { next }',
+  '{ leaf = $0; sub(/^.*\\/(kovo-job-)?/, "", leaf); split(leaf, p, "-")',
   '  if (length(p[1]) != 13) next',
   '  if (now - p[1] <= ttl) next',
   '  if ($0 in active) next',
+  '  if (sent && ("refs/heads/kovo-job-" p[1] "-" p[2] "-" p[3]) in active) next',
   '  print }',
 ].join('\n')
 
@@ -52,7 +59,7 @@ const PRUNE_FUNCTION = `prune_stale_job_refs() (
     ref=$(cat "$kept") || fail kept_marker
     active=$(printf '%s\\n%s' "$active" "$ref")
   done
-  refs=$(git -C "$repo" for-each-ref --format='%(refname)' 'refs/heads/kovo-job-*' 'refs/remotes/*/kovo-job-*' 2>/dev/null) \\
+  refs=$(git -C "$repo" for-each-ref --format='%(refname)' 'refs/heads/kovo-job-*' 'refs/remotes/*/kovo-job-*' refs/kovo-transfer 2>/dev/null) \\
     || fail for_each_ref
   [ -n "$refs" ] || exit 0
   now=$(date +%s) || fail clock
@@ -64,10 +71,10 @@ const PRUNE_FUNCTION = `prune_stale_job_refs() (
     d=$(printf '%s\\n' "$heads" | LC_ALL=C xargs git -C "$repo" branch -D 2>/dev/null | grep -c '^Deleted branch ')
     n=$((n + d))
   fi
-  remotes=$(printf '%s\\n' "$stale" | grep '^refs/remotes/')
-  if [ -n "$remotes" ]; then
-    if printf '%s\\n' "$remotes" | sed 's/^/delete /' | git -C "$repo" update-ref --stdin 2>/dev/null; then
-      n=$((n + $(printf '%s\\n' "$remotes" | grep -c .)))
+  others=$(printf '%s\\n' "$stale" | grep -v '^refs/heads/')
+  if [ -n "$others" ]; then
+    if printf '%s\\n' "$others" | sed 's/^/delete /' | git -C "$repo" update-ref --stdin 2>/dev/null; then
+      n=$((n + $(printf '%s\\n' "$others" | grep -c .)))
     else fail update_ref
     fi
   fi

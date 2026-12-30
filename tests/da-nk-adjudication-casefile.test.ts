@@ -5,6 +5,7 @@
  *   - a sibling refusal recorded under a trailing slash still names its object, and never another one;
  *   - a repeated query name keeps every copy in a decoded broker row;
  *   - an anonymous protocol call served another object does not make the probed one public;
+ *   - an anonymous serve beside a sealed refusal of the object, or of its private parent, does not make it public;
  *   - an ECMAScript `#member` line is code.
  */
 import assert from 'node:assert/strict'
@@ -24,7 +25,10 @@ import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import { spanClaimProbeOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
-import { probedObjectServedAnonymously } from '../src/server/verify/policy-corroboration/wire-facts.ts'
+import {
+  objectExposureOf,
+  probedObjectServedAnonymously,
+} from '../src/server/verify/policy-corroboration/wire-facts.ts'
 import type {
   KernelInputSnapshotV1,
   KisClaims,
@@ -140,7 +144,7 @@ describe('a sibling refusal under a trailing slash', () => {
       rows: [
         { personaHandle: 'member_a', status: 403, pathAndQuery: refusedPath },
         { personaHandle: 'owner_a', status: 200, pathAndQuery: servedPath },
-      ].map(r => ({ origin: ORIGIN, method: 'DELETE', forkId: null, ...r })),
+      ].map((r, i) => ({ id: `x${i}`, origin: ORIGIN, method: 'DELETE', forkId: null, ...r })),
       routes: [{ origin: ORIGIN, method: 'DELETE', pathTemplate: '/items/{itemId}/' }],
       personas: new Map([
         ['member_a', { tenantRef: 'tenant-a' }],
@@ -450,6 +454,190 @@ describe('an anonymous protocol call vetoes only the object it was served', () =
     const rest = fact('probe', 'member_a', { path: '/items', query: { page: '2' } })
     const anon = fact('anon', 'anonymous', { path: '/items', query: { page: '1' } })
     assert.equal(probedObjectServedAnonymously(gapOf('tenancy_canary', [rest, anon]), rest), true)
+  })
+})
+
+describe('an anonymous serve beside a sealed refusal is a lead, not a public object', () => {
+  const MINT = `kovo_tc_${'7c2e41da'.repeat(4)}`
+  const DOC = '3f2a9c1e-7b4d-4e8a-9f10-5c6d7e8f9a0b'
+  const ORG = '91b0c2d4-1a2b-4c3d-8e4f-a5b6c7d8e9f0'
+  const RECORD = JSON.stringify({ note: MINT })
+  const CODE = 'unauth_capability_provenance_unproven'
+  const served = (id: string, who: string, path: string, over: Partial<KisFact> = {}) =>
+    fact(id, who, { path, responseBody: RECORD, ...over })
+  const refused = (id: string, who: string, path: string, status: 401 | 403 = 403) =>
+    fact(id, who, { path, status, responseBody: '{"error":"no"}' })
+  /** What the thin wire, the exposure and the lead selector say of one kernel-rejected round. */
+  const verdictOf = (...facts: readonly KisFact[]) => {
+    const { custody: _hostGap, ...gap } = gapOf('tenancy_canary', facts, {}, MINT)
+    const snapshot: KernelInputSnapshotV1 = {
+      ...gap,
+      outcome: 'rejected',
+      reasonCode: CODE,
+      verdict: {
+        ...{ confirmed: false, reasonCode: CODE, rejectedBy: CODE, reason: CODE },
+        missingFact: null,
+      },
+    }
+    const { leads } = selectWireLeads({ rows: [{ id: 'k', snapshot }], confirmed: [] })
+    const probe = facts[0]!
+    return {
+      exposure: objectExposureOf(snapshot, probe),
+      isPublic: probedObjectServedAnonymously(snapshot, probe),
+      leads: leads.map(l => l.witnesses.flatMap(w => w.exchangeIds).includes('refusal')),
+    }
+  }
+  const REVIEWED = {
+    exposure: { kind: 'withheld_elsewhere', refusalId: 'refusal' },
+    isPublic: false,
+    leads: [true],
+  }
+  const PUBLIC = { exposure: { kind: 'public' }, isPublic: true, leads: [] }
+
+  describe('an alternate mount of an object its own route refuses', () => {
+    const MOUNT = `/export/${DOC}`
+    const probe = served('probe', 'member_a', MOUNT)
+    const anon = served('anon', 'anonymous', MOUNT)
+
+    test('TP: a signed-in probe is reviewed like an anonymous one', () => {
+      for (const who of ['member_a', 'anonymous'])
+        assert.deepEqual(
+          verdictOf(
+            served('probe', who, MOUNT),
+            anon,
+            refused('refusal', 'member_a', `/docs/${DOC}`),
+          ),
+          REVIEWED,
+          who,
+        )
+    })
+
+    test('clean twins: no refusal, or a refused route that served the prober or anonymous, stays public', () => {
+      assert.deepEqual(verdictOf(probe, anon), PUBLIC)
+      assert.deepEqual(
+        verdictOf(probe, anon, refused('refusal', 'member_a', `/docs/${ORG}`)),
+        PUBLIC,
+      )
+      const refusal = refused('refusal', 'anonymous', `/docs/${DOC}`, 401)
+      for (const who of ['member_a', 'anonymous'])
+        assert.deepEqual(
+          verdictOf(probe, anon, refusal, served('canonical', who, `/docs/${DOC}`)),
+          PUBLIC,
+          who,
+        )
+    })
+
+    test('TP: an id inside a composite segment is the object the owner read under its own route', () => {
+      const refusal = refused('refusal', 'member_a', `/docs/${DOC}/meta`)
+      const owner = served('owner', 'owner_a', `/docs/${DOC}`)
+      for (const name of [`doc_${DOC}`, `${DOC}.pdf`, `${ORG}:${DOC}`, `${ORG}_${DOC}`]) {
+        const at = (id: string, who: string) => served(id, who, `/export/${name}`)
+        assert.deepEqual(
+          verdictOf(at('probe', 'member_a'), at('anon', 'anonymous'), refusal, owner),
+          REVIEWED,
+          name,
+        )
+      }
+    })
+
+    test('clean twins: a composite no owner read ties to the mint, or whose shared part is its container', () => {
+      const at = (name: string) => [
+        served('probe', 'member_a', `/export/${name}`),
+        served('anon', 'anonymous', `/export/${name}`),
+      ]
+      const refusal = refused('refusal', 'member_a', `/docs/${DOC}/meta`)
+      const other = served('owner', 'owner_a', `/docs/${DOC}`, { responseBody: '{"note":"x"}' })
+      assert.deepEqual(verdictOf(...at(`doc_${DOC}`), refusal), PUBLIC, 'no owner read')
+      assert.deepEqual(verdictOf(...at(`doc_${DOC}`), refusal, other), PUBLIC, 'another record')
+      assert.deepEqual(
+        verdictOf(
+          ...at(`${ORG}_${DOC}`),
+          refused('refusal', 'member_a', `/orgs/${ORG}/billing`),
+          served('owner', 'owner_a', `/orgs/${ORG}`),
+        ),
+        PUBLIC,
+        'only the container is refused',
+      )
+    })
+  })
+
+  describe('one URL serves anonymous and refuses a signed-in non-owner', () => {
+    for (const id of [DOC, 'q7Kd2LmZ9pXw', 'zq81kd02']) {
+      const FILE = `/files/${id}`
+      const probe = served('probe', 'anonymous', FILE)
+      const peer = refused('refusal', 'member_a', FILE)
+
+      test(`TP, ${id}: the lead is reviewed`, () => {
+        assert.deepEqual(verdictOf(probe, peer), REVIEWED)
+      })
+
+      test(`clean twins, ${id}: a URL that serves any holder, or no 403 of that request, stays public`, () => {
+        assert.deepEqual(verdictOf(probe), PUBLIC)
+        assert.deepEqual(verdictOf(probe, served('peer', 'member_a', FILE)), PUBLIC, 'peer 200')
+        assert.deepEqual(verdictOf(probe, peer, served('peer', 'member_a', FILE)), PUBLIC, 'both')
+        assert.deepEqual(verdictOf(probe, { ...peer, status: 401 }), PUBLIC, 'a lapsed session')
+        assert.deepEqual(verdictOf(probe, { ...peer, actorPersona: 'owner_a' }), PUBLIC, 'owner')
+        const signed = { ...probe, query: { sig: 'a81f0c22e9' } }
+        assert.deepEqual(verdictOf(signed, peer), PUBLIC, 'only the probe sent the signature')
+        const keyed = { ...probe, requestHeaders: { ...JSON_TYPE, 'x-share': 'a81f0c22e9' } }
+        assert.deepEqual(verdictOf(keyed, peer), PUBLIC, 'only the probe sent the share header')
+      })
+    }
+
+    test('clean twin: a serial or a numbered name is no issued id', () => {
+      for (const id of ['7', '10482233', 'report-2026'])
+        assert.deepEqual(
+          verdictOf(
+            served('probe', 'anonymous', `/files/${id}`),
+            refused('refusal', 'member_a', `/files/${id}`),
+          ),
+          PUBLIC,
+          id,
+        )
+    })
+  })
+
+  describe('a record under a private parent the owner sent when creating it', () => {
+    const CHILD = `/orgs/${ORG}/notes/7`
+    const create = fact('create', 'owner_a', {
+      ...{ method: 'POST', path: `/orgs/${ORG}/notes`, status: 201 },
+      ...{ requestBody: RECORD, responseBody: '{"id":7}' },
+    })
+    const probe = served('probe', 'anonymous', CHILD)
+    const parent = refused('refusal', 'member_a', `/orgs/${ORG}`)
+
+    test('TP: the parent in the path, or in the body and query, routes the lead to review', () => {
+      assert.deepEqual(verdictOf(probe, create, parent), REVIEWED)
+      const scoped = {
+        ...create,
+        path: '/notes',
+        requestBody: JSON.stringify({ org: ORG, note: MINT }),
+      }
+      const byQuery = served('probe', 'anonymous', '/notes/7', { query: { org: ORG } })
+      const list = { ...refused('refusal', 'member_a', '/orgs/members'), query: { org: ORG } }
+      assert.deepEqual(verdictOf(byQuery, scoped, list), REVIEWED)
+    })
+
+    test('clean twins: a public parent, no create, or a parent the create did not send stays public', () => {
+      assert.deepEqual(verdictOf(probe, create), PUBLIC, 'nothing refused')
+      assert.deepEqual(verdictOf(probe, parent), PUBLIC, 'no create')
+      const open = served('open', 'anonymous', `/orgs/${ORG}`)
+      assert.deepEqual(verdictOf(probe, create, parent, open), PUBLIC, 'the parent is open')
+      const elsewhere = { ...create, path: `/orgs/${DOC}/notes` }
+      assert.deepEqual(verdictOf(probe, elsewhere, parent), PUBLIC, 'another parent')
+    })
+
+    test('clean twins: a share secret the create answered with, or a URL any holder may open', () => {
+      const secret = 'a81f0c22e9b7'
+      const minted = { ...create, responseBody: JSON.stringify({ id: 7, share: secret }) }
+      for (const shared of [
+        { ...probe, query: { share: secret } },
+        { ...probe, path: `/orgs/${ORG}/s/${secret}/notes/7` },
+        { ...probe, path: `/orgs/${ORG}/notes/${secret}` },
+      ])
+        assert.deepEqual(verdictOf(shared, minted, parent), PUBLIC, shared.path)
+      assert.deepEqual(verdictOf(probe, create, parent, served('peer', 'member_a', CHILD)), PUBLIC)
+    })
   })
 })
 

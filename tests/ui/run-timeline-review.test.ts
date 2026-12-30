@@ -314,7 +314,7 @@ test('run timeline page: results and review', async t => {
     row,
     colorOf,
     tokenColor,
-    assertOnlyLabelRed,
+    assertOnlyLabelWarns,
     checkLayout,
     chat,
     turns,
@@ -326,8 +326,8 @@ test('run timeline page: results and review', async t => {
     await page.goto(`${origin}/runs/${resultsRunId}?open=continuous_loop.turn0&agent=root`)
     await turn(1).getByText('Trying it all').waitFor()
     const resultOf = (name: string) => row(name).first().locator('[data-result]').innerText()
-    assert.equal(await resultOf('Root (1 turn)'), '1 confirmed')
-    assert.equal(await resultOf('Continuous loop'), '1 confirmed')
+    assert.equal(await resultOf('Root (1 turn)'), '1 confirmed, 1 failed turn')
+    assert.equal(await resultOf('Continuous loop'), '1 confirmed, 1 failed turn')
     for (const name of ['Turn-0', 'Run persona auth preflight', 'Tier 2 policy reviewer'])
       assert.equal(await resultOf(name), '', name)
 
@@ -479,7 +479,7 @@ test('run timeline page: results and review', async t => {
       ['POST /refused/{id}', 'failed', 'budget spent'],
     ])
     for (const container of [row('Review the leads'), row('Tier 2 policy reviewer')])
-      await assertOnlyLabelRed(container)
+      await assertOnlyLabelWarns(container, 'some steps failed')
     assert.equal(await colorOf(row('POST /refused')), await tokenColor('text-danger'))
     await checkLayout('post-loop-leads')
 

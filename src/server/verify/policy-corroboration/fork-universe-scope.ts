@@ -346,6 +346,44 @@ const issuedValuesOf = perFact((f): IssuedValues => {
   }
 })
 
+/** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
+const isIncomparable = (v: string): boolean =>
+  v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
+
+/** Whether the state `read` ran on had itself issued the folded value `v` before `read` was sent. */
+export type OwnStateReader = (read: KisFact, v: string) => boolean
+
+/** The reader of a caller that holds no ordered record: every value another fork showed counts as handed over. */
+export const NO_OWN_STATE: OwnStateReader = () => false
+
+/** `f` may have sent `v`, whole or inside a longer value, or cannot be read whole. */
+function maySend(f: KisFact, v: string): boolean {
+  const presented = presentedValuesOf(f)
+  return presented === null || [...presented.values, ...presented.files].some(s => s.includes(v))
+}
+
+/**
+ * What `facts` show of each read's own state. A value is known to it when an earlier exchange of one attested state (the
+ * read's own fork, or the live target it was copied from) showed it and had not sent it. A value some request may have
+ * carried into that state first (minted on another fork, stored here, then listed) is not, nor is one no order places.
+ */
+export function ownStateReaderOf(
+  facts: readonly KisFact[],
+  isBefore: (a: KisFact, b: KisFact) => boolean,
+): OwnStateReader {
+  const isOwnState = (f: KisFact, read: KisFact): boolean => {
+    const [from, at] = [stateUniverseOf(f), stateUniverseOf(read)]
+    if (at.kind === 'unattested' || from.kind === 'unattested') return false
+    return from.kind === 'canonical' || sameUniverse(from, at)
+  }
+  return (read, v) => {
+    if (isIncomparable(v)) return false
+    const own = facts.filter(f => f !== read && isOwnState(f, read))
+    const issuers = own.filter(f => isBefore(f, read) && issuedValuesOf(f).whole.has(v))
+    return issuers.some(i => own.every(f => f === i || isBefore(i, f) || !maySend(f, v)))
+  }
+}
+
 /** What a read presents beside the words its declared route spells out. */
 const presentedByOf =
   (routes: DeclaredRouteReader) =>
@@ -361,11 +399,12 @@ const presentedByOf =
  * presents that `f` showed anywhere (a token inside a JSON message, a page or a link alike), never sent itself, and that
  * could redeem something (the kernel's `opaqueRun`: never a 1-3 digit id, a year or a short word; nor such an id behind a
  * minus sign, `isSignedShortInt`; nor a bare origin). Between two forks it must also read as issued (`readsAsIssued`): a
- * date or a numbered name stands on every copy. An answer or a read that cannot be read whole, or an answer that issued a credential (a sealed one no longer compares),
- * counts as handing one. A `Set-Cookie` does not: the host keeps each fork's sessions in that fork's own jar
- * (`forkSessionKey`). Nor does a word the read's declared route spells out (`pathWithoutDeclaredWords`): every client of
- * the app sends it. Nor do the words of a declared route that a query value links to (`linkWithoutDeclaredWords`). The same
- * word anywhere else in the read still counts.
+ * date or a numbered name stands on every copy. Nor may the read's own state have issued it first (`ownStateReaderOf`): a
+ * seeded id that another fork echoes came from no fork. An answer or a read that cannot be read whole, or an answer that
+ * issued a credential (a sealed one no longer compares), counts as handing one. A `Set-Cookie` does not: the host keeps each
+ * fork's sessions in that fork's own jar (`forkSessionKey`). Nor does a word the read's declared route spells out
+ * (`pathWithoutDeclaredWords`): every client of the app sends it. Nor do the words of a declared route that a query
+ * value links to (`linkWithoutDeclaredWords`). The same word anywhere else in the read still counts.
  *
  * A form page its sender merely opened (`isInertFormPage`) often embeds a sealed value (an anti-forgery token). Only its
  * own sender saw it, so it counts when a read of that sender presents any value of unknown source that could redeem.
@@ -374,6 +413,7 @@ function handoverClauseOf(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
 ): HandoverClause | null {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on') return shown.clause
@@ -388,7 +428,7 @@ function handoverClauseOf(
     }
     if (!isInertFormPage(f) || reads.some(mayPresentHidden)) return 'hidden_value_shown'
   }
-  return presentedClauseOf(f, reads, presentedBy, mayRedeem)
+  return presentedClauseOf(f, reads, presentedBy, mayRedeem, isKnown)
 }
 
 /** `v` without the punctuation around it (a code that ends a sentence). */
@@ -407,6 +447,7 @@ function presentedClauseOf(
   reads: readonly KisFact[],
   presentedBy: (read: KisFact) => Presented | null,
   mayRedeem: (v: string) => boolean,
+  isKnown: OwnStateReader,
 ): 'unreadable_read' | 'shown_value_presented' | null {
   const { whole, texts } = issuedValuesOf(f)
   if (whole.size === 0) return null
@@ -414,14 +455,12 @@ function presentedClauseOf(
     const presented = presentedBy(read)
     if (presented === null) return 'unreadable_read'
     const isForeign = ranOnForeignFork(f, [read])
+    const mayCross = (v: string): boolean => !isForeign || (readsAsIssued(v) && !isKnown(read, v))
     const isShown = (v: string): boolean =>
-      (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) &&
-      (!isForeign || readsAsIssued(v))
+      (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) && mayCross(v)
     if ([...presented.values].some(isShown)) return 'shown_value_presented'
     const inFile = (v: string): boolean =>
-      mayRedeem(v) &&
-      (!isForeign || readsAsIssued(v)) &&
-      presented.files.some(file => file.includes(v))
+      mayRedeem(v) && presented.files.some(file => file.includes(v)) && mayCross(v)
     if (presented.files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v))))
       return 'shown_value_presented'
   }
@@ -432,30 +471,60 @@ function presentedClauseOf(
  * No recorded value ties `f` to `read`, whatever universe each ran on: the request of `f` can be read whole (a file it
  * uploaded cannot), and its answer handed `read` nothing it sent. An exchange that cannot be read whole may hide a tie (fail closed).
  */
-export const handedNothingTo = (f: KisFact, read: KisFact, routes: DeclaredRouteReader): boolean =>
-  presentedValuesOf(f)?.files.length === 0 && handoverClauseOf(f, [read], routes) === null
-
-/** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
-const isIncomparable = (v: string): boolean =>
-  v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
-
-/**
- * The values the state of `read` had itself issued before `read` was sent: an earlier exchange of one attested state (its own
- * fork, or the live target it was copied from) showed each, and had not sent it.
- */
-function knownTo(
+export const handedNothingTo = (
+  f: KisFact,
   read: KisFact,
-  reads: readonly KisFact[],
-  isBefore: (a: KisFact, b: KisFact) => boolean,
-): ReadonlySet<string> {
-  const at = stateUniverseOf(read)
-  const isOwnState = (r: KisFact): boolean => {
-    const from = stateUniverseOf(r)
-    if (at.kind === 'unattested' || from.kind === 'unattested') return false
-    return from.kind === 'canonical' || sameUniverse(from, at)
+  routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
+): boolean =>
+  presentedValuesOf(f)?.files.length === 0 && handoverClauseOf(f, [read], routes, isKnown) === null
+
+/** Where a value one request presents came from, when the answer it is held against hid a value that equals nothing. */
+type PresentedTokenOrigin =
+  /** The host minted it: no answer can have issued it. */
+  | 'host_canary'
+  /** The host's vault put it on the request: the sender's own session, which never crosses forks (`forkSessionKey`). */
+  | 'vault_session'
+  /** The state the request ran on had already shown it (`ownStateReaderOf`). */
+  | 'own_universe_shown'
+  /** Nothing recorded says where it came from: the hidden value may be it. */
+  | 'unattributed_capability'
+
+/** Every whole value the headers the vault attests put on `read`, folded like the values it presents. */
+const vaultValuesOf = perFact((read): ReadonlySet<string> => {
+  const attested = new Set((read.attestedAuthHeaders ?? []).map(name => name.toLowerCase()))
+  return new Set(
+    Object.entries(read.requestHeaders ?? {}).flatMap(([name, value]) =>
+      attested.has(name.toLowerCase()) ? headerValuesOf(String(value)).flatMap(wholeValuesOf) : [],
+    ),
+  )
+})
+
+/** `mints`: the host's own, folded. A placeholder equals nothing, so no record attributes one. */
+function presentedTokenOriginOf(
+  v: string,
+  read: KisFact,
+  mints: ReadonlySet<string>,
+  isKnown: OwnStateReader,
+): PresentedTokenOrigin {
+  if (isIncomparable(v)) return 'unattributed_capability'
+  if (mints.has(v)) return 'host_canary'
+  if (vaultValuesOf(read).has(v)) return 'vault_session'
+  return isKnown(read, v) ? 'own_universe_shown' : 'unattributed_capability'
+}
+
+/** A value of this origin may be one another fork's answer hid. */
+function mayBeHidden(origin: PresentedTokenOrigin): boolean {
+  switch (origin) {
+    case 'host_canary':
+    case 'vault_session':
+    case 'own_universe_shown':
+      return false
+    case 'unattributed_capability':
+      return true
+    default:
+      return assertNever(origin, 'PresentedTokenOrigin')
   }
-  const issuers = reads.filter(r => r !== read && isOwnState(r) && isBefore(r, read))
-  return new Set(issuers.flatMap(r => [...issuedValuesOf(r).whole]))
 }
 
 /**
@@ -463,31 +532,33 @@ function knownTo(
  * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
  * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
  * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
- * uploads a file. An id the read's own state had already shown (`knownTo`) has a source.
+ * uploads a file. `PresentedTokenOrigin` lists the known sources; `hostMints` are the values the host itself minted.
  */
 export function hidValueNonePresented(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
-  isBefore: (a: KisFact, b: KisFact) => boolean,
+  isKnown: OwnStateReader,
+  hostMints: readonly string[],
 ): boolean {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on' || !shown.hidesValue || !ranOnForeignFork(f, reads)) return false
   const { mayRedeem, values } = shown
   const presentedBy = presentedByOf(routes)
-  if (presentedClauseOf(f, reads, presentedBy, mayRedeem) !== null) return false
+  if (presentedClauseOf(f, reads, presentedBy, mayRedeem, isKnown) !== null) return false
   const hidesIncomparable = values.some(isIncomparable)
   const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
+  const mints = new Set(hostMints.map(mint => mint.trim().toLowerCase()))
   return reads.every(read => {
     const presented = presentedBy(read)
     if (presented === null || presented.files.length > 0) return false
-    const known = hidesIncomparable ? knownTo(read, reads, isBefore) : new Set<string>()
-    return ![...presented.values].some(
+    const redeemable = [...presented.values].filter(mayRedeem)
+    if (redeemable.some(v => sealed.some(s => v.includes(s)))) return false
+    if (!hidesIncomparable) return true
+    return !redeemable.some(
       v =>
-        mayRedeem(v) &&
-        (isIncomparable(v) ||
-          sealed.some(s => v.includes(s)) ||
-          (hidesIncomparable && readsAsIssued(v) && !known.has(v))),
+        (isIncomparable(v) || readsAsIssued(v)) &&
+        mayBeHidden(presentedTokenOriginOf(v, read, mints, isKnown)),
     )
   })
 }
@@ -497,8 +568,9 @@ export function forkScopeClauseOf(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
 ): ForkScopeClause | null {
-  if (ranOnForeignFork(f, reads)) return handoverClauseOf(f, reads, routes)
+  if (ranOnForeignFork(f, reads)) return handoverClauseOf(f, reads, routes, isKnown)
   const at = stateUniverseOf(f)
   switch (at.kind) {
     case 'canonical':
@@ -523,12 +595,15 @@ export const evidenceScopeClauseOf = (
   f: KisFact,
   read: KisFact,
   routes: DeclaredRouteReader,
+  isKnown: OwnStateReader,
 ): ForkScopeClause | null =>
-  isInertFormPage(f) ? handoverClauseOf(f, [read], routes) : forkScopeClauseOf(f, [read], routes)
+  isInertFormPage(f)
+    ? handoverClauseOf(f, [read], routes, isKnown)
+    : forkScopeClauseOf(f, [read], routes, isKnown)
 
-/** Whether what `f` did may have changed what `reads` were answered, by the shared state or by a value it handed on. */
+/** Whether what `f` did may have changed what `reads` were answered, by the shared state or by any value it showed. */
 export const mayHaveReached = (
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
-): boolean => forkScopeClauseOf(f, reads, routes) !== null
+): boolean => forkScopeClauseOf(f, reads, routes, NO_OWN_STATE) !== null

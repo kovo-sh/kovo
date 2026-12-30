@@ -14,293 +14,74 @@
  * formatter version drift, or any formatter error.
  *
  * A merge host has neither the formatter nor the parser: there `main`'s copy of this file decides the candidates on one
- * pool node, in one round trip (pool-trusted-tool.mts), and no answer keeps every file behavioral.
+ * pool node, in one round trip (kernel-format-op.mts through pool-op.mts), and no answer keeps every file behavioral.
  *
- * CLI (dispatcher pre-check): `node scripts/lib/kernel-format-equivalence.ts --base <ref> [--head <ref>]
- * [--exact-base] [--root <dir>] [--json] <kernel-file>...` diffs `merge-base(base, head)..head` (`--exact-base`:
- * `base..head`); exit 0 only when every listed file is format-equivalent, 1 otherwise, 2 on usage errors.
+ * CLI: `node scripts/lib/kernel-format-equivalence.ts --base <ref> [--head <ref>] [--exact-base] [--root <dir>] [--json]
+ * <kernel-file>...` diffs `merge-base(base, head)..head` (`--exact-base`: `base..head`); exit 0 only when every listed file
+ * is format-equivalent, 1 otherwise, 2 on usage errors. Only a dispatcher or merge queue started before pool-op.mts
+ * landed asks this way (its answer comes from `main`, so from this file); the CLI can go once none of those runs.
  */
-import { spawnSync } from 'node:child_process'
+import { realpathSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+  type Candidate,
+  type FormatVerdicts,
+  git,
+  judgeHere,
+  type KernelFormatEquivalenceOptions,
+  type KernelFormatEquivalenceResult,
+  type KernelFormatQuestion,
+  type Outcome,
+  partitionBy,
+} from './kernel-format-judge.ts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
-import { runTrustedToolOnPool, toolPlace } from './pool-trusted-tool.mts'
+import { poolOpPorts, runPoolOp } from './pool-op.mts'
 
-/** The formatter pin (binary version + config) is always read from this ref, never from the branch. */
-export const FORMATTER_REF = 'main'
-/** Any in-range edit to these fails the whole range closed (manifest scope / formatter rules). */
-const RANGE_GUARD_FILES = new Set(['scripts/kernel-manifest.json', '.oxfmtrc.json'])
-const TS_FILE_RE = /\.(?:ts|tsx|mts|cts)$/i
-const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+$/
-const GIT_MAX_BUFFER = 64 << 20
-const OXFMT_BIN_REL = join('node_modules', '.bin', 'oxfmt')
-/** The checkout this (trusted) script runs from: `scripts/lib/` -> repo root. */
-const SCRIPT_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
-
-export interface KernelFormatEquivalenceOptions {
-  rootDir: string
-  /** Base commit-ish; `null` (no resolvable base) keeps every file behavioral. */
-  baseRef: string | null
-  headRef: string
-  kernelFiles: readonly string[]
+/** `judgeHere`'s answer as a pool node's kernel-format-op.mts gives it, one verdict per candidate; else null. */
+function decodeVerdicts(v: unknown, count: number): Outcome<FormatVerdicts> | null {
+  const { ok, value, reason } = (v ?? {}) as { ok?: unknown; value?: unknown; reason?: unknown }
+  if (ok === false && typeof reason === 'string') return { ok, reason }
+  if (ok !== true || !Array.isArray(value) || value.length !== count) return null
+  return value.every(r => r === null || typeof r === 'string') ? { ok, value } : null
 }
 
-export interface KernelFormatEquivalenceResult {
-  formatEquivalent: string[]
-  behavioral: string[]
-  /** Why each behavioral file did not qualify (one entry per behavioral file). */
-  failures: Array<{ file: string; reason: string }>
-}
-
-/** Loaded on first use: the parser is an npm package, which the merge host does not have. */
-const formatAst = () =>
-  createRequire(import.meta.url)(
-    './kernel-format-ast.ts',
-  ) as typeof import('./kernel-format-ast.ts')
-
-type Outcome<T> = { ok: true; value: T } | { ok: false; reason: string }
-
-function git(rootDir: string, args: string[]): Outcome<string> {
-  const r = spawnSync('git', args, { cwd: rootDir, encoding: 'utf8', maxBuffer: GIT_MAX_BUFFER })
-  if (r.status === 0) return { ok: true, value: r.stdout }
-  return {
-    ok: false,
-    reason: `git ${args[0]} failed: ${(r.stderr || String(r.error ?? '')).trim().split('\n')[0]}`,
-  }
-}
-
-/**
- * Candidate oxfmt binaries in trust order: the checked root, the trusted script checkout, then the parent
- * of the git common dir (the primary checkout of a linked worktree). The first existing one wins; the
- * caller still enforces the exact semver pin, so a fallback can never widen what is accepted.
- */
-function locateOxfmtBinary(rootDir: string): Outcome<string> {
-  const candidates = [join(rootDir, OXFMT_BIN_REL), join(SCRIPT_REPO_ROOT, OXFMT_BIN_REL)]
-  const common = git(rootDir, ['rev-parse', '--git-common-dir'])
-  if (common.ok && common.value.trim()) {
-    const dir = common.value.trim()
-    candidates.push(join(dirname(isAbsolute(dir) ? dir : resolve(rootDir, dir)), OXFMT_BIN_REL))
-  }
-  const found = candidates.find(c => existsSync(c))
-  if (found) return { ok: true, value: found }
-  return {
-    ok: false,
-    reason: `pinned formatter missing: looked in ${[...new Set(candidates)].join(', ')}`,
-  }
-}
-
-/** `main`'s pinned oxfmt: exact-semver pin in `main:package.json`, matching local binary, `main` config. */
-function loadPinnedFormatter(rootDir: string): Outcome<{ bin: string; config: string }> {
-  const pkg = git(rootDir, ['show', `${FORMATTER_REF}:package.json`])
-  if (!pkg.ok) return pkg
-  let pin: unknown
-  try {
-    pin = JSON.parse(pkg.value)?.devDependencies?.oxfmt
-  } catch (err) {
-    return { ok: false, reason: `${FORMATTER_REF}:package.json unparseable: ${String(err)}` }
-  }
-  if (typeof pin !== 'string' || !EXACT_SEMVER_RE.test(pin)) {
-    return {
-      ok: false,
-      reason: `${FORMATTER_REF}:package.json must pin oxfmt to an exact version (got ${String(pin)})`,
-    }
-  }
-  const located = locateOxfmtBinary(rootDir)
-  if (!located.ok) return located
-  const bin = located.value
-  const ver = spawnSync(bin, ['--version'], { encoding: 'utf8' })
-  const got = /(\d+\.\d+\.\d+)/.exec(`${ver.stdout ?? ''}`)?.[1] ?? null
-  if (ver.status !== 0 || got !== pin) {
-    return {
-      ok: false,
-      reason: `oxfmt version drift: binary=${got ?? 'unknown'} pinned=${pin} (${bin})`,
-    }
-  }
-  const config = git(rootDir, ['show', `${FORMATTER_REF}:.oxfmtrc.json`])
-  if (!config.ok) return config
-  try {
-    JSON.parse(config.value)
-  } catch (err) {
-    return { ok: false, reason: `${FORMATTER_REF}:.oxfmtrc.json unparseable: ${String(err)}` }
-  }
-  return { ok: true, value: { bin, config: config.value } }
-}
-
-/**
- * Format `sources` (repo-relative path + contents) with `main`'s pinned oxfmt in one isolated batch.
- * Returns the formatted bytes in input order; any formatter / pin failure fails the whole batch closed.
- */
-export function formatWithPinnedOxfmt(
-  rootDir: string,
-  sources: ReadonlyArray<{ path: string; content: string }>,
-): Outcome<string[]> {
-  const formatter = loadPinnedFormatter(rootDir)
-  if (!formatter.ok) return formatter
-  const tmp = mkdtempSync(join(tmpdir(), 'kovo-kernel-fmt-eq-'))
-  try {
-    const configPath = join(tmp, 'oxfmtrc.json')
-    writeFileSync(configPath, formatter.value.config)
-    const rels = sources.map((src, i) => {
-      mkdirSync(join(tmp, `f${i}`))
-      const rel = join(`f${i}`, basename(src.path))
-      writeFileSync(join(tmp, rel), src.content)
-      return rel
-    })
-    const args = ['-c', configPath, '--disable-nested-config', '--write', ...rels]
-    const r = spawnSync(formatter.value.bin, args, {
-      cwd: tmp,
-      encoding: 'utf8',
-      maxBuffer: GIT_MAX_BUFFER,
-    })
-    if (r.status !== 0) {
-      const detail = `${r.stderr ?? ''}${r.stdout ?? ''}`.trim().split('\n')[0] ?? ''
-      return { ok: false, reason: `oxfmt exit=${r.status ?? 'signal'}: ${detail}` }
-    }
-    return { ok: true, value: rels.map(rel => readFileSync(join(tmp, rel), 'utf8')) }
-  } finally {
-    rmSync(tmp, { recursive: true, force: true })
-  }
-}
-
-/** The dual predicate for one file: exact formatter proof AND strict paren-tolerant AST identity. */
-export function verifyFormatEquivalentPair(
-  file: string,
-  base: string,
-  head: string,
-  formattedBase: string,
-): Outcome<null> {
-  if (head !== formattedBase)
-    return { ok: false, reason: 'head is not byte-identical to pinned oxfmt(base)' }
-  const ast = formatAst().verifyFormatEquivalentTsAst(file, base, head)
-  return ast.ok ? { ok: true, value: null } : { ok: false, reason: `strict AST: ${ast.reason}` }
-}
-
-/** The pool node's verdict on `files` over exactly `baseRef..headRef`: the ones it proved, or why it gave none. */
-function provenOnPool(
-  o: KernelFormatEquivalenceOptions,
-  files: readonly string[],
-): Outcome<KernelFormatEquivalenceResult> {
-  const [base, head] = [o.baseRef, o.headRef].map(ref =>
-    git(o.rootDir, ['rev-parse', '--verify', `${ref}^{commit}`]),
+/** The verdicts on `candidates`, decided here or on a pool node. */
+function judgeCandidates(
+  opts: KernelFormatEquivalenceOptions,
+  candidates: readonly Candidate[],
+): Outcome<FormatVerdicts> {
+  const [base, head] = [opts.baseRef ?? '', opts.headRef].map(ref =>
+    git(opts.rootDir, ['rev-parse', '--verify', `${ref}^{commit}`]),
   ) as [Outcome<string>, Outcome<string>]
   if (!base.ok) return base
   if (!head.ok) return head
-  const [baseSha, tip] = [base.value.trim(), head.value.trim()]
-  const run = runTrustedToolOnPool({
-    label: 'kernel-format',
-    repoRoot: o.rootDir,
-    tip,
-    commits: [baseSha],
-    script: 'scripts/lib/kernel-format-equivalence.ts',
-    args: ['--base', baseSha, '--exact-base', '--head', tip, '--root', '.', '--json', ...files],
-    timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
-    env: process.env,
-    say: line => void process.stderr.write(`${line}\n`),
-  })
-  if (run.kind === 'no_verdict') return { ok: false, reason: `no pool verdict: ${run.reason}` }
-  const { formatEquivalent, failures } = run.answer as Partial<KernelFormatEquivalenceResult>
-  if (!Array.isArray(formatEquivalent) || !Array.isArray(failures))
-    return { ok: false, reason: 'no pool verdict: off-contract answer' }
-  return { ok: true, value: { formatEquivalent, behavioral: [], failures } }
-}
-
-/** Why each candidate is not format-equivalent (null = proven), decided here or on a pool node. */
-function judgeCandidates(
-  opts: KernelFormatEquivalenceOptions,
-  candidates: ReadonlyArray<{ path: string; base: string; head: string }>,
-): Array<string | null> {
-  if (candidates.length === 0) return []
-  const failClosed = (reason: string): string[] => {
-    // Infrastructure failure (lookup / pin / formatter / pool): surface one diagnosable line, never silently.
-    process.stderr.write(`kernel-format-equivalence: fail-closed (formatter): ${reason}\n`)
-    return candidates.map(() => reason)
-  }
-  const place = toolPlace(process.env)
-  if (place.kind === 'no_verdict') return failClosed(place.reason)
-  if (place.kind === 'pool') {
-    const asked = candidates.map(c => c.path)
-    const run = provenOnPool(opts, asked)
-    if (!run.ok) return failClosed(run.reason)
-    const { formatEquivalent, failures } = run.value
-    const whyNot = (path: string) =>
-      failures.find(f => f?.file === path)?.reason ?? 'no pool verdict on this file'
-    return asked.map(path => (formatEquivalent.includes(path) ? null : whyNot(path)))
-  }
-  const formatted = formatWithPinnedOxfmt(
-    opts.rootDir,
-    candidates.map(c => ({ path: c.path, content: c.base })),
+  const range = { base: base.value.trim(), head: head.value.trim() }
+  const run = runPoolOp<Outcome<FormatVerdicts>>(
+    {
+      label: 'kernel-format',
+      script: 'scripts/lib/kernel-format-op.mts',
+      input: { ...range, files: candidates.map(c => c.path) } satisfies KernelFormatQuestion,
+      repo: opts.rootDir,
+      tree: 'none',
+      refs: [range.base, range.head],
+      waitForCapacity: true,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
+      here: () => judgeHere(opts.rootDir, candidates),
+      decode: v => decodeVerdicts(v, candidates.length),
+    },
+    poolOpPorts(process.env),
   )
-  if (!formatted.ok) return failClosed(formatted.reason)
-  return candidates.map((c, i) => {
-    const verdict = verifyFormatEquivalentPair(c.path, c.base, c.head, formatted.value[i]!)
-    return verdict.ok ? null : verdict.reason
-  })
+  return run.kind === 'answered'
+    ? run.value
+    : { ok: false, reason: `no pool verdict: ${run.reason}` }
 }
 
 /** Split touched kernel files into format-equivalent (review-exempt) vs. behavioral (fail-closed). */
-export function partitionFormatEquivalentKernelFiles(
+export const partitionFormatEquivalentKernelFiles = (
   opts: KernelFormatEquivalenceOptions,
-): KernelFormatEquivalenceResult {
-  const files = [...new Set(opts.kernelFiles)].sort()
-  const failures: Array<{ file: string; reason: string }> = []
-  const allBehavioral = (reason: string): KernelFormatEquivalenceResult => ({
-    formatEquivalent: [],
-    behavioral: files,
-    failures: files.map(file => ({ file, reason })),
-  })
-  if (files.length === 0) return { formatEquivalent: [], behavioral: [], failures }
-  if (!opts.baseRef) return allBehavioral('no base ref to prove formatting against')
-  const range = git(opts.rootDir, [
-    'diff',
-    '--no-renames',
-    '--name-status',
-    opts.baseRef,
-    opts.headRef,
-  ])
-  if (!range.ok) return allBehavioral(range.reason)
-  const status = new Map<string, string>()
-  for (const line of range.value.split('\n')) {
-    const [code = '', path = ''] = line.split('\t')
-    if (path) status.set(path, code)
-  }
-  const guardHit = [...status.keys()].find(p => RANGE_GUARD_FILES.has(p))
-  if (guardHit) return allBehavioral(`${guardHit} edited in range`)
-
-  const candidates: Array<{ path: string; base: string; head: string }> = []
-  for (const file of files) {
-    const reject = (reason: string) => failures.push({ file, reason })
-    if (status.get(file) !== 'M') {
-      reject(`status ${status.get(file) ?? 'unchanged'} (only in-place modifications qualify)`)
-    } else if (!TS_FILE_RE.test(file)) {
-      reject('only TypeScript kernel files can be proven format-equivalent')
-    } else {
-      const base = git(opts.rootDir, ['show', `${opts.baseRef}:${file}`])
-      const head = git(opts.rootDir, ['show', `${opts.headRef}:${file}`])
-      if (base.ok && head.ok) candidates.push({ path: file, base: base.value, head: head.value })
-      else reject(base.ok ? (head as { reason: string }).reason : base.reason)
-    }
-  }
-  const whyNot = judgeCandidates(opts, candidates)
-  const formatEquivalent: string[] = []
-  candidates.forEach((c, i) => {
-    const reason = whyNot[i]!
-    if (reason === null) formatEquivalent.push(c.path)
-    else failures.push({ file: c.path, reason })
-  })
-  const behavioral = files.filter(f => !formatEquivalent.includes(f))
-  return { formatEquivalent, behavioral, failures }
-}
+): KernelFormatEquivalenceResult =>
+  partitionBy(opts, candidates => judgeCandidates(opts, candidates))
 
 export function main(argv: string[]): number {
   let rootDir = process.cwd()

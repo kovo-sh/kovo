@@ -36,7 +36,7 @@ import type { StandingRefusal, UnsettledFinding } from './lab-s0-forkability.ts'
 import { forkSqlStateOf } from './lab-s0-universe.ts'
 import type { ForkSqlState } from './lab-s0-universe.ts'
 
-type SqliteObserver = Extract<PhysicalDbObserver, { readonly kind: 'sqlite' }>
+export type SqliteObserver = Extract<PhysicalDbObserver, { readonly kind: 'sqlite' }>
 
 /** What a member was started with, as far as it decides about a SQLite file in it. */
 export interface DbHolderLaunch {
@@ -77,15 +77,20 @@ type Place =
 /** The engine mounts it in memory in every container, and `/dev/shm` below it. */
 const DEVICES = '/dev'
 
+/** The deepest of `mounts` over `file`, or `null`: it is in the root file system, or in memory. */
+export function mountOver(mounts: readonly CanonicalMount[], file: string): CanonicalMount | null {
+  let deepest: CanonicalMount | null = null
+  for (const mount of mounts)
+    if (covers(mount.target, file) && mount.target.length > (deepest?.target.length ?? 0))
+      deepest = mount
+  return deepest
+}
+
 function placeOf(file: string, { mounts }: ClosedStackMember, { launch }: DbHolderLaunch): Place {
   const memory = [DEVICES, ...launch.tmpfs.map(({ target }) => posix.resolve(target))]
-  let place: Place = { kind: 'rootfs' }
-  let depth = 0
-  for (const mount of mounts)
-    if (covers(mount.target, file) && mount.target.length > depth) {
-      place = { kind: 'mounted', mount }
-      depth = mount.target.length
-    }
+  const mount = mountOver(mounts, file)
+  const place: Place = mount === null ? { kind: 'rootfs' } : { kind: 'mounted', mount }
+  const depth = mount?.target.length ?? 0
   // Of a mount and a tmpfs at one path the engine shows one, and no document says which: the tmpfs counts.
   return memory.some(target => covers(target, file) && target.length >= depth)
     ? { kind: 'memory' }

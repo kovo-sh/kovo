@@ -37,7 +37,7 @@ import {
   unansweredPageMessage,
 } from './sign-in-lab-reachability.ts'
 import { CoveredFormError, coverMessage, type ClickCover } from './sign-in-cover.ts'
-import { ButtonOffError } from './sign-in-submit.ts'
+import { FormNotSentError } from './sign-in-submit.ts'
 import { networkChangedMessage } from './sign-in-network-change.ts'
 import {
   findsControl,
@@ -162,7 +162,7 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof MailNotRequestedError)
     return { kind: 'mail_not_requested', message: error.message }
   if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
-  if (error instanceof ButtonOffError) return { kind: 'button_off', message: error.message }
+  if (error instanceof FormNotSentError) return { kind: error.why, message: error.message }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', code: error.code, message: error.message }
   // The browser's own error may quote the page.
@@ -303,6 +303,7 @@ export function describeCause(
     case 'mail_not_used':
     case 'mail_not_requested':
     case 'button_off':
+    case 'form_not_sent':
     case 'unexplained':
       return { code, message: inFull(own) }
     default:

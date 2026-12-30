@@ -116,11 +116,11 @@ describe('the open operations', () => {
     s.answer('GET /guess', 'mia', 404) // nothing named it and nobody was served
     s.source('DELETE /orders/{id}', 'POST /orders/{id}?command=approve')
     const rows = s.open()
+    // The writes nobody was served take turns with the served operations.
     assert.deepEqual(opsOf(rows), [
-      'POST /orders',
-      ...reads,
-      'DELETE /orders/:id',
-      'POST /orders/:id?command=approve',
+      ...['POST /orders', 'DELETE /orders/:id'],
+      ...[reads[0], 'POST /orders/:id?command=approve'],
+      ...reads.slice(1),
     ])
     assert.equal(rows.length, 203)
     assert.deepEqual(rows.at(0), {
@@ -135,11 +135,13 @@ describe('the open operations', () => {
       proberOwnerPairs: [],
       servedOwners: [],
       outstandingProofFamilies: ALL,
+      untriedProofFamilies: ALL,
       unsentParams: { names: [], unreadRequests: 0 },
+      exploredOnlyParams: [],
     })
-    assert.deepEqual(rows.at(201)?.answeringPersonas, {}, 'no request reached it')
+    assert.deepEqual(rows.at(1)?.answeringPersonas, {}, 'no request reached it')
     assert.deepEqual(
-      [rows.at(1), rows.at(201)].map(r => r?.personaCoverage),
+      [rows.at(2), rows.at(1)].map(r => r?.personaCoverage),
       ['single_persona_2xx', 'unserved'],
     )
   })

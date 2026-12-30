@@ -205,7 +205,7 @@ describe('unproved_single_persona_2xx', () => {
 })
 
 describe('unsent_mutating_ops', () => {
-  it('ranks a write whose path already served a persona not declared admin ahead of the rest', () => {
+  it('ranks a write whose path already served a persona, an admin included, ahead of the rest', () => {
     const { adapter, answer, declare, root } = rootOver()
     declare(
       ...[
@@ -228,18 +228,18 @@ describe('unsent_mutating_ops', () => {
       rows.map(r => [r.op, r.sibling2xxPersonas]),
       [
         ['PUT /items/:id', ['mia']],
+        ['DELETE /by-admin', ['ada']],
+        ['DELETE /by-tier', ['tess']],
+        ['DELETE /by-scope', ['root']],
         ['DELETE /by-odd', ['odd']],
         ['POST /plain', []],
         ['POST /refused', []],
-        ['DELETE /by-admin', []],
-        ['DELETE /by-tier', []],
-        ['DELETE /by-scope', []],
       ],
     )
-    const text = ' unsent_mutating_ops=7 (sibling_2xx=2) '
+    const text = ' unsent_mutating_ops=7 (sibling_2xx=5) '
     assert.ok(root.hostFacts().includes(text), root.hostFacts())
     answer('PUT /items/7', 'mia', 403)
-    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=1) '))
+    assert.ok(root.hostFacts().includes(' unsent_mutating_ops=6 (sibling_2xx=4) '))
   })
 })
 

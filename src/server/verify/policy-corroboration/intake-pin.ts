@@ -8,6 +8,9 @@
  *   `snapshotParent` (`intake_snapshot`): a checkout with uncommitted or untracked files (the scan ran against those
  *   bytes, not against `HEAD`), a `.git`-less local `--repo` intake, an unborn `HEAD`, or a directory nested inside some
  *   unrelated parent checkout.
+ * - A git repository nested in the tree (the repos of a multi-repo mount, an embedded clone, a checked-out submodule) is
+ *   sealed as regular files under its relative path, by its own index and ignore rules, at any depth. A submodule with
+ *   no files on disk stays a gitlink, listed in `PinnedRepo.unmaterialized`: it is never exported as an empty directory.
  *
  * Sealing is lazy and off the event loop: the Tier 2 Judged pass pins when it is about to run (a run that never reaches
  * it never walks the tree), every `git` child runs asynchronously, and the pass's registered wall
@@ -21,8 +24,10 @@ import type { Phase2AbortSignal } from '../../core/lifecycle/phase-signals.ts'
 import { execFileSync } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import {
+  appendFileSync,
   copyFileSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -34,6 +39,7 @@ import {
 } from 'node:fs'
 import { devNull } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import { TIER2_CITED_BLOB_MAX_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
@@ -44,12 +50,19 @@ import { spawnDisposable } from '../../runtime/disposable-handles.ts'
  */
 export type IntakeObjectStore = 'repo_git' | 'intake_snapshot'
 
+/** What the pinned tree holds at a citable path: a regular file, or a submodule whose files were not on disk at intake. */
+export type PinnedEntry =
+  | { readonly kind: 'blob' }
+  | { readonly kind: 'unmaterialized_gitlink'; readonly path: string }
+
 /** The run's repo root, the object store holding its intake commit, and that commit. */
 export interface PinnedRepo {
   readonly root: string
   readonly gitDir: string
   readonly store: IntakeObjectStore
   readonly intakeHeadSha: string
+  /** Every submodule of the pinned tree with no files on disk at intake (`path` is relative to `root`). */
+  readonly unmaterialized: readonly Extract<PinnedEntry, { kind: 'unmaterialized_gitlink' }>[]
   /** Host directory for sealed stores and exported trees (never inside an attorney-writable mount). */
   readonly snapshotParent: string
 }
@@ -61,6 +74,9 @@ export type RepoIntakePin =
 const isObjectId = (s: string): boolean =>
   (s.length === 40 || s.length === 64) &&
   [...s].every(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))
+
+/** The tree and index mode of a gitlink (a submodule or embedded repository recorded as a commit id). */
+const GITLINK_MODE = '160000'
 
 /** The caller's env minus every inherited `GIT_*` (a hook's `GIT_DIR` / `GIT_INDEX_FILE` must never redirect a read). */
 function gitEnv(extra: Readonly<Record<string, string>>): NodeJS.ProcessEnv {
@@ -82,33 +98,31 @@ export const gitRun = (
 
 /**
  * `gitRun` as an async child: a whole-tree seal never blocks the server event loop. The child is its own process group,
- * reaped when it settles or `signal` aborts it (the Judged pass's registered wall); stdin is closed, stdout past
- * `TIER2_CITED_BLOB_MAX_BYTES` fails closed (as `gitRun`'s `maxBuffer`), and a cut failure stderr says so.
+ * reaped when it settles or `signal` aborts it (the Judged pass's registered wall); stdin is closed, an error thrown by
+ * `onStdout` fails the run, and a cut failure stderr says so.
  */
-async function gitRunAsync(
+async function streamGit(
   args: readonly string[],
   extra: Readonly<Record<string, string>>,
   signal: AbortSignal,
-): Promise<string> {
+  onStdout: (chunk: Buffer) => void,
+): Promise<void> {
   signal.throwIfAborted()
   await using teardown = new AsyncDisposableStack()
   const { child } = spawnDisposable(teardown, 'git', args, {
     env: gitEnv(extra),
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  const out: Buffer[] = []
-  let outBytes = 0
   const err: Buffer[] = []
   let errBytes = 0
-  return await new Promise<string>((resolveRun, rejectRun) => {
+  await new Promise<void>((resolveRun, rejectRun) => {
     teardown.use(addAbortListener(signal, () => rejectRun(signal.reason)))
     child.stdout?.on('data', (chunk: Buffer) => {
-      outBytes += chunk.length
-      if (outBytes <= TIER2_CITED_BLOB_MAX_BYTES) out.push(chunk)
-      else
-        rejectRun(
-          new Error(`git ${args.join(' ')}: stdout past ${TIER2_CITED_BLOB_MAX_BYTES} bytes`),
-        )
+      try {
+        onStdout(chunk)
+      } catch (cause) {
+        rejectRun(cause)
+      }
     })
     child.stderr?.on('data', (chunk: Buffer) => {
       errBytes += chunk.length
@@ -116,7 +130,7 @@ async function gitRunAsync(
     })
     child.once('error', rejectRun)
     child.once('close', (code, exitSignal) => {
-      if (code === 0) return resolveRun(Buffer.concat(out).toString('utf8'))
+      if (code === 0) return resolveRun()
       const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
       const cut =
         errBytes > TIER2_CITED_BLOB_MAX_BYTES
@@ -127,6 +141,41 @@ async function gitRunAsync(
       )
     })
   })
+}
+
+/** `streamGit`'s whole stdout; past `TIER2_CITED_BLOB_MAX_BYTES` it fails closed (as `gitRun`'s `maxBuffer`). */
+async function gitRunAsync(
+  args: readonly string[],
+  extra: Readonly<Record<string, string>>,
+  signal: AbortSignal,
+): Promise<string> {
+  const out: Buffer[] = []
+  let outBytes = 0
+  await streamGit(args, extra, signal, chunk => {
+    outBytes += chunk.length
+    if (outBytes > TIER2_CITED_BLOB_MAX_BYTES)
+      throw new Error(`git ${args.join(' ')}: stdout past ${TIER2_CITED_BLOB_MAX_BYTES} bytes`)
+    out.push(chunk)
+  })
+  return Buffer.concat(out).toString('utf8')
+}
+
+/** The NUL-ended stdout records `keep` accepts, filtered as they stream: a listing of a large tree is never held whole. */
+async function gitRecords(
+  args: readonly string[],
+  extra: Readonly<Record<string, string>>,
+  signal: AbortSignal,
+  keep: (record: string) => boolean,
+): Promise<readonly string[]> {
+  const kept: string[] = []
+  const decoder = new StringDecoder('utf8')
+  let open = ''
+  await streamGit(args, extra, signal, chunk => {
+    const records = (open + decoder.write(chunk)).split('\0')
+    open = records.pop()!
+    for (const record of records) if (keep(record)) kept.push(record)
+  })
+  return kept
 }
 
 const objectIdOf = (id: string, what: string): string => {
@@ -185,13 +234,17 @@ function initStore(gitDir: string, objectFormat: string, alternate: string | nul
   writeStoreConfig(gitDir, alternate)
 }
 
-/** Raw-bytes attributes plus `alternate` as the store's one object alternate. */
+/** Raw-bytes attributes plus `alternate` as the store's first object alternate. */
 function writeStoreConfig(gitDir: string, alternate: string | null): void {
   mkdirSync(join(gitDir, 'info'), { recursive: true })
   const raw = '* -text -ident !eol !filter !working-tree-encoding\n'
   writeFileSync(join(gitDir, 'info', 'attributes'), raw)
-  if (alternate !== null)
-    writeFileSync(join(gitDir, 'objects', 'info', 'alternates'), `${alternate}\n`)
+  if (alternate !== null) addAlternate(gitDir, alternate)
+}
+
+/** The store also reads the objects in `objectsDir`. */
+function addAlternate(gitDir: string, objectsDir: string): void {
+  appendFileSync(join(gitDir, 'objects', 'info', 'alternates'), `${objectsDir}\n`)
 }
 
 /** `initStore` for the async seal (same layout, every `git` child off the event loop). */
@@ -225,6 +278,93 @@ function copyIndex(checkout: Checkout, gitDir: string, indexFile: string): void 
   utimesSync(indexFile, seconds, seconds)
 }
 
+/** The fresh store one pin seals into: `gitDir`, its object format, and the wall that aborts the seal. */
+interface SealStore {
+  readonly gitDir: string
+  readonly objectFormat: string
+  readonly signal: AbortSignal
+}
+
+/** One sealed directory: its tree id and its submodules with no files on disk (paths relative to that directory). */
+interface SealedDir {
+  readonly tree: string
+  readonly unmaterialized: readonly string[]
+}
+
+/** What stands on disk where a directory's index or listing names a nested repository. */
+function nestedRepoState(path: string): 'files' | 'no_files' | 'not_a_directory' {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (stat === undefined) return 'no_files'
+  if (!stat.isDirectory()) return 'not_a_directory'
+  return readdirSync(path).every(name => name === '.git') ? 'no_files' : 'files'
+}
+
+/** Seal `dir`'s working tree as one tree of `store`, every nested repository expanded in place by its own rules. */
+async function sealDir(
+  store: SealStore,
+  dir: string,
+  checkout: Checkout | null,
+): Promise<SealedDir> {
+  const { gitDir, signal } = store
+  const indexFile = join(mkdtempSync(join(gitDir, 'intake-index-')), 'index')
+  if (checkout !== null) copyIndex(checkout, gitDir, indexFile)
+  const env = { ...ISOLATED_CONFIG, GIT_INDEX_FILE: indexFile }
+  const argv = (args: readonly string[]): readonly string[] => [
+    ...['-C', dir, '--git-dir', gitDir, '--work-tree', dir],
+    ...['-c', 'core.autocrlf=false', '-c', 'core.symlinks=true', ...args],
+  ]
+  const at = async (...args: string[]): Promise<string> =>
+    (await gitRunAsync(argv(args), env, signal)).trim()
+  // The store's one exclude file is `dir`'s own while git lists or adds `dir` (sealing a nested repository swaps it).
+  const useOwnExcludes = (): void => {
+    const excludes = join(gitDir, 'info', 'exclude')
+    rmSync(excludes, { force: true })
+    if (checkout !== null && existsSync(checkout.excludeFile))
+      copyFileSync(checkout.excludeFile, excludes)
+  }
+
+  useOwnExcludes()
+  const staged = await gitRecords(argv(['ls-files', '--stage', '-z']), env, signal, record =>
+    record.startsWith(`${GITLINK_MODE} `),
+  )
+  const gitlinks = new Set(staged.map(record => record.slice(record.indexOf('\t') + 1)))
+  // git lists an untracked nested repository as `<path>/` and never looks inside it.
+  const untracked = await gitRecords(
+    argv(['ls-files', '--others', '--exclude-standard', '-z']),
+    env,
+    signal,
+    record => record.endsWith('/'),
+  )
+  const unmaterialized: string[] = []
+  const nested: { readonly path: string; readonly tree: string }[] = []
+  const notAdded: string[] = []
+  for (const path of new Set([...gitlinks, ...untracked.map(record => record.slice(0, -1))])) {
+    const state = nestedRepoState(join(dir, path))
+    if (state === 'not_a_directory') continue // replaced by a file or symlink: added as what it is now
+    notAdded.push(`:(exclude,literal)${path}`)
+    if (state === 'no_files') {
+      if (gitlinks.has(path)) unmaterialized.push(path)
+      continue
+    }
+    const nestedDir = join(dir, path)
+    const own = await checkoutOf(nestedDir, signal)
+    if (own !== null && own.objectFormat !== store.objectFormat)
+      throw new Error(
+        `nested repository ${path} is ${own.objectFormat}, the intake store ${store.objectFormat}`,
+      )
+    if (own !== null) addAlternate(gitDir, own.objectsDir)
+    const sealed = await sealDir(store, nestedDir, own)
+    nested.push({ path, tree: sealed.tree })
+    unmaterialized.push(...sealed.unmaterialized.map(inner => `${path}/${inner}`))
+    if (gitlinks.has(path)) await at('update-index', '--force-remove', '--', path)
+  }
+  useOwnExcludes()
+  await at('add', '--all', '--', '.', ...notAdded)
+  for (const { path, tree } of nested) await at('read-tree', `--prefix=${path}/`, tree)
+  const tree = objectIdOf(await at('write-tree', '--missing-ok'), 'write-tree')
+  return { tree, unmaterialized }
+}
+
 /** Pin `root`: its own `HEAD` when the working tree equals it, else the tree sealed as one deterministic commit. */
 async function pinTree(
   root: string,
@@ -236,43 +376,34 @@ async function pinTree(
   const gitDir = mkdtempSync(join(snapshotParent, 'intake-git-pin-'))
   const discard = (): void => rmSync(gitDir, { recursive: true, force: true })
   try {
-    const format = checkout?.objectFormat ?? 'sha1'
-    await initStoreAsync(gitDir, format, checkout?.objectsDir ?? null, signal)
-    const at = async (
-      args: readonly string[],
-      extra: Readonly<Record<string, string>> = {},
-    ): Promise<string> => {
-      const argv = ['--git-dir', gitDir, '--work-tree', root, ...args]
-      return (await gitRunAsync(argv, { ...ISOLATED_CONFIG, ...extra }, signal)).trim()
-    }
-    const indexFile = join(gitDir, 'intake-index')
-    if (checkout !== null) {
-      copyIndex(checkout, gitDir, indexFile)
-      if (existsSync(checkout.excludeFile))
-        copyFileSync(checkout.excludeFile, join(gitDir, 'info', 'exclude'))
-    }
-    const index = { GIT_INDEX_FILE: indexFile }
-    await at(
-      ['-c', 'core.autocrlf=false', '-c', 'core.symlinks=true', 'add', '--all', '--', '.'],
-      index,
+    const objectFormat = checkout?.objectFormat ?? 'sha1'
+    await initStoreAsync(gitDir, objectFormat, checkout?.objectsDir ?? null, signal)
+    const sealed = await sealDir({ gitDir, objectFormat, signal }, root, checkout)
+    const unmaterialized = sealed.unmaterialized.map(
+      path => ({ kind: 'unmaterialized_gitlink', path }) as const,
     )
-    const tree = objectIdOf(await at(['write-tree', '--missing-ok'], index), 'write-tree')
-    if (checkout !== null && tree === checkout.headTree) {
+    if (checkout !== null && sealed.tree === checkout.headTree) {
       discard()
-      const { gitDir: own, headCommit } = checkout
-      return { root, gitDir: own, store: 'repo_git', intakeHeadSha: headCommit, snapshotParent }
+      const { gitDir: own, headCommit: intakeHeadSha } = checkout
+      return { root, gitDir: own, store: 'repo_git', intakeHeadSha, unmaterialized, snapshotParent }
     }
     const ident = { NAME: 'kovo', EMAIL: 'kovo@localhost', DATE: '@0 +0000' }
-    const commit = await at(['commit-tree', tree, '-m', 'kovo intake snapshot'], {
-      GIT_AUTHOR_NAME: ident.NAME,
-      GIT_AUTHOR_EMAIL: ident.EMAIL,
-      GIT_AUTHOR_DATE: ident.DATE,
-      GIT_COMMITTER_NAME: ident.NAME,
-      GIT_COMMITTER_EMAIL: ident.EMAIL,
-      GIT_COMMITTER_DATE: ident.DATE,
-    })
-    const intakeHeadSha = objectIdOf(commit, 'commit-tree')
-    return { root, gitDir, store: 'intake_snapshot', intakeHeadSha, snapshotParent }
+    const commit = await gitRunAsync(
+      ['--git-dir', gitDir, 'commit-tree', sealed.tree, '-m', 'kovo intake snapshot'],
+      {
+        ...ISOLATED_CONFIG,
+        GIT_AUTHOR_NAME: ident.NAME,
+        GIT_AUTHOR_EMAIL: ident.EMAIL,
+        GIT_AUTHOR_DATE: ident.DATE,
+        GIT_COMMITTER_NAME: ident.NAME,
+        GIT_COMMITTER_EMAIL: ident.EMAIL,
+        GIT_COMMITTER_DATE: ident.DATE,
+      },
+      signal,
+    )
+    const intakeHeadSha = objectIdOf(commit.trim(), 'commit-tree')
+    const store = 'intake_snapshot'
+    return { root, gitDir, store, intakeHeadSha, unmaterialized, snapshotParent }
   } catch (err) {
     discard()
     throw err
@@ -303,6 +434,20 @@ export function releaseRepoIntake(pin: RepoIntakePin): void {
     rmSync(pin.repo.gitDir, { recursive: true, force: true })
 }
 
+/**
+ * What the pinned commit holds at `path`; `null` when that is no regular file and no unmaterialized submodule covers the
+ * path (absent, a directory, or a symlink). Throws when git cannot read the commit.
+ */
+export function pinnedEntryAt(repo: PinnedRepo, path: string): PinnedEntry | null {
+  const args = ['--git-dir', repo.gitDir, 'ls-tree', '-z', repo.intakeHeadSha, '--', path]
+  const entry = gitRun(args).toString('utf8')
+  const [meta, name] = (entry.endsWith('\0') ? entry.slice(0, -1) : entry).split('\t')
+  const [mode, type] = (meta ?? '').split(' ')
+  if (name === path && type === 'blob' && (mode === '100644' || mode === '100755'))
+    return { kind: 'blob' }
+  return repo.unmaterialized.find(g => path === g.path || path.startsWith(`${g.path}/`)) ?? null
+}
+
 /** The pinned commit's files on disk, for the attorney's `/repos` mount. */
 export interface PinnedTree {
   readonly dir: string
@@ -311,7 +456,8 @@ export interface PinnedTree {
 
 /**
  * Export the pinned commit's files into a fresh directory: the exact bytes citations resolve against, whatever happened
- * to the live checkout since intake. Throws when the commit cannot be exported (no attorney is bound).
+ * to the live checkout since intake. An unmaterialized submodule is left out, never an empty directory that reads as
+ * "this submodule holds nothing"; citing a path in it is rejected by name. Throws when the commit cannot be exported (no attorney is bound).
  */
 export function exportPinnedTree(repo: PinnedRepo): PinnedTree {
   const objects = ['rev-parse', '--show-object-format', '--path-format=absolute']
@@ -338,6 +484,8 @@ export function exportPinnedTree(repo: PinnedRepo): PinnedTree {
         GIT_INDEX_FILE: join(store, 'index'),
       })
     at('read-tree', repo.intakeHeadSha)
+    const absent = repo.unmaterialized.map(gitlink => gitlink.path)
+    if (absent.length > 0) at('update-index', '--force-remove', '--', ...absent)
     at('checkout-index', '--all', '--quiet', `--prefix=${dir}/`)
     rmSync(store, { recursive: true, force: true })
     return { dir, release }
