@@ -13,6 +13,7 @@ import {
   OperationTemplateIndex,
   sourceIdentityOf,
   templateIdentityOf,
+  undeclaredActionOf,
   type OperationIdentity,
   type OperationIdentityResult,
   type OperationSpelling,
@@ -47,6 +48,7 @@ interface OperationEntry {
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
+  readonly undeclared2xxActions: Set<string>
   liveExemplar: string | null
 }
 
@@ -121,6 +123,7 @@ const recordOf = (e: OperationEntry): SurfaceOperationRecord => ({
   handlers: [...e.handlers],
   answers: [...e.answers.values()],
   proofs: [...e.proofs.values()],
+  undeclared2xxActions: [...e.undeclared2xxActions],
   liveExemplar: e.liveExemplar,
 })
 
@@ -177,6 +180,9 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
+    const isServed = sighting.status >= 200 && sighting.status < 300
+    const action = isServed ? undeclaredActionOf(exchange, result.identity.operation) : null
+    if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const slot = answerSlot(answer)
     const fresh = !entry.answers.has(slot)
@@ -313,6 +319,7 @@ export class RunSurfaceLedger {
       handlers: new Set(),
       answers: new Map(),
       proofs: new Map(),
+      undeclared2xxActions: new Set(),
       liveExemplar: null,
     }
     this.operations.set(identity.key, entry)
