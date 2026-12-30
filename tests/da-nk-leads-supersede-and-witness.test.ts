@@ -13,12 +13,8 @@ import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import { canonicalizeLeadOperationKey } from '../src/server/core/url/lead-operation-key.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { sealedAcquittalKeyOf } from '../src/server/verify/policy-corroboration/acquittal-cache.ts'
-import {
-  authorityFlipReader,
-  NO_RUN_AUTHORITY,
-  PERSONA_AUTHORITY_CHANGED,
-  statePollutionOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { NO_RUN_AUTHORITY, PERSONA_AUTHORITY_CHANGED, statePollutionOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { reviewedQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type {
   KernelInputSnapshotV1,

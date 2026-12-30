@@ -5,10 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import {
-  authorityFlipsOf,
-  type AuthorityRow,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipsOf, type AuthorityRow } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import { CANONICAL_UNIVERSE } from '../src/server/core/ids/exchange-universe.ts'
 import {
   thinWireEffectOf,

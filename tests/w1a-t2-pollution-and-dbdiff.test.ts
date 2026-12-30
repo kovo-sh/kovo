@@ -20,12 +20,8 @@ import {
   type StateUniverse,
 } from '../src/server/verify/policy-corroboration/fork-universe-scope.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  authorityFlipReader,
-  NO_RUN_AUTHORITY,
-  statePollutionOf,
-  type RunAuthority,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { NO_RUN_AUTHORITY, statePollutionOf, type RunAuthority } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { probeReachOf } from '../src/server/verify/policy-corroboration/wire-facts.ts'
@@ -409,7 +405,7 @@ describe('5. a change speaks only for what came after it, and for what it names'
   test('a flip names the writes behind it, and one that all came after the probe is no flip of it', () => {
     const before = flipOver([refusedRow, write('w1'), write('w2'), readRow], read)
     assert.ok(before.kind === 'flipped', 'CLEAN')
-    assert.deepEqual(before.flip.causedBy, ['w1', 'w2'])
+    assert.deepEqual(before.flip.writesBetween, ['w1', 'w2'])
     const denied = rowOf('d', ACTOR_B, 'GET', DOC, 403)
     assert.equal(flipOver([readRow, write('w1'), denied], read).kind, 'none', 'TP')
   })

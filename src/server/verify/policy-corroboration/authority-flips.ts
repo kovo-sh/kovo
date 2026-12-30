@@ -1,0 +1,308 @@
+/**
+ * What the run's own record shows of each persona's authority over time: every same request answered differently across a
+ * served write (`AuthorityFlip`). One reader serves both sides of that fact: `state-pollution.ts` asks whether somebody
+ * else's write explains what a probe obtained, `authority-gain.ts` whether the probe alone does.
+ */
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
+import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
+import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
+import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
+import type { KisFact } from '../replay/kernel-input-snapshot.ts'
+import { mayNameSameObject, statusMayHaveLanded } from './wire-facts.ts'
+
+/** One recorded broker row, in broker record order. */
+export type AuthorityRow = Pick<
+  RunWireSummary,
+  | 'id'
+  | 'origin'
+  | 'method'
+  | 'pathAndQuery'
+  | 'personaHandle'
+  | 'isAnonymous'
+  | 'status'
+  | 'forkId'
+  | 'opId'
+  | 'target'
+  | 'reading'
+>
+
+/** One persona's same request answered differently across a served write of the run. */
+export interface AuthorityFlip {
+  readonly persona: string
+  readonly origin: string
+  /** The one universe whose timeline flipped. */
+  readonly forkId: string
+  readonly path: string
+  /** What the flipped request named (an `exact_target` flip speaks for it alone). */
+  readonly target: WireTarget
+  /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
+  readonly reach: 'resource_family' | 'exact_target'
+  /** `granted`: refused, then served; `withdrawn`: served, then refused. */
+  readonly direction: 'granted' | 'withdrawn'
+  /** The answer that withheld the target: a `403` or a clean typed refusal, or the `404` of an `exact_target` flip. */
+  readonly refusedExchangeId: string
+  readonly servedExchangeId: string
+  /** Every served write of the universe between the two answers, in record order: one of them moved the line. */
+  readonly writesBetween: readonly string[]
+  /** The raw recorded answers, naming no persona. */
+  readonly event: string
+}
+
+/** The folded path segments of a recorded path (concrete ids as `:id`). */
+const foldedSegmentsOf = (path: string): string[] =>
+  leadPathTemplateOf(path)
+    .split('/')
+    .filter(segment => segment !== '')
+
+/** The collection a folded path lists, or whose item it names; `''` at the origin root, which is no collection. */
+const collectionOf = (segments: readonly string[]): string =>
+  (segments.at(-1) === ':id' ? segments.slice(0, -1) : segments).join('/')
+
+/** `path` is on the flipped path's resource family: the same collection, or nested under the flipped path. */
+export function inFlippedFamily(flipped: string, path: string): boolean {
+  const [from, to] = [foldedSegmentsOf(flipped), foldedSegmentsOf(path)]
+  const collection = collectionOf(from)
+  if (collection !== '' && collection === collectionOf(to)) return true
+  // Everything is nested under the origin root, so a flip of `/` itself speaks for `/` alone.
+  if (from.length === 0) return to.length === 0
+  return from.length <= to.length && from.every((seg, i) => seg === to[i])
+}
+
+/**
+ * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx` (either order) with a served
+ * write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc` endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
+ * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
+ * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
+ *
+ * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
+ * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
+ * target does later can reach it. A row of no attested universe may belong to any, so it joins every timeline (fail
+ * closed). Within one universe a write counts whatever origin served it: the origins share one state plane.
+ */
+export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly AuthorityFlip[] {
+  const live = new AuthorityTimeline(CANONICAL_UNIVERSE, new Map(), [], [])
+  const timelines = new Map([[CANONICAL_UNIVERSE, live]])
+  for (const row of rows) {
+    if (row.forkId === null) {
+      for (const timeline of timelines.values()) timeline.observe(row)
+      continue
+    }
+    let timeline = timelines.get(row.forkId)
+    if (timeline === undefined) {
+      timeline = live.copyFor(row.forkId)
+      timelines.set(row.forkId, timeline)
+    }
+    timeline.observe(row)
+  }
+  return [...timelines.values()].flatMap(t => t.flips)
+}
+
+/**
+ * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
+ * refusal inside a protocol `2xx` refuses like a `403`, but only the document it answered; else the status alone speaks.
+ */
+type AuthorityAnswer = 'served' | 'refused' | 'missing'
+function authorityAnswerOf({ status, reading }: AuthorityRow): AuthorityAnswer | null {
+  if (reading === 'refused_document') return 'refused'
+  const outcome = foldStatus(status)
+  if (outcomeIsOk(outcome)) return 'served'
+  if (outcome.kind === 'forbidden') return 'refused'
+  return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
+}
+
+interface PriorAnswer {
+  readonly id: string
+  readonly answer: AuthorityAnswer
+  /** The raw status, as the flip's event shows it. */
+  readonly shown: string
+  /** How many served writes the timeline held by then, this request's own included. */
+  readonly writes: number
+}
+
+/** One universe's answers so far: each persona's last answer per request and per document, and the served writes up to it. */
+class AuthorityTimeline {
+  readonly flips: AuthorityFlip[]
+  private readonly forkId: string
+  private readonly last: Map<string, PriorAnswer>
+  /** The served writes so far, by id, in record order. */
+  private readonly writes: string[]
+
+  constructor(
+    forkId: string,
+    last: ReadonlyMap<string, PriorAnswer>,
+    writes: readonly string[],
+    flips: readonly AuthorityFlip[],
+  ) {
+    this.forkId = forkId
+    this.last = new Map(last)
+    this.writes = [...writes]
+    this.flips = flips.map(flip => ({ ...flip, forkId }))
+  }
+
+  copyFor(forkId: string): AuthorityTimeline {
+    return new AuthorityTimeline(forkId, this.last, this.writes, this.flips)
+  }
+
+  observe(row: AuthorityRow): void {
+    const { id, origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
+    const { objectKey, document } = row.target
+    const answer = authorityAnswerOf(row)
+    const inBand = reading === 'refused_document'
+    const shown = inBand ? `${status} with a typed refusal` : `${status}`
+    const writesBefore = this.writes.length
+    // An answer is stored with its own write counted, so no request is ever its own intervening write.
+    if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes.push(id)
+    if (!personaHandle || answer === null) return
+    const request = concreteRequestKeyOf({
+      personaHandle,
+      origin,
+      method,
+      pathAndQuery,
+      opId,
+      objectKey,
+    })
+    const asked = JSON.stringify([request, document])
+    // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
+    const scopes = inBand ? [asked] : [request, asked]
+    const priors = scopes.flatMap(scope => {
+      const prior = this.last.get(scope)
+      return prior !== undefined && writesBefore > prior.writes ? [prior] : []
+    })
+    for (const scope of scopes) this.last.set(scope, { id, answer, shown, writes: this.writes.length })
+    const lineMoved = priors.find(
+      prior =>
+        (prior.answer === 'refused' && answer === 'served') ||
+        (prior.answer === 'served' && answer === 'refused'),
+    )
+    const moved =
+      lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
+    if (moved === undefined) return
+    const path = pathAndQuery.split('?', 1)[0] ?? ''
+    const event =
+      `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
+      'across a served write'
+    const reach = lineMoved ? 'resource_family' : 'exact_target'
+    const { forkId } = this
+    const { target } = row
+    const writesBetween = this.writes.slice(moved.writes, writesBefore)
+    const isGranted = answer === 'served'
+    this.flips.push({
+      ...{ persona: personaHandle, origin, forkId, path, target, reach, writesBetween, event },
+      direction: isGranted ? 'granted' : 'withdrawn',
+      refusedExchangeId: isGranted ? moved.id : id,
+      servedExchangeId: isGranted ? id : moved.id,
+    })
+  }
+}
+
+/**
+ * The first run flip that reaches one of the capsule's `facts`: the same persona on the same origin, on the flipped
+ * resource family or the exact target (on a multiplexed endpoint, the same call on what may be the same object:
+ * `targetOf`, `undefined` for an exchange the run never recorded, whose path alone speaks). Another persona, or an
+ * unrelated route of the same one, is out of reach.
+ */
+export const flipReaching = (
+  flips: readonly AuthorityFlip[],
+  facts: readonly KisFact[],
+  targetOf: (fact: KisFact) => WireTarget | undefined,
+): AuthorityFlip | undefined => {
+  const onTarget = (flip: AuthorityFlip, f: KisFact): boolean => {
+    const target = targetOf(f)
+    return f.path === flip.path && (target === undefined || mayNameSameObject(flip.target, target))
+  }
+  return flips.find(flip =>
+    facts.some(
+      f =>
+        f.actorPersona === flip.persona &&
+        f.origin === flip.origin &&
+        (flip.reach === 'exact_target' ? onTarget(flip, f) : inFlippedFamily(flip.path, f.path)),
+    ),
+  )
+}
+
+/** What the run's authority flips say about one capsule. */
+export type AuthorityFlipReach =
+  | { readonly kind: 'flipped'; readonly flip: AuthorityFlip }
+  /** Only a reading blind to universes finds a flip: the capsule's own universe saw none. */
+  | { readonly kind: 'other_universe' }
+  | { readonly kind: 'none' }
+
+/** The run's answered exchanges in record order, and every flip among them. */
+export interface AuthorityRecord {
+  readonly rows: readonly AuthorityRow[]
+  readonly flips: readonly AuthorityFlip[]
+}
+
+export const authorityRecordOf = (rows: readonly AuthorityRow[]): AuthorityRecord => ({
+  rows,
+  flips: authorityFlipsOf(rows),
+})
+
+/** The same question whoever asks it: the concrete request, and on a GraphQL endpoint its exact document. */
+export const askedKeyOf = (row: AuthorityRow): string =>
+  JSON.stringify([
+    concreteRequestKeyOf({
+      ...{ personaHandle: '', origin: row.origin, method: row.method },
+      ...{ pathAndQuery: row.pathAndQuery, opId: row.opId, objectKey: row.target.objectKey },
+    }),
+    row.target.document,
+  ])
+
+export type AuthorityFlipReader = (facts: readonly KisFact[]) => AuthorityFlipReach
+
+/**
+ * Reads the run's flips for the `facts` a capsule rests on. When they all ran against ONE attested universe, only that
+ * universe's flips count. Facts of several universes compare answers of different states, and an unattested one may be of
+ * any, so those take every universe's flips and the run read as one timeline (fail closed).
+ *
+ * A flip bears on the `facts` (the probe first) only when one of the writes behind it may have come before one of them and
+ * is not the probe's own request, tried now or earlier: what the probe itself moved, or what moved after every answer the
+ * capsule rests on, explains none of them. A fact the run never recorded has no place, so every flip bears on it.
+ */
+export function authorityFlipReader(
+  rows: readonly AuthorityRow[],
+  flips: readonly AuthorityFlip[] = authorityFlipsOf(rows),
+): AuthorityFlipReader {
+  const placeOf = new Map(rows.map((r, i) => [r.id, i]))
+  const rowOf = new Map(rows.map(r => [r.id, r]))
+  const targetOf = (f: KisFact): WireTarget | undefined => rowOf.get(f.exchangeId)?.target
+  const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
+  // Read lazily: only the writes of the probe's own sender are ever compared.
+  const requestOf = (r: AuthorityRow): string =>
+    concreteRequestKeyOf({
+      ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
+      ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
+    })
+  const bearsOn = (facts: readonly KisFact[]): ((flip: AuthorityFlip) => boolean) => {
+    const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
+    const last = Math.max(...places)
+    const [probe] = facts
+    const probed = probe === undefined ? undefined : rowOf.get(probe.exchangeId)
+    const tried = probed === undefined ? null : requestOf(probed)
+    const isOwnTry = (id: string): boolean => {
+      const row = rowOf.get(id)
+      return (
+        row !== undefined &&
+        !isSafeMethod(row.method) &&
+        row.personaHandle === probed?.personaHandle &&
+        requestOf(row) === tried
+      )
+    }
+    return ({ writesBetween }) =>
+      writesBetween.some(id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id))
+  }
+  return facts => {
+    const bears = bearsOn(facts)
+    const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
+    const [universe = null] = universes
+    const isolated = universes.size === 1 && universe !== null
+    const run = pooled.filter(bears)
+    const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
+    const flip = flipReaching(own, facts, targetOf)
+    if (flip !== undefined) return { kind: 'flipped', flip }
+    return isolated && flipReaching(run, facts, targetOf) !== undefined
+      ? { kind: 'other_universe' }
+      : { kind: 'none' }
+  }
+}

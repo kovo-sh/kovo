@@ -31,13 +31,8 @@ import {
 } from '../src/server/verify/leads/run-wire-rows.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import {
-  authorityFlipsOf,
-  NO_RUN_AUTHORITY,
-  RUN_CAPSULE_UNREADABLE,
-  SEALED_GRANT_BEFORE_PROBE,
-  statePollutionOf,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipsOf } from '../src/server/verify/policy-corroboration/authority-flips.ts'
+import { NO_RUN_AUTHORITY, RUN_CAPSULE_UNREADABLE, SEALED_GRANT_BEFORE_PROBE, statePollutionOf } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
