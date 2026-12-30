@@ -87,8 +87,17 @@ export async function pageTurn(session: PageSession): Promise<void> {
 }
 
 /** What the page may still run, or run with; a picture or a style that comes late starts nothing. */
-const mayRun = (resourceType: string | undefined): boolean =>
-  ['script', 'fetch', 'xhr'].includes(resourceType?.toLowerCase() ?? '')
+function mayRun(resourceType: string | undefined): boolean {
+  // Chromium's own resource types, which Playwright gives in lower case.
+  switch (resourceType?.toLowerCase()) {
+    case 'script':
+    case 'fetch':
+    case 'xhr':
+      return true
+    default:
+      return false
+  }
+}
 
 /** The timer source of a sign-in's quiet window. */
 export type SignInTimers = Pick<HostRuntime, 'schedule'>

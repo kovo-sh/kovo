@@ -71,7 +71,7 @@ async function signIn(t: TestContext, page: string, over: Script = {}) {
   const ended = await signInAt(app.origin, { timeoutMs })
   t.diagnostic(`took ${Date.now() - startedMs} ms`)
   const presses = app.seen.filter(said => said === 'press').length
-  return { ended, presses, writes: app.writes, origin: app.origin }
+  return { ended, presses, writes: app.writes, seen: app.seen, origin: app.origin }
 }
 
 type Went = Awaited<ReturnType<typeof signIn>>
@@ -104,10 +104,11 @@ describe('a press that nothing followed', { concurrency: 4 }, () => {
 
   test('a form that waits for its library is sent soon after that came, not at the end of the step', async t => {
     if (SKIP !== null) return t.skip(SKIP)
-    const startedMs = Date.now()
+    const late = "<script>setTimeout(() => fetch('/seen?late'), 30_000)</script>"
     const routes = library('hear(() => send())')
-    assertSignedIn(await signIn(t, FORM + LIBRARY, { routes, timeoutMs: 60_000 }))
-    assert.ok(Date.now() - startedMs < 30_000)
+    const went = await signIn(t, FORM + LIBRARY + late, { routes, timeoutMs: 60_000 })
+    assertSignedIn(went)
+    assert.ok(!went.seen.includes('late'))
   })
 
   test('a page that goes on loading what it needs is pressed when all of that is there', async t => {
