@@ -57,6 +57,8 @@ function sandbox(t: TestContext, fixText: string) {
     KOVO_TMPDIR: join(dir, 'scratch'),
     KOVO_CI_HEAL_PROMPT_DIR: join(dir, 'prompts'),
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'peer', host: 'peer.invalid' }] }),
+    // This machine has the npm packages: the enqueue autofix formats here, not on the unreachable peer.
+    KOVO_POOL_REMOTE: '1',
     KOVO_POST_JOB_REMOTE_WAIT_MAX_MS: '0',
   }
   mkdirSync(join(dir, 'scratch'))
