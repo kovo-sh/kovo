@@ -62,6 +62,7 @@ test('a primary whose .Mounts is no list is unattested, never a primary without 
     primaryMountDrift(engineOf(docOf({ Mounts })), {
       primary: { name: 'app-a-web-1', id: ID },
       mounts: [],
+      mountCache: new LabForkMountCache(),
       signal,
     })
   assert.deepEqual(await drift(null), { kind: 'held' })

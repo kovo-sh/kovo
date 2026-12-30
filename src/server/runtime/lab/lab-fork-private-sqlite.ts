@@ -27,6 +27,7 @@ import { shortId } from './lab-db-anchor.ts'
 import type { LabDbGap, StandingLabDbGapReason } from './lab-db-anchor.ts'
 import { isClonedServerEngine } from './lab-fork-cloned-server.ts'
 import { covers, overlaps } from './lab-fork-pg-mounts.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import { netnsOwnerOf } from './lab-netns-owner.ts'
 import type { NetnsMember } from './lab-netns-owner.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
@@ -102,13 +103,24 @@ const sharesMount = (a: ContainerReach, b: ContainerReach): boolean =>
 
 /** Whether both run in network namespaces of known and different owners. */
 function apartInNetwork(a: ContainerReach, b: ContainerReach): boolean {
-  const both = [a, b]
-  // `ns:<path>` (Podman) names a namespace without its owner.
-  if (both.some(({ networkMode }) => networkMode.startsWith('ns:'))) return false
-  // The host's own is one namespace, whichever containers run in it.
-  if (both.every(({ networkMode }) => networkMode === 'host')) return false
-  const ofA = netnsOwnerOf(a, both)
-  const ofB = netnsOwnerOf(b, both)
+  const ownerOf = (member: ContainerReach): ContainerReach | 'host' | null => {
+    const netns = netnsOwnerOf(member, [a, b])
+    switch (netns.kind) {
+      case 'own':
+        return member
+      case 'joined':
+        return netns.owner
+      case 'host':
+        return 'host'
+      case 'ns_path':
+      case 'unresolved':
+        return null
+      default:
+        return assertNever(netns)
+    }
+  }
+  const ofA = ownerOf(a)
+  const ofB = ownerOf(b)
   return ofA !== null && ofB !== null && ofA !== ofB
 }
 
