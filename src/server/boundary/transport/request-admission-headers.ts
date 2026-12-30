@@ -208,7 +208,20 @@ export function validateCallerHeaders(
         reason: `Duplicate case-insensitive request header "${canonicalName}".`,
       }
     }
-    if (isForbiddenCallerHeader(canonicalName)) {
+    const forbiddenHeader = isForbiddenCallerHeader(canonicalName)
+    if (options.isVaultSecretValue?.(v) === true) {
+      return {
+        ok: false,
+        reasonCode: 'forbidden_header',
+        reason:
+          `Header "${k}" ` +
+          (forbiddenHeader ? 'cannot be set directly because it carries' : 'carries') +
+          ` a persona's vault credential on an anonymous request; ` +
+          `send the request as that persona instead.` +
+          (canonicalName === 'authorization' ? redeemedTokenHint(v, options) : ''),
+      }
+    }
+    if (forbiddenHeader) {
       const admission: CallerAuthAdmission =
         canonicalName === 'authorization'
           ? classifyCallerAuthorization(v, options)
@@ -238,14 +251,6 @@ export function validateCallerHeaders(
           }
         default:
           return assertNever(admission)
-      }
-    } else if (options.isVaultSecretValue?.(v) === true) {
-      return {
-        ok: false,
-        reasonCode: 'forbidden_header',
-        reason:
-          `Header "${k}" carries a persona's vault credential on an anonymous request; ` +
-          `send the request as that persona instead.`,
       }
     }
     normalized.set(canonicalName, v)

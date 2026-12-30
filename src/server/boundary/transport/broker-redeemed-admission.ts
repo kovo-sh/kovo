@@ -42,6 +42,19 @@ const sha256Hex = (value: string): string =>
 /** A field value whole and every bare secret it carries under any RFC 9110 auth-scheme. */
 const credentialForms = (value: string): string[] => [value.trim(), ...credentialBareForms(value)]
 
+/** Match Basic's decoded password for vault exclusion as well as the scheme-generic wire forms. */
+function vaultCredentialForms(value: string): string[] {
+  const forms = credentialForms(value)
+  const credentials = parseAuthCredentials(value)
+  if (credentials?.scheme === 'basic' && 'token68' in credentials) {
+    const pair = Buffer.from(credentials.token68, 'base64').toString('utf8')
+    const colon = pair.indexOf(':')
+    forms.push(pair)
+    if (colon !== -1) forms.push(pair.slice(colon + 1))
+  }
+  return forms
+}
+
 const isAnonymous = ({ persona, personaHandle }: BrokerHttpRequest): boolean => {
   const handle = persona ?? personaHandle
   return handle === undefined || isUnauthenticatedPersonaId(handle)
@@ -129,7 +142,7 @@ export function vaultSecretValues(
   const open = publicSignInValues(personas ?? new Map())
   const values = new Set<string>()
   for (const { value } of secrets)
-    for (const form of credentialForms(value))
+    for (const form of vaultCredentialForms(value))
       if (form.length >= MIN_PRIMARY_SECRET_NEEDLE_LENGTH && !open.has(form)) values.add(form)
   return values
 }
@@ -144,10 +157,12 @@ export function vaultHeaderGuard(
   values: () => ReadonlySet<string>,
 ): ((headerValue: string) => boolean) | undefined {
   if (!isAnonymous(req) || req.egress.plane !== 'script_http') return undefined
-  const substituted = new Set((req.hostVaultSecrets ?? []).flatMap(credentialForms))
+  const hostValues = new Set((req.hostVaultSecrets ?? []).map(value => value.trim()))
+  const substituted = new Set([...hostValues].flatMap(credentialForms))
   let held: ReadonlySet<string> | null = null
   return headerValue => {
-    const forms = credentialForms(headerValue).filter(
+    if (hostValues.has(headerValue.trim())) return false
+    const forms = vaultCredentialForms(headerValue).filter(
       form => form.length >= MIN_PERSONA_SECRET_NEEDLE_LENGTH && !substituted.has(form),
     )
     if (forms.length === 0) return false
@@ -183,14 +198,8 @@ function headerReadings(headers: HeaderBag): string[] {
     if (raw === undefined) return []
     const value = String(raw)
     if (name.trim().toLowerCase() === 'cookie')
-      return value.split(';').map(pair => pair.slice(pair.indexOf('=') + 1).trim())
-    const credentials = parseAuthCredentials(value)
-    const basic =
-      credentials?.scheme === 'basic' && 'token68' in credentials
-        ? Buffer.from(credentials.token68, 'base64').toString('utf8')
-        : null
-    const pair = basic === null ? [] : [basic, basic.slice(basic.indexOf(':') + 1)]
-    return [...credentialForms(value), ...pair]
+      return [value, ...value.split(';').map(pair => pair.slice(pair.indexOf('=') + 1))]
+    return [value]
   })
 }
 
@@ -240,8 +249,8 @@ export function vaultSecretAbsentFrom(
   const texts = [
     ...headerReadings(headers),
     ...urls.flatMap(urlReadings),
-    ...(read.kind === 'read' ? read.texts : []),
-  ]
+    ...(read.kind === 'read' ? read.texts : [read.text]),
+  ].flatMap(vaultCredentialForms)
   for (const secret of values) {
     // A secret too short to be told from ordinary text counts only as a whole value.
     const whole = secret.length < MIN_PERSONA_SECRET_NEEDLE_LENGTH

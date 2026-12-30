@@ -193,15 +193,53 @@ describe('credentials under any scheme or header name', () => {
 })
 
 describe('persona vault secrets on an anonymous request', () => {
+  const basicToken = Buffer.from(`owner:${PASSWORD}`).toString('base64')
+  const basicHeader = `Basic ${basicToken}`
+
   test('a header value is refused before the wire whatever its name or scheme', async t => {
     const { send, wire } = harness(t)
     const smuggled: ReadonlyArray<Record<string, string>> = [
       { 'Private-Token': PASSWORD },
       { 'X-API-Key': PASSWORD },
       { 'X-Anything': `ApiKey ${PASSWORD}` },
+      { 'X-Anything': basicHeader },
     ]
     for (const headers of smuggled) await assert.rejects(send({ headers }), forbidden)
     assert.equal(wire.length, 0)
+  })
+
+  test('vault exclusion takes precedence over authorization admission', async t => {
+    const { send, register, wire, count } = harness(t)
+    register(basicToken)
+    await assert.rejects(send({ headers: { Authorization: basicHeader } }), {
+      name: 'BrokerDenied',
+      reasonCode: 'forbidden_header',
+      message: /carries a persona's vault credential/,
+    })
+    assert.equal(wire.length, 0)
+    assert.equal(count(REDEEMED_TOKEN_ADMITTED_EVENT), 0)
+  })
+
+  test('a custom header with an unrelated Basic credential still reaches the wire', async t => {
+    const { send, wire } = harness(t)
+    const header = `Basic ${Buffer.from('visitor:fixture-password').toString('base64')}`
+    const res = await send({ headers: { 'X-Anything': header } })
+    assert.equal(wire.at(-1)?.['x-anything'], header)
+    assert.equal(res.wireAuth?.vaultSecretAbsent, true)
+  })
+
+  test('host substitution permits the exact Basic value without permitting its decoded password', async t => {
+    const { send, wire } = harness(t)
+    const res = await send({
+      headers: { 'X-Anything': basicHeader },
+      hostVaultSecrets: [basicHeader],
+    })
+    assert.equal(res.wireAuth?.vaultSecretAbsent, false)
+    await assert.rejects(
+      send({ headers: { 'X-Anything': PASSWORD }, hostVaultSecrets: [basicHeader] }),
+      forbidden,
+    )
+    assert.equal(wire.length, 1)
   })
 
   test('a value the host substituted itself is sent and sealed as carried', async t => {
@@ -226,8 +264,13 @@ describe('persona vault secrets on an anonymous request', () => {
 
   for (const [label, req] of [
     ['query', { pathAndQuery: `/api/me?k=${PASSWORD}` }],
+    [
+      'Basic credential in query',
+      { pathAndQuery: `/api/me?${new URLSearchParams({ k: basicHeader })}` },
+    ],
     ['path segment', { pathAndQuery: `/reset/${PASSWORD}` }],
     ['JSON body', post(JSON_TYPE, JSON.stringify({ a: [{ b: PASSWORD }] }))],
+    ['Basic credential in JSON', post(JSON_TYPE, JSON.stringify({ encoded: basicHeader }))],
     ['escaped JSON body', post(JSON_TYPE, `{"a":"${escaped.join('')}"}`)],
     ['GraphQL literal', post(JSON_TYPE, JSON.stringify({ query: `{ a(p:"${PASSWORD}") }` }))],
     ['form body', post(FORM, `p=${PASSWORD.replaceAll('-', '%2D')}`)],
