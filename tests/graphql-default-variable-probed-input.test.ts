@@ -8,17 +8,20 @@ import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { parseRepoRelativePath } from '../src/server/core/path/repo-relative-path.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { parseGraphqlSdlOperations } from '../src/server/discovery/route-ir/graphql-sdl.ts'
+import { groupSdlDocuments } from '../src/server/discovery/route-ir/graphql-sdl-groups.ts'
 import { recordProveVerdict } from '../src/server/engine/coding-swarm/prove-verdict-record.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { routeHopOf } from '../src/server/engine/coding-swarm/swarm-hop-tap.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { changedParamsOf } from '../src/server/protocol/sent-params.ts'
 import { protocolOpOf } from '../src/server/verify/coding-prove/prove-request-targets.ts'
-import { tappedHop } from './helpers/route-hops.ts'
+import { rootCaller } from './helpers/route-hops.ts'
 
 const ORIGIN = 'http://app-a.test'
 const PATH = '/graphql'
 const HEADERS = { 'content-type': 'application/json' }
+/** The answer that shows `items` was executed, so its schema is bound to the path. */
+const ANSWER = '{"data":{"items":[]}}'
 const OP = 'POST /graphql#gql:query:items'
 const SDL = 'type Item { id: ID } type Query { items(first: Int, search: String): [Item] }'
 
@@ -51,9 +54,11 @@ function rowAfter(query: string, ...rounds: readonly (readonly [Variables, Varia
   const file = parseRepoRelativePath('schema.graphql')
   assert.ok(file.kind !== 'rejected')
   adapter.seedDeclaredGraphql(
-    parseGraphqlSdlOperations(SDL, 'schema.graphql').map(({ field, args, line }) => ({
-      ...{ opType: 'query' as const, field, args, line, declaringFile: file.path },
-    })),
+    groupSdlDocuments([{ rel: 'schema.graphql', code: SDL }]).operations.map(
+      ({ field, args, line, schemaGroup }) => ({
+        ...{ opType: 'query' as const, field, args, line, declaringFile: file.path, schemaGroup },
+      }),
+    ),
   )
   let n = 0
   const send = (variables: Variables): string => {
@@ -62,12 +67,25 @@ function rowAfter(query: string, ...rounds: readonly (readonly [Variables, Varia
       ...{ exchangeId, origin: ORIGIN, method: 'POST', pathAndQuery: PATH, status: 200 },
       ...{ actor: 'bob', requestHeaders: HEADERS, rawRequestBody: bodyOf(query, variables) },
     })
-    adapter.recordHop(
-      tappedHop({
-        ...{ url: `${ORIGIN}${PATH}`, persona: 'bob', status: 200, exchangeId, method: 'POST' },
-        operationKey: fact.operation.operationKey,
-      }),
+    const hop = routeHopOf(
+      {
+        ...{ persona: 'bob', proveHop: true, status: 200, exchangeId, pageUrl: `${ORIGIN}${PATH}` },
+        req: {
+          ...{ method: 'POST', url: `${ORIGIN}${PATH}`, headers: HEADERS },
+          body: bodyOf(query, variables),
+          round: { kind: 'no_round', reason: 'test' },
+          caller: rootCaller(),
+          routeStamp: { round: 1, wireRoute: PATH },
+        },
+        responseHeaders: HEADERS,
+        responseBody: ANSWER,
+        operationKeyOf: () => fact.operation.operationKey,
+        servedIdParamsOf: () => [],
+      },
+      () => {},
     )
+    assert.ok(hop, 'the hop was tapped')
+    adapter.recordHop(hop)
     return exchangeId
   }
   const at = { persona: 'bob', method: 'POST', path: PATH, wireRoute: PATH, status: 200 }
