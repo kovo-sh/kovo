@@ -13,6 +13,8 @@
  * its gate gave no verdict or threw, a red gate that merge-batch cannot land, a moved base, a discarded candidate, the end
  * of the batch run. A passing gate's checks are awaited, and so are those of a red gate whose every failing test is an
  * open-FLAKY one (`mayLandRedGate`): merge-batch may still land that tip as FLAKY_UNREACHABLE, on these very checks.
+ * A candidate whose gate found no machine, or lost it (`noMachine`), can still land too: its tip is gated again when it is
+ * the head, and that gate takes over the checks (`handOver`) instead of starting them a second time.
  *
  * Nor does a gate outlive its tip (`gateEnd`): once a parity lane has failed on the tip (a Docker landing suite, Layer 1),
  * no gate verdict lets it land, so the gate beside the checks is cancelled the way a dropped candidate's is. The gate
@@ -21,9 +23,14 @@
  * signal waits for: the landing reads it before the lanes.
  */
 import { reviewLandingTip, type TrainKernelReview } from './merge-train-kernel-review.mts'
-import { gateResultOutcome, type MergeOutcome } from './merge-infra-verdict.mts'
+import {
+  gateResultOutcome,
+  INFRA_FAULT_EXIT,
+  type MergeOutcome,
+  reviewOutcome,
+} from './merge-infra-verdict.mts'
 import type { LandingCheckRequest, LandingCheckResult } from './merge-batch-landing.mts'
-import type { Gate } from './merge-train-speculative.mts'
+import type { Gate, GateRequest, GateResult } from './merge-train-speculative.mts'
 
 /** One tip's settled checks: the exact (base, tip, refs) they ran on + both verdicts. */
 export interface TipChecks {
@@ -75,8 +82,15 @@ export type RunTipChecks = (
   stop: AbortSignal | null,
 ) => Promise<TipChecks>
 
+/** What a tip's checks run on. */
+interface CheckedTip {
+  readonly baseSha: string
+  readonly tipSha: string
+  readonly branches: readonly string[]
+}
 /** One tip's checks started beside its gate. */
 export interface StartedChecks {
+  readonly at: CheckedTip
   /** Null: no verdict (a check threw, or the checks were stopped), so a landing of the tip runs them itself. */
   readonly settled: Promise<TipChecks | null>
   /** End them; resolves once none of their processes is left. Checks that settled before keep their verdict. */
@@ -85,7 +99,7 @@ export interface StartedChecks {
 
 /** Start `run` now; a check that threw or was stopped is logged. */
 export function startChecks(
-  at: { readonly baseSha: string; readonly tipSha: string },
+  at: CheckedTip,
   run: (stop: AbortSignal) => Promise<TipChecks>,
   log: (line: string) => void,
 ): StartedChecks {
@@ -103,8 +117,30 @@ export function startChecks(
     ctl.abort()
     await settled
   }
-  return { settled, stop }
+  return { at, settled, stop }
 }
+
+/**
+ * `req` gates a tip again whose earlier gate found no machine: give it the `checks` begun beside that one, before it
+ * starts any of its own. Only for the exact base, tip and members, and only while they run or once they gave a verdict:
+ * checks that ended without one (stopped, threw, an infra fault) start again beside this gate. Others are stopped.
+ */
+export async function handOver(checks: StartedChecks, req: GateRequest): Promise<boolean> {
+  const { at } = checks
+  const same =
+    at.baseSha === req.baseSha &&
+    at.tipSha === req.tipSha &&
+    at.branches.join() === req.branches.join()
+  const now = await Promise.race([checks.settled, 'running' as const]) // a settled one wins
+  if (req.onStarted && same && (now === 'running' || hasVerdict(now))) {
+    req.onStarted(checks)
+    return true
+  }
+  await checks.stop()
+  return false
+}
+const hasVerdict = (c: TipChecks | null): boolean =>
+  c !== null && reviewOutcome(c.kr).kind !== 'infra_fault' && (c.lc.ok || c.lc.fault === 'lane')
 
 /** Did a parity lane fail on the tip (never one that gave no verdict)? The tip cannot land then. */
 const laneFailed = (c: TipChecks | null): boolean => c !== null && !c.lc.ok && c.lc.fault === 'lane'
@@ -169,9 +205,9 @@ export function createTipChecks(d: TipCheckDeps): RunTipChecks {
 /**
  * A speculative / stacked candidate gate whose tip checks start beside it: once the gate child runs (`onStarted`,
  * so their blocking spawns never delay its placement), never for a gate that never started. The settled result
- * carries them (`checks`). They are stopped when the gate ends without a tip that may land, and when the train drops
- * the candidate (`dropped`), its gate still running or not. A lane that fails on the tip ends the gate (`refused`): the
- * tip gives its nodes back at once and is settled on that failure if it becomes the head.
+ * carries them (`checks`). They are stopped when the gate ends without a tip that may land (one that found no machine
+ * still may), and when the train drops the candidate (`dropped`), its gate still running or not. A lane that fails on the
+ * tip ends the gate (`refused`): the tip gives its nodes back at once and is settled on that failure if it becomes the head.
  */
 export function withSpecChecks(
   gate: Gate,
@@ -187,7 +223,7 @@ export function withSpecChecks(
       if (dropped?.aborted) return
       started.checks ??= end.beside(
         startChecks(
-          { baseSha, tipSha },
+          { baseSha, tipSha, branches },
           stop => run(baseSha, tipSha, branches, untimed, stop),
           log,
         ),
@@ -197,7 +233,8 @@ export function withSpecChecks(
     try {
       const r = await gate({ ...req, onStarted, dropped: end.signal })
       const outcome = gateResultOutcome({ ...r })
-      if (!mayLand(outcome, r.logPath, mayLandRed)) await started.checks?.stop() // settled ones keep their verdict
+      const goOn = mayLand(outcome, r.logPath, mayLandRed) || (noMachine(r) && !end.signal.aborted)
+      if (!goOn) await started.checks?.stop() // settled ones keep their verdict
       return { ...r, ...started, refused: end.refused(outcome) }
     } catch (err) {
       await started.checks?.stop()
@@ -206,7 +243,11 @@ export function withSpecChecks(
   }
 }
 
-/** May the tip of this settled gate still land? If not, nothing reads its checks. */
+/** The gate was never placed or lost its machine: exit `INFRA_FAULT_EXIT` of the gate or its transport, never a failure. */
+const noMachine = (r: GateResult): boolean =>
+  gateResultOutcome({ ...r }).kind === 'infra_fault' && r.rc === INFRA_FAULT_EXIT
+
+/** May the tip land on this settled gate? If not, only a later gate of it has a use for its checks. */
 export function mayLand(
   { kind }: MergeOutcome,
   logPath: string | undefined,
