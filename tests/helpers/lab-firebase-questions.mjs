@@ -219,8 +219,14 @@ export function questionsFor({ lab, open, bare, issuer }) {
       'unknown operation': () => lab.call('kovoCheck', {}),
       'the list of accounts, asked for by a visitor': () => lab.call('query', {}),
     },
-    F2: { ...tagged(hidingQuestions(lab), 'hiding on'), ...tagged(hidingQuestions(open), 'hiding off') },
-    F3: { ...tagged(hidingQuestions(lab), 'hiding on'), ...tagged(hidingQuestions(open), 'hiding off') },
+    F2: {
+      ...tagged(hidingQuestions(lab), 'hiding on'),
+      ...tagged(hidingQuestions(open), 'hiding off'),
+    },
+    F3: {
+      ...tagged(hidingQuestions(lab), 'hiding on'),
+      ...tagged(hidingQuestions(open), 'hiding off'),
+    },
     F4: {
       'right token': withPerson(oldIdToken),
       'claims of an ID token after a password sign-in': async () => {
