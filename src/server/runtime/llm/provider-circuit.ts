@@ -18,7 +18,8 @@
  *     the SAME model is `CLOSED`, undemoted and not measured slow: one cold prefill there costs less than a stall per
  *     pinned session. The sibling's success re-pins the session. With no such sibling the pin keeps leading.
  *   - Governor spillover (`provider-circuit-spillover.ts`): a session without a leading pin skips a lead whose permits are all
- *     taken for a healthy sibling with one free. A warm pin never spills, nor is it released onto a saturated lead.
+ *     taken for a healthy same-model sibling with one free. A warm primary pin moves once per session, when its last
+ *     permit wait outlasted a cold prefill (`saturatedPinShift`). No pin is released onto a saturated lead.
  *   - Per-provider sliding-window circuit breaker (`CLOSED` -> `OPEN` -> `HALF_OPEN` -> `CLOSED`):
  *     trips ONLY on `>= consecutiveFailureThreshold` consecutive provider errors (429 / quota / auth /
  *     5xx / stall / stream drop / other) inside `windowMs`, on a windowed error rate, or on an explicit
@@ -46,10 +47,12 @@
  *     planner / asset turn of one run (`engine/run-provider-circuit.ts`).
  *
  * Siblings: `provider-circuit-config.ts` (options), `provider-circuit-failure.ts` (failure kinds and severity),
- * `provider-circuit-record.ts` (per-provider state), `provider-circuit-failback.ts` (failback demotion).
+ * `provider-circuit-record.ts` (per-provider state), `provider-circuit-failback.ts` (failback demotion),
+ * `provider-circuit-session-pins.ts` (session pins).
  *
  * Everything is typed records driven by an injectable monotonic clock (`now`) — no timers, no text parsing.
  */
+import { sameModelFamily } from '../../../domain.ts'
 import { RUN_SHARED_COOLDOWN_POLICY } from '../../core/budgets/run-safety-budgets-llm.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import {
@@ -82,14 +85,26 @@ import {
   kindStreakTrips,
   noteStreamFault,
   type ProviderCircuitOutcome,
+  type ProviderCircuitProviderSnapshot,
   type ProviderCircuitRecord,
+  type ProviderCircuitRouterSnapshot,
   type ProviderCircuitState,
+  type ProviderCircuitTotals,
   shouldTrip,
   tripBackoffMs,
 } from './provider-circuit-record.ts'
 import {
+  resolveSessionKey,
+  type SessionKeyInput,
+  type SessionPin,
+  SessionPins,
+} from './provider-circuit-session-pins.ts'
+import {
   neverSaturated,
+  type PinCongestion,
   type ProviderSaturationCheck,
+  type ProviderSaturationShift,
+  saturatedPinShift,
   spillSaturatedLead,
 } from './provider-circuit-spillover.ts'
 import { checkStreamDropEpisode } from './provider-contracts.ts'
@@ -114,40 +129,15 @@ export type {
   ProviderCircuitFailureInput,
   ProviderCircuitFailureKind,
 } from './provider-circuit-failure.ts'
-export type { ProviderCircuitOutcome, ProviderCircuitState } from './provider-circuit-record.ts'
-
-/** Session affinity input: a canonical key string, or `{ investigatorId ?? sessionId }`. */
-export type SessionKeyInput =
-  | string
-  | { sessionId?: string | null; investigatorId?: string | null }
-  | null
-  | undefined
-
-export interface ProviderCircuitProviderSnapshot {
-  state: ProviderCircuitState
-  trips: number
-  consecutiveFailures: number
-  consecutiveOpens: number
-  windowCalls: number
-  windowErrors: number
-  errorRate: number
-  cooldownUntilMs: number | null
-  halfOpenProbeInFlight: boolean
-}
-
-export interface ProviderCircuitTotals {
-  trips: number
-  stickyHits: number
-  stickyFailovers: number
-  avoidedRetries: number
-  allOpenFallbacks: number
-  activeStickySessions: number
-}
-
-export interface ProviderCircuitRouterSnapshot {
-  providers: Record<string, ProviderCircuitProviderSnapshot>
-  totals: ProviderCircuitTotals
-}
+export type { ProviderSaturationShift } from './provider-circuit-spillover.ts'
+export type { SessionKeyInput } from './provider-circuit-session-pins.ts'
+export type {
+  ProviderCircuitOutcome,
+  ProviderCircuitProviderSnapshot,
+  ProviderCircuitRouterSnapshot,
+  ProviderCircuitState,
+  ProviderCircuitTotals,
+} from './provider-circuit-record.ts'
 
 export interface ProviderCircuitOrderResult<T> {
   ordered: T[]
@@ -159,12 +149,8 @@ export interface ProviderCircuitOrderResult<T> {
   failbackDemoted: ProviderFailbackDemotedLead | null
   /** Set when this turn boundary released the session's fallback pin (the lead routes first again). */
   failbackReleased: ProviderFailbackRelease | null
-}
-
-/** A session pin: the provider that last served it and when the session first pinned to that provider. */
-interface SessionPin {
-  readonly providerId: string
-  readonly pinnedAtMs: number
+  /** Set when this turn boundary moved the session off its saturated primary. */
+  saturationShift: ProviderSaturationShift | null
 }
 
 /** Candidate shape the router orders (callers pass candidates in priority order; the router never re-ranks them). */
@@ -202,7 +188,7 @@ export class ProviderCircuitBreakerRouter {
   private readonly now: () => number
   private readonly config: ProviderCircuitConfig
   private readonly providers = new Map<string, ProviderCircuitRecord>()
-  private readonly sessionAffinity = new Map<string, SessionPin>()
+  private readonly sessionPins: SessionPins
   private readonly faultListeners = new Set<
     (fault: ProviderFailbackFaultKind, providerId: string) => void
   >()
@@ -217,6 +203,7 @@ export class ProviderCircuitBreakerRouter {
   constructor(options: ProviderCircuitBreakerOptions = {}) {
     this.now = options.now ?? liveHostRuntime.monotonicNow
     this.config = resolveConfig(options, ProviderCircuitBreakerRouter.DEFAULTS)
+    this.sessionPins = new SessionPins(this.config.maxStickySessions)
   }
 
   /** Told of every independent transient fault episode (overlapping evidence counts once); returns the unsubscribe. */
@@ -251,11 +238,7 @@ export class ProviderCircuitBreakerRouter {
 
   /** Canonical affinity key: a string is used as-is; objects resolve `investigatorId ?? sessionId`. */
   resolveSessionKey(session: SessionKeyInput): string | null {
-    if (session === null || session === undefined) return null
-    const raw =
-      typeof session === 'string' ? session : session.investigatorId?.trim() || session.sessionId
-    const key = raw?.trim()
-    return key ? key : null
+    return resolveSessionKey(session)
   }
 
   /** Current state, evaluated at `now()` (an expired `OPEN` reports `HALF_OPEN`). */
@@ -267,19 +250,20 @@ export class ProviderCircuitBreakerRouter {
   /** Pinned provider for a session, if any. */
   getStickyProvider(session: SessionKeyInput): string | null {
     const key = this.resolveSessionKey(session)
-    return key ? (this.sessionAffinity.get(key)?.providerId ?? null) : null
+    return key ? (this.sessionPins.get(key)?.providerId ?? null) : null
   }
 
   /**
    * Order `orderProfiles` candidates: sticky pin first when routable, `OPEN` / probe-busy `HALF_OPEN`
    * candidates shed (counted as avoided retries), and a fail-available earliest-cooldown fallback
    * when nothing is routable. Claims the `HALF_OPEN` probe slot if the first candidate needs one. `isProviderSaturated`
-   * tells which profiles would queue the call locally.
+   * tells which profiles would queue the call locally; `congestion` is what the session's last turn observed there.
    */
   orderCandidates<T extends ProviderCircuitCandidate>(
     candidates: readonly T[],
     session?: SessionKeyInput,
     isProviderSaturated: ProviderSaturationCheck = neverSaturated,
+    congestion: PinCongestion | null = null,
   ): ProviderCircuitOrderResult<T> {
     const sessionKey = this.resolveSessionKey(session)
     if (!candidates.length) {
@@ -290,6 +274,7 @@ export class ProviderCircuitBreakerRouter {
         sessionKey,
         failbackDemoted: null,
         failbackReleased: null,
+        saturationShift: null,
       }
     }
     const now = this.now()
@@ -314,8 +299,9 @@ export class ProviderCircuitBreakerRouter {
     }
     if (!routable.length) return { ...this.allOpenFallback(shed, sessionKey), failbackDemoted }
     this.totals.avoidedRetries += openSkipped
-    const pinned = sessionKey ? this.sessionAffinity.get(sessionKey) : undefined
+    const pinned = sessionKey ? this.sessionPins.get(sessionKey) : undefined
     let failbackReleased: ProviderFailbackRelease | null = null
+    let saturationShift: ProviderSaturationShift | null = null
     let ledByPin = false
     if (sessionKey !== null && pinned !== undefined) {
       // KV-warm stickiness: a routable pin leads even when a higher-priority candidate has recovered (no mid-session
@@ -335,12 +321,30 @@ export class ProviderCircuitBreakerRouter {
         routable.unshift(...routable.splice(shiftIdx, 1))
         ledByPin = true
       } else if (
+        congestion !== null &&
+        !isFallbackPin &&
+        !pinned.shiftedForSaturation &&
+        (saturationShift = saturatedPinShift(
+          routable,
+          routable[pinnedIdx],
+          congestion,
+          isProviderSaturated,
+          id => this.absorbsPin(id, pinned.providerId, now),
+        )) !== null
+      ) {
+        const { toProfileId } = saturationShift
+        this.sessionPins.spendSaturationShift(sessionKey)
+        this.totals.stickyFailovers++
+        const targetIdx = routable.findIndex(c => c.id === toProfileId)
+        routable.unshift(...routable.splice(targetIdx, 1))
+        ledByPin = true
+      } else if (
         isFallbackPin &&
         !isProviderSaturated(routable[0].id) &&
         (failbackReleased = this.releaseFallbackPin(sessionKey, pinned, routable[0].id, now)) !==
           null
       ) {
-        this.sessionAffinity.delete(sessionKey)
+        this.sessionPins.release(sessionKey)
       } else {
         this.totals.stickyHits++
         if (pinnedIdx > 0) routable.unshift(...routable.splice(pinnedIdx, 1))
@@ -360,6 +364,7 @@ export class ProviderCircuitBreakerRouter {
       sessionKey,
       failbackDemoted,
       failbackReleased,
+      saturationShift,
     }
   }
 
@@ -374,9 +379,15 @@ export class ProviderCircuitBreakerRouter {
     return routable.findIndex(
       c =>
         c.id !== pinned.id &&
-        c.model === pinned.model &&
-        this.isHealthy(c.id, now) &&
-        this.fallbackVerdict(c.id, pinned.id, now)?.reason !== 'slow_fallback',
+        (c.model === pinned.model || sameModelFamily(c.model, pinned.model)) &&
+        this.absorbsPin(c.id, pinned.id, now),
+    )
+  }
+
+  /** Whether a warm conversation may move to `id`: healthy, and not measured slow next to its pin. */
+  private absorbsPin(id: string, pinnedId: string, now: number): boolean {
+    return (
+      this.isHealthy(id, now) && this.fallbackVerdict(id, pinnedId, now)?.reason !== 'slow_fallback'
     )
   }
 
@@ -648,7 +659,7 @@ export class ProviderCircuitBreakerRouter {
     }
     return {
       providers: Object.fromEntries(providers),
-      totals: { ...this.totals, activeStickySessions: this.sessionAffinity.size },
+      totals: { ...this.totals, activeStickySessions: this.sessionPins.activeCount() },
     }
   }
 
@@ -670,6 +681,7 @@ export class ProviderCircuitBreakerRouter {
       sessionKey,
       failbackDemoted: null,
       failbackReleased: null,
+      saturationShift: null,
     }
   }
 
@@ -773,18 +785,8 @@ export class ProviderCircuitBreakerRouter {
     return rec
   }
 
-  /** Pin (LRU-refresh) a session; the pin age restarts only when the session moves to a different provider. */
   private pin(session: SessionKeyInput, providerId: string, now: number): void {
     const key = this.resolveSessionKey(session)
-    if (!key) return
-    const prior = this.sessionAffinity.get(key)
-    const pinnedAtMs = prior?.providerId === providerId ? prior.pinnedAtMs : now
-    this.sessionAffinity.delete(key)
-    while (this.sessionAffinity.size >= this.config.maxStickySessions) {
-      const oldest = this.sessionAffinity.keys().next()
-      if (oldest.done) break
-      this.sessionAffinity.delete(oldest.value)
-    }
-    this.sessionAffinity.set(key, { providerId, pinnedAtMs })
+    if (key) this.sessionPins.pin(key, providerId, now)
   }
 }
