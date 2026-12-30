@@ -9,7 +9,7 @@ import { siblingFactIndexOf } from '../src/server/orchestration/judged-observed-
 import { decodedWireOf, type RunWireSummary } from '../src/server/verify/leads/run-wire-rows.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
-import { authorityFlipReader } from '../src/server/verify/policy-corroboration/state-pollution.ts'
+import { authorityFlipReader } from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,

@@ -293,7 +293,10 @@ const SAFE_RUN_TAG_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/
  * value, every `cookie` / `set-cookie` pair value (URL-decoded too) and an auth-scheme token. These attested
  * runtime values are scrubbed byte-exactly from every archived field (no wordlists, no shape guessing).
  */
-function exchangeCredentialSecrets(ex: ExploreRecordedExchange): NamedSecret[] {
+export function exchangeCredentialSecrets(ex: {
+  readonly requestHeaders?: HeaderBag
+  readonly responseHeaders?: HeaderBag
+}): NamedSecret[] {
   const values = new Set<string>()
   const pairValue = (pair: string) => {
     const eq = pair.indexOf('=')

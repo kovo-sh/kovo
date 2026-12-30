@@ -5,9 +5,9 @@
  * nested `node`, a SIGTERM-ignoring shell) can never orphan and spin on after their test is gone.
  *
  *   - Timeout: group `SIGTERM`, then `SIGKILL` after the grace; the result carries `err.killed === true`.
- *   - Idle hang (`idle` watch): no growth of the child's TAP file for `idleMs` -> group `SIGKILL` at once (a thread
- *     blocked in a sync wait such as `Atomics.wait` runs no JS, so node:test's SIGTERM handler never fires); the
- *     result carries `err.killed === true` plus `idleHang`, so callers treat it as a timeout and can name the hang.
+ *   - Stuck (`stuckMs`, fast-test-stuck-watch.mts): the same group kill (node:test names the running case in its TAP
+ *     on `SIGTERM`; a thread blocked in a sync wait such as `Atomics.wait` runs no JS and gets the `SIGKILL`); the
+ *     result carries `err.killed === true` plus `stuck`, so callers treat it as a timeout and can name the limit.
  *   - Normal exit: the group is reaped too (a backgrounded grandchild still holding the stdout pipe would
  *     otherwise keep the child's `close` from ever firing).
  *   - Escaped process (its own group, e.g. a detached server the test never stopped) still holding a pipe once the
@@ -18,11 +18,11 @@
  * `err` mirrors `execFile`'s callback error (`code` = exit status or errno string, `signal`, `killed`), so callers
  * keep their existing classification (`isWallClockTimeout` in scripts/lib/fast-test-batches.mjs).
  */
-import { statSync } from 'node:fs'
 import type { Readable } from 'node:stream'
 import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { drainExitedChild } from './exit-settled-spawn.mts'
+import { type FileStop, watchStuckFile } from './fast-test-stuck-watch.mts'
 
 /** Group `SIGTERM` -> `SIGKILL` escalation grace on a timed-out test child. */
 export const FAST_TEST_KILL_GRACE_MS = 5_000
@@ -31,7 +31,7 @@ export interface TestChildError extends Error {
   /** Exit status, an errno / `ERR_CHILD_PROCESS_STDIO_MAXBUFFER` string, or null when signalled. */
   code: number | string | null
   signal: NodeJS.Signals | null
-  /** True only when the wall clock (`timeoutMs`) fired: the group was killed as a timeout. */
+  /** True only when the wall clock (`timeoutMs`) or the `stuckMs` watch fired: the group was killed as a timeout. */
   killed: boolean
 }
 
@@ -44,28 +44,8 @@ export interface TestChildResult {
    * lingering grandchild) and the wait for `close`. A child that never spawned reports spawn -> settle.
    */
   readonly ms: number
-  /** Set only when the `idle` watch killed the group: the silent span and the TAP bytes seen before it. */
-  readonly idleHang: TestChildIdleHang | null
-}
-
-/** TAP-idle watch: `progressPath` (the child's TAP reporter destination) not growing for `idleMs` is a hang. */
-export interface TestChildIdleWatch {
-  readonly progressPath: string
-  readonly idleMs: number
-}
-
-export interface TestChildIdleHang {
-  readonly idleMs: number
-  readonly progressBytes: number
-}
-
-function fileBytes(path: string): number {
-  try {
-    return statSync(path).size
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return 0
-    throw err
-  }
+  /** Set only when the `stuckMs` watch killed the group: the limit it met. */
+  readonly stuck: FileStop | null
 }
 
 export interface SpawnTestChildOptions {
@@ -73,8 +53,8 @@ export interface SpawnTestChildOptions {
   readonly timeoutMs: number
   /** Combined stdout + stderr ceiling; exceeding it kills the group (execFile `maxBuffer` parity). */
   readonly maxOutputBytes: number
-  /** TAP-idle watch (`null`: wall clock only). */
-  readonly idle: TestChildIdleWatch | null
+  /** Kill the child once it is stuck: this limit of `watchStuckFile` (`null`: wall clock only). */
+  readonly stuckMs: number | null
   readonly killGraceMs?: number
 }
 
@@ -158,26 +138,15 @@ export function spawnTestChild(
       timedOut = true
       void stopGroup(() => killGroup('SIGTERM'))
     }, opts.timeoutMs)
-    let idleHang: TestChildIdleHang | null = null
-    const idleWatch = opts.idle
-    let progressBytes = 0
-    let grewAt = performance.now()
-    const idleTimer =
-      idleWatch === null
-        ? null
-        : setInterval(
-            () => {
-              const size = fileBytes(idleWatch.progressPath)
-              if (size !== progressBytes) {
-                progressBytes = size
-                grewAt = performance.now()
-              } else if (killing === null && performance.now() - grewAt >= idleWatch.idleMs) {
-                idleHang = { idleMs: idleWatch.idleMs, progressBytes }
-                void stopGroup(() => killGroup('SIGKILL'))
-              }
-            },
-            Math.min(1000, Math.max(20, Math.floor(idleWatch.idleMs / 8))),
-          )
+    let stuck: FileStop | null = null
+    const unwatch =
+      opts.stuckMs === null || groupPid === undefined
+        ? () => {}
+        : watchStuckFile(groupPid, opts.stuckMs, stop => {
+            if (killing !== null) return
+            stuck = stop
+            void stopGroup(() => killGroup('SIGTERM'))
+          })
     const capture = (stream: Readable | null, key: 'stdout' | 'stderr') =>
       stream?.on('data', (chunk: Buffer) => {
         if (overflow) return
@@ -205,6 +174,7 @@ export function spawnTestChild(
     // one that left the group keeps it pending for its whole life. Dropping the drained pipes lets `close` fire.
     child.on('exit', () => {
       exitedAt = performance.now()
+      unwatch()
       void stopGroup(() => Promise.all(teardown.map(fn => fn())))
         .then(() => (killError === null ? drainExitedChild(child) : []))
         .then(held => (heldPipes = held))
@@ -214,7 +184,7 @@ export function spawnTestChild(
       if (settled) return
       settled = true
       clearTimeout(timer)
-      if (idleTimer !== null) clearInterval(idleTimer)
+      unwatch()
       const endedAt = exitedAt ?? performance.now()
       await (killing ?? stopGroup(() => Promise.all(teardown.map(fn => fn()))))
       if (groupPid !== undefined) liveGroups.delete(groupPid)
@@ -242,14 +212,17 @@ export function spawnTestChild(
           signal,
           killed: false,
         })
-      } else if (idleHang !== null) {
-        const why = `no TAP growth for ${idleHang.idleMs}ms after ${idleHang.progressBytes} byte(s)`
-        err = childError(`Command hung (${why}): ${cmd}`, { code, signal, killed: true })
+      } else if (stuck !== null) {
+        err = childError(`Command stuck (killed at the ${(stuck as FileStop).text}): ${cmd}`, {
+          code,
+          signal,
+          killed: true,
+        })
       } else if (timedOut || code !== 0 || signal !== null) {
         const why = timedOut ? `timed out after ${opts.timeoutMs}ms` : `exit ${code ?? signal}`
         err = childError(`Command failed (${why}): ${cmd}`, { code, signal, killed: timedOut })
       }
-      resolve({ err, stdout, stderr, ms, idleHang })
+      resolve({ err, stdout, stderr, ms, stuck })
     }
     child.on(
       'close',

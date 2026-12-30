@@ -5,6 +5,7 @@
  * identity, a restart, and what the log says. Loopback only.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -388,4 +389,31 @@ test('the program starts from a settings file, serves, and stops when asked', as
   assert.match(Object.values(keys.body)[0], /^-----BEGIN CERTIFICATE-----/)
   child.kill('SIGTERM')
   assert.deepEqual(await once(child, 'exit'), [0, null])
+})
+
+test('the service makes its stand-in password hash when it loads, and no kovo command makes one', t => {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-lab-firebase-load-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const reportHashes = `
+    import crypto from 'node:crypto'
+    import { syncBuiltinESMExports } from 'node:module'
+    const { scryptSync } = crypto
+    crypto.scryptSync = (...given) => {
+      console.error('password hash made')
+      return scryptSync(...given)
+    }
+    syncBuiltinESMExports()`
+  const hashesMadeBy = (file, ...args) => {
+    const path = fileURLToPath(new URL(`../packages/cli/${file}`, import.meta.url))
+    const preload = `data:text/javascript,${encodeURIComponent(reportHashes)}`
+    const { status, stderr } = spawnSync(process.execPath, ['--import', preload, path, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    })
+    assert.equal(status, 0, stderr)
+    return stderr.split('password hash made').length - 1
+  }
+  assert.equal(hashesMadeBy('assets/lab-firebase/accounts.mjs'), 1)
+  // Running the entry file loads everything it reaches by its static imports.
+  assert.equal(hashesMadeBy('bin/kovo.mjs', '--version'), 0)
 })

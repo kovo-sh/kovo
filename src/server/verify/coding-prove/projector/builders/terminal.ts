@@ -12,6 +12,7 @@
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { assertNever } from '../../../../run-status.ts'
 import { raceTwinsGapOf, settleEconomicConservation } from '../../prove-conservation-producer.ts'
+import type { TemporalRoundAblation } from '../../prove-causal-temporal-producer.ts'
 import { withRejectFacts } from '../../prove-reject-facts-types.ts'
 import type { OobCustodyAttestation } from '../../oob/custody-session.ts'
 import {
@@ -33,7 +34,7 @@ import { settleOobCustodyRound } from '../oob-custody-settlement.ts'
 
 /** Which settlement the host prepared the round for; `terminal_receipt`: no richer arm and no OOB custody owns it. */
 export type TerminalEvidence =
-  | { readonly kind: 'temporal_same_surface' }
+  | { readonly kind: 'temporal_same_surface'; readonly ablation: TemporalRoundAblation }
   | { readonly kind: 'v8_persona_bounded'; readonly round: PreparedPersonaBounded }
   | { readonly kind: 'cross_site'; readonly drained: CrossSiteRoundDrain }
   | { readonly kind: 'live_conservation' }
@@ -49,7 +50,7 @@ export const settle: ProjectorSettle<TerminalEvidence> = ({
 }) => {
   switch (prepared.kind) {
     case 'temporal_same_surface':
-      return settleTemporalSameSurface(core, state, input)
+      return settleTemporalSameSurface(core, state, input, prepared.ablation)
     case 'v8_persona_bounded':
       return settlePersonaBoundedRound(core, envelope, prepared.round)
     case 'cross_site':

@@ -416,7 +416,10 @@ actor's role, and the cited lines of that
 restriction admit that role.
 Every restriction violationCase relies on to call the executed branch restricted or inconsistent MUST be established in
 executable lines of at least one cited restriction span. A filter or guard on a different entity, or for an inapplicable
-operation kind (such as a read-only filter cited against a create), never establishes it. A same-entity \
+operation kind (such as a read-only filter cited against a create), never establishes it. The entity is the primary one the
+PROBE's operation reads or changes, or a sub-resource of it that a refusal in the PROBE denied the probe's own party: the
+choices another model's form or dropdown offers, or an unrelated child record embedded in the response, are a different
+entity. A same-entity \
 sibling read, query
 or policy does (for reads, updates or deletes of existing records), and so does a same-entity same-or-wider \
 write or create

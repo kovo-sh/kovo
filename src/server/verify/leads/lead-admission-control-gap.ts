@@ -13,6 +13,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
+import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
@@ -35,6 +36,8 @@ export type ControlGapEffect =
   | { readonly kind: 'state_delta' }
   /** The served body carries a host mint another principal owns, which the probe never sent. */
   | { readonly kind: 'counterparty_mint' }
+  /** A principal refused before the write was served the same read after it; the run's record settles it at the review. */
+  | { readonly kind: 'authority_gain' }
   | { readonly kind: 'none' }
 
 /**
@@ -72,7 +75,8 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
   const isStateChanged = (): boolean =>
     readbackDeltaOf(s, probe) !== null || anonymousWriteEffectOf(s, probe) !== null
   if (isLandedWrite && isStateChanged()) return { kind: 'state_delta' }
-  return disclosesCounterpartyMint(s, probe) ? { kind: 'counterparty_mint' } : { kind: 'none' }
+  if (disclosesCounterpartyMint(s, probe)) return { kind: 'counterparty_mint' }
+  return opensAuthorityOn(s, probe) ? { kind: 'authority_gain' } : { kind: 'none' }
 }
 
 /**
@@ -93,6 +97,7 @@ export function selectionClassOf(
   switch (effect.kind) {
     case 'state_delta':
     case 'counterparty_mint':
+    case 'authority_gain':
       return 'control_gap'
     case 'none':
       return cls

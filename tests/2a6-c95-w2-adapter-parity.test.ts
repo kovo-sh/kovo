@@ -751,6 +751,7 @@ describe('P2-2A6 temporal_revocation: RevocationKind 401, fresh login, self-serv
     )
     const e: TemporalRevocationEvidence = {
       family: 'temporal_revocation',
+      credentialAblation: { kind: 'single_atom' },
       revoke: s.arms[1]!,
       effectWitness: {
         kind: 'served_then_denied',

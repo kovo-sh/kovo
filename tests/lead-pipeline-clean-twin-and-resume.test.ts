@@ -28,7 +28,7 @@ import type { AttorneyInvocation } from '../src/server/verify/policy-corroborati
 import {
   authorityFlipsOf,
   type AuthorityFlip,
-} from '../src/server/verify/policy-corroboration/state-pollution.ts'
+} from '../src/server/verify/policy-corroboration/authority-flips.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
   ACQUITS,

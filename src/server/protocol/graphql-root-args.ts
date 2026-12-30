@@ -73,6 +73,13 @@ function addLeafPaths(
   }
 }
 
+/** The leaf paths of one JSON body field, each key folded on its own (`meta.source`; a list adds no step). */
+export function jsonLeafPathsOf(root: string, value: unknown): readonly string[] {
+  const out = new Set<string>()
+  addLeafPaths(out, root, { kind: 'json', value }, () => null)
+  return [...out]
+}
+
 /** Whether `@skip` / `@include` keep a selection; `unknown`: a condition holds no boolean. */
 function inclusionOf(
   directives: readonly GraphqlDirective[],

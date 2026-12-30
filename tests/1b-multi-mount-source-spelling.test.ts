@@ -8,6 +8,7 @@ import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import { mountedSpellingsOf } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
+import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
 import { unprovedOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
 
@@ -71,7 +72,7 @@ function appServing(...mounts: string[]) {
     },
     unproved: () => {
       const { operations, mounts: observed } = ledger.snapshot()
-      return unprovedOperationsOf(operations, observed)
+      return unprovedOperationsOf(operations, observed, new ParamFrontier(ledger))
     },
     /** The routes the report found: the source one, under each mount it counts at. */
     report: () => {
