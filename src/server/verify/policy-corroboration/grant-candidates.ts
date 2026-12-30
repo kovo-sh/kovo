@@ -27,13 +27,20 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
+import { isKisCredentialKey } from '../replay/kis-credential-slot-seal.ts'
 import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
-import { handedNothingTo, NO_OWN_STATE, ranOnForeignFork } from './fork-universe-scope.ts'
+import {
+  handedNothingTo,
+  NO_OWN_STATE,
+  ranOnForeignFork,
+  type OwnStateReader,
+} from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import { pathSegmentsOf } from './referent-names.ts'
+import { handsOverCapability, safeReadHandoverOf } from './safe-read-handover.ts'
 import {
   claimReferencedIds,
   isSameOperation,
@@ -74,11 +81,12 @@ type GrantInput = 'none' | 'named' | 'names_issued_value'
 
 /**
  * A share input in the query, or a grant name on a query parameter or on a header the probe did not send alike. An id, a
- * cursor or a request id is none, whatever its value looks like. A share input counts by every value of its query.
+ * cursor or a request id is none, whatever its value looks like. A share input counts by every value of its query, and a
+ * credential on a grant route (`/invite/accept?token=`) is an issued value, sealed or not.
  */
 function grantInputOf(read: KisFact, sealed: FactExchange, probe: KisFact): GrantInput {
   const sharesByQuery = hasShareOrGrantInput({ pathAndQuery: sealed.pathAndQuery })
-  const [, query = ''] = read.path.split('?', 2)
+  const [route = '', query = ''] = read.path.split('?', 2)
   const sent = new Set(
     Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
   )
@@ -90,7 +98,12 @@ function grantInputOf(read: KisFact, sealed: FactExchange, probe: KisFact): Gran
     ...queried.filter(([name]) => sharesByQuery || isOpenGrantSegment(name)),
     ...headers.filter(([name]) => isOpenGrantSegment(name)),
   ]
-  if (named.some(([, value]) => readsAsIssued(String(value).toLowerCase())))
+  const credentials = isOpenGrantSegment(route)
+    ? queried.filter(([name]) => isKisCredentialKey(name))
+    : []
+  const isIssued = (value: string): boolean =>
+    value.includes(REDACTED) || readsAsIssued(value.toLowerCase())
+  if ([...named, ...credentials].some(([, value]) => isIssued(String(value))))
     return 'names_issued_value'
   return sharesByQuery || named.length > 0 ? 'named' : 'none'
 }
@@ -135,14 +148,13 @@ const mayHaveUnlocked = (read: KisFact, { probe, facts, isBefore }: ReadRound): 
 const isHostFlagged = (f: KisFact): boolean =>
   f.isShareOrGrantMutation === true || f.shareGrant !== undefined
 
-/** A safe read (RFC 9110 §9.2.1) the host did not flag, with no body and no method override, that handed the probe no value. */
-const isBareSafeRead = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
+/** A safe read (RFC 9110 §9.2.1) the host did not flag, with no body and no method override. */
+const isPlainSafeRead = (read: KisFact, sealed: FactExchange): boolean =>
   isSafeMethod(read.method) &&
   !isHostFlagged(read) &&
   sealed.isReadOperation &&
   !isMethodOverridden(sealed) &&
-  (read.requestBody === undefined || read.requestBody === null || read.requestBody === '') &&
-  handedNothingTo(read, round.probe, round.routes, NO_OWN_STATE)
+  (read.requestBody === undefined || read.requestBody === null || read.requestBody === '')
 
 /** What joins a grant to the probe. Only `tied` is a recorded fact; the reviewer weighs a grant any other one holds. */
 export type GrantEvidenceTie =
@@ -150,7 +162,10 @@ export type GrantEvidenceTie =
   | 'tied'
   /** Nothing but its place in the round's window. */
   | 'window_position'
-  /** The actor's own bare safe read, whose answer set the probe no session and sent the client nowhere. */
+  /**
+   * The actor's own bare safe read, whose answer handed the probe no capability (`SafeReadHandover`), set it no session and
+   * sent the client nowhere.
+   */
   | 'inert_safe_read'
   /** The actor's own earlier try of the probed write on another object: it may have changed the actor's own role. */
   | 'earlier_try'
@@ -231,8 +246,9 @@ function isInertAnswer(read: KisFact, sealed: FactExchange, probe: KisFact): boo
  * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
  * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
  * The actor's own is one only on wire evidence that it conferred something, or by a grant verb in its route. A bare one
- * whose answer is inert (`inert_safe_read`) is tied to the probe only when it presented an issued value under a grant name,
- * or when the probed request was refused before it (`mayHaveUnlocked`); else the reviewer weighs it.
+ * whose answer is inert (`inert_safe_read`), a form page the probe submits included, is tied to the probe only when it
+ * presented an issued value under a grant name, or when the probed request was refused before it (`mayHaveUnlocked`); else
+ * the reviewer weighs it.
  *
  * An earlier try of the probe's own request (`isSameRequest`) is the claimed act itself, never a grant that explains it,
  * unless somebody else's grant may have come before that try. An earlier try on another object may have changed the
@@ -246,6 +262,8 @@ export function grantCandidatesOf(
   routes: DeclaredRouteReader,
   /** `a` is on the run's own record before `b` (`RunAuthority.recordedBefore`). */
   recordedBefore: (a: KisFact, b: KisFact) => boolean,
+  /** What the state of a read had itself shown before it (`ownStateReaderOf`). */
+  isKnown: OwnStateReader,
 ): GrantCandidate[] {
   const { claims, facts } = snapshot
   const probe = facts.find(f => f.exchangeId === claims.probe)
@@ -266,9 +284,13 @@ export function grantCandidatesOf(
     if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
     const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return null
-    const isBare = isBareSafeRead(f, sealed, round)
+    const handover = isPlainSafeRead(f, sealed)
+      ? safeReadHandoverOf(f, probe, routes, isKnown)
+      : null
+    const isBare = handover !== null && !handsOverCapability(handover)
     const grantInput = isBare ? grantInputOf(f, sealed, probe) : 'none'
-    const isNavigation = isBare && grantInput === 'none'
+    // A form page that handed the probe a value is never dropped as mere navigation: the reviewer is shown it.
+    const isNavigation = handover?.kind === 'none' && grantInput === 'none'
     const isInertRead = isBare && isInertAnswer(f, sealed, probe)
     const isInert = isInertRead && grantInput !== 'names_issued_value'
     const isUnlocking = mayHaveUnlocked(f, round)
