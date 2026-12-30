@@ -12,6 +12,7 @@
  * Rounds are released with their session jar (`releaseRoundSessionJar`), runs with `disposeRun`.
  */
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
@@ -27,9 +28,9 @@ export type RedeemedForkScope =
 /** The copy a hop to `origin` reaches under `dial`: a fork serves its canonical origin alone. */
 export const redeemedForkScopeOf = (
   dial: Pick<RuntimeForkDial, 'forkId' | 'canonicalOrigin'> | undefined,
-  origin: string,
+  origin: CanonicalOrigin,
 ): RedeemedForkScope =>
-  dial !== undefined && redeemedTokenOrigin(origin) === redeemedTokenOrigin(dial.canonicalOrigin)
+  dial !== undefined && origin === toCanonicalOrigin(dial.canonicalOrigin)
     ? { kind: 'fork', forkId: dial.forkId }
     : { kind: 'canonical' }
 

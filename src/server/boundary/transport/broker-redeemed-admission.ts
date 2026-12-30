@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { credentialBareForms, parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
+import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
@@ -60,7 +61,7 @@ export interface RedeemedAdmissionCustody {
 export function isRedeemedTokenAdmitted(
   custody: RedeemedAdmissionCustody,
   req: BrokerHttpRequest,
-  origin: string,
+  origin: CanonicalOrigin,
   tokenDigestSha256: string,
 ): boolean {
   const { runKey, allowlist } = custody

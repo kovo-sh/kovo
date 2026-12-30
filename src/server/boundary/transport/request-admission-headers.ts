@@ -2,6 +2,7 @@
  * Caller-header, bearer, and synthetic auth-probe primitives for request admission (split from `request-admission.ts`).
  */
 import { createHash } from 'node:crypto'
+import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import {
   CREDENTIAL_HEADERS,
@@ -138,8 +139,9 @@ function classifyCallerAuthorization(
     if (bearer && parseCompactJws(token)?.signatureBytes === 0) return { kind: 'unsecured_jws' }
     if (options.isLedgerDerivedJws?.(sha256) === true) return { kind: 'ledger_derived' }
   }
-  if (token.length < MIN_OBSERVED_TOKEN_CHARS || token.length > MAX_OBSERVED_TOKEN_CHARS)
-    return { kind: 'denied' }
+  // The registered bounds of a scanned response token: no shorter or longer one is ever observed or redeemed.
+  const { minLeafChars, maxLeafChars } = EPHEMERAL_TOKEN_SCAN_BUDGETS
+  if (token.length < minLeafChars || token.length > maxLeafChars) return { kind: 'denied' }
   // Residual debt: the run-wide observed-token channel stays Bearer-only, for explore convenience; it attests no proof.
   if (bearer && options.isAuthorizedEphemeralBearer?.(sha256) === true)
     return { kind: 'observed_ephemeral' }
@@ -160,10 +162,6 @@ function redeemedTokenHint(value: string, options: ValidateCallerHeadersOptions)
     `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization probe.`
   )
 }
-
-/** Length bounds of an observed or redeemed caller token: a shorter one is guessable, a longer one no credential. */
-const MIN_OBSERVED_TOKEN_CHARS = 16
-const MAX_OBSERVED_TOKEN_CHARS = 8192
 
 /**
  * The one secret of an `Authorization` value under any RFC 9110 §11.4 scheme (`Bearer x`, `ApiKey x`, `Token token="x"`)

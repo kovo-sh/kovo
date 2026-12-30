@@ -22,6 +22,7 @@ import {
   type RedeemedForkScope,
   redeemedForkScopeOf,
 } from '../../boundary/transport/broker-redeemed-tokens.ts'
+import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundCrossSitePagesOf } from './prove-cross-site-round-records.ts'
@@ -121,8 +122,9 @@ export function offerCrossSiteTokensBeforeDispatch(
 ): void {
   if (!isUnauthenticatedPersonaId(persona)) return
   if (!redeemsCallbacks(oracle, pagesOf)) return
-  const origin = URL.parse(rawUrl, core.targetOrigin)?.origin
-  if (origin === undefined || origin === 'null') return
+  const url = URL.parse(rawUrl, core.targetOrigin)
+  const origin = url === null ? null : toCanonicalOrigin(url.origin)
+  if (origin === null) return
   const dial = activeDialOf(on.fork)
   const forkScope = redeemedForkScopeOf(dial.kind === 'fork' ? dial.fork : undefined, origin)
   const round = {

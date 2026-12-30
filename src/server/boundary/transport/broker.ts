@@ -5,7 +5,7 @@
  * (recording -> jar -> admission -> http -> race -> ws). This module also re-exports every public symbol
  * that moved into those modules, so existing `./broker.ts` imports keep working unchanged.
  */
-import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { requireCanonicalOrigin, toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import {
   type ApprovalPolicy, type ApprovedEndpointPattern, type CapabilityTier, type LabVendorRoutes,
@@ -628,7 +628,8 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
       ...{ runKey, allowlist: this.redeemedTokens, saturated: this.retiredCredentials.saturated(runKey) },
       ...{ vaultDigests: () => this.collectVaultSecretDigests(req, grant), store: this.options.storage ?? grant.storage },
     }
-    return isRedeemedTokenAdmitted(custody, req, origin, tokenDigestSha256)
+    const canonical = toCanonicalOrigin(origin)
+    return canonical !== null && isRedeemedTokenAdmitted(custody, req, canonical, tokenDigestSha256)
   }
 
   /** The persona vault secrets of the run as values (`vaultSecretValues`); no jar value, which a page may echo. */

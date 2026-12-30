@@ -238,6 +238,12 @@ describe('persona vault secrets on an anonymous request', () => {
       assert.equal((await send(req)).wireAuth?.vaultSecretAbsent, false)
     })
 
+  test("TP twin: the same sign-in with the owner's own password is sealed as carried", async t => {
+    const { send } = harness(t)
+    const res = await send(post(JSON_TYPE, JSON.stringify({ email: EMAIL, password: PASSWORD })))
+    assert.equal(res.wireAuth?.vaultSecretAbsent, false)
+  })
+
   test("clean twin: the owner's email, a public client key and fresh values are no vault secret", async t => {
     const { send } = harness(t)
     const res = await send(
