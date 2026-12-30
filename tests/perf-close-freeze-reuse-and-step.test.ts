@@ -274,6 +274,26 @@ function watched(t: TestContext) {
   return { slow, turnsWithin }
 }
 
+/**
+ * Runs `step` each time the choices of one operation are settled: `sealedEffectsOf` reads the session's run once for each.
+ * Returns how to stop.
+ */
+function onEachChoice(session: Session, step: () => void): () => void {
+  const { run } = session
+  Object.defineProperty(session, 'run', {
+    ...{ configurable: true, enumerable: true },
+    get: () => {
+      if (new Error().stack?.includes(sealedEffectsOf.name)) step()
+      return run
+    },
+  })
+  return () =>
+    void Object.defineProperty(session, 'run', {
+      ...{ configurable: true, enumerable: true, writable: true },
+      value: run,
+    })
+}
+
 describe('3. the event loop turns', () => {
   test('inSlices: a short run is done at once, a long one turns and ends on the same value', async t => {
     const { slow, turnsWithin } = watched(t)
@@ -307,19 +327,13 @@ describe('3. the event loop turns', () => {
     for (const path of [ROTATE, REVOKE, INVITE]) s.seal(onPath(stripped(), path))
     const session = Object.assign(s.open(), { routes: ROUTES, personas: PERSONAS })
     const { slow, turnsWithin } = watched(t)
-    const { trace, storage } = session.graph
+    const { trace } = session.graph
     const count = trace.count.bind(trace)
     trace.count = (name, by) => {
       count(name, by)
       if (name === DECODED || name === ROW_DECODED) slow(name)
     }
-    const { sealedEffectFacts } = storage
-    const portOf = sealedEffectFacts.port.bind(sealedEffectFacts)
-    // Asked once per operation while the choices are settled.
-    sealedEffectFacts.port = () => {
-      slow('choice')
-      return portOf()
-    }
+    const stopChoices = onEachChoice(session, () => slow('choice'))
     const closed = closeRunSession(
       session,
       DONE,
@@ -330,7 +344,7 @@ describe('3. the event loop turns', () => {
           own,
           reviewed,
           (rs, plan, intake, wall) => {
-            sealedEffectFacts.port = portOf
+            stopChoices()
             // Without the choices every brief settles its own lead, one slow capsule each.
             plan.settledChoices.clear()
             const snapshotOf: RunEvidence['snapshotOf'] = witness => {
@@ -365,12 +379,7 @@ test('4. an abort while the pass is planned starts none', async t => {
   const leads = reconcileOpenLeads(session.graph, session.run, evidence)
   assert.equal(leads.length, 2)
   const stop = new AbortController()
-  const { sealedEffectFacts } = session.graph.storage
-  const portOf = sealedEffectFacts.port.bind(sealedEffectFacts)
-  sealedEffectFacts.port = () => {
-    stop.abort(new Error('the operator stopped the run'))
-    return portOf()
-  }
+  onEachChoice(session, () => stop.abort(new Error('the operator stopped the run')))
   await startPostLoopReview(
     session,
     { leadSet: { kind: 'reconciled', leads }, evidence, timeline: UNRECORDED_REVIEW },

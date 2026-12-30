@@ -138,7 +138,7 @@ import {
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { renderKovoSdkDts, renderRunKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { NO_BROWSER_RECEIPT, runDiffArms } from '../src/server/verify/coding-prove/prove-diff.ts'
 import { newRoundPhaseLedger, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-phase-ledger.ts'
@@ -428,8 +428,8 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '9ddee21c1fa253ab2c8a7340ae48150cd0765fce37739d48640f6ab5f1a5aa09',
-    child_verify: 'b13fde1548fc729f50a0d8db2ad1db59c674e20b50b477b49be27e8c28e9c215',
+    root: '2d1956c050d6468afc7e8df2278011fa87604654ac3a5a0309757d32e5038149',
+    child_verify: 'ed08f9e9bfc3a7aa7ea8edc5561cb6afee90b4f6de5632de62f3ca2131de67e5',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2159,7 +2159,7 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const keysOf = (expr: string) => [...(runInContext(`Object.getOwnPropertyNames(${expr})`, vmContext) as string[])].sort()
   const [runtime, runtimeUsers, runtimeUser] = [keysOf('kovo'), keysOf('kovo.users'), keysOf('kovo.users.anon')]
   state.clock.end()
-  const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
+  const sf = ts.createSourceFile('kovo.d.ts', renderRunKovoSdkDts(['alice']), ts.ScriptTarget.Latest, true)
   const interfaces = new Map<string, ts.InterfaceDeclaration[]>()
   const visit = (n: ts.Node): void => {
     if (ts.isInterfaceDeclaration(n)) interfaces.set(n.name.text, [...(interfaces.get(n.name.text) ?? []), n])
@@ -2170,7 +2170,9 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
   const declaredOf = (name: string): string[] => {
     const decls = interfaces.get(name) ?? []
     assert.ok(decls.length > 0, `kovo.d.ts declares interface ${name}`)
-    const own = decls.flatMap(d => d.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])))
+    const nameOf = ({ name: n }: ts.TypeElement) =>
+      n && (ts.isIdentifier(n) || ts.isStringLiteral(n)) ? [n.text] : []
+    const own = decls.flatMap(d => d.members.flatMap(nameOf))
     const bases = decls.flatMap(d => (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))))
     return [...new Set([...own, ...bases.flatMap(declaredOf)])].sort()
   }
@@ -2213,6 +2215,16 @@ test('Check 34: stepUpFactor is ONE contract across the host mint table, kovo.d.
   assert.match(mintsLine, /second options argument: .*'stepUpFactor'/)
   for (const call of ["kovo.mint('stepUpFactor', { persona: alice.id })", 'decoy: true'])
     assert.ok(CODING_SWARM_PROOF_API_PREAMBLE.includes(call), call)
+})
+
+test('Check 34b: webauthnKeypair is ONE contract across the host mint table, kovo.d.ts and the swarm preamble', () => {
+  const [host, sdk] = [SDK_MINT_SPECS.webauthnKeypair, SDK_SURFACE_SPEC.mints.webauthnKeypair]
+  assert.deepEqual([host.returns, host.dialectPremise, [...host.optionKeys]], ['record', false, []])
+  assert.equal(sdk.optsRequired, false)
+  assert.ok(renderKovoSdkDts().includes(`webauthnKeypair: { opts: ${sdk.opts}; returns: ${sdk.returns} }`))
+  assert.doesNotMatch(sdk.returns, /private/i)
+  const mintsLine = CODING_SWARM_PROOF_API_PREAMBLE.split('\n').find(l => l.startsWith('- Mints:')) ?? ''
+  assert.match(mintsLine, /kovo\.mint\([^)]*'webauthnKeypair'/)
 })
 
 test('Check 35: the swarm preamble carries the phase-block signature and zero AuthZ-only recipes', () => {

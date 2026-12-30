@@ -242,11 +242,10 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
       const parse =
         call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
-      ARMS[arm].spanMessagesOf({
-        review: { kind: 'sealed_effect', probe: c.probe },
-        ...parse.reply,
-        citedSpans: [],
-      })
+      ARMS[arm].spanMessagesOf(
+        { review: { kind: 'sealed_effect', probe: c.probe }, ...parse.reply, citedSpans: [] },
+        'standard',
+      )
     }
   const sizeOf = (s: StratumId) => {
     const of = cases.filter(c => c.stratum === s)

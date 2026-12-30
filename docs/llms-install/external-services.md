@@ -28,7 +28,7 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`.
+   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
@@ -426,11 +426,15 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 
 ## Firebase
 
-Kovo has no Firebase fake. Run Google's [Firebase Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the
-lab. These rules come from the labs of two real apps and from Google's documents:
+**Sign-in:** Kovo runs a strict copy of Firebase's sign-in service. Turn it on as `kovo guide firebase` says, and leave the `auth`
+emulator out.
 
-- **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings. Such a
-  project has nothing real behind it, so the emulators stay offline.
+**Firestore, the Realtime Database, Storage and Functions:** Kovo has nothing for them. Run Google's [Firebase Emulator
+Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs of
+two real apps and from Google's documents:
+
+- **Use a project id that starts with `demo-`** (such as `demo-app-a`), for the emulators and in the app's Firebase settings, `projectId`
+  of the `firebase` block included. Such a project has nothing real behind it, so the emulators stay offline.
 - **Make every emulator listen on `0.0.0.0`** (`"host": "0.0.0.0"` for each one under `emulators` in `firebase.json`). Otherwise only
   its own container reaches it.
 - **Load the app's own rules files**, the ones its `firebase.json` names for `firestore`, `database` and `storage`. An emulator without
@@ -442,14 +446,15 @@ lab. These rules come from the labs of two real apps and from Google's documents
 - **Save the data regularly** to a named volume (`firebase emulators:export <folder> --force`) and start with `--import=<folder>`. Do not
   rely on `--export-on-exit` alone: a computer restart ends the emulators before they save.
 
-Point the app at the emulators with the settings it already has. The Admin SDKs read `FIREBASE_AUTH_EMULATOR_HOST`,
-`FIRESTORE_EMULATOR_HOST` and `FIREBASE_DATABASE_EMULATOR_HOST`, as host and port without `http://`. In the browser, the app's own code has
-to call `connectAuthEmulator`, `connectFirestoreEmulator` and `connectDatabaseEmulator`, with addresses Kovo's browser can open: the
-service's name in the lab file, never `localhost`.
+Point the app at the emulators with the settings it already has. The Admin SDKs read `FIRESTORE_EMULATOR_HOST` and
+`FIREBASE_DATABASE_EMULATOR_HOST`, as host and port without `http://`. In the browser, the app's own code has to call
+`connectFirestoreEmulator` and `connectDatabaseEmulator`, with addresses Kovo's browser can open: the service's name in the lab file,
+never `localhost`. Never set `FIREBASE_AUTH_EMULATOR_HOST`: the `auth` emulator accepts tokens that nobody issued, so a test with one
+proves nothing about the real app, and Kovo refuses a lab that has it beside the `firebase` block.
 
-**What does not work yet:** Kovo cannot sign in to a Firebase app. The emulator also accepts tokens that nobody issued, so a test with one
-proves nothing about the real app. Do not add token accounts (`--kind bearer`) for it, and do not scan the app signed in. Tell the user that
-the scan covers only what a visitor without an account reaches.
+**What does not work yet:** Kovo's own browser cannot sign in to a Firebase app. Do not add token accounts (`--kind bearer`) for it, and do
+not scan the app signed in through Firebase. Unless the app has another way to sign in, tell the user that the scan covers only what a
+visitor without an account reaches.
 
 ## A second address of the app
 
@@ -583,14 +588,37 @@ user picks it.
   before. When `kovo persona test` says that Clerk's address does not answer, check the connection of the computer, not the app.
 - **It covers** sign-in with an email and a password, on a page of the app or on Clerk's hosted page, the session tokens, users and
   organizations. A Clerk session token lives 60 seconds; Kovo signs in again by itself, so do nothing about it.
-- **It does not cover** sign-in with Google or another provider, nor webhooks: Clerk cannot deliver them into the lab, so a Clerk webhook
-  handler is not tested. Clerk also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one
-  command, not in several at once.
+- **It does not cover** sign-in with Google or another provider, nor most webhooks: Clerk cannot deliver them into the lab. Kovo itself
+  sends the app `user.created` and `user.updated` (below); a handler for organizations, sessions or deletions is not tested. Clerk
+  also limits how fast accounts sign in: 5 sign-ins started in 10 seconds. Test the accounts in one command, not in several at once.
 - **An old Clerk library:** a new Clerk app refuses the sign-in page of an app with `@clerk/nextjs` 4, 5 or 6
   (`clerk_js_outdated`). When the app's lockfile names one, or without a lockfile its `package.json` allows no newer one, the
   question about Clerk says so, and `kovo lab boot` stops before it creates anything and asks for the
   user's own Clerk development keys, because their Clerk app still takes the old library: the user runs
   `kovo lab vendor clerk --use test` in their own terminal and types both keys. Upgrading the library works too.
+
+**Does the app fill its own users table from Clerk's webhooks?** Look in its code for a route that calls `verifyWebhook` (of
+`@clerk/nextjs/webhooks`, `@clerk/backend/webhooks` and the like) or `new Webhook(...)` (of `svix` or `standardwebhooks`) and then writes
+to the app's database. Such an app does not know an account of Clerk until it gets `user.created`, so an account that signs in still has
+no user there. Add `webhooks` to `uses`, the variable the code reads the secret from, and the address of that route inside the lab, a
+service of the lab file with its port:
+
+```json
+{
+  "vendors": {
+    "clerk": {
+      "uses": ["users", "frontend_api", "webhooks"],
+      "webhookSecretEnv": "CLERK_WEBHOOK_SECRET",
+      "webhookUrl": "http://web:3000/api/webhooks/clerk"
+    }
+  }
+}
+```
+
+The boot writes a `whsec_` secret into `.kovo/.env` once. Pass it to the app in the lab file, under the name its code reads
+(`CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET}`; without an option, `verifyWebhook` reads `CLERK_WEBHOOK_SIGNING_SECRET`). From then on
+`kovo persona add --create-in-clerk` tells the app about each account, signed as Clerk signs, from inside the lab (see "Accounts by
+sign-in service" in `kovo guide test-accounts`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
 
 Each boot takes the first keys it finds:
 

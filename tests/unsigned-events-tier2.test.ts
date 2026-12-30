@@ -28,7 +28,7 @@ import {
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimProbeOf,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimSpan,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type {
@@ -441,17 +441,20 @@ describe('the check of a conviction’s claims', { concurrency: true }, () => {
       assert.equal(slotOf(probe.anonymousWrite.probe), 'probe')
       for (const { exchangeId } of [before, after]) assert.ok(slotOf(exchangeId), exchangeId)
 
-      const message = spanClaimUserMessageOf({
-        review: { kind: 'sealed_effect', probe },
-        violationCase: 'The handler applies the event without checking who sent it.',
-        steelmanDefense: 'The route may be meant for anyone.',
-        platformGlobalAuthority: 'none',
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_same_operation_restricted',
-        requirementBasis: 'executable_production_code',
-        citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
-      })
+      const message = spanClaimPromptOf(
+        {
+          review: { kind: 'sealed_effect', probe },
+          violationCase: 'The handler applies the event without checking who sent it.',
+          steelmanDefense: 'The route may be meant for anyone.',
+          platformGlobalAuthority: 'none',
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'restricted_or_bypassed',
+          restrictionBasis: 'same_entity_same_operation_restricted',
+          requirementBasis: 'executable_production_code',
+          citedSpans: [spanOf('unguarded_path', handler), spanOf('restriction', guard)],
+        },
+        'standard',
+      ).user
       const order = [
         'CLAIMS\n',
         '\nCITED SPANS\n',

@@ -53,6 +53,7 @@ import type { PersonaLane } from './persona-round-lease.ts'
 import type { BrokerHopCustody } from './approval-judge-state-change.ts'
 import type { RuntimeHostExecMint } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { RedirectOutcome } from './broker-redirect-outcome.ts'
+import type { HostOmitCredentialAtom } from './broker-omit-atom.ts'
 
 export interface PublicObservation extends PreparedObservation {
   origin: string
@@ -163,6 +164,12 @@ export interface BrokerHttpRequest {
    * the credential denies the hop, and nothing is sent.
    */
   readonly hostOnlyVaultAtom?: HostOnlyVaultAtom
+  /**
+   * Host-only (same trust tier as `hostCookieSlotSwap`; never on the caller plane): this read or write is sent without
+   * these credentials and otherwise unchanged (`broker-omit-atom.ts`). It rides a `frozen_jar` session with
+   * `disableAutoReauth` and follows no redirect. A hop that lacks one of them is denied, and nothing is sent.
+   */
+  readonly hostOmitCredentialAtoms?: readonly HostOmitCredentialAtom[]
   /**
    * DJ-AFL S2.5 host-only: a `frozen_jar` session whose jar is a clone of this source session label's existing jar on
    * first use (keyed by that source; no baseline fallback). It never absorbs a response `Set-Cookie`.

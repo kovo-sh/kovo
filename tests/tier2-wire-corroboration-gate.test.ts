@@ -145,8 +145,15 @@ const pollutedRead = (code: string, reason = 'kernel rejected'): KernelInputSnap
   return { ...base, reasonCode: code, verdict } as KernelInputSnapshotV1
 }
 
-/** The one `intervening` code that attests no state change: the kernel read every unlisted hop as a plain read. */
-const NON_POLLUTING_INTERVENING: ReadonlySet<string> = new Set(['in_fork_intervening_safe_read'])
+/**
+ * The closed-round codes that only say some hop the round did not name ran in its window: the scan of the sealed hops
+ * themselves decides whether one was a grant.
+ */
+const NON_POLLUTING_INTERVENING: ReadonlySet<string> = new Set([
+  'in_fork_intervening_safe_read',
+  'in_fork_intervening_mutation',
+  'wire_rbac_intervening_hop',
+])
 
 test('(1) every registered mid-run pollution code abstains intervening_state_pollution', () => {
   assert.equal(kindOf(pollutedRead('r')), 'live_effect')
@@ -162,7 +169,7 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
     assert.ok(registered.includes(code), code)
     assert.equal(kindOf(pollutedRead(code)), 'live_effect', code)
   }
-  assert.ok(registered.includes('in_fork_intervening_mutation'))
+  assert.equal(kindOf(pollutedRead('canonical_unlisted_hop')), 'live_effect')
   const codes = [
     ...registered.filter(code => !NON_POLLUTING_INTERVENING.has(code)),
     'intervening_jar_exchange',
@@ -172,7 +179,6 @@ test('(1) every registered mid-run pollution code abstains intervening_state_pol
     'prior_run_grant_veto',
     'grant_window_write',
     'mixed_op_race_intervening_mutation',
-    'canonical_unlisted_hop',
   ]
   for (const code of codes) assert.equal(kindOf(pollutedRead(code)), POLLUTED, code)
   // A causal capsule names its grant veto only inside the kernel's verdict text.

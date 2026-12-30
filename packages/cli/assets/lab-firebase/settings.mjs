@@ -3,8 +3,13 @@
 //     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
 //     "allowedDomains": ["localhost"], "signInMethods": ["password", "emailLink", "google"], "hideAddresses": true,
 //     "accounts": [{ "email": "ada@app-a.test", "password": "...", "emailVerified": true, "claims": { "role": "admin" } }],
-//     "smtp": { "host": "mock-smtp", "port": 2525 }, "google": { "issuer": "https://idp.test", "clientId": "app-a" } }
-// Only `project`, `dataDir` and `listen` must be there. `accounts` counts at a lab's first start only.
+//     "smtp": { "host": "mock-smtp", "port": 2525 }, "google": { "issuer": "https://idp.test", "clientId": "app-a" },
+//     "webKey": "AIza...", "authDomain": "app-a.firebaseapp.com", "accountFile": "/app/service-account.json",
+//     "googleStandIn": { "host": "kovo-ext", "port": 8080 } }
+// `webKey`: the app's own, which stands in every page of it; without one the lab makes one. `authDomain`: where mailed
+// links lead. `accountFile`: a copy of the service account key for the app's server. `googleStandIn`: gets what is
+// asked at Google's shared hosts (`hosts.mjs`) and is not this service's. Only `project`, `dataDir` and `listen` must
+// be there. `accounts` counts at a lab's first start only.
 import { isObject } from './answers.mjs'
 import { readJsonFile } from './files.mjs'
 
@@ -16,7 +21,8 @@ import { readJsonFile } from './files.mjs'
  * @typedef {{ issuer: string, clientId: string }} GoogleSettings
  * @typedef {{ project: string, dataDir: string, listen: Address & { certFile: string, keyFile: string },
  *   allowedDomains: string[], signInMethods: SignInMethod[], hideAddresses: boolean, accounts: FirstAccount[],
- *   smtp: Address | null, google: GoogleSettings | null }} Settings
+ *   smtp: Address | null, google: GoogleSettings | null, webKey: string | null, authDomain: string, accountFile: string | null,
+ *   googleStandIn: Address | null }} Settings
  */
 
 const text = value => typeof value === 'string' && value !== ''
@@ -33,11 +39,13 @@ const shape = names => value =>
   })
 const orNull = check => value => value === null || check(value)
 
+const domain = value => text(value) && /^[a-z0-9.-]+$/.test(value)
+
 const SETTINGS = {
   project: value => text(value) && /^[a-z][a-z0-9-]*[a-z0-9]$/.test(value),
   dataDir: text,
   listen: shape({ host: text, port, certFile: text, keyFile: text }),
-  'allowedDomains?': listOf(value => text(value) && /^[a-z0-9.-]+$/.test(value)),
+  'allowedDomains?': listOf(domain),
   'signInMethods?': listOf(value => ['password', 'emailLink', 'google'].includes(value)),
   'hideAddresses?': flag,
   'accounts?': listOf(
@@ -53,6 +61,10 @@ const SETTINGS = {
   ),
   'smtp?': orNull(shape({ host: text, port })),
   'google?': orNull(shape({ issuer: value => text(value) && URL.canParse(value), clientId: text })),
+  'webKey?': orNull(value => text(value) && /^[\w-]+$/.test(value)),
+  'authDomain?': domain,
+  'accountFile?': orNull(text),
+  'googleStandIn?': orNull(shape({ host: text, port })),
 }
 
 /** @param {unknown} given @returns {Settings} */
@@ -66,13 +78,18 @@ export function parseSettings(given) {
       throw new Error(`the setting "${name}" is missing or not valid`)
   }
   const project = String(given.project)
+  const authDomain = given.authDomain ?? `${project}.firebaseapp.com`
   const settings = /** @type {Settings} */ ({
-    allowedDomains: ['localhost', `${project}.firebaseapp.com`, `${project}.web.app`],
+    authDomain,
+    allowedDomains: [...new Set(['localhost', authDomain, `${project}.firebaseapp.com`, `${project}.web.app`])],
     signInMethods: ['password'],
     hideAddresses: true,
     accounts: [],
     smtp: null,
     google: null,
+    webKey: null,
+    accountFile: null,
+    googleStandIn: null,
     ...given,
   })
   if (settings.signInMethods.includes('google') && settings.google === null)

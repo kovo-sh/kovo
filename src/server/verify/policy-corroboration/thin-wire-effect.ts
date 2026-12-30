@@ -5,7 +5,8 @@
  *
  * Refused as a live effect:
  *   - `anonymous_public_object`: an access-control / tenancy claim on an object a sealed anonymous fact was served;
- *   - `db_sensor_confirmed_noop`: a clean, complete DB sensor bracket saw the write change no row;
+ *   - `db_sensor_confirmed_noop`: a sensor bound to the run attests that the write changed no row (a capsule's
+ *     own bracket reads too few rows to say so, `db-row-effect.ts`);
  *   - `own_object_disclosed`: an access-control / tenancy claim where the only host mint in the served body is the
  *     actor's own, or the owner's anchor write assigned one of the actor's distinctive host-attested identifiers
  *     (`to=<actor login>`, `prober-recipient.ts`; a purely numeric id may be a count, so it vetoes nothing): the object was addressed to the actor (a disclosure only: a write or delete that changed
@@ -33,7 +34,7 @@
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
  *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
  *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
- *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isOutrankedStoredExecution`).
+ *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isCrossPrincipalStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
  *     never more than this either: a same-site write or read shows no cross-site one.
  *
@@ -45,6 +46,7 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
   type DbEffectBearing,
+  type DbEffectSettlement,
   type DisclosureBearing,
   type MintCarrier,
   type SealedDbEffectPort,
@@ -54,7 +56,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { RouteEffectPlane } from '../coding-prove/oracle-spec-row-helpers.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
-import { isOutrankedStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
+import { isCrossPrincipalStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -62,6 +64,7 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
 import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
@@ -112,7 +115,7 @@ export interface LiveEffectByScope {
   readonly access_control: AccessEffect
   readonly not_access_control: never
 }
-/** One user's stored input the host saw run as script in the browser of a principal who outranks that user. */
+/** One user's stored input the host saw run as script in the browser of another principal that user does not outrank. */
 export interface StoredSinkExecutionWitness {
   readonly kind: 'stored_sink_execution'
   /** The viewer's page load. */
@@ -479,13 +482,13 @@ function obtainedEffectOf(
   const { plane } = claimAxesOf(snapshot)
   switch (plane) {
     case 'sink_boundary':
-      if (isOutrankedStoredExecution(snapshot))
+      if (isCrossPrincipalStoredExecution(snapshot))
         return {
           kind: 'obtained',
           effect: { kind: 'stored_sink_execution', probeExchangeId: probe.exchangeId },
           bearing: 'fact_not_decisive',
         }
-      return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
+      return mayStandOnSource(snapshot, probe) || provesLanding(snapshot, witness, effects)
         ? servedOnlyOf(probe.exchangeId, probe.status)
         : notServed()
     case 'cross_site_boundary':
@@ -496,9 +499,27 @@ function obtainedEffectOf(
   }
 }
 
+/** `witness` beside the DB bracket its own capsule sealed; a capsule with none is settled by what the run's sensors report. */
+function settledByDb(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  { runId, port }: SealedEffectSource,
+): DbEffectSettlement {
+  const fact = dbRowEffectOf(snapshot)
+  return settleDbEffect(
+    fact === null ? port : { kind: 'bound', effectForProbe: () => fact },
+    runId,
+    witness,
+  )
+}
+
 /** Whether a probe its status alone does not acknowledge landed all the same: a readback delta or a sensor's mutation. */
-function provesLanding(witness: SealedEffectWitness, effects: SealedEffectSource): boolean {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+function provesLanding(
+  snapshot: KernelInputSnapshotV1,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+): boolean {
+  const settled = settledByDb(snapshot, witness, effects)
   return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
 }
 
@@ -510,7 +531,7 @@ function stateEffectOf(
   effects: SealedEffectSource,
   notServed: () => ObtainedSettlement,
 ): ObtainedSettlement {
-  const settled = settleDbEffect(effects.port, effects.runId, witness)
+  const settled = settledByDb(snapshot, witness, effects)
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
     return acknowledgesProbe(probe)

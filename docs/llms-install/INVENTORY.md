@@ -234,6 +234,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-62 [ref:external-services] Clerk is the exception to "a fake first": test mode with an app Kovo creates; what it needs, covers and does not. «**Clerk is the exception:**» «advise test mode, not the fake» «**It needs** internet» «5 sign-ins started in 10 seconds» «lives 60 seconds»
 - EX-63 [ref:external-services] An old Clerk library needs the user's own development keys. «with `@clerk/nextjs` 4, 5 or 6» «asks for the user's own Clerk development keys»
 - EX-64 [ref:external-services] In a new Clerk app every account needs an organization. «every user has to belong to one» «give every account a `--tenant` and a `--privilege`»
+- EX-65 [ref:external-services] See from the app's code whether it needs Clerk's events, and where Kovo sends them. «a route that calls `verifyWebhook`» «then writes to the app's database» «"webhookUrl": "http://web:3000/api/webhooks/clerk"»
 - EX-37 [ref:test-accounts] Accounts created in the user's own Clerk instance stay there. «in the user's own Clerk development instance and stays there until they delete it»
 - EX-38 [ref:external-services] Seed a recurring price; paid test accounts only through the fake. «`kovo persona subscribe`» «It works only with Kovo's fake»
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
@@ -246,9 +247,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-45 [ref:external-services] Read the email the lab's app sent. «run `kovo lab mail --json`» «`--latest` for only the newest message with its text»
 - EX-46 [ref:external-services] Services get no proxy; the fakes' credential checks are in the boot data. «Services get no proxy settings» «`data.credentialChecks`»
 - EX-47 [ref:external-services] Mail through Resend uses the `resend` fake: one minted key, no other setting, read with `kovo lab mail`. «RESEND_API_KEY: ${KOVO_RESEND_API_KEY}» «Each email it accepts goes to the lab's mail catcher»
-- EX-49 [ref:external-services] Firebase: Google's emulators in a container, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
+- EX-49 [ref:external-services] Firebase's databases, Storage and Functions: Google's emulators in a container, without `auth`, offline, with the app's own rules and the right database name. «**Use a project id that starts with `demo-`**» «**Make every emulator listen on `0.0.0.0`**» «**Load the app's own rules files**» «A database of any other name has no rules at all»
 - EX-50 [ref:external-services] Firebase emulators: a health check each, and data saved regularly. «**Give each emulator a health check**» «a computer restart ends the emulators before they save»
-- EX-51 [ref:external-services] What does not work with Firebase yet: signing in, so no token accounts and no signed-in scan. «Kovo cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in»
+- EX-51 [ref:external-services] What does not work with Firebase yet: Kovo's own browser signing in, so no token accounts and no signed-in scan. «Kovo's own browser cannot sign in to a Firebase app.» «accepts tokens that nobody issued» «do not scan the app signed in through Firebase»
 - EX-52 [ref:external-services] A second address of the app: the boot adds what the lab file names, `kovo lab address` any other container. «kovo lab address http://auth:9000 --json» «Kovo takes only the lab's own containers»
 - EX-54 [ref:external-services] A vendor API that nobody fakes: a small server of your own, when the app has an address setting. «For a vendor API that nobody fakes, you can write a small server yourself»
 - EX-55 [ref:own-stand-ins] When a stand-in is worth it, and when to leave the service off. «**Write one** when the app stores or shows data of that service per user or per team» «**Leave the service off**» «Never change app code for it.»
@@ -286,7 +287,24 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-19 [ref:supabase] A database made from SQL files instead of the migrations, and the newer migrations. «name it in `schemaFiles`» «set `migrationsAfter` to the last version the file holds»
 - SB-20 [ref:supabase] The app's own Auth mails. «If `config.toml` sets `auth.email.template.<name>`, copy it» «After you edit a template, boot the lab again.»
 
-Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
+## Firebase sign-in (reference)
+
+- FB-01 [core] When the app signs people in with Firebase, read the Firebase page. «When the app signs people in with Firebase, also read `kovo guide firebase`»
+- FB-02 [ref:external-services] The vendor page leads to the Firebase page, and leaves the `auth` emulator out. «Turn it on as `kovo guide firebase` says»
+- FB-03 [ref:firebase] The app stays as it is; no service of its own, never the real project. «it goes on calling Google's addresses» «never point the lab at the user's real Firebase project»
+- FB-04 [ref:firebase] Kovo's browser cannot sign in there yet: another way for the test accounts, or say so. «**Kovo's own browser cannot sign in there yet.**» «the scan covers only what a visitor without an account reaches»
+- FB-05 [ref:firebase] Copy the app's three public values; never the user's service account key. «the service takes exactly this web key» «**Never copy the user's service account key**»
+- FB-06 [ref:firebase] The sign-in methods the lab has; Google not yet. «`google` is refused for now»
+- FB-07 [ref:firebase] Accounts are made at the first start only. «`accounts` are made at the lab's first start» «After a change to `accounts`, run `kovo lab down --json`»
+- FB-08 [ref:firebase] The app's server finds the lab's service account key at one path. «GOOGLE_APPLICATION_CREDENTIALS: /etc/kovo-firebase/service-account.json»
+- FB-09 [ref:firebase] Never the emulator's variable. «**Never set `FIREBASE_AUTH_EMULATOR_HOST`.**» «Kovo refuses to boot such a lab.»
+- FB-10 [ref:firebase] Older `firebase-admin`: what fails, and that the app is not changed for it. «Use `firebase-admin` 14 or newer» «tell the user what stays untested»
+- FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
+- FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**Firestore, the Realtime Database, Storage and Functions are not part of it.**»
+- FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`»
+
+Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
 
@@ -357,6 +375,7 @@ Images Kovo pins for it (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
+- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the same command tells it again. «`data.webhooks.deliveries`» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»

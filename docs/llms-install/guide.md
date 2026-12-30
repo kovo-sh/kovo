@@ -171,6 +171,7 @@ dependencies. Secrets go only in `.kovo/.env`.
 - For a service that Kovo has nothing for, a small server of your own can answer in the lab:
   `kovo guide own-stand-ins`
 - When the app uses Supabase, also read `kovo guide supabase`
+- When the app signs people in with Firebase, also read `kovo guide firebase`
 - When the app has sign-in, also read `kovo guide test-accounts` (step 5) first, so the lab seed creates the test
   accounts.
 

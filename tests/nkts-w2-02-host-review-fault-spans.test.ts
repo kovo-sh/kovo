@@ -19,7 +19,7 @@ import { hostReviewFaultOf } from '../src/server/verify/policy-corroboration/hos
 import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration/lexical-liveness.ts'
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -170,7 +170,7 @@ describe('HostReviewFault', () => {
 describe('the probe of a span-claim check', () => {
   const messagesOf = (input: SpanClaimCheckInput) => ({
     system: SPAN_CLAIM_SYSTEM_PROMPT,
-    user: spanClaimUserMessageOf(input),
+    user: spanClaimPromptOf(input, 'standard').user,
   })
 
   test('a review over recorded exchanges always carries its probe, and reads how to use it', async () => {
@@ -180,7 +180,8 @@ describe('the probe of a span-claim check', () => {
     const { system, user } = messagesOf(input)
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)
     assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
-    assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(input.review.probe, null, 2)}`))
+    const { hostMints: _own, ...shown } = input.review.probe
+    assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
     assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })
 

@@ -133,7 +133,6 @@ async function judge(
             ...r,
           })),
     listProjectSpecsFull: () => [],
-    sealedEffectFacts: { port: () => ({ kind: 'wire_only' }) },
   }
   const session = {
     run: {

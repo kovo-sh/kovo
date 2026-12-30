@@ -16,6 +16,7 @@ import type { RequestObject } from './denial-object-binding.ts'
 import { isExactId, readOwnExactId } from './exact-id.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
 import { standaloneRecordsOf } from './prober-recipient.ts'
+import { foldedName, referentOf } from './referent-names.ts'
 import { surelyBefore } from './state-pollution.ts'
 import { claimReferencedIds, decodedRequestOf, statusMayHaveLanded } from './wire-facts.ts'
 
@@ -29,25 +30,6 @@ export interface PreWriteRecord {
   /** The exchange that stated it. */
   readonly exchangeId: string
   readonly references: readonly OwnerReference[]
-}
-
-export const foldedName = (name: string): string =>
-  name.toLowerCase().replaceAll('_', '').replaceAll('-', '')
-
-/**
- * What an id-keyed JSON leaf refers to, by its own key or by the object holding it: `.data.projectId` and `.project.id`
- * both name `project`. `null`: the key states no reference.
- */
-export function referentOf(leafPath: string): string | null {
-  const keys = leafPath.split('.').map(key => key.split('#', 1)[0]!)
-  const last = keys.at(-1) ?? ''
-  if (last.toLowerCase() === 'id' || last.toLowerCase() === '_id')
-    return foldedName(keys.at(-2) ?? '') || null
-  if (!last.toLowerCase().endsWith('id')) return null
-  // The key must mark `id` as its own word (`projectId`, `project_id`), so `paid` and `valid` state no reference.
-  const before = last.at(-3)
-  const isOwnWord = last.at(-2) === 'I' || before === '_' || before === '-'
-  return isOwnWord ? foldedName(last.slice(0, -2)) || null : null
 }
 
 /** The one path object a request names: its collection and its id. */

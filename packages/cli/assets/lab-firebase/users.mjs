@@ -12,6 +12,9 @@ const RESERVED_CLAIMS = [
   'acr', 'amr', 'at_hash', 'aud', 'auth_time', 'azp', 'cnf', 'c_hash', 'exp', 'firebase', 'iat', 'iss', 'jti', 'nbf', 'nonce', 'sub',
 ]
 
+/** The account of the check at every boot (`check.mjs`). The address belongs to nobody (RFC 2606), and no lab file may list it. */
+export const CHECK_ACCOUNT = Object.freeze({ localId: 'kovo-lab-check', email: 'check@kovo-lab.invalid' })
+
 /** An address in small letters. Only plain ASCII ones, so nothing in it can steer the mail that goes to it. @param {string} text */
 export function emailAddress(text) {
   const email = text.toLowerCase()

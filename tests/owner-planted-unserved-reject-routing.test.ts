@@ -34,7 +34,7 @@ test('it never refutes and never admits a lead, even beside every admitting witn
     bodyless204WriteNoReadback: true,
     policyPremiseVerified: true,
     anonymousWriteEffect: false,
-    outrankedStoredExecution: false,
+    crossPrincipalStoredExecution: false,
   })
   for (const cls of [classifyKernelRejectCode(CODE), witnessed]) {
     assert.equal(cls, 'inconclusive')

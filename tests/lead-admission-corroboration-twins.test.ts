@@ -24,7 +24,7 @@ import {
   MASKED_SOURCE_MARK,
   STRING_LITERAL_MARK,
 } from '../src/server/verify/policy-corroboration/span-attestor.ts'
-import { spanClaimUserMessageOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
+import { spanClaimPromptOf } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import type {
@@ -377,15 +377,20 @@ describe('triple-quoted strings', () => {
 
   test('the claim check is told how to read a tagged line, and only then', () => {
     const message = (text: string) =>
-      spanClaimUserMessageOf({
-        review: { kind: 'sealed_effect', probe: BARE_PROBE },
-        ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
-        executedBranchData: 'tenant_private_or_state_change',
-        executedBranchPolicy: 'restricted_or_bypassed',
-        restrictionBasis: 'same_entity_read_restricted',
-        requirementBasis: 'executable_production_code',
-        citedSpans: [{ path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text }],
-      })
+      spanClaimPromptOf(
+        {
+          review: { kind: 'sealed_effect', probe: BARE_PROBE },
+          ...{ violationCase: 'v', steelmanDefense: 's', platformGlobalAuthority: 'none' },
+          executedBranchData: 'tenant_private_or_state_change',
+          executedBranchPolicy: 'restricted_or_bypassed',
+          restrictionBasis: 'same_entity_read_restricted',
+          requirementBasis: 'executable_production_code',
+          citedSpans: [
+            { path: 'app/db.py', startLine: 1, endLine: 1, role: 'unguarded_path', text },
+          ],
+        },
+        'standard',
+      ).user
     const tagged = shown('run("""SELECT %s""", (q,))').join('\n')
     assert.match(message(tagged), /holds text of a string the code uses/)
     assert.ok(message(tagged).includes('run("""SELECT %s""", (q,))'), 'the bound parameter is seen')

@@ -154,8 +154,10 @@ function untilGrantedOrAborted(pending: Promise<unknown>, signal: AbortSignal): 
 
 /**
  * C93 M1: the hold deadline of every origin lease the round session holds (granted acquisitions only; a pending one
- * holds nothing yet), read for its settlement clock. A barrier that refuses the read (`barrier_disposed`, ...) is an
- * `unreadable` hold: the settlement clock fails closed on it.
+ * holds nothing yet), read as its settlement phase opens. The hold on the round's private fork lane is renewed first: no
+ * other worker waits there, so a long script phase never costs settlement its budget. A shared live lane keeps its one
+ * deadline. A barrier that refuses the read (`barrier_disposed`, ...) is an `unreadable` hold: the settlement clock
+ * fails closed on it, as on a hold already revoked (a renewal never brings one back).
  */
 export function roundSettlementHoldsOf(
   core: ProveHostCore,
@@ -167,7 +169,11 @@ export function roundSettlementHoldsOf(
   for (const hold of core.roundLeases.get(session)?.values() ?? []) {
     if (hold.settled === null) continue
     try {
-      reads.push(port.holdDeadline(hold.settled))
+      if (hold.forkId === null) reads.push(port.holdDeadline(hold.settled))
+      else {
+        reads.push(port.renewHold(hold.settled))
+        core.onCounter?.('coding_prove.quiesce.fork_hold_renewed')
+      }
     } catch (err) {
       const code = (err as { code?: unknown } | null)?.code
       reads.push({ kind: 'unreadable', code: typeof code === 'string' ? code : 'error' })

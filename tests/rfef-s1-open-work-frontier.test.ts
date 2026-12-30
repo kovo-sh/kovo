@@ -3,7 +3,8 @@
  * real surface ledger, Tree-sitter code graph, source-route sink, footer delta, worker-events push and
  * `finish_scan` dispatch.
  *   - it repeats every turn as counts alone while anything is left, and each worker-events push names the rows;
- *   - one prove attempt retires a write, reading a file retires it, and served reads never hold it open;
+ *   - one kernel verdict retires an untried write (a round the host never armed does not), reading a file retires it, and
+ *     a write or read stays counted until its access claim is settled;
  *   - nothing here gates: `finish_scan` is accepted on its first call either way.
  */
 import assert from 'node:assert/strict'
@@ -54,6 +55,10 @@ const UNREAD = [
 const FINISH = { disposition: 'verified', summary: 'done' }
 const SEALED: ProofSettlementState = { kind: 'policy_sealed', outcome: 'open' }
 const UNARMED: ProofSettlementState = { kind: 'host_unarmed', outcome: 'open' }
+
+/** The surface's counts, on a run without a board lead. */
+const openWorkOf = (adapter: RunSurfaceAdapter): string | null =>
+  renderOpenWorkCounts({ ...adapter.tally().openWork, openLeadsCount: 0 })
 
 const opOf = (op: string) => {
   const [method = '', path = ''] = op.split(' ')
@@ -174,8 +179,9 @@ async function appA(t: TestContext) {
 describe('open_work', () => {
   it('repeats its counts every turn while work is left, and the pushed frontier names the rows', async t => {
     const { adapter, progress, frontier, finish } = await appA(t)
-    const counts = 'untried_2xx_writes=1 unread_siblings=3 in 2 dirs'
-    assert.equal(renderOpenWorkCounts(adapter.tally().openWork), counts)
+    const counts =
+      'untried_2xx_writes=1 unsettled_2xx_writes=1 unproved_2xx_reads=1 unread_siblings=3 in 2 dirs'
+    assert.equal(openWorkOf(adapter), counts)
     for (let turn = 0; turn < 3; turn += 1) {
       const line = progress()
       assert.ok(line.includes(` open_work(${counts})`), line)
@@ -190,15 +196,18 @@ describe('open_work', () => {
     assert.deepEqual(await finish(), { kind: 'finished', ...FINISH }, 'a fact, never a gate')
   })
 
-  it('is gone after one prove attempt and the three reads, with served reads still unproved', async t => {
+  it('an unarmed round leaves a write untried, a verdict retires it, and nothing is left once all is settled', async t => {
     const { adapter, prove, read, progress, frontier, finish } = await appA(t)
     assert.match(progress(), / open_work\(/)
     prove('POST /invoices', 'mia', UNARMED, 'missing_host_victim_canary')
-    assert.equal(renderOpenWorkCounts(adapter.tally().openWork), 'unread_siblings=3 in 2 dirs')
+    assert.match(openWorkOf(adapter) ?? '', /^untried_2xx_writes=1 unsettled_2xx_writes=1 /)
+    assert.deepEqual(frontier().untriedServedWrites, ['POST /invoices'], 'no kernel saw it')
+    const judged: ProofSettlementState = { kind: 'kernel_judged', outcome: 'open' }
+    prove('POST /invoices', 'mia', judged, 'missing_host_victim_canary')
     for (const path of UNREAD) read(path)
-    assert.equal(renderOpenWorkCounts(adapter.tally().openWork), null)
-    assert.match(progress(), / open_work=none$/, 'the drop is stated once')
-    assert.doesNotMatch(progress(), /open_work/)
+    const left = 'unsettled_2xx_writes=1 unproved_2xx_reads=1'
+    assert.equal(openWorkOf(adapter), left, 'tried, and its access claim still open')
+    assert.ok(progress().includes(` open_work(${left})`))
     const s = frontier()
     assert.deepEqual(
       [s.untriedServedWrites, s.unreadSiblingDirs, s.unprovedServedReads],
@@ -208,8 +217,13 @@ describe('open_work', () => {
     assert.deepEqual(
       open.map(r => r.op),
       ['POST /invoices', 'GET /invoices'],
-      'an unarmed attempt settles nothing; the sealed write left',
+      'an open verdict settles nothing; the sealed write left',
     )
+    prove('POST /invoices', 'mia', SEALED, 'effect_policy_open')
+    prove('GET /invoices', 'mia', SEALED, 'effect_policy_open')
+    assert.equal(openWorkOf(adapter), null)
+    assert.match(progress(), / open_work=none$/, 'the drop is stated once')
+    assert.doesNotMatch(progress(), /open_work/)
     assert.deepEqual(await finish(), { kind: 'finished', ...FINISH })
   })
 
@@ -218,9 +232,9 @@ describe('open_work', () => {
       'lib/a.php': CLASS('A'),
       'lib/b.php': CLASS('B'),
     })
-    assert.equal(renderOpenWorkCounts(adapter.tally().openWork), 'unread_dirs=1')
+    assert.equal(openWorkOf(adapter), 'unread_dirs=1')
     read('lib/b.php')
-    assert.equal(renderOpenWorkCounts(adapter.tally().openWork), null)
+    assert.equal(openWorkOf(adapter), null)
   })
 })
 
@@ -256,7 +270,7 @@ describe('served2xxRoutes', () => {
     s.register(['GET /api/users modules/Billing/InvoiceController.php:3'])
     assert.deepEqual(servedOf(s), joined, 'both spellings of one route are one operation')
     for (const line of [before, s.progress()]) {
-      assert.ok(line.includes(' open_work(unread_siblings=3 in 2 dirs)'), line)
+      assert.match(line, / open_work\((unproved_2xx_reads=1 )?unread_siblings=3 in 2 dirs\)/)
       assert.doesNotMatch(line, /served2xx|modules/)
     }
   })
@@ -296,7 +310,7 @@ describe('finish wording', () => {
     for (const text of [ROOT_RUNWAY_FRAMING, FINISH_SCAN_PI_TOOL.description]) {
       for (const name of ['open_work', 'untriedServedWrites', 'unreadSiblingDirs'])
         assert.ok(text.includes(name), `${name}: ${text}`)
-      assert.match(text, /finishing at once is expected/)
+      assert.doesNotMatch(text, /finishing at once is expected/)
       assert.doesNotMatch(text, /never call it early|end the scan early/)
     }
     assert.match(renderWorkerEventsLegend(), /unreadSiblingDirs \(/)

@@ -57,6 +57,7 @@ import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
+  pollutingFactsOf,
   pollutionDetailOf,
   type PollutionFact,
   type RunAuthority,
@@ -333,7 +334,7 @@ function isArguedBefore(w: SettledWitness, best: SettledWitness): boolean {
 /**
  * The ONE witness a lead is argued on, picked by host facts alone: a live effect, then a served-only one, then a refused
  * one; within each, one with no suspected grant first, then an object the actor was refused elsewhere, then one whose owner outranks the actor, then
- * witness order.
+ * witness order (of two tries of one same request a lead keeps the earliest served one alone, `selectWireLeads`).
  */
 const argumentWitnessOf = (
   witnesses: readonly [SettledWitness, ...SettledWitness[]],
@@ -398,20 +399,45 @@ const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
 /**
- * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
- * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing).
+ * The exchanges behind what is held against a witness: its own pollution, and the grants it only suspects. `null`: its
+ * pollution names no exchange of the capsule (a bare kernel code, a run flip), so nobody can tell when it happened.
  */
-function taintedByPolluted(w: LeadWitness, polluted: readonly LeadWitness[]): boolean {
+function causesOf({ snapshot, pollution, suspected }: SettledWitness): readonly KisFact[] | null {
+  const polluting = pollution === null ? [] : pollutingFactsOf(snapshot, pollution)
+  if (pollution !== null && polluting.length === 0) return null
+  const ids = new Set(suspected.flatMap(s => s.exchangeIds))
+  return [...polluting, ...snapshot.facts.filter(f => ids.has(f.exchangeId))]
+}
+
+/**
+ * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
+ * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing), or both its probe
+ * and every exchange named behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
+ * already given. A grant recorded before `w` still taints it, though only the later attempt sealed it, and so does a
+ * pollution that names no exchange.
+ */
+function taintedByPolluted(
+  w: SettledWitness,
+  polluted: readonly SettledWitness[],
+  { recordedBefore }: RunAuthority,
+): boolean {
   const probe = probeOf(w)
   return polluted.some(p => {
     const source = probeOf(p)
-    return probe === undefined || source === undefined || !ranOnForeignFork(source, [probe])
+    if (probe === undefined || source === undefined) return true
+    if (ranOnForeignFork(source, [probe])) return false
+    const causes = causesOf(p)
+    return causes === null || ![source, ...causes].every(f => recordedBefore(probe, f))
   })
 }
 
 /** The raw exchanges of every suspected grant that may have reached `w`, its own and those of its lead's other attempts. */
-function suspectedGrantsOn(w: SettledWitness, settled: readonly SettledWitness[]): KisFact[] {
-  const reaching = settled.filter(p => p === w || taintedByPolluted(w, [p]))
+function suspectedGrantsOn(
+  w: SettledWitness,
+  settled: readonly SettledWitness[],
+  run: RunAuthority,
+): KisFact[] {
+  const reaching = settled.filter(p => p === w || taintedByPolluted(w, [p], run))
   const grants = reaching.flatMap(({ suspected, snapshot }) => {
     const ids = new Set(suspected.flatMap(s => s.exchangeIds))
     return snapshot.facts.filter(f => ids.has(f.exchangeId))
@@ -529,7 +555,7 @@ function chooseWitness(
   // Pollution stays on the fork it ran on: an attempt it may have reached is never argued, one isolated from it is.
   const polluted = settled.filter(w => w.pollution !== null)
   const [first, ...others] = settled.filter(
-    w => w.pollution === null && !taintedByPolluted(w, polluted),
+    w => w.pollution === null && !taintedByPolluted(w, polluted, input.authority),
   )
   if (first === undefined) {
     const [cause, ...more] = polluted.flatMap(w => w.pollution ?? [])
@@ -568,7 +594,7 @@ function chooseWitness(
     case 'live_effect': {
       const { caseLead, snapshot } = witness
       const shown = shownSiblingsOf({ lead: caseLead, snapshot, observedDenials })
-      const suspectedGrants = suspectedGrantsOn(witness, settled)
+      const suspectedGrants = suspectedGrantsOn(witness, settled, input.authority)
       return {
         ...{ kind: 'argued', witness, settled: thinWire },
         ...{ observedDenials, shown, suspectedGrants },

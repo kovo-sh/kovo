@@ -39,7 +39,7 @@ import type {
   SurfaceCoverage,
   UnvisitedGraphTally,
 } from './seam-surface-adapter.ts'
-import { renderOpenWorkCounts, type OpenWorkCounts } from './surface-rows.ts'
+import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
@@ -371,9 +371,10 @@ function labCopySegment(copy: LabCopyState): RootFooterSegment[] {
   }
 }
 
-/** `open_work(untried_2xx_writes=<n> ...)`: what is left to try, elided once nothing is. */
-function openWorkSegment(counts: OpenWorkCounts): RootFooterSegment[] {
-  const work = renderOpenWorkCounts(counts)
+/** `open_work(untried_2xx_writes=<n> ...)`: what is left to try, open leads included, elided once nothing is. */
+function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSegment[] {
+  const openLeadsCount = splitTotal(openLeads) + openLeads.untagged
+  const work = renderOpenWorkCounts({ ...surface.openWork, openLeadsCount })
   return work === null ? [] : [{ key: 'open_work', text: `open_work(${work})` }]
 }
 
@@ -430,7 +431,7 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
     ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
     ...unvisitedGraph(f.surface.codeGraph),
-    ...openWorkSegment(f.surface.openWork),
+    ...openWorkSegment(f),
     ...(f.routeCoverageFile === null
       ? []
       : [{ key: 'route_coverage' as const, text: `route_coverage=${f.routeCoverageFile}` }]),
@@ -450,12 +451,18 @@ export interface RootFooterDeltaState {
 }
 
 /**
- * The segments every delta repeats unchanged: a lab copy still being prepared, what is left to try, while anything is,
- * and the file behind the counts.
+ * The segments every delta repeats unchanged: a lab copy still being prepared, the open-surface counts while they are not
+ * zero (a zero one renders no segment), and the file behind them. The two that also name their rows (`open_leads`,
+ * `unproved_delete_beside_collection_403`) are stated on change; `open_work` repeats their counts.
  */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
     case 'lab_copy':
+    case 'unproved_source_routes':
+    case 'unproved_cross_persona_2xx':
+    case 'unproved_single_persona_2xx':
+    case 'unproved_redirect_only':
+    case 'unsent_mutating_ops':
     case 'open_work':
     case 'route_coverage':
       return true
@@ -470,7 +477,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do `open_work` and the
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the open-surface counts, the
  * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
  * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */

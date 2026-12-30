@@ -292,9 +292,9 @@ describe('an operation answered only by a redirect', () => {
         ['POST /served-write', 'single_persona_write_unproved'],
         ['POST /moved-write', 'redirected_write_unproved'],
         ['GET /served', 'single_persona_read_unproved'],
+        ['GET /moved', 'redirected_read_unproved'],
         ['GET /refused', 'unsent_read'],
         ['GET /unsent', 'unsent_read'],
-        ['GET /moved', 'redirected_read_unproved'],
       ],
     )
   })

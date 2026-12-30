@@ -66,6 +66,7 @@ import type {
   RouteLedgerFold,
   RouteLedgerTally,
   SurfaceCoverage,
+  SurfaceWorkCounts,
 } from './surface-rows.ts'
 import {
   hopSpellingOf,
@@ -79,6 +80,7 @@ import {
 } from './surface-spelling.ts'
 import { unprovedOperationsOf } from './unproved-operations.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
+import { workerWorkCountsOf, type WorkerScope } from './worker-open-work.ts'
 
 export { recordProveVerdict } from './prove-verdict-record.ts'
 export type {
@@ -90,6 +92,9 @@ export type {
   SurfaceOperationRow,
   UnvisitedGraphTally,
 } from './surface-rows.ts'
+
+/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row declares none). */
+type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -104,6 +109,10 @@ export interface RunSurfaceAdapterOptions {
   /** Receives each bound, unretired anomaly exactly once. */
   readonly onAnomaly: (anomaly: WireAnomaly) => void
 }
+
+/** `SurfaceSighting.locationCarriesValue` of a tapped hop. */
+const carriedValueOf = (hop: RouteHop | undefined): Pick<SurfaceAnswer, 'locationCarriesValue'> =>
+  hop?.redirectCarriesValue === true ? { locationCarriesValue: true } : {}
 
 /** Run-scoped: one per run, shared by every worker. */
 export class RunSurfaceAdapter {
@@ -165,11 +174,16 @@ export class RunSurfaceAdapter {
     this.settlement.settle(d)
   }
 
-  /** Record the plane's `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`) as `declared_spec` operations. */
-  seedDeclaredRoutes(rows: readonly NamedRoute[]): void {
+  /**
+   * Record the plane's `openapi-routes.jsonl` rows (`planeOpenapiRoutesOf`) as `declared_spec` operations, each with the
+   * request parameters its row declares.
+   */
+  seedDeclaredRoutes(rows: readonly DeclaredRoute[]): void {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
-      if (key !== null) this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
+      if (key === null) continue
+      this.ledger.recordParamSlots(key, r.paramSlots ?? [])
+      this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
@@ -256,6 +270,7 @@ export class RunSurfaceAdapter {
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs)) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
+      this.ledger.recordParamSlots(key, row.paramSlots)
       const published = publishedSpecKeyOf(key, row)
       if (this.publishedSpecOps.has(published)) continue
       this.publishedSpecOps.add(published)
@@ -395,6 +410,14 @@ export class RunSurfaceAdapter {
     })
   }
 
+  /** What one sub-worker leaves open of its own (`workerWorkCountsOf`). */
+  openWorkOf(worker: WorkerScope): SurfaceWorkCounts {
+    const { operations, mounts } = this.ledger.snapshot()
+    const anchored = this.ledger.anchoredFiles()
+    const dirs = this.codeGraph.dirRows(anchored) ?? []
+    return workerWorkCountsOf({ tally: this.tally(), operations, mounts, dirs }, worker)
+  }
+
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
     const snapshot = this.ledger.snapshot()
@@ -473,6 +496,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
+        ...carriedValueOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -522,6 +546,7 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
+      ...carriedValueOf(hop),
     }
     this.sight(identified.identity, by, hop)
   }

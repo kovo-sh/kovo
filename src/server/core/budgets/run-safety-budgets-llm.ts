@@ -160,6 +160,18 @@ export const LLM_REQUEST_DEFAULT_MAX_BYTES = 4 * 1024 * 1024
 export const SPAN_CLAIM_REQUEST_MAX_BYTES = LLM_REQUEST_DEFAULT_MAX_BYTES / 2
 
 /**
+ * How much of one recorded body the span-claim check reads inline: a shorter body is whole, a longer one shows this prefix
+ * and the excerpts around what the claims quote or the host planted. The check pays for every page in reasoning, and
+ * whole pages exhausted its output before it reported. Nothing is cut silently: each cut body counts what is not shown.
+ */
+// kovo-cap: physical:SPAN_CLAIM_INLINE_BODY_CHARS (counted per body as `hostOmittedCharacters`)
+export const SPAN_CLAIM_INLINE_BODY_CHARS = 4_096
+
+/** What an excerpt of a cut body shows on each side of the quote, and all a check re-asked after `length` reads inline. */
+// kovo-cap: physical:SPAN_CLAIM_EXCERPT_CONTEXT_CHARS (counted per body as `hostOmittedCharacters`)
+export const SPAN_CLAIM_EXCERPT_CONTEXT_CHARS = 256
+
+/**
  * The least output room a span-claim check asks the provider for (reasoning and its one `report_span_check` call share
  * it), whatever lower `maxTokens` its profile row stores. At a stored 16,384, half of one recorded run's checks were cut
  * mid-reasoning at exactly that count and reported nothing, while served ones already took up to 14,034. It is a floor:

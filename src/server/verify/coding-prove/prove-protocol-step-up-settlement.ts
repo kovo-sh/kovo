@@ -450,7 +450,7 @@ function shapeSessionElevation(
     throw new TypeError(
       'session_elevation: a receipt resolved unbound after every arm was found bound',
     )
-  const sealed = sealAuthJarTransition(core, state, { before, probe, after })
+  const sealed = sealAuthJarTransition(core, state, { before, ceremony: [probe], after })
   if (sealed.kind === 'unattested') {
     return {
       reasonCode: 'missing_protocol_state_custody',
@@ -458,6 +458,9 @@ function shapeSessionElevation(
       subGap: identitySubGap,
     }
   }
+  // A login replay with the persona's own credential is this effect's normal first factor, so it is counted, not refused.
+  if (sealed.fact.ceremonyCarriedVaultSecret)
+    core.onCounter?.('coding_prove.step_up.login_replay_sealed')
   const wrongFact = factLog.getExchange(wrong.exchangeId)
   const probeFact = factLog.getExchange(probe.exchangeId)
   if (!wrongFact) return unsealedTranscriptGap(wrong.exchangeId)

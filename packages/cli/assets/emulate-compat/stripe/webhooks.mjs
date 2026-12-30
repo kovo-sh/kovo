@@ -44,7 +44,7 @@ import { StripeError, newId, newestFirst, replaceEntries } from './params.mjs'
 export const DELIVERY = { retryDelaysMs: [1_000, 5_000, 25_000], timeoutMs: 10_000 }
 
 /** How much of an endpoint's answer a delivery keeps (`DeliveryAnswer.bodyChars` says how long it was). */
-const ANSWER_EXCERPT_CHARS = 600
+export const ANSWER_EXCERPT_CHARS = 600
 
 /** A signing secret as Stripe makes one. */
 const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`

@@ -8,6 +8,9 @@
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
  * fresh context, with `REPORT_FORMAT_REMINDER` after them, until `SWARM_EMPTY_RESPONSE_RETRIES` re-asks are spent. Every
  * other report is final at once: asking again would re-roll a verdict until it passes.
+ *
+ * A reply cut at the provider's output ceiling (`length`) spent its room on reading, so the same prompt would overflow
+ * again: it is re-asked once, with the compact projection of the probe. A second cut ends the check `decode_failed`.
  * A claim is held only while its call is live: an identical overlapping claim is refused `decode_failed`, and a failed,
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
@@ -24,7 +27,7 @@ import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
-  spanClaimUserMessageOf,
+  spanClaimPromptOf,
   type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
@@ -33,6 +36,7 @@ import {
   QUOTE_SOURCE_RULE,
   quotableTextsOf,
 } from '../verify/policy-corroboration/span-claim-quotes.ts'
+import type { ProbeProjection } from '../verify/policy-corroboration/span-claim-probe-fit.ts'
 import { orLimitEnd } from './review-failure.ts'
 
 /** The pi-ai `Tool` shape the turn driver declares (`{ name, description, parameters }`). */
@@ -55,12 +59,24 @@ export interface SpanClaimMessages {
   readonly quotable: () => readonly string[]
 }
 
+/** States the claims of `input`, with as much of each recorded body as `projection` shows. */
+export type SpanClaimMessagesOf<Input> = (
+  input: Input,
+  projection: ProbeProjection,
+) => SpanClaimMessages
+
 /** The check's messages over the attorney's argued facts. */
-export const judgedSpanClaimMessagesOf = (input: SpanClaimCheckInput): SpanClaimMessages => ({
-  system: SPAN_CLAIM_SYSTEM_PROMPT,
-  user: spanClaimUserMessageOf(input),
-  quotable: () => quotableTextsOf(input),
-})
+export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (
+  input,
+  projection,
+) => {
+  const { user, probeJson } = spanClaimPromptOf(input, projection)
+  return {
+    system: SPAN_CLAIM_SYSTEM_PROMPT,
+    user,
+    quotable: () => quotableTextsOf(input.citedSpans, probeJson),
+  }
+}
 
 /** Ends a re-asked check's user message. It states the reply's form alone, so it favors no verdict. */
 const REPORT_FORMAT_REMINDER = `\
@@ -71,6 +87,40 @@ const remindedOf = ({ user, ...rest }: SpanClaimMessages): SpanClaimMessages => 
   ...rest,
   user: `${user}\n\n${REPORT_FORMAT_REMINDER}`,
 })
+
+/** Ends the message of a check whose output ran out. It asks for a shorter answer alone, so it favors no verdict. */
+const OUTPUT_LIMIT_REMINDER = `\
+OUTPUT LIMIT: an earlier reply to this request ran out of output before its report was complete. Check each claim once and
+reply with exactly one ${SPAN_CLAIM_TOOL_NAME} tool call.`
+
+const shortenedOf = ({ user, ...rest }: SpanClaimMessages): SpanClaimMessages => ({
+  ...rest,
+  user: `${user}\n\n${OUTPUT_LIMIT_REMINDER}`,
+})
+
+/** What one reply came to: a finding, or an answer the provider cut before it settled one. */
+type Reply = SpanClaimFinding | { readonly kind: 'output_exhausted'; readonly detail: string }
+
+/**
+ * A finding of a cut reply stands only when it withholds: it names its evidence or its open claims. A cut `consistent` may
+ * have lost what would have followed it.
+ */
+function cutReplyOf(finding: SpanClaimFinding): Reply {
+  switch (finding.kind) {
+    case 'contradicted':
+    case 'not_established':
+      return finding
+    case 'consistent':
+      return { kind: 'output_exhausted', detail: 'output_exhausted: consistent (finish length)' }
+    case 'decode_failed':
+      return { kind: 'output_exhausted', detail: `output_exhausted: ${finding.detail}` }
+    default:
+      return assertNever(finding, 'SpanClaimFinding')
+  }
+}
+
+const settledOf = (reply: Reply): SpanClaimFinding =>
+  reply.kind === 'output_exhausted' ? { kind: 'decode_failed', detail: reply.detail } : reply
 
 type FiledReports = SwarmLlmResponse['toolCalls']
 
@@ -101,7 +151,7 @@ function findingOf(
  */
 export function liveSpanClaimCheckOf<Input>(
   llmOf: (tool: SpanClaimPiTool, signal: AbortSignal) => SwarmLlmPort,
-  messagesOf: (input: Input) => SpanClaimMessages,
+  messagesOf: SpanClaimMessagesOf<Input>,
 ): {
   readonly verify: (
     input: Input,
@@ -114,7 +164,7 @@ export function liveSpanClaimCheckOf<Input>(
     { system, user, quotable }: SpanClaimMessages,
     signal: AbortSignal,
     watch: FactCheckWatch,
-  ): Promise<SpanClaimFinding> => {
+  ): Promise<Reply> => {
     const res = await watch({ system, user }, () =>
       llmOf(SPAN_CLAIM_TOOL, signal).complete({
         messages: [
@@ -127,35 +177,43 @@ export function liveSpanClaimCheckOf<Input>(
       }),
     )
     const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-    return findingOf(reports, res.finishReason, quotable)
+    const finding = findingOf(reports, res.finishReason, quotable)
+    return res.finishReason === 'length' ? cutReplyOf(finding) : finding
   }
   const check = async (
     input: Input,
     signal: AbortSignal,
     watch: FactCheckWatch,
   ): Promise<SpanClaimFinding> => {
-    const messages = messagesOf(input)
+    let messages = messagesOf(input, 'standard')
+    let projection: ProbeProjection = 'standard'
     const claim = JSON.stringify([messages.system, messages.user])
     if (live.has(claim))
       return { kind: 'decode_failed', detail: 'an identical span claim is already being checked' }
     live.add(claim)
     try {
-      let finding = await ask(messages, signal, watch)
+      let reply = await ask(messages, signal, watch)
       for (let retry = 0; retry < SWARM_EMPTY_RESPONSE_RETRIES; retry += 1) {
-        switch (finding.kind) {
+        switch (reply.kind) {
           case 'consistent':
           case 'contradicted':
           case 'not_established':
-            return finding
+            return reply
           case 'decode_failed':
-            if (signal.aborted) return finding
-            finding = await ask(remindedOf(messages), signal, watch)
+            if (signal.aborted) return reply
+            reply = await ask(remindedOf(messages), signal, watch)
+            break
+          case 'output_exhausted':
+            if (signal.aborted || projection === 'compact') return settledOf(reply)
+            projection = 'compact'
+            messages = shortenedOf(messagesOf(input, projection))
+            reply = await ask(messages, signal, watch)
             break
           default:
-            return assertNever(finding, 'SpanClaimFinding')
+            return assertNever(reply, 'Reply')
         }
       }
-      return finding
+      return settledOf(reply)
     } finally {
       live.delete(claim)
     }

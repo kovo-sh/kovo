@@ -10,10 +10,13 @@
  *                                                         `#jsonrpc:` / `#msg:`) is part of the identity, so distinct
  *                                                         operations on one transport never collide or supersede
  *                                                         each other.
+ *   dispatched   `POST /index.php?action=edit`            the front-controller query (`dispatchQueryOf`) names the
+ *                                                         handler, so two handlers of one script never share a key; any
+ *                                                         other query (`?sort=`, a REST path's own) is left out.
  *
  * The operation a prover or explorer surface names (`--op`, `kovo-board lead --route`, source routes, confirmations) is
- * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. It keeps the
- * `?dispatch` query the persisted lead key above drops.
+ * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. Both
+ * read the `?dispatch` query through the same `dispatchQueryOf`.
  *
  * Pure (core layer): route normalizers, the dispatch-query reader and the canonical operation-key primitives only.
  */
@@ -47,8 +50,8 @@ export type { CanonicalOperationKey }
 
 declare const LEAD_OPERATION_KEY: unique symbol
 /**
- * The persisted lead identity `METHOD /template[#opId]`. Never a {@link CanonicalOperationKey}: that one keeps the
- * `?dispatch` query and folds digit-bearing words, so one operation may read differently under the two.
+ * The persisted lead identity `METHOD /template[?dispatch][#opId]`. Never a {@link CanonicalOperationKey}: that one folds
+ * digit-bearing words, so one operation may read differently under the two.
  */
 export type LeadOperationKey = string & { readonly [LEAD_OPERATION_KEY]: true }
 
@@ -78,8 +81,16 @@ const isUndecodedKey = (operationKey: string): boolean =>
 export const leadPathTemplateOf = (rawPath: string): CanonicalRouteTemplate =>
   normalizeRouteTemplate(splitOperationSuffix(rawPath).path, { literalDigitBearingWords: true })
 
+/** The dispatch query a recorded path names its handler by (`''`: none, or no rooted path). */
+function leadDispatchOf(method: string, rawPath: string): string {
+  const { path } = splitOperationSuffix(rawPath)
+  if (!path.startsWith('/')) return ''
+  const template = normalizePathTemplate(foldHostMarkers(path))
+  return hostFreeQueryOf(path, template, url => dispatchQueryOf(method, url))
+}
+
 /**
- * THE lead route key: `METHOD /template[#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
+ * THE lead route key: `METHOD /template[?dispatch][#opId]`. `disc` alone decides the suffix; a `#<opId>` carried by `rawPath` is
  * ignored. A `multiplexed` opId of no known protocol shape is `undecoded`, never a silent REST key.
  */
 export function canonicalRouteKeyOf(
@@ -87,7 +98,7 @@ export function canonicalRouteKeyOf(
   rawPath: string,
   disc: OperationDiscriminator,
 ): LeadOperationKey {
-  const shaped = leadPathTemplateOf(rawPath)
+  const shaped = `${leadPathTemplateOf(rawPath)}${leadDispatchOf(method, rawPath)}`
   switch (disc.kind) {
     case 'rest':
       return leadKeyOf(mintOperationKey({ method, endpoint: shaped }))
@@ -190,7 +201,7 @@ export function canonicalizeLeadOperationKey(operationKey: string): string {
 
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
- * covers a different one, nor an opId-less key on the same transport), same segment count, and every segment of
+ * covers a different one, nor an opId-less key on the same transport), same dispatch query (likewise), same segment count, and every segment of
  * `templateOp` either `:id` or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
  * unread bodies on one endpoint may be two operations.
  */
@@ -203,8 +214,11 @@ export function leadOperationKeyCovers(templateOp: string | null, concreteOp: st
   const tp = splitOperationSuffix(t.path)
   const cp = splitOperationSuffix(c.path)
   if (tp.opId !== cp.opId) return false
-  const ts = tp.path.split('/'),
-    cs = cp.path.split('/')
+  const [tr = '', tq = ''] = tp.path.split('?', 2)
+  const [cr = '', cq = ''] = cp.path.split('?', 2)
+  if (tq !== cq) return false
+  const ts = tr.split('/'),
+    cs = cr.split('/')
   return ts.length === cs.length && ts.every((seg, i) => seg === ':id' || seg === cs[i])
 }
 

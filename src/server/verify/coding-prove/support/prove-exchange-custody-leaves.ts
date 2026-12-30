@@ -23,13 +23,13 @@ import { formattedDrawOf, type ProveCanaryFormat } from '../prove-mint-formats.t
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { assertNever } from '../../../run-status.ts'
 import { isRedirectStatus } from '../../../boundary/egress/gateway-headers.ts'
-import { decodedRequestOf, isHttp2xx } from '../prove-request-targets.ts'
+import { decodedRequestOf, isHttp2xx, type DecodableRequest } from '../prove-request-targets.ts'
 
 /**
  * The canonical protocol operation identity of a recorded exchange (`POST /graphql#gql:query:<op>`,
  * `POST /x#next-action:<id>`, `METHOD /path` for REST): multiplexed endpoints never collapse distinct operations.
  */
-export const proveOperationKeyOf = (ex: RecordedProveExchange): string =>
+export const proveOperationKeyOf = (ex: DecodableRequest): string =>
   decodedRequestOf(ex).operationKey
 
 /**

@@ -21,8 +21,9 @@ import { writeFileDurable } from './durable-write.mjs'
 /**
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
  * @typedef {{ cert: string, key: string }} PemPair a PEM certificate and its PKCS#8 PEM private key
- * @typedef {{ composeService: string, hosts: string[], cert: string, key: string }} FakeLeaf the leaf one Emulate
- *   sidecar serves for the vendor `hosts` it fakes
+ * @typedef {{ composeService: string, hosts: string[], cert: string, key: string, files: { path: string, content: string }[] }}
+ *   FakeLeaf the leaf one sidecar serves for the vendor `hosts` it fakes; `files`: what else it gets read-only beside it, for a
+ *   service that is no image of its own (`lab-firebase.mjs`)
  * @typedef {{ kind: 'off' }
  *   | { kind: 'on', routes: FakeRoute[], caPem: string, bundlePem: string, leaves: FakeLeaf[] }} TransparentPlan
  *   `off`: no vendor is faked, so no CA is created or mounted. `bundlePem`: the public roots of the CLI's Node runtime
@@ -278,7 +279,7 @@ export function planTransparentMode(home, project, routes, now) {
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([composeService, hosts]) => {
       const sorted = [...new Set(hosts)].sort()
-      return { composeService, hosts: sorted, ...ensureLeaf(home, project, ca, composeService, sorted, now) }
+      return { composeService, hosts: sorted, ...ensureLeaf(home, project, ca, composeService, sorted, now), files: [] }
     })
   const bundlePem = `${[...rootCertificates, ca.cert.trim()].join('\n')}\n`
   return { kind: 'on', routes, caPem: ca.cert, bundlePem, leaves }

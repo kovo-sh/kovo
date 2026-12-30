@@ -8,7 +8,6 @@
  */
 import { REDACTED } from '../../../secret-redaction.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { decodeRecordedBody } from '../../core/http/body-observation.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { htmlFormScopes, htmlWireValues } from '../../core/http/html-wire-codec.ts'
@@ -17,7 +16,6 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
 import { statusFramesNoContent } from '../../kernel/evidence-view/wire-completeness.ts'
 import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
-import { textMultipartOf } from '../../kernel/support/request-plane-diffs.ts'
 import { namesToken } from '../../kernel/support/response-leaves.ts'
 import {
   handleUniverseOf,
@@ -42,6 +40,7 @@ import {
   type DeclaredRouteReader,
 } from './declared-route-words.ts'
 import { argumentReadingsOf } from './exact-object-args.ts'
+import { formPartsOf } from './form-part-values.ts'
 import { readsAsIssued } from './issued-capability.ts'
 import { perFact } from './per-fact-memo.ts'
 import { responseLeavesOf } from './wire-answer.ts'
@@ -151,25 +150,29 @@ function jsonScalarsOf(value: unknown): readonly string[] | null {
   }
 }
 
-/**
- * Every field of a declared `multipart/form-data` body, and what a field that holds a JSON document shows (none: another
- * media type). `null`: a part is a file or no plain text, or the envelope is cut, unrecorded or has more than one reading.
- */
-function formPartValuesOf(f: KisFact): readonly string[] | null {
-  if (!hasMediaType(f.requestHeaders, 'multipart/form-data')) return []
-  const { requestBody: body } = f
-  if (typeof body !== 'string' || body.includes('\uFFFD')) return null
-  if (decodeRecordedBody(body).kind !== 'text') return null
-  const form = textMultipartOf(headerCI(f.requestHeaders, 'content-type'), body)
+/** Every value a multipart form presents, a field that holds a JSON document read as one too. `null`: `formPartsOf`. */
+function formValuesOf(f: KisFact): Presented | null {
+  const form = formPartsOf(f)
   if (form === null) return null
   const values: string[] = []
-  for (const { value } of form.parts) {
+  for (const value of [...form.fields, ...form.files]) {
     const parsed = parseJsonSafe(value)
     const scalars = parsed.ok ? jsonScalarsOf(parsed.value) : []
     if (scalars === null) return null
-    values.push(value, ...scalars)
+    values.push(...scalars)
   }
-  return values
+  return {
+    values: new Set([...form.fields, ...values]),
+    files: form.files.flatMap(raw => [raw, percentDecode(raw)]).map(raw => raw.toLowerCase()),
+  }
+}
+
+/** What one request presents. */
+interface Presented {
+  /** Whole values, folded. */
+  readonly values: ReadonlySet<string>
+  /** The folded bytes of its file parts: a value may sit anywhere inside one, and nothing says which values do. */
+  readonly files: readonly string[]
 }
 
 /** Every query value a request sent, recorded beside its path or on it. A bare `?token` is itself the value. */
@@ -180,25 +183,26 @@ const queryValuesOf = perFact((f): readonly string[] => {
 })
 
 /** What a request presents beside its path and what its query values name as links (`presentedValuesOf`). */
-const presentedBesidePathOf = perFact((f): readonly string[] | null => {
+const presentedBesidePathOf = perFact((f): Presented | null => {
   const args = objectArgsOf(f, decodedRequestOf(f))
   const leaves = args === null ? null : argumentReadingsOf(args)
-  const formParts = formPartValuesOf(f)
-  if (leaves === null || formParts === null) return null
+  const form = formValuesOf(f)
+  if (leaves === null || form === null) return null
   const headers = Object.entries(f.requestHeaders ?? {}).flatMap(([name, value]) =>
     isTransportHeaderKey(name) ? [] : headerValuesOf(String(value)),
   )
   const query = queryValuesOf(f)
   // The decoded arguments repeat the query: such a leaf is read as the query value it is.
   const sent = [...leaves.values()].flat().filter(v => !query.includes(v.trim()))
-  return [
+  const values = [
     ...query.map(v => v.toLowerCase()),
-    ...[...headers, ...sent, ...formParts].flatMap(wholeValuesOf),
+    ...[...headers, ...sent, ...form.values].flatMap(wholeValuesOf),
   ]
+  return { values: new Set(values), files: form.files }
 })
 
 /** What one request presents, by the links it was read with: its own, and what the declared routes leave of them. */
-const presentedByLinksOf = perFact(() => new Map<string, ReadonlySet<string> | null>())
+const presentedByLinksOf = perFact(() => new Map<string, Presented | null>())
 
 /**
  * Every whole value a request presents: path segments, decoded query and body leaves, and non-transport header values
@@ -209,14 +213,19 @@ function presentedValuesOf(
   f: KisFact,
   path = f.path,
   queryLinks = queryValuesOf(f),
-): ReadonlySet<string> | null {
+): Presented | null {
   const byLinks = presentedByLinksOf(f)
   const key = JSON.stringify([path, queryLinks])
   const known = byLinks.get(key)
   if (known !== undefined) return known
   const beside = presentedBesidePathOf(f)
   const presented =
-    beside === null ? null : new Set([path, ...queryLinks].flatMap(linkValuesOf).concat(beside))
+    beside === null
+      ? null
+      : {
+          values: new Set([...[path, ...queryLinks].flatMap(linkValuesOf), ...beside.values]),
+          files: beside.files,
+        }
   byLinks.set(key, presented)
   return presented
 }
@@ -314,7 +323,7 @@ const shownAnswerOf = perFact((f): ShownAnswer => {
       v => v.includes(REDACTED) || (showsSealedCredential(v) && !sent.includes(v)),
     ),
     mayRedeem: v =>
-      opaqueRun(v) && !isSignedShortInt(v) && !isBareOrigin(v) && own?.has(v) !== true,
+      opaqueRun(v) && !isSignedShortInt(v) && !isBareOrigin(v) && own?.values.has(v) !== true,
   }
 })
 
@@ -340,7 +349,7 @@ const issuedValuesOf = perFact((f): IssuedValues => {
 /** What a read presents beside the words its declared route spells out. */
 const presentedByOf =
   (routes: DeclaredRouteReader) =>
-  (read: KisFact): ReadonlySet<string> | null =>
+  (read: KisFact): Presented | null =>
     presentedValuesOf(
       read,
       pathWithoutDeclaredWords(read, routes),
@@ -374,18 +383,29 @@ function handoverClauseOf(
     const mayPresentHidden = (read: KisFact): boolean => {
       if (read.actorPersona && f.actorPersona && read.actorPersona !== f.actorPersona) return false
       const presented = presentedBy(read)
-      return presented === null || [...presented].some(mayRedeem)
+      if (presented === null || presented.files.length > 0) return true
+      return [...presented.values].some(mayRedeem)
     }
     if (!isInertFormPage(f) || reads.some(mayPresentHidden)) return 'hidden_value_shown'
   }
   return presentedClauseOf(f, reads, presentedBy, mayRedeem)
 }
 
+/** `v` without the punctuation around it (a code that ends a sentence). */
+function bareWordOf(v: string): string {
+  const isMark = (ch: string | undefined): boolean =>
+    ch !== undefined && ch.toLowerCase() === ch.toUpperCase() && !(ch >= '0' && ch <= '9')
+  let [from, to] = [0, v.length]
+  while (from < to && isMark(v[from])) from += 1
+  while (to > from && isMark(v[to - 1])) to -= 1
+  return v.slice(from, to)
+}
+
 /** Whether one of `reads` presents a value `f` showed, or cannot be read whole while `f` showed one that could redeem. */
 function presentedClauseOf(
   f: KisFact,
   reads: readonly KisFact[],
-  presentedBy: (read: KisFact) => ReadonlySet<string> | null,
+  presentedBy: (read: KisFact) => Presented | null,
   mayRedeem: (v: string) => boolean,
 ): 'unreadable_read' | 'shown_value_presented' | null {
   const { whole, texts } = issuedValuesOf(f)
@@ -397,32 +417,59 @@ function presentedClauseOf(
     const isShown = (v: string): boolean =>
       (whole.has(v) || (mayRedeem(v) && texts.some(t => namesToken(t, v)))) &&
       (!isForeign || readsAsIssued(v))
-    if ([...presented].some(isShown)) return 'shown_value_presented'
+    if ([...presented.values].some(isShown)) return 'shown_value_presented'
+    const inFile = (v: string): boolean =>
+      mayRedeem(v) &&
+      (!isForeign || readsAsIssued(v)) &&
+      presented.files.some(file => file.includes(v))
+    if (presented.files.length > 0 && [...whole].some(v => inFile(v) || inFile(bareWordOf(v))))
+      return 'shown_value_presented'
   }
   return null
 }
 
 /**
- * No recorded value ties `f` to `read`, whatever universe each ran on: the request of `f` can be read whole, and its answer
- * handed `read` nothing it sent. An exchange that cannot be read whole may hide a tie (fail closed).
+ * No recorded value ties `f` to `read`, whatever universe each ran on: the request of `f` can be read whole (a file it
+ * uploaded cannot), and its answer handed `read` nothing it sent. An exchange that cannot be read whole may hide a tie (fail closed).
  */
 export const handedNothingTo = (f: KisFact, read: KisFact, routes: DeclaredRouteReader): boolean =>
-  presentedValuesOf(f) !== null && handoverClauseOf(f, [read], routes) === null
+  presentedValuesOf(f)?.files.length === 0 && handoverClauseOf(f, [read], routes) === null
 
 /** A value the seal hid without a fingerprint, or one inside a text no seal could decode: it equals no recorded value. */
 const isIncomparable = (v: string): boolean =>
   v.includes(REDACTED) || (showsSealedCredential(v) && v.includes('%'))
 
 /**
+ * The values the state of `read` had itself issued before `read` was sent: an earlier exchange of one attested state (its own
+ * fork, or the live target it was copied from) showed each, and had not sent it.
+ */
+function knownTo(
+  read: KisFact,
+  reads: readonly KisFact[],
+  isBefore: (a: KisFact, b: KisFact) => boolean,
+): ReadonlySet<string> {
+  const at = stateUniverseOf(read)
+  const isOwnState = (r: KisFact): boolean => {
+    const from = stateUniverseOf(r)
+    if (at.kind === 'unattested' || from.kind === 'unattested') return false
+    return from.kind === 'canonical' || sameUniverse(from, at)
+  }
+  const issuers = reads.filter(r => r !== read && isOwnState(r) && isBefore(r, read))
+  return new Set(issuers.flatMap(r => [...issuedValuesOf(r).whole]))
+}
+
+/**
  * `f` ran on a lab fork every one of `reads` is attested off, its answer shows a value the capsule seal hid, and none of
  * `reads`, whoever sent it, presented that value or any other `f` showed. A sealed value keeps one fingerprint across a
  * capsule, so it is compared like a readable one. A placeholder (`[redacted]`) equals nothing: beside one, a read that
- * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole.
+ * presents any value of unknown source that could have been issued may present it, as may one that cannot be read whole or
+ * uploads a file. An id the read's own state had already shown (`knownTo`) has a source.
  */
 export function hidValueNonePresented(
   f: KisFact,
   reads: readonly KisFact[],
   routes: DeclaredRouteReader,
+  isBefore: (a: KisFact, b: KisFact) => boolean,
 ): boolean {
   const shown = shownAnswerOf(f)
   if (shown.kind === 'hands_on' || !shown.hidesValue || !ranOnForeignFork(f, reads)) return false
@@ -433,15 +480,14 @@ export function hidValueNonePresented(
   const sealed = [...issuedValuesOf(f).whole].filter(showsSealedCredential)
   return reads.every(read => {
     const presented = presentedBy(read)
-    return (
-      presented !== null &&
-      ![...presented].some(
-        v =>
-          mayRedeem(v) &&
-          (isIncomparable(v) ||
-            sealed.some(s => v.includes(s)) ||
-            (hidesIncomparable && readsAsIssued(v))),
-      )
+    if (presented === null || presented.files.length > 0) return false
+    const known = hidesIncomparable ? knownTo(read, reads, isBefore) : new Set<string>()
+    return ![...presented.values].some(
+      v =>
+        mayRedeem(v) &&
+        (isIncomparable(v) ||
+          sealed.some(s => v.includes(s)) ||
+          (hidesIncomparable && readsAsIssued(v) && !known.has(v))),
     )
   })
 }

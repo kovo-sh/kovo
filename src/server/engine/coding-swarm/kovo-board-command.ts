@@ -484,7 +484,7 @@ function leadFlagsOf(tail: readonly string[]): LeadFlags | string {
   return { origin: null, route, routePath, oracle, at, words: tail.slice(i) }
 }
 
-/** `kovo-board route`: the whole batch, or exit 2 naming every refused row. */
+/** `kovo-board route`: the valid rows, each refused one named beside them; exit 2 when none is valid. */
 function registerSourceRoutes(
   sources: SourceRouteSink,
   workerId: string,
@@ -493,16 +493,18 @@ function registerSourceRoutes(
   const r = sources.registerRoutes(workerId, batch)
   if (r.kind === 'refused')
     return boardUsageError(
-      ['kovo-board route: nothing was registered (fix and resend the batch)', ...r.reasons].join(
-        '\n',
-      ),
+      ['kovo-board route: nothing was registered (fix and resend)', ...r.reasons].join('\n'),
     )
   const known = r.known === 0 ? '' : `, ${r.known} already registered`
+  const refused =
+    r.refusedRows.length === 0
+      ? ''
+      : `\n${[`${r.refusedRows.length} row(s) refused (fix and resend only these)`, ...r.refusedRows].join('\n')}`
   return {
     exitCode: 0,
     text:
       `registered ${r.added} source-attested route(s)${known} -> ${KOVO_SHARED_DIR}/${SOURCE_ROUTES_FILE} ` +
-      `(route_ledger=${r.discovered}d/${r.wireSent}s)`,
+      `(route_ledger=${r.discovered}d/${r.wireSent}s)${refused}`,
   }
 }
 

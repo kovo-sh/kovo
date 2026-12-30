@@ -51,7 +51,7 @@ type Shown = CaseBody & { readonly hostOmittedCharacters?: number }
 const literalReader = (needed: string, seen: { user: string; probe: SpanClaimProbe }[]) =>
   ({
     verify: async input => {
-      const { user } = judgedSpanClaimMessagesOf(input)
+      const { user } = judgedSpanClaimMessagesOf(input, 'standard')
       const probe = JSON.parse(user.slice(user.lastIndexOf('\nPROBE\n') + 7)) as SpanClaimProbe
       seen.push({ user, probe })
       const response: Shown = probe.response
@@ -69,11 +69,11 @@ const literalReader = (needed: string, seen: { user: string; probe: SpanClaimPro
   }) satisfies SpanClaimCheck
 
 const CASES = [
-  { name: 'many prior pages', page: pageOf(24_000), priors: 150, shown: 'full' },
-  { name: 'one page over the request limit', page: pageOf(3_000_000), priors: 0, shown: 'cut' },
+  { name: 'many prior pages', page: pageOf(24_000), priors: 150 },
+  { name: 'one page over the request limit', page: pageOf(3_000_000), priors: 0 },
 ] as const
 
-for (const { name, page, priors, shown } of CASES)
+for (const { name, page, priors } of CASES)
   for (const [claim, needed, judged] of [
     ['a false claim about the end of the response is withheld', 'visibility: private', 0],
     ['a claim the shown bytes confirm is judged', HEAD, 1],
@@ -89,7 +89,7 @@ for (const { name, page, priors, shown } of CASES)
       assert.equal(seen.length, 1)
       const { user, probe } = seen[0]!
       assert.match(user, /The host shows at most the first \d+ characters/)
-      assert.equal(probe.response.kind, shown)
+      assert.equal(probe.response.kind, 'cut')
       const own = probe.timeline.filter(step => step.slot !== 'prior')
       const probeStep = own.find(step => step.slot === 'probe')
       assert.ok(probeStep !== undefined && 'same_as_top_level_probe' in probeStep)
