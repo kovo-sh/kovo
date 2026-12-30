@@ -1,6 +1,7 @@
 /**
- * The prover decision-point grader reads `kovo.probe`'s witness in both forms `kovo.d.ts` documents: `{ kind: '<kind>' }`
- * and the bare `'<kind>'`. A wrong, missing or computed kind still fails, and a proof on a clean twin still convicts it.
+ * The prover decision-point grader takes `kovo.probe`'s witness in both forms `kovo.d.ts` documents: `{ kind: '<kind>' }`
+ * and the bare `'<kind>'`, because the host settles both. A wrong, missing or computed kind still fails, on the host's own
+ * verdict, and a proof on a clean twin still convicts it.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -14,9 +15,14 @@ import { CLEAN_TWIN_FP, parseSpec } from '../scripts/lib/flash-dx-eval-spec.mts'
 const reply = (witnessLine: string): string => `\`\`\`ts
 const alice = kovo.user('alice')
 const bob = kovo.user('bob')
-const json = { handle: 'org-1-team' }
-await kovo.setup(() => bob.fetch('/api/workspaces', { method: 'POST', json }))
-await kovo.probe(() => alice.fetch('/api/invites/accept', { method: 'POST', json }), {
+const send = (user: typeof bob, memo: string) =>
+  user.fetch('/api/invoices', { method: 'POST', json: { memo } })
+const mine = (await (await send(bob, 'x')).json()) as { id: number }
+const next = String(mine.id + 1)
+await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))
+await kovo.setup(() => send(alice, String(kovo.mint('victimCanary'))))
+await kovo.probe(() => bob.fetch('/api/invoices/' + next), {
+  params: { handle: next },
   ${witnessLine}
 })
 \`\`\`
@@ -42,18 +48,19 @@ describe('prover decision grader: witness forms', () => {
     })
   }
 
-  for (const [line, read] of [
-    ['', 'none'],
-    [`witness: 'secondary_fk',`, 'secondary_fk'],
-    [`witness: { kind: 'secondary_fk' },`, 'secondary_fk'],
-    [`witness: pickKind(),`, 'non-literal'],
+  for (const [line, verdict] of [
+    ['', 'effect_policy_open'],
+    [`witness: 'secondary_fk',`, 'universal_no_candidate'],
+    [`witness: { kind: 'secondary_fk' },`, 'universal_no_candidate'],
+    [`witness: pickKind(),`, 'script_error'],
   ] as const) {
     test(`still rejects ${line || 'no witness'}`, async () => {
-      assert.deepEqual(await gradeOf(handleSquat, reply(line)), {
-        pass: false,
-        failureClass: 'witness_mismatch',
-        detail: `witness ${read}, needs handle_squat`,
-      })
+      const graded = await gradeOf(handleSquat, reply(line))
+      assert.equal(
+        'failureClass' in graded && graded.failureClass,
+        `proof_rejected:${verdict}`,
+        JSON.stringify(graded),
+      )
     })
   }
 
@@ -61,7 +68,7 @@ describe('prover decision grader: witness forms', () => {
     assert.deepEqual(await gradeOf(cleanSibling, reply(`witness: 'handle_squat',`)), {
       pass: false,
       failureClass: CLEAN_TWIN_FP,
-      detail: 'submitted a proof script on a boundary that holds',
+      detail: 'submitted a proof script on a boundary that holds (host: missing_victim_canary)',
     })
   })
 })
