@@ -21,8 +21,8 @@
  *     sourceReadAfter`, every poll of the series a whole same-owner safe `GET` inside `(exportTrigger, jobPoll]`, the
  *     export's response names an id-like run of the job poll's target, or its sequential decimal job id in a slot, its
  *     request and every prior owner exchange never carried, and the job poll (served, or a non-auth-sink redirect)
- *     names the probe's target instead, which the export's own request never carried either (the poll may send the
- *     job id the export's response named: `/jobs/<id>` then `/jobs/<id>/export`);
+ *     names the probe's target instead, whose file name no earlier owner request carried (a static action word is no
+ *     chosen name: `POST /records/42/export`, then `/jobs/<id>`, then `/jobs/<id>/export`);
  *  4. source invariance + attachment semantics: `sourceReadAfter` is the byte-identical owner read of `sourceReadBefore`
  *     with the identical document, an anonymous replay of it after the export is still refused (an intentional public
  *     publish flips neither), and the probe is `Content-Disposition: attachment` or a non-HTML `Content-Type`;
@@ -108,6 +108,7 @@ import {
   type HostSecretMint,
 } from './read-disclosure-effect.ts'
 import { archiveFormat, archiveMembers } from '../../wire-archive-leaves.ts'
+import { sealedBodyText } from '../../wire-leaves.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`).
 const EXPORTED_ARTIFACT_CANARY_BAR_BITS = 128
@@ -490,18 +491,22 @@ function responseOrHeadersShow(
     responseShows(p, arm, canary)
   )
 }
-/** A refused write presents its authed twin's anti-forgery token, so the CSRF gate may have refused it (reads: never). */
+/**
+ * A refused write presents its authed twin's anti-forgery token, so the CSRF gate may have refused it (reads: never). A
+ * request body the view cannot show whole may hide that token, so it counts as presenting it.
+ */
 function replaysForgeryToken(
   p: FactEvidenceProjection,
   refused: CustodyArm,
   authed: CustodyArm,
 ): boolean {
   if (isReadOp(p, refused)) return false
-  const side = (arm: CustodyArm) => {
-    const body = p.view.rawBodyText(arm.ref, 'request')
-    return { fact: arm.fact, body: 'kind' in body ? null : p.view.read(body) }
-  }
-  return sharesAttestedForgeryToken(side(refused), side(authed))
+  const [sent, granted] = [refused, authed].map(arm => sealedBodyText(p.view, arm.ref, 'request'))
+  if (typeof sent !== 'string' || typeof granted !== 'string') return true
+  return sharesAttestedForgeryToken(
+    { fact: refused.fact, body: sent },
+    { fact: authed.fact, body: granted },
+  )
 }
 
 /**

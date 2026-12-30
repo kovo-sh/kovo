@@ -5,17 +5,8 @@
  * invariance, the anti-capability-URL entropy law, the C1 grant window, and the capability-free request-plane law,
  * judged on the round's ONE sealed fact projection.
  */
-import {
-  parseWireJsonText,
-  readSpelledLeaf,
-  spelledJsonReading,
-} from '../../../core/json/wire-json.ts'
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
-import {
-  boundedCanonicalEqual,
-  leafVisitor,
-  walkJsonBounded,
-} from '../../support/bounded-json-walk.ts'
+import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
 import { isDecimalIntKey } from '../../support/carries-token.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
@@ -101,43 +92,29 @@ function isStaticSegment(segment: string): boolean {
   }
   return segment !== ''
 }
-/** A final segment an earlier request may have chosen as a file name: no static action word (`csv`), and no id. */
+/** A final segment an earlier request may have chosen as a file name: no static action word (`csv`), no short number. */
 const mayBeChosenName = (segment: string): boolean =>
-  !isStaticSegment(segment) && !isDecimalIntKey(segment) && !isValidBaselineObjectId(segment)
-const pathOf = (arm: CustodyArm): string => arm.fact.pathAndQuery.split('?')[0]!.split('#')[0]!
-/**
- * Both requests are sent to one address of the app, so its `last` segment is no name either chose: one exact target
- * (`POST`, then `GET`, `/records/42/export`), or, for a static action word, one that differs only in its query
- * (`/export?format=csv`). It only tells a route word from a chosen name; it pairs no control with the probe.
- */
-const sameTarget = (a: CustodyArm, b: CustodyArm, last: string): boolean => {
-  const address = (arm: CustodyArm) => (isStaticSegment(last) ? pathOf(arm) : arm.fact.pathAndQuery)
-  return a.fact.origin === b.fact.origin && address(a) === address(b)
-}
+  !isStaticSegment(segment) && !isDecimalIntKey(segment)
 /** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
 const isPathChar = (c: number): boolean =>
   c >= 128 || asciiAlnum(c) || [37, 45, 46, 47, 95, 126].includes(c)
-/** Where `text` spells the whole `path` (never a longer path around it), alone or right after its own `origin`. */
-function wholePathsAt(text: string, origin: string, path: string): number[] {
-  const out: number[] = []
+/** `text` spells the whole `path` (never a longer path around it), alone or right after its own `origin`. */
+function namesWholePath(text: string, origin: string, path: string): boolean {
   for (let i = text.indexOf(path); i >= 0; i = text.indexOf(path, i + 1)) {
     if (isPathChar(text.charCodeAt(i + path.length))) continue
-    const ownOrigin = i >= origin.length && text.startsWith(origin, i - origin.length)
-    if (ownOrigin || !isPathChar(text.charCodeAt(i - 1))) out.push(i)
+    if (!isPathChar(text.charCodeAt(i - 1))) return true
+    if (i >= origin.length && text.startsWith(origin, i - origin.length)) return true
   }
-  return out
+  return false
 }
-const namesWholePath = (text: string, origin: string, path: string): boolean =>
-  wholePathsAt(text, origin, path).length > 0
 
 /**
  * Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did;
  * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
- * penultimate segment is that id. No request that asked for the export (`trigger`, or the `queuedBy` a job poll answers
- * for, unless the file is served at that queued export's own target) and no `prior` owner response ever carried the
- * name, nor a `prior` request one that {@link mayBeChosenName}: a file name the owner chose is no mint (B6). The
- * queueing export's own response may name it: that is the same mint, so a job poll may send the id it asks about once
- * that response named it as the job ({@link exportedJobIds}).
+ * penultimate segment is that id. The answering request (`trigger`: the export, or a job poll) never carried the name
+ * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also carried by no `queuedBy` export
+ * a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). No owner request at all
+ * ever sent the penultimate id.
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
@@ -146,14 +123,13 @@ export function exportMintsTarget(
   queuedBy: readonly CustodyArm[],
   prior: readonly CustodyArm[],
 ): boolean {
-  const path = pathOf(probe)
+  const path = probe.fact.pathAndQuery.split('?')[0]!.split('#')[0]!
   const raw = path.split('/').filter(s => s !== '')
   const last = raw.at(-1)
   const decoded = last === undefined ? null : decodeComponentOrNull(last)
   if (last === undefined || decoded === null) return false
   const names = [...new Set([last, decoded])]
-  const asked = [trigger, ...queuedBy.filter(arm => !sameTarget(arm, probe, decoded))]
-  const requests = mayBeChosenName(decoded) ? [...asked, ...prior] : asked
+  const requests = mayBeChosenName(decoded) ? [trigger, ...queuedBy, ...prior] : [trigger]
   const headers = [
     ...(responseHeaders(p, trigger, 'location') ?? []),
     ...(responseHeaders(p, trigger, 'content-disposition') ?? []),
@@ -173,11 +149,10 @@ export function exportMintsTarget(
   const texts = json.kind === 'json' ? json.strings : [body]
   if (![...headers, ...texts].some(text => namesWholePath(text, probe.fact.origin, path)))
     return false
-  const polledJob = queuedBy.some(arm => exportedJobIds(p, arm, trigger, prior).includes(id))
   return [...new Set([parent, id])].every(
     n =>
       queuedBy.every(arm => !sendsNeedle(p, arm, idNeedle(n))) &&
-      (!sendsNeedle(p, trigger, idNeedle(n)) || polledJob) &&
+      !sendsNeedle(p, trigger, idNeedle(n)) &&
       prior.every(arm => !sendsNeedle(p, arm, idNeedle(n)) && !showsNeedle(p, arm, idNeedle(n))),
   )
 }
@@ -532,390 +507,72 @@ export function sendsChosenHeader(sender: CustodyArm): boolean {
   })
 }
 
-/** One place of the job poll's target that may hold the job id, and the resource words that place is addressed by. */
-interface JobSlot {
-  readonly id: string
-  /** A sequential decimal id: short enough to coincide with a count, so it needs an exact carrier. */
-  readonly decimal: boolean
-  readonly at:
-    | { readonly kind: 'path'; readonly index: number }
-    | { readonly kind: 'query'; readonly key: string }
-  readonly nouns: ReadonlySet<string>
-}
-
-/** One JSON scalar of the export's response under its nearest key (`''`: the document is the bare scalar or a list). */
-interface KeyedScalar {
-  readonly key: string
-  readonly value: string
-  readonly numeral: boolean
-}
-/** One link of a response header: its unresolved target and its lowercased relation types. */
-interface HeaderLink {
-  readonly href: string
-  readonly rels: readonly string[]
-}
-/** The export response's job-id carriers: its body, its ONE same-origin `Location` and its link headers, never another. */
-interface JobCarriers {
-  readonly from: URL
-  readonly target: URL
-  readonly located: URL | null
-  /** Its `Content-Location` and `Link` headers' links, and those headers' values on every `prior` response. */
-  readonly linked: readonly HeaderLink[]
-  readonly priorLinks: readonly string[]
-  /** Every address its `Location`, `Content-Location` and `Link` headers name, whatever the origin or relation. */
-  readonly addressed: readonly string[]
-  /** Ids of existing resources the export was asked about (`/records/42/export`): echoed back, they are no new job. */
-  readonly asked: ReadonlySet<string>
-  readonly body:
-    | { readonly kind: 'json'; readonly scalars: readonly KeyedScalar[] }
-    | { readonly kind: 'text'; readonly text: string }
-}
-
-const isUpper = (c: number): boolean => c >= 65 && c <= 90
-/** The resource a key's name may speak of: `jobId`, `job_uuid` and `job` all name a `job`; a bare `id` names `''`. */
-function keyNouns(key: string, decimal: boolean): string[] {
-  const name = runsOf(key).join('').toLowerCase()
-  const lengths = idWordLengths(name, decimal)
-  return lengths.length === 0 ? [name] : lengths.map(length => name.slice(0, -length))
-}
-/** The lengths of the identifier word `key` ends in: `id`, or, for an opaque value, `uid`, `uuid` and `guid` too. */
-function idWordLengths(key: string, decimal: boolean): number[] {
-  const lower = key.toLowerCase()
-  if (!lower.endsWith('id')) return []
-  if (decimal || !lower.endsWith('uid')) return [2]
-  return lower.endsWith('uuid') || lower.endsWith('guid') ? [2, 3, 4] : [2, 3]
-}
 /**
- * The key's own last word names an identifier (`id`, `task_id`, `taskID`; for an opaque value also `uuid`): a longer word
- * that merely ends in those letters (`paid`, `grid`, `VALID`) never does.
+ * Module doc, 3 (`async_poll`): the export's response names an id-like run of the job poll's target (a path segment, a
+ * query key or value, or a run of one) that neither the export's request nor any `prior` owner exchange carried; or it
+ * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) under the same freshness.
  */
-const isIdKey = (key: string, decimal: boolean): boolean =>
-  idWordLengths(key, decimal).some(length => {
-    const at = key.length - length
-    const before = key.charCodeAt(at - 1)
-    return !asciiAlnum(before) || (isUpper(key.charCodeAt(at)) && !isUpper(before))
-  })
-/** The key is nothing but an identifier word (`id`, `_id`, `uuid`): the id of the very resource the response describes. */
-function isBareIdKey(key: string): boolean {
-  const name = runsOf(key).join('')
-  return idWordLengths(name, false).includes(name.length)
-}
-/** The key opens with the slot's noun as whole words (`exportKey`, `job_ref`). */
-const opensWithNoun = (slot: JobSlot, key: string): boolean =>
-  [...key].some((_, i) => {
-    const c = key.charCodeAt(i)
-    const wordEnds = !asciiAlnum(c) || (isUpper(c) && !isUpper(key.charCodeAt(i - 1)))
-    return i > 0 && wordEnds && namesNoun(slot, key.slice(0, i))
-  })
-/** The singular names of a collection segment: `export-jobs` holds an `exportjob`, or a `job` (never the count `jobs`). */
-function collectionNouns(segment: string | undefined): string[] {
-  if (segment === undefined || !isStaticSegment(segment)) return []
-  const words = runsOf(segment).map(w => w.toLowerCase())
-  return words.flatMap((_, i) => {
-    const name = words.slice(i).join('')
-    if (!name.endsWith('s')) return [name]
-    return name.endsWith('es') ? [name.slice(0, -1), name.slice(0, -2)] : [name.slice(0, -1)]
-  })
-}
-
-/** The ids a target token spells: itself, or an opaque id before a representation suffix (`<uuid>.json`). */
-function slotIds(token: string): string[] {
-  const dot = token.lastIndexOf('.')
-  const stem = dot > 0 ? token.slice(0, dot) : token
-  const ids = isDecimalIntKey(token) || isValidBaselineObjectId(token) ? [token] : []
-  return stem !== token && isValidBaselineObjectId(stem) ? [...ids, stem] : ids
-}
-/** Every {@link JobSlot} of the job poll's target, path first (`null`: undecodable). */
-function jobSlots(p: FactEvidenceProjection, job: CustodyArm): JobSlot[] | null {
-  const segments = requestPathSegments(job.fact.pathAndQuery)
-  const pairs = p.view.queryPairs(job.ref)
-  if (segments === null || !pairs.ok) return null
-  const slot = (id: string, at: JobSlot['at'], nouns: readonly string[]): JobSlot => ({
-    id,
-    decimal: isDecimalIntKey(id) && !isValidBaselineObjectId(id),
-    at,
-    nouns: new Set(nouns.filter(n => n !== '')),
-  })
-  return [
-    ...segments.flatMap((segment, index) =>
-      slotIds(segment).map(id =>
-        slot(id, { kind: 'path', index }, collectionNouns(segments[index - 1])),
-      ),
-    ),
-    ...pairs.value.flatMap(([key, value]) =>
-      slotIds(value).map(id =>
-        slot(id, { kind: 'query', key }, [
-          ...keyNouns(key, false),
-          ...collectionNouns(segments.at(-1)),
-        ]),
-      ),
-    ),
-  ]
-}
-
-/** The JSON scalars of a body with their keys, each numeral as spelled (`null`: not one whole unambiguous document). */
-function keyedScalars(text: string): KeyedScalar[] | null {
-  const wire = parseWireJsonText(text)
-  if (wire.kind !== 'unique') return null
-  const out: KeyedScalar[] = []
-  const walk = walkJsonBounded(
-    spelledJsonReading(wire),
-    leafVisitor((v, key) => {
-      const leaf = typeof v === 'string' ? readSpelledLeaf(v) : null
-      if (leaf !== null)
-        out.push({ key, value: leaf.spelling, numeral: leaf.valueType === 'json_number' })
-    }),
-  )
-  return walk.kind === 'complete' ? out : null
-}
-/** The headers that link a response to another resource (`null`: unreadable). */
-function linkHeaders(
-  p: FactEvidenceProjection,
-  arm: CustodyArm,
-): { readonly at: readonly string[]; readonly links: readonly string[] } | null {
-  const at = responseHeaders(p, arm, 'content-location')
-  const links = responseHeaders(p, arm, 'link')
-  return at === null || links === null ? null : { at, links }
-}
-/**
- * The links of one RFC 8288 `Link` field value. Only an unquoted `,` or `;` outside `<...>` separates, the first `rel`
- * counts, and a link about another resource (`anchor`) or a value cut inside a quote or a target names none.
- */
-function fieldLinks(value: string): HeaderLink[] {
-  const elements: string[][] = [['']]
-  let within: 'none' | 'quote' | 'target' = 'none'
-  for (let i = 0; i < value.length; i += 1) {
-    const ch = value[i]!
-    const element = elements.at(-1)!
-    if (within === 'none' && ch === ',') elements.push([''])
-    else if (within === 'none' && ch === ';') element.push('')
-    else if (within !== 'target' && ch === '"') within = within === 'quote' ? 'none' : 'quote'
-    else {
-      if (within === 'quote' && ch === '\\') i += 1
-      if (within === 'none' && ch === '<') within = 'target'
-      else if (within === 'target' && ch === '>') within = 'none'
-      element[element.length - 1] += value[i] ?? ''
-    }
-  }
-  if (within !== 'none') return []
-  return elements.flatMap(([head, ...rest]) => {
-    const target = head!.trim()
-    const params = rest.map(text => {
-      const [name, ...spelled] = text.split('=')
-      return { name: name!.trim().toLowerCase(), value: spelled.join('=').trim().toLowerCase() }
-    })
-    if (!target.startsWith('<') || !target.endsWith('>')) return []
-    if (params.some(x => x.name === 'anchor')) return []
-    const rel = params.find(x => x.name === 'rel')?.value ?? ''
-    return [{ href: target.slice(1, -1).trim(), rels: rel.split(' ').filter(t => t !== '') }]
-  })
-}
-/** The links those headers name; a `Content-Location` is the response's own address (`self`, RFC 9110 8.7). */
-function headerLinks(p: FactEvidenceProjection, arm: CustodyArm): HeaderLink[] {
-  const headers = linkHeaders(p, arm)
-  if (headers === null) return []
-  return [
-    ...headers.at.map(href => ({ href: href.trim(), rels: ['self'] })),
-    ...headers.links.flatMap(fieldLinks),
-  ]
-}
-/** The ids the export's request names, by its path or an id key of its body, that a `prior` request's path addressed. */
-function askedIds(
-  p: FactEvidenceProjection,
-  trigger: CustodyArm,
-  prior: readonly CustodyArm[],
-): ReadonlySet<string> {
-  const segmentsOf = (arm: CustodyArm) => requestPathSegments(arm.fact.pathAndQuery) ?? []
-  const known = new Set(prior.flatMap(segmentsOf))
-  const body = p.view.rawBodyText(trigger.ref, 'request')
-  const sent = 'kind' in body ? [] : (keyedScalars(p.view.read(body)) ?? [])
-  const named = sent.filter(s => isIdKey(s.key, isDecimalIntKey(s.value))).map(s => s.value)
-  return new Set([...segmentsOf(trigger), ...named].filter(id => known.has(id)))
-}
-function jobCarriers(
+export function exportBindsJob(
   p: FactEvidenceProjection,
   trigger: CustodyArm,
   job: CustodyArm,
   prior: readonly CustodyArm[],
-): JobCarriers | null {
-  const from = URL.parse(trigger.fact.pathAndQuery, trigger.fact.origin)
-  const target = URL.parse(job.fact.pathAndQuery, job.fact.origin)
-  const locations = responseHeaders(p, trigger, 'location')
-  const text = bodyText(p, trigger)
-  if (from === null || target === null || locations === null || text === null) return null
-  const to = locations.length === 1 ? URL.parse(locations[0]!, from) : null
-  const scalars = keyedScalars(text)
-  const seen = prior.map(arm => linkHeaders(p, arm))
-  if (linkHeaders(p, trigger) === null) return null
-  const links = headerLinks(p, trigger)
-  // An unreadable earlier link header may have shown the id: no link header then names a fresh one.
-  return {
-    from,
-    target,
-    located: to !== null && to.origin === target.origin ? to : null,
-    linked: seen.includes(null) ? [] : links,
-    priorLinks: seen.flatMap(v => (v === null ? [] : [...v.at, ...v.links])),
-    addressed: [...locations, ...links.map(l => l.href)].map(v => URL.parse(v, from)?.href ?? v),
-    asked: askedIds(p, trigger, prior),
-    body: scalars === null ? { kind: 'text', text } : { kind: 'json', scalars },
-  }
-}
-
-/** The `Location` is the poll's target, or holds the slot's id as a whole path segment or query value. */
-function locationNames(c: JobCarriers, slot: JobSlot): boolean {
-  if (c.located === null) return false
-  if (c.located.href === c.target.href) return true
-  if (slot.decimal && slot.at.kind === 'query') return false
-  const segments = requestPathSegments(c.located.pathname) ?? []
-  return [...segments, ...c.located.searchParams.values()].some(
-    t => t === slot.id || (!slot.decimal && slotIds(t).includes(slot.id)),
+): boolean {
+  const tokens = targetTokens(p, job)
+  const headerValues = planeHeaderValues(p, trigger, 'response')
+  const body = bodyText(p, trigger)
+  if (tokens === null || headerValues === null || body === null) return false
+  const ids = new Set(
+    tokens.flatMap(t => [t, ...runsOf(t)]).filter(t => isValidBaselineObjectId(t)),
   )
-}
-/** A link's address without the query parameters that hold no id (`format=json`): what it asks for, in any rendering. */
-function addressedHref(url: URL): string {
-  const out = new URL(url)
-  out.search = url.searchParams.toString() // one spelling of every escape
-  for (const [key, value] of url.searchParams)
-    if (slotIds(value).length === 0) out.searchParams.delete(key, value)
-  return out.href
-}
-/** A body or header link addresses the slot: the poll's exact target, or its path down to (or query with) an opaque id. */
-function linkNames(c: JobCarriers, slot: JobSlot, value: string): boolean {
-  if (!value.includes('/')) return false
-  const link = URL.parse(value, c.from)
-  if (link === null || link.origin !== c.target.origin) return false
-  // A sequential query number may be a page (`?page=1`), even in the poll's own link.
-  if (link.href === c.target.href) return slot.at.kind === 'path' || !slot.decimal
-  if (slot.at.kind === 'query')
-    return !slot.decimal && addressedHref(link) === addressedHref(c.target)
-  if (slot.decimal) return false
-  const { index } = slot.at
-  const named = requestPathSegments(link.pathname)
-  const polled = requestPathSegments(c.target.pathname)
-  const held = named?.[index]
-  if (named === null || polled === null || held === undefined) return false
-  return slotIds(held).includes(slot.id) && polled.slice(0, index).every((s, i) => s === named[i])
-}
-const namesNoun = (slot: JobSlot, key: string, decimal = slot.decimal): boolean =>
-  keyNouns(key, decimal).some(noun => slot.nouns.has(noun))
-/** Registered relations (RFC 5989, 6596, 8288, 8631) by which an accepted export links the job it answers for. */
-// @syntactic-regex: rfc RFC 8288 §2.1.1 registered relation types (RFC 5989 `monitor`, RFC 8631 `status`)
-const JOB_LINK_RELS: ReadonlySet<string> = new Set(['status', 'monitor', 'self', 'canonical'])
-/** A header link's relation speaks of the job: never `alternate`, `collection` or none. */
-const linksJob = (link: HeaderLink): boolean => link.rels.some(rel => JOB_LINK_RELS.has(rel))
-/** The links a text or HTML body spells to the poll's path with a query, their `&amp;` read as `&`. */
-function textQueryLinks(c: JobCarriers, text: string): string[] {
-  const { origin, pathname } = c.target
-  return wholePathsAt(text, origin, pathname).flatMap(at => {
-    let end = at + pathname.length
-    if (text[end] !== '?') return []
-    while (end < text.length && text.charCodeAt(end) > 32 && !`"'<>\``.includes(text[end]!))
-      end += 1
-    return [text.slice(at, end).replaceAll('&amp;', '&')]
-  })
-}
-/** A carrier names the slot's id AS the polled resource: a `Location`, a link, or a key of the slot's own noun. */
-function namesResource(c: JobCarriers, slot: JobSlot): boolean {
-  if (locationNames(c, slot)) return true
-  const linkedBefore = c.priorLinks.some(v => textCarriesPercentDecoded(v, slot.id) !== false)
-  if (!linkedBefore && c.linked.some(l => linksJob(l) && linkNames(c, slot, l.href))) return true
-  if (c.body.kind === 'json')
-    return c.body.scalars.some(
-      s =>
-        (s.value === slot.id &&
-          namesNoun(slot, s.key) &&
-          !(slot.decimal && slot.at.kind === 'query')) ||
-        (!s.numeral && linkNames(c, slot, s.value)),
-    )
-  if (slot.decimal) return false
-  if (slot.at.kind === 'query')
-    return textQueryLinks(c, c.body.text).some(link => linkNames(c, slot, link))
-  const path = c.target.pathname
-    .split('/')
-    .filter(s => s !== '')
-    .slice(0, slot.at.index + 1)
-  return namesWholePath(c.body.text, c.target.origin, `/${path.join('/')}`)
-}
-/** The ids a scalar holds, alone or in a link; a type or a status (`records-export`, `queued`) holds none. */
-function heldIds(c: JobCarriers, slot: JobSlot, value: string): string[] {
-  const link = value.startsWith('/') || value.includes('://') ? URL.parse(value, c.from) : null
-  const tokens = link === null ? value.split('/') : (requestPathSegments(link.pathname) ?? [])
-  const queried = [...(link?.searchParams ?? [])].filter(
-    ([k, v]) => !isDecimalIntKey(v) || namesNoun(slot, k) || isIdKey(k, true),
+  const opaque = [...ids].some(
+    id =>
+      [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
+      requestCarries(p, trigger, id) === false &&
+      prior.every(arm => requestCarries(p, arm, id) === false && !responseShows(p, arm, id)),
   )
-  return [...tokens, ...queried.map(([, v]) => v)].filter(t => !isStaticSegment(t)).flatMap(slotIds)
-}
-/** The scalar holds another id than the slot's, beyond an echo of the export's own route or of a record it asked about. */
-function holdsRivalId(c: JobCarriers, slot: JobSlot, value: string): boolean {
-  if (value.includes('/') && URL.parse(value, c.from)?.href === c.from.href) return false
-  const ids = heldIds(c, slot, value)
-  return !ids.includes(slot.id) && ids.some(id => !c.asked.has(id))
-}
-/** The key could itself name a job: it is an id key, the document itself, or speaks of the slot's noun (`jobNumber`). */
-function mayNameJob(slot: JobSlot, key: string): boolean {
-  if (key === '' || isIdKey(key, false)) return true
-  const name = runsOf(key).join('').toLowerCase()
-  return [...slot.nouns].some(noun => name.includes(noun))
-}
-/**
- * No carrier names the id as the polled resource, yet the response names no other job. A bare `id` is the response's own
- * unless a link, a header or a key of the slot's noun holds another id. Any weaker name (another resource's id key, as
- * `taskId` for `/jobs/<id>`; an opaque `jobKey`; a body that is nothing but the id) counts only while no carrier at all
- * holds another id: beside one, it may be a trace, a batch or a checksum.
- */
-function namesBareId(c: JobCarriers, slot: JobSlot): boolean {
-  if (slot.decimal && slot.at.kind === 'query') return false
-  if (c.addressed.some(v => holdsRivalId(c, slot, v))) return false
-  if (c.body.kind === 'text') return !slot.decimal && c.body.text.trim() === slot.id
-  const { scalars } = c.body
-  const rivals = scalars.filter(s => holdsRivalId(c, slot, s.value))
-  if (rivals.some(s => s.value.includes('/') || namesNoun(slot, s.key, false))) return false
-  const named = scalars.filter(s => s.value === slot.id)
-  if (named.some(s => isBareIdKey(s.key) && isIdKey(s.key, slot.decimal))) return true
-  if (rivals.some(s => mayNameJob(slot, s.key))) return false
-  return named.some(
-    ({ key }) =>
-      isIdKey(key, slot.decimal) || (!slot.decimal && (key === '' || opensWithNoun(slot, key))),
-  )
-}
-
-/**
- * Module doc, 3 (`async_poll`): the ids of the job poll's target that the export's response minted AS its job. Only a
- * job-id carrier names one: the body or the ONE same-origin `Location`, the planes {@link showsNeedle} also reads for a
- * prior exposure, or a `Content-Location` or job-relation `Link` header no `prior` response's own such header showed it in. A number
- * under any other key (`retryAfter: 5`), an opaque value under one (`etag`), or another header (`Referrer-Policy`)
- * names no job. Neither the export's request nor a `prior` owner exchange ever carried the id. An id
- * in the poll's path outranks one in its query, and one named as the polled resource outranks a bare `id`.
- */
-function exportedJobIds(
-  p: FactEvidenceProjection,
-  trigger: CustodyArm,
-  job: CustodyArm,
-  prior: readonly CustodyArm[],
-): readonly string[] {
-  const slots = jobSlots(p, job)
-  const carriers = jobCarriers(p, trigger, job, prior)
-  if (slots === null || carriers === null) return []
-  const fresh = slots.filter(
-    ({ id }) =>
+  if (opaque) return true
+  return [...new Set(tokens)].some(
+    id =>
+      isDecimalIntKey(id) &&
+      exportNamesDecimalJob(p, trigger, job, id) &&
       !sendsNeedle(p, trigger, idNeedle(id)) &&
       prior.every(arm => !sendsNeedle(p, arm, idNeedle(id)) && !showsNeedle(p, arm, idNeedle(id))),
   )
-  // A long collection word (`export-requests`) reads as an opaque id, so it never outranks a query id.
-  const inPath = (s: JobSlot): boolean => s.at.kind === 'path' && !isStaticSegment(s.id)
-  for (const group of [fresh.filter(inPath), fresh.filter(s => !inPath(s))]) {
-    const named = group.filter(s => namesResource(carriers, s))
-    if (named.length > 0) return named.map(s => s.id)
-    const bare = group.find(s => namesBareId(carriers, s))
-    if (bare !== undefined) return [bare.id]
-  }
-  return []
 }
 
-/** The export's response minted the job the poll asks about ({@link exportedJobIds}). */
-export const exportBindsJob = (
+/**
+ * The export's response names the decimal `id` of the job poll's target in a slot, never as a coincident number. Either
+ * its ONE `Location` is exactly the poll's target; or `id` is a whole path segment of that target (never a `?page=1`)
+ * and the response names it as an exact JSON scalar, a JSON link to exactly that target, or a whole path segment or
+ * query value of its ONE same-origin `Location`.
+ */
+function exportNamesDecimalJob(
   p: FactEvidenceProjection,
   trigger: CustodyArm,
   job: CustodyArm,
-  prior: readonly CustodyArm[],
-): boolean => exportedJobIds(p, trigger, job, prior).length > 0
+  id: string,
+): boolean {
+  const from = URL.parse(trigger.fact.pathAndQuery, trigger.fact.origin)
+  const target = URL.parse(job.fact.pathAndQuery, job.fact.origin)
+  if (from === null || target === null) return false
+  const locations = responseHeaders(p, trigger, 'location')
+  if (locations === null) return false
+  const to = locations.length === 1 ? URL.parse(locations[0]!, from) : null
+  const located = to !== null && to.origin === target.origin ? to : null
+  if (located?.href === target.href) return true
+  if (requestPathSegments(job.fact.pathAndQuery)?.includes(id) !== true) return false
+  if (
+    located !== null &&
+    (requestPathSegments(located.pathname)?.includes(id) === true ||
+      [...located.searchParams.values()].includes(id))
+  )
+    return true
+  const body = bodyText(p, trigger)
+  const json = body === null ? null : jsonTexts(body)
+  if (json?.kind !== 'json') return false
+  return (
+    json.numerals.includes(id) ||
+    json.strings.some(v => v === id || URL.parse(v, from)?.href === target.href)
+  )
+}
