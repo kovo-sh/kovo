@@ -15,6 +15,7 @@ import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { bindHostReceiptPersistence } from '../src/server/engine/coding-swarm/seam-host-receipt.ts'
 import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import { SharedReceiptCapsules } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
 import { custodySeedsOf } from './helpers/planted-seed-custody.ts'
@@ -322,7 +323,6 @@ test('relays the prove host verdict: a non-confirmed receipt never reaches the s
     findingId: 'finding-1',
     created: true,
     calibration: { severity: 'medium', cvssScore: 6.5, primitive: 'path_traversal' },
-    mutation: { kind: 'unrecorded' },
   })
   assert.equal(confirms[0]?.receipt.verification.confirmed, true)
 })
@@ -424,5 +424,22 @@ test('a sink-refused downgrade keeps the confirmed outcome cleanup warnings (nev
     assert.ok(
       w.kind === 'non_2xx' && w.method === 'DELETE' && w.path === '/files/tmp' && w.status === 500,
     )
+  }
+})
+
+test('the published host proof names the same mutation its persisted finding is keyed by', async t => {
+  const capsules = new SharedReceiptCapsules({ runId: 'run-1', secrets: () => [], count: () => {} })
+  t.after(() => capsules.dispose())
+  const h = await harness(t)
+  const tenancy = { oracle: 'tenancy_canary', mode: 'read', script: GRAPHQL_SCRIPT }
+  for (const [proof, kind] of [
+    [tenancy, 'whole_operation'],
+    [h.proof('file_boundary'), 'unrecorded'],
+  ] as const) {
+    const out = await h.kernel.runProofScript(proof)
+    assert.ok(out.confirmed && out.receiptId, JSON.stringify(out))
+    const published = capsules.takeHostProof(out.receiptId)
+    assert.equal(published?.mutation.kind, kind)
+    assert.deepEqual(published?.mutation, h.confirms.at(-1)!.mutation)
   }
 })

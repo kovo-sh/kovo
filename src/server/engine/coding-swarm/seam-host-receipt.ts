@@ -568,6 +568,16 @@ function mutationIdentityOf(
   return { kind: 'input', input }
 }
 
+/** {@link mutationIdentityOf} of a persisted receipt: what its finding row is keyed by. */
+export function hostReceiptMutationOf(
+  r: HostConfirmedProofReceipt,
+  factLog: HostFactLog,
+): MutationIdentity {
+  const recorded = factLog.orderedExchanges([...new Set(r.exchangeIds)])
+  const target = resolveReceiptTarget(r, factLog, recorded)
+  return target === null ? { kind: 'unrecorded' } : mutationIdentityOf(r, target, recorded)
+}
+
 /** The HTTP method a finding on this wire verb names. A verb with no HTTP request behind it fails closed (`null`). */
 const findingMethodOf = (wireVerb: string): HttpMethod | null =>
   httpMethods.find(m => m === requestMethodOf(wireVerb)) ?? null
@@ -649,7 +659,6 @@ function persistHostConfirmedReceipt(
   const storing = plantingWriteOf(r, recorded)
   const plantingWrite = storing && plantingWriteAnchorOf(storing, secrets)
   const codeLocations = codeLocationsOf(deps.placeOf, target, storing)
-  const mutation = mutationIdentityOf(r, target, recorded)
   const ref = deps.sink.confirm({
     kind: 'kernel',
     ...(chain ? { composite: chain.grade } : {}),
@@ -657,7 +666,7 @@ function persistHostConfirmedReceipt(
     method,
     path: pathAndQuery,
     ...(opId ? { opId } : {}),
-    mutation,
+    mutation: mutationIdentityOf(r, target, recorded),
     vulnClass: r.vulnClass,
     sourceOrigins: [...new Set([origin, ...recorded.map(f => f.origin)])],
     receipt,
@@ -701,5 +710,5 @@ function persistHostConfirmedReceipt(
     cvssScore: confirmedCvssOf(severityInput)?.score ?? null,
     primitive: r.vulnClass,
   }
-  return { ...ref, calibration, mutation }
+  return { ...ref, calibration }
 }

@@ -65,8 +65,6 @@ export interface HostReceiptCalibration {
 /** A FindingSink-persisted host receipt with its calibration (`seam-host-receipt.ts`). */
 export interface CalibratedHostReceiptRef extends ConfirmedFindingRef {
   readonly calibration: HostReceiptCalibration
-  /** What its confirming rounds mutated, as the persisted finding is keyed. */
-  readonly mutation: MutationIdentity
 }
 
 /** What the seam's persistence port returns: the calibrated ref, or a plain ref from a sink port that calibrates none. */
@@ -77,6 +75,7 @@ export interface HostConfirmedProof {
   readonly receiptId: string
   readonly artifact: PersistedProveArtifact
   readonly calibration: HostReceiptCalibration
+  /** What its confirming rounds mutated, as the persisted finding is keyed. */
   readonly mutation: MutationIdentity
 }
 
@@ -91,9 +90,10 @@ export function publishHostConfirmedProof(
   runId: string,
   ref: HostReceiptRef,
   artifact: PersistedProveArtifact | null,
+  mutation: MutationIdentity,
 ): void {
   if (artifact === null || !('calibration' in ref)) return
-  const { findingId: receiptId, calibration, mutation } = ref
+  const { findingId: receiptId, calibration } = ref
   const proof = { receiptId, artifact, calibration, mutation }
   hostConfirmedProofFeed.publish(normalizeRunKey(runId), proof)
 }

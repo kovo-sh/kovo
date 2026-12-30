@@ -136,7 +136,6 @@ describe('host receipt -> kernel custody receipt keeps OOB + actor provenance', 
       findingId: 'finding-1',
       created: true,
       calibration: { severity: 'high', cvssScore: 7.7, primitive: 'ssrf' },
-      mutation: { kind: 'unrecorded' },
     })
     const c = confirms[0]!
     assert.equal(c.kind, 'kernel')

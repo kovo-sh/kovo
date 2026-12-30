@@ -85,8 +85,9 @@ test('every new confirmed row writes one capsule + index line; duplicates write 
 
   publishHostConfirmedProof(
     'run-capsules-a',
-    { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED, mutation: WHOLE },
+    { findingId: 'rcpt-agentic-2', created: true, calibration: CALIBRATED },
     artifact(SCRIPT),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -135,8 +136,9 @@ test('a sibling reads the host-persisted scriptSource back cleanly (credentials 
   const leaky = `${SCRIPT}\n// Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJib2IifQ.c2lnbmF0dXJlLXZhbHVl`
   publishHostConfirmedProof(
     'run-capsules-b',
-    { findingId: 'rcpt-3', created: true, calibration: CALIBRATED, mutation: WHOLE },
+    { findingId: 'rcpt-3', created: true, calibration: CALIBRATED },
     artifact(leaky),
+    WHOLE,
   )
   const c = {
     oracle: 'cross_tenant_read',
@@ -192,8 +194,9 @@ test('a host canary marker in a capsule refuses the write fail-closed', t => {
   })
   publishHostConfirmedProof(
     'run-capsules-c',
-    { findingId: 'rcpt-6', created: true, calibration: CALIBRATED, mutation: WHOLE },
+    { findingId: 'rcpt-6', created: true, calibration: CALIBRATED },
     planted,
+    WHOLE,
   )
   const p = {
     oracle: 'cross_tenant_read',
@@ -232,11 +235,13 @@ test('an uncalibrated persistence ref publishes no host proof; the README docume
     'run-capsules-d',
     { findingId: 'rcpt-7', created: true },
     artifact(SCRIPT),
+    WHOLE,
   )
   publishHostConfirmedProof(
     'run-capsules-d',
-    { findingId: 'rcpt-8', created: true, calibration: CALIBRATED, mutation: WHOLE },
+    { findingId: 'rcpt-8', created: true, calibration: CALIBRATED },
     null,
+    WHOLE,
   )
   assert.equal(h.board.takeHostProof('rcpt-7'), null)
   assert.equal(h.board.takeHostProof('rcpt-8'), null)

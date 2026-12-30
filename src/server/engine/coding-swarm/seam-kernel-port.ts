@@ -77,9 +77,11 @@ import {
   seamKernelSnapshotPort,
 } from './seam-role-witness-port.ts'
 import { outcomeTargetRouteOf, withAttestedProbe } from './seam-verdict-target-route.ts'
+import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { HostReceiptRefusalCode } from '../../core/ports/reject-reason-codes.ts'
 import {
   calibrationFieldOf,
+  hostReceiptMutationOf,
   hostReceiptTargetOf,
   isHostSettledIdentity,
   type HostConfirmedProofReceipt,
@@ -521,7 +523,7 @@ export function createSeamKernelPort(
       const hint = `No run FindingSink can persist ${input.oracle} (settled as ${outcome.oracle}).`
       return sinkRejected(input, outcome, identity.reasonCode, hint)
     }
-    const persisted = persistReceipt({
+    const receipt: HostConfirmedProofReceipt = {
       oracle: identity.oracle,
       vulnClass: identity.vulnClass,
       confirmed: outcome.confirmed,
@@ -532,7 +534,8 @@ export function createSeamKernelPort(
       ...(input.hypothesis ? { hypothesis: input.hypothesis } : {}),
       settlement: 'two_round',
       ...(input.parentReceiptIds?.length ? { parentReceiptIds: input.parentReceiptIds } : {}),
-    })
+    }
+    const persisted = persistReceipt(receipt)
     if (persisted.kind === 'refused') {
       st.bump(`kernel.script_sink_rejected.${persisted.reasonCode}`)
       return sinkRejected(input, outcome, persisted.reasonCode, persisted.hint)
@@ -541,7 +544,9 @@ export function createSeamKernelPort(
     const receiptId = persisted.ref.findingId
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
     const artifact = persistProveArtifact(input, receiptId, outcome.receipt)
-    publishHostConfirmedProof(st.runId, persisted.ref, artifact)
+    const mutation: MutationIdentity =
+      factLog === null ? { kind: 'unrecorded' } : hostReceiptMutationOf(receipt, factLog)
+    publishHostConfirmedProof(st.runId, persisted.ref, artifact, mutation)
     return { ...outcome, receiptId, ...calibrationFieldOf(persisted.ref) }
   }
 
