@@ -7,7 +7,7 @@
  * body carriers resolves (through `substituteVaultPlaceholders`) at the hop's resolved origin into the WIRE form only,
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
  * round ledger, the script, snapshots or HARs. A placeholder in the URL (it would ride the recorded path / query) or in
- * a structured wire body (multipart / binary), a foreign origin, a missing slot or an ephemeral mint refuses the hop
+ * a structured wire body (multipart / binary), a foreign origin, a missing slot or a retired lease refuses the hop
  * fail closed before any arm or hop is sent. A target that echoes a substituted value back (a login body reflecting the
  * submitted email, a header mirroring the API key) never hands it to the script either: `maskHopVaultEcho` masks every
  * substituted value out of the hop's recorded response, exactly as `user.loginAs` masks its flow responses.
@@ -178,11 +178,9 @@ export function substituteHopVaultSecrets(
         throw new FactorStepSpentError(surfaceOf(kind), out.retryAfterMs)
       throw hopSecretMisuse(
         kind,
-        out.reason === 'secret_not_vault'
-          ? 'fetch refuses kovo.users.disposable() placeholders; they resolve in loginAs steps only'
-          : out.reason === 'secret_not_factor'
-            ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
-            : `fetch refused a user.secret() / stepUpFactor value (${out.reason}) at ${hop.origin}`,
+        out.reason === 'secret_not_factor'
+          ? 'fetch never substitutes a user.secret() / kovo.users.disposable() placeholder'
+          : `fetch refused a secret placeholder value (${out.reason}) at ${hop.origin}`,
       )
     }
     slots += out.slots
@@ -222,12 +220,16 @@ export type HopResponseCarriers = Pick<
  * Mask every host-substituted vault value (and its encodings) out of an answered hop's response carriers. A hop that
  * substituted nothing returns its carriers untouched; raw non-UTF-8 custody is masked byte-for-byte in Latin-1 space.
  */
-export function maskHopVaultEcho(
+export const maskHopVaultEcho = (
   secrets: HopVaultSecrets,
   res: HopResponseCarriers,
+): HopResponseCarriers => (secrets.kind === 'none' ? res : maskHopResponse(secrets.masks, res))
+
+/** `res` with every value of `masks` (and its encodings) replaced by its label on every response carrier. */
+export function maskHopResponse(
+  masks: readonly NamedSecret[],
+  res: HopResponseCarriers,
 ): HopResponseCarriers {
-  if (secrets.kind === 'none') return res
-  const { masks } = secrets
   const mask = (text: string): string => redactExactValues(text, masks)
   const maskFields = (fields: HopResponseCarriers['headers']): Record<string, string> =>
     Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, mask(value)]))

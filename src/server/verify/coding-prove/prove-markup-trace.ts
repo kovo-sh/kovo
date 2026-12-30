@@ -1,16 +1,18 @@
 /**
  * Passive write-to-page tracer (`layer: verify`): where a host-minted marker an accepted write stored shows up in a
- * later HTML page of the same run. It reads only the run's `HostFactLog`, sends nothing and judges nothing: a landing is
- * a raw fact (page, viewer, wire bytes around the marker), never a confirmation, a veto or a score.
+ * later HTML page or JSON read of the same run. It reads only the run's `HostFactLog`, sends nothing and judges nothing: a
+ * landing is a raw fact (page, viewer, wire bytes around the marker), never a confirmation, a veto or a score.
  *
  * - Marker: the default `kovo.mint` canary seed (`kovo_exp_<hex>` / `kovo_tc_<hex>`). A formatted mint (slug, email, ...)
  *   has no host prefix on the wire, so it is not traced. The seed is shown as `[mint]`, never verbatim.
  * - A page whose own request carried the marker is an echo, and so is the write's own response: neither is a landing.
  * - A page counts as later only when it was SENT after the write landed (`originDispatchLedgerOf`), and only in the
  *   write's own state universe: a write on one lab fork never explains a page of another.
+ * - A JSON answer (a GET, or a POST the wire codecs read as a query) is a landing only for another actor than the writer:
+ *   an API that hands a writer their own value back is an echo.
  */
 import { redactExcerptSecrets } from '../../core/http/excerpt-redaction.ts'
-import { hasMediaType } from '../../core/http/header-read.ts'
+import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { htmlWireValues, type HtmlWireValue } from '../../core/http/html-wire-codec.ts'
 import {
   isContainer,
@@ -20,6 +22,7 @@ import {
   WHOLE_DOCUMENT,
 } from '../../core/json/json-walk.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { decodeMultipartEnvelope } from '../../protocol/multipart-envelope.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { type NamedSecret, redactExactValues, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
@@ -34,8 +37,13 @@ import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 export interface SinkLanding {
   /** Canonical operation of the write (`PATCH /api/me`). */
   readonly writeOp: string
-  /** Request field that carried the marker (`profile.bio`); `body`, `url` or `header:<name>` outside a decoded field. */
+  /**
+   * Request field that carried the marker (`profile.bio`; `avatar.filename` / `avatar.contentType` for the headers of a
+   * multipart part); `body`, `url` or `header:<name>` outside a decoded field.
+   */
   readonly field: string
+  /** Method of the read that showed it: `GET`, or `POST` for a GraphQL / RPC query. */
+  readonly sinkMethod: string
   readonly sinkPage: string
   /** Persona that read the page (`null`: anonymous). */
   readonly viewer: string | null
@@ -43,6 +51,8 @@ export interface SinkLanding {
     | { readonly kind: 'text' | 'raw_text' | 'markup'; readonly element: string | null }
     | { readonly kind: 'attribute'; readonly element: string; readonly name: string }
     | { readonly kind: 'json' }
+    /** A value (or key) of a JSON answer, by its path (`items.0.name`). */
+    | { readonly kind: 'json_field'; readonly path: string }
   /** Redacted page bytes around `[mint]`, entities as the wire spelled them; `[redacted]` when redaction took the marker. */
   readonly excerpt: string
   /** The page already showed this marker before this write landed, so an earlier send stored it. */
@@ -59,6 +69,11 @@ export interface MarkupTrace {
    * secrets now; the fact log holds only placeholders for persona credentials, so it cannot recognise one a page prints.
    */
   landings(vaultSecrets: readonly NamedSecret[]): readonly SinkLanding[]
+  /**
+   * The landings of the last {@link landings} call, folding nothing: a reader that holds no vault secrets must never be
+   * the one to cut an excerpt, since a row keeps the redaction it was folded with.
+   */
+  readonly folded: readonly SinkLanding[]
 }
 
 // @syntactic-regex: canary `kovo_exp_` / `kovo_tc_` — host-minted seed grammar (prefix + lowercase hex draw)
@@ -69,6 +84,7 @@ const DRAW_RE = /(?:kovo_(?:exp|tc)_)?([0-9a-f]{32,})/g
 /** One marker occurrence while a page is read: `[mint#<n>]`, shown as `[mint]`. */
 // @syntactic-regex: canary `[mint#<n>]` — this module's own occurrence label
 const SLOT_RE = /\[mint#(\d+)\]/g
+const SLOT_PREFIX = '[mint#'
 const SHOWN_MINT = '[mint]'
 const SHOWN_REDACTED = '[redacted]'
 
@@ -90,6 +106,27 @@ function contextOf(value: HtmlWireValue): SinkLanding['context'] {
     default:
       return assertNever(value, 'HtmlWireValue')
   }
+}
+
+/** One wire value of a page and the kind of place it is. */
+type PagePlace = readonly [raw: string, context: SinkLanding['context']]
+
+/** Every text and key of a labelled JSON answer; none when it does not parse (cut short, or no container). */
+function jsonPlacesOf(labelled: string, scrub: (text: string) => string): PagePlace[] {
+  const document = tryParseJson(labelled)
+  if (!isContainer(document)) return []
+  const places: PagePlace[] = []
+  walkJson(document, WHOLE_DOCUMENT, (key, value, around: JsonPlace) => {
+    const place = { around, key }
+    const raw = typeof value === 'string' ? `${key} ${value}` : key
+    if (raw.includes(SLOT_PREFIX)) {
+      // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
+      const path = scrub(jsonPathOf(place)).replace(SLOT_RE, SHOWN_MINT)
+      places.push([raw, { kind: 'json_field', path }])
+    }
+    return place
+  })
+  return places
 }
 
 /** The page bytes around occurrence `slot`, cut from the redacted page. */
@@ -143,6 +180,24 @@ export function decodedFieldsOf(
   return fields
 }
 
+/** The sender-chosen `filename` and `Content-Type` of each named multipart part, by the field name a landing shows. */
+function partHeaderFieldsOf(fact: Readonly<HostExchangeFact>): (readonly [string, string])[] {
+  if (!hasMediaType(fact.requestHeaders, 'multipart/form-data')) return []
+  const contentType = headerCI(fact.requestHeaders, 'content-type')
+  const envelope = decodeMultipartEnvelope(contentType, fact.rawRequestBody ?? undefined)
+  if (envelope?.boundarySource !== 'header') return []
+  return envelope.parts.flatMap(({ name, filename, partContentType }) =>
+    name === null
+      ? []
+      : [
+          ...(filename === undefined ? [] : [[`${name}.filename`, filename] as const]),
+          ...(partContentType === undefined
+            ? []
+            : [[`${name}.contentType`, partContentType] as const]),
+        ],
+  )
+}
+
 /** Each marker draw the write carried, with the decoded field(s) it sat in. */
 function writtenFieldsOf(fact: Readonly<HostExchangeFact>): (readonly [string, string])[] {
   const carriers = requestCarriersOf(fact)
@@ -150,18 +205,27 @@ function writtenFieldsOf(fact: Readonly<HostExchangeFact>): (readonly [string, s
   const found = new Map<string, Set<string>>()
   const add = (draw: string, field: string): void =>
     void found.set(draw, (found.get(draw) ?? new Set()).add(field))
-  for (const [field, value] of decodedFieldsOf({
+  const decoded = decodedFieldsOf({
     origin: fact.origin,
     method: fact.method,
     path: fact.pathAndQuery,
     ...(fact.requestHeaders === null ? {} : { headers: fact.requestHeaders }),
     ...(fact.rawRequestBody === null ? {} : { body: fact.rawRequestBody }),
-  }))
+  })
+  for (const [field, value] of [...decoded, ...partHeaderFieldsOf(fact)])
     for (const d of drawsIn(value)) add(d, field)
   // A carrier names a draw only when no decoded field did (an opaque body, a path segment, a header).
   for (const [field, text] of carriers)
     for (const draw of drawsIn(text)) if (!found.has(draw)) add(draw, field)
   return [...found].flatMap(([draw, fields]) => [...fields].map(f => [draw, f] as const))
+}
+
+/** How a page's body is read: HTML of a GET, or JSON of a GET or of a POST the wire codecs read as a query. */
+function pageKindOf(fact: Readonly<HostExchangeFact>): 'html' | 'json' | null {
+  const method = fact.method.toUpperCase()
+  if (method === 'GET' && hasMediaType(fact.responseHeaders, 'text/html')) return 'html'
+  const isRead = method === 'GET' || (method === 'POST' && fact.operation.isReadOperation)
+  return isRead && hasMediaType(fact.responseHeaders, 'application/json') ? 'json' : null
 }
 
 const requestHolds = (fact: Readonly<HostExchangeFact>, draw: string): boolean =>
@@ -195,6 +259,10 @@ class RunMarkupTrace implements MarkupTrace {
     return this.found
   }
 
+  get folded(): readonly SinkLanding[] {
+    return this.found
+  }
+
   private universeOf(fact: Readonly<HostExchangeFact>): string {
     const reached = originDispatchLedgerOf(this.log).universesOf([fact])
     return reached.kind === 'only' ? [...reached.ids].join() : 'unattested'
@@ -214,8 +282,9 @@ class RunMarkupTrace implements MarkupTrace {
 
   private foldPage(fact: Readonly<HostExchangeFact>, vaultSecrets: readonly NamedSecret[]): void {
     const body = fact.rawResponseBody
-    if (this.markers.size === 0 || body === null || fact.method.toUpperCase() !== 'GET') return
-    if (!hasMediaType(fact.responseHeaders, 'text/html')) return
+    if (this.markers.size === 0 || body === null) return
+    const kind = pageKindOf(fact)
+    if (kind === null) return
     /** The draw of each labelled occurrence, by its `[mint#<n>]` number. */
     const slots: string[] = []
     // @syntactic-regex: canary `DRAW_RE` — host-minted seed grammar
@@ -233,15 +302,19 @@ class RunMarkupTrace implements MarkupTrace {
     const redactedPage = scrub(labelled)
     const universe = this.universeOf(fact)
     const placed = new Set<number>()
-    for (const value of htmlWireValues(labelled).values)
+    const places =
+      kind === 'json'
+        ? jsonPlacesOf(labelled, scrub)
+        : htmlWireValues(labelled).values.map((v): PagePlace => [v.raw, contextOf(v)])
+    for (const [raw, context] of places)
       // @syntactic-regex: canary `SLOT_RE` — this module's own occurrence label
-      for (const [, digits] of value.raw.matchAll(SLOT_RE)) {
+      for (const [, digits] of raw.matchAll(SLOT_RE)) {
         const slot = Number(digits)
         const draw = slots[slot]
         // A dropped repeated attribute shows its whole tag again: the first value an occurrence sits in places it.
         if (draw === undefined || !stored.has(draw) || placed.has(slot)) continue
         placed.add(slot)
-        this.land({ fact, draw, page, universe }, contextOf(value), excerptAt(redactedPage, slot))
+        this.land({ fact, draw, page, universe }, context, excerptAt(redactedPage, slot))
       }
     for (const draw of stored)
       this.markers.get(draw)!.sightings.push({ page, seq: fact.seq, universe })
@@ -262,10 +335,13 @@ class RunMarkupTrace implements MarkupTrace {
     const sentAfter = originDispatchLedgerOf(this.log).dispatchedAfterSeq(fact)
     for (const write of writes) {
       if (write.universe !== universe || sentAfter < write.fact.seq) continue
+      if (context.kind === 'json_field' && write.fact.actor === fact.actor) continue
       const shown = {
         // @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
         writeOp: write.fact.operation.operationKey.replace(SEED_RE, SHOWN_MINT),
-        field: write.field,
+        // @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
+        field: write.field.replace(SEED_RE, SHOWN_MINT),
+        sinkMethod: fact.method.toUpperCase(),
         sinkPage: page,
         viewer: fact.actor,
         context,

@@ -49,7 +49,11 @@ import {
   UNANCHORED_LEAD,
   type LeadAnchor,
 } from '../../src/server/engine/coding-swarm/swarm-board.ts'
-import { confirmationSettlesLead } from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
+import {
+  confirmationSettlesLead,
+  leadInputOf,
+  type SettleableLead,
+} from '../../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { runRunSession } from '../../src/server/orchestration/run-session.ts'
 import { createLlmTurnSource } from '../../src/server/orchestration/run-session-turn-sources.ts'
 import { listenDisposable } from '../../src/server/runtime/disposable-handles.ts'
@@ -519,14 +523,15 @@ describe('a confirmation settles leads on its own origin only', () => {
     const settles = confirmedOracleRefs(oracle, [])
     return { workerId: 'w1', oracle, settles, receiptId, origin, operationKey: operation.key }
   }
-  const leadOn = (origin: string | null, oracle = 'cross_tenant_read'): LeadAnchor => ({
+  const leadOn = (origin: string | null, oracle = 'cross_tenant_read'): SettleableLead => ({
     origin: origin === null ? null : toCanonicalOrigin(origin),
     route: parseCanonicalOperationKey(READ),
     oracle,
+    input: leadInputOf(oracle, null),
   })
 
   test('confirmationSettlesLead: same path, other origin never settles', () => {
-    const c = confirmation()
+    const c = { ...confirmation(), mutation: { kind: 'whole_operation' } as const }
     assert.equal(c.origin, fx.app)
     assert.equal(confirmationSettlesLead(leadOn(fx.app), c), true)
     assert.equal(confirmationSettlesLead(leadOn(fx.side), c), false)

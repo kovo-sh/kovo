@@ -12,7 +12,6 @@ import { test } from 'node:test'
 import { databasesOf } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import type { AppMount } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
-import { mintS0FileId } from '../src/server/runtime/lab/lab-universe-scratch-file.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 
 const app = (env: Readonly<Record<string, string>> = {}, inMemory: readonly string[] = []) => ({
@@ -61,7 +60,7 @@ test('the gate takes the files for databases of the app that the live discovery 
   const kept = ['app.db', 'no-extension', 'deep/er/x.sqlite3', 'usr/a.db', 'bundle/b.db']
   const left = [
     ...['node_modules/pkg/f.db', 'v/site-packages/f.db', 'dist-packages/f.db', '.git/f.db'],
-    ...['vendor/bundle/f.db', `${mintS0FileId()}.sqlite`],
+    ...['vendor/bundle/f.db', 'kovo-s0-0011223344556677.sqlite'],
   ]
   const write = (path: string): string => {
     mkdirSync(dirname(path), { recursive: true })

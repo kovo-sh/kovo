@@ -1,11 +1,12 @@
 /**
- * Host-custodied auth jar (`kovo.jar()`) and fail-closed `AuthJarTransitionFact` sealing (`layer: verify`).
+ * Host-custodied auth jar (`kovo.jar()`) and fail-closed `AuthCredentialTransitionFact` sealing (`layer: verify`).
  *
  * Each `kovo.jar()` call opens one fresh, isolated anonymous broker session jar scoped to the round (`jar-1`, ...),
  * disposed deterministically in `state.deferred` at round end. `jar.fetch(url, init?)` routes through the round's
  * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline as `anonymous` on that isolated session key with
  * `disableAutoReauth: true` and refuses any script-injected cookies or principal credential headers (`CREDENTIAL_HEADERS`)
- * as well as `redirect: 'follow'`: every credential riding the jar must originate from a wire `Set-Cookie` transition.
+ * as well as `redirect: 'follow'`: every credential riding the jar must originate from a wire `Set-Cookie` transition, or
+ * from the JSON response leaf `kovo.jar({ bearer })` names (`prove-auth-jar-bearer.ts`: the host holds, masks and sends it).
  * A login replay may carry the persona's vault values through `user.secret(slot)` placeholders in its headers / body:
  * the host substitutes them on the wire only (`prepareJarExchange`; the round records the labeled form) and the ledger
  * marks the hop, so a vault value never rides `beforeRead` or `afterRead` of a sealed transition.
@@ -17,12 +18,11 @@
  * never script claims) that `before -> ceremony (1..N hops) -> after` rode ONE `kovo.jar()` instance in ONE universe (the
  * live target or one fork), each hop answered before the next was sent on the host's `[sentOrder, doneOrder]` stamps,
  * with every jar hop between `before` and `after` declared as a ceremony hop. The cookies each hop carried are explained
- * by a path-aware replay (`prove-auth-jar-atom-algebra.ts`): `after` carries >= 1 strictly new ceremony-minted cookie,
+ * by a path-aware replay (`prove-auth-jar-atom-algebra.ts`): `after` carries >= 1 strictly new ceremony-minted credential,
  * never seen earlier in the round, and no vault persona binding or host-substituted vault value. A ceremony hop MAY carry
  * a vault value (a login replay); the fact says so (`ceremonyCarriedVaultSecret`). Any gap, a missing order stamp or an
  * unobserved cookie path included, fails closed (`kind: 'unattested'`).
  */
-import { createHash } from 'node:crypto'
 import { normalizeCookiePath } from '../../boundary/transport/broker-jar-cookies.ts'
 import { custodySetCookieLines } from '../../boundary/custody/set-cookie-lines.ts'
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
@@ -31,13 +31,21 @@ import { setCookieAttributes } from '../../core/http/html-wire-codec.ts'
 import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
 import {
   sealJarAtomAlgebra,
+  wireAtomsFingerprint,
   type JarAtomAlgebraGap,
   type JarCeremony,
   type JarCookieTransition,
   type JarWireHop,
 } from './prove-auth-jar-atom-algebra.ts'
+import {
+  JarBearerCustody,
+  NO_JAR_BEARER,
+  type HopJarBearer,
+  type JarBearerGap,
+} from './prove-auth-jar-bearer.ts'
 import type { ProofCleanupWarning } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
+import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import { postVerdictSubRound } from './choreography/spine.ts'
 import { armerCounterSinkOf } from './support/prove-armer-helpers.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -48,6 +56,7 @@ import type { ProveHostCore } from './prove-host-core.ts'
 import { dispatchPreparedExchange, prepareJarExchange } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import { urlArgumentOf } from './prove-realm-shim-bridge.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -62,13 +71,11 @@ import {
   type ScriptCallCapture,
 } from './unsat-callsite-table.ts'
 
-const JAR_USAGE = 'const jar = kovo.jar(); await jar.fetch(url, init?)'
+const JAR_USAGE =
+  "const jar = kovo.jar(); await jar.fetch(url, init?) // JSON token login: kovo.jar({ bearer: '/access_token' })"
 
-/**
- * Host-attested session transition on one isolated `kovo.jar()` instance.
- * Every field rests on host fact-log wire custody (run-scoped broker HMACs, never script claims).
- */
-export interface AuthJarTransitionFact {
+/** Every field rests on host fact-log wire custody (run-scoped broker HMACs, never script claims). */
+interface TransitionCore {
   /** Host-allocated identifier of the round-scoped `kovo.jar()` instance (`jar-1`, `jar-2`, ...). */
   readonly jarId: string
   /** Broker session key backing this isolated jar (`${state.session}:auth-jar:${jarId}`). */
@@ -83,11 +90,40 @@ export interface AuthJarTransitionFact {
   readonly afterExchangeId: string
   /** Sorted run-scoped broker HMACs minted by the ceremony and carried by `afterExchangeId`. */
   readonly carriedMintedHmacs: readonly WireBindingHmac[]
-  /** Sorted cookie names transitioned from absent (before) to minted (ceremony) to carried (after). */
-  readonly transitionedCookies: readonly string[]
-  /** Host-sealed credential fingerprint for `afterExchangeId`, distinct from every pre-probe / vault credential. */
+  /**
+   * The {@link wireAtomsFingerprint} of `afterExchangeId`: it equals another hop's exactly when both presented the same
+   * credentials, cookie or bearer.
+   */
   readonly elevatedCredentialFingerprint: string
+  /**
+   * Whom the minted credential signs in. The jar alone never says (`unattributed`); only a settlement that read the
+   * principal's own id on the wire may bind one.
+   */
+  readonly principal:
+    | {
+        readonly kind: 'wire_bound'
+        readonly personaId: string
+        readonly identityPath: readonly string[]
+      }
+    | { readonly kind: 'unattributed' }
 }
+
+/** Host-attested credential transition on one isolated `kovo.jar()` instance, by the credential `after` newly carried. */
+export type AuthCredentialTransitionFact =
+  | (TransitionCore & {
+      readonly kind: 'cookie_jar'
+      /** Sorted cookie names transitioned from absent (before) to minted (ceremony) to carried (after). */
+      readonly transitionedCookies: readonly [string, ...string[]]
+    })
+  | (TransitionCore & {
+      readonly kind: 'minted_bearer'
+      /** The response leaf the jar's token was read at. */
+      readonly credentialPath: readonly string[]
+      /** The ceremony hop whose response minted the token `after` carried. */
+      readonly mintExchangeId: string
+      /** New cookies that rode beside the token. */
+      readonly transitionedCookies: readonly string[]
+    })
 
 /** Closed set of host-custody gaps why `(before, ceremony, after)` arms do not seal an auth jar transition. */
 export type AuthJarTransitionGapReason =
@@ -99,13 +135,15 @@ export type AuthJarTransitionGapReason =
   | 'jar_universe_split'
   | 'wire_auth_custody_unprojected'
   | 'cookie_path_unobserved'
+  | 'minted_bearer_universe_split'
+  | JarBearerGap
   | JarAtomAlgebraGap
   | 'minted_credential_not_fresh'
   | 'after_bound_to_vault_persona'
 
 /** Result of sealing a `(before, ceremony, after)` transition on a round's `kovo.jar()` ledger. */
 export type AuthJarTransitionSeal =
-  | { readonly kind: 'attested'; readonly fact: AuthJarTransitionFact }
+  | { readonly kind: 'attested'; readonly fact: AuthCredentialTransitionFact }
   | {
       readonly kind: 'unattested'
       readonly reason: AuthJarTransitionGapReason
@@ -118,12 +156,18 @@ export interface SandboxAuthJar {
   readonly fetch: (url: unknown, init?: unknown) => Promise<unknown>
 }
 
+/** The jar's JSON bearer: none declared, or its host custody. */
+type JarBearer =
+  | { readonly kind: 'cookies_only' }
+  | { readonly kind: 'declared'; readonly custody: JarBearerCustody }
+
 interface JarRecord {
   readonly jarId: string
   readonly sessionKey: string
   readonly exchangeIds: string[]
   /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
   readonly vaultSecretExchangeIds: Set<string>
+  readonly bearer: JarBearer
   /** Settles (never rejects) once every request queued on the jar so far is answered or failed. */
   tail: Promise<void>
 }
@@ -157,6 +201,39 @@ export interface RoundAuthJarsDeps {
   readonly frameAt: (site: ScriptCallCapture) => (recorded: RecordedProveExchange) => unknown
   readonly gate: <T>(op: () => Promise<T>) => Promise<T>
   readonly cleanupWarnings: ProofCleanupWarning[]
+}
+
+/** The jar's bearer custody, from the one option `kovo.jar({ bearer })` takes. */
+function jarBearerOf(jarId: string, args: readonly unknown[]): JarBearer {
+  if (args.length > 1) throw jarMisuse('kovo.jar() takes one options object')
+  if (args[0] === undefined) return { kind: 'cookies_only' }
+  const opts = snapshotRealmInput(args[0], 'options', NO_REALM_HANDLES, jarMisuse)
+  if (opts === null || typeof opts !== 'object' || Array.isArray(opts))
+    throw jarMisuse("kovo.jar() options must be an object such as { bearer: '/access_token' }")
+  const unknown = Object.keys(opts).find(key => key !== 'bearer')
+  if (unknown !== undefined) throw jarMisuse(`unknown kovo.jar() option "${unknown}"`)
+  const bearer = 'bearer' in opts ? opts.bearer : undefined
+  if (bearer === undefined) return { kind: 'cookies_only' }
+  if (typeof bearer !== 'string')
+    throw jarMisuse('bearer must be a JSON Pointer string to the response leaf holding the token')
+  try {
+    return { kind: 'declared', custody: new JarBearerCustody(jarId, parseProveJsonPath(bearer)) }
+  } catch (err) {
+    if (!(err instanceof TypeError)) throw err
+    throw jarMisuse(`bearer is no JSON Pointer (${err.message})`)
+  }
+}
+
+/** The bearer custody one prepared hop of `jar` runs under; a hop to another copy of the target is refused unsent. */
+function hopBearerOf({ bearer }: JarRecord, prepared: PreparedExchange): HopJarBearer {
+  if (bearer.kind === 'cookies_only') return NO_JAR_BEARER
+  const ride = bearer.custody.rideTo(prepared)
+  if (ride === 'split')
+    throw jarMisuse(
+      'minted_bearer_universe_split: this hop runs on another copy of the target than the one that minted the ' +
+        "jar's bearer; sign in and read on one copy",
+    )
+  return { kind: 'jar', custody: bearer.custody, rides: ride === 'ride' }
 }
 
 /** Reject `cookies` / `redirect: 'follow'` / principal credential headers so jar custody comes solely from the wire. */
@@ -206,14 +283,16 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
   })
 
   return (...args: unknown[]): SandboxAuthJar => {
-    if (args.length > 0) throw jarMisuse('kovo.jar() takes no arguments')
-    const jarId = `jar-${++ledger.nextId}`
+    const jarId = `jar-${ledger.nextId + 1}`
+    const bearer = jarBearerOf(jarId, args)
+    ledger.nextId += 1
     const sessionKey = `${state.session}:auth-jar:${jarId}`
     const record: JarRecord = {
       jarId,
       sessionKey,
       exchangeIds: [],
       vaultSecretExchangeIds: new Set(),
+      bearer,
       tail: Promise.resolve(),
     }
     ledger.jars.set(jarId, record)
@@ -237,6 +316,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           const prepared = await prepareJarExchange(core, on, state, jarId, call.req)
           const recorded = await dispatchPreparedExchange(core, on, {
             ...prepared,
+            jarBearer: hopBearerOf(record, prepared),
             sessionKey: record.sessionKey,
             disableAutoReauth: true,
           })
@@ -255,6 +335,8 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             if (prepared.secrets.kind === 'carried')
               record.vaultSecretExchangeIds.add(recorded.exchangeId)
             ledger.byExchangeId.set(recorded.exchangeId, record)
+            if (bearer.kind === 'declared')
+              bearer.custody.settle(core, state.session, recorded.exchangeId, prepared)
           }
           const res = framed(recorded)
           refuseRedirectResponse(call.redirect, recorded.status)
@@ -300,6 +382,9 @@ function cookieTransitionsOf(
   return out
 }
 
+const bearerOutcomeOf = ({ bearer }: JarRecord, exchangeId: string) =>
+  bearer.kind === 'declared' ? bearer.custody.outcomeOf(exchangeId) : undefined
+
 /** One jar exchange as the atom algebra reads it, or the gap that leaves its wire custody unread. */
 function jarHopOf(
   fact: HostExchangeFact | undefined,
@@ -326,9 +411,17 @@ function jarHopOf(
   }
   const personaBound = wire.hostPersonaBinding.kind !== 'unbound'
   const vaultReplay = jar.vaultSecretExchangeIds.has(exchangeId) || personaBound
+  const minted = bearerOutcomeOf(jar, exchangeId)
+  const bearer =
+    minted?.kind === 'minted'
+      ? [{ kind: 'bearer_minted' as const, valueHmac: minted.valueHmac }]
+      : []
   return {
     kind: 'read',
-    hop: { requestPath, presented: wire.wireCredentialAtoms, transitions, vaultReplay },
+    hop: {
+      ...{ requestPath, presented: wire.wireCredentialAtoms, vaultReplay },
+      transitions: [...transitions, ...bearer],
+    },
     personaBound,
   }
 }
@@ -343,7 +436,7 @@ function hostSpanOf(
 }
 
 /**
- * Seal a host-attested `AuthJarTransitionFact` for `(before, ceremony, after)` from the round's `kovo.jar()` ledger
+ * Seal a host-attested `AuthCredentialTransitionFact` for `(before, ceremony, after)` from the round's `kovo.jar()` ledger
  * and the host fact log's broker-projected `wireAuthCustody`. Fails closed on any missing or unverified custody fact.
  */
 export function sealAuthJarTransition(
@@ -421,9 +514,17 @@ export function sealAuthJarTransition(
     ).kind === 'split'
   ) {
     return unattested(
-      'jar_universe_split',
+      jar.bearer.kind === 'declared' ? 'minted_bearer_universe_split' : 'jar_universe_split',
       `jar ${jar.jarId} exchanges did not all run on the live target or on one fork`,
     )
+  }
+  for (const id of ceremonyIds) {
+    const outcome = bearerOutcomeOf(jar, id)
+    if (outcome?.kind === 'refused')
+      return unattested(
+        outcome.reason,
+        `jar ${jar.jarId} never held the token exchange ${id} served at its bearer path`,
+      )
   }
   // A host-substituted vault value is persona custody the broker never projects as a wire atom (any header / body
   // carrier): `beforeRead` must start credential-free and `afterRead` may ride ONLY the ceremony-minted credential.
@@ -498,24 +599,46 @@ export function sealAuthJarTransition(
       `credential carried on afterRead ${afterId} was already observed before the ceremony on jar ${jar.jarId} minted it`,
     )
   }
-  const transitionedCookies = [...new Set(carriedMinted.map(a => a.name))].sort()
-  const elevatedCredentialFingerprint = `jar-elev:${createHash('sha256')
-    .update(carriedMintedHmacs.join('\0'))
-    .digest('hex')
-    .slice(0, 32)}`
+  const transitionedCookies = [
+    ...new Set(carriedMinted.flatMap(a => (a.carrier === 'cookie' ? [a.name] : []))),
+  ].sort()
+  const sealedCore: TransitionCore = {
+    jarId: jar.jarId,
+    sessionKey: jar.sessionKey,
+    beforeExchangeId: beforeId,
+    ceremonyExchangeIds: Object.freeze(ceremonyIds),
+    ceremonyCarriedVaultSecret: ceremonyIds.some(id => jar.vaultSecretExchangeIds.has(id)),
+    afterExchangeId: afterId,
+    carriedMintedHmacs: Object.freeze(carriedMintedHmacs),
+    elevatedCredentialFingerprint: wireAtomsFingerprint(after.presented),
+    principal: { kind: 'unattributed' },
+  }
   core.onCounter?.('coding_prove.auth_jar.ceremony_sealed')
+  const carriedBearer = carriedMinted.find(a => a.carrier === 'header')
+  if (carriedBearer !== undefined && jar.bearer.kind === 'declared') {
+    const mintExchangeId = ceremonyIds.findLast(id => {
+      const outcome = bearerOutcomeOf(jar, id)
+      return outcome?.kind === 'minted' && outcome.valueHmac === carriedBearer.valueHmac
+    })
+    if (mintExchangeId === undefined)
+      throw new TypeError('kovo.jar: a carried ceremony bearer has no ceremony hop that minted it')
+    const { credentialPath } = jar.bearer.custody
+    return {
+      kind: 'attested',
+      fact: Object.freeze({
+        ...{ ...sealedCore, kind: 'minted_bearer', credentialPath, mintExchangeId },
+        transitionedCookies: Object.freeze(transitionedCookies),
+      }),
+    }
+  }
+  const [firstCookie, ...otherCookies] = transitionedCookies
+  if (firstCookie === undefined)
+    throw new TypeError('kovo.jar: a sealed transition carries neither a new cookie nor a bearer')
   return {
     kind: 'attested',
     fact: Object.freeze({
-      jarId: jar.jarId,
-      sessionKey: jar.sessionKey,
-      beforeExchangeId: beforeId,
-      ceremonyExchangeIds: Object.freeze(ceremonyIds),
-      ceremonyCarriedVaultSecret: ceremonyIds.some(id => jar.vaultSecretExchangeIds.has(id)),
-      afterExchangeId: afterId,
-      carriedMintedHmacs: Object.freeze(carriedMintedHmacs),
-      transitionedCookies: Object.freeze(transitionedCookies),
-      elevatedCredentialFingerprint,
+      ...{ ...sealedCore, kind: 'cookie_jar' },
+      transitionedCookies: Object.freeze([firstCookie, ...otherCookies] as const),
     }),
   }
 }

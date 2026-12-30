@@ -173,11 +173,11 @@ describe('a write refused for its input', () => {
       s.hop(OP, 'bob', status)
       s.hop('POST /drafts', 'bob', status)
       assert.deepEqual(s.states(), [
-        ['DELETE /notes/:id', 'unsent_write_beside_2xx'],
         ['PUT /notes/:id', 'refused_write_400_422'],
+        ['DELETE /notes/:id', 'unsent_write_beside_2xx'],
         ['POST /drafts', 'refused_write_400_422'],
-        ['GET /notes/:id', 'single_persona_read_unproved'],
         ['POST /unsent', 'unsent_write'],
+        ['GET /notes/:id', 'single_persona_read_unproved'],
       ])
       assert.deepEqual(s.row('PUT /notes/:id').row.answeringPersonas, { bob: [status] })
     })

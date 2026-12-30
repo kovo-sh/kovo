@@ -147,7 +147,7 @@ async function realDbLab(t: TestContext, flavor: DbFlavor, snapshots: ForkSnapsh
   t.after(() => ingress.drop(runId))
   const { proxyDir, proxyContainer } = await ingress.open(runId, signal)
   const template: LabForkTemplate = {
-    ...{ runArgs, proxyDir, proxyContainer, services: [], primaryData: { kind: 'none' } },
+    ...{ runArgs, proxyDir, proxyContainer, services: [] },
     primaryContainer: { name: runArgs.containerName, id: primaryId },
     ...{ liveOrigin: 'http://127.0.0.1:4021', internalPort: 3000 },
     ...{ healthPath: '/', healthTimeoutMs: 120_000 },

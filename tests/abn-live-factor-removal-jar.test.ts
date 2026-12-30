@@ -50,6 +50,7 @@ interface Control {
   id: string
   patch: Partial<Record<ArmKey, Json | null>>
   extraTranscript?: Arm[]
+  expected: { confirmed: false; rejectedBy: string }
 }
 const LEGACY = readCorpus<{
   factorRemovalJarPins: {
@@ -120,6 +121,7 @@ describe('factor_removal never confirms from a jar login consequence (@kernel)',
     for (const c of LEGACY.clean_twin_negative_control) {
       const v = judge(legacyJarInput(c.patch, c.extraTranscript ?? []))
       assert.equal(v.confirmed, false, `FP ${c.id} confirmed`)
+      assert.equal(v.rejectedBy, c.expected.rejectedBy, `${c.id}: ${v.reason}`)
     }
   })
 

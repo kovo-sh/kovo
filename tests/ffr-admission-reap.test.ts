@@ -1,9 +1,9 @@
 /**
  * Fork admission and teardown cost (hermetic: a scripted engine CLI edge, no Docker).
  *
- * - `LabForkMountCache`: a second admission lists the engine afresh but inspects no container it already knows; network
- *   endpoints, volume documents, writer-free verdicts and the primary itself are read every time. A refusal citing a
- *   service only its cached labels claim is surveyed again live, so a stopped sibling proves nothing.
+ * - Each admission lists the engine and closes the stack over one fresh inspect of every container. `LabForkMountCache`:
+ *   what a container never changes (its mounts, its labels) is read once; volume documents are read every time. A refusal
+ *   citing a service only its cached labels claim is surveyed again live, so a stopped sibling proves nothing.
  * - Teardown: resources of one phase go side by side, phases stay ordered, a failed one stays ledgered; a disposed or
  *   aborted run leaves no container, volume or network.
  * - Boot facts: a fork's health wait never records its origin, so no number of forks evicts the target's own row.
@@ -24,25 +24,29 @@ import type {
   AttachForkVolumeClone,
   AttachMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
-import { reapForkClones } from '../src/server/runtime/lab/lab-fork-app-mounts.ts'
 import {
   stopForkIsolation,
   forkVolumeIo,
 } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
+import { withFreezeLocks } from '../src/server/runtime/lab/lab-fork-freeze-lock.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { writerFreeVolumes } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
-import { OWN_FORK_ROLES, admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type { SourceKey } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { reapForkClones } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   ATTACH_RUN,
+  DB_ID,
   attachedStack,
   isForkRun,
   nameOfRun,
 } from './helpers/attach-fork-primary-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
@@ -55,6 +59,7 @@ interface FakeContainer {
   /** Its compose service of project `app-a`, or none. */
   readonly service: string | null
   readonly running: boolean
+  readonly paused?: true
   readonly mounts: readonly AttachMount[]
 }
 
@@ -69,27 +74,32 @@ const sibling = (service: string, mount: AttachMount, running = true): FakeConta
   ...{ name: `app-a-${service}-1`, service, running, mounts: [mount] },
 })
 
-const docOf = (c: FakeContainer) => ({
-  Id: idOf(c.name),
-  Name: `/${c.name}`,
-  State: { Status: c.running ? 'running' : 'exited', Running: c.running },
-  Config: {
-    Labels:
-      c.service === null
-        ? {}
-        : {
-            'com.docker.compose.project': 'app-a',
-            'com.docker.compose.service': c.service,
-            'com.docker.compose.oneoff': 'False',
-          },
-  },
-  Mounts: c.mounts.map(m => ({
-    ...(m.kind === 'volume'
-      ? { Type: 'volume', Name: m.name }
-      : { Type: 'bind', Source: m.source }),
-    ...{ Destination: m.target, RW: !m.readOnly },
-  })),
-})
+const labelsOf = ({ service }: FakeContainer) =>
+  service === null
+    ? {}
+    : {
+        'com.docker.compose.project': 'app-a',
+        'com.docker.compose.service': service,
+        'com.docker.compose.oneoff': 'False',
+      }
+const docOf = (c: FakeContainer) =>
+  wholeInspect({
+    Id: idOf(c.name),
+    Name: `/${c.name}`,
+    State: {
+      Status: c.running ? 'running' : 'exited',
+      Running: c.running,
+      Paused: c.paused === true,
+    },
+    NetworkSettings: { Networks: { [NETWORK]: {} } },
+    Config: { Labels: labelsOf(c) },
+    Mounts: c.mounts.map(m => ({
+      ...(m.kind === 'volume'
+        ? { Type: 'volume', Name: m.name }
+        : { Type: 'bind', Source: m.source }),
+      ...{ Destination: m.target, RW: !m.readOnly },
+    })),
+  })
 
 /** An engine whose containers a test swaps between admissions; every argv is recorded. */
 function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
@@ -103,7 +113,6 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
     calls.push([...argv])
     const [verb] = argv
     if (verb === 'ps') return state.containers.map(c => idOf(c.name)).join('\n')
-    if (verb === 'network') return '{}'
     if (verb === 'info') {
       if (state.infoFails) throw new Error('Cannot connect to the Docker daemon')
       return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
@@ -125,11 +134,12 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
   const mountCache = new LabForkMountCache()
+  const frozen = new Set(containers.map(({ name }) => idOf(name)))
   const admit = () =>
     admitIsolatedFork(hostForkIo({ docker, exec, supervisor }), {
-      ...{ runId: RUN, networkName: NETWORK, otherNetworks: [], primary: PRIMARY, servers: [] },
-      ...{ primaryMounts: WEB.mounts, replacedMounts: [], mountCache, signal: signal() },
-      siblings: new Set<string>(),
+      ...{ runId: RUN, primary: PRIMARY, servers: [], hostOwnedMounts: [] },
+      ...{ primaryMounts: containers[0]?.mounts ?? [], mountCache },
+      ...{ siblings: frozen, signal: signal() },
       externalBridgePeerIds: new Set<string>(),
     })
   /** The argvs since the last drain. */
@@ -138,7 +148,7 @@ function engineOf(t: TestContext, ...containers: readonly FakeContainer[]) {
     calls = []
     return drained
   }
-  return { state, exec, mountCache, admit, drain }
+  return { state, stateDir, exec, mountCache, admit, drain }
 }
 
 /** The container ids each unformatted (survey) `inspect` asked for. */
@@ -148,33 +158,30 @@ const count = (calls: readonly string[][], ...verb: readonly string[]): number =
   calls.filter(a => verb.every((word, at) => a[at] === word)).length
 const ADMITTED = { kind: 'admitted', peers: [] }
 
-test('a second admission lists afresh, inspects only new containers and re-reads every mutable fact', async t => {
+test('a second admission closes the stack afresh, and reads the mounts of new containers only', async t => {
   const worker = sibling('worker', volume('jobs'))
   const h = engineOf(t, WEB, worker)
+  const both = [PRIMARY.id, idOf(worker.name)]
   assert.deepEqual(await h.admit(), ADMITTED)
   const first = h.drain()
-  assert.deepEqual(surveyed(first), [[idOf(worker.name)]])
+  assert.deepEqual(surveyed(first), [both, [idOf(worker.name)]])
   assert.equal(count(first, 'info'), 1)
 
   assert.deepEqual(await h.admit(), ADMITTED)
   const second = h.drain()
-  assert.deepEqual(surveyed(second), [], 'a known container is not inspected again')
+  assert.deepEqual(surveyed(second), [both], 'its state is read again, its mounts are known')
   assert.equal(count(second, 'info'), 0, 'a settled locality is not asked again')
-  for (const verb of [['ps'], ['network', 'inspect'], ['volume', 'inspect']])
+  for (const verb of [['ps'], ['volume', 'inspect']])
     assert.equal(count(second, ...verb), count(first, ...verb), `${verb.join(' ')} is never cached`)
-  assert.ok(second.some(a => a.includes('--format') && a.at(-1) === PRIMARY.id))
 
-  // Only the newcomer is inspected; its writable share refuses, which one live survey of every container confirms.
+  // Only the newcomer is new. It writes what the primary mounts, and `S_0` holds no copy of it.
   const intruder = { ...sibling('relay', volume('uploads')), service: null }
   h.state.containers = [WEB, worker, intruder]
   assert.deepEqual(bareRefusal(await h.admit()), {
     kind: 'unavailable',
-    reason: 'fork_mounts_unattested',
+    reason: 'fork_peers_unattested',
   })
-  assert.deepEqual(surveyed(h.drain()), [
-    [idOf(intruder.name)],
-    [idOf(worker.name), idOf(intruder.name)],
-  ])
+  assert.deepEqual(surveyed(h.drain()), [[...both, idOf(intruder.name)], [idOf(intruder.name)]])
 
   // Once it left, nothing of it is kept.
   h.state.containers = [WEB, worker]
@@ -182,47 +189,84 @@ test('a second admission lists afresh, inspects only new containers and re-reads
   assert.equal(h.mountCache.get(idOf(intruder.name)), undefined)
   assert.deepEqual(h.mountCache.get(idOf(worker.name)), {
     name: worker.name,
-    labels: docOf(worker).Config.Labels,
+    labels: labelsOf(worker),
     rawMounts: docOf(worker).Mounts,
-    networkMode: undefined,
+    networkMode: NETWORK,
   })
 })
 
 test('a refusal over cached services is surveyed again live: a sibling stopped since proves nothing', async t => {
-  const [worker, backup] = ['worker', 'backup'].map(name => sibling(name, volume('uploads')))
+  // No pause stops a host process: a host path two services write is the one share a fork can hold no copy of.
+  const data = { kind: 'bind', source: '/srv/data', target: '/data', readOnly: false } as const
+  const [worker, backup] = ['worker', 'backup'].map(name => sibling(name, data))
   assert.ok(worker !== undefined && backup !== undefined)
-  const h = engineOf(t, WEB, worker, backup)
+  const web = { ...WEB, mounts: [data] }
+  const h = engineOf(t, web, worker, backup)
   const shared = { kind: 'unavailable', reason: 'live_mount_shared' }
   assert.deepEqual(bareRefusal(await h.admit()), shared)
   h.drain()
   // The one still running proves the refusal by itself; citing the stopped one too would call the stack moving.
-  h.state.containers = [WEB, worker, { ...backup, running: false }]
+  h.state.containers = [web, worker, { ...backup, running: false }]
   assert.deepEqual(bareRefusal(await h.admit()), shared)
-  assert.deepEqual(surveyed(h.drain()), [[idOf(worker.name), idOf(backup.name)]])
-  h.state.containers = [WEB, { ...worker, running: false }, { ...backup, running: false }]
-  assert.deepEqual(bareRefusal(await h.admit()), {
-    kind: 'unavailable',
-    reason: 'fork_mounts_unattested',
-  })
+  assert.deepEqual(surveyed(h.drain()), [
+    [PRIMARY.id, idOf(worker.name), idOf(backup.name)],
+    [idOf(worker.name), idOf(backup.name)],
+  ])
+  h.state.containers = [web, { ...worker, running: false }, { ...backup, running: false }]
+  assert.deepEqual(await h.admit(), ADMITTED, 'neither writes it any more')
 })
 
-test('writer-free volumes are judged afresh: a writer that appears or leaves flips the answer', async t => {
-  const h = engineOf(t, WEB, sibling('reader', volume('certs', true)))
-  const free = async (): Promise<string[]> => [
-    ...(await writerFreeVolumes(h.exec, {
-      ...{ runId: RUN, primary: PRIMARY, mounts: [volume('certs', true)], signal: signal() },
-      ...{ ownForkRoles: OWN_FORK_ROLES, protectedIds: new Set([PRIMARY.id]) },
-      mountCache: h.mountCache,
-    })),
-  ]
-  assert.deepEqual(await free(), ['certs'])
+test('whether a volume is written is judged afresh: a writer that appears or leaves flips the answer', async t => {
+  const web = { ...WEB, mounts: [volume('certs', true)] }
+  const h = engineOf(t, web, sibling('reader', volume('certs', true)))
+  const written = async (): Promise<boolean | undefined> => {
+    const closure = await closeStack(h.exec, {
+      ...{ runId: RUN, primary: PRIMARY, hostOwnedMounts: [], signal: signal() },
+      ...{ serverIds: new Set(), externalBridgePeerIds: new Set(), mountCache: h.mountCache },
+    })
+    assert.ok(closure.kind === 'closed', JSON.stringify(closure))
+    return closure.stack.sources.get('volume:certs' as SourceKey)?.written
+  }
+  assert.equal(await written(), false)
   const before = h.state.containers
   h.state.containers = [...before, sibling('issuer', volume('certs'))]
-  assert.deepEqual(await free(), [])
+  assert.equal(await written(), true)
   h.state.containers = before
+  assert.equal(await written(), false)
+})
+
+test('a volume the siblings only read is mounted live, so one written through its own host directory refuses', async t => {
+  const reader = sibling('reader', volume('certs', true))
+  const tool = (readOnly: boolean): FakeContainer => {
+    const source = '/var/lib/vol/certs/_data/ca'
+    return sibling('tool', { kind: 'bind', source, target: '/ca', readOnly })
+  }
+  for (const [holder, admitted] of [
+    [tool(true), ADMITTED],
+    [tool(false), { kind: 'unavailable', reason: 'fork_mounts_unattested' }],
+  ] as const)
+    assert.deepEqual(bareRefusal(await engineOf(t, WEB, reader, holder).admit()), admitted)
+})
+
+test('a stack another run is freezing is surveyed again once that freeze let it go, one paused by hand is refused', async t => {
+  const h = engineOf(t, { ...WEB, paused: true })
+  const byHand = await h.admit()
+  assert.equal(byHand.kind === 'unavailable' && byHand.reason, 's0_freeze_refused')
+  const freezing = Promise.withResolvers<void>()
+  const locked = Promise.withResolvers<void>()
+  const other = withFreezeLocks(h.stateDir, [PRIMARY.id], signal(), async () => {
+    locked.resolve()
+    await freezing.promise
+    h.state.containers = [WEB]
+  })
+  await locked.promise
+  const admission = h.admit()
   h.drain()
-  assert.deepEqual(await free(), ['certs'])
-  assert.equal(count(h.drain(), 'volume', 'inspect'), 1, 'the volume itself is inspected again')
+  // Surveyed while paused, it now waits for the lock the other run holds.
+  while (count(h.drain(), 'inspect') === 0) await new Promise(resolve => setImmediate(resolve))
+  freezing.resolve()
+  await other
+  assert.deepEqual(await admission, ADMITTED)
 })
 
 test('an engine locality that did not settle is asked again', async t => {
@@ -367,9 +411,12 @@ test('production checkouts share one cache, and disposeRun leaves 0 containers, 
   assert.equal(first.kind, 'forked', JSON.stringify(first))
   const second = await h.port.fork(signal(), FRESH_STATE)
   assert.equal(second.kind, 'forked', JSON.stringify(second))
-  const inspects = surveyed(h.calls).flat()
-  assert.ok(inspects.length > 0)
-  assert.equal(new Set(inspects).size, inspects.length, 'no container is surveyed twice')
+  // The scripted engine answers a survey of the whole stack container by container.
+  const batches = surveyed(h.calls)
+  const surveys = batches.filter(ids => ids.length > 1).length
+  const server = batches.filter(ids => ids.length === 1 && ids[0] === DB_ID).length
+  assert.ok(surveys >= 2)
+  assert.equal(server, surveys + 1, 'its mounts were read once, whatever was surveyed since')
   assert.equal(count(h.calls, 'info'), 1)
   await h.router.disposeRun(ATTACH_RUN)
   const { launched, ...left } = leaks(h.calls, h.pg)

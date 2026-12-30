@@ -16,6 +16,7 @@ import { listenDisposableStream } from '../src/server/runtime/disposable-handles
 import { buildAttachForkRunArgs } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import type {
   AttachForkTemplate,
+  AppRootfs,
   ForkOwnMount,
 } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { withLabContainerExitDiagnostics } from '../src/server/runtime/lab/lab-container-exit-diagnostics.ts'
@@ -384,14 +385,13 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
       { kind: 'bind', source: '/srv/app-a/conf', target: '/app/conf', readOnly: true },
     ],
     tmpfs: [{ target: '/tmp', options: ['rw', 'size=64m', 'nosuid', 'nodev'] }],
-    networks: ['app-a_default'],
     internalPort: 3000,
     originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
   }
   const build = (
     env: NodeJS.ProcessEnv,
-    cloned: boolean,
-    ownMounts = cloned ? [uploads, cache, conf] : [uploads, cache, conf, data],
+    ownMounts: readonly ForkOwnMount[] = [uploads, cache, conf, data],
+    rootfs: AppRootfs = { kind: 'own_image' },
   ) =>
     buildAttachForkRunArgs({
       runId: RUN_ID,
@@ -399,23 +399,7 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
       template,
       forkNetwork: 'kovo-lab-forknet-0011',
       forkUser: '1000:1000',
-      rewrite: { kind: 'rewritten', env: {}, extraEnv: {}, keys: [] },
-      staged: { kind: 'none' },
-      volume: cloned
-        ? {
-            kind: 'clone',
-            live: {
-              kind: 'volume',
-              volumeName: 'app-a_data',
-              volumeNonce: '',
-              dataDir: '/data',
-              baselineVolume: null,
-              user: '1000:1000',
-            },
-            cloneName: 'kovo-lab-data-fork-0011',
-            layout: 'volume_root',
-          }
-        : { kind: 'live_mounts' },
+      rootfs,
       ownMounts,
       addedMounts: [],
       droppedMounts: [],
@@ -427,44 +411,58 @@ describe('attach fork argv: cgroup limits and no shared live mount', () => {
     argv.flatMap((arg, i) => (argv[i - 1] === '--mount' ? [arg] : []))
 
   it('bounds memory, swap, CPU and PIDs with the live primary own limits, clamped by the operator memory ceiling', () => {
-    const argv = build({}, true)
+    const argv = build({})
     assertSandboxRuleArgv(argv, 'lab')
     assert.equal(flag(argv, '--memory'), '3072m')
     assert.equal(flag(argv, '--memory-swap'), '3072m')
     assert.equal(flag(argv, '--cpus'), '2.0')
     assert.equal(flag(argv, '--pids-limit'), '300')
-    assert.equal(flag(build({ KOVO_LAB_MAX_MEMORY_LIMIT: '512m' }, true), '--memory'), '512m')
+    assert.equal(flag(build({ KOVO_LAB_MAX_MEMORY_LIMIT: '512m' }), '--memory'), '512m')
   })
 
   it('every mount, volume or bind, read-only or not, is its own clone', () => {
-    assert.deepEqual(mounts(build({}, true)), [
-      'type=volume,source=kovo-lab-data-fork-0011,target=/data',
+    const live = mounts(build({}))
+    assert.deepEqual(live, [
+      'type=volume,source=kovo-lab-data-fork-0022,target=/data',
       'type=volume,source=kovo-lab-up-fork-0011,target=/app/uploads',
       'type=volume,source=kovo-lab-cache-fork-0033,target=/app/cache,volume-subpath=c',
       conf.value,
-    ])
-    const live = mounts(build({}, false))
-    assert.deepEqual(live.slice(0, 2), [
-      'type=volume,source=kovo-lab-data-fork-0022,target=/data',
-      'type=volume,source=kovo-lab-up-fork-0011,target=/app/uploads',
     ])
     assert.ok(
       !live.some(m => m.includes('source=app-a_data') || m.includes('source=app-a_uploads')),
       'the fork never mounts a live writable volume',
     )
     assert.throws(
-      () => build({}, true, [cache, conf]),
+      () => build({}, [cache, conf, data]),
       /app-a_uploads at \/app\/uploads has no per-fork clone/,
     )
     assert.throws(
-      () => build({}, true, [uploads]),
+      () => build({}, [uploads, data]),
       /bind \/srv\/app-a\/cache at \/app\/cache has no per-fork clone/,
     )
     assert.throws(
-      () => build({}, true, [uploads, cache]),
+      () => build({}, [uploads, cache, data]),
       /bind \/srv\/app-a\/conf at \/app\/conf has no per-fork clone/,
     )
-    const argv = build({}, true)
+    assert.throws(
+      () => build({}, [uploads, cache, conf]),
+      /app-a_data at \/data has no per-fork clone/,
+    )
+    const argv = build({})
     assert.equal(flag(argv, '--tmpfs'), '/tmp:rw,size=64m,nosuid,nodev')
+  })
+
+  it('runs a committed rootfs with every label it inherited emptied, before its own', () => {
+    const project = 'com.docker.compose.project'
+    const argv = build({}, undefined, {
+      ...{ kind: 'committed', image: 'kovo-lab-s0:0011' },
+      inheritedLabels: [project, 'dev.kovo.role'],
+    })
+    assertSandboxRuleArgv(argv, 'lab')
+    assert.ok(argv.includes('kovo-lab-s0:0011') && !argv.includes(template.image))
+    assert.ok(argv.includes(`${project}=`))
+    assert.ok(argv.indexOf('dev.kovo.role=') < argv.indexOf('dev.kovo.role=fork'))
+    const own = build({})
+    assert.ok(own.includes(template.image) && !own.includes(`${project}=`))
   })
 })

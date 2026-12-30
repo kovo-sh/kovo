@@ -59,7 +59,7 @@ import { cachedWorkerPortabilityPlan } from '../src/server/runtime/sandbox/worke
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { ROOTFUL_DOCKER_PLAN } from './helpers/relay-portability-plans.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
 const execFileAsync = promisify(execFile)
@@ -296,7 +296,7 @@ test('an aborted network create leaves the bridge ledgered and its block claimed
         servers: [],
         peers: [],
         resolver: { kind: 'engine_internal' },
-        ...NO_SIBLINGS,
+        ...noSiblings('app-a_default'),
         readyTimeoutMs: 1_000,
         signal: cancel.signal,
       },

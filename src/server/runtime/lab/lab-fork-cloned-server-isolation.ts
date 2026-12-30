@@ -1,11 +1,17 @@
 /**
- * The life of one fork's isolation (`lab-fork-cloned-server.ts`): its own `--internal` bridge with a clone of every
- * frozen server and sibling on it, the ledger of all it created, and the phased reap of that ledger.
+ * The life of one fork's isolation (`lab-fork-cloned-server.ts`): one `--internal` bridge of its own for each live network
+ * of the stack, a clone of every frozen server and sibling on the bridges that mirror its networks (so whatever two
+ * services could not reach live, their clones cannot either), the ledger of all it created, and the phased reap of that
+ * ledger.
  */
 import { rmSync } from 'node:fs'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_PROXY_IMAGE_DEFAULT } from '../../lab-proxy.ts'
-import { forkEndpointsOf, mirroredBridges } from './lab-fork-cloned-server-contracts.ts'
+import {
+  bridgeMirroring,
+  forkEndpointsOf,
+  mirroredBridges,
+} from './lab-fork-cloned-server-contracts.ts'
 import type {
   ClonedServerLive,
   ClonedServerS0,
@@ -24,12 +30,12 @@ import {
   connectForkBridgePeers,
   disconnectForkBridgePeer,
   removeForkBridge,
+  runOnBridges,
   startForkSinkhole,
 } from './lab-fork-pg-bridge.ts'
-import type { ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
-import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { BridgeEndpoint, ForkBridgePeer, ForkPgResolverPlan } from './lab-fork-pg-bridge.ts'
 import { startOpaqueSiblingClones } from './lab-fork-opaque-clone.ts'
-import type { OpaqueSiblingClone } from './lab-fork-opaque-clone.ts'
+import type { ForkSources, OpaqueSiblingClone } from './lab-fork-opaque-clone.ts'
 import type { OpaqueSiblingS0 } from './lab-fork-opaque-sibling.ts'
 import { readyOrExit } from './lab-fork-ready.ts'
 import {
@@ -44,7 +50,6 @@ import { createLabNetworkOnSubnetSlot, labOwnerLabelArgs } from './lab-proxy-con
 import type { LabContainerResolver } from './lab-proxy-container-args.ts'
 import { LAB_LABELS } from './lab-proxy-spec.ts'
 import { LOGGED } from './sandbox-rule-log-driver.ts'
-import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 
 /**
  * One resource a fork's isolation created, in creation order: an engine object, a live peer's or the run proxy's endpoint
@@ -65,11 +70,16 @@ export interface ForkLedger {
 }
 
 /**
- * A started fork isolation: its bridge, per frozen live server the clone answering its names there, and the resolver
- * the fork primary launches with (the bridge's own sinkhole, or the engine's).
+ * A started fork isolation: its bridges, per frozen live server the clone answering its names there, and the resolver
+ * the fork primary launches with (its bridge's own sinkhole, or the engine's).
  */
 export interface ForkIsolation {
+  /** The bridge the fork's app is launched on and its ingress dials: in place of the primary's first network. */
   readonly network: string
+  /** The bridges in place of the primary's other networks, which its app joins before it starts (`runOnBridges`). */
+  readonly appBridges: readonly BridgeEndpoint[]
+  /** Which bridge stands in for each live network. */
+  readonly bridges: MirroredBridges
   readonly clones: readonly { readonly live: ClonedServerLive; readonly container: string }[]
   /** Per frozen sibling the clone answering its names there. */
   readonly siblings: readonly OpaqueSiblingClone[]
@@ -103,8 +113,8 @@ async function requireReady(
 }
 
 /**
- * The hardened `docker run` argv of one cloned server, only on the bridge that mirrors its live network, answering
- * every live name there. `/tmp` and every
+ * The hardened `docker run` argv of one cloned server on the bridge `at` that mirrors its first live network, answering
+ * every name it answers there. `/tmp` and every
  * socket dir outside the data mount are tmpfs (one inside it already lives on the clone volume: a second mount at or
  * under it would collide).
  */
@@ -113,7 +123,7 @@ function clonedServerRunArgs(
   input: {
     readonly runId: string
     readonly name: string
-    readonly bridges: MirroredBridges
+    readonly at: BridgeEndpoint
     readonly volume: string
     readonly s0: ClonedServerS0
   },
@@ -122,14 +132,9 @@ function clonedServerRunArgs(
   const ownDirs = spec.socketDirs.filter(dir => dir !== '/tmp' && !covers(spec.dataMount, dir))
   const tmpfs = ['/tmp', ...ownDirs].flatMap(dir => ['--tmpfs', dir])
   const { entrypoint, args } = adapter.serverCommand(spec)
-  const [endpoint, ...others] = forkEndpointsOf(spec.networks, input.bridges)
-  if (endpoint === undefined || others.length > 0)
-    throw new Error(
-      `lab fork server: ${input.name} is on ${spec.networks.length} networks, not one`,
-    )
   return [
-    ...['run', '-d', '--pull=never', '--name', input.name, '--network', endpoint.bridge],
-    ...endpoint.aliases.flatMap(alias => ['--network-alias', alias]),
+    ...['run', '-d', '--pull=never', '--name', input.name, '--network', input.at.bridge],
+    ...input.at.aliases.flatMap(alias => ['--network-alias', alias]),
     ...['--user', spec.user, '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true'],
     ...['--read-only', ...tmpfs, ...labelArgs(io, input.runId, adapter.names.cloneRole)],
     ...LOGGED,
@@ -158,8 +163,7 @@ async function cloneServerS0(
         kind: 'volume',
         ...{ volumeName, volumeNonce: '', baselineVolume: null, dataDir, user },
       } as const
-      const content = { kind: 'whole' } as const
-      const copy = { into, fromVolume: s0.volume, imageName: image, labels, context, content }
+      const copy = { into, fromVolume: s0.volume, imageName: image, labels, context }
       return copyIntoLabVolumeClone(docker, copy, signal)
     }
     case 'clone_subpath': {
@@ -172,26 +176,71 @@ async function cloneServerS0(
   }
 }
 
+/** The bridges of a fork: one in place of each live network, and the one its app is launched on. */
+interface ForkBridges {
+  readonly bridges: MirroredBridges
+  readonly ingress: string
+  readonly appBridges: readonly BridgeEndpoint[]
+  /** Every bridge to create, with how many containers of the fork join it. */
+  readonly toCreate: readonly { readonly network: string; readonly containers: number }[]
+}
+
+/** Plan one bridge for each live network of the app, a server or a sibling; nothing is created yet. */
+function planBridges(input: {
+  readonly appNetworks: readonly string[]
+  readonly servers: readonly ClonedServerS0[]
+  readonly siblings: readonly OpaqueSiblingS0[]
+  readonly peers: readonly ForkBridgePeer[]
+}): ForkBridges {
+  const mint = (): string => `kovo-lab-forknet-${hex()}`
+  const { appNetworks } = input
+  const joins: readonly (readonly string[])[] = [
+    appNetworks,
+    ...input.servers.map(({ spec }) => spec.networks.map(({ networkName }) => networkName)),
+    ...input.siblings.map(({ netnsOwner }) =>
+      netnsOwner.kind === 'own' ? netnsOwner.endpoints.map(({ network }) => network) : [],
+    ),
+  ]
+  const live = [...new Set(joins.flat())]
+  const bridges = mirroredBridges(live.map(networkName => ({ networkName, bridge: mint() })))
+  const joining = [...joins, ...input.peers.map(p => p.endpoints.map(({ network }) => network))]
+  const toCreate = [...bridges].map(([network, bridge]) => ({
+    ...{ network: bridge, containers: joining.filter(on => on.includes(network)).length },
+  }))
+  const [first, ...others] = appNetworks.map(network => bridgeMirroring(bridges, network))
+  const appBridges = others.map(bridge => ({ bridge, aliases: [] }))
+  if (first !== undefined) return { bridges, ingress: first, appBridges, toCreate }
+  // An app on no engine network (rootless Podman's `pasta`): its ingress still needs a bridge to dial it on.
+  const ingress = mint()
+  toCreate.push({ network: ingress, containers: 1 })
+  return { bridges, ingress, appBridges, toCreate }
+}
+
 /**
- * Create the fork's `--internal` bridge, start its own sinkhole first when the plan names one, and, for every frozen
- * server at once, clone its `S_0` volume, serve the clone ONLY on that bridge and wait until it is ready; then
- * dual-home every attested bridgeable live peer onto it (`lab-fork-pg-bridge.ts`), and start a clone of every frozen
- * sibling, which may dial any of them as it starts (`lab-fork-opaque-sibling.ts`). One that lives in the primary's network
- * namespace starts only with {@link StartedForkIsolation.joinPrimary}. Every resource lands in `ledger`
- * (the caller reaps it with {@link stopForkIsolation} whatever fails).
+ * Create the fork's `--internal` bridges ({@link planBridges}), start its own sinkhole first when the plan names one, and,
+ * for every frozen server at once, clone its `S_0` volume, serve the clone ONLY on the bridges of its networks and wait
+ * until it is ready; then join every attested live peer to the bridges it belongs on (`lab-fork-pg-bridge.ts`), and
+ * start a clone of every frozen sibling over the fork's own `sources`, which may dial any of them as it starts
+ * (`lab-fork-opaque-clone.ts`). One that lives in the primary's network namespace starts only with
+ * {@link StartedForkIsolation.joinPrimary}. Every resource lands in `ledger` (the caller reaps it with
+ * {@link stopForkIsolation} whatever fails).
  */
 export async function startForkIsolation(
   io: ForkIo,
   input: {
     readonly runId: string
+    /** The live networks the primary is on, as the servers and siblings name them (none: `pasta`). */
+    readonly appNetworks: readonly string[]
     readonly servers: readonly ClonedServerS0[]
     /** Frozen siblings, each image by its ref on the pod's engine. */
     readonly siblings: readonly OpaqueSiblingS0[]
+    /** The fork's own copy of everything the siblings mount, which may still be on its way. */
+    readonly sources: Promise<ForkSources>
     /** The relay image on the pod's engine: it copies `clone_subpath` volumes and probes the siblings' ports. */
     readonly helperImage: string
     readonly env: NodeJS.ProcessEnv
-    /** Live peers the bridge carries (`attestPgForkPeers`); never a live server or a front of one. */
-    readonly peers: readonly PgForkBridgePeer[]
+    /** Live peers the bridges carry (`bridgePeersOf`); never a live server or a front of one. */
+    readonly peers: readonly ForkBridgePeer[]
     readonly resolver: ForkPgResolverPlan
     readonly readyTimeoutMs: number
     readonly signal: AbortSignal
@@ -199,28 +248,24 @@ export async function startForkIsolation(
   ledger: ForkLedger,
 ): Promise<StartedForkIsolation> {
   const { runId, signal } = input
-  const network = `kovo-lab-forknet-${hex()}`
-  // One bridge mirrors one live network: servers on two of them are refused before anything is created.
-  const mirrored = new Set(
-    input.servers.flatMap(({ spec }) => spec.networks.map(({ networkName }) => networkName)),
-  )
-  const bridges = mirroredBridges(
-    [...mirrored].map(networkName => ({ networkName, bridge: network })),
-  )
-  // The one lab-bridge path: an allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address).
-  // The bridge holds the fork app, one clone per server and sibling, and each bridged peer (run proxy + sinkhole ride the infra headroom).
+  const { bridges, ingress: network, appBridges, toCreate } = planBridges(input)
+  // A sinkhole answers on one bridge: with another beside it, a name asked there would go unwitnessed.
+  if (input.resolver.kind === 'fork_sinkhole' && toCreate.length > 1)
+    throw new Error(`lab fork: one sinkhole cannot answer for ${toCreate.length} networks`)
   const owner = labOwnerLabelArgs(io.supervisor.ownerExtraLabels())
-  // Claimed and ledgered before it is created: an aborted `network create` may still leave the bridge to remove.
-  io.supervisor.claimArtifact(runId, { kind: 'fork_network', name: network, scope: 'fork' })
-  ledger.created.push({ kind: 'network', name: network })
-  const { subnet } = await createLabNetworkOnSubnetSlot({
-    docker: io.pod.docker,
-    runId,
-    networkName: network,
-    serviceCount: 1 + input.servers.length + input.siblings.length + input.peers.length,
-    extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
-    signal,
-  })
+  /** An allocator-pinned `10.220.0.0/18` block, `inhibit_ipv4` (no host gateway address); proxy and sinkhole ride the headroom. */
+  const create = async ({ network, containers }: ForkBridges['toCreate'][number]) => {
+    // Claimed and ledgered before it is created: an aborted `network create` may still leave the bridge to remove.
+    io.supervisor.claimArtifact(runId, { kind: 'fork_network', name: network, scope: 'fork' })
+    ledger.created.push({ kind: 'network', name: network })
+    const { subnet } = await createLabNetworkOnSubnetSlot({
+      ...{ docker: io.pod.docker, runId, networkName: network, serviceCount: containers },
+      extraLabelArgs: ['--label', `${LAB_LABELS.role}=fork`, ...owner],
+      signal,
+    })
+    return { network, subnet }
+  }
+  const created = await settleForkSteps(toCreate.map(create), 'lab fork bridges', signal)
   let resolver: LabContainerResolver
   switch (input.resolver.kind) {
     case 'engine_internal':
@@ -228,7 +273,9 @@ export async function startForkIsolation(
       break
     case 'fork_sinkhole': {
       const { spec } = input.resolver
-      resolver = await startForkSinkhole(io, { runId, network, subnet, spec, signal }, ledger)
+      const [bridge] = created
+      if (bridge === undefined) throw new Error('lab fork: its sinkhole has no bridge')
+      resolver = await startForkSinkhole(io, { runId, ...bridge, spec, signal }, ledger)
       break
     }
     default:
@@ -244,24 +291,30 @@ export async function startForkIsolation(
     const context = `lab fork ${adapter.engine} S_0 clone`
     await cloneServerS0(io, { s0, volume, labels, context, helperImage: input.helperImage }, signal)
     const name = `${adapter.names.clone}${hex()}`
-    const argv = clonedServerRunArgs(io, { runId, name, bridges, volume, s0 })
-    assertSandboxRuleArgv(argv, 'lab')
+    const [at, ...further] = forkEndpointsOf(spec.networks, bridges)
+    if (at === undefined) throw new Error(`lab fork server: ${name} is on no network`)
+    const argv = clonedServerRunArgs(io, { runId, name, at, volume, s0 })
     io.supervisor.claimArtifact(runId, { kind: 'container', name, scope: 'fork' })
     ledger.created.push({ kind: 'container', name })
-    await io.pod.docker(argv, signal)
+    await runOnBridges(io.pod.docker, argv, { name, further }, signal)
     const probe = adapter.readinessProbe(name, spec)
     const wait = { containerName: name, argv: probe, timeoutMs: input.readyTimeoutMs }
     await requireReady(io, wait, signal)
     return { live: spec.live, container: name }
   }
-  const clones = await settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal)
-  await connectForkBridgePeers(io, { network, peers: input.peers, signal }, ledger)
-  const { helperImage, env, readyTimeoutMs } = input
-  const beside = { siblings: input.siblings, network, helperImage, env, readyTimeoutMs, signal }
+  const [clones, sources] = await settleForkSteps(
+    [settleForkSteps(input.servers.map(serve), 'lab fork server clones', signal), input.sources],
+    'lab fork isolation',
+    signal,
+  )
+  await connectForkBridgePeers(io, { bridges, peers: input.peers, signal }, ledger)
+  const { helperImage, env, readyTimeoutMs, siblings } = input
+  const beside = { siblings, bridges, sources, helperImage, env, readyTimeoutMs, signal }
   const started = await startOpaqueSiblingClones(io, beside, ledger)
-  const isolation = { network, clones, siblings: started.clones, resolver }
+  const isolation = { network, appBridges, bridges, clones, siblings: started.clones, resolver }
   const joinPrimary = async (container: string): Promise<ForkIsolation> => {
-    const joined = await started.joinPrimary(container)
+    const networks = [network, ...appBridges.map(({ bridge }) => bridge)]
+    const joined = await started.joinPrimary(container, networks)
     return { ...isolation, siblings: [...isolation.siblings, ...joined] }
   }
   return { ...isolation, joinPrimary }

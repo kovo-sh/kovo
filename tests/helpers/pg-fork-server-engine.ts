@@ -6,7 +6,7 @@
  * (or a test's `volumes` doc); `stat`,
  * `pg_dumpall`, the `S_0` init container, volume / network creation, the cloned servers, their readiness probes, a
  * fork bridge's own `kovo-net-sinkhole`, `network connect` and `network disconnect` all
- * succeed and are recorded. A fork app launched on a fork bridge
+ * succeed and are recorded. A fork app run or created on a fork bridge
  * answers its endpoint inspect at the next bridge IPv4. `network inspect` of the live network lists, by engine id, every
  * server the fork inspected (the discovered universe), every front and every extra `peers` member (a compose sibling, a
  * run infra container with its labels) and every `uninspectable` member (listed, but its `inspect` answers nothing).
@@ -14,15 +14,16 @@
  * server, front, peer, `others` (running on no live network) and `stopped` container, and
  * `inspect --type container <ids...>` answers them as one array.
  *
- * The live app `primary`, when named, answers its own `inspect` with the mounts its launch argv holds (read on every
- * call: a getter recreates it mid-run); `ps` does not list it.
+ * The live app `primary`, when named, runs on the live network and answers its own `inspect` with the mounts its launch
+ * argv holds (read on every call: a getter recreates it mid-run).
  *
  * `answer(argv)` returns the engine's stdout for those argvs and `undefined` for anything else, so a test's own
  * scripted docker / exec answers the rest.
  */
 import { createHash } from 'node:crypto'
 import { hostname, tmpdir } from 'node:os'
-import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-mount-argv.ts'
+import { isFullContainerId } from '../../src/server/runtime/sandbox/container-supervisor-contract.ts'
 import { rowLines } from './db-row-stream.ts'
 
 export interface PgForkEngineHost {
@@ -41,10 +42,28 @@ export interface PgForkEnginePrimary {
   readonly mountArgs: readonly string[]
 }
 
-const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string, unknown> => ({
+/** The engine id of the live network `network`, by which a closed stack names it. */
+export const networkIdOf = (network: string): string => `net-${network}`
+
+const RUNNING = {
+  ...{ Status: 'running', Running: true, Paused: false, Restarting: false },
+  ...{ StartedAt: '2026-12-01T00:00:00Z', FinishedAt: '0001-01-01T00:00:00Z' },
+}
+const STOPPED = {
+  ...{ ...RUNNING, Status: 'exited', Running: false },
+  FinishedAt: '2026-12-01T00:00:05Z',
+}
+
+const primaryDoc = (
+  { id, name, mountArgs }: PgForkEnginePrimary,
+  network: string,
+): Record<string, unknown> => ({
   Id: id,
   Name: `/${name}`,
-  State: { Status: 'running', Running: true },
+  State: RUNNING,
+  Config: { Hostname: id.slice(0, 12), Labels: {} },
+  HostConfig: { NetworkMode: network },
+  NetworkSettings: { Networks: { [network]: { NetworkID: networkIdOf(network), Aliases: [] } } },
   Mounts: readableMountsOfArgs(mountArgs).map(m => ({
     ...(m.kind === 'volume'
       ? { Type: 'volume', Name: m.name }
@@ -53,8 +72,9 @@ const primaryDoc = ({ id, name, mountArgs }: PgForkEnginePrimary): Record<string
   })),
 })
 
+/** The full engine id of the scripted container `container`, which a test may already name it by. */
 export const idOf = (container: string): string =>
-  createHash('sha256').update(container).digest('hex')
+  isFullContainerId(container) ? container : createHash('sha256').update(container).digest('hex')
 
 export interface PgForkEngine {
   answer(argv: readonly string[]): string | undefined
@@ -140,7 +160,8 @@ export function pgForkEngine(input: {
   /** `volume inspect` docs by volume name (default: a plain local volume under `/var/lib/docker/volumes`). */
   readonly volumes?: Readonly<Record<string, Record<string, unknown>>>
 }): PgForkEngine {
-  const hosts = [
+  /** Read on every call, as `stopped` is. */
+  const hosts = () => [
     ...input.servers,
     ...(input.fronts ?? []),
     ...(input.peers ?? []),
@@ -168,20 +189,26 @@ export function pgForkEngine(input: {
   const appIps = new Map<string, { network: string; ip: string }>()
   const inspected = new Set<string>()
   function docOf(host: PgForkEngineHost): Record<string, unknown> {
-    const onLive = ![...(input.others ?? []), ...(input.stopped ?? [])].includes(host)
+    const undiscovered = input.servers.includes(host) && !inspected.has(host.container)
+    const onLive =
+      !undiscovered && ![...(input.others ?? []), ...(input.stopped ?? [])].includes(host)
     return {
       Id: idOf(host.container),
       Name: `/${host.container}`,
       Image: PG_FORK_ENGINE_IMAGE,
-      Config: { Labels: host.labels ?? {} },
-      Mounts: host.mounts ?? [
-        { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
-      ],
+      State: (input.stopped ?? []).includes(host) ? STOPPED : RUNNING,
+      Config: { Hostname: idOf(host.container).slice(0, 12), Labels: host.labels ?? {} },
+      HostConfig: { NetworkMode: onLive ? input.network : 'none' },
+      Mounts: (
+        host.mounts ?? [
+          { Type: 'volume', Name: `${host.container}-data`, Destination: PG_FORK_ENGINE_DATA_DIR },
+        ]
+      ).map(mount => ({ RW: true, ...mount })),
       NetworkSettings: {
         Networks: onLive
           ? {
               [input.network]: {
-                NetworkID: `net-${input.network}`,
+                NetworkID: networkIdOf(input.network),
                 Aliases: host.aliases,
                 DNSNames: host.aliases,
               },
@@ -205,8 +232,9 @@ export function pgForkEngine(input: {
         ),
       )
     if (verb === 'inspect' && argv[4] === '{{json .}}') {
-      if (input.primary?.id === target) return JSON.stringify(primaryDoc(input.primary))
-      const host = hosts.find(h => h.container === target || idOf(h.container) === target)
+      if (input.primary?.id === target)
+        return JSON.stringify(primaryDoc(input.primary, input.network))
+      const host = hosts().find(h => h.container === target || idOf(h.container) === target)
       if (host === undefined) return undefined
       // A batch inspect of every running container is a listing, not the fork's discovery of this server.
       if (argv.length === 6) inspected.add(host.container)
@@ -216,13 +244,23 @@ export function pgForkEngine(input: {
       return JSON.stringify({ Name: input.engineHost ?? hostname(), DockerRootDir: tmpdir() })
     // Every running container (each listed by full id); `inspect --type container` answers them as one array.
     if (verb === 'ps' && argv.includes('--quiet') && argv.includes('--no-trunc'))
-      return [...hosts, ...(argv.includes('--all') ? (input.stopped ?? []) : [])]
-        .map(h => `${idOf(h.container)}\n`)
+      return [
+        ...(input.primary === undefined ? [] : [input.primary.id]),
+        ...[...hosts(), ...(argv.includes('--all') ? (input.stopped ?? []) : [])].map(h =>
+          idOf(h.container),
+        ),
+        ...(input.uninspectable ?? []).map(idOf),
+      ]
+        .map(id => `${id}\n`)
         .join('')
     if (verb === 'inspect' && sub === '--type' && !argv.includes('--format')) {
-      const known = [...hosts, ...(input.stopped ?? [])]
-      const docs = argv.slice(3).map(id => known.find(h => idOf(h.container) === id))
-      return docs.every(h => h !== undefined) ? JSON.stringify(docs.map(docOf)) : undefined
+      const known = [...hosts(), ...(input.stopped ?? [])]
+      const docs = argv.slice(3).map(id => {
+        if (input.primary?.id === id) return primaryDoc(input.primary, input.network)
+        const host = known.find(h => idOf(h.container) === id)
+        return host === undefined ? undefined : docOf(host)
+      })
+      return docs.every(doc => doc !== undefined) ? JSON.stringify(docs) : undefined
     }
     if (argv.includes('--command=SHOW port')) return `${input.port ?? 5432}\n`
     if (argv.includes('--command=SHOW data_directory')) return `${PG_FORK_ENGINE_DATA_DIR}\n`
@@ -292,7 +330,7 @@ export function pgForkEngine(input: {
       engine.disconnects.push([...argv])
       return ''
     }
-    if (verb === 'run') {
+    if (verb === 'run' || verb === 'create') {
       const name = nameOf(argv)
       if (!hasParameterSettings && argv.some(a => a.includes('log_parameter_max_length')))
         throw new Error('FATAL: unrecognized configuration parameter "log_parameter_max_length"')

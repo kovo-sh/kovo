@@ -20,6 +20,7 @@
  */
 import { appendFileSync, chmodSync, statSync, truncateSync } from 'node:fs'
 import { join } from 'node:path'
+import type { MutationIdentity } from '../../core/dedup/finding-fingerprint.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { Finding } from '../../../domain.ts'
 import { RunKeyedFeed } from '../../boundary/transport/run-keyed-feed.ts'
@@ -74,6 +75,8 @@ export interface HostConfirmedProof {
   readonly receiptId: string
   readonly artifact: PersistedProveArtifact
   readonly calibration: HostReceiptCalibration
+  /** What its confirming rounds mutated, as the persisted finding is keyed. */
+  readonly mutation: MutationIdentity
 }
 
 /** Seam -> engine: every host-persisted agentic confirmation of a run (the capsule plane subscribes by run id). */
@@ -87,9 +90,11 @@ export function publishHostConfirmedProof(
   runId: string,
   ref: HostReceiptRef,
   artifact: PersistedProveArtifact | null,
+  mutation: MutationIdentity,
 ): void {
   if (artifact === null || !('calibration' in ref)) return
-  const proof = { receiptId: ref.findingId, artifact, calibration: ref.calibration }
+  const { findingId: receiptId, calibration } = ref
+  const proof = { receiptId, artifact, calibration, mutation }
   hostConfirmedProofFeed.publish(normalizeRunKey(runId), proof)
 }
 
@@ -242,6 +247,20 @@ export function provedOracleRefsOf(input: SwarmConfirmationInput): readonly Orac
       return confirmedOracleRefs(input.oracle, [])
     case 'agentic':
       return input.settles
+    default:
+      return assertNever(input, 'SwarmConfirmationInput')
+  }
+}
+
+/** What the host attests a confirmation mutated; the floor and an unpublished proof attest nothing. */
+export function provedMutationOf(input: SwarmConfirmationInput): MutationIdentity {
+  switch (input.kind) {
+    case 'floor':
+      return { kind: 'unrecorded' }
+    case 'agentic':
+      return input.proof.kind === 'host_published'
+        ? input.proof.proof.mutation
+        : { kind: 'unrecorded' }
     default:
       return assertNever(input, 'SwarmConfirmationInput')
   }

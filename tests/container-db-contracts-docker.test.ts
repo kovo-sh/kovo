@@ -45,10 +45,8 @@ import {
 } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
-import {
-  admitIsolatedFork,
-  readableMountsOfArgs,
-} from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { readableMountsOfArgs } from '../src/server/runtime/lab/lab-fork-mount-argv.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import {
   DB_IMAGES,
@@ -596,12 +594,10 @@ for (const engine of TARGETS) {
         hostForkIo({ docker: run.docker, exec: run.exec, supervisor }),
         {
           runId: run.runId,
-          networkName: `${run.runId}-unused`,
           primary,
           primaryMounts: [{ kind: 'volume', name: sockets, target: '/sockets', readOnly: false }],
           servers: [],
-          otherNetworks: [],
-          replacedMounts: [],
+          ...{ hostOwnedMounts: [] },
           siblings: new Set<string>(),
           externalBridgePeerIds: new Set<string>(),
           mountCache: new LabForkMountCache(),
@@ -618,7 +614,8 @@ for (const engine of TARGETS) {
       assert.ok(admission.detail.length > 0, 'the refusal carries the host detail')
       assert.doesNotMatch(admission.detail, /^primary /)
       const calls = run.calls.slice(before)
-      assert.deepEqual(calls[0], ['ps', '--all', '--quiet', '--no-trunc'])
+      const [asked] = calls.filter(([verb]) => verb !== 'info')
+      assert.deepEqual(asked, ['ps', '--all', '--quiet', '--no-trunc'])
       assert.ok(
         calls.some(a => a[0] === 'inspect' && a.includes(id)),
         'the sidecar was inspected by its engine id',

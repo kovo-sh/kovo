@@ -113,6 +113,14 @@ export interface ServedSpecScan {
   readonly counter: (name: string, delta?: number) => void
 }
 
+/** One archived `2xx` body, whole. */
+export interface ServedBody {
+  readonly exchange: ProveExploreExchange
+  /** The origin that answered. */
+  readonly origin: string
+  readonly text: string
+}
+
 /** A served document's identity: the same bytes on two origins declare two sets of operations. */
 export const servedDocumentKey = (origin: string, bodyDigest: string): string =>
   `${origin} ${bodyDigest}`
@@ -120,11 +128,13 @@ export const servedDocumentKey = (origin: string, bodyDigest: string): string =>
 /**
  * Every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x document yields its
  * operations (document order). An unarchived, clipped or unreadable body is never parsed (`route_ledger.served_body_*`,
- * fail closed); an out-of-scope server origin is rebound (`route_ledger.served_spec_server_origin_rebound`).
+ * fail closed); an out-of-scope server origin is rebound (`route_ledger.served_spec_server_origin_rebound`). `onBody` sees
+ * each body read, whatever it holds.
  */
 export function servedSpecOpsOf(
   f: ServedSpecFold,
   s: ServedSpecScan,
+  onBody: (body: ServedBody) => void = () => {},
 ): ServedSpecRoutes['rows'][number][] {
   // `ex.path` never names an origin: the archive carries the recorded exchange's own.
   for (const ex of f.exchanges) if (ex.archive !== undefined) s.wireOrigins.add(ex.archive.origin)
@@ -149,6 +159,7 @@ export function servedSpecOpsOf(
       s.counter('route_ledger.served_body_read_error')
       continue
     }
+    onBody({ exchange: ex, origin: served, text: body })
     out.push(
       ...admitServedSpec(
         s,

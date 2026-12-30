@@ -48,7 +48,6 @@ import { ContainerSupervisor, readLabRunRecord } from '../src/server/lab-runner.
 import type { AttachMount } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { hasSharedPgMount } from '../src/server/runtime/lab/lab-fork-pg-mounts.ts'
 import { attestedShare } from './helpers/live-mount-share.ts'
-import { attestPgForkPeers } from '../src/server/runtime/lab/lab-fork-pg-peers.ts'
 import { admitIsolatedFork } from '../src/server/runtime/lab/lab-fork-pg-route.ts'
 import { PG_ADAPTER } from '../src/server/runtime/lab/lab-fork-pg-server.ts'
 import type {
@@ -84,7 +83,11 @@ import {
 import type { PgForkEngineHost, PgForkEnginePrimary } from './helpers/pg-fork-server-engine.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
-import { NO_SIBLINGS } from './helpers/fork-db-ports.ts'
+import { noSiblings } from './helpers/fork-db-ports.ts'
+import { closedSurvey } from './helpers/stack-survey.ts'
+import { wholeInspect } from './helpers/whole-inspect.ts'
+import type { ForkBridgePeer } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
+import type { LiveNetworkId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 
 /** The PostgreSQL adapter's inspect / freeze (the route calls the generic core with its registered adapter). */
 const inspectPgServerSpec = (
@@ -136,7 +139,12 @@ function harness(
   const engine = pgForkEngine({
     network: LIVE_NET,
     servers: [{ container: LIVE.container, aliases: ['db', 'postgres'], mounts: opts.mounts }],
-    fronts: [{ container: 'kovo-lab-dbtap-0011', aliases: ['db', 'pg-primary'] }],
+    fronts: [
+      {
+        ...{ container: 'kovo-lab-dbtap-0011', aliases: ['db', 'pg-primary'] },
+        labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'db-tap' },
+      },
+    ],
     authid: opts.authid,
     major: opts.major,
     hba: opts.hba,
@@ -452,7 +460,7 @@ for (const major of [12, 13])
       h.io,
       {
         ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-        ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
+        ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
       },
       { runId: 'run-iso', created: [] },
     )
@@ -483,7 +491,7 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
       servers: [s0],
       peers: [],
       resolver: ENGINE,
-      ...NO_SIBLINGS,
+      ...noSiblings(LIVE_NET),
       readyTimeoutMs: 2_000,
       signal: signal(),
     },
@@ -557,7 +565,7 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
         servers: [s0],
         peers: [],
         resolver: ENGINE,
-        ...NO_SIBLINGS,
+        ...noSiblings(LIVE_NET),
         readyTimeoutMs: 2_000,
         signal: signal(),
       },
@@ -580,10 +588,15 @@ test('a partial start (clone run fails) leaves every created resource to stop, w
 
 test('bridged peers: each attachment is ledgered before connect and detached before the bridge goes', async t => {
   const attestedBy = 'sensors_descriptor' as const
-  const cache = { container: 'c'.repeat(64), name: 'app-a-cache-1', aliases: ['cache'], attestedBy }
-  const mail = {
-    ...{ container: 'e'.repeat(64), name: 'app-a-mail-1', aliases: ['mail', 'smtp'], attestedBy },
-  }
+  const peer = (digit: string, name: string, aliases: readonly string[]): ForkBridgePeer => ({
+    ...{ container: digit.repeat(64), name, aliases, attestedBy },
+    // Its other network is none of the stack's, so the fork has no bridge for it.
+    endpoints: [LIVE_NET, 'elsewhere'].map(network => ({
+      ...{ network: network as LiveNetworkId, aliases },
+    })),
+  })
+  const cache = peer('c', 'app-a-cache-1', ['cache'])
+  const mail = peer('e', 'app-a-mail-1', ['mail', 'smtp'])
   // `mail`'s connect fails; whether it landed is read back from the engine, never assumed.
   let mailListed = false
   const h = harness(t, {
@@ -601,7 +614,7 @@ test('bridged peers: each attachment is ledgered before connect and detached bef
     servers: [s0],
     peers: [cache, mail],
     resolver: ENGINE,
-    ...NO_SIBLINGS,
+    ...noSiblings(LIVE_NET),
     readyTimeoutMs: 2_000,
     signal: signal(),
   }
@@ -655,7 +668,7 @@ test('a clone that never accepts connections fails the start at the deadline (fa
         servers: [s0],
         peers: [],
         resolver: ENGINE,
-        ...NO_SIBLINGS,
+        ...noSiblings(LIVE_NET),
         readyTimeoutMs: 300,
         signal: signal(),
       },
@@ -679,6 +692,7 @@ async function exposable(t: TestContext, h: ReturnType<typeof harness>, forkNetw
   const proxyContainer = 'kovo-lab-proxy-0011aabb'
   const input = {
     ...{ runId: 'run-iso', forkId: 'kovo_fork_a', container, forkNetwork, port: 3000 },
+    bridges: new Map([[LIVE_NET, forkNetwork]]),
     binding: { kind: 'booted_run_proxy', proxyDir, proxyContainer },
     originBase: { scheme: 'http', host: '127.0.0.1', bind: '127.0.0.1' },
     signal: signal(),
@@ -695,7 +709,7 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
     h.io,
     {
       ...{ runId: 'run-iso', servers: [s0], peers: [], resolver: ENGINE },
-      ...{ ...NO_SIBLINGS, readyTimeoutMs: 2_000, signal: signal() },
+      ...{ ...noSiblings(LIVE_NET), readyTimeoutMs: 2_000, signal: signal() },
     },
     ledger,
   )
@@ -713,7 +727,7 @@ test('exposeFork joins the run proxy to the bridge, dials the fork address on it
   assert.deepEqual(h.engine.removedNetworks, [iso.network])
 })
 
-test('exposeFork never joins a proxy admission already bridged, by its name or its id', async t => {
+test('exposeFork never joins a proxy admission already bridged there, by its name or its id', async t => {
   const network = 'kovo-lab-forknet-0011aabbccdd'
   for (const peer of [
     { name: 'kovo-lab-proxy-0011aabb', container: 'f'.repeat(64) },
@@ -723,10 +737,19 @@ test('exposeFork never joins a proxy admission already bridged, by its name or i
     h.engine.networks.push(network)
     const x = await exposable(t, h, network)
     const ledger: ForkLedger = { runId: 'run-iso', created: [] }
-    const peers = [{ ...peer, aliases: ['kovo-egress'], attestedBy: 'run_egress_sink' as const }]
-    await exposeFork(h.io, { ...x.input, peers }, ledger, x.lifetime)
+    const on = (live: string) => {
+      const aliases = ['kovo-egress']
+      const endpoints = [{ network: live as LiveNetworkId, aliases }]
+      return [{ ...peer, aliases, endpoints, attestedBy: 'run_egress_sink' as const }]
+    }
+    await exposeFork(h.io, { ...x.input, peers: on(LIVE_NET) }, ledger, x.lifetime)
     assert.deepEqual(h.engine.connects, [])
     assert.deepEqual(ledger.created, [], 'the peer endpoint is already in the isolation ledger')
+    // On another bridge of the fork alone, it could not dial the app.
+    const bridges = new Map([...x.input.bridges, ['net-backend', 'kovo-lab-forknet-bb']])
+    const beside = { ...x.input, bridges, peers: on('net-backend') }
+    await exposeFork(h.io, beside, ledger, x.lifetime)
+    assert.deepEqual(h.engine.connects, [['network', 'connect', network, x.proxyContainer]])
   }
 })
 
@@ -946,7 +969,8 @@ test('hasSharedPgMount allows only mutually read-only shared mounts; a writable 
     )
 })
 
-/** The live app primary a fork clones (`docker ps` lists it too when a test runs it). */
+const ON_LIVE_NET = { NetworkSettings: { Networks: { [LIVE_NET]: {} } } }
+/** The live app primary a fork clones. */
 const PRIMARY = { name: 'app-a-web-1', id: idOf('app-a-web-1') }
 const SOCKETS: AttachMount = {
   kind: 'volume',
@@ -973,12 +997,11 @@ async function admit(
   ])
   const h = harness(t, { primary: { ...PRIMARY, mountArgs }, ...opts })
   const servers = [await frozen(h)]
-  const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, primaryMounts }
+  const input = { runId: 'run-iso', primary: PRIMARY, primaryMounts }
   const admission = await admitIsolatedFork(h.io, {
     ...input,
     servers,
-    otherNetworks: [],
-    replacedMounts: [],
+    ...{ hostOwnedMounts: [] },
     siblings: new Set<string>(),
     externalBridgePeerIds: new Set<string>(),
     mountCache: new LabForkMountCache(),
@@ -989,6 +1012,8 @@ async function admit(
 }
 
 const UNATTESTED = { kind: 'unavailable', reason: 'fork_mounts_unattested' } as const
+/** A container the stack grew, or the engine did not settle: this `S_0` holds no copy of it. */
+const UNHELD = { kind: 'unavailable', reason: 'fork_peers_unattested' } as const
 
 test('admitIsolatedFork refuses a writable volume shared with ANY running container, env- and network-blind', async t => {
   const unrelated = {
@@ -1005,40 +1030,38 @@ test('admitIsolatedFork refuses a writable volume shared with ANY running contai
   for (const rw of [true, false])
     assert.deepEqual(
       bareRefusal((await admit(t, [SOCKETS], { others: [sockSidecar(rw)] })).admission),
-      UNATTESTED, // no service of the primary's compose project: refused, but proves nothing standing
+      UNHELD, // whatever its env or network, it is a sibling to freeze
       `sidecar RW=${rw}`,
     )
   // A read-only primary mount refuses too while the sidecar can write there.
   const readOnly = { ...SOCKETS, readOnly: true }
   assert.deepEqual(
     bareRefusal((await admit(t, [readOnly], { others: [sockSidecar(true)] })).admission),
-    UNATTESTED,
+    UNHELD,
   )
 })
 
-test("admitIsolatedFork admits a mutually read-only share, the live primary itself and this run's own forks", async t => {
+test("admitIsolatedFork admits a mutually read-only share, the live primary itself and Kovo's own readers", async t => {
   const readOnly = { ...SOCKETS, readOnly: true }
   assert.deepEqual((await admit(t, [readOnly], { others: [sockSidecar(false)] })).admission, {
     kind: 'admitted',
     peers: [],
   })
-  // The live primary (the fork clones its mounts) is skipped by id.
-  const primary: PgForkEngineHost = { ...sockSidecar(true), container: PRIMARY.name }
-  assert.deepEqual((await admit(t, [SOCKETS], { others: [primary] })).admission, {
-    kind: 'admitted',
-    peers: [],
-  })
-  const fork = (run: string) =>
-    sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': run, 'dev.kovo.role': 'fork' })
-  assert.deepEqual((await admit(t, [SOCKETS], { others: [fork('run-iso')] })).admission, {
-    kind: 'admitted',
-    peers: [],
-  })
-  // Another run's fork (or a non-fork container of this run) is not attested isolated: refused.
-  assert.deepEqual(
-    bareRefusal((await admit(t, [SOCKETS], { others: [fork('run-other')] })).admission),
-    UNATTESTED,
-  )
+  // The live primary shares its mounts with nobody but itself.
+  assert.deepEqual((await admit(t, [SOCKETS])).admission, { kind: 'admitted', peers: [] })
+  const fork = (run: string, rw: boolean) =>
+    sockSidecar(rw, { 'dev.kovo.lab': '1', 'dev.kovo.run': run, 'dev.kovo.role': 'fork' })
+  for (const run of ['run-iso', 'run-other']) {
+    // A helper that copies a live volume only reads it; a label excuses no writer, since any may be forged.
+    assert.deepEqual((await admit(t, [SOCKETS], { others: [fork(run, false)] })).admission, {
+      kind: 'admitted',
+      peers: [],
+    })
+    assert.deepEqual(
+      bareRefusal((await admit(t, [SOCKETS], { others: [fork(run, true)] })).admission),
+      UNATTESTED,
+    )
+  }
   const ownProxy = sockSidecar(true, { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso' })
   assert.deepEqual(
     bareRefusal((await admit(t, [SOCKETS], { others: [ownProxy] })).admission),
@@ -1062,46 +1085,67 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
   for (const verb of ['ps', 'inspect'])
     assert.deepEqual(
       bareRefusal((await admit(t, [unrelated], { others, answer: fail(verb) })).admission),
-      UNATTESTED,
+      UNHELD,
       verb,
     )
   const sidecar = idOf('app-a-sockrelay-1')
+  const uploads = { Type: 'volume', Name: unrelated.name, Destination: unrelated.target, RW: true }
   /** Every listed container answered as `doc` of its id: only the sidecar's differs. */
   const inspected = (doc: (id: string) => Record<string, unknown>) => (argv: readonly string[]) =>
     argv[0] === 'inspect' && !argv.includes('--format')
-      ? JSON.stringify(argv.slice(3).map(id => (id === sidecar ? doc(id) : { Id: id, Mounts: [] })))
+      ? JSON.stringify(
+          argv.slice(3).map(id => {
+            const Name = id === PRIMARY.id ? PRIMARY.name : LIVE.container
+            const known = {
+              Id: id,
+              Name,
+              Mounts: id === PRIMARY.id ? [uploads] : [],
+              ...ON_LIVE_NET,
+            }
+            return wholeInspect(id === sidecar ? { Name: 'sockrelay', ...doc(id) } : known)
+          }),
+        )
       : undefined
-  const answers: readonly (readonly [RegExp, (argv: readonly string[]) => string | undefined])[] = [
-    [/answered id/, inspected(() => ({ Id: idOf('elsewhere'), Mounts: [] }))],
+  type Answer = (argv: readonly string[]) => string | undefined
+  const answers: readonly (readonly [RegExp, Answer, typeof UNHELD | typeof UNATTESTED])[] = [
+    [
+      /answered \d+ containers otherwise/,
+      inspected(() => ({ Id: idOf('elsewhere'), Mounts: [] })),
+      UNHELD,
+    ],
     // A truncated `ps` id: the engine's inspect answers the full id, which is not the id listed.
     [
-      /answered id/,
+      /answered \d+ containers otherwise/,
       argv =>
         argv[0] === 'ps'
           ? `${sidecar.slice(0, 12)}\n`
           : argv[0] === 'inspect' && !argv.includes('--format')
             ? JSON.stringify([{ Id: sidecar, Mounts: [] }])
             : undefined,
+      UNHELD,
     ],
     [
       /no attested source/,
       inspected(Id => ({ Id, Mounts: [{ Type: 'npipe', Destination: '/x' }] })),
+      UNATTESTED,
     ],
     [
       /no attested source/,
       inspected(Id => ({ Id, Mounts: [{ Type: 'bind', Destination: '/x' }] })),
+      UNATTESTED,
     ],
     [
       /answered \d+ containers otherwise/,
       argv => (argv[0] === 'inspect' && !argv.includes('--format') ? '[]' : undefined),
+      UNHELD,
     ],
   ]
-  for (const [detail, answer] of answers) {
+  for (const [detail, answer, refusal] of answers) {
     const warned: string[] = []
     t.mock.method(console, 'warn', (line: string) => warned.push(line))
     assert.deepEqual(
       bareRefusal((await admit(t, [unrelated], { others, answer })).admission),
-      UNATTESTED,
+      refusal,
       String(detail),
     )
     t.mock.restoreAll()
@@ -1110,60 +1154,36 @@ test("admitIsolatedFork fails closed when the engine cannot attest every running
   }
 })
 
-test('attestPgForkPeers never exempts a host db-tap no clone wholly covers, even an alias-free one of this run', async t => {
+test('a host db-tap no clone wholly covers is never exempt, even an alias-free one of this run', async t => {
   const s0 = await frozen(harness(t))
-  const tap = (container: string, aliases: readonly string[]): PgForkEngineHost => ({
-    container,
-    aliases,
-    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'db-tap' },
+  const own = (role: string) => ({
+    ...{ 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': role },
   })
-  const attest = (peers: readonly PgForkEngineHost[]) => {
+  const tap = (container: string, aliases: readonly string[]): PgForkEngineHost => ({
+    ...{ container, aliases, labels: own('db-tap') },
+  })
+  const survey = async (peers: readonly PgForkEngineHost[]) => {
     const engine = pgForkEngine({
       network: LIVE_NET,
       servers: [{ container: LIVE.container, aliases: [] }],
+      primary: { ...PRIMARY, mountArgs: [] },
       peers,
     })
     const exec = {
       run: async (argv: readonly string[]) => engine.answer(argv) ?? assert.fail(argv.join(' ')),
       readSession: HERMETIC_READS,
     }
-    const input = { runId: 'run-iso', networkName: LIVE_NET, primary: PRIMARY, servers: [s0] }
-    return attestPgForkPeers(exec, {
-      ...input,
-      siblings: new Set<string>(),
-      externalBridgePeerIds: new Set<string>(),
-      mountCache: new LabForkMountCache(),
-      signal: signal(),
-    })
+    // The run found its server: only then is it on the live network of the scripted engine.
+    await exec.run(['inspect', '--type', 'container', '--format', '{{json .}}', LIVE.container])
+    const input = { runId: 'run-iso', primary: PRIMARY, servers: [s0], signal: signal() }
+    const { peers: carried, siblings, refused } = await closedSurvey(exec, input)
+    assert.deepEqual([carried, siblings], [[], []])
+    return refused
   }
   // Control: the cloned server's own front (every name a clone answers) and an alias-free relay of this run are exempt.
-  const ownRelay: PgForkEngineHost = {
-    container: 'kovo-lab-attachproxy-0011',
-    aliases: [],
-    labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-iso', 'dev.kovo.role': 'attach-proxy' },
-  }
-  assert.deepEqual(await attest([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), ownRelay]), {
-    bridgeable: [],
-    freezable: [],
-    unreachable: [],
-    unattested: [],
-  })
-  // A tap fronting a server no adapter froze (mixed stack): unreachable, alias-free or not.
+  const relay = { container: 'kovo-lab-attachproxy-0011', aliases: [], labels: own('attach-proxy') }
+  assert.deepEqual(await survey([tap('kovo-lab-dbtap-0011', ['db', 'pg-primary']), relay]), [])
+  // A tap fronting a server no adapter froze (mixed stack) refuses the fork, alias-free or not.
   for (const aliases of [[], ['mysql']])
-    assert.deepEqual(
-      await attest([tap('kovo-lab-dbtap-0022', aliases)]),
-      {
-        bridgeable: [],
-        freezable: [],
-        unreachable: [
-          {
-            name: 'kovo-lab-dbtap-0022',
-            containerId: idOf('kovo-lab-dbtap-0022'),
-            service: null,
-          },
-        ],
-        unattested: [],
-      },
-      JSON.stringify(aliases),
-    )
+    assert.deepEqual(await survey([tap('kovo-lab-dbtap-0022', aliases)]), ['kovo-lab-dbtap-0022'])
 })

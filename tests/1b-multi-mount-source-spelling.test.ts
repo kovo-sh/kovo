@@ -63,7 +63,6 @@ function appServing(...mounts: string[]) {
     assert.equal(ledger.recordMount({ kind: 'served_spec', origin: APP, path }).kind, 'recorded')
     send(`GET ${path}/items/7`, 'mia', 200)
   }
-  const personas = ['mia', 'max'].map(id => ({ id, authenticated: true }))
   return {
     send,
     /** A spec the app serves names `op`: on record, though nobody sent it. */
@@ -80,7 +79,7 @@ function appServing(...mounts: string[]) {
     },
     unsent: () => {
       const { operations, mounts: observed } = ledger.snapshot()
-      return new MethodSiblingFrontier(personas).read(operations, observed).unsentMutating
+      return new MethodSiblingFrontier().read(operations, observed).unsentMutating
     },
     unproved: () => {
       const { operations, mounts: observed } = ledger.snapshot()

@@ -31,6 +31,7 @@ import { ProveRejectTally } from '../src/server/engine/coding-swarm/root-finish-
 import {
   AttemptGroupForks,
   confirmationSettlesLead,
+  leadInputOf,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import type {
   MinimalSwarmRuntime,
@@ -355,7 +356,10 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
     ] as const)
       forks.join('g', id, {
         isSettledBy: c =>
-          confirmationSettlesLead({ origin: null, route: operationKey(route), oracle }, c),
+          confirmationSettlesLead(
+            { origin: null, route: operationKey(route), oracle, input: leadInputOf(oracle, null) },
+            c,
+          ),
         cancel: () => void cancelled.push(id),
       })
     forks.onConfirmed({
@@ -364,6 +368,7 @@ describe('(e) relabels and cancels keep what the worker needs', () => {
       oracle: 'bola',
       settles: confirmedOracleRefs('bola', []),
       operationKey: operationKey(route),
+      mutation: { kind: 'whole_operation' },
     })
     assert.deepEqual(cancelled, ['w1'])
   })

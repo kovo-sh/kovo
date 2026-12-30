@@ -32,9 +32,10 @@ import {
 } from '../src/server/runtime/lab/vm/vm-clone-materializer.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
+import { networkIdOf } from './helpers/pg-fork-server-engine.ts'
 import { HEALTHY, VM_HOST, paused, runOver, scratch, scripted } from './helpers/scripted-qemu.ts'
 import type { Cont, Machine } from './helpers/scripted-qemu.ts'
-import { NO_RUN_RELAYS, published } from './helpers/vm-host-artifacts.ts'
+import { NO_RUN_RELAYS, appNetworkOf, peerOn, published } from './helpers/vm-host-artifacts.ts'
 
 describe('the mail catcher beside the target', () => {
   const NAME = 'app-a-mail-1'
@@ -45,7 +46,7 @@ describe('the mail catcher beside the target', () => {
     detail: `bridged_peer: ${NAME} (${why})`,
   })
   const COLD = coldFor('no bridge route to guest')
-  const NETWORK = 'app-a_default'
+  const NETWORK = networkIdOf('app-a_default')
   const ROUTED: RunRelayLookup = {
     ...NO_RUN_RELAYS,
     peerRoutes: new Map([[NETWORK, { kind: 'live_bridge_relay' }]]),
@@ -72,7 +73,7 @@ describe('the mail catcher beside the target', () => {
       Config: { ExposedPorts: { '2525/tcp': {}, '8080/tcp': {} } },
       NetworkSettings: {
         Ports: {},
-        Networks: { [candidate.target.networkName]: { IPAddress: '10.89.0.9' } },
+        Networks: { app: { NetworkID: appNetworkOf(candidate), IPAddress: '10.89.0.9' } },
       },
     }
     const ask = (relays: RunRelayLookup, doc: object = front) => {
@@ -84,7 +85,7 @@ describe('the mail catcher beside the target', () => {
         {
           ...{ ...candidate, env: {} },
           io: { ...io, live: { ...io.live, exec: { ...io.live.exec, run } } },
-          peers: [{ ...peer, attestedBy: 'sensors_descriptor' }],
+          peers: [peerOn(candidate, { ...peer, attestedBy: 'sensors_descriptor' })],
         },
         relays,
       )
@@ -123,8 +124,7 @@ describe('the mail catcher beside the target', () => {
       [2525, 8080].map(port => ({ networkName: NETWORK, name: NAME, ip: '10.89.0.9', port })),
     )
     const nowhere = { ...front, NetworkSettings: { Ports: {}, Networks: {} } }
-    const [network] = Object.keys(front.NetworkSettings.Networks)
-    assert.deepEqual(await ask(ROUTED, nowhere), coldFor(`no IP on network ${network}`))
+    assert.deepEqual(await ask(ROUTED, nowhere), coldFor(`no IP on network ${NETWORK}`))
   })
 
   it("is the clone's own when the run serves it, routed or not, and cold when another process does", async t => {

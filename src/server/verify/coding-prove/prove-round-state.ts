@@ -409,9 +409,25 @@ export interface TemporalSubsetReads {
   readonly omit: readonly RuntimeHostOmitCredentialAtom[]
   /** `atoms` when it is one vault credential, which the broker can present alone; else `null`. */
   readonly lone: HostOnlyVaultAtom | null
-  /** The effect read before the revocation. */
-  readonly effect: VaultAtomRead
+  /**
+   * The script's effect read before the revocation: the `nth` (from 0) request of its persona, method and path. Reads
+   * that differ in their query alone share those three.
+   */
+  readonly effect: VaultAtomRead & { readonly nth: number }
 }
+
+/** How many requests of `sent`'s persona, method and path the round sent before it. */
+export const readOrdinalOf = (
+  exchanges: readonly RecordedRoundExchange[],
+  sent: RecordedRoundExchange,
+): number =>
+  exchanges.filter(
+    e =>
+      e.seq < sent.seq &&
+      e.actorPersona === sent.actorPersona &&
+      e.method === sent.method &&
+      e.path === sent.path,
+  ).length
 
 /** The settlement tag of the host's copy of the effect read before the revocation. */
 export const SUBSET_BASELINE_ROLE = 'credentialSubsetBefore'
@@ -447,11 +463,12 @@ export function temporalSubsetBaselineOf(
 ): PreparedExchange | null {
   const reads = state.vaultAtomReads
   if (reads.kind !== 'temporal_subset') return null
-  const { persona, method, path } = reads.effect
+  const { persona, method, path, nth } = reads.effect
   if (answer.actorPersona !== persona || answer.method !== method || answer.path !== path)
     return null
   if (answer.status < 200 || answer.status > 299) return null
   if (state.exchanges.some(e => e.roleTag === SUBSET_BASELINE_ROLE)) return null
+  if (readOrdinalOf(state.exchanges, answer) !== nth) return null
   return {
     ...sent,
     ...temporalSubsetHopOf(state, persona, reads, null),

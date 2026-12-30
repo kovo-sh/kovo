@@ -9,7 +9,6 @@
  * As the trusted proxy script does, a connection is `FORK <id>\n` then raw bytes, and only the host-written
  * `fork-<id>.target` decides whether it goes anywhere.
  */
-import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { connect, type Socket } from 'node:net'
 import { join } from 'node:path'
@@ -20,6 +19,7 @@ import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-rel
 import { LAUNCHED_FORK_FORMAT } from '../../src/server/runtime/lab/lab-fork-launch-pipeline.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
 import { flagValues } from './pg-fork-server-engine.ts'
+import { freezableEngine } from './whole-inspect.ts'
 
 /** What answers behind every fork's target address: a canned `200`, or an app listening on a host loopback port. */
 export type ForkAppServer =
@@ -107,16 +107,6 @@ const VITALITY_FORMAT = '{{.Name}}\t{{.State.Status}}'
 const bootAnswer = (run: readonly string[]): string =>
   JSON.stringify([`${nameOf(run)}-id`, '2026-01-01T00:00:00Z'])
 
-/** A container document of `inner` with the run state every engine reports, which a freeze compares across its copy. */
-const withRunState = (answered: string, paused: ReadonlySet<string>): string => {
-  const doc = JSON.parse(answered) as { readonly Id?: string; readonly State?: object }
-  const run = { Running: true, Pid: 4242, StartedAt: '2026-01-01T00:00:00Z' }
-  return JSON.stringify({
-    ...doc,
-    State: { ...run, ...doc.State, Paused: paused.has(doc.Id ?? '') },
-  })
-}
-
 /** `inner` plus the attach runs' proxies; every fork they reach is answered by `app`. */
 export function withForkIngress(
   host: TeardownHost,
@@ -129,7 +119,7 @@ export function withForkIngress(
   const routed: ForkSocketServer['routed'][] = []
   const launched = new Map<string, readonly string[]>()
   const holders = new Set<string>()
-  const paused = new Set<string>()
+  const engine = freezableEngine(inner)
   const vitality = (names: readonly string[]): string =>
     names
       .map(name => {
@@ -162,16 +152,8 @@ export function withForkIngress(
       served.set(nameOf(args), server)
       return `${nameOf(args)}-id\n`
     }
-    if (args[0] === 'pause' || args[0] === 'unpause') {
-      for (const id of args.slice(1)) args[0] === 'pause' ? paused.add(id) : paused.delete(id)
-      return ''
-    }
-    if (args[0] === 'run') launched.set(nameOf(args), [...args])
-    const answered = await inner(args, signal, scope)
-    if (nameOf(args).startsWith('kovo-lab-s0read-') && answered === '')
-      return createHash('sha256').update(flagValues(args, '--mount').join()).digest('hex')
-    if (args[0] === 'inspect' && args[4] === '{{json .}}' && answered.startsWith('{'))
-      return withRunState(answered, paused)
+    if (args[0] === 'run' || args[0] === 'create') launched.set(nameOf(args), [...args])
+    const answered = await engine(args, signal, scope)
     if (args[0] === 'container' && args[1] === 'rm') {
       const name = args.at(-1) ?? ''
       state.set(name, 'removed')

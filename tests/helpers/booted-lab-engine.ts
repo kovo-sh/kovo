@@ -3,11 +3,13 @@
  * containers the runner's own `docker run` argvs launched (their labels, env and image), so whatever reads the engine
  * afterwards sees the lab Kovo planned. The lab proxy it starts is a real unix-socket HTTP server answering 200.
  */
+import { hostname, tmpdir } from 'node:os'
+import { wholeInspect } from './whole-inspect.ts'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
 import { join } from 'node:path'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
-import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-pg-route.ts'
+import { readableMountsOfArgs } from '../../src/server/runtime/lab/lab-fork-mount-argv.ts'
 
 interface Launched {
   readonly id: string
@@ -53,31 +55,32 @@ const launchedMounts = (argv: readonly string[]) => {
 
 const PROXY_SOURCE = 'type=bind,source='
 
-const documentOf = (c: Launched): Record<string, unknown> => ({
-  Id: c.id,
-  Name: `/${c.name}`,
-  RestartCount: 0,
-  State: {
-    Status: c.exitCode === null ? 'running' : 'exited',
-    Running: c.exitCode === null,
-    Restarting: false,
-    ExitCode: c.exitCode ?? 0,
-    StartedAt: '2026-01-01T00:00:00Z',
-  },
-  Config: { Env: c.env, WorkingDir: '/', Labels: c.labels },
-  HostConfig: {
-    ReadonlyRootfs: c.readonlyRootfs,
-    IpcMode: 'private',
-    Tmpfs: Object.fromEntries(
-      c.tmpfs.map(spec => {
-        const [target = '', ...options] = spec.split(':')
-        return [target, options.join(':')]
-      }),
-    ),
-  },
-  Mounts: c.mounts,
-  NetworkSettings: { Networks: { [c.network]: { NetworkID: c.network, Aliases: c.aliases } } },
-})
+const documentOf = (c: Launched): Record<string, unknown> =>
+  wholeInspect({
+    Id: c.id,
+    Name: `/${c.name}`,
+    RestartCount: 0,
+    State: {
+      Status: c.exitCode === null ? 'running' : 'exited',
+      Running: c.exitCode === null,
+      Restarting: false,
+      ExitCode: c.exitCode ?? 0,
+      StartedAt: '2026-01-01T00:00:00Z',
+    },
+    Config: { Env: c.env, WorkingDir: '/', Labels: c.labels },
+    HostConfig: {
+      ReadonlyRootfs: c.readonlyRootfs,
+      IpcMode: 'private',
+      Tmpfs: Object.fromEntries(
+        c.tmpfs.map(spec => {
+          const [target = '', ...options] = spec.split(':')
+          return [target, options.join(':')]
+        }),
+      ),
+    },
+    Mounts: c.mounts,
+    NetworkSettings: { Networks: { [c.network]: { NetworkID: c.network, Aliases: c.aliases } } },
+  })
 
 export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): BootedLabEngine {
   const containers = new Map<string, Launched>()
@@ -147,6 +150,7 @@ export function bootedLabEngine(t: { after(fn: () => Promise<void>): void }): Bo
     const [verb] = args
     if (args.includes('{{json .Config.OnBuild}}')) return 'null\n'
     if (verb === 'run') return launch(args)
+    if (verb === 'info') return JSON.stringify({ Name: hostname(), DockerRootDir: tmpdir() })
     if (verb === 'ps') {
       const labels = flagValues(args, '--filter').map(f => f.slice('label='.length))
       const all = args.some(arg => arg === '--all' || arg === '-a' || arg === '-aq')

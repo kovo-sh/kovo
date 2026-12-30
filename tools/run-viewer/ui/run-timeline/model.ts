@@ -20,14 +20,23 @@ type TurnZeroAtom = Step['steps'][number]
 /** Rows open when the URL does not say. Empty: every phase and step starts collapsed. */
 const DEFAULT_OPEN: readonly string[] = []
 
-/** The `open` search value holds the open row IDs, joined by dots. */
+/** The `open` search value holds the open row IDs, joined by dots. A dot inside an ID, as a review's has, is written `*`. */
 export function parseOpen(value: string | undefined): ReadonlySet<string> {
-  return new Set(value === undefined ? DEFAULT_OPEN : value.split('.').filter(Boolean))
+  if (value === undefined) return new Set(DEFAULT_OPEN)
+  return new Set(
+    value
+      .split('.')
+      .filter(Boolean)
+      .map(id => id.replaceAll('*', '.')),
+  )
 }
 
 /** `undefined` (no search value) for the default view. */
 export function serializeOpen(open: ReadonlySet<string>): string | undefined {
-  const value = [...open].sort().join('.')
+  const value = [...open]
+    .map(id => id.replaceAll('.', '*'))
+    .sort()
+    .join('.')
   return value === [...DEFAULT_OPEN].sort().join('.') ? undefined : value
 }
 
@@ -38,27 +47,31 @@ export function withRowOpen(open: ReadonlySet<string>, id: string, isOpen: boole
   return next
 }
 
-/** `failed`: the row itself failed. `has_failure`: only something under it did. */
+/** `failed`: the row itself failed. `has_failure`: only something under it did. `waiting`: a wait, which has no status. */
 export interface RowStatus {
-  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none'
+  readonly tone: 'ok' | 'failed' | 'has_failure' | 'running' | 'partial' | 'none' | 'waiting'
   readonly label: string
 }
 
 /** A row's recorded time. `unknown`: something under it never finished, so it has no end and no duration. */
-export type RowTime =
-  | { readonly kind: 'none' }
-  | {
-      readonly kind: 'recorded'
-      readonly startedAt: number
-      readonly end:
-        | { readonly kind: 'at'; readonly at: number }
-        | { readonly kind: 'running' }
-        | { readonly kind: 'unknown'; readonly lastSeenAt: number }
-    }
+export type RowTime = { readonly kind: 'none' } | RecordedTime | SplitTime
+interface RecordedTime {
+  readonly kind: 'recorded'
+  readonly startedAt: number
+  readonly end:
+    | { readonly kind: 'at'; readonly at: number }
+    | { readonly kind: 'running' }
+    | { readonly kind: 'unknown'; readonly lastSeenAt: number }
+}
+/** A time known to be part work, part waiting. */
+export interface SplitTime extends RecordedTime {
+  /** Oldest first, never two at once. */
+  readonly waits: readonly Pick<RecordedTime, 'startedAt' | 'end'>[]
+}
 
 export interface TimelineRow {
   readonly id: string
-  readonly level: 1 | 2 | 3
+  readonly level: 1 | 2 | 3 | 4
   readonly parentId: string | null
   readonly name: string
   readonly status: RowStatus
@@ -69,8 +82,21 @@ export interface TimelineRow {
     | { readonly kind: 'toggle'; readonly expanded: boolean }
     | { readonly kind: 'open_step'; readonly stepId: string }
     | { readonly kind: 'open_chat'; readonly agentId: string }
+    /** A chat whose row has rows of its own under it. */
+    | { readonly kind: 'open_chat'; readonly agentId: string; readonly expanded: boolean }
+    | { readonly kind: 'open_chat_part'; readonly agentId: string; readonly place: ChatPlace }
     | { readonly kind: 'none' }
 }
+
+/** A part of a chat (`data-part`), and the turn to open at when the chat does not show that part. */
+export interface ChatPlace {
+  readonly part: string
+  readonly turn: number
+}
+
+/** Null for a row that does not expand. */
+export const expandedOf = ({ action }: TimelineRow): boolean | null =>
+  'expanded' in action ? action.expanded : null
 
 type StepRow = Atom | ChatStep['row']
 
@@ -440,6 +466,47 @@ export function durationOf(time: RowTime, now: number): number | null {
   return Math.max(0, (time.end.kind === 'running' ? now : time.end.at) - time.startedAt)
 }
 
+/** A span of a bar, in percent of that bar. */
+interface BarPart {
+  readonly kind: 'work' | 'waiting'
+  readonly left: number
+  readonly width: number
+}
+
+/** How a time divides into work and waiting. Together the two are the whole time. */
+export function splitOf(time: SplitTime, now: number) {
+  const { startedAt, waits } = time
+  const at = (end: RecordedTime['end']) =>
+    end.kind === 'at' ? end.at : end.kind === 'running' ? now : end.lastSeenAt
+  const endAt = Math.max(startedAt, at(time.end))
+  const totalMs = endAt - startedAt
+  const parts: BarPart[] = []
+  let waitingMs = 0
+  let from = startedAt
+  const add = (kind: BarPart['kind'], to: number) => {
+    const percent = (ms: number) => (ms / totalMs) * 100
+    if (to > from) parts.push({ kind, left: percent(from - startedAt), width: percent(to - from) })
+    from = Math.max(from, to)
+  }
+  for (const wait of waits) {
+    add('work', Math.min(endAt, wait.startedAt))
+    const before = from
+    add('waiting', Math.min(endAt, at(wait.end)))
+    waitingMs += from - before
+  }
+  add('work', endAt)
+  return { totalMs, waitingMs, workMs: totalMs - waitingMs, parts }
+}
+
+/** The Time column. A closed row says how much of its time was waiting; an open one has its waits under it. */
+export function timeText(row: TimelineRow, now: number): string {
+  const { time } = row
+  const total = fmtDuration(durationOf(time, now))
+  if (!('waits' in time) || time.end.kind === 'unknown' || expandedOf(row)) return total
+  const { workMs, waitingMs } = splitOf(time, now)
+  return waitingMs > 0 ? `${fmtSpan(workMs)} work, ${fmtSpan(waitingMs)} waiting` : total
+}
+
 export const hasRunningRow = (phases: RunTimeline['phases']): boolean =>
   phases.some(phase => {
     if (phase.kind === 'loop')
@@ -465,6 +532,7 @@ export type KeyAction =
   | { readonly kind: 'set_open'; readonly id: string; readonly open: boolean }
   | { readonly kind: 'open_step'; readonly stepId: string }
   | { readonly kind: 'open_chat'; readonly agentId: string }
+  | { readonly kind: 'open_chat_part'; readonly agentId: string; readonly place: ChatPlace }
 
 /** Standard tree keys. Null when the key does nothing here. */
 export function keyAction(
@@ -478,6 +546,7 @@ export function keyAction(
   const focus = (target: TimelineRow | undefined): KeyAction | null =>
     target && target.id !== row.id ? { kind: 'focus', id: target.id } : null
   const { action } = row
+  const expanded = expandedOf(row)
   switch (key) {
     case 'ArrowDown':
       return focus(rows[index + 1])
@@ -488,16 +557,14 @@ export function keyAction(
     case 'End':
       return focus(rows.at(-1))
     case 'ArrowRight':
-      if (action.kind !== 'toggle') return null
-      return action.expanded ? focus(rows[index + 1]) : { kind: 'set_open', id: row.id, open: true }
+      if (expanded === null) return null
+      return expanded ? focus(rows[index + 1]) : { kind: 'set_open', id: row.id, open: true }
     case 'ArrowLeft':
-      if (action.kind === 'toggle' && action.expanded)
-        return { kind: 'set_open', id: row.id, open: false }
+      if (expanded) return { kind: 'set_open', id: row.id, open: false }
       return focus(rows.find(candidate => candidate.id === row.parentId))
     case 'Enter':
-      if (action.kind === 'open_step' || action.kind === 'open_chat') return action
       if (action.kind === 'toggle') return { kind: 'set_open', id: row.id, open: !action.expanded }
-      return null
+      return action.kind === 'none' ? null : action
     default:
       return null
   }

@@ -20,12 +20,16 @@ import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import { hostForkIo, stopForkIsolation } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import type { ForkLedger } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
-import { startOpaqueSiblingClones } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
-import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
+import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
+import { mirroredBridges } from '../src/server/runtime/lab/lab-fork-cloned-server-contracts.ts'
 import {
-  dropOpaqueS0,
-  freezeOpaqueSiblings,
-} from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
+  cloneStackSources,
+  startOpaqueSiblingClones,
+} from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
+import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import { reapForkClones } from '../src/server/runtime/lab/lab-fork-volume-clone.ts'
+import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
+import { dropOpaqueS0, freezeStackS0 } from '../src/server/runtime/lab/lab-fork-opaque-sibling.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
@@ -82,6 +86,7 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   const network = `opaque-target-${tag}`
   const forkNetwork = `${network}-fork`
   const [name, data] = [`opaque-broker-${tag}`, `opaque-data-${tag}`]
+  const app = `opaque-app-${tag}`
   for (const bridge of [network, forkNetwork]) {
     await raw(['network', 'create', '--internal', ...strangerOwned, bridge])
     t.after(() => raw(['network', 'rm', bridge]))
@@ -89,23 +94,21 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
   // Disposed on return, last in first out, so before the after-hooks above remove the bridges.
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(async () => void (await raw(['volume', 'rm', '--force', data])))
-  cleanup.defer(async () => void (await raw(['rm', '--force', '--volumes', name])))
+  cleanup.defer(async () => void (await raw(['rm', '--force', '--volumes', name, app])))
   await raw(['volume', 'create', ...strangerOwned, data])
-  const run = [
-    'run',
-    '--detach',
-    ...strangerOwned,
-    '--name',
-    name,
-    '--cap-drop',
-    'ALL',
-    '--pull=never',
-  ]
+  const run = ['run', '--detach', ...strangerOwned, '--cap-drop', 'ALL', '--pull=never']
   const where = ['--security-opt', 'no-new-privileges', '--user', '1000:1000', '--network', network]
   const mount = ['--mount', `type=volume,source=${data},target=/home/node`]
   const id = (
-    await raw([...run, ...where, ...mount, ...flags, IMAGE, 'node', '-e', BROKER_JS])
+    await raw([
+      ...[...run, '--name', name, ...where, ...mount, ...flags],
+      ...[IMAGE, 'node', '-e', BROKER_JS],
+    ])
   ).trim()
+  const primary = {
+    name: app,
+    id: (await raw([...run, '--name', app, ...where, IMAGE, 'sleep', '600'])).trim(),
+  }
   const live = await ask(id, request)
 
   const docker: DockerRunner = (args, signal) => {
@@ -121,22 +124,29 @@ async function liveAndClone(t: TestContext, flags: readonly string[], request: s
     },
   }
   const signal = AbortSignal.timeout(60_000)
-  const outcome = await freezeOpaqueSiblings(io, {
-    siblings: [{ containerId: id, netnsOwner: { kind: 'own' } }],
-    ...{ runId, networkName: network, helperImage: IMAGE, signal },
-    ...{ host: LOCAL_CONTAINER_HOST, mountCache: new LabForkMountCache() },
-    app: {
-      ...{ id: 'f'.repeat(64), user: '1000:1000', mounts: [] },
-      primaryUser: { kind: 'non_root', user: '1000:1000' },
-    },
-    sentinel: undefined,
+  const attested = {
+    ...{ runId, primary, hostOwnedMounts: [], mountCache: new LabForkMountCache(), signal },
+    ...{ serverIds: new Set<string>(), externalBridgePeerIds: new Set<string>() },
+  }
+  const closure = await closeStack(io.exec, attested)
+  if (closure.kind === 'unsettled') assert.fail(`${closure.fault}: ${closure.detail}`)
+  const { stack } = closure
+  const outcome = await freezeStackS0(io, {
+    ...{ ...attested, stack, databases: [], helperImage: IMAGE, host: LOCAL_CONTAINER_HOST },
+    app: { mounts: [], primaryUser: { kind: 'non_root', user: '1000:1000' } },
   })
-  if (outcome.kind === 'refused') assert.fail(`refused ${outcome.reason}: ${outcome.detail}`)
-  const { siblings, held } = outcome.s0
+  if (outcome.kind !== 'frozen') assert.fail(JSON.stringify(outcome))
+  const { siblings, held, sources: frozen } = outcome.s0
   cleanup.defer(() => dropOpaqueS0(io, runId, held))
+  const copies: AttachForkVolumeClone[] = []
+  cleanup.defer(() => reapForkClones(io, runId, copies, step => step(), signal))
+  const own = { runId, sources: frozen, helperImage: IMAGE }
+  const sources = await cloneStackSources(io, own, copies, signal)
+  const [networkName = ''] = stack.networks
+  const bridges = mirroredBridges([{ networkName, bridge: forkNetwork }])
   const ledger: ForkLedger = { runId, created: [] }
   cleanup.defer(async () => void (await stopForkIsolation(hostForkIo(io), ledger)))
-  const clones = { siblings, network: forkNetwork, helperImage: IMAGE, env: {}, signal }
+  const clones = { siblings, bridges, sources, helperImage: IMAGE, env: {}, signal }
   const start = { ...clones, readyTimeoutMs: 30_000 }
   const { clones: started } = await startOpaqueSiblingClones(hostForkIo(io), start, ledger)
   const [clone] = started

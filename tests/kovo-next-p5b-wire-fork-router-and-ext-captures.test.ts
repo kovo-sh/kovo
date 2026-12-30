@@ -4,8 +4,6 @@
  * - The REAL trusted proxy script (`LAB_PROXY_SCRIPT`, spawned on a scratch proxy dir) serves `fork.sock`: a host fork
  *   forwarder's `FORK <id>\n` preamble reaches only the host-written `fork-<id>.target` upstream (preamble stripped),
  *   an id with no target file is refused, and the live `target` file is never written.
- * - `rewriteForkDbEnv` keeps postgres env verbatim (`cloned_server`), redirects named-volume sqlite env to the fork
- *   and fails closed (`db_env_unrewritable`, `sqlite_tmpfs_unshareable`) when redirection cannot be guaranteed.
  * - The fork primary argv passes `assertSandboxRuleArgv` (non-root, `--cap-drop ALL`, `no-new-privileges`,
  *   `--read-only`, no live alias, no published port, `dev.kovo.role=fork`, no `--add-host`); an isolated fork joins
  *   only its own bridge on the engine resolver.
@@ -40,7 +38,6 @@ import {
   writeLabRunRecord,
 } from '../src/server/lab-runner.ts'
 import { buildLabForkRunArgs } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
-import { rewriteForkDbEnv } from '../src/server/runtime/lab/lab-fork-db-env.ts'
 import type { LabForkTemplate } from '../src/server/runtime/lab/lab-fork-adapter-booted.ts'
 import type { LabContainerRunArgsInput } from '../src/server/runtime/lab/lab-proxy-container-args.ts'
 import {
@@ -83,7 +80,6 @@ const LIVE_PG = {
   database: 'appdb',
   auth: { kind: 'container_local' },
 } as const
-const FORK_PG = { ...LIVE_PG, database: 'kovo_fork_00112233aabbccdd' } as const
 const PRIMARY = { name: 'kovo-lab-app-aabbccdd00', id: 'a'.repeat(64) }
 
 function scratchDir(t: TestContext, prefix: string): string {
@@ -188,110 +184,19 @@ test('the real proxy fork.sock routes a FORK preamble only to its host-written f
   )
 })
 
-test('rewriteForkDbEnv keeps postgres env verbatim (the fork is isolated, never routed by env)', () => {
-  const base = {
-    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
-    primaryData: { kind: 'none' },
-    primaryContainer: PRIMARY,
-  } as const
-  const rewritten = rewriteForkDbEnv({
-    ...base,
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
-      PGDATABASE: 'appdb',
-      APP_NAME: 'shop',
-    },
-    extraEnv: {},
-  })
-  assert.deepEqual(rewritten, {
-    kind: 'cloned_server',
-    env: {
-      DATABASE_URL: 'postgres://app:pw@db:5432/appdb?sslmode=disable',
-      PGDATABASE: 'appdb',
-      APP_NAME: 'shop',
-    },
-    extraEnv: {},
-  })
-  // A Postgres member whose fork is not Postgres cannot be isolated by a server clone: refused.
-  const mixed = rewriteForkDbEnv({
-    ...base,
-    pairs: [{ live: LIVE_PG, fork: { engine: 'sqlite', container: PRIMARY.id, file: '/a.db' } }],
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
-    extraEnv: {},
-  })
-  assert.deepEqual(mixed, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
-test('rewriteForkDbEnv redirects named-volume sqlite in the primary and refuses tmpfs / foreign-container sqlite', () => {
-  const live = { engine: 'sqlite', container: PRIMARY.id, file: '/app/data/app.db' } as const
-  const fork = { ...live, file: '/app/data/kovo-fork-00112233aabbccdd.sqlite' } as const
-  const volume = {
-    kind: 'volume',
-    volumeName: 'kovo-lab-data-runforka-app-aa11',
-    volumeNonce: 'aa11',
-    dataDir: '/app/data',
-    baselineVolume: null,
-    user: '10001:10001',
-  } as const
-  const env = { DATABASE_URL: 'sqlite:/app/data/app.db' }
-  const ok = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.equal(ok.kind, 'rewritten')
-  if (ok.kind === 'rewritten') assert.equal(ok.env.DATABASE_URL, `sqlite:${fork.file}`)
-
-  const tmpfs = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: { kind: 'tmpfs', dataDir: '/app/data' },
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(tmpfs, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
-  const foreign = rewriteForkDbEnv({
-    env,
-    extraEnv: {},
-    pairs: [{ live: { ...live, container: 'b'.repeat(64) }, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(foreign, { kind: 'refused', reason: 'sqlite_tmpfs_unshareable' })
-  const unnamed = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'sqlite:/app/data/other.db' },
-    extraEnv: {},
-    pairs: [{ live, fork }],
-    primaryData: volume,
-    primaryContainer: PRIMARY,
-  })
-  assert.deepEqual(unnamed, { kind: 'refused', reason: 'db_env_unrewritable' })
-})
-
 test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled role=fork', () => {
-  const rewrite = rewriteForkDbEnv({
-    env: { DATABASE_URL: 'postgres://app:pw@db:5432/appdb' },
-    extraEnv: {},
-    pairs: [{ live: LIVE_PG, fork: FORK_PG }],
-    primaryData: { kind: 'none' },
-    primaryContainer: PRIMARY,
-  })
-  assert.equal(rewrite.kind, 'cloned_server')
-  if (rewrite.kind !== 'cloned_server') return
   const network = 'kovo-lab-forknet-001122aabbcc'
   const input = {
     containerName: 'kovo-lab-fork-001122aabbcc',
-    rewrite,
+    rootfs: { kind: 'own_image' },
     isolation: {
       network,
       resolver: { kind: 'engine_internal', reason: 'sinkhole_not_bound' },
     },
-    volume: { kind: 'live_mounts' },
   } as const
+  const DATABASE_URL = 'postgres://app:pw@db:5432/appdb'
   const argv = buildLabForkRunArgs(
-    { runArgs: runArgsInput({ DATABASE_URL: 'x' }) },
+    { runArgs: runArgsInput({ DATABASE_URL }) },
     { ...input, ownMounts: [], addedMounts: [], droppedMounts: [] },
   )
   assertSandboxRuleArgv(argv, 'lab')
@@ -306,7 +211,7 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
   assert.ok(flags.includes('dev.kovo.role=fork'))
   assert.ok(!flags.includes('--network-alias'), 'a fork answers no live service alias')
   assert.ok(!flags.some(f => f === '-p' || f === '--publish' || f === '-P'), 'no published port')
-  assert.ok(flags.includes('DATABASE_URL=postgres://app:pw@db:5432/appdb'), 'env rides verbatim')
+  assert.ok(flags.includes(`DATABASE_URL=${DATABASE_URL}`), 'env rides verbatim')
   assert.ok(
     !flags.includes('--add-host'),
     'no /etc/hosts pin: the fork bridge holds no live server',
@@ -343,7 +248,10 @@ test('the fork primary argv is SANDBOX-RULE compliant, unaliased and labelled ro
 
 /** The live server answers only its container name; its `kovo-db-tap` front answers the service alias `db`. */
 const RUN_PROXY = 'kovo-lab-proxy-0011aabbcc'
-const TAP = { container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] }
+const TAP: PgForkEngineHost = {
+  ...{ container: 'kovo-lab-dbtap-0123456789ab', aliases: ['db'] },
+  labels: { 'dev.kovo.lab': '1', 'dev.kovo.run': 'run-fork-a', 'dev.kovo.role': 'db-tap' },
+}
 
 async function routerHarness(
   t: TestContext,
@@ -398,7 +306,6 @@ async function routerHarness(
   const template: LabForkTemplate = {
     runArgs: { ...runArgsInput(env), mountArgs: [...mountArgs], resolver },
     primaryContainer: PRIMARY,
-    primaryData: { kind: 'none' },
     proxyContainer: RUN_PROXY,
     proxyDir,
     liveOrigin: opts.tls?.liveOrigin ?? 'http://127.0.0.1:18080',

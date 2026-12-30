@@ -1,11 +1,11 @@
 /**
  * Post-seed `t=0` fork prewarm through the REAL `runRunSession` (`--local-lab --origin` attach mode) over the real
  * shared LabRunner, whose container CLI is a PATH `docker` shim (the engine's outer edge; zero internal mocks): the
- * attached primary and every fork answer on real loopback HTTP servers, and a fork's staged SQLite DB is a real file.
+ * attached primary and every fork answer on real loopback HTTP servers, and the SQLite DB is in the primary's rootfs, which a freeze commits.
  *
  * - Ordering: the `S_0` freeze starts strictly after the attach boot facts settle (`lab.attach.boot_facts`).
  * - Single flight + hot checkout: ONE `S_0` freeze; Turn 1's `fork()` takes the ready standby with no engine call.
- * - Early abort: a session closing mid-freeze / mid-standby-boot removes `S_0` only after the blocked `VACUUM INTO`
+ * - Early abort: a session closing mid-freeze / mid-standby-boot removes `S_0` only after the blocked `commit`
  *   exits, stops + removes the standby container, and leaves no container or `S_0` behind.
  * - Pause / resume: a second session on the same run id prewarms and forks again.
  * - No wasted prewarm: a `--no-llm` session and a remote target trigger no freeze and no fork boot.
@@ -24,7 +24,6 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
@@ -62,17 +61,13 @@ setInterval(() => fs.existsSync(dir) || process.exit(0), 200)
 
 /**
  * The `docker` CLI shim: one attached compose container (`cfg.user`, no named volume, SQLite at `/data/app.db`)
- * publishing `cfg.port`; every fork's staged DB is `cfg.dbFile`'s bytes. The run's attach proxy is a detached process
- * serving `fork.sock` in its mounted dir (every fork answers from `cfg.forkPort`) until its container is stopped or its
+ * publishing `cfg.port`. The run's attach proxy is a detached process serving `fork.sock` in its mounted dir (every fork answers from `cfg.forkPort`) until its container is stopped or its
  * dir is gone.
- * Every argv is logged to `calls.jsonl`; while `gate-freeze` exists the `S_0` freeze (`VACUUM INTO` from the live
- * file) blocks, while `gate-run` exists a fork `run` blocks, and either logs `{exit}` when it leaves (SIGTERM
+ * Every argv is logged to `calls.jsonl`; while `gate-freeze` exists the `S_0` freeze (the `commit` of the live
+ * rootfs) blocks, while `gate-run` exists a fork `run` blocks, and either logs `{exit}` when it leaves (SIGTERM
  * included). Engine reads this fixture does not model exit 1.
  */
-function writeDockerShim(
-  dir: string,
-  cfg: { port: number; forkPort: number; dbFile: string; user: string },
-): void {
+function writeDockerShim(dir: string, cfg: { port: number; forkPort: number; user: string }): void {
   const shim = `#!${process.execPath}
 const fs = require('node:fs'), path = require('node:path')
 const DIR = path.dirname(process.argv[1]), a = process.argv.slice(2)
@@ -85,6 +80,19 @@ const CFG = ${JSON.stringify(cfg)}
 const ID = ${JSON.stringify('c0ffee'.padEnd(64, '0'))}, PROJECT = 'app-a'
 const PORTS = { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: String(CFG.port) }] }
 const ENV = ['DATABASE_URL=sqlite:///data/app.db']
+const NET = 'app-a_default'
+const DOC = {
+  Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
+  State: { Status: 'running', Running: true, Pid: 4242, StartedAt: '2026-01-01T00:00:00Z' },
+  Config: {
+    Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user, Hostname: ID.slice(0, 12),
+  },
+  HostConfig: { NetworkMode: NET },
+  Mounts: [],
+  NetworkSettings: { Ports: PORTS, Networks: { [NET]: { NetworkID: 'net-' + NET, Aliases: ['web'] } } },
+}
+const FROZEN = path.join(DIR, 'paused')
+DOC.State.Paused = fs.existsSync(FROZEN)
 const ok = (s = '') => { process.stdout.write(s); process.exit(0) }
 const fail = m => { process.stderr.write(m); process.exit(1) }
 const blockOn = (gate, what, then) => {
@@ -99,18 +107,15 @@ if (a[0] === 'ps') {
   const v = a[f + 1]
   ok(v === 'label=io.podman.compose.project=' + PROJECT || v === 'label=com.docker.compose.project=' + PROJECT ? ID + '\\n' : '')
 }
+// The engine runs on this host, and lists its one container whole.
+if (a[0] === 'info') ok(JSON.stringify({ Name: require('node:os').hostname(), DockerRootDir: '/var/lib/docker' }) + '\\n')
+if (a[0] === 'inspect' && !a.includes('--format') && a.slice(3).join() === ID) ok(JSON.stringify([DOC]) + '\\n')
 if (a[0] === 'inspect' && a.at(-1) === ID) {
   if (fmt.startsWith('[{{json .Id}},{{json .NetworkSettings.Ports}}'))
     ok(JSON.stringify([ID, PORTS, { 'com.docker.compose.project': PROJECT }]) + '\\n')
   if (fmt === '{{json .Config.Healthcheck}}') ok('null\\n')
   if (fmt === '{{json .}}')
-    ok(JSON.stringify({
-      Id: ID, Name: '/app-a-web-1', Image: 'sha256:' + 'a'.repeat(64),
-      State: { Status: 'running', Running: true },
-      Config: { Env: ENV, Entrypoint: null, Cmd: ['node', 'server.js'], WorkingDir: '/', User: CFG.user },
-      Mounts: [],
-      NetworkSettings: { Ports: PORTS, Networks: { 'app-a_default': {} } },
-    }) + '\\n')
+    ok(JSON.stringify(DOC) + '\\n')
   if (fmt.startsWith('[{{json .Name}}')) ok(JSON.stringify(['/app-a-web-1', ENV, '/', [], null]) + '\\n')
 }
 // Every fork runs on its own bridge (\`net-<fork>\` records it), which the run's proxy joins.
@@ -134,13 +139,16 @@ if (fmt === '{{.Name}}\\t{{.State.Status}}')
 if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}')) ok('["c1","2026-01-01T00:00:00Z"]\\n')
 if (a[0] === 'exec' && a[1] === ID) {
   if (a[2] === 'od') ok(' 53 51 4c 69 74 65 20 66 6f 72 6d 61 74 20 33 00\\n')
-  if (a[2] === 'sqlite3' && String(a.at(-1)).startsWith('VACUUM INTO ')) {
-    if (a.at(-2) === '/data/app.db') return blockOn('gate-freeze', 'freeze', () => ok(''))
-    ok('')
-  }
-  if (a[2] === 'base64') ok(fs.readFileSync(CFG.dbFile).toString('base64') + '\\n')
-  if (a[2] === 'rm') ok('')
 }
+if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }
+if (a[0] === 'unpause') { fs.rmSync(FROZEN); ok('') }
+if (a[0] === 'diff') ok('C /data/app.db\\n')
+if (a[0] === 'commit') return blockOn('gate-freeze', 'freeze', () => ok('sha256:' + 'e'.repeat(64) + '\\n'))
+if (a[0] === 'image' && a[1] === 'rm') ok('')
+if (a[0] === 'volume') ok('')
+// SQLite looks at a copy of the frozen file, and finds it whole.
+if (a[0] === 'run' && a.some(w => /^kovo-lab-sql(read|copy)-/.test(w))) ok('')
+if (a[0] === 'exec' && a.some(w => w.startsWith('kovo-lab-sqlread-'))) ok(a.includes('node') ? 'whole\\n' : '')
 if (a[0] === 'run' && a.includes('dev.kovo.role=fork'))
   fs.writeFileSync(path.join(DIR, 'net-' + a[a.indexOf('--name') + 1]), a[a.indexOf('--network') + 1])
 if (a[0] === 'run' && a.includes('dev.kovo.role=fork')) return blockOn('gate-run', 'fork_run', () => ok('f'.repeat(64) + '\\n'))
@@ -170,24 +178,19 @@ const callsOf = (dir: string): Call[] =>
     : []
 
 const isArgv = (c: Call): c is readonly string[] => Array.isArray(c)
-const isFreeze = (c: Call): boolean =>
-  isArgv(c) &&
-  c[2] === 'sqlite3' &&
-  c.at(-2) === '/data/app.db' &&
-  String(c.at(-1)).startsWith('VACUUM INTO ')
+const isFreeze = (c: Call): boolean => isArgv(c) && c[0] === 'commit'
 const isForkRun = (c: Call): boolean =>
-  isArgv(c) && c[0] === 'run' && c.includes('dev.kovo.role=fork')
+  isArgv(c) && c[0] === 'run' && nameOf(c).startsWith('kovo-lab-fork-')
 const nameOf = (c: readonly string[]): string => c[c.indexOf('--name') + 1] ?? ''
-/** The container path a `VACUUM INTO CAST(X'<hex>' AS TEXT)` writes. */
-const vacuumTarget = (c: readonly string[]): string =>
-  Buffer.from(/X'([0-9a-f]+)'/.exec(String(c.at(-1)))?.[1] ?? '', 'hex').toString('utf8')
+/** The image a freeze commits the rootfs to. */
+const frozenImage = (c: readonly string[]): string => c.at(-1) ?? ''
 
 /** Every `S_0` a freeze wrote is removed afterwards, and every fork container launched is stopped + removed. */
 function assertNothingLeft(calls: readonly Call[]): void {
   const argvs = calls.filter(isArgv)
-  for (const s0 of argvs.filter(isFreeze).map(vacuumTarget))
+  for (const s0 of argvs.filter(isFreeze).map(frozenImage))
     assert.ok(
-      argvs.some(c => c[0] === 'exec' && c[2] === 'rm' && c.includes(s0)),
+      argvs.some(c => c.join(' ') === `image rm --force ${s0}`),
       `S_0 ${s0} is removed: ${JSON.stringify(argvs)}`,
     )
   for (const name of argvs.filter(isForkRun).map(nameOf)) {
@@ -230,13 +233,7 @@ async function harness(
   // The attached primary and every fork's published port answer on real loopback servers.
   const { port } = await listenDisposable(t, (_req, res) => res.end('ok'))
   const { port: forkPort } = await listenDisposable(t, (_req, res) => res.end('ok'))
-  const dbFile = join(dir, 'app.db')
-  const db = new DatabaseSync(dbFile)
-  db.exec(
-    "CREATE TABLE notes (id INTEGER PRIMARY KEY, owner TEXT); INSERT INTO notes (owner) VALUES ('a');",
-  )
-  db.close()
-  writeDockerShim(shimDir, { port, forkPort, dbFile, user })
+  writeDockerShim(shimDir, { port, forkPort, user })
   const env = withEnv({
     KOVO_ALLOW_LOCAL_LAB: '1',
     PATH: `${shimDir}:${process.env.PATH ?? ''}`,
@@ -394,13 +391,13 @@ test('post-seed prewarm: ONE S_0 freeze after the boot facts, and Turn 1 checks 
   )
   const stages = phases as { phase: string; startMs: number; ms: number }[]
   assert.deepEqual(stages.map(p => p.phase).sort(), [
-    ...['admit', 'app_boot', 'attest', 'db_copy', 'expose'],
+    ...['admit', 'app_boot', 'attest', 'expose'],
     ...['health', 'ingress', 'isolation', 'mounts', 'readmit'],
   ])
   assert.ok(stages.every(p => p.startMs >= 0 && p.ms >= 0))
 })
 
-test('a session closing mid-freeze removes S_0 only after the blocked VACUUM INTO exits', async t => {
+test('a session closing mid-freeze removes S_0 only after the blocked commit exits', async t => {
   const h = await harness(t, 'attach')
   writeFileSync(join(h.shimDir, 'gate-freeze'), '')
   await h.session(
@@ -417,12 +414,11 @@ test('a session closing mid-freeze removes S_0 only after the blocked VACUUM INT
     exit >= 0,
     `the blocked freeze exited before the session settled: ${JSON.stringify(calls)}`,
   )
-  const s0 = vacuumTarget(calls.find(isFreeze) as readonly string[])
+  const s0 = frozenImage(calls.find(isFreeze) as readonly string[])
   const s0Removals = calls.flatMap((c, i) =>
-    isArgv(c) && c[2] === 'rm' && c.includes(s0) ? [i] : [],
+    isArgv(c) && c[0] === 'image' && c.includes(s0) ? [i] : [],
   )
-  for (const i of s0Removals)
-    assert.ok(i > exit, 'S_0 is removed only after its VACUUM INTO exited')
+  for (const i of s0Removals) assert.ok(i > exit, 'S_0 is removed only after its commit exited')
   assert.deepEqual(
     calls.filter(isForkRun),
     [],

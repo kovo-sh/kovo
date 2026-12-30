@@ -6,16 +6,17 @@
  *   claimed -> open                 its holder stopped without settling it (the board's `stopped` lifecycle event)
  *   claimed -> acquitted            `kovo-board acquit` by its holder, on a host-checked source or wire basis
  *   open | claimed -> routed        `kovo-board attach`: an unrouted lead's request is known; its routed post carries on
- *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route and oracle
+ *   any -> settled_confirmed        a boarded kernel confirmation of the lead's exact route, oracle and input (`LeadInput`);
+ *                                   one of another or an unstated input is kept beside the lead, which stays as it was
  *
  * Every transition is one synchronous step on the host, so two workers never both win a claim (`takeLease` decides each
  * one). An operation is also held while another worker holds a lead on it; a lead is a narrower hypothesis than its
  * operation, so it stays claimable by whoever proves it. An acquittal retires
  * only the lead its holder claimed: a sibling naming the same `(route, oracle)` rests on its own hypothesis and stays open. What the model says never retires a lead alone: a source basis needs a live line of the checkout
  * (`LEXICAL_SPAN_LIVENESS`) and no wire anomaly on the route (`observeAnomaly`); a wire basis needs
- * host-recorded exchanges the holder's own explore round sent to the route after the claim, at least one of them
- * answered with a decision (a `5xx`, `408` or `429` decides nothing: `LeadWireAnswer`), and never a round whose proof the kernel judged and left
- * open (`observeProof`): that verdict refuted nothing.
+ * host-recorded exchanges the holder's own explore round sent to the route after the claim, answered in a way that refutes
+ * the lead's class of flaw (`wireRefutationOf`), and never a round whose proof the kernel judged and left open
+ * (`observeProof`): that verdict refuted nothing.
  *
  * An acquittal is `board_local`: it settles the lead for the live board's scheduling only. The lead's durable post stays
  * a coordination note: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review.
@@ -34,7 +35,6 @@ import {
   type ProveOutcomeEvidence,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
-import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
@@ -43,6 +43,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../../verify/policy-corroboration/lexical
 import { loadJailedSourceLines } from '../source-tools.ts'
 import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
 import { leadRouteFor, withoutPageFilters, type DeclaredVariants } from './lead-page-filter.ts'
+import { wireRefutationOf, type LeadWireRow } from './lead-wire-answer.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SourceAnchorPacket, SourceRouteSink } from './source-route-sink.ts'
 import {
@@ -53,41 +54,12 @@ import {
 } from './swarm-board.ts'
 import { leadMissingFromBoard } from './swarm-contracts.ts'
 import type { WireAnomaly } from './seam-surface-anomaly.ts'
-import { confirmationSettlesLead, type AttemptConfirmation } from './worker-prefix-fork.ts'
-
-/** Whether the target decided the request, or never got to (its status says nothing about access). */
-export type LeadWireAnswer =
-  | { readonly kind: 'decided'; readonly status: number }
-  | {
-      readonly kind: 'undecided'
-      readonly status: number
-      readonly why: 'server_error' | 'rate_limited' | 'timeout'
-    }
-
-/** Read a recorded status; one below `200` is no final answer (`0`: the hop got none). */
-export function leadWireAnswerOf(status: number): LeadWireAnswer {
-  if (status < 200 || status === 408 || status === 504)
-    return { kind: 'undecided', status, why: 'timeout' }
-  if (status === 429) return { kind: 'undecided', status, why: 'rate_limited' }
-  if (status >= 500) return { kind: 'undecided', status, why: 'server_error' }
-  return { kind: 'decided', status }
-}
-
-/** The state a recorded exchange ran against (`unattested`: its hop named none). */
-export type LeadWireUniverse = EgressUniverse | { readonly kind: 'unattested' }
-
-/** One exchange the host recorded on a route (a `route-ledger.jsonl` row). */
-export interface LeadWireRow {
-  readonly workerId: string
-  readonly roundId: string
-  /** The origin that answered. */
-  readonly origin: CanonicalOrigin
-  /** `METHOD /path[?dispatch][#protocol-op]`. */
-  readonly op: string
-  readonly persona: string
-  readonly universe: LeadWireUniverse
-  readonly answer: LeadWireAnswer
-}
+import {
+  confirmationNamesLead,
+  confirmationSettlesLead,
+  type AttemptConfirmation,
+  type SettleableLead,
+} from './worker-prefix-fork.ts'
 
 /** The host's recorded exchanges from one cursor on; `cursor` is where the next read starts. */
 export interface LeadWireRead {
@@ -164,6 +136,8 @@ type ConfirmedEvent = Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>
 export interface BoardLeadRow {
   readonly lead: BoardLeadEvent
   readonly state: BoardLeadState
+  /** Confirmations of its route and oracle on another, or on no stated, input: raw facts that settle nothing here. */
+  readonly beside: readonly ConfirmedEvent[]
 }
 
 /** The board seqs a reader is already past. */
@@ -304,10 +278,14 @@ export class BoardLeadLifecycle {
   }
 
   /** Whether a confirmation settles `lead`; one of another handler of its page script never does (`leadRouteFor`). */
-  isSettledBy(lead: LeadAnchor, c: AttemptConfirmation): boolean {
-    if (lead.route === null || c.operationKey === null) return false
-    const route = leadRouteFor(lead.route, c.operationKey, this.declared)
-    return confirmationSettlesLead({ ...lead, route }, c)
+  isSettledBy(lead: SettleableLead, c: AttemptConfirmation): boolean {
+    return confirmationSettlesLead(this.leadAsSentBy(lead, c), c)
+  }
+
+  /** `lead` on the route a confirmation's request is matched to (`leadRouteFor`). */
+  private leadAsSentBy(lead: SettleableLead, c: AttemptConfirmation): SettleableLead {
+    if (lead.route === null || c.operationKey === null) return lead
+    return { ...lead, route: leadRouteFor(lead.route, c.operationKey, this.declared) }
   }
 
   /** The recorded exchanges on the operation a lead or a frontier claim names. */
@@ -326,7 +304,7 @@ export class BoardLeadLifecycle {
   observe(e: SwarmBoardEvent): void {
     if (e.kind === 'note' && e.audience === 'lead') {
       const state = this.birthStateOf(e)
-      this.leads.set(e.seq, { lead: e, state })
+      this.leads.set(e.seq, { lead: e, state, beside: [] })
       if (state.kind === 'open') this.count('board.lead_opened')
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
@@ -557,7 +535,7 @@ export class BoardLeadLifecycle {
   }
 
   private wireBasisOf(
-    at: LeadRoute,
+    at: LeadAnchor,
     workerId: string,
     wireCursor: number,
     offer: Extract<AcquittalOffer, { readonly kind: 'wire' }>,
@@ -574,34 +552,41 @@ export class BoardLeadLifecycle {
         `the kernel judged the proof on round ${roundId} and left its claim open, so that round rules nothing out: ` +
           'send a negative control with kovo-run and cite its [r<N>]',
       )
-    const exchanges = this.rowsOnRoute(host.readWire(wireCursor).rows, at).filter(
-      r => r.workerId === workerId && r.roundId === roundId,
-    )
-    if (exchanges.length === 0)
+    const round = host
+      .readWire(wireCursor)
+      .rows.filter(r => r.workerId === workerId && r.roundId === roundId)
+    const cited = this.rowsOnRoute(round, at)
+    if (cited.length === 0)
       return refused(
         `the host recorded no exchange of your explore round ${roundId} on ${at.route} since you claimed the lead: ` +
           'send the probe with kovo-run and cite its [r<N>]',
       )
-    if (!exchanges.some(r => r.answer.kind === 'decided')) {
-      const drawn = exchanges.map(({ persona, answer: a }) =>
-        a.kind === 'undecided' ? `${persona} ${a.status} ${a.why}` : `${persona} ${a.status}`,
-      )
-      return refused(
-        `the target decided nothing on ${at.route} in round ${roundId} (${[...new Set(drawn)].join(', ')}), so that ` +
-          'round rules nothing out: send the probe again with kovo-run and cite the [r<N>] it answers',
-      )
-    }
+    const recorded = host.readWire(0).rows
+    const refuted = wireRefutationOf(at.oracle, at.route, roundId, { cited, round, recorded })
+    if (refuted.kind === 'refused') return refused(refuted.reason)
+    const { exchanges } = refuted
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const
   }
 
   private settle(c: ConfirmedEvent): void {
     for (const row of this.rows()) {
       if (row.state.kind === 'settled_confirmed') continue
-      if (!this.isSettledBy(row.lead, c)) continue
+      if (!this.isSettledBy(row.lead, c)) {
+        this.keepBeside(row, c)
+        continue
+      }
       const { receiptId, oracle } = c
       this.move(row, { kind: 'settled_confirmed', receiptId, oracle })
       this.count('board.lead_settled_confirmed')
     }
+  }
+
+  /** Keep a confirmation of the lead's route and oracle that does not name its input, once per receipt. */
+  private keepBeside(row: BoardLeadRow, c: ConfirmedEvent): void {
+    if (!isLive(row.state) || row.beside.some(b => b.receiptId === c.receiptId)) return
+    if (!confirmationNamesLead(this.leadAsSentBy(row.lead, c), c)) return
+    this.leads.set(row.lead.seq, { ...row, beside: [...row.beside, c] })
+    this.count('board.lead_confirmed_beside')
   }
 
   private releaseWorkerClaims(workerId: string, revision: number): void {

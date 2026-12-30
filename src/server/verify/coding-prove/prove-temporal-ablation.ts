@@ -7,12 +7,13 @@
  *    credential.
  *      - All refused: the replay is sent again after them and settles this round (`leave_one_out`). A write is sent with
  *        a fresh host value, between the same two reads as before.
- *      - Some refused, and the replay is a read: those credentials are the candidate for a re-proof.
+ *      - Some refused: those credentials are the candidate for a re-proof.
  *      - None refused: no arm is added, and the kernel rejects `multi_atom_credential_unablated`.
  *  - {@link proveOnTemporalSubset}: runs the script again as a fresh proof. The script's hops keep the whole login. The
  *    host copies the effect read before the revocation (`temporalSubsetBaselineOf`), then the effect read and the
  *    replay after it, with the candidate alone (`isolated_subset`). A signed token that the logout never ends fails
- *    there: it cannot show a read that served it before the logout and refused it after.
+ *    there: it cannot show a read that served it before the logout and refused it after. A write is sent with the
+ *    candidate alone and a fresh host value, between two reads of its own that show the value was stored.
  *
  * No leg is a verdict: the untouched kernel judges every arm.
  */
@@ -39,6 +40,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isReadOperationRequest } from './prove-request-targets.ts'
 import {
   type RoundExecutionResult,
+  readOrdinalOf,
   type RoundState,
   SUBSET_BASELINE_ROLE,
   temporalSubsetHopOf,
@@ -157,7 +159,7 @@ function subsetCandidateOf(
   const lone = [effectBefore, replay].every(e => isReplaySafeReadMethod(e.method))
     ? loneVaultAtomOf(core, replay, needed)
     : null
-  const effect = { persona, method, path }
+  const effect = { persona, method, path, nth: readOrdinalOf(state.exchanges, effectBefore) }
   return {
     kind: 'candidate',
     subset: { kind: 'temporal_subset', atoms: needed, omit, lone, effect },
@@ -182,14 +184,17 @@ function loneVaultAtomOf(
   return vaulted ? { carrier, name } : null
 }
 
-/**
- * The write replay with a fresh host value: refused without each credential and without any, then sent whole between
- * the reads that stood around the first one, as the kernel's typed delta wants them. A write served without one of them stops here.
- */
-async function leaveOneOutOfWrite(round: AblationRound): Promise<TemporalRoundAblation> {
-  const { core, state, input, replay, atoms } = round
+/** The write replay as the host sends it again: with a fresh host value, between the reads that stood around it. */
+interface FreshWrite {
+  readonly swaps: readonly HandleSwap[]
+  readonly before: RecordedProveExchange
+  readonly after: RecordedProveExchange
+}
+
+/** `null`: the replay carries no one host value, or no served read of its target stood on both sides of it. */
+function freshWriteOf({ core, state, input, replay }: AblationRound): FreshWrite | null {
   const mint = probeDeltaMint(state.deltaMints.values(), replay)
-  if (mint === null || mint === 'delta_mint_ambiguous') return NONE
+  if (mint === null || mint === 'delta_mint_ambiguous') return null
   const spent = [...state.deltaMints].find(([, m]) => m === mint)?.[0]
   const around = state.exchanges
     .filter(
@@ -202,20 +207,30 @@ async function leaveOneOutOfWrite(round: AblationRound): Promise<TemporalRoundAb
     .sort((a, b) => a.seq - b.seq)
   const before = around.filter(e => e.seq < replay.seq).at(-1)
   const after = around.find(e => e.seq > replay.seq)
-  if (spent === undefined || before === undefined || after === undefined) return NONE
+  if (spent === undefined || before === undefined || after === undefined) return null
   const taken = new Set([...state.mints.values()].map(m => m.plaintext))
   const fresh = roundMintApi(core, state, taken, input.mode)('mutationCanary', { format: 'slug' })
   if (typeof fresh !== 'string') throw new TypeError('mutationCanary mint returned no handle')
-  const swaps: readonly HandleSwap[] = [[spent, fresh]]
+  return { swaps: [[spent, fresh]], before, after }
+}
+
+/**
+ * The write replay with a fresh host value: refused without each credential and without any, then sent whole between
+ * the reads that stood around the first one, as the kernel's typed delta wants them.
+ */
+async function leaveOneOutOfWrite(round: AblationRound): Promise<TemporalRoundAblation> {
+  const { core, replay, atoms } = round
+  const write = freshWriteOf(round)
+  if (write === null) return NONE
+  const { swaps, before, after } = write
   const ablations: RecordedProveExchange[] = []
-  for (const atom of atoms) {
-    const sent = await resend(round, replay, without(round, atom), swaps)
-    if (!refused(sent)) {
-      core.onCounter?.(`${COUNTER}.write_not_all_needed`)
-      return NONE
-    }
-    ablations.push(sent)
+  for (const atom of atoms) ablations.push(await resend(round, replay, without(round, atom), swaps))
+  const needed = atoms.filter((_, i) => refused(ablations[i]!))
+  if (needed.length === 0) {
+    core.onCounter?.(`${COUNTER}.none_needed`)
+    return NONE
   }
+  if (needed.length < atoms.length) return subsetCandidateOf(round, needed)
   core.onCounter?.(`${COUNTER}.all_needed`)
   const anonControl = await resend(round, round.anonControl, {}, swaps)
   await resend(round, before, {})
@@ -258,6 +273,27 @@ async function sendSubsetLegs(
     core.onCounter?.(`${COUNTER}.subset_not_refused_after`)
     return NONE
   }
+  const shown = {
+    kind: 'isolated_subset',
+    servedBeforeSubset: baseline,
+    deniedAfterSubset,
+  } as const
+  if (!isReadOperationRequest(replay)) {
+    const write = freshWriteOf(round)
+    if (write === null) return NONE
+    const { swaps, before, after } = write
+    // The write's own anonymous control, then the write without each of several credentials.
+    const ablations = [await resend(round, anonControl, {}, swaps)]
+    if (reads.atoms.length > 1)
+      for (const atom of reads.atoms) ablations.push(await resend(round, replay, part(atom), swaps))
+    await resend(round, before, {})
+    const replaySubset = await resend(round, replay, part(null), swaps)
+    await resend(round, after, {})
+    core.onCounter?.(`${COUNTER}.subset_sent`)
+    // The script's own write settles: the copy is a second write, with a value of its own.
+    const credentials = { ...shown, replaySubset, ablations }
+    return { kind: 'sent', superseded: null, replay, anonControl, credentials }
+  }
   const ablations: RecordedProveExchange[] = []
   if (reads.atoms.length > 1)
     for (const atom of reads.atoms) ablations.push(await resend(round, replay, part(atom)))
@@ -267,10 +303,7 @@ async function sendSubsetLegs(
   const superseded = { replay, anonControl }
   return {
     ...{ kind: 'sent', superseded, anonControl, replay: await resend(round, replay, {}) },
-    credentials: {
-      ...{ kind: 'isolated_subset', servedBeforeSubset: baseline, deniedAfterSubset },
-      ...{ replaySubset, ablations },
-    },
+    credentials: { ...shown, replaySubset, ablations },
   }
 }
 

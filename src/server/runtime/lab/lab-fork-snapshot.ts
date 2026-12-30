@@ -28,7 +28,7 @@ import { measureVmClonePrivateBytes } from './lab-fork-memory.ts'
 import type { ForkEntropyGrade, LabForkRssLedger } from './lab-fork-memory.ts'
 import { forkOriginAt } from './lab-fork-origin.ts'
 import type { ForkTemplateKey, PoolLaunchOutcome } from './lab-fork-pool-types.ts'
-import type { PgForkBridgePeer } from './lab-fork-pg-peers.ts'
+import type { ForkBridgePeer } from './lab-fork-pg-bridge.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import type {
   ForkSqlState,
@@ -117,7 +117,7 @@ export interface SnapshotCandidate {
   readonly target: ForkTarget
   readonly s0: RunS0
   /** The live peers a cold fork's bridge carries, as they were when `S_0` was frozen: a clone needs a relay to each. */
-  readonly peers: readonly PgForkBridgePeer[]
+  readonly peers: readonly ForkBridgePeer[]
   /** The host's engine and the run's ledger, as a cold fork launches through them. */
   readonly io: ForkIo
   readonly env: NodeJS.ProcessEnv

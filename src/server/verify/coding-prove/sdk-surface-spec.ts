@@ -352,9 +352,11 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`kovo.probe(...)` (kovo-run then runs the script as a proof round).',
   ),
   jar: member(
-    '() => KovoAuthJar',
-    'Open an isolated, host-custodied anonymous cookie jar for login or step-up session transitions (refuses manual',
-    "cookies, auth headers and `redirect: 'follow'`: every jar credential comes from a wire Set-Cookie transition).",
+    '(opts?: { readonly bearer?: string }) => KovoAuthJar',
+    'Open an isolated, host-custodied anonymous session for login or step-up transitions (refuses manual cookies, auth',
+    "headers and `redirect: 'follow'`: every jar credential comes from the wire). Cookies are automatic. When the login",
+    "returns a JSON token, name its leaf: `kovo.jar({ bearer: '/access_token' })` sends it as `Authorization: Bearer` on",
+    'every later same-origin fetch of that jar.',
   ),
   sync: member(
     'KovoSync',

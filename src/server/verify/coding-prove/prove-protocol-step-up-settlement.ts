@@ -8,8 +8,6 @@
  * caller owns param parsing and error typing (`StepUpSettlementParams`), so a malformed / absent `effect` keeps its
  * original fail-closed position.
  */
-import { createHash } from 'node:crypto'
-import type { WireCredentialAtom } from '../../core/ports/kernel-host-ports.ts'
 import { safeJsonParse } from '../../core/ports/store-primitives.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import type {
@@ -31,7 +29,11 @@ import {
   type StepUpFactorTag,
 } from '../inline/step-up-factor-twin.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
-import { sealAuthJarTransition, type AuthJarTransitionFact } from './prove-auth-jar-transition.ts'
+import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
+import {
+  sealAuthJarTransition,
+  type AuthCredentialTransitionFact,
+} from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
@@ -325,7 +327,7 @@ function hasPrincipalLeafMismatch(
 }
 
 /**
- * Principal attributed to `afterRead` once `AuthJarTransitionFact` seals the fresh probe-minted cookie transition. The
+ * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh probe-minted cookie transition. The
  * jar seal proves only that the fresh cookie rode `afterRead`, never WHOM it authenticates, so the enrolled persona is
  * attributed ONLY on a positive wire binding: `enrollmentWitness` (the persona's vault session) and `afterRead` serve
  * the same non-empty scalar at `identityPath`, while the credential-free `beforeRead` on that jar does not (a leaf any
@@ -353,13 +355,20 @@ function resolveElevatedPrincipal(
   return enroll.actorPersona
 }
 
-/** Non-empty digest of wire credential atoms on an anonymous exchange so cookie-bearing pre-login arms never look sessionless. */
-function wireAtomsFingerprint(atoms: readonly WireCredentialAtom[]): string {
-  const key = atoms
-    .map(a => `${a.carrier}:${a.name}:${a.valueHmac}`)
-    .sort()
-    .join('\0')
-  return `wire-atoms:${createHash('sha256').update(key).digest('hex').slice(0, 32)}`
+/**
+ * The headers of `ex` without the session the host itself put there. A persona's credential and a jar cookie never
+ * appear in a recorded header plane; the bearer `afterRead` carried does, and the seal proved it is the jar's own.
+ */
+function scriptHeadersOf(
+  headers: Readonly<Record<string, string>> | undefined,
+  ex: RecordedRoundExchange,
+  jarFact: AuthCredentialTransitionFact,
+): Readonly<Record<string, string>> | undefined {
+  if (headers === undefined || jarFact.kind !== 'minted_bearer') return headers
+  if (ex.exchangeId !== jarFact.afterExchangeId) return headers
+  return Object.fromEntries(
+    Object.entries(headers).filter(([name]) => name.toLowerCase() !== 'authorization'),
+  )
 }
 
 /** Shape one recorded exchange into a `StepUpArm` for `session_elevation` over host fact-log wire bytes & jar custody. */
@@ -368,7 +377,7 @@ function sessionElevationArmOf(
   state: RoundState,
   factLog: HostFactLog,
   ex: RecordedRoundExchange,
-  jarFact: AuthJarTransitionFact,
+  jarFact: AuthCredentialTransitionFact,
   afterPrincipal: string | null,
   tag: StepUpFactorTag,
 ): StepUpArm {
@@ -387,9 +396,10 @@ function sessionElevationArmOf(
   } else {
     const atoms = fact?.wireAuthCustody?.wireCredentialAtoms ?? []
     principalId = null
+    // A cookie-bearing pre-login arm never looks sessionless.
     credentialFingerprint = atoms.length > 0 ? wireAtomsFingerprint(atoms) : null
   }
-  const requestHeaders = fact?.requestHeaders ?? base.requestHeaders
+  const requestHeaders = scriptHeadersOf(fact?.requestHeaders ?? base.requestHeaders, ex, jarFact)
   const responseHeaders = fact?.responseHeaders ?? base.responseHeaders
   return {
     ...base,
@@ -405,7 +415,7 @@ function sessionElevationArmOf(
 }
 
 /**
- * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthJarTransitionFact` custody.
+ * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthCredentialTransitionFact` custody.
  * Fails closed with `missing_protocol_state_custody` whenever no verified `kovo.jar()` transition seals
  * `beforeRead -> probe -> afterRead`, when any of the 7 arms or `params.identityPath` is missing (each named exactly:
  * `role_arm_missing` / `param_missing`), when `wrongFactor` is not the wire factor

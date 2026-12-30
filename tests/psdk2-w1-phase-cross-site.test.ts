@@ -183,6 +183,7 @@ function registered(state: RoundState, oracle: string = UNIVERSAL_PROVE_ORACLE):
       digests.push(...added)
       return { kind: 'registered', registered: added.length, refused: 0, clipped: 0 }
     },
+    bindBearer: () => null,
   }
   const core = {
     targetOrigin: TARGET,

@@ -260,6 +260,7 @@ const sweep: Extract<BrowserExecRenderSweep, { kind: 'bound' }> = {
   port: scopedRenderSweepPort(loopbackRuntime, new AbortController().signal, () => undefined),
   personas: PERSONAS,
   credentialOf,
+  log: undefined,
   budget: { remainingMs: () => 30_000 },
   openWriteSeal: openTestWriteSeal,
   emitCounter: () => undefined,
