@@ -1,10 +1,12 @@
 /**
  * Two REST rounds on one path that ask different things are two witnesses of its lead (rung 1, `<5s`, `$0`, unmocked). SYNTHETIC
  * capsules on a generic app, through the real selector. The arguments only tell witnesses apart: a replay differing by its
- * host mint is still one witness, and what refutes the path still refutes every round on it.
+ * host mint is still one witness, and what refutes the path still refutes every round on it. Over real closes (real store,
+ * scripted reviewer), a new witness reopens an acquittal and never buys a convicted lead a second review.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
+import { alternateWitnessRefsOf } from '../src/lead.ts'
 import { selectWireLeads } from '../src/server/verify/leads/lead-admission.ts'
 import {
   probedObjectOf,
@@ -14,6 +16,9 @@ import type {
   KernelInputSnapshotV1,
   KisFact,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { ACQUITS, closeScan, stripped } from './helpers/close-scan.ts'
+import { CONVICTS } from './helpers/post-loop-close.ts'
+import { kx, LIST, ORIGIN, PERSONAS, ROTATE } from './helpers/review-lead-premise-fixture.ts'
 import { exportSnapshotOf } from './fixtures/c111-open-by-design/timestamped-export-twin.ts'
 
 const MINTS = ['kovo-mut-51c78d20e4aa', 'kovo-mut-9be0347fd612'] as const
@@ -154,5 +159,97 @@ describe('REST witnesses of one path', () => {
     assert.equal(keyOf(s), null)
     assert.equal(keyOf(round(search({}), MINE)), null)
     assert.equal(keyOf(round(post('{"q":'), MINE)), null)
+  })
+})
+
+/** One served rotation sent with `query`; `owned`: the owner's create is on record, so this round is argued before one without. */
+function rotation(
+  probeId: string,
+  query: Record<string, string>,
+  { owned = false, oracle }: { readonly owned?: boolean; readonly oracle?: string } = {},
+): KernelInputSnapshotV1 {
+  const base = stripped()
+  const create = kx('own', 0, 'POST', '/api/orgs/org-a/things', 'owner_a', 201, { state: 'open' })
+  return {
+    ...base,
+    oracle: oracle ?? base.oracle,
+    facts: [
+      ...(owned ? [{ ...base.facts[0]!, ...create }] : []),
+      ...base.facts.map(f => ({
+        ...f,
+        ...(f.path === ROTATE ? { query } : {}),
+        ...(f.exchangeId === base.claims.probe ? { exchangeId: probeId } : {}),
+      })),
+    ] as KernelInputSnapshotV1['facts'],
+    claims: { ...base.claims, probe: probeId, ...(owned ? { anchor: 'own' } : {}) },
+  }
+}
+
+const ROUTES = [
+  { method: 'GET', pathTemplate: '/api/orgs/{orgId}/api-keys' },
+  { method: 'POST', pathTemplate: '/api/orgs/{orgId}/api-keys/rotate' },
+].map(route => ({ ...route, origin: ORIGIN, routeKey: `${route.method} ${route.pathTemplate}` }))
+
+describe('a new REST witness of a lead an earlier close reviewed', () => {
+  type Scan = Awaited<ReturnType<typeof closeScan>>
+  const review = async (s: Scan, reply: typeof ACQUITS) => {
+    const session = Object.assign(s.open(), { routes: ROUTES, personas: PERSONAS })
+    return (await s.close(session, 'complete', async () => reply)).argued
+  }
+  const witnessCounts = (s: Scan) =>
+    s.leads().map(l => 1 + (alternateWitnessRefsOf(l)?.length ?? Number.NaN))
+  const convictions = (s: Scan) => s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId)
+
+  for (const owned of [false, true]) {
+    const rank = owned ? 'argued before the first' : 'argued after the first'
+
+    test(`an acquitted lead is argued again (${rank})`, async t => {
+      const s = await closeScan(t)
+      s.seal(rotation('p-1', { q: 'mine' }))
+      const [leadId] = await review(s, ACQUITS)
+      assert.ok(leadId !== undefined)
+      assert.deepEqual(await review(s, ACQUITS), [], 'the same evidence stays acquitted')
+      s.seal(rotation('p-2', { q: 'theirs' }, { owned }))
+      assert.deepEqual(await review(s, CONVICTS), [leadId])
+      assert.deepEqual(witnessCounts(s), [2])
+      assert.equal(convictions(s).length, 1)
+    })
+
+    test(`a convicted lead is not (${rank})`, async t => {
+      const s = await closeScan(t)
+      s.seal(rotation('p-1', { q: 'mine' }))
+      assert.equal((await review(s, CONVICTS)).length, 1)
+      const stored = convictions(s)
+      for (const nth of [2, 3]) {
+        s.seal(rotation(`p-${nth}`, { q: `theirs ${nth}` }, { owned }))
+        assert.deepEqual(await review(s, CONVICTS), [])
+        assert.deepEqual(witnessCounts(s), [nth])
+      }
+      assert.deepEqual(convictions(s), stored)
+    })
+
+    test(`CLEAN: a denial its reviewer never saw still reopens it (${rank})`, async t => {
+      const s = await closeScan(t)
+      s.seal(rotation('p-1', { q: 'mine' }))
+      const argued = await review(s, CONVICTS)
+      s.seal(rotation('p-2', { q: 'theirs' }, { owned }))
+      const refused = { method: 'GET', path: LIST, response: '{"error":"forbidden"}' }
+      s.record([
+        { ...refused, who: 'member_a', status: 403 },
+        { ...refused, who: 'owner_a', status: 200, response: '{"keys":[]}' },
+      ])
+      assert.deepEqual(await review(s, CONVICTS), argued)
+      assert.deepEqual(await review(s, CONVICTS), [], 'and only once')
+    })
+  }
+
+  test('TP: a new effect another lead claims too keeps its own review', async t => {
+    const s = await closeScan(t)
+    s.seal(rotation('p-1', { q: 'mine' }))
+    assert.equal((await review(s, CONVICTS)).length, 1)
+    s.seal(rotation('p-2', { q: 'theirs' }, { owned: true }))
+    s.seal(rotation('p-2', { q: 'theirs' }, { owned: true, oracle: 'field_scope_rls' }))
+    assert.equal((await review(s, CONVICTS)).length, 1)
+    assert.deepEqual(await review(s, CONVICTS), [])
   })
 })
