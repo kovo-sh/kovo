@@ -176,7 +176,8 @@ describe('reviewer contract', () => {
   // actor can clear, which restricts nobody, and the stored script the host saw run in another user's browser, which
   // all three texts now name with its own basis, and, in `system` alone, the write sent without credentials that changed
   // what a signed-in persona reads, the read sent without credentials of a record refused elsewhere, and an actor's own
-  // sign-in answer, and, in the tool, the bases another premise alone offers, which left it), not
+  // sign-in answer, and, in the tool, the bases another premise alone offers, which left it, and, in the claim check
+  // alone, the mail or webhook the probe caused, which the case file already stated), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
@@ -184,7 +185,7 @@ describe('reviewer contract', () => {
     assert.deepEqual(TEXTS.map(sha), [
       '2422672da1adf4a4fda121b9e7dadab8bf44178eac8de027d259191a677eb20d',
       'a8c6de3fe3fbe79422dec9cc73ee2fa97d24b5638ae14a39d4125ce4a63d5c1e',
-      'ebbc975931eac2b3b7a8cef2f3b5185ef548ee2106a6dce8dca9fe7873391c64',
+      'e5333ae942dd8a8e36fa27c2fe3ee4face8d31ee28cb65e34e5a3c21be8fe783',
     ])
   })
 })
