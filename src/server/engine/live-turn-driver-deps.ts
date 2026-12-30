@@ -55,8 +55,9 @@ export interface V9TurnDriverDeps {
   /** What the turns are for, when the tool surface does not say it (a one-shot judge offering its report tool). */
   readonly purpose?: ProviderCallPurpose
   /**
-   * Re-sends of one turn to the same profile: a lone profile's transient failures (absent: until the run horizon ends), or
-   * a multi-profile pool's peak-load rejections (absent: one).
+   * Re-sends of one turn to the same profile: a lone profile's stalls and broken streams (absent: until the run horizon
+   * ends, as its fast refusals always are: `spendsTransportRetry`), or a multi-profile pool's peak-load rejections (absent:
+   * one).
    */
   readonly maxTransportRetries?: number
   /** Provider state shared with the sibling drivers of one pass; absent: this driver's own. */

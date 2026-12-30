@@ -55,7 +55,7 @@ import {
   type AssistantContentPart, createLlmTurnTally, extractActionsFromContent, type LlmTurnTally,
 } from './live-turn-output.ts'
 import { resolveV9TurnTimeouts } from './live-turn-timeouts.ts'
-import { resolveCassetteOrigins, toCircuitFailureKind, waitSingleProfileRetry } from './live-turn-attempt-support.ts'
+import { resolveCassetteOrigins, spendsTransportRetry, toCircuitFailureKind, waitSingleProfileRetry } from './live-turn-attempt-support.ts'
 import {
   ASSISTANT_OUTPUT_TRUNCATED_COUNTER, ASSISTANT_TEXT_PRESERVED_COUNTER, bumpTraceCounter, CASSETTE_RECORD_DROPPED_COUNTER,
   createTurnDriverSubstrate, type V9TurnDriverDeps,
@@ -385,9 +385,9 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
     noteFailbackDemotedLead(failback, req, failbackDemoted)
     noteFailbackPinReleased(failback, req, failbackReleased)
     if (allOpenFallback && ordered.length > 1) noteAllCooling(req, ordered.map(c => c.id))
-    // A lone-profile pool re-sends every transient failure to it, bounded by the run horizon, aborts, backoff and the
-    // caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits (bounded) for any untried
-    // cooling sibling before exhausting them throws the typed failure the engine isolates.
+    // A lone-profile pool re-sends every transient failure to it, bounded by the run horizon, aborts, backoff and, for
+    // stalls and broken streams, the caller's `maxTransportRetries`; a multi-profile pool walks its routed hops, then waits
+    // (bounded) for any untried cooling sibling before exhausting them throws the typed failure the engine isolates.
     const single = deps.pool.length === 1
     const plan = [...ordered]
     const tried = new Set<string>()
@@ -397,6 +397,7 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       outsizesOverflow(resolveProviderRuntimePolicy(p), Math.max(0, ...overflowWindows))
     const exhaustion = new TurnExhaustion<CandidateAttemptOutcome>()
     let peakLoadRetries = 0
+    let spentTransportRetries = 0
 
     for (let i = 0; i < plan.length; i += 1) {
       if (deps.checkRunLimit() !== null || req.signal?.aborted) return terminated()
@@ -529,10 +530,12 @@ export function createV9TurnDriver(input: V9TurnDriverDeps): Option7TurnDriver {
       // Every profile has the same request size limit, so an oversized turn is not sent to the next one either.
       if (kind === 'request_size_limit' || (single && !transient)) break
       // The loop head ends the re-sends at the deadline / abort; a caller's retry budget ends them with the typed failure.
-      if (single && (deps.maxTransportRetries === undefined || shouldRetryProviderTransport({
-        retryable: transient, hard: outcome.hard === true, isLastCandidate: true, transientAttempts: i,
+      const spendsRetry = spendsTransportRetry(outcome)
+      if (single && (deps.maxTransportRetries === undefined || !spendsRetry || shouldRetryProviderTransport({
+        retryable: transient, hard: outcome.hard === true, isLastCandidate: true, transientAttempts: spentTransportRetries,
         maxTransportRetries: deps.maxTransportRetries,
       }))) plan.push(candidate)
+      if (spendsRetry) spentTransportRetries += 1
       const nextCandidate = plan[i + 1]
       // A single-profile plan re-sends to the SAME profile (a retry); a multi-profile plan hops to the next one. A
       // preempted hop is one coordinated switch off the sibling's single fault (the cascade counts as ONE failover).
