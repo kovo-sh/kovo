@@ -6,6 +6,7 @@
  * trace shape, and only the page bytes tell them apart. Neither files a finding.
  */
 import assert from 'node:assert/strict'
+import { redactExcerptSecrets } from '../src/server/core/http/excerpt-redaction.ts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +19,6 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   markupTraceOf,
-  redactExcerptSecrets,
 } from '../src/server/verify/coding-prove/prove-markup-trace.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'

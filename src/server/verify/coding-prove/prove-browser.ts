@@ -125,6 +125,8 @@ export type ArmedVisitFacts = Pick<
   | 'binding'
   | 'renderedMarkupCarriesNonce'
   | 'renderedMarkupTruncated'
+  | 'nonceDom'
+  | 'csp'
   | 'callback'
   | 'callbackCount'
   | 'callbacks'
@@ -143,7 +145,13 @@ export type ArmedVisitFacts = Pick<
 export function armedVisitFactsOf(
   result: Pick<
     RuntimeBrowserVisitResult,
-    'c8Attested' | 'c8Attestation' | 'domHtml' | 'domHtmlTruncated' | 'documentLoad'
+    | 'c8Attested'
+    | 'c8Attestation'
+    | 'domHtml'
+    | 'domHtmlTruncated'
+    | 'documentLoad'
+    | 'nonceDom'
+    | 'csp'
   > & {
     /** The isolated visit's hydration outcome; `null` = a live page (no isolated visit drove it). */
     readonly hydration: RuntimeBrowserHydration | null
@@ -177,6 +185,8 @@ export function armedVisitFactsOf(
     // The armed nonce is plaintext here (handles resolved): the variant input it rides reached live rendered markup.
     renderedMarkupCarriesNonce: nonceInLiveMarkup(result.domHtml, nonce),
     renderedMarkupTruncated: result.domHtmlTruncated,
+    ...(result.nonceDom ? { nonceDom: result.nonceDom } : {}),
+    ...(result.csp ? { csp: result.csp } : {}),
     callback,
     callbackCount: a?.callbackCount ?? 0,
     // Every verified tuple (not just the first): the kernel judges each executing context's runtime origin.

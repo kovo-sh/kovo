@@ -9,15 +9,9 @@
  * - A page counts as later only when it was SENT after the write landed (`originDispatchLedgerOf`), and only in the
  *   write's own state universe: a write on one lab fork never explains a page of another.
  */
-import { classifyAntiForgeryFormField } from '../../core/http/credential-headers.ts'
+import { redactExcerptSecrets } from '../../core/http/excerpt-redaction.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
-import {
-  decodeHtmlWireCharRefs,
-  htmlAttributeOf,
-  htmlTokens,
-  htmlWireValues,
-  type HtmlWireValue,
-} from '../../core/http/html-wire-codec.ts'
+import { htmlWireValues, type HtmlWireValue } from '../../core/http/html-wire-codec.ts'
 import {
   isContainer,
   jsonPathOf,
@@ -27,13 +21,7 @@ import {
 } from '../../core/json/json-walk.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
-import {
-  isSensitiveCredentialKey,
-  type NamedSecret,
-  redact,
-  redactExactValues,
-  redactSignedUrlQueryParams,
-} from '../../redact.ts'
+import { type NamedSecret, redactExactValues, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { isBindableCreateResponse } from '../inline/live-tenancy-baseline-helpers.ts'
 import { exchangeCredentialSecrets } from './prove-explore.ts'
@@ -84,46 +72,8 @@ const SLOT_RE = /\[mint#(\d+)\]/g
 const SHOWN_MINT = '[mint]'
 const SHOWN_REDACTED = '[redacted]'
 
-/** `name: "value"` / `name="value"` in markup, script or (escaped) JSON text; the name is judged by the shared classifiers. */
-// @syntactic-regex: redaction `redactExcerptSecrets` — quoted key/value pair; a false hit only over-redacts
-const QUOTED_PAIR_RE = /([\w$.-]{1,64})\\*["']?\s*[:=]\s*\\*["']([^"'\\<>]+)/g
-
 // @syntactic-regex: canary `SEED_RE` — host-minted seed grammar
 const drawsIn = (text: string): string[] => [...text.matchAll(SEED_RE)].map(m => m[1]!)
-
-const isSecretField = (name: string, value: string): boolean =>
-  classifyAntiForgeryFormField(name, value) !== null || isSensitiveCredentialKey(name)
-
-/** Values of anti-forgery inputs / metas, and of credential-named pairs in `text`. */
-function namedSecretValuesOf(text: string): Set<string> {
-  const values = new Set<string>()
-  for (const token of htmlTokens(text)) {
-    const name = htmlAttributeOf(token, 'name')
-    const value = htmlAttributeOf(token, 'value') ?? htmlAttributeOf(token, 'content')
-    if (name === undefined || value === undefined) continue
-    if (!isSecretField(decodeHtmlWireCharRefs(name), value)) continue
-    values.add(value)
-    values.add(decodeHtmlWireCharRefs(value))
-  }
-  // JSON in an attribute is entity-encoded: its keys are only readable decoded.
-  for (const spelled of new Set([text, decodeHtmlWireCharRefs(text)]))
-    // @syntactic-regex: redaction `QUOTED_PAIR_RE` — a false hit only over-redacts
-    for (const [, name, value] of spelled.matchAll(QUOTED_PAIR_RE))
-      if (isSecretField(name!, value!)) values.add(value!)
-  return values
-}
-
-/**
- * `text` (a whole page, before any excerpt is cut) without its secrets: bearer / basic tokens, JWTs, API keys, cookie
- * and credential headers, credential-named fields and anti-forgery tokens.
- */
-export function redactExcerptSecrets(text: string): string {
-  const named = [...namedSecretValuesOf(text)].map(value => ({
-    value,
-    placeholder: SHOWN_REDACTED,
-  }))
-  return redact(redactExactValues(text, named))
-}
 
 function contextOf(value: HtmlWireValue): SinkLanding['context'] {
   switch (value.kind) {
@@ -180,6 +130,23 @@ function requestCarriersOf(fact: Readonly<HostExchangeFact>): (readonly [string,
   return [['body', fact.rawRequestBody ?? ''], ['url', fact.pathAndQuery], ...headers]
 }
 
+/** Every text value of the request's decoded arguments, by the field name a landing shows. */
+export function decodedFieldsOf(
+  request: Parameters<typeof decodeProtocolRequest>[0],
+): (readonly [string, string])[] {
+  const fields: (readonly [string, string])[] = []
+  walkJson(
+    decodeProtocolRequest(request).args,
+    WHOLE_DOCUMENT,
+    (key, value, around: JsonPlace) => {
+      const place = { around, key }
+      if (typeof value === 'string') fields.push([jsonPathOf(place), value])
+      return place
+    },
+  )
+  return fields
+}
+
 /** Each marker draw the write carried, with the decoded field(s) it sat in. */
 function writtenFieldsOf(fact: Readonly<HostExchangeFact>): (readonly [string, string])[] {
   const carriers = requestCarriersOf(fact)
@@ -187,18 +154,14 @@ function writtenFieldsOf(fact: Readonly<HostExchangeFact>): (readonly [string, s
   const found = new Map<string, Set<string>>()
   const add = (draw: string, field: string): void =>
     void found.set(draw, (found.get(draw) ?? new Set()).add(field))
-  const { args } = decodeProtocolRequest({
+  for (const [field, value] of decodedFieldsOf({
     origin: fact.origin,
     method: fact.method,
     path: fact.pathAndQuery,
     ...(fact.requestHeaders === null ? {} : { headers: fact.requestHeaders }),
     ...(fact.rawRequestBody === null ? {} : { body: fact.rawRequestBody }),
-  })
-  walkJson(args, WHOLE_DOCUMENT, (key, value, around: JsonPlace) => {
-    const place = { around, key }
-    if (typeof value === 'string') for (const d of drawsIn(value)) add(d, jsonPathOf(place))
-    return place
-  })
+  }))
+    for (const d of drawsIn(value)) add(d, field)
   // A carrier names a draw only when no decoded field did (an opaque body, a path segment, a header).
   for (const [field, text] of carriers)
     for (const draw of drawsIn(text)) if (!found.has(draw)) add(draw, field)

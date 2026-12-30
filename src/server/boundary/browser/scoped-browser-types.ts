@@ -1,9 +1,11 @@
 import type { BrowserBuiltinCheck, CsrfBind } from '../../../replay-spec.ts'
 import type {
+  BrowserCspTelemetry,
   RuntimeBrowserBindingAttachment,
   RuntimeBrowserBindingChannel,
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserInputFile,
+  RuntimeBrowserNonceDom,
   RuntimeBrowserPriorNonceCalls,
   RuntimeBrowserShortAlias,
   RuntimeBrowserSubresources,
@@ -344,6 +346,8 @@ export interface BrowserVisitFacts {
   domSnippet: string
   /** True when the registered DOM snapshot ceiling clipped `domSnippet`; absent on producers without a ceiling. */
   domSnippetTruncated?: boolean
+  /** Where the WHOLE rendered DOM (never the clipped snippet) holds the armed nonce; absent = no armed nonce to look for. */
+  nonceDom?: RuntimeBrowserNonceDom
   links: string[]
   forms: BrowserFormSummary[]
   xhrRequests: BrowserXhrRecord[]
@@ -434,21 +438,6 @@ export type BrowserHydrationQuiescence =
       readonly elapsedMs: number
     }
   | { readonly kind: 'unreadable'; readonly reason: string; readonly elapsedMs: number }
-
-/**
- * Node-bound CDP CSP telemetry (`Audits.issueAdded`): `nonceNodeBlocked` counts ONLY enforced violations whose
- * violating DOM node itself (attributes / own text) carries the visit's minted attestation nonce; `unresolved` counts
- * node reads that failed or were still pending when the visit budget closed. Telemetry only: never proof.
- */
-export type BrowserCspTelemetry =
-  | { readonly kind: 'unarmed' }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-  | {
-      readonly kind: 'observed'
-      readonly issues: number
-      readonly nonceNodeBlocked: number
-      readonly unresolved: number
-    }
 
 export interface BrowserHydrationReport {
   readonly quiescence: BrowserHydrationQuiescence
