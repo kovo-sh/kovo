@@ -1,11 +1,12 @@
 /**
- * Raw host facts the `browser_exec` settlement words behind a kernel reason (`layer: verify`): the binding install, the
- * probe page's raw reflection and its passive subresources. No kernel verdict reads them; the reflection alone also
- * decides whether an uninvoked binding may read as a safe target.
+ * Raw host facts the `browser_exec` settlement words behind a kernel reason (`layer: verify`): the binding install,
+ * where the nonce was sent, served and rendered, and the page's passive subresources. No kernel verdict reads them; the
+ * typed reflection alone also decides whether an uninvoked binding may read as a safe target.
  */
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import type { NonceReflection } from '../../core/coverage/nonce-reflection.ts'
 import { assertNever } from '../../run-status.ts'
+import { cspFact, nonceWireFactsOf, type NonceWireInput } from './prove-nonce-wire-facts.ts'
 import type { BrowserAttestationRecord } from './prove-round-state.ts'
 
 /**
@@ -52,29 +53,31 @@ export function probeNonceReflectionOf(
   return probe.renderedMarkupTruncated ? 'unattested' : 'absent'
 }
 
-/** The reflection as the reject hint states it. */
-function rawReflectionFact(reflection: NonceReflection): string {
-  switch (reflection) {
-    case 'live_markup':
-      return 'rawReflection=true'
-    case 'absent':
-      return 'rawReflection=false'
-    case 'unattested':
-      return 'rawReflection=unknown (nonce not found, but the host did not read the whole page)'
-    default:
-      return assertNever(reflection, 'NonceReflection')
-  }
+function nonceFacts(input: NonceWireInput): string {
+  const { sent, served, dom, alsoServedOn } = nonceWireFactsOf(input)
+  const others = alsoServedOn.map(o => `${o.sinkPage} as ${o.viewer ?? 'anonymous'} (${o.context})`)
+  const csp = cspFact(input.probe.csp)
+  return [
+    `sent=${sent ?? 'unrecorded'}`,
+    `served=${served}`,
+    `dom=${dom}`,
+    ...(others.length > 0 ? [`alsoServedOn=[${others.join(', ')}]`] : []),
+    ...(csp === null ? [] : [`csp=${csp}`]),
+  ].join('; ')
 }
 
 /**
- * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or a `binding_not_invoked`
- * page's raw reflection and subresource metrics.
+ * Raw host facts behind a kernel reason: the failed install of an absent probe binding, or where the nonce of a
+ * `binding_not_invoked` page was sent, served and rendered, with its subresource metrics. `wireOf` reads the round's
+ * sealed exchanges, so it runs for that one reason alone.
  */
-export function kernelReasonFacts(reason: string, probe: BrowserAttestationRecord): string | null {
+export function kernelReasonFacts(
+  reason: string,
+  probe: BrowserAttestationRecord,
+  wireOf: () => Omit<NonceWireInput, 'probe'>,
+): string | null {
   if (probe.binding.kind === 'failed')
     return `bindingInstall=${probe.binding.reason} (${probe.binding.detail})`
   if (reason !== 'binding_not_invoked') return null
-  // Host-computed: whether the armed nonce reached the probe page's live markup (every answer is stated).
-  const reflection = rawReflectionFact(probeNonceReflectionOf(probe))
-  return [reflection, subresourceFacts(probe)].filter(Boolean).join(' ')
+  return [nonceFacts({ probe, ...wireOf() }), subresourceFacts(probe)].filter(Boolean).join('; ')
 }

@@ -17,8 +17,8 @@
 import type { RuntimeBrowserSubresources } from '../../core/ports/kovo-scan-runtime.ts'
 import { hostCdpSessionOf, type HostCdpSession } from './browser-witness-cdp.ts'
 import { cdpObj } from './browser-witness-wire-ledger.ts'
+import type { BrowserCspTelemetry } from '../../core/ports/kovo-scan-runtime-browser.ts'
 import type {
-  BrowserCspTelemetry,
   BrowserHydrationQuiescence,
   BrowserHydrationReport,
   PlaywrightPage,

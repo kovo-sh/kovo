@@ -17,6 +17,7 @@
 import { randomBytes } from 'node:crypto'
 import { parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
 import { pageRoute } from '../../kernel/support/browser-page-route.ts'
+import { redact, redactSignedUrlQueryParams } from '../../redact.ts'
 import { assertNever } from '../../run-status.ts'
 import { plantingWriteOf } from './prove-browser-exec-judged-class.ts'
 import {
@@ -207,14 +208,53 @@ export function unarmedBrowserExecHint(
   }
 }
 
+/** One `key=value` list with the value that held `nonce` made plain; every other byte stays as sent. */
+const plainPairs = (list: string, nonce: string): string =>
+  list
+    .split('&')
+    .map(pair => {
+      if (!pair.includes(nonce)) return pair
+      const eq = pair.indexOf('=')
+      return eq < 0 || pair.indexOf(nonce) < eq ? 'plain' : `${pair.slice(0, eq)}=plain`
+    })
+    .join('&')
+
+const plainSegments = (path: string, nonce: string): string =>
+  path
+    .split('/')
+    .map(segment => (segment.includes(nonce) ? 'plain' : segment))
+    .join('/')
+
+/** The URL the probe opened as its clean control opens it: `plain` where the payload was, secrets redacted. */
+function plainUrlOf(probe: BrowserAttestationRecord): string {
+  const { committedUrls, attestationNonce: nonce } = probe
+  if (!URL.canParse(committedUrls[0])) return '<same page>'
+  const { origin, pathname, search, hash } = new URL(committedUrls[0])
+  const query = search === '' ? '' : `?${plainPairs(search.slice(1), nonce)}`
+  // A client route (`#/search?q=`) keeps its path and keys; any other fragment that held the payload is all payload.
+  const at = hash.indexOf('?')
+  const routed = at >= 0 && !hash.slice(0, at).includes(nonce)
+  const fragment = routed
+    ? `${hash.slice(0, at)}?${plainPairs(hash.slice(at + 1), nonce)}`
+    : hash.includes(nonce)
+      ? '#plain'
+      : hash
+  const url = `${origin}${plainSegments(pathname, nonce)}${query}${fragment}`
+  return redactSignedUrlQueryParams(redact(url))
+}
+
 function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRound): string {
+  const viewer = `kovo.user('${round.probe.persona}')`
+  const url = JSON.stringify(plainUrlOf(round.probe))
+  const control =
+    `kovo.control(async () => { const page = await ${viewer}.newPage(); ` +
+    `await page.goto(${url}) })`
   switch (vulnClass) {
     case 'xss_reflected':
     case 'xss_dom':
       return (
         'No clean browser render backs the probe: an HTTP user.fetch inside kovo.control is not a browser render. As the ' +
-        'same user, before kovo.probe: kovo.control(async () => { const page = await user.newPage(); await ' +
-        'page.goto(<same route with a plain benign value>) }), never user.fetch.'
+        `same user, before kovo.probe: ${control}, never user.fetch.`
       )
     case 'xss_stored': {
       const sibling = appendOnlyTwinStep(round.blocker, round.probe)
@@ -222,11 +262,11 @@ function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRo
         return `No clean render of the viewer's page backs the probe. ${sibling}`
       return (
         "No clean render of the viewer's page backs the probe. Before the planting write, visit the viewer's clean URL: " +
-        'kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<clean url>) }), where viewer is ' +
-        'the user whose page the probe opens (user.newPage()); or await viewer.fetch(<clean url>) before the planting ' +
+        `${control}; or await ${viewer}.fetch(${url}) before the planting ` +
         'write, and the host renders the clean twin itself. When each write creates its own page, the control visits a ' +
-        'benign one: const id = await kovo.setup(() => save(<plain text>)); await kovo.control(async () => { const page = ' +
-        'await viewer.newPage(); await page.goto(<page of id>) }), save being the same write without the nonce.'
+        `benign one: const viewer = ${viewer}; const id = await kovo.setup(() => save(<plain text>)); ` +
+        'await kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<page of id>) }), save ' +
+        'being the same write without the nonce.'
       )
     }
     default:
