@@ -18,10 +18,12 @@ export type OutOfScopeSqlTable = string & { readonly [OUT_OF_SCOPE_SQL_TABLE]: t
 
 /** `null` unless `raw` is a canonical decimal (no sign, leading zero, exponent or fraction). */
 export const hostMonotonicNsOf = (raw: string): HostMonotonicNs | null =>
+  // @syntactic-regex: lexer canonical decimal of `HostOrderStamp.monotonicNs`
   /^(?:0|[1-9][0-9]*)$/.test(raw) ? (raw as HostMonotonicNs) : null
 
 /** `null` unless `name` is exactly `kovo_sqc_` and 16 lowercase hex digits (never schema-qualified or quoted). */
 export const outOfScopeSqlTableOf = (name: string): OutOfScopeSqlTable | null =>
+  // @syntactic-regex: canary host-minted table name `kovo_sqc_<16hex>`
   /^kovo_sqc_[0-9a-f]{16}$/.test(name) ? (name as OutOfScopeSqlTable) : null
 
 /**

@@ -221,10 +221,7 @@ test('every closed union is switched exhaustively', () => {
   }
   assert.equal(opOf({ op: 'witness_arm', subDir: 'w', netnsPids: [1, 2] }), '1,2')
   assert.equal(opOf({ op: 'witness_fence', subDir: 'w', sinceSeq: 3, maxFileBytes: 64 }), '3/64')
-  assert.equal(
-    opOf({ op: 'sentinel_plant', name: 'n', secretName: 's', secretHex: '00' }),
-    's',
-  )
+  assert.equal(opOf({ op: 'sentinel_plant', name: 'n', secretName: 's', secretHex: '00' }), 's')
   assert.equal(
     journalOf({ kind: 'postgres', container: 'c', dataDirectory: '/d', superuserRoles: ['r'] }),
     '/d,r',
@@ -272,9 +269,9 @@ test('the sealed kernel inputs admit no caller boolean, no omission and no unbra
     postFenceOpenNs: ns,
     postFenceCloseNs: ns,
   }
+  type BareBoundary = Omit<ExecKernel, 'actorBoundary'> & { readonly actorBoundary: true }
   // @ts-expect-error a bare boolean never stands in for sealed evidence
-  type Forged = GuestExecNonceEffectInput<Omit<ExecKernel, 'actorBoundary'> & { actorBoundary: true }>
-  const forged: Forged | null = null
+  const forged: GuestExecNonceEffectInput<BareBoundary> | null = null
   assert.ok(noBooleans && noOptionals && onlyFraming && noCutMembers)
   assert.deepEqual([fourExecDraws, fourSqlDraws], [4, 4])
   assert.ok(table && fence && forged === null)
