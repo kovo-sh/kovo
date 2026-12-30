@@ -15,10 +15,10 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
-import { LAB_PROXY_IMAGE_DEFAULT } from '../../src/server/lab-proxy.ts'
+import { LAB_PROXY_IMAGE_DEFAULT, listDockerSqliteFiles } from '../../src/server/lab-proxy.ts'
 import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../../src/server/lab-runner.ts'
-import { EngineArgvExitError } from '../../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { AttachMount } from '../../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { LabForkMountCache } from '../../src/server/runtime/lab/lab-fork-mount-cache.ts'
 import { closeStack } from '../../src/server/runtime/lab/lab-fork-stack-closure.ts'
@@ -173,6 +173,7 @@ export function copyRig(t: TestContext) {
       const id = (await raw([...run, ...hardened, ...holding])).trim()
       const exec = {
         run: (argv: readonly string[]) => raw(argv, signal),
+        listSqliteFiles: listDockerSqliteFiles,
         readSession: HERMETIC_READS,
       }
       const closure = await closeStack(exec, {

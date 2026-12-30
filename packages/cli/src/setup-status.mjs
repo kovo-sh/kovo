@@ -6,14 +6,14 @@ import { elsewhereWarnings } from './kovo-elsewhere.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
-import { keyReceived, withReceivedKey } from './model-key-state.mjs'
+import { keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
-import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
+import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, waitForKey } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, labHeld, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus,
   stepJobStatus, unreadRestoreWarnings,
@@ -32,8 +32,14 @@ const STATUS = 'kovo status --json'
 const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go on with it; it is not booted again.'
 
 /** @param {object} overrides setup port overrides for hermetic tests */
-export async function cmdSetupStatus(ctx, flags, overrides = {}) {
-  return onboardingCommand(ctx, flags, 'status', async plainEmit => {
+export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
+  onboardingCommand(ctx, flags, 'status', emit => answerStatus(ctx, flags, overrides, emit))
+
+/**
+ * What `kovo status` says, given to `plainEmit`: `kovo wait` ends with the same answer.
+ * @param {object} overrides setup port overrides for hermetic tests @param {Function} plainEmit
+ */
+export async function answerStatus(ctx, flags, overrides, plainEmit) {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(ctx, flags.dir)
     const elsewhere = activeSetupRun(home) ? [] : await elsewhereWarnings(ctx, home)
@@ -48,7 +54,9 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
     const recorded = (run ? null : deps.recordListenerFailure(home, ctx.now())) ?? loaded
     // A key that came since (a setup that was running could not record it): the sign-in is not offered again.
     const received = keyReceived(home)
-    const state = received ? withReceivedKey(recorded) : recorded
+  // The browser sign-in has saved it already, and the next setup takes that up.
+  const saved = !isPassed(recorded.steps.model_key) && modelKeyState(ctx, home).kind === 'saved'
+  const state = received || saved ? withReceivedKey(recorded) : recorded
     // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
     const lab = labReturn(ctx, home, state, ctx.now())
     const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
@@ -202,6 +210,10 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (signIn.kind === 'none') return emit('ok', restart.message, data, restart.fixes)
       return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
     }
+  if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
+    const wait = waitForKey(data.next.command)
+    return emit('ok', message, { ...data, next: { ...data.next, command: wait.command } }, [wait], [...labSays, ...workerSays])
+  }
     const fixes = data.complete
         ? skippedFixes(state)
         : data.next.kind === 'failed'
@@ -209,5 +221,4 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
           : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
     if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
     return emit('ok', message, data, fixes, [...labSays, ...workerSays])
-  })
 }

@@ -18,7 +18,7 @@ const IN_COMMAND = `/_lima/colima-${COLIMA_PROFILE}/`
  * Everything of this one machine: the VM, its data disk, Colima's note about its disk and Colima's settings for it. The settings
  * are last: Kovo's sign is in their folder, and has to be there for a retry when another one cannot be deleted.
  */
-const machineFiles = (/** @type {MacPaths} */ paths) =>
+export const machineFiles = (/** @type {MacPaths} */ paths) =>
   [paths.colimaLogDir, dirname(paths.dataDisk), paths.colimaRecord, paths.colimaProfileDir]
 
 /** @typedef {'made' | 'found'} Origin `found`: it was there before Kovo first installed its Colima, so somebody else may have made it */

@@ -2,6 +2,7 @@
 // next is decided before any other setup work (also before a pending Windows restart is handled): with an agent
 // driving setup the key is saved, or kept while Kovo cannot run yet, and setup stops; with no agent, setup continues in this terminal. Messages printed
 // in the terminal speak to that person, never in the agent's `kovo setup --json` hints.
+import { AGENT_GOES_ON, agentWaits } from './agent-wait.mjs'
 import { KEY_RECEIVED, keyReceived } from './model-key-state.mjs'
 import { keyPromptCommand } from './openrouter-auth.mjs'
 import { keyRedoData, remediation } from './setup-recovery.mjs'
@@ -56,12 +57,13 @@ export function emitKeyPromptIssue(ctx, emit, got) {
 /**
  * The OpenRouter key is saved, or kept until Kovo runs (the line says which): stop and hand the user back to
  * their coding agent, which resumes setup (with no agent driving setup, the line names `kovo setup` instead). The
+ * An agent whose `kovo wait` is there needs no word from the user. The
  * user's terminal gets one plain line; the `--json` envelope names the agent's next command.
  * @param {string} home @param {ReturnType<typeof statusData>} data of `state`
  */
 export function emitKeySaved(emit, flags, home, state, data) {
   const next = agentDriven(state)
-    ? "Go back to your coding agent and tell it you're done."
+    ? agentWaits(home, 'model_key') ? AGENT_GOES_ON : "Go back to your coding agent and tell it you're done."
     : 'Run `kovo setup` to continue setup.'
   return emit(
     'ok',

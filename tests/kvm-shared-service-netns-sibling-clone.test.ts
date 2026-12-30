@@ -40,12 +40,13 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology, dockerShim } from './helpers/sealed-egress-lab.ts'
 import { closedSurvey, surveyStack } from './helpers/stack-survey.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const flagValues = (argv: readonly string[], flag: string): string[] =>
   argv.flatMap((word, at) => (argv[at - 1] === flag ? [word] : []))
@@ -64,7 +65,11 @@ const joined = (name: string, digit: string, owner: { readonly id: string }) =>
 
 /** The siblings of the stack around `FRONT` with their network owners, and what of it no fork can carry. */
 async function surveyed(t: TestContext, containers: readonly ShimContainer[]) {
-  const exec = { run: dockerShim(t, { ...FULL, containers }).run, readSession: HERMETIC_READS }
+  const exec = {
+    run: dockerShim(t, { ...FULL, containers }).run,
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   const primary = { id: FRONT.id, name: FRONT.name }
   const input = { runId: 'run-netns', primary, signal: t.signal }
   const { peers, siblings, refused } = await closedSurvey(exec, input)
@@ -114,7 +119,7 @@ test('one whose network owner is missing, stopped, ambiguous or cyclic stays una
   const primary = { id: FRONT.id, name: FRONT.name }
   assert.deepEqual(
     await surveyStack(
-      { ...ambiguous, readSession: HERMETIC_READS },
+      { ...ambiguous, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
       { runId: 'run-netns', primary, signal: t.signal },
     ),
     {
@@ -133,7 +138,7 @@ test('a service of the primary is one sibling, whatever other networks the prima
   const backend = joined('backend', '1', FRONT)
   const moreNetworks = [{ name: 'app-a_side', members: [FRONT.id] }]
   const shim = dockerShim(t, { ...FULL, containers: [FRONT, backend], moreNetworks })
-  const exec = { run: shim.run, readSession: HERMETIC_READS }
+  const exec = { run: shim.run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS }
   const primary = { id: FRONT.id, name: FRONT.name }
   const survey = await closedSurvey(exec, { runId: 'run-netns', primary, signal: t.signal })
   assert.deepEqual([survey.siblings, survey.refused], [[[backend.name, 'primary']], []])
@@ -186,7 +191,14 @@ function scriptedEngine(t: TestContext) {
   const stateDir = mkdtempSync(join(tmpdir(), 'knsc-'))
   t.after(() => rmSync(stateDir, { recursive: true, force: true }))
   const io = hostForkIo({
-    ...{ docker, exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS } },
+    ...{
+      docker,
+      exec: {
+        run: argv => docker([...argv]),
+        listSqliteFiles: noSqliteSearch,
+        readSession: HERMETIC_READS,
+      },
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
   })
   /** The `run` of the clone of `image`, and where it stands among all calls. */
@@ -399,6 +411,7 @@ test('real engine: a backend in the network of front is frozen, cloned and answe
     ...{ docker, supervisor: new ContainerSupervisor({ docker, stateDir, env: {} }) },
     exec: {
       run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+      listSqliteFiles: listDockerSqliteFiles,
       readSession: HERMETIC_READS,
     },
   }

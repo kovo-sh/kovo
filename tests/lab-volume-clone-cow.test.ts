@@ -23,7 +23,7 @@ import { test, type TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import { ContainerSupervisor } from '../src/server/lab-runner.ts'
 import { LabForkMountCache } from '../src/server/runtime/lab/lab-fork-mount-cache.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import type { AttachForkVolumeClone } from '../src/server/runtime/lab/lab-attach-fork-launch.ts'
 import { cloneStackSources } from '../src/server/runtime/lab/lab-fork-opaque-clone.ts'
 import { frozenCopyOf } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
@@ -50,7 +50,7 @@ import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { sha256OfParts } from '../src/server/runtime/lab/lab-s0-universe.ts'
 import { flagValues, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 
 const execFileAsync = promisify(execFile)
@@ -202,7 +202,11 @@ function harness(t: TestContext, onClone: (argv: readonly string[]) => Promise<v
   })
   const io = hostForkIo({
     docker,
-    exec: { run: (argv: readonly string[]) => docker([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: (argv: readonly string[]) => docker([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
     supervisor,
   })
   return { io, calls, engine, servers }

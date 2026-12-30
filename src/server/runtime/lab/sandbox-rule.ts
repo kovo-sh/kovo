@@ -36,6 +36,7 @@ export type SandboxRuleVerb =
   | 'start'
   | 'stop'
   | 'exec'
+  | 'cp'
   | 'build'
   | 'volume'
   | 'network'
@@ -386,6 +387,15 @@ const EXEC = grammar(
   },
 )
 
+/** Out of a container only: one absolute path of it, as an archive on stdout. Never into one, never to a path of the host. */
+const COPY_OUT = grammar([['--follow-link', BOOL, 'L']], true, ({ positionals }, role, fail) => {
+  const [from = '', to, ...rest] = positionals
+  // @syntactic-regex: wire-grammar OCI container reference, `:` and an absolute path — argv syntax
+  const isOut = /^[A-Za-z0-9][A-Za-z0-9_.-]*:\//.test(from) && to === '-' && rest.length === 0
+  if (role !== 'lab') fail('forbidden_value', `cp is not admitted for role ${role}`)
+  if (!isOut) fail('forbidden_value', 'cp takes one <container>:<absolute path> and "-"')
+})
+
 const RM = grammar(
   [
     ['--force', BOOL, 'f'],
@@ -562,6 +572,7 @@ const VERB_GRAMMARS: Readonly<Record<SandboxRuleVerb, VerbGrammar>> = {
   start: { kind: 'leaf', grammar: START },
   stop: { kind: 'leaf', grammar: STOP },
   exec: { kind: 'leaf', grammar: EXEC },
+  cp: { kind: 'leaf', grammar: COPY_OUT },
   build: { kind: 'leaf', grammar: BUILD },
   rm: { kind: 'leaf', grammar: RM },
   inspect: { kind: 'leaf', grammar: INSPECT },

@@ -19,12 +19,16 @@ import {
   type LabDbGap,
 } from '../src/server/runtime/lab/lab-db-anchor.ts'
 import { dsnAliasAnchors } from '../src/server/runtime/lab/lab-db-anchor-peers.ts'
-import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import {
+  candidateConnections,
+  labDbConnections,
+} from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { resolveLiveLabLogContext } from '../src/server/runtime/lab/target-log-discovery.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { sqliteFiles } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -51,6 +55,7 @@ function portOf(files: readonly string[], gapsAt: (discovery: number) => readonl
           return printedRows(db, sql)
         })
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({
@@ -111,6 +116,39 @@ describe('the run keeps a settled discovery only', () => {
     assert.equal((await standing.port.captureScope(signal())).kind, 'refused')
     assert.equal(standing.seen.discoveries, 1)
   })
+
+  test('a SQLite file that a setting names is looked for until the app makes it, and refuses nothing meanwhile', async t => {
+    t.mock.method(console, 'warn', () => undefined)
+    const [first, named] = [join(root, 'first.db'), join(root, 'named.db')]
+    create(first, 'notes')
+    const files = [first]
+    const web: ContainerMeta = {
+      ...{ id: 'ctr-a', name: 'web', env: new Map([['DATABASE_URL', `sqlite:///${named}`]]) },
+      ...{ workdir: root, mounts: [], ram: { tmpfs: [], shm: 'absent' }, endpoints: [] },
+    }
+    const exec: DbPlantExecutor = {
+      run: async argv => runFakeSqlite3Cli(argv, root, (db, sql) => printedRows(db, sql)),
+      listSqliteFiles: sqliteFiles(files),
+      readSession: HERMETIC_READS,
+    }
+    let discoveries = 0
+    const port = bindLabDbSnapshotPort({
+      exec,
+      connections: async asked => (discoveries++, candidateConnections(web, exec, asked)),
+    })
+    assert.ok(port.kind === 'bound')
+    const tables = async () => {
+      const scope = await port.captureScope(signal())
+      assert.ok(scope.kind === 'complete', JSON.stringify(scope))
+      return [...scope.byPlant.values()].flatMap(read => read.tables)
+    }
+    assert.deepEqual(await tables(), ['notes'])
+    create(named, 'orders')
+    files.push(named)
+    assert.deepEqual(await tables(), ['notes', 'orders'])
+    assert.deepEqual(await tables(), ['notes', 'orders'])
+    assert.equal(discoveries, 2, 'once it is there, the discovery is kept')
+  })
 })
 
 describe('an unread container is a transient gap', () => {
@@ -131,6 +169,7 @@ describe('an unread container is a transient gap', () => {
       if (argv[0] === 'ps') return `${DB}\n`
       return argv.some(a => a.startsWith('[{{json .Id}}')) ? neighbours() : 'null'
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   })
   const listed = (): string => JSON.stringify([DB, { n: { NetworkID: NET, Aliases: ['db'] } }])

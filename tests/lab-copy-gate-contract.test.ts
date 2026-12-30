@@ -4,8 +4,9 @@
  * engine: `lab-copy-gate-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { RequestListener } from 'node:http'
+import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -34,6 +35,25 @@ function scratch(t: TestContext): string {
 
 const refusedAs = (kind: string) => (err: unknown) =>
   err instanceof Refused && err.refusal.kind === kind && err.refusal.reason.endsWith('.')
+
+test('the gate loads no installed package: nothing is installed beside it', () => {
+  const start = new URL('../src/server/runtime/lab-copy-gate/', import.meta.url)
+  const files = new Set(['main.ts', 'recover.ts'].map(name => new URL(name, start).href))
+  // The set grows while it is walked.
+  for (const file of files) {
+    const code = stripTypeScriptTypes(readFileSync(new URL(file), 'utf8'))
+    for (const [, name = ''] of code.matchAll(
+      /^(?:import|export|\})(?:[^'\n]* from)? '([^']+)'/gm,
+    )) {
+      assert.ok(name.startsWith('.') || name.startsWith('node:'), `${file} loads ${name}`)
+      if (name.startsWith('.')) files.add(new URL(name, file).href)
+    }
+  }
+  assert.ok(
+    [...files].some(file => file.endsWith('/lab-sqlite-places.ts')),
+    'it walks the graph',
+  )
+})
 
 test('each of the four requests is read as it is', () => {
   for (const request of [

@@ -61,6 +61,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LOG_STATE_DIR = mkdtempSync(join(tmpdir(), 'kovo-log-arms-'))
 after(() => rmSync(LOG_STATE_DIR, { recursive: true, force: true }))
@@ -213,6 +214,7 @@ async function startHostileTarget(t: test.TestContext): Promise<HostileTarget> {
 /** The container-engine argv edge (`docker inspect` / `docker logs --timestamps --tail <n>`) over the target's stdout. */
 function targetLogEngine(target: HostileTarget, container: string): TargetLogEngine {
   return {
+    listSqliteFiles: noSqliteSearch,
     run: async argv => {
       const text =
         argv[0] === 'inspect' && argv.at(-1) === container

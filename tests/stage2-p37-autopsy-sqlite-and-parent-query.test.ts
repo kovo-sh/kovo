@@ -6,21 +6,21 @@
  *   (3) a forked round reads no live DB.
  */
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
-import { discoverSqliteFiles } from '../src/server/runtime/lab/lab-db-discovery.ts'
+import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
 import { bindLabDbSnapshotPort } from '../src/server/runtime/lab/lab-db-snapshot-binding.ts'
 import { snapshotPortOn } from '../src/server/verify/coding-prove/prove-db-universe-port.ts'
 import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { slugSafeParentCollectionOf } from '../src/server/verify/coding-prove/choreography/path-parent.ts'
 import { dump, prove } from './helpers/db-create-binding-harness.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { treeFiles, treeProgram } from './helpers/sqlite-archives.ts'
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-p37-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -48,18 +48,19 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
             ...['/lab-app-1', [], '/data', [{ Destination: '/data', RW: true }]],
             ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
           ])
-        const host = argv.slice(3).map(a => (a.startsWith('/data') ? join(fs, a) : a))
-        if (argv[2] === 'find' || argv[2] === 'od')
-          return execFileSync(argv[2], host, { encoding: 'utf8' }).replaceAll(fs, '')
+        const listing = await treeProgram(argv, path => join(fs, path))
+        if (listing !== null) return listing
         if (argv[2] === 'sqlite3') return '' // the client probe and an empty catalog
         throw new Error(`unexpected ${argv.join(' ')}`)
       },
+      listSqliteFiles: treeFiles(path => join(fs, path)),
       readSession: HERMETIC_READS,
     }
   }
   const scratch = [S0, FORK].flatMap(f => [f, `${f}-wal`, `${f}-shm`, `${f}-journal`])
   const meta = {
     id: 'ctr-app',
+    env: new Map<string, string>(),
     workdir: '/data',
     mounts: [{ destination: '/data', writable: true }],
     ram: { tmpfs: [], shm: 'absent' } as const,
@@ -67,8 +68,7 @@ describe('(1) SQLite discovery ignores the fork pool scratch copies', () => {
 
   it('lists the app databases only', async () => {
     const exec = container(['/data/app.sqlite', NEAR_MISS, ...scratch])
-    const found = await discoverSqliteFiles(meta, exec, signal)
-    assert.ok(found.kind === 'files', JSON.stringify(found))
+    const found = await findSqlite(meta, exec, signal)
     assert.deepEqual(found.files, ['/data/app.sqlite', NEAR_MISS])
   })
 
@@ -143,6 +143,7 @@ describe('(3) a forked round reads no live DB', () => {
       dbSnapshots: bindLabDbSnapshotPort({
         exec: {
           run: () => Promise.reject(new Error('the live DB was read')),
+          listSqliteFiles: noSqliteSearch,
           readSession: HERMETIC_READS,
         },
         connections: async () => ({ conns: [], gaps: [] }),

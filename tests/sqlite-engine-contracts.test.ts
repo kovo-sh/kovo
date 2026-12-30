@@ -51,7 +51,7 @@ import {
 import type { DockerRunner } from '../src/server/runtime/lab/lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostVolumes } from './helpers/host-volumes.ts'
 import { flagValues } from './helpers/pg-fork-server-engine.ts'
 
@@ -115,7 +115,11 @@ function lab(t: TestContext) {
   const supervisor = new ContainerSupervisor({ docker, stateDir: state, ownerPid: process.pid })
   const io = hostForkIo({
     ...{ docker, supervisor },
-    exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS },
+    exec: {
+      run: argv => docker([...argv]),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
   })
   /** One helper's copy of `source` in a new volume; answers the directory a container mounts of it. */
   const cloned = async (source: string, volumeName: string): Promise<string> => {

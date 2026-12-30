@@ -41,7 +41,19 @@ const CODES = {
   rate_limited: 11,
 }
 const SETUP_AND_DAILY = [
-  ...['setup', 'status', 'up', 'down', 'upgrade', 'uninstall', 'doctor', 'login', 'logs', 'guide'],
+  ...[
+    'setup',
+    'status',
+    'wait',
+    'up',
+    'down',
+    'upgrade',
+    'uninstall',
+    'doctor',
+    'login',
+    'logs',
+    'guide',
+  ],
   ...['boot', 'stop', 'down', 'logs', 'mail', 'vendor', 'address'].map(sub => `lab ${sub}`),
   ...['add', 'list', 'remove', 'test', 'subscribe'].map(sub => `persona ${sub}`),
   ...['confirm', 'show', 'clear'].map(sub => `target ${sub}`),

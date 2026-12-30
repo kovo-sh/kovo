@@ -231,8 +231,8 @@ test('the question whether a folder is still the same app names the lab file ask
     const boot = ['lab', 'boot', '--repo', repo, '--compose-file', OTHER, '--same-app', '--json']
     assert.equal(question.code, 0, question.stderr)
     assert.match(question.stderr, /Is that the app this lab was started with\?/)
-    const commands = question.stderr.match(/kovo lab boot[^`\n]*?--json/g)
-    assert.deepEqual([...new Set(commands)], [`kovo ${boot.join(' ')}`])
+    const commands = question.stderr.match(/kovo lab boot[^`\n]*?--same-app(?: --json)?/g)
+    assert.deepEqual([...new Set(commands)], [`kovo ${boot.slice(0, -1).join(' ')}`])
     assert.deepEqual(world.boots, [])
     await run(...boot)
     assert.deepEqual(world.boots, [OTHER])

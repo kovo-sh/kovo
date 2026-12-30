@@ -26,7 +26,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { loopbackProveHost, type LoopbackPersona } from './helpers/universal-prove-loopback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -132,6 +132,7 @@ async function serveUniverse(t: TestContext, check: Check, form: AnswerForm) {
   const dbSnapshots = bindLabDbSnapshotPort({
     exec: {
       run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     },
     connections: async () => ({

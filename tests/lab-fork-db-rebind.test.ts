@@ -24,7 +24,7 @@ import type { DbHolderLaunch } from '../src/server/runtime/lab/lab-fork-db-rebin
 import { closeStack } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import type { LiveContainerId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { forkSqlStateOf } from '../src/server/runtime/lab/lab-s0-universe.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { ownSortOrder } from './helpers/own-sort-order.ts'
 import { idOf as sha } from './helpers/pg-fork-server-engine.ts'
 
@@ -70,7 +70,7 @@ async function plan(specs: readonly Spec[], databases: readonly DbConnection[]) 
       : JSON.stringify(argv.slice(3).map(id => docs.get(id)))
   const name = specs[0]?.name ?? ''
   const closure = await closeStack(
-    { run, readSession: HERMETIC_READS },
+    { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
     {
       ...{ runId: 'run-rebind', primary: { name, id: idOf(name) } },
       ...{ serverIds: new Set([idOf('db')]), externalBridgePeerIds: new Set<string>() },

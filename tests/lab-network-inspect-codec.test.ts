@@ -9,7 +9,7 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { parseNetworkInspectContainers } from '../src/server/runtime/lab/lab-network-inspect.ts'
 import { createLabNetworkPeerAttestor } from '../src/server/runtime/lab/lab-proxy-egress-sink.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { closedSurvey } from './helpers/stack-survey.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 
@@ -159,7 +159,11 @@ describe('lab sensors over both engines', () => {
   for (const engine of ['docker', 'podman'] as const) {
     it(`${engine}: a fork's bridges carry only the run relay; the unlabelled sibling is for S_0 to hold`, async () => {
       // No member map is asked for: one an engine prints without names, or not at all, changes nothing.
-      const exec = { run: engineCli(engine, 'not json'), readSession: HERMETIC_READS }
+      const exec = {
+        run: engineCli(engine, 'not json'),
+        listSqliteFiles: noSqliteSearch,
+        readSession: HERMETIC_READS,
+      }
       const primary = { name: PRIMARY.name, id: PRIMARY.id }
       const survey = await closedSurvey(exec, { runId: RUN_ID, primary, signal: signal() })
       assert.deepEqual(survey.peers, [RELAY_PEER])

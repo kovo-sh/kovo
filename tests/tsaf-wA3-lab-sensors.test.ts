@@ -24,7 +24,7 @@ import {
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { loopbackSensorDaemon, sensorFrame } from './helpers/kovo-sensor-bpf-loopback.ts'
 import { testRunSensorJournal } from './helpers/lab-run-sensor-journal.ts'
 
@@ -187,7 +187,11 @@ function lab(extra = ''): DbPlant {
   db.close()
   return createDbPlant(
     { engine: 'sqlite', container: 'lab-db', file },
-    { run: async argv => runFakeSqlite3Cli(argv, dir, printedRows), readSession: HERMETIC_READS },
+    {
+      run: async argv => runFakeSqlite3Cli(argv, dir, printedRows),
+      listSqliteFiles: noSqliteSearch,
+      readSession: HERMETIC_READS,
+    },
   )
 }
 

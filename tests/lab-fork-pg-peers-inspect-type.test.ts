@@ -30,7 +30,7 @@ import { PG_ADAPTER, type PgLiveConnection } from '../src/server/runtime/lab/lab
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
 import { idOf, pgForkEngine } from './helpers/pg-fork-server-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { inspectedMeta } from './helpers/inspected-meta.ts'
 import { noSiblings } from './helpers/fork-db-ports.ts'
 import { surveyStack } from './helpers/stack-survey.ts'
@@ -86,6 +86,7 @@ async function stack(t: TestContext) {
       calls.push([...argv])
       return over.answer(argv) ?? engine.answer(argv) ?? assert.fail(argv.join(' '))
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const supervisor = new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid })
@@ -152,7 +153,13 @@ test('the database anchor reads container facts through a typed inspect', async 
     calls.push([...argv])
     return JSON.stringify(['/app-a-web-1', [], '/srv', [], {}])
   }
-  assert.ok(await inspectedMeta({ run, readSession: HERMETIC_READS }, PRIMARY.id, signal()))
+  assert.ok(
+    await inspectedMeta(
+      { run, listSqliteFiles: noSqliteSearch, readSession: HERMETIC_READS },
+      PRIMARY.id,
+      signal(),
+    ),
+  )
   const [argv = []] = calls
   assert.equal(calls.length, 1)
   assert.deepEqual(argv.slice(0, 3), ['inspect', '--type', 'container'])

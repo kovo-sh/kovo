@@ -18,7 +18,10 @@ import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
+import {
+  listSqliteFiles,
+  runEngineArgv,
+} from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbConnection, DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { hostForkIo } from '../src/server/runtime/lab/lab-fork-cloned-server.ts'
@@ -38,7 +41,7 @@ import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE, hostAttachForks } from './helpers/fork-db-ports.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
 import type { ShimContainer } from './helpers/sealed-egress-docker-shim.ts'
 import { composeTopology } from './helpers/sealed-egress-lab.ts'
@@ -119,7 +122,14 @@ function scriptedEngine(t: TestContext) {
     return JSON.stringify({ Status: 'running', ExitCode: 0 })
   }
   const io = hostForkIo({
-    ...{ docker, exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS } },
+    ...{
+      docker,
+      exec: {
+        run: argv => docker([...argv]),
+        listSqliteFiles: noSqliteSearch,
+        readSession: HERMETIC_READS,
+      },
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir: dir, ownerPid: process.pid }),
   })
   const runOf = (image: string): string[] =>
@@ -248,6 +258,7 @@ test('real engine: a fork of front holds the rows of its backend, and none of it
   const docker: DockerRunner = (argv, on, role) => runEngineArgv(argv, on, role ?? 'lab', env)
   const run: DbPlantExecutor = {
     run: (argv, on) => docker([...argv], on),
+    listSqliteFiles: (query, on) => listSqliteFiles(query, on, env),
     readSession: { kind: 'startup_one_shot' },
   }
   const router = hostAttachForks({

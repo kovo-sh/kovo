@@ -12,7 +12,7 @@ import {
   attachedStack,
   isForkRun,
 } from './helpers/attach-fork-primary-engine.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:18080'
@@ -30,7 +30,11 @@ function read({ config = {}, mounts, host = {} }: PrimaryDoc) {
     HostConfig: host,
     NetworkSettings: { Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18080' }] } },
   }
-  const exec = { run: async () => JSON.stringify(doc), readSession: HERMETIC_READS }
+  const exec = {
+    run: async () => JSON.stringify(doc),
+    listSqliteFiles: noSqliteSearch,
+    readSession: HERMETIC_READS,
+  }
   return readAttachForkTemplate(exec, 'app-a-web-1', ORIGIN, new AbortController().signal)
 }
 

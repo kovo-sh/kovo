@@ -38,14 +38,14 @@ When Kovo itself says to update, it prints the exact command for this install.
 Over SSH (a dev VM, a cloud box), the browser sign-in cannot finish: it returns to `localhost` on the Kovo machine,
 not on the computer running the browser. Kovo detects this, starts no browser sign-in, and returns `needs_human` with
 `data.remote: true` and `data.signInUrl: null`. Its `message` holds the steps for the user (create a key, run one line
-in their own terminal, tell you when it is done) and `remediation[0].command` holds that line, already shaped for the
+in their own terminal) and `remediation[0].command` holds that line, already shaped for the
 user's shell. Relay them in full. The general fallback for that line:
 
 - macOS or Linux: `~/.kovo/bin/kovo setup --key-prompt`
 - Windows (PowerShell): `& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`
 
-The USER runs it, never you: without a terminal it only returns `needs_human`. Never pipe a key the user pasted. When
-the user says it is done, run `kovo setup --json` again.
+The USER runs it, never you: without a terminal it only returns `needs_human`. Never pipe a key the user pasted. Once
+the user has the line, run `kovo wait --json`: it ends when they have typed the key, however long that takes.
 
 ## What each setup step does
 

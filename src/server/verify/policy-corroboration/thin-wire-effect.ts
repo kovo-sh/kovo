@@ -31,6 +31,8 @@
  *     ordinary `2xx` body, so it settles nothing and is reviewed from source alone (Tier 3). A `state_delta` of such a claim
  *     is a `bare_delta` for the same reason: a safe implementation persists an ordinary write too, whoever reads it back and
  *     whichever plane attests it;
+ *   - a `disclosure` a later read shows: the prober's own read of one target shows such a mint only after its write, with no
+ *     other write in between (`writeInducedDisclosureOf`). It rests on the write, so a sensor's no-op still refutes it;
  *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
  *     explain the change as well, that witness alone is polluted instead;
@@ -75,8 +77,17 @@ import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './au
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
+import { sentTextOf, showsMint } from './probe-only-mints.ts'
 import { anchorAddressingOf } from './prober-recipient.ts'
-import { carriesCounterpartyMint, landedOnReadback, readbackDeltaOf } from './readback-delta.ts'
+import {
+  carriesCounterpartyMint,
+  counterpartyMintsOf,
+  landedOnReadback,
+  readbackDeltaOf,
+  readWindowsOf,
+  stateLeavesOf,
+  type ReadWindow,
+} from './readback-delta.ts'
 import { redirectAcknowledgesWrite } from './redirect-acknowledgement.ts'
 import { replaysEarlierAnswer } from './replay-provenance.ts'
 import {
@@ -296,6 +307,57 @@ function leakedMintOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Disclosu
     : null
 }
 
+/** The leaves `after` shows, when it carries a counterparty mint only the probe can have brought there; else `null`. */
+function inducedLeavesOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  { befores, before, after, between, precedes }: ReadWindow,
+): ReadonlyMap<string, string> | null {
+  if (between.length > 0 || after.actorPersona !== probe.actorPersona) return null
+  const isWholeText = (f: KisFact): boolean =>
+    outcomeIsOk(foldStatus(f.status)) && f.responseBinary === undefined && stateLeavesOf(f) !== null
+  if (!isWholeText(before) || !isWholeText(after)) return null
+  const shown = responseLeavesOf(after)
+  if (shown.kind !== 'json' && shown.kind !== 'markup') return null
+  const own = ownDataHandlesOf(snapshot, probe)
+  // Whatever the prober sent before it read the mint back; a request that cannot be read whole may have held it.
+  const sent = snapshot.facts
+    .filter(f => f === probe || (own.has(f.actorPersona ?? '') && !precedes(after, f)))
+    .map(sentTextOf)
+  const isFresh = (mint: string): boolean => {
+    const folded = mint.toLowerCase()
+    return (
+      !befores.some(f => showsMint(f, folded)) &&
+      sent.every(text => text !== null && !text.includes(folded))
+    )
+  }
+  return counterpartyMintsOf(snapshot, after, shown.leaves).some(isFresh) ? shown.leaves : null
+}
+
+/**
+ * Another principal's data that a write brought into the prober's own view (an import of a file that is not its own): its
+ * read of one target shows a counterparty mint after the write that no earlier read of it showed and the prober never
+ * sent. Any other write between the two reads, or an answer the write itself may not have earned, is `null`.
+ */
+function writeInducedDisclosureOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): DisclosureWitness | null {
+  if (!publicServeRefutes(snapshot) || !acknowledgesProbe(probe)) return null
+  if (anchorNamesProber(snapshot, probe) || replaysEarlierAnswer(snapshot, probe)) return null
+  for (const window of readWindowsOf(snapshot, probe)) {
+    const leaves = inducedLeavesOf(snapshot, probe, window)
+    if (leaves !== null)
+      return {
+        kind: 'disclosure',
+        probeExchangeId: probe.exchangeId,
+        bearing: { kind: 'principal', mint: 'counterparty' },
+        carrier: { kind: 'decoded_leaves', leafCount: leaves.size },
+      }
+  }
+  return null
+}
+
 /**
  * What the recorded wire alone shows the probe obtained (`null`: it was refused, or answered nothing). A `served_only`
  * redirect may have landed; `obtainedEffectOf` settles whether it stands.
@@ -314,7 +376,7 @@ export function wireEffectOf(
       readbackDeltaOf(snapshot, probe) ?? anonymousWriteEffectOf(snapshot, probe)?.changed ?? null
     if (changed !== null)
       return { kind: 'state_delta', probeExchangeId, plane: 'http_readback', changed }
-    return leakedMintOf(snapshot, probe) ?? served
+    return leakedMintOf(snapshot, probe) ?? writeInducedDisclosureOf(snapshot, probe) ?? served
   }
   return isOk ? (disclosureOf(snapshot, probe) ?? served) : null
 }
@@ -599,15 +661,29 @@ function settledByDb(
   { runId, port }: SealedEffectSource,
 ): DbEffectSettlement {
   const fact = dbRowEffectOf(snapshot)
-  return settleDbEffect(
-    fact !== null
-      ? { kind: 'bound', effectForProbe: () => fact }
-      : port.kind === 'deliveries'
-        ? { kind: 'wire_only' }
-        : port,
-    runId,
-    witness,
-  )
+  const settle = (w: SealedEffectWitness): DbEffectSettlement =>
+    settleDbEffect(
+      fact !== null
+        ? { kind: 'bound', effectForProbe: () => fact }
+        : port.kind === 'deliveries'
+          ? { kind: 'wire_only' }
+          : port,
+      runId,
+      w,
+    )
+  const probe = probeOf(snapshot)
+  if (
+    witness.kind === 'disclosure' &&
+    probe !== undefined &&
+    !decodedRequestOf(probe).isReadOperation &&
+    leakedMintOf(snapshot, probe) === null
+  ) {
+    // A disclosure only a later read shows claims that the write changed state: a write that changed no row did not.
+    const { exchangeId: probeExchangeId, status } = probe
+    const asWrite = settle({ kind: 'served_only', probeExchangeId, status })
+    if (asWrite.kind === 'veto') return asWrite
+  }
+  return settle(witness)
 }
 
 /** Whether a probe its status alone does not acknowledge landed all the same: a readback delta or a sensor's mutation. */

@@ -49,7 +49,7 @@ import {
 } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import type { ClonePeerTarget } from '../src/server/runtime/lab/vm/vm-clone-relays.ts'
 import { guestImageOf, stageImagesIntoGuest } from '../src/server/runtime/lab/vm/vm-image-stage.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { claimPort } from './helpers/claimed-port.ts'
 import { attachedSqliteLab } from './helpers/attached-sqlite-lab.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
@@ -227,6 +227,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
         if (runs.length > 1) throw new Error('scripted: the statement was reached')
         return '1000:1000\n'
       },
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     })
     await assert.rejects(plant.introspect(t.signal), /the statement was reached/)
@@ -292,6 +293,7 @@ else { process.stderr.write('No such image: ' + images); process.exitCode = 1 }
     assert.match(conn.helperImage ?? '', /^sha256:[0-9a-f]{64}$/)
     const plant = createDbPlant(conn, {
       run: async argv => (await exec('docker', [...argv], { env })).stdout,
+      listSqliteFiles: noSqliteSearch,
       readSession: HERMETIC_READS,
     })
     assert.deepEqual([...(await plant.introspect(t.signal)).tables.keys()], ['notes'])

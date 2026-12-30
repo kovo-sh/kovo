@@ -17,8 +17,9 @@ import {
   workerEngineCli,
   type EngineCli,
 } from '../sandbox/worker-backend-portability.ts'
+import { sqliteFilesShownBy, type SqliteFileQuery } from './lab-sqlite-archive.ts'
 import { assertSandboxRuleArgv, type SandboxRuleRole } from './sandbox-rule.ts'
-import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { EngineArgvExitError } from './engine-argv-exit-error.ts'
 
 const allowlistChecked = channel('lab.sandbox_rule.allowlist_checked')
 
@@ -68,25 +69,6 @@ export function spawnEngineArgv(
     env: cli.env,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
-}
-
-/** An engine command that ended unsuccessfully, with how it ended kept apart from what it printed. */
-export class EngineArgvExitError extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'EngineArgvExitError')
-  }
-
-  /** The CLI's exit status (`null`: a signal ended the CLI itself). */
-  readonly exitCode: number | null
-  /** The command's trimmed stderr (empty for `logs`, whose stderr is withheld container output). */
-  readonly stderr: string
-
-  constructor(message: string, exitCode: number | null, stderr: string) {
-    super(message)
-    this.name = 'EngineArgvExitError'
-    this.exitCode = exitCode
-    this.stderr = stderr
-  }
 }
 
 /** The newest bytes of an engine command's output (`logs` merges stderr), with how much was cut from the head. */
@@ -143,6 +125,60 @@ export async function runEngineArgv(
   return out.bytes.toString('utf8')
 }
 
+/** How an engine command ended, once its output was read. */
+interface EngineArgvEnd {
+  readonly verb: string
+  readonly code: number | null
+  readonly exitSignal: NodeJS.Signals | null
+  readonly stderr: string
+}
+
+/**
+ * Runs an admitted engine argv to its end, in a process group that is reaped then or on cancellation. `read` is handed the child
+ * as it starts, and takes what it wants of its output.
+ */
+async function runToItsEnd(
+  argv: readonly string[],
+  signal: AbortSignal | undefined,
+  role: SandboxRuleRole,
+  env: NodeJS.ProcessEnv,
+  maxStderrBytes: number,
+  read: (child: DisposableChild['child'], verb: string) => void,
+): Promise<EngineArgvEnd> {
+  signal?.throwIfAborted()
+  const args = [...argv]
+  const { verb, cli } = admitEngineArgv(args, role, env)
+  signal?.throwIfAborted()
+  await using teardown = new AsyncDisposableStack()
+  const { child } = spawnDisposable(teardown, cli.binary, args, {
+    env: cli.env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const stderr = new TailBytes(maxStderrBytes)
+  child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk))
+  read(child, verb)
+  return await new Promise<EngineArgvEnd>((resolvePromise, reject) => {
+    if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
+    child.once('error', reject)
+    child.once('close', (code, exitSignal) =>
+      resolvePromise({ verb, code, exitSignal, stderr: stderr.bytes().toString('utf8').trim() }),
+    )
+  })
+}
+
+/** The error of a command that failed; `why` stands in for a stderr that says nothing. */
+function engineArgvFailure(
+  { verb, code, exitSignal, stderr }: EngineArgvEnd,
+  why: string | null,
+): EngineArgvExitError {
+  const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
+  // A failed `logs` stderr is the container's own output (secrets, PII): withheld, never an error message.
+  const isPayload = verb === 'logs'
+  const detail = isPayload ? `${status} (container output withheld)` : stderr || why || status
+  const message = `Docker command failed (${verb}): ${detail}`
+  return new EngineArgvExitError(message, code, isPayload ? '' : stderr)
+}
+
 /**
  * `runEngineArgv` keeping only the newest `maxBytes` of output (and of the failure stderr): a long log streams through
  * a bounded tail-keep ring instead of buffering whole, and the cut is reported (`truncated`), never silent.
@@ -154,46 +190,38 @@ export async function runEngineArgvTail(
   env: NodeJS.ProcessEnv,
   maxBytes: number,
 ): Promise<EngineArgvTail> {
-  signal?.throwIfAborted()
-  const args = [...argv]
-  const { verb, cli } = admitEngineArgv(args, role, env)
-  signal?.throwIfAborted()
-  await using teardown = new AsyncDisposableStack()
-  const { child } = spawnDisposable(teardown, cli.binary, args, {
-    env: cli.env,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
   const stdout = new TailBytes(maxBytes)
-  const stderr = new TailBytes(maxBytes)
-  // `logs` replays the container's stderr on the CLI's stderr: it is body output, merged in arrival order (`2>&1`).
-  const stderrIsPayload = verb === 'logs'
-  child.stdout?.on('data', (chunk: Buffer) => stdout.push(chunk))
-  child.stderr?.on('data', (chunk: Buffer) => {
-    stderr.push(chunk)
-    if (stderrIsPayload) stdout.push(chunk)
+  const keep = (chunk: Buffer): void => stdout.push(chunk)
+  const end = await runToItsEnd(argv, signal, role, env, maxBytes, (child, verb) => {
+    child.stdout?.on('data', keep)
+    // `logs` replays the container's stderr on the CLI's stderr: it is body output, merged in arrival order (`2>&1`).
+    if (verb === 'logs') child.stderr?.on('data', keep)
   })
-  return await new Promise<EngineArgvTail>((resolvePromise, reject) => {
-    if (signal) teardown.use(addAbortListener(signal, () => reject(signal.reason)))
-    child.once('error', reject)
-    child.once('close', (code, exitSignal) => {
-      if (code === 0) {
-        const bytes = stdout.bytes()
-        return resolvePromise({
-          bytes,
-          truncated: bytes.length < stdout.total,
-          totalBytes: stdout.total,
-        })
-      }
-      const status = code === null ? `signal ${exitSignal ?? 'unknown'}` : `exit ${code}`
-      // A failed `logs` stderr is the container's own output (secrets, PII): withheld, never an error message.
-      const stderrText = stderrIsPayload ? '' : stderr.bytes().toString('utf8').trim()
-      const detail = stderrIsPayload
-        ? `${status} (container output withheld)`
-        : stderrText || status
-      const message = `Docker command failed (${verb}): ${detail}`
-      reject(new EngineArgvExitError(message, code, stderrText))
-    })
+  if (end.code !== 0) throw engineArgvFailure(end, null)
+  const bytes = stdout.bytes()
+  return { bytes, truncated: bytes.length < stdout.total, totalBytes: stdout.total }
+}
+
+/**
+ * The SQLite files that `query` shows, read from its output as it streams (`DbPlantExecutor.listSqliteFiles` of every executor over
+ * an engine CLI): nothing of the output is kept but their names, so a listing or an archive of any length is read whole.
+ */
+export async function listSqliteFiles(
+  query: SqliteFileQuery,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv,
+): Promise<readonly string[]> {
+  let listing: Promise<readonly string[] | Error> = Promise.resolve([])
+  const end = await runToItsEnd(query.argv, signal, 'lab', env, Number.POSITIVE_INFINITY, child => {
+    listing = sqliteFilesShownBy(query, child.stdout!).catch((err: unknown) =>
+      err instanceof Error ? err : new Error(String(err)),
+    )
   })
+  const files = await listing
+  if (files instanceof Error) throw engineArgvFailure(end, files.message)
+  // An archive tells itself that it is whole.
+  if (end.code !== 0 && query.shows === 'heads') throw engineArgvFailure(end, null)
+  return files
 }
 
 /** Best-effort exit-time reaping under `role`. An empty response leaves reconciliation to the next startup. */

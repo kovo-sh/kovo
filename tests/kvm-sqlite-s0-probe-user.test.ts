@@ -12,7 +12,7 @@ import {
 } from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
 import { resolveSqliteClient } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const conn = { engine: 'sqlite', container: 'app', file: '/data/app.db' } as const
 const NOBODY = '65534:65534'
@@ -39,6 +39,7 @@ async function resolved(owners: Readonly<Record<string, string>>, configUser: st
       if (owner === undefined) throw new Error(DENIED)
       return `${owner}\n`
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   const resolution = await resolveSqliteClient(conn, exec, new AbortController().signal)

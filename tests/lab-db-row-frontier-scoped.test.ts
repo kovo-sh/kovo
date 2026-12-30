@@ -42,7 +42,7 @@ import {
 import { snapshotLab } from './helpers/db-snapshot-client.ts'
 import { catalogRows } from './helpers/db-row-stream.ts'
 import { printedRows, runFakeSqlite3Cli } from './helpers/fake-sqlite3-cli.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -55,6 +55,7 @@ const executor = {
     assertSandboxRuleArgv(argv, 'lab')
     return runFakeSqlite3Cli(argv, dir, printedRows)
   },
+  listSqliteFiles: noSqliteSearch,
   readSession: HERMETIC_READS,
 }
 

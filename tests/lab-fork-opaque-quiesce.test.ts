@@ -24,7 +24,7 @@ import type { TestContext } from 'node:test'
 import { promisify } from 'node:util'
 import type { DockerRunner } from '../src/server/lab-proxy.ts'
 import { spawnDisposable } from '../src/server/runtime/disposable-handles.ts'
-import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/engine-argv-exit-error.ts'
 import { LOCAL_CONTAINER_HOST } from '../src/server/runtime/lab/lab-container-processes.ts'
 import type { ContainerHost } from '../src/server/runtime/lab/lab-container-processes.ts'
 import {
@@ -61,6 +61,7 @@ import {
 } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { kovoOwned, strangerOwned } from './helpers/owner-labels.ts'
+import { listDockerSqliteFiles } from '../src/server/lab-proxy.ts'
 
 const execFileAsync = promisify(execFile)
 const REQUIRE_DOCKER = process.env.KOVO_REQUIRE_DOCKER_TESTS === '1'
@@ -207,6 +208,7 @@ async function rig(t: TestContext): Promise<Rig> {
     raw([...kind, '-q', '--filter', `label=dev.kovo.run=${id}`])
   const exec = {
     run: (argv: readonly string[], signal: AbortSignal) => raw(argv, signal),
+    listSqliteFiles: listDockerSqliteFiles,
     readSession: HERMETIC_READS,
   }
   const closing = async (of: string, id: string) => {
@@ -250,6 +252,7 @@ async function rig(t: TestContext): Promise<Rig> {
       const supervisor = new ContainerSupervisor({ docker, stateDir, env: {} })
       const exec = {
         run: (argv: readonly string[], signal: AbortSignal) => docker([...argv], signal),
+        listSqliteFiles: listDockerSqliteFiles,
         readSession: HERMETIC_READS,
       }
       return { docker, exec, supervisor }
@@ -637,7 +640,7 @@ import { LabForkMountCache } from ${JSON.stringify(srcUrl('lab/lab-fork-mount-ca
 import { freezeStackS0 } from ${JSON.stringify(srcUrl('lab/lab-fork-opaque-sibling.ts'))}
 import { closeStack } from ${JSON.stringify(srcUrl('lab/lab-fork-stack-closure.ts'))}
 import { ContainerSupervisor } from ${JSON.stringify(srcUrl('sandbox/container-supervisor.ts'))}
-import { HERMETIC_READS } from ${JSON.stringify(helper)}
+import { HERMETIC_READS, noSqliteSearch } from ${JSON.stringify(helper)}
 const run = promisify(execFile)
 // The kill leaves a docker command that still runs alive, and its container would come after the recovery: once the commit
 // is through, none starts and the others end before the parent hears of it.
@@ -656,7 +659,11 @@ const docker = async (args) => {
   return stdout
 }
 setInterval(() => {}, 1000)
-const exec = { run: argv => docker([...argv]), readSession: HERMETIC_READS }
+const exec = {
+  run: argv => docker([...argv]),
+  listSqliteFiles: noSqliteSearch,
+  readSession: HERMETIC_READS,
+}
 const attested = {
   ...${JSON.stringify({ runId: r.runId, primary: attested.primary, hostOwnedMounts: [] })},
   serverIds: new Set(),

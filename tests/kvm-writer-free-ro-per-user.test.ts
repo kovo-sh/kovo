@@ -41,7 +41,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import type { VmGuestEngine } from '../src/server/runtime/lab/vm/vm-guest-engine.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { kovoOwned } from './helpers/owner-labels.ts'
 
 const exec = promisify(execFile)
@@ -236,7 +236,14 @@ exec cat > /dev/null
     return JSON.stringify({ Status: 'running', ExitCode: 0 })
   }
   const io = hostForkIo({
-    ...{ docker, exec: { run: argv => docker([...argv]), readSession: HERMETIC_READS } },
+    ...{
+      docker,
+      exec: {
+        run: argv => docker([...argv]),
+        listSqliteFiles: noSqliteSearch,
+        readSession: HERMETIC_READS,
+      },
+    },
     supervisor: new ContainerSupervisor({ docker, stateDir: dir, ownerPid: process.pid }),
   })
   const { origin } = await listenDisposable(t, (_req, res) => void res.end('ok'))

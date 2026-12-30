@@ -121,13 +121,18 @@ export function forkBoundExecutor(exec: DbPlantExecutor, lifetime: ForkLifetime)
         `${inflight.size} fork DB call(s) still running ${FORWARDER_CLOSE_GRACE_MS} ms after their abort`,
       )
   })
+  const held = async <T>(
+    signal: AbortSignal,
+    start: (signal: AbortSignal) => Promise<T>,
+  ): Promise<T> => {
+    lifetime.signal.throwIfAborted()
+    const call = start(AbortSignal.any([signal, lifetime.signal]))
+    hold(inflight, call)
+    return call
+  }
   return {
-    ...exec,
-    run: async (argv, signal) => {
-      lifetime.signal.throwIfAborted()
-      const call = exec.run(argv, AbortSignal.any([signal, lifetime.signal]))
-      hold(inflight, call)
-      return call
-    },
+    run: (argv, signal) => held(signal, on => exec.run(argv, on)),
+    listSqliteFiles: (query, signal) => held(signal, on => exec.listSqliteFiles(query, on)),
+    readSession: exec.readSession,
   }
 }

@@ -26,7 +26,7 @@ import { rebindForkSql } from '../src/server/runtime/lab/lab-fork-db-rebind.ts'
 import type { LiveContainerId } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
 import { discoverLabForkLiveDbs } from '../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 
 const LIVE: ClonedServerLive = {
   engine: 'postgres',
@@ -134,6 +134,7 @@ function bootedLab(docs: Readonly<Record<string, readonly unknown[] | null>>) {
       if (argv[0] === 'inspect') return JSON.stringify(docs[argv.at(-1)!] ?? null)
       return assert.fail(`unexpected engine argv ${argv.join(' ')}`)
     },
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { exec, calls }

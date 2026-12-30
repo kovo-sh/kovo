@@ -35,7 +35,7 @@ import {
 import { fromTest, listenDisposable } from './helpers/disposable.ts'
 import { pgForkEngine } from './helpers/pg-fork-server-engine.ts'
 import { S0Ledger } from '../src/server/runtime/lab/lab-s0-forkability.ts'
-import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { hostVolumes } from './helpers/host-volumes.ts'
 import { hostAttachForks, hostBootedForks, FRESH_STATE } from './helpers/fork-db-ports.ts'
 
@@ -200,6 +200,7 @@ async function bootedHarness(
       execCalls.push([...argv]),
       engineOf.answer(argv) ?? assert.fail(argv.join(' '))
     ),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   let template: LabForkTemplate =
@@ -600,6 +601,7 @@ function attachEngine(
   const { docker } = withForkIngress(fromTest(t), run as DockerRunner, loopbackApp(forkHostPort))
   const exec: DbPlantExecutor = {
     run: (args, signal) => docker([...args], signal),
+    listSqliteFiles: noSqliteSearch,
     readSession: HERMETIC_READS,
   }
   return { calls, docker, exec }

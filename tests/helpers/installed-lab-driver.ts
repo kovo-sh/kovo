@@ -28,6 +28,7 @@ import {
 import { labRunAttachScope } from '../../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { LAB_COPIES_REFUSED } from '../../src/server/runtime/lab/lab-fork-adapter-installed.ts'
 import { createSeamScanRuntime } from './seam-scan-runtime.ts'
+import { noSqliteSearch } from './hermetic-db-reads.ts'
 
 const [origin = ''] = process.argv.slice(2)
 const RUN = 'run-of-driver'
@@ -36,6 +37,7 @@ const never = new AbortController().signal
 /** What the server asked of an engine: it has none, and must need none. */
 const engine: string[] = []
 const runner = new LabRunner({
+  listSqliteFiles: noSqliteSearch,
   docker: argv => {
     engine.push(argv.join(' '))
     return Promise.reject(new Error('this server has no engine'))

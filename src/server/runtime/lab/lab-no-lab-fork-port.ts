@@ -5,6 +5,7 @@
 import type { LabForkPort } from './lab-fork-coordinator.ts'
 import { attestS0Forkability, ContainerSpawnMeter } from './lab-s0-forkability.ts'
 import type { S0Finding, S0Reading } from './lab-s0-forkability.ts'
+import type { SqliteFileQuery } from './lab-sqlite-archive.ts'
 
 /** What is attested of such a target; also of an installed lab its gate makes no copy of (`lab-fork-adapter-installed.ts`). */
 export const NO_LAB = {
@@ -16,10 +17,9 @@ export const NO_LAB = {
 const REFUSED = { kind: 'unavailable', reason: NO_LAB.reason } as const
 
 export function noLabForkPort(): LabForkPort {
-  const exec = {
-    run: (argv: readonly string[]): Promise<string> =>
-      Promise.reject(new Error(`lab fork: a run without a lab has no engine to run ${argv[0]}`)),
-  }
+  const none = ([verb]: readonly string[]): Promise<never> =>
+    Promise.reject(new Error(`lab fork: a run without a lab has no engine to run ${verb}`))
+  const exec = { run: none, listSqliteFiles: ({ argv }: SqliteFileQuery) => none(argv) }
   return {
     forkability: (signal): Promise<S0Reading> =>
       attestS0Forkability({

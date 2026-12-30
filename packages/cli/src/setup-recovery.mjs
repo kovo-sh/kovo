@@ -1,6 +1,7 @@
 // @ts-check
 // `kovo setup` step helpers: remediation shapes, the model_key step (piped key or background browser sign-in) and
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
+import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
@@ -29,9 +30,23 @@ export const SKIP_MODEL_KEY = remediation(
   'Skip for now and add the OpenRouter key later in the dashboard',
   'kovo setup --json --skip-model-key',
 )
-/** @param {string} command the call that picks the key up: the same one `next.command` names */
-const modelKeyFixes = command => [
-  remediation('Check again after the browser sign-in', command),
+const AFTER_SIGN_IN = 'Check again after the browser sign-in'
+/**
+ * What an agent does once the user has the link, or the line for the key. A person at a terminal reads `byHand` instead.
+ * @param {string} command the setup call that takes the key up @param {string} [text]
+ */
+export const waitForKey = (command, text = AFTER_SIGN_IN) => ({
+  ...remediation('Once the user has the text above: this ends by itself when the key is there', WAIT_COMMAND),
+  byHand: remediation(text, command),
+})
+/** `next` of the answer that goes with {@link waitForKey}. @param {string} reason @param {string} action */
+const waitNext = (reason, action) => {
+  const [kind, step] = /** @type {const} */ (['needs_human', 'model_key'])
+  return { kind, step, reason, action, command: WAIT_COMMAND }
+}
+/** @param {{ text: string, command: string | null }} first the call that sees the key: the same one `next.command` names */
+const modelKeyFixes = first => [
+  first,
   remediation('Give Kovo an existing OpenRouter key instead', 'kovo setup --json --key-stdin'),
   SKIP_MODEL_KEY,
 ]
@@ -66,22 +81,26 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
     const reason = result.url === null && url !== null ? `${result.reason} Or sign in to OpenRouter at ${url}` : result.reason
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes(command),
-      data: { signInUrl: url },
+      // Kovo still has to say why the key given to this call was refused, so a wait would end at once.
+      fixes: modelKeyFixes(result.url === null ? remediation(AFTER_SIGN_IN, command) : waitForKey(command)),
+      data: { signInUrl: url, ...(result.url === null ? {} : { next: waitNext(reason, result.action) }) },
     }
   }
   if (result.kind === 'remote') {
+    // Once the step has passed, no record says that a new key was asked for.
+    const waits = command === STEP_COMMAND_RESUME
+    const after = 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
     return {
       ...needsHuman(result.reason, result.action),
       fixes: [
         // The USER types this line in their own terminal: it reads the key from the keyboard, never from the agent.
         // The message already says where the key comes from and what the prompt does.
         remediation('The user (not the agent) runs this in their own terminal: relay it in full, then wait', result.command),
-        remediation('Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', command),
+        waits ? waitForKey(command, after) : remediation(after, command),
         remediation('Use the browser sign-in anyway (port forwarded)', `${command} --browser-signin`),
         SKIP_MODEL_KEY,
       ],
-      data: { signInUrl: null, remote: true },
+      data: { signInUrl: null, remote: true, ...(waits ? { next: waitNext(result.reason, result.action) } : {}) },
     }
   }
   // The window after a Windows restart: the user reads about the sign-in where their agent can explain it.
@@ -94,8 +113,8 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
     const reason = `${signInFailureMessage(result.failure)} ${waitingResult(result.url, true).reason}`
     return {
       ...needsHuman(reason, result.action),
-      fixes: modelKeyFixes(command),
-      data: { signInUrl: result.url, signIn: { kind: 'retry', failure: result.failure } },
+      fixes: modelKeyFixes(waitForKey(command)),
+      data: { signInUrl: result.url, next: waitNext(reason, result.action), signIn: { kind: 'retry', failure: result.failure } },
     }
   }
   const fixes = normalizeRemediation(result.remediation).map(fix => (fix.command === STEP_COMMAND_RESUME ? { ...fix, command } : fix))
