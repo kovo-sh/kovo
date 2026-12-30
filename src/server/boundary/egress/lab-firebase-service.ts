@@ -174,35 +174,34 @@ export class LabFirebaseCustody {
       return refuse(
         "the lab's Firebase sign-in service is asked in JSON, and this request was none",
       )
-    const taken = call === 'password_sign_in' ? this.#passwordIn(asked) : this.#idTokenIn(asked)
-    if (typeof taken === 'string') return refuse(taken)
-    const rest = Object.fromEntries(Object.entries(asked).filter(([name]) => !taken.has(name)))
+    const rest = call === 'password_sign_in' ? this.#withoutTyped(asked) : this.#withoutToken(asked)
+    if (typeof rest === 'string') return refuse(rest)
     return {
       ...{ kind: 'admitted', call, body: Buffer.from(JSON.stringify(asked)) },
       searched: [...textsOf(rest), JSON.stringify(rest)],
     }
   }
 
-  /** The fields that hold what Kovo typed, or why they may not leave. */
-  #passwordIn({ email, password, idToken }: JsonObject): ReadonlySet<string> | string {
+  /** A sign-in without the two fields that hold what Kovo typed, or why it may not leave. */
+  #withoutTyped({ email, password, ...rest }: JsonObject): JsonObject | string {
     if (this.#browser.kind !== 'sign_in')
       return "only Kovo's sign-in browser signs in at the lab's Firebase sign-in service"
     if (this.#signIn === 'used')
       return "this browser had already signed in at the lab's Firebase sign-in service, which it does once"
     const typed = this.#browser.typed()
     if (typed === null) return 'no sign-in step was under way in which Kovo had typed the password'
-    if (idToken !== undefined) return 'the sign-in had an ID token beside the password'
+    if (Object.hasOwn(rest, 'idToken')) return 'the sign-in had an ID token beside the password'
     if (password !== typed.password) return 'the password in it was not the one Kovo had typed'
     // An address names the same account in small and capital letters.
     if (typeof email !== 'string' || email.toLowerCase() !== typed.account.toLowerCase())
       return 'it named another account than the one Kovo had typed'
-    return new Set(['email', 'password'])
+    return rest
   }
 
-  /** The field that holds the ID token; none when it holds something else, which is then searched like the rest. */
-  #idTokenIn({ idToken }: JsonObject): ReadonlySet<string> {
-    const isToken = typeof idToken === 'string' && this.#mayRead(idToken)
-    return new Set(isToken ? ['idToken'] : [])
+  /** A read without its ID token. Whatever else stands in that field stays, and is searched like the rest. */
+  #withoutToken(asked: JsonObject): JsonObject {
+    const { idToken, ...rest } = asked
+    return typeof idToken === 'string' && this.#mayRead(idToken) ? rest : asked
   }
 
   #mayRead(value: string): boolean {
