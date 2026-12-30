@@ -213,7 +213,7 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     // A browser nobody said anything about hands over nothing.
     const unknown = browserOf(lab, { kind: 'no_account' }, secrets)
     const refused = await unknown(post(`${API}accounts:lookup`, { idToken: tokens.idToken }))
-    assert.equal(refused.code, 'persona_secret_in_request')
+    assert.match(refused.text, /^it had a password or a token outside the one place/)
   })
 
   test("the same names are an outside company's when the lab's route does not say Firebase", async t => {

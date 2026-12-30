@@ -170,7 +170,7 @@ export class LabVendorSession {
       ? this.#firebase.admit(req.method, req.url, req.body)
       : null
     if (asked?.kind === 'refused')
-      return { kind: 'refused', code: 'sign_in_service_refused', reason: asked.reason }
+      return refused('sign_in_service_refused', asked.reason)
     const { body } = asked ?? req
     const sent: SentBody =
       asked !== null
@@ -179,6 +179,11 @@ export class LabVendorSession {
           ? { kind: 'none' }
           : { kind: 'bytes', bytes: body }
     const scan = carriesSecret(req.url, forwarded, sent, [...secrets, ...this.#firebase.issued()])
+    if (scan === 'secret' && asked !== null)
+      return refused(
+        'sign_in_service_refused',
+        "it had a password or a token outside the one place where the lab's Firebase sign-in service reads one",
+      )
     if (scan === 'secret') {
       return {
         kind: 'refused',

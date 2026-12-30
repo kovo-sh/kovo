@@ -139,12 +139,6 @@ function jsonObject(text: string): JsonObject | null {
   }
 }
 
-/** Every text of a JSON value, names of fields included. */
-function textsOf(value: unknown): string[] {
-  if (value === null || typeof value !== 'object') return [String(value)]
-  return Object.entries(value).flatMap(([name, inner]) => [name, ...textsOf(inner)])
-}
-
 const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
 
 /** The calls of ONE browser to the service, and the tokens it got there. */
@@ -170,15 +164,15 @@ export class LabFirebaseCustody {
     if (call === null) return refuse(refusedFirebaseCall(url))
     if (call === 'project_settings') return { kind: 'admitted', call, body: null, searched: [] }
     const asked = jsonObject(body?.toString('utf8') ?? '')
-    if (asked === null)
+    if (asked === null || Object.values(asked).some(value => typeof value === 'object'))
       return refuse(
-        "the lab's Firebase sign-in service is asked in JSON, and this request was none",
+        "the lab's Firebase sign-in service is asked with one JSON object of texts and flags, and this was none",
       )
     const rest = call === 'password_sign_in' ? this.#withoutTyped(asked) : this.#withoutToken(asked)
     if (typeof rest === 'string') return refuse(rest)
     return {
       ...{ kind: 'admitted', call, body: Buffer.from(JSON.stringify(asked)) },
-      searched: [...textsOf(rest), JSON.stringify(rest)],
+      searched: [...Object.entries(rest).flat().map(String), JSON.stringify(rest)],
     }
   }
 

@@ -305,7 +305,7 @@ export async function browserLoginStrategy(
     ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),
-    ...(browser?.writes.accountService.given() ?? []),
+    ...(browser?.writes.serviceTokens() ?? []),
   ]
   /** A text of the page as Kovo may show it. */
   const shown = (text: string): string => {
@@ -721,7 +721,7 @@ export async function browserLoginStrategy(
       ...{ settled, bearers: loginBearers, storageTokens, storageByOrigin },
       cookies: attestIssuedSameSite(cookieRecords, capture.exchanges, []),
       interceptedBearers: observer.snapshot().interceptedBearers,
-      serviceTokens: writes.accountService.given(),
+      serviceTokens: writes.serviceTokens(),
       exchanges: capture.exchanges,
       allowlist: persona.originAllowlist,
       fallbackOrigin: loginTarget.url.origin,

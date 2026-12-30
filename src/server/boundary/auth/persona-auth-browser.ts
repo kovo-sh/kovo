@@ -346,10 +346,9 @@ export async function installFormLoginRouteGuard(
             const lines = toLosslessHeaderList(answer.headers)
             const to = redirectTargetOf(status, lines, parsed)
             const text = navigates ? '' : new TextDecoder().decode(answer.body)
-            const { idTokens, refreshTokens } = firebaseTokensOf(text)
             const values =
               destination === 'account_service'
-                ? [...idTokens, ...refreshTokens]
+                ? Object.values(firebaseTokensOf(text)).flat()
                 : deliveredValues({ url: parsed, status, headers: lines, body: text })
             const ruling = writes.onBeforeResponse(asked, {
               ...{ kind: 'answered', status },

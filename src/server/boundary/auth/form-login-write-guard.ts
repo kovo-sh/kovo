@@ -37,7 +37,7 @@
  * - The lab's Firebase sign-in service is the app's own server, run by Kovo, and no identity provider: it alone gets the typed
  *   password outside the app. `lab-firebase-service.ts` names its calls and judges what stands where in them; here is when:
  *   - The sign-in by password leaves in a step in which the host typed that password, sent by a script of the app's pages: it is
- *     what the step is for. No form, foreign frame, popup or redirect sends one: a library never does.
+ *     what the step is for. No form, redirect or frame of another site sends one: a library never does.
  *   - The two reads (the signed-in account, the project) pass in every phase, though one is a POST: they change nothing, and a
  *     library asks both when its page opens. Every other call is refused, before the sign-in too.
  *   - From the moment the password left, the page writes nothing, unless the service answers with an error. One hand-off leaves,
@@ -242,7 +242,7 @@ export class SignInCustodyGate {
   /** Values the browser had sent before anything gave them: no answer issued those. */
   readonly #sent = new Set<string>()
   /** What the app's own sign-in service in the lab gave the page. */
-  readonly accountService = new AccountServiceTokens()
+  readonly #accountService = new AccountServiceTokens()
   /** Values an identity provider or a URL fragment gave the page. */
   readonly #fromIdp = new Set<string>()
   /** Values the app's answers to writes that committed nothing gave it. Reads are left out: a CSRF token is no session. */
@@ -441,7 +441,7 @@ export class SignInCustodyGate {
       this.observeFragment(request.url.hash)
     if (
       (request.destination === 'idp' || request.destination === 'other') &&
-      this.accountService.standsIn(request)
+      this.#accountService.standsIn(request)
     )
       return this.#refuse(null, TOKEN_LEAVES)
     switch (request.destination) {
@@ -486,8 +486,13 @@ export class SignInCustodyGate {
     if (step.intent.kind !== 'secret' || !this.#carriesTyped(request, step))
       return refuse('it did not carry the password Kovo had typed in this step')
     this.#reach('idp_active')
-    this.accountService.ask()
+    this.#accountService.ask()
     return this.#dispatch(request, step, { kind: 'account_service' })
+  }
+
+  /** The tokens the app's own sign-in service in the lab gave. */
+  serviceTokens(): readonly string[] {
+    return this.#accountService.given()
   }
 
   /** What the host typed in the step under way, when that is a password. */
@@ -499,7 +504,7 @@ export class SignInCustodyGate {
 
   /** A page that only loads a provider's script is nobody yet: what counts is a write, or going there. */
   #toIdentityProvider(request: SignInRequest, read: boolean): SignInRequestRuling {
-    if (this.accountService.asked)
+    if (this.#accountService.asked)
       return read ? this.#pass(request) : this.#refuse(null, ACCOUNT_SERVICE_ASKED)
     const step = this.#phase.kind === 'submitting' ? this.#phase : null
     if (!read || request.target === 'page_navigation') {
@@ -645,8 +650,8 @@ export class SignInCustodyGate {
       ([, value]) => !(typed && signsWithTyped(value, step.intent)),
     )
     if (signed) return this.#refuse(signedWith(signed[0]))
-    if (this.accountService.asked)
-      return this.#handoff.kind === 'open' && this.accountService.handsOver(request)
+    if (this.#accountService.asked)
+      return this.#handoff.kind === 'open' && this.#accountService.handsOver(request)
         ? { kind: 'commit', by: 'idp_handoff' }
         : this.#refuse(ACCOUNT_SERVICE_ASKED)
     // The secret itself says more than any other value beside it.
@@ -751,9 +756,9 @@ export class SignInCustodyGate {
         if (role.spends && step !== null && status < 400) step.spent = true
         return
       case 'account_service':
-        this.accountService.answered(status, delivery.kind === 'read' ? delivery.values : [])
+        this.#accountService.answered(status, delivery.kind === 'read' ? delivery.values : [])
         if (status >= 400) return
-        this.#index(this.#fromIdp, this.accountService.given())
+        this.#index(this.#fromIdp, this.#accountService.given())
         this.#handoff = { kind: 'open', signedIn: false }
         if (step !== null) step.spent = true
         return
