@@ -172,7 +172,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     writer: 'every explore round of every worker, one appended line per exchange',
     schema:
       '{workerId, roundId, origin, method, pathTemplate, persona, status, bytes, bodyDigest, ' +
-      'redirectLocationTemplate, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids unfolded)',
+      'redirectLocationTemplate, redirectTarget, fork, opId, surfacePath, wireRoute} (wireRoute: the path as sent, ids ' +
+      "unfolded; redirectTarget: null | {kind: 'route', status, relation: 'same_origin'|'cross_origin', origin, pathTemplate, " +
+      "dispatch, queryKeys, carriesValue, bounce: 'sign_in'|'none'} | {kind: 'opaque', status, scheme, carriesValue} | " +
+      "{kind: 'unparsable', status}; dispatch: the query pairs a script of this origin routes by, '' when none)",
     oneLiner: `jq -r '[.origin, .method, .pathTemplate, .persona, .status] | @tsv' ${S('route-ledger.jsonl')} | sort -u`,
   },
   {

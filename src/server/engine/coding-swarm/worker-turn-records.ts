@@ -1,4 +1,5 @@
 /** What the worker loop records of a served turn and of an explore round, as pure projections. */
+import { locationTemplateOf } from '../../core/http/redirect-location.ts'
 import type { ExploreScriptExchange } from '../../core/ports/kovo-scan-runtime.ts'
 import { turnUsageMetadata } from '../live-transcript-writer.ts'
 import { tallyLedgerSend, type SwarmFloorLedger } from './swarm-floor.ts'
@@ -40,6 +41,6 @@ export function tallyExploreExchanges(
       const where = url.origin === targetOrigin ? '' : url.origin
       op = `${ex.method.toUpperCase()} ${where}${url.pathname}`
     } else counter('kovo_run.unparsable_exchange_path')
-    tallyLedgerSend(ledger, ex.persona, ex.status, op, ex.redirectLocationTemplate ?? null)
+    tallyLedgerSend(ledger, ex.persona, ex.status, op, locationTemplateOf(ex.redirectTarget ?? null))
   }
 }

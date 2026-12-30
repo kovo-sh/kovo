@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: proof-script / explore-script inputs, outcomes, and witnesses (re-exported by `kovo-scan-runtime.ts`). */
+import type { RedirectTargetFact } from '../http/redirect-location.ts'
 import type { ProofConfirmCalibration, ProofConfirmEscalation } from './prove-confirm-escalation.ts'
 import type { RuntimeRoundCaller } from './kovo-scan-runtime-http.ts'
 
@@ -393,8 +394,8 @@ export interface ExploreScriptExchange {
   readonly requestBody?: { readonly bytes: number; readonly sha256: string }
   /** Raw host fact: the `3xx` `Location` resolved to this round's minted `redirectCanary` origin (exact equality). */
   readonly redirectCanaryOrigin?: string
-  /** Scrubbed route a `3xx` answer's `Location` names (`redirectLocationTemplateOf`); absent = no `3xx` / `Location`. */
-  readonly redirectLocationTemplate?: string
+  /** Where a `3xx` answer's `Location` points, scrubbed (`redirectTargetOf`); absent = no `3xx` / `Location`. */
+  readonly redirectTarget?: RedirectTargetFact
   /** `sha256:<hex>` of the FULL exact-scrubbed response body (not the clipped preview). */
   readonly bodyDigest: string
   /** Raw host facts: another principal's owned canary in the full response body (`[]` = none). */

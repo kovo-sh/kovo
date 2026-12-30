@@ -1,7 +1,7 @@
 /**
  * Which query or body parameters of a request carried the id of an object the app had already served: read off the run's host
  * fact log by exact value, never by a parameter's name. A form field is named by its key, a JSON leaf by its dotted path
- * (`source.ref`; an array adds no step, so a list of ids is one parameter). An id is served by a JSON body's own id field,
+ * (`source.ref`; an array adds no step, so a list of ids is one parameter). A form key keeps its brackets (`items[]`). An id is served by a JSON body's own id field,
  * or by an `:id` segment (the shared path normalizer's) of an answered path, a `Location`, or a same-origin link or form of
  * an HTML page. A parameter the app itself spelled in such a URL (`/doc?doc=7`) names an object once an answer shows that
  * value as an id. The open-work lists keep one operation apart per distinct set of them (`GET /items?alpha=:id` beside
@@ -71,6 +71,18 @@ function jsonParamsOf(json: unknown, isServedId: (value: string) => boolean): Pa
   return params
 }
 
+/** `name` with each bracket step that is itself a served id as `:id` (`items[42][qty]` -> `items[:id][qty]`), the rest kept. */
+const foldServedSteps = (name: string, isServedId: (value: string) => boolean): string =>
+  name
+    .split('[')
+    .map(part =>
+      part
+        .split(']')
+        .map(step => (isServedId(step) ? ID_VALUE : step))
+        .join(']'),
+    )
+    .join('[')
+
 /** The parameters of a recorded request body: a declared form's fields, else a JSON body's leaves, else none. */
 function bodyParamsOf(
   { requestHeaders, rawRequestBody }: HostExchangeFact,
@@ -116,7 +128,7 @@ export function servedIdParamsReader(
       ...[...(url?.searchParams ?? [])].filter(([name, value]) => isServed(name, value)),
       ...bodyParamsOf(fact, isServedId).filter(([, value]) => isServedId(value)),
     ]
-    const names = carriers.map(([name]) => name).filter(isPrintable)
+    const names = carriers.map(([name]) => foldServedSteps(name, isServedId)).filter(isPrintable)
     paramsByExchange.set(fact.exchangeId, nameSetOf(names))
     for (const id of answerIds) servedIds.add(id)
     // The request's own URL is the sender's spelling, not the app's.

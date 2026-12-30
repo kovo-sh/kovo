@@ -349,6 +349,9 @@ describe('source-declared query-parameter branches', () => {
     const url = new URL('/items/new?source_id=41&page&source_id=2&%7Bx%7D=1', A)
     assert.deepEqual(sentParamNamesOf(url), ['page', 'source_id'])
     assert.deepEqual(declaredBranchNamesOf(url), ['page'])
+    const form = new URL('/items?filter[owner_id]=41&items[]=3&row[42]=x&filter%5Bteam%5D', A)
+    assert.deepEqual(sentParamNamesOf(form), ['filter[owner_id]', 'filter[team]', 'items[]'])
+    assert.deepEqual(declaredBranchNamesOf(form), ['filter[team]'])
     const path = '/items/new?source_id'
     assert.equal(canonicalLeadOperationKey('GET', path), 'GET /items/new')
     assert.equal(parseCanonicalOperationKey(`GET ${path}`), 'GET /items/new')
