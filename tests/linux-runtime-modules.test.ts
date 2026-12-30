@@ -286,7 +286,7 @@ describe('linux-engine', () => {
 
   test('waiting polls until the engine answers, and gives up in the end', async t => {
     let polls = 0
-    const h = host(t, () => (++polls === 3 ? ok() : failed()))
+    const h = host(t, () => (++polls === 3 ? ok('29.0.0\n') : failed()))
     assert.equal(await engine.waitForEngine(h.ctx, 'unix:///x.sock'), true)
     assert.deepEqual(h.slept, [1_000, 1_000])
     assert.equal(await engine.waitForEngine(host(t).ctx, 'unix:///x.sock'), false)

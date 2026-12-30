@@ -211,7 +211,8 @@ for (const [system, { own, users }] of Object.entries(SYSTEMS)) {
 
 test("the user's Docker answers but does not stop Kovo: no success, although a sandbox of Kovo's is there too", async t => {
   const pc = computer(t, "Linux, Kovo's rootless Docker", null)
-  pc.world.docker = args => (args.includes('stop') ? failed('permission denied') : ok())
+  pc.world.docker = args =>
+    args.includes('stop') ? failed('permission denied') : ok(args[0] === 'info' ? '29.0.0\n' : '')
   const answer = await pc.purge()
   assert.equal(answer.data.kind, 'blocked', JSON.stringify(answer))
   assert.match(answer.data.message, /permission denied/)

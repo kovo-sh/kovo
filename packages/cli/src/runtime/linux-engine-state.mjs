@@ -1,5 +1,6 @@
 // What Kovo's engine on Linux is doing (its systemd service, or its process in the background), and the waits for its start and its
 // stop, with what they tell the user. `linux-engine.mjs` starts the engine and halts it.
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { managedDocker } from './linux-clients.mjs'
 import { askEngine, stillRunning, STOPS_LABS, STOPS_REST, writtenStopTimes } from './linux-engine-stop.mjs'
 import {
@@ -88,7 +89,7 @@ export async function waitForEngine(ctx, endpoint, mode) {
   const tell = sayChanges(ctx)
   let [told, since] = [false, 0]
   for (let left = ENGINE_START_POLLS; left > 0; left--) {
-    if ((await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], env)).code === 0) {
+    if (engineAnswer(await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS], env)).kind === 'answers') {
       if (told) tell("Kovo's Docker answers; going on")
       return true
     }

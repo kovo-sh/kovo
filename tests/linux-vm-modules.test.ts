@@ -95,14 +95,20 @@ test('a command in the guest uses only the key and the pinned host key of Kovo',
 
 test('the wait for Docker logs in first, then asks Docker, and ends when QEMU does', async t => {
   let refusals = 2
-  const { p, ctx, calls, slept } = computer(t, () =>
-    refusals-- > 0 ? { code: 255, stdout: '', stderr: 'Connection closed\n' } : ok,
-  )
+  let version = '29.0.0\n'
+  const { p, ctx, calls, slept } = computer(t, ({ args }) => {
+    if (refusals-- > 0) return { code: 255, stdout: '', stderr: 'Connection closed\n' }
+    return args.at(-1) === 'true' ? ok : { ...ok, stdout: version }
+  })
   const budget = { login: 3, docker: 1 }
   assert.deepEqual(await docker.waitForDocker(ctx, p, 2222, budget), { kind: 'ready' })
   const asked = calls.map(call => call.args.at(-1))
   assert.deepEqual(asked, ['true', 'true', 'true', "docker info --format '{{.ServerVersion}}'"])
   assert.deepEqual(slept, [2_000, 2_000])
+
+  // Some docker clients end with 0 and an empty line while no engine runs.
+  version = '\n'
+  assert.equal((await docker.waitForDocker(ctx, p, 2222, budget)).kind, 'no_docker')
 
   refusals = 3
   const refused = await docker.waitForDocker(ctx, p, 2222, budget)

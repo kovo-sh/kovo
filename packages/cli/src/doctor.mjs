@@ -16,6 +16,7 @@ import { keptData, keptDataChecks } from './kept-data.mjs'
 import { whereChecks } from './kovo-elsewhere.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './runtime/docker-answer.mjs'
 import { checkCompose, updateDockerTool } from './runtime/docker-tools.mjs'
 import { keeperState } from './runtime/wsl-guest.mjs'
 import { offText } from './sandbox-stop.mjs'
@@ -149,9 +150,9 @@ export async function runDoctor(ctx, flags) {
     : { kind: /** @type {const} */ ('not_wsl') }
 
   // Independent probes start immediately; dependent checks chain on exactly the facts they need.
-  const dockerInfo = probes.docker(['info', '--format', '{{.ServerVersion}}'])
-  const dockerOkP = dockerInfo.then(info => info.code === 0)
-  const hostNeedsP = dockerInfo.then(info => (info.code === 0 ? { kind: 'nothing' } : hostNeeds(ctx, home, info)))
+  const dockerInfo = probes.docker([...ENGINE_VERSION_ARGS])
+  const dockerOkP = dockerInfo.then(info => engineAnswer(info).kind === 'answers')
+  const hostNeedsP = dockerInfo.then(async info => ((await dockerOkP) ? { kind: 'nothing' } : hostNeeds(ctx, home, info)))
   const composeVersion = probes.composeVersion()
   const composeOkP = composeVersion.then(cv => cv.code === 0 && compareVersions(firstLine(cv.stdout).replace(/^v/, ''), '2.0.0') >= 0)
   const canComposeP = Promise.all([dockerOkP, composeOkP]).then(([d, c]) => d && c && haveCompose)
@@ -173,7 +174,7 @@ export async function runDoctor(ctx, flags) {
     // 2. Docker CLI + daemon
     timed(ctx, async () => {
       const info = await dockerInfo
-      if (info.code !== 0) return dockerDownCheck(info, await hostNeedsP)
+      if (!(await dockerOkP)) return dockerDownCheck(info, await hostNeedsP)
       const note = await reusedNote(ctx, home, inUse, probes)
       return check('docker', TITLES.docker, true, PASS, `server ${firstLine(info.stdout)}${note}`)
     }),

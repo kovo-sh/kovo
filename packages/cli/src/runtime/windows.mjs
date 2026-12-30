@@ -7,6 +7,7 @@
 import { createHash } from 'node:crypto'
 import { basename, join } from 'node:path'
 import { knownAmount } from '../terminal-progress.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { downloadErrorText } from './download-error.mjs'
 import { usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { hiddenMarker, hideDistro, registerResumeTask, removeStartMenu, RESUME_TASK, unregisterResumeTask } from './windows-desktop.mjs'
@@ -98,9 +99,9 @@ const OLD_WSL_NOTE = 'KovoTurnedOnWsl'
 
 /** Docker Desktop, which the user starts and stops; null when it does not answer. @param {RuntimeCtx} ctx */
 async function detectDesktop(ctx) {
-  const desktop = await run(ctx, 'docker', ['info', '--format', '{{.ServerVersion}}'])
-  if (desktop.code !== 0 || desktop.stdout.trim() === '') return null
-  ctx.log(`windows: reusing Docker Desktop ${desktop.stdout.trim()}`)
+  const desktop = engineAnswer(await run(ctx, 'docker', [...ENGINE_VERSION_ARGS]))
+  if (desktop.kind === 'silent') return null
+  ctx.log(`windows: reusing Docker Desktop ${desktop.version}`)
   return /** @type {Ready} */ ({ kind: 'ready', engine: 'docker-desktop', composeArgv: desktopComposeArgv, dockerArgv: desktopDockerArgv })
 }
 
