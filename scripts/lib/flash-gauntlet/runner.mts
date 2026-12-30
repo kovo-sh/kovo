@@ -46,11 +46,17 @@ import {
   conclusive,
   inconclusive,
 } from '../merge-infra-verdict.mts'
-import { assertNever, buildGauntletReport, type GauntletReport } from './gate.mts'
+import {
+  assertNever,
+  buildGauntletReport,
+  type GauntletReport,
+  reportableOrTier2Of,
+} from './gate.mts'
 import { inspectMiss, type InspectMisses, shouldInspectMiss } from './inspect-misses.mts'
 import { LAB_CELL_COUNTER, type LabCellCapability, openLabCell } from './lab-cell.mts'
 import { countPlantedConfirmations, countPlantedTier2 } from './planted-surface.mts'
 import { generateNoisyRepo, type NoisyRepo, writeNoisyRepo } from './repo-noise.mts'
+import { cleanIncompleteStop } from './scan-stop.mts'
 import { parseTierCounts } from './tier-counts.mts'
 import {
   capabilityOf,
@@ -538,19 +544,8 @@ interface LiveSummary {
   readonly sarifPath: string | null
   /** The scan's `leads.json`; `null` when it reported no Tier 2 Live Verified finding to place. */
   readonly leadsPath: string | null
-  /** The run paused on its `--budget-usd` and exited 1 (nothing >= `--fail-on low`). */
+  /** The run stopped on its `--budget-usd`, whatever it exited with. */
   readonly budgetPaused: boolean
-}
-
-/**
- * Why a scan that exited 1 still wrote a complete summary: it paused on its `--budget-usd`, or its engine completed at
- * the `--timeout-sec` deadline. `null` for every other incomplete run (failed, crashed, aborted): no verdict.
- */
-function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | 'deadline' | null {
-  if (s.status === 'budget_paused') return 'budget'
-  const deadline =
-    s.status === 'stopped' && s.outcome === 'completed' && s.stopReason === 'deadline'
-  return deadline ? 'deadline' : null
 }
 
 /**
@@ -561,7 +556,7 @@ function cleanIncompleteStop(s: Readonly<Record<string, unknown>>): 'budget' | '
 export function readLiveSummary(summaryPath: string, code: number): LiveSummary | null {
   if ((code !== 0 && code !== 1 && code !== 2) || !existsSync(summaryPath)) return null
   const s = JSON.parse(readFileSync(summaryPath, 'utf8')) as Record<string, unknown>
-  const cleanStop = code === 1 ? cleanIncompleteStop(s) : null
+  const cleanStop = cleanIncompleteStop(s)
   if (code === 1 && cleanStop === null) return null
   if (typeof s.confirmedCount !== 'number' || typeof s.findingsTotal !== 'number') return null
   const spent = typeof s.spentUsd === 'number' && Number.isFinite(s.spentUsd) ? s.spentUsd : null
@@ -683,7 +678,7 @@ async function runLiveCell(
     if (summary.kind === 'inconclusive') return { repo, outcome: summary }
     const { score, sarifPath, leadsPath, budgetPaused } = summary.value
     // Only silence is unproven: a finding made before the budget ran out still counts.
-    if (budgetPaused && score.reportable === 0) {
+    if (budgetPaused && reportableOrTier2Of(score) === 0) {
       const detail = `${label}: spent its --budget-usd ${opts.budgetUsd} before it concluded (0 findings)`
       return {
         repo,

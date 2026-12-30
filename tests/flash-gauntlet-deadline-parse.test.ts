@@ -50,6 +50,31 @@ test('exit 1 on a paused budget still parses the summary', () => {
   }
 })
 
+test('a usd_budget stop is a budget stop whatever its status and exit code', () => {
+  const stop = { outcome: 'completed', stopReason: 'usd_budget', agentWireExchanges: 0 }
+  for (const status of ['complete', 'stopped', 'budget_paused'])
+    for (const [code, n] of [
+      [0, 0],
+      [1, 0],
+      [2, 1],
+    ] as const) {
+      const got = read({ ...stop, status, ...counts(n) }, code)
+      assert.ok(got !== null, `${status} exit ${code}`)
+      const { reportable, agentWireExchanges, stopReason } = got.score
+      assert.deepEqual(
+        [got.budgetPaused, reportable, agentWireExchanges, stopReason],
+        [true, n, 0, 'usd_budget'],
+        `${status} exit ${code}`,
+      )
+    }
+  for (const stopReason of ['finished', 'completed', null]) {
+    const got = read({ status: 'complete', outcome: 'completed', stopReason, ...counts(0) }, 0)
+    assert.equal(got?.budgetPaused, false, `a run that ended on ${stopReason} spent no budget`)
+  }
+  assert.equal(read({ ...stop, status: 'failed', ...counts(0) }), null)
+  assert.equal(read({ ...stop, status: 'complete', outcome: 'failed', ...counts(0) }), null)
+})
+
 test('any other exit 1 names no verdict', () => {
   const rejected: Readonly<Record<string, unknown>>[] = [
     { status: 'error', outcome: 'completed', stopReason: 'deadline' },
