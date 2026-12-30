@@ -30,9 +30,10 @@ import {
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
+import { registryParked } from './host-parked.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import { gateVerdict } from './merge-infra-verdict.mts'
-import { isLocalNodeDisabled, type RunResult } from './post-job-remote-offload.mts'
+import type { RunResult } from './post-job-remote-offload.mts'
 import {
   formatWorktreeAddFailure,
   withScratchWorktree,
@@ -108,7 +109,7 @@ export function pinnedCheckerBase(repoRoot: string, sha: string, git: Git): stri
 
 /** The checker must leave this host (its registry parks `local`): it parses the tree, and exit_commands may run a test. */
 export function deliverableLeavesHost(env: Env): boolean {
-  return isLocalNodeDisabled(undefined, env)
+  return registryParked(env).kind !== 'open'
 }
 
 /**
@@ -144,7 +145,7 @@ export function runPinnedDeliverableCheck(
       cwd: wt,
       argv,
       timeoutMs: deliverableTimeoutMs(childEnv),
-      env: childEnv,
+      env: { ...childEnv, KOVO_POOL_OFF: undefined }, // it would bring the checker back to this parked host
       runLocal: (a, cwd) => localRun(a, cwd, childEnv),
       say: deps.say,
     })

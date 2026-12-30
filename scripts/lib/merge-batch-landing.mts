@@ -24,6 +24,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { registryParked } from './host-parked.mts'
 import { hostPackagesMissing } from './link-worktree-deps.mts'
 import {
   type LandingPriority,
@@ -38,11 +39,7 @@ import type { TicketPriority } from './merge-train-priority.mts'
 import { assertNever, exitStatus } from './merge-infra-verdict.mts'
 import { runTrainChild } from './merge-train-kernel-review-child.mts'
 import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
-import {
-  isLocalNodeDisabled,
-  type SchedulerSpawn,
-  spawnPoolScheduler,
-} from './post-job-remote-offload.mts'
+import { type SchedulerSpawn, spawnPoolScheduler } from './post-job-remote-offload.mts'
 
 const SCRIPTS_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 export const DEFAULT_GATE_CMD = 'bash scripts/worker-gate.sh'
@@ -371,19 +368,16 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
 }
 
 /**
- * Whether the early Layer-1 legs must leave this host: post-job-remote-offload `isLocalNodeDisabled` (the one
- * registry reader), or `repo` has no node_modules to build with. An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
+ * Whether the early Layer-1 legs must leave this host: host-parked.mts `registryParked`, or `repo` has no node_modules to
+ * build with. An unreadable / malformed registry fails closed (disabled: no local build or Playwright run).
  */
 function layer1LocalDisabled(repo: string): boolean {
-  try {
-    return isLocalNodeDisabled() || hostPackagesMissing(repo)
-  } catch (err) {
-    const msg = String((err as Error)?.message ?? err).split('\n')[0]
+  const registry = registryParked(process.env)
+  if (registry.kind === 'unreadable')
     process.stderr.write(
-      `merge-batch: compute-pool registry unreadable (${msg}); no local Layer 1\n`,
+      `merge-batch: compute-pool registry unreadable (${registry.why.split('\n')[0]}); no local Layer 1\n`,
     )
-    return true
-  }
+  return registry.kind !== 'open' || hostPackagesMissing(repo)
 }
 
 /** The remote Layer-1 artifacts (`exit-codes` + layer-1 TAP: all `--rescore` reads) as one base64 tar line. */

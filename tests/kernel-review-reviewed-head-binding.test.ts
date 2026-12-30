@@ -112,7 +112,6 @@ function runChain(
   const spawn = (cmd: string, args: string[], opts: SpawnSyncOptions) => {
     if (cmd === 'git') return spawnSync(cmd, args, { ...opts, env: s.env })
     const line = args.join(' ')
-    if (line.includes('kernel-format-equivalence.ts')) return { status: 1, stdout: '', stderr: '' }
     if (args.includes('train-parity')) {
       on('train-parity')
       return node([...args, '--script', CHECKER], REPO_ROOT)

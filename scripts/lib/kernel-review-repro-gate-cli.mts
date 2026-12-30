@@ -23,6 +23,8 @@ import { fileURLToPath } from 'node:url'
 import { runProcess } from './kernel-review-dispatch-process.mts'
 import { gateRepros } from './kernel-review-repro-gate.mts'
 import { parseVerdict, renderFindings } from './kernel-review-verdict.mts'
+import { hostPackagesMissing } from './link-worktree-deps.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
 import { poolOpMain } from './pool-op-main.mts'
 
@@ -69,8 +71,7 @@ function remoteAnswer(v: unknown): RemoteAnswer | null {
 
 /**
  * Judge a session's findings against the branch worktree and `base`. The scripts import the kernel, so they need its
- * packages: a host without them runs the gate on a pool node (pool-op.mts). There a repro that cannot import would read
- * as "not reproduced" and let the change pass, so no answer is a `fault`, never a note.
+ * packages: a parked host runs the gate on a pool node (pool-op.mts). No answer is a `fault`, never a note.
  */
 export function gateSessionFindings(
   req: ReproGateRequest,
@@ -88,6 +89,7 @@ export function gateSessionFindings(
       tree: 'worktree',
       refs: [base],
       waitForCapacity: true,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
       here: () => gateInChild(req, deps),
       decode: v => {
         const answer = remoteAnswer(v)
@@ -137,7 +139,13 @@ function gateInChild(
   }
 }
 
+/**
+ * The gate itself, for every route. In a worktree without packages no script can import the kernel, which would read as
+ * "not reproduced" and let the change pass: it throws before it judges anything.
+ */
 async function answerFindings(req: ReproGateRequest): Promise<ReproGateAnswer> {
+  if (hostPackagesMissing(req.worktree))
+    throw new Error(`${req.worktree} has no node_modules: no repro can run`)
   const verdict = req.approved ? 'APPROVED' : 'REJECTED'
   const parsed = parseVerdict({
     verdictFileText: JSON.stringify({ verdict, findings: req.findings }),
@@ -176,6 +184,11 @@ async function answerOnNode(
 const invoked = process.argv[1]
 if (process.argv[2] !== undefined) poolOpMain(import.meta.url, answerOnNode)
 else if (invoked && existsSync(invoked) && realpathSync(invoked) === realpathSync(SELF)) {
-  const answer = await answerFindings(JSON.parse(readFileSync(0, 'utf8')) as ReproGateRequest)
-  process.stdout.write(`${JSON.stringify(answer)}\n`)
+  try {
+    const answer = await answerFindings(JSON.parse(readFileSync(0, 'utf8')) as ReproGateRequest)
+    process.stdout.write(`${JSON.stringify(answer)}\n`)
+  } catch (err) {
+    process.stderr.write(`${(err as Error).message}\n`) // the caller quotes the end of it
+    process.exitCode = 1
+  }
 }

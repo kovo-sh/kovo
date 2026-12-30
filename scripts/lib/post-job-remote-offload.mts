@@ -25,17 +25,18 @@
  */
 import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { withFileLockSync } from './file-lock.mts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import type { NodeCapability } from './pool-capabilities.mts'
 import { envLayoutPath, loadPoolConfig } from './pool-registry.mts'
 import { PRIORITY_YIELD_REASON } from './pool-scheduler-priority.mts'
+import { git, OFFLOAD_IDENTITY, snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
 const { poolOffByEnv } = (await import(new URL('../run-batch.mjs', import.meta.url).href)) as {
@@ -50,12 +51,6 @@ const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.met
 const LOCK_RETRY_MS = 50
 const MAX_BUFFER_BYTES = 64 << 20
 const LOCK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-const OFFLOAD_IDENTITY = Object.freeze({
-  GIT_AUTHOR_NAME: 'kovo-post-job-offload',
-  GIT_AUTHOR_EMAIL: 'post-job-offload@kovo.invalid',
-  GIT_COMMITTER_NAME: 'kovo-post-job-offload',
-  GIT_COMMITTER_EMAIL: 'post-job-offload@kovo.invalid',
-})
 
 /** One finished command: exit status (null = signal / spawn error, named in `stderr`) and its output. */
 export interface RunResult {
@@ -187,35 +182,6 @@ function remoteCommand(argv: readonly string[], writes: readonly string[], label
     .join(' ')
   const msg = shellQuote(`post-job offload readback: ${label}`)
   return `${run} && git add -- ${files} && ${id} git commit -q --allow-empty --no-verify -m ${msg}`
-}
-
-function git(cwd: string, args: readonly string[], env: Env): string {
-  const r = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: MAX_BUFFER_BYTES })
-  if (r.status !== 0) {
-    throw new Error(
-      `git ${args.join(' ')} failed: ${String(r.stderr ?? r.error?.message ?? '').trim()}`,
-    )
-  }
-  return String(r.stdout)
-}
-
-/** An unreferenced commit (parent HEAD) holding `cwd`'s working tree as-is: what the command would read locally. */
-export function snapshotWorktree(cwd: string, env: Env): string {
-  const dir = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-offload-index-'))
-  try {
-    const idx = { ...env, GIT_INDEX_FILE: join(dir, 'index') }
-    git(cwd, ['read-tree', 'HEAD'], idx)
-    git(cwd, ['add', '-A', '--', '.'], idx)
-    const tree = git(cwd, ['write-tree'], idx).trim()
-    const head = git(cwd, ['rev-parse', 'HEAD'], env).trim()
-    const msg = 'post-job offload snapshot'
-    return git(cwd, ['commit-tree', tree, '-p', head, '-m', msg], {
-      ...env,
-      ...OFFLOAD_IDENTITY,
-    }).trim()
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
 }
 
 function lastJson(stdout: string): Record<string, unknown> | null {

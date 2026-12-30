@@ -284,7 +284,7 @@ export async function runDagDispatch(opts, host) {
     const launch = (p, o) => executePlan(p, o, { signalTarget: nodeSignals, overrun })
     const run = await runWithTimeoutAutoResume(nodeOpts, {
       planFor,
-      execute: withRequiresPreflight(node, launch, say),
+      execute: withRequiresPreflight(node, launch, say, abortCtl.signal),
       git: defaultSalvageGit,
       isTimeout: r => r.exit === TIMEOUT_EXIT_CODE,
       rescueOf: r => parseJobLog(logOf(r)).rescue,
@@ -293,6 +293,9 @@ export async function runDagDispatch(opts, host) {
       say,
       env,
     }).catch(err => {
+      if (abort.aborted && err?.name === 'AbortError')
+        // while it waited for a node to check `requires` on
+        return { refused: { exit: ABORT_EXIT_CODE, detail: 'aborted' } }
       const refused = requiresRefusalResult(err) // the node fails at $0; any other error propagates
       if (!refused) throw err
       return { refused }

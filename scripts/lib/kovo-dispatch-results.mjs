@@ -275,6 +275,13 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     return r
   }
   const repoRoot = deps.repoRoot ?? job.localWorktree
+  // The formatting commit in `cwd`: the host's identity (its own when git has none configured) and message.
+  const signed = cwd => ({
+    ident: git(cwd, ['config', 'user.email']).stdout
+      ? []
+      : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost'],
+    message: PRE_GATE_OXFMT_MSG,
+  })
   // Host-wide concurrency 1 (job-done-offload.mts): a DAG burst never stacks local oxfmt subprocesses.
   const here = () =>
     withPreGateOxfmtLock(() => {
@@ -316,11 +323,9 @@ export function runPreGateOxfmtAll(job, deps = {}) {
       const allowed = new Set([...plan.drifted, ...md.drifted])
       if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
       if (!mdOk || fmtFailure !== null) return restore('still-failing')
-      const ident = git(wt, ['config', 'user.email']).stdout
-        ? []
-        : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
+      const { ident, message } = signed(wt)
       if (git(wt, ['add', '--', ...changed]).code !== 0) return restore('add-failed')
-      if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', PRE_GATE_OXFMT_MSG]).code !== 0)
+      if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', message]).code !== 0)
         return restore('commit-failed')
       files = changed
       return done(true, null)
@@ -329,7 +334,8 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     return report(here())
   const { branch } = job
   const base = oxfmtBase(job, deps.base)
-  return report(preGateOxfmtOnPool({ repoRoot, branch, base, env, git, say, here }, deps.ports))
+  const asked = { repoRoot, branch, base, env, git, say, signed: () => signed(repoRoot), here }
+  return report(preGateOxfmtOnPool(asked, deps.ports))
 }
 
 export async function runJobDone(argv, deps = {}) {

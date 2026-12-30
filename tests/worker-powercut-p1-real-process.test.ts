@@ -354,3 +354,23 @@ test("G9 real process: a job's stale-ref sweep keeps the branch of a kept job di
   assert.match(run('true').stderr, /KOVO_STALE_JOB_REFS_PRUNED 1/)
   assert.equal(has(keptBranch), false)
 })
+
+test('G9 real process: the sweep also removes what a killed run was shipped, never those of a live or kept one', t => {
+  const { remote, kt, run } = sandbox(t)
+  mkdirSync(kt)
+  const old = String(Date.now() - 3 * HOURS)
+  const [killed, live, kept] = [`${old}-11-aa`, `${old}-22-bb`, `${old}-33-cc`]
+  const sent = (id: string) => ['', '-base', '-x0'].map(s => `refs/kovo-transfer/${id}${s}`)
+  const others = [`refs/kovo-transfer/${Date.now()}-44-dd`, 'refs/kovo-transfer/by-hand']
+  for (const ref of [killed, live, kept].flatMap(sent).concat(others))
+    git(remote, 'update-ref', ref, 'HEAD')
+  git(remote, 'worktree', 'add', '-q', '-b', `kovo-job-${live}`, join(kt, 'live-wt'))
+  git(remote, 'branch', `kovo-job-${kept}`, 'HEAD')
+  mkdirSync(join(kt, 'kovo-remote-KEPT01'))
+  writeFileSync(join(kt, 'kovo-remote-KEPT01', 'out.kept'), `refs/heads/kovo-job-${kept}\n`)
+  const r = run('true')
+  assert.equal(r.out.reason, 'pass', r.stderr)
+  assert.match(r.stderr, /KOVO_STALE_JOB_REFS_PRUNED 3/)
+  const left = git(remote, 'for-each-ref', '--format=%(refname)', 'refs/kovo-transfer').split('\n')
+  assert.deepEqual(left.sort(), [...sent(live), ...sent(kept), ...others].sort())
+})

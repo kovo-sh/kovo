@@ -2,10 +2,9 @@
  * The ONE R3-05 kernel lane (KERNEL-REVIEW-FIRST a): the kovo-dispatch `job-done` hook runs an independent review
  * after a successful `implement` job with `--kernel-review` or `"kernelReview": true`, before the branch may enqueue.
  *   1. Diff `main...agents/<stream>` and number every changed manifest entry, `src/server/kernel/**` path,
- *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane or format-equivalence
- *      proven for every file against main's pinned oxfmt and strict AST logs `KERNEL_REVIEW_SKIP`, as does an
- *      AST-verified pure `Kernel-move: <ticket>` (the checker's verdict: 0 behavioral diffs, 0 demotions) and a lane
- *      whose every file is format- or emit-equivalent (`onlyEquivalentKernelEdits`).
+ *      and the manifest itself. Missing or invalid manifests fail closed. An empty lane logs `KERNEL_REVIEW_SKIP`,
+ *      as does a lane whose every file is format- or emit-equivalent (`onlyEquivalentKernelEdits`: landed code
+ *      decides, never the branch's copy of it).
  *   2. A fresh independent reviewer session (KERNEL_REVIEWER_SETTING, kernel-review-spillover-fallback.mts) reviews
  *      the raw diff and oracle spec, commits a rejecting FP pin, and emits
  *      `KERNEL_REVIEW_VERDICT {...}`. Opus permits one `opus-cyber` hop on a genuine pre-commit exit-42 stop. Pool placement returns commits and stdout. On pass, the host validates the pin and
@@ -61,12 +60,10 @@ import {
   selectKernelReviewer,
 } from './kovo-dispatch-kernel-review-brief.mts'
 import {
-  allKernelFilesFormatEquivalent,
   ensureWorktree,
   onlyEquivalentKernelEdits,
   TRAIN_PARITY_CMD,
   trainParityGap,
-  verifiedKernelMoveTicket,
 } from './kovo-dispatch-kernel-review-gates.mts'
 import {
   branchChangedFiles,
@@ -172,23 +169,9 @@ function reviewChain(job, deps) {
   if (!ensureWorktree(job, { repoRoot, env, spawnSync, exists }))
     return fail('worktree re-attach failed')
   const opts = { cwd: repoRoot, env: ensureKovoTmpEnv(env), encoding: 'utf8', maxBuffer: 64 << 20 }
-  // Format-equivalent lane: the checker's own fail-closed predicate (the one the train counts as covered).
-  if (allKernelFilesFormatEquivalent(job, kernelFiles, { spawnSync, opts })) {
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format-equivalent to pinned oxfmt)`,
-    )
-    return { ok: true, skipped: true, kernelFiles }
-  }
-  const moveTicket = verifiedKernelMoveTicket(job, kernelFiles, { repoRoot, spawnSync, opts })
-  if (moveTicket !== null) {
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (AST-verified pure Kernel-move: ${moveTicket})`,
-    )
-    return { ok: true, skipped: true, kernelFiles }
-  }
   if (onlyEquivalentKernelEdits(job, kernelFiles, { repoRoot, spawnSync, opts })) {
     say(
-      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format- or emit-equivalent)`,
+      `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format-equivalent or emit-equivalent)`,
     )
     return { ok: true, skipped: true, kernelFiles }
   }

@@ -1,7 +1,7 @@
 /**
  * Kernel-check offload (`ho-b4f80b66ddec` Wave 1): the R3-05 checker children (`check-kernel-review.ts`, its
- * widened-manifest re-run, `kernel-format-equivalence.ts`, the kernel fast guard) leave a dispatcher host whose
- * `local` node is disabled for heavy compute, through post-job-remote-offload.mts `runOffloadedPostJobCommand`;
+ * widened-manifest re-run, the kernel fast guard) leave a dispatcher host whose `local` node is disabled for heavy
+ * compute (host-parked.mts `registryParked`), through post-job-remote-offload.mts `runOnPoolNodeAtRef`;
  * every run that stays local holds the host-wide `withLocalPostJobLock(label)` (concurrency 1).
  *
  * A remote run uses the same inputs as the local check:
@@ -34,6 +34,7 @@ import {
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
 } from './merge-infra-verdict.mts'
+import { registryParked } from './host-parked.mts'
 import {
   framedRemoteArgv,
   nodeShellCommand,
@@ -44,7 +45,6 @@ import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import {
-  isLocalNodeDisabled,
   type RunResult,
   runOffloadedPostJobCommand,
   runOnPoolNodeAtRef,
@@ -53,6 +53,7 @@ import {
   type UnplacedCause,
   withLocalPostJobLock,
 } from './post-job-remote-offload.mts'
+import { snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
 /** Inputs a `trusted-host` checker's remote copy must leave unchanged vs `--base`. */
@@ -206,7 +207,9 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       scheduler: s.scheduler,
       say: s.say,
     }
-    if (!isLocalNodeDisabled(undefined, s.env)) {
+    const registry = registryParked(s.env)
+    if (registry.kind === 'unreadable') throw new Error(registry.why)
+    if (registry.kind === 'open') {
       const out = runOffloadedPostJobCommand({ ...command, argv: s.local })
       return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
     }
@@ -233,11 +236,8 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     const head = gitOk(s.cwd, ['rev-parse', '--verify', 'HEAD'], s.env)
     if (!status.ok || !head.ok || !head.out)
       return { where: 'unplaced', cause: 'routing', reason: 'candidate worktree state unreadable' }
-    const out = offloadWithCapacityWait(s, () =>
-      status.out
-        ? runOffloadedPostJobCommand(remote)
-        : runOnPoolNodeAtRef({ ...remote, baseRef: head.out }),
-    )
+    const baseRef = status.out ? snapshotWorktree(s.cwd, s.env) : head.out
+    const out = offloadWithCapacityWait(s, () => runOnPoolNodeAtRef({ ...remote, baseRef }))
     return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
   } catch (err) {
     return {

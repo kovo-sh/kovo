@@ -16,9 +16,10 @@
  * A merge host has neither the formatter nor the parser: there `main`'s copy of this file decides the candidates on one
  * pool node, in one round trip (kernel-format-op.mts through pool-op.mts), and no answer keeps every file behavioral.
  *
- * CLI (dispatcher pre-check): `node scripts/lib/kernel-format-equivalence.ts --base <ref> [--head <ref>]
- * [--root <dir>] [--json] <kernel-file>...` diffs `merge-base(base, head)..head`; exit 0 only when every
- * listed file is format-equivalent, 1 otherwise, 2 on usage errors.
+ * CLI: `node scripts/lib/kernel-format-equivalence.ts --base <ref> [--head <ref>] [--exact-base] [--root <dir>] [--json]
+ * <kernel-file>...` diffs `merge-base(base, head)..head` (`--exact-base`: `base..head`); exit 0 only when every listed file
+ * is format-equivalent, 1 otherwise, 2 on usage errors. Only a dispatcher or merge queue started before pool-op.mts
+ * landed asks this way (its answer comes from `main`, so from this file); the CLI can go once none of those runs.
  */
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -87,12 +88,14 @@ export function main(argv: string[]): number {
   let baseRef: string | null = null
   let headRef = 'HEAD'
   let json = false
+  let exactBase = false
   const files: string[] = []
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
     const value = (): string | null =>
       argv[i + 1] && !argv[i + 1]!.startsWith('--') ? argv[++i]! : null
     if (arg === '--json') json = true
+    else if (arg === '--exact-base') exactBase = true
     else if (arg === '--base') baseRef = value()
     else if (arg === '--head') headRef = value() ?? ''
     else if (arg === '--root') rootDir = resolve(value() ?? '')
@@ -103,11 +106,14 @@ export function main(argv: string[]): number {
   }
   if (!baseRef || !headRef || files.length === 0) {
     process.stderr.write(
-      'usage: kernel-format-equivalence.ts --base <ref> [--head <ref>] [--root <dir>] [--json] <file>...\n',
+      'usage: kernel-format-equivalence.ts --base <ref> [--head <ref>] [--exact-base] [--root <dir>] [--json] <file>...\n',
     )
     return 2
   }
-  const mergeBase = git(rootDir, ['merge-base', baseRef, headRef])
+  const mergeBase = git(
+    rootDir,
+    exactBase ? ['rev-parse', '--verify', `${baseRef}^{commit}`] : ['merge-base', baseRef, headRef],
+  )
   const result = partitionFormatEquivalentKernelFiles({
     rootDir,
     baseRef: mergeBase.ok ? mergeBase.value.trim() : null,

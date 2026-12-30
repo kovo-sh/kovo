@@ -13,6 +13,7 @@ import { createRequire } from 'node:module'
 import type { KernelBehaviourAnswer, KernelBehaviourQuestion } from './kernel-behaviour-op.mts'
 import { KernelCheckUnplacedError } from './kernel-check-offload.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
+import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { type PoolOpPorts, runPoolOp } from './pool-op.mts'
 
 export type StaleImports =
@@ -64,6 +65,7 @@ function askBehaviour(
       tree: 'none',
       refs,
       waitForCapacity: true,
+      timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
       here: () =>
         (
           require('./kernel-behaviour-op.mts') as typeof import('./kernel-behaviour-op.mts')

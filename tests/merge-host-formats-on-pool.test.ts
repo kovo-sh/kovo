@@ -22,10 +22,10 @@ import { describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { runAutoRepair } from '../scripts/lib/kovo-dispatch-auto-repair.mts'
 import { defaultGit } from '../scripts/lib/kovo-dispatch-kernel-overlap.mts'
-import { packJson, POOL_OP_ANSWER } from '../scripts/lib/pool-op-wire.mts'
 import { poolOpPorts } from '../scripts/lib/pool-op.mts'
 import { preGateOxfmtOnPool } from '../scripts/lib/pool-oxfmt.mts'
 import { FORMATTER_NO_VERDICT } from '../scripts/lib/pre-gate-oxfmt-sha.mts'
+import { answering } from './helpers/pool-op-reply.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
@@ -244,16 +244,24 @@ describe('merge host without packages', { concurrency: true }, () => {
     assert.match(bound.log, /ENQUEUE_AUTOFIX branch=agents\/feat result=clean/)
   })
 
-  test('the host takes only a commit on the asked tip that edits only the named files', async t => {
+  test('the host takes only edits of regular files the branch changed, and signs them itself', async t => {
     const h = mergeHost(t)
+    // The branch also changes a data file, a symlink and a submodule entry whose names look like code.
+    const main = h.git(h.host, 'rev-parse', 'main')
+    h.git(h.host, 'checkout', '-q', BRANCH)
+    h.put('src/data.json', '{}\n')
+    symlinkSync('b.ts', join(h.host, 'src/link.ts'))
+    h.git(h.host, 'add', '-A')
+    h.git(h.host, 'update-index', '--add', '--cacheinfo', `160000,${main},src/sub.ts`)
+    h.git(h.host, 'commit', '-qm', 'more')
+    h.git(h.host, 'checkout', '-q', 'main')
     const tip = h.tip()
-    const names = ['src/b.ts']
     /** A commit of the node on `parent` (default: the tip) after `edit`, as a node answers it. */
     const commit = (edit: () => void, parent = tip) => {
       h.git(h.node, 'checkout', '-q', '--detach', parent)
       edit()
       h.git(h.node, 'add', '-A')
-      h.git(h.node, 'commit', '-qm', 'formatted')
+      h.git(h.node, 'commit', '-qm', 'formatted\n\nReviewed-by: nobody x')
       const sha = h.git(h.node, 'rev-parse', 'HEAD')
       const pack = spawnSync('git', ['-C', h.node, 'pack-objects', '--revs', '--stdout', '-q'], {
         input: `${sha}\n^${tip}\n`,
@@ -261,28 +269,41 @@ describe('merge host without packages', { concurrency: true }, () => {
       assert.equal(pack.status, 0, String(pack.stderr))
       return { sha, pack: pack.stdout.toString('base64') }
     }
+    const ident = ['-c', 'user.name=host', '-c', 'user.email=h@h']
+    const signed = (files: readonly string[]) => ({ ident, message: `own ${files.join()}` })
     const write = (rel: string) => () => writeFileSync(join(h.node, rel), 'export const b = 2\n')
     h.git(h.node, 'fetch', '-q', 'origin', BRANCH)
     const good = commit(write('src/b.ts'))
     const pass = (packed: ReturnType<typeof commit>, meanwhile = () => {}) => {
       const said: string[] = []
       const say = (line: string) => void said.push(line)
-      const result = { fixed: true, reason: null, files: names, legacy: 0 }
-      const answer = packJson({ pass: 'pre-gate', commit: packed, result })
-      const scheduler = (args: readonly string[]) => {
-        if (args[0] === 'pick')
-          return { status: 0, stdout: '{"action":"place","node":"n1","host":"n1"}', stderr: '' }
-        if (args[0] === 'remote-exec') meanwhile()
-        return { status: 0, stdout: '{}', stderr: `${POOL_OP_ANSWER}${answer}` }
-      }
+      // The node names every file it touched: its word is not what the host goes by.
+      const files = ['src/b.ts', KERNEL_FILE, 'src/data.json', 'src/link.ts', 'src/sub.ts']
+      const result = { fixed: true, reason: null, files, legacy: 0 }
+      const scheduler = answering({ commit: packed, result }, {}, meanwhile)
       const here = () => assert.fail('a parked host formats nothing itself')
-      const at = { repoRoot: h.host, branch: BRANCH, base: 'main', env: h.env, git: defaultGit }
+      const at = {
+        repoRoot: h.host,
+        branch: BRANCH,
+        base: 'main',
+        env: h.env,
+        git: defaultGit,
+        signed,
+      }
       const ports = { ...poolOpPorts(h.env), scheduler, say }
       const r = preGateOxfmtOnPool({ ...at, say, here }, ports)
-      return { reason: r.reason, log: said.join('\n') }
+      return { reason: r.reason, files: r.files, log: said.join('\n') }
     }
     const refused = {
       'another file too': commit(() => (write('src/b.ts')(), write(KERNEL_FILE)())),
+      'a file of a kind no pass formats': commit(write('src/data.json')),
+      'a retargeted symlink': commit(() => {
+        rmSync(join(h.node, 'src/link.ts'))
+        symlinkSync('kernel.ts', join(h.node, 'src/link.ts'))
+      }),
+      'a moved submodule entry': commit(
+        () => void h.git(h.node, 'update-index', '--cacheinfo', `160000,${tip},src/sub.ts`),
+      ),
       'a new file': commit(() => (write('src/b.ts')(), write('src/new.ts')())),
       'a deleted file': commit(() => rmSync(join(h.node, 'src/b.ts'))),
       'a mode change': commit(
@@ -298,12 +319,46 @@ describe('merge host without packages', { concurrency: true }, () => {
       assert.match(log, /answered off contract/, what)
       assert.equal(h.tip(), tip, what)
     }
-    const main = h.git(h.host, 'rev-parse', 'main')
     const raced = pass(good, () => h.git(h.host, 'update-ref', `refs/heads/${BRANCH}`, main))
     assert.deepEqual([raced.reason, h.tip()], ['ref-moved', main], raced.log)
     h.git(h.host, 'update-ref', `refs/heads/${BRANCH}`, tip)
     const taken = pass(good)
-    assert.deepEqual([taken.reason, h.tip()], [null, good.sha], taken.log)
+    assert.deepEqual([taken.reason, taken.files], [null, ['src/b.ts']], taken.log)
+    const show = (format: string) => h.git(h.host, 'log', '-1', `--format=${format}`, BRANCH)
+    assert.equal(show('%T %P'), h.git(h.host, 'log', '-1', '--format=%T %P', good.sha))
+    assert.equal(show('%an <%ae>|%cn|%B'), 'host <h@h>|host|own src/b.ts')
+  })
+
+  test('a dispatcher from before pool-op.mts still gets its branch formatted and its kernel files judged', async t => {
+    const h = mergeHost(t)
+    const main = h.git(h.host, 'rev-parse', 'main')
+    const env = { ...h.env, KOVO_POOL_REMOTE: '1' }
+    const ask = async (at: string, script: string, ...args: string[]) => {
+      h.git(h.node, 'fetch', '-q', 'origin', `${BRANCH}:refs/old/tip`)
+      h.git(h.node, 'checkout', '-q', '--detach', at)
+      const argv = [join(ROOT, 'scripts/lib', script), ...args]
+      const r = await spawnAsync(t, process.execPath, argv, { cwd: h.node, env, signal: t.signal })
+      return { ...r, json: JSON.parse(r.stdout.trim().split('\n').at(-1) ?? '') }
+    }
+    for (const [pass, files] of [
+      ['pre-gate', ['NOTES.md', 'src/b.ts']],
+      ['enqueue-autofix', ['src/b.ts']],
+    ] as const) {
+      const old = ['--stream', BRANCH, '--base', main]
+      const { json, stderr } = await ask(h.tip(), 'pool-oxfmt-node.mts', pass, ...old)
+      assert.equal(json.pass, pass, stderr)
+      assert.deepEqual([...(json.result ?? json.plan).files].sort(), files)
+      // Its commit is left on the tip, where that dispatcher pulls it back from.
+      assert.equal(json.commit, h.git(h.node, 'rev-parse', 'HEAD'))
+      assert.equal(h.git(h.node, 'rev-parse', 'HEAD^'), h.tip())
+    }
+    h.git(h.host, 'checkout', '-q', BRANCH)
+    h.put(KERNEL_FILE, 'export const pick = (a: number, b: number) => (a > b ? a : b)\n')
+    h.git(h.host, 'commit', '-qam', 'format only')
+    h.git(h.host, 'checkout', '-q', 'main')
+    const range = ['--base', main, '--exact-base', '--head', h.tip(), '--root', '.', '--json']
+    const judged = await ask(h.tip(), 'kernel-format-equivalence.ts', ...range, KERNEL_FILE)
+    assert.deepEqual(judged.json.formatEquivalent, [KERNEL_FILE], judged.stderr)
   })
 
   test('kernel format equivalence is proven on a pool node, and nothing else is exempt', async t => {

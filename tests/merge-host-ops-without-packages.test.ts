@@ -189,7 +189,7 @@ test('with no node free every operation is a typed no verdict: a kernel check th
   assert.equal(none['repro-gate']!.kind, 'fault')
   assert.equal(none['kernel-packet']!.kind, 'unavailable')
   assert.equal(none['lease-caller-gap']!.kind, 'unavailable')
-  assert.equal(none.requires!.kind, 'unreadable')
+  assert.deepEqual([none.requires!.kind, none.requires!.cause], ['no_verdict', 'capacity'])
   for (const op of ['test-reach', 'kernel-tests', 'bl-debt', 'adt-debt', 'file-kinds'])
     assert.equal(none[op]!.kind, 'no_verdict', op)
   for (const op of ['turn0', 'signoff-digest'])

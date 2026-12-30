@@ -28,7 +28,7 @@ import { spawnSync } from 'node:child_process'
 import { ENQUEUE_AUTOFIX_AUTHOR, ENQUEUE_AUTOFIX_SUBJECT } from './dispatch-lease-rules.mts'
 import { moveFormattedBranch } from './formatted-branch-move.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
-import { planAutofixWithTools } from './pool-oxfmt.mts'
+import { type CommitSignature, planAutofixWithTools } from './pool-oxfmt.mts'
 import { formattedAgainst, type FormattedHead } from './pre-gate-oxfmt-sha.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
@@ -44,6 +44,11 @@ const BOT_IDENT = [
   '-c',
   `user.email=${ENQUEUE_AUTOFIX_AUTHOR.email}`,
 ]
+/** The bot commit of `files`, made here or from a pool node's tree. */
+const signed = (files: readonly string[]): CommitSignature => ({
+  ident: BOT_IDENT,
+  message: `${ENQUEUE_AUTOFIX_SUBJECT}: oxfmt ${files.length} file(s) before enqueue\n\n${CO_AUTHOR}\n`,
+})
 
 export type EnqueueAutofixResult =
   | { kind: 'clean'; sha: string }
@@ -92,9 +97,9 @@ function planEdits(wt: string, main: string, tip: string, i: PlanDeps): AutofixP
     .split('\0')
     .filter(p => p && format.has(p))
   if (files.length === 0) return { kind: 'planned', commit: null, files }
-  const message = `${ENQUEUE_AUTOFIX_SUBJECT}: oxfmt ${files.length} file(s) before enqueue\n\n${CO_AUTHOR}\n`
+  const { ident, message } = signed(files)
   gitOut(git, wt, ['add', '--', ...files], 'git add')
-  gitOut(git, wt, [...BOT_IDENT, 'commit', '--no-verify', '-q', '-m', message], 'git commit')
+  gitOut(git, wt, [...ident, 'commit', '--no-verify', '-q', '-m', message], 'git commit')
   const commit = gitOut(git, wt, ['rev-parse', 'HEAD'], 'rev-parse HEAD')
   if (commit === tip) throw new Error('git commit left HEAD at the tip')
   return { kind: 'planned', commit, files }
@@ -121,7 +126,7 @@ function autofix(i: EnqueueAutofixInput): EnqueueAutofixResult {
       { repoRoot: i.repoRoot, sha, env: i.env, git: i.git, prefix: 'kovo-enqueue-autofix-' },
       (wt, env) => planAutofix(wt, main, sha, { ...i, env }),
     )
-  const run = planAutofixWithTools({ ...i, tip: sha, base: main, here })
+  const run = planAutofixWithTools({ ...i, tip: sha, base: main, signed, here })
   if (run.kind === 'no_verdict') return { kind: 'no-verdict', sha, reason: run.reason }
   const plan = run.value
   if ('failed' in plan) return { kind: 'skipped', sha, reason: formatWorktreeAddFailure(plan) }

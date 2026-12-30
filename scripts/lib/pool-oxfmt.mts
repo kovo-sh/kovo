@@ -1,8 +1,9 @@
 /**
  * Formatting a finished branch for a host without a formatter: one pool node runs the pass a worker runs after its job
  * (pool-oxfmt-node.mts, `main`'s copy, in a checkout of the branch tip) and answers with its commit as a git pack
- * (pool-op.mts). The host needs no checkout: it takes the commit only when it sits directly on the asked tip and edits
- * only files the pass names, and then moves the branch.
+ * (pool-op.mts). The host needs no checkout. It takes only the tree of that commit, and only when the commit sits
+ * directly on the asked tip and edits nothing but regular files the pass formats among those the branch changed (a list the
+ * host makes itself). It then commits that tree under its own name and message and moves the branch.
  *
  * No node, a lost transport or an off-contract answer is `no_verdict`: never "clean", never the branch's fault.
  */
@@ -11,7 +12,9 @@ import type { AutofixPlan } from './enqueue-autofix.mts'
 import { moveFormattedBranch } from './formatted-branch-move.mts'
 import type { PreGateOxfmtResult } from './kovo-dispatch-results.mjs'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { isEligible } from './oxfmt-eligible.mts'
 import { type PoolOpAnswer, type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
+import { isFormattedMarkdown } from './pre-gate-markdown-fmt.mts'
 import { FORMATTER_NO_VERDICT } from './pre-gate-oxfmt-sha.mts'
 
 type Env = Record<string, string | undefined>
@@ -34,16 +37,8 @@ export interface PackedCommit {
 }
 /** What a node answers; `commit: null` = the pass changed nothing. */
 export type FormatAnswer =
-  | {
-      readonly pass: 'pre-gate'
-      readonly commit: PackedCommit | null
-      readonly result: PreGateOxfmtResult
-    }
-  | {
-      readonly pass: 'enqueue-autofix'
-      readonly commit: PackedCommit | null
-      readonly plan: AutofixPlan
-    }
+  | { readonly commit: PackedCommit | null; readonly result: PreGateOxfmtResult }
+  | { readonly commit: PackedCommit | null; readonly plan: AutofixPlan }
 
 interface BranchFormat {
   readonly repoRoot: string
@@ -54,17 +49,31 @@ interface BranchFormat {
   readonly env: Env
   readonly git: Git
   readonly say: (line: string) => void
+  /** The identity (`git -c` flags) and message of the formatting commit of `files`. */
+  readonly signed: (files: readonly string[]) => CommitSignature
+}
+export interface CommitSignature {
+  readonly ident: readonly string[]
+  readonly message: string
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null
-const isPaths = (v: unknown): v is string[] =>
-  Array.isArray(v) && v.every(f => typeof f === 'string')
 
+const FORMATS: Readonly<Record<FormatPass, (path: string) => boolean>> = {
+  'pre-gate': path => isEligible(path) || isFormattedMarkdown(path),
+  'enqueue-autofix': isEligible,
+}
+const REGULAR_FILE = ['100644', '100755']
+
+interface TakenCommit {
+  readonly sha: string
+  readonly files: readonly string[]
+}
 /**
- * The sha of an answered `commit` that is here now, sits directly on `i.tip` and only edits files in `named` (no add,
- * delete or mode change); null for any other.
+ * The host's own commit of an answered formatting `commit`, and the files it edits; null when the answered one does not sit
+ * directly on `i.tip` or does anything but edit regular files that `base...tip` changed and `pass` formats.
  */
-function takeCommit(i: BranchFormat, commit: unknown, named: readonly string[]): string | null {
+function takeCommit(i: BranchFormat, pass: FormatPass, commit: unknown): TakenCommit | null {
   if (!isRecord(commit)) return null
   const { sha, pack } = commit
   if (typeof sha !== 'string' || !SHA_RE.test(sha) || typeof pack !== 'string') return null
@@ -73,19 +82,29 @@ function takeCommit(i: BranchFormat, commit: unknown, named: readonly string[]):
     input: Buffer.from(pack, 'base64'),
   })
   if (unpack.status !== 0) return null
-  const parents = i.git(i.repoRoot, ['rev-list', '--parents', '-n', '1', sha])
-  if (parents.code !== 0 || parents.stdout.trim() !== `${sha} ${i.tip}`) return null
-  const diff = ['diff-tree', '-r', '-z', '--raw', '--no-renames', i.tip, sha]
-  const raw = i.git(i.repoRoot, diff)
+  const read = (...args: string[]): string | null => {
+    const r = i.git(i.repoRoot, args)
+    return r.code === 0 ? r.stdout : null
+  }
+  if (read('rev-list', '--parents', '-n', '1', sha)?.trim() !== `${sha} ${i.tip}`) return null
+  const range = `${i.base}...${i.tip}`
+  const changed = read('diff', '--name-only', '-z', '--no-renames', '--diff-filter=d', range)
+  const raw = read('diff-tree', '-r', '-z', '--raw', '--no-renames', i.tip, sha)
+  if (changed === null || raw === null) return null
+  const mayEdit = new Set(changed.split('\0').filter(FORMATS[pass]))
   // `:<old mode> <new mode> <old blob> <new blob> <status>` NUL `<path>` NUL
-  const fields = raw.stdout.split('\0').filter(f => f.trim())
-  if (raw.code !== 0 || fields.length === 0 || fields.length % 2 !== 0) return null
+  const fields = raw.split('\0').filter(f => f.trim())
+  if (fields.length === 0 || fields.length % 2 !== 0) return null
   const edits = fields.every((field, n) => {
-    if (n % 2 === 1) return named.includes(field)
-    const [from, to, , , status] = field.trim().slice(1).split(' ')
-    return status === 'M' && from === to
+    if (n % 2 === 1) return mayEdit.has(field)
+    const [from = '', to, , , status] = field.trim().slice(1).split(' ')
+    return status === 'M' && from === to && REGULAR_FILE.includes(from)
   })
-  return edits ? sha : null
+  if (!edits) return null
+  const files = fields.filter((_, n) => n % 2 === 1)
+  const { ident, message } = i.signed(files)
+  const own = read(...ident, 'commit-tree', `${sha}^{tree}`, '-p', i.tip, '-m', message)?.trim()
+  return own && SHA_RE.test(own) ? { sha: own, files } : null
 }
 
 /** Ask one pool node for `pass` on `i.tip`; `here` is the same pass on a host that is not parked. */
@@ -106,7 +125,7 @@ function formatBranch<O>(
       waitForCapacity: true,
       timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
       here: i.here,
-      decode: v => (isRecord(v) && v.pass === pass ? decode(v) : null),
+      decode: v => (isRecord(v) ? decode(v) : null),
     },
     ports,
   )
@@ -120,11 +139,10 @@ export function planAutofixWithTools<P>(
     if (!isRecord(plan)) return null
     if (plan.kind === 'stopped')
       return typeof plan.reason === 'string' ? { kind: 'stopped', reason: plan.reason } : null
-    if (plan.kind !== 'planned' || !isPaths(plan.files)) return null
-    const { files } = plan
-    if (commit === null) return plan.commit === null ? { kind: 'planned', commit, files } : null
-    const sha = takeCommit(i, commit, files)
-    return sha === null ? null : { kind: 'planned', commit: sha, files }
+    if (plan.kind !== 'planned') return null
+    if (commit === null) return plan.commit === null ? { kind: 'planned', commit, files: [] } : null
+    const taken = takeCommit(i, 'enqueue-autofix', commit)
+    return taken && { kind: 'planned', commit: taken.sha, files: [...taken.files] }
   }
   const ports = { ...poolOpPorts(i.env), say: i.say }
   return formatBranch<P | AutofixPlan>('enqueue-autofix', i, decode, ports)
@@ -149,15 +167,15 @@ export function preGateOxfmtOnPool(
   const at = { ...i, tip, base }
   const decode = ({ result, commit }: Record<string, unknown>): PreGateAnswer | null => {
     if (!isRecord(result) || typeof result.fixed !== 'boolean') return null
-    const { fixed, reason, files = [], legacy = 0 } = result
-    if (!isPaths(files) || !Number.isSafeInteger(legacy)) return null
+    const { fixed, reason, legacy = 0 } = result
+    if (!Number.isSafeInteger(legacy)) return null
     if (reason !== null && typeof reason !== 'string') return null
     // Fixed exactly when a commit came with it, and "not fixed" always says why.
     if (fixed !== (commit !== null) || fixed !== (reason === null)) return null
-    const clean = { fixed, reason, files, legacy: legacy as number }
-    if (commit === null) return { result: clean, commit }
-    const sha = takeCommit(at, commit, files)
-    return sha === null ? null : { result: clean, commit: sha }
+    const said = { fixed, reason, legacy: legacy as number }
+    if (commit === null) return { result: { ...said, files: [] }, commit }
+    const taken = takeCommit(at, 'pre-gate', commit)
+    return taken && { result: { ...said, files: taken.files }, commit: taken.sha }
   }
   const here = (): PreGateAnswer => ({ result: i.here(), commit: null })
   const run = formatBranch('pre-gate', { ...at, here }, decode, ports)

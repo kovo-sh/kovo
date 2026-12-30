@@ -9,20 +9,30 @@
  *    branch it formats or judges (also when a room asks from its own worktree). `tree` names the commit it reads as its
  *    working tree, `refs` the other commits it reads; all of them ship as `--extra-ref`.
  *
+ * An answer names its question (pool-op-wire.mts `PoolOpReply`): one from another operation, other code, another working
+ * tree or another request is refused here, so no caller checks that itself.
+ *
  * There is no fallback: no node, an unreachable node, a crash, or an answer that does not decode is `no_verdict`, an
  * infrastructure fault. Callers never read it as clean and never blame a branch for it.
  */
 import { spawnSync } from 'node:child_process'
 import { hostParked } from './host-parked.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
-import { packJson, POOL_OP_ANSWER, type PoolOpRequest, unpackJson } from './pool-op-wire.mts'
+import {
+  packJson,
+  POOL_OP_ANSWER,
+  type PoolOpReply,
+  type PoolOpRequest,
+  questionId,
+  unpackJson,
+} from './pool-op-wire.mts'
 import { poolServesRepo, type WaitClock, wallClock } from './post-job-placement.mts'
 import {
   runOnPoolNodeAtRef,
   type SchedulerSpawn,
-  snapshotWorktree,
   spawnPoolScheduler,
 } from './post-job-remote-offload.mts'
+import { snapshotWorktree } from './worktree-snapshot.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -71,7 +81,7 @@ export interface PoolOp<O> {
   readonly tree: 'worktree' | 'none' | { readonly commit: string }
   /** Commits the operation reads besides `tree`. */
   readonly refs: readonly string[]
-  /** `false`: an advisory answer is not worth waiting for a busy pool. */
+  /** `false`: a busy pool is answered at once (the answer is only advisory, or the caller waits itself). */
   readonly waitForCapacity: boolean
   /** Its own wall clock, for an operation that is a whole check (default `POOL_OP_TIMEOUT_MS`). */
   readonly timeoutMs?: number
@@ -131,12 +141,13 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
     const refs = [...new Set([...(tree ? [tree] : []), ...op.refs])]
       .map(r => commitOf(op.repo, r, env))
       .filter(sha => sha !== baseRef)
-    const request: PoolOpRequest = { tree, input: op.input }
+    const packed = packJson({ tree, input: op.input } satisfies PoolOpRequest)
+    const asked: Asked = { script: op.script, code: baseRef, tree, question: questionId(packed) }
     const run = {
       label: op.label,
       cwd: op.repo,
       baseRef,
-      argv: [process.execPath, op.script, packJson(request)],
+      argv: [process.execPath, op.script, packed],
       writes: [],
       jobKind: POOL_OP_JOB_KIND,
       requiredCap: null,
@@ -154,15 +165,18 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
     if (out.where === 'unplaced')
       return noVerdict(out.cause === 'capacity' ? 'capacity' : 'fault', out.reason)
     if (out.where === 'local') return noVerdict('fault', 'the pool command ran on this host')
-    return answerOf(op, out.node, out.result)
+    return answerOf(op, asked, out.node, out.result)
   } catch (err) {
     return noVerdict('fault', `${op.label}: ${(err as Error).message}`)
   }
 }
 
+type Asked = Omit<PoolOpReply, 'value'>
+
 /** The decoded answer line of a finished run. `remote-exec --json` routes the command's stdout to its stderr. */
 function answerOf<O>(
   op: PoolOp<O>,
+  asked: Asked,
   node: string,
   r: { readonly status: number | null; readonly stdout: string; readonly stderr: string },
 ): PoolOpAnswer<O> {
@@ -176,7 +190,11 @@ function answerOf<O>(
   }
   const line = lines.findLast(l => l.startsWith(POOL_OP_ANSWER))
   if (line === undefined) return noVerdict('fault', `${op.label} on ${node} printed no answer`)
-  const value = op.decode(unpackJson(line.slice(POOL_OP_ANSWER.length).trim()))
+  const reply = (unpackJson(line.slice(POOL_OP_ANSWER.length).trim()) ?? {}) as Partial<PoolOpReply>
+  const foreign = (Object.keys(asked) as (keyof Asked)[]).filter(k => reply[k] !== asked[k])
+  if (foreign.length > 0)
+    return noVerdict('fault', `${op.label} on ${node} answered another ${foreign.join(', ')}`)
+  const value = op.decode(reply.value)
   return value === null
     ? noVerdict('fault', `${op.label} on ${node} answered off contract`)
     : { kind: 'answered', value }
