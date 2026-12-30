@@ -223,6 +223,7 @@ export interface SealedRoundSource {
   readonly mints: ReadonlyMap<string, { readonly kind: string }>
   readonly oobMints: readonly unknown[]
   readonly browserExecNonces: readonly unknown[]
+  readonly webauthnMints: readonly unknown[]
   readonly exchanges: readonly RecordedProveExchange[]
   readonly proveCalls: readonly ProveCallRecord[]
   readonly settleSeries: readonly SettleSeriesRecord[]
@@ -240,7 +241,10 @@ const decodesToRead = (ex: RecordedProveExchange): boolean =>
   }).isReadOperation
 
 /** The host mint ledgers of a round. */
-export type RoundMintSource = Pick<SealedRoundSource, 'mints' | 'oobMints' | 'browserExecNonces'>
+export type RoundMintSource = Pick<
+  SealedRoundSource,
+  'mints' | 'oobMints' | 'browserExecNonces' | 'webauthnMints'
+>
 
 /** Kinds of every host mint of the round (a composite mint's arms name the script's own mint call). */
 export function roundMintKindsOf(state: RoundMintSource): ReadonlySet<string> {
@@ -249,6 +253,7 @@ export function roundMintKindsOf(state: RoundMintSource): ReadonlySet<string> {
   )
   if (state.oobMints.length > 0) mintKinds.add('oobCanary')
   if (state.browserExecNonces.length > 0) mintKinds.add('browserExecNonce')
+  if (state.webauthnMints.length > 0) mintKinds.add('webauthnKeypair')
   return mintKinds
 }
 

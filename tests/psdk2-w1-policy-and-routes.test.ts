@@ -110,7 +110,7 @@ function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts
   return sealedRoundFactsOf(
     {
       mints: new Map(mints.map((kind, i) => [`h${i}`, { kind }])),
-      ...{ oobMints: [], browserExecNonces: [], settleSeries: [], exchanges },
+      ...{ oobMints: [], browserExecNonces: [], webauthnMints: [], settleSeries: [], exchanges },
       proveCalls: [
         {
           ...{ probe: idOf('probe') ?? 'none', control: idOf('control'), setup: null },
