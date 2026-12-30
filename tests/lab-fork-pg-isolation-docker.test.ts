@@ -361,9 +361,9 @@ test(
     // The app whose fork this is: the stack closes around it, over the live network's own id.
     const app = `kovo-lab-app-${runId}`
     const appLabels = [...labels, '--label', 'dev.kovo.service=app']
-    const launch = ['run', '-d', '--pull=never', '--name', app, '--network', liveNet, ...hardened]
+    const launch = ['run', '-d', ...appLabels, '--pull=never', '--name', app, '--network', liveNet]
     const appId = (
-      await docker([...launch, ...appLabels, '--', RELAY_IMAGE, 'sleep', '600'], signal)
+      await docker([...launch, ...hardened, '--', RELAY_IMAGE, 'sleep', '600'], signal)
     ).trim()
     const networkId = await networkIdOf(docker, liveNet, signal)
     const primary = { name: app, id: appId }

@@ -639,10 +639,20 @@ import { closeStack } from ${JSON.stringify(srcUrl('lab/lab-fork-stack-closure.t
 import { ContainerSupervisor } from ${JSON.stringify(srcUrl('sandbox/container-supervisor.ts'))}
 import { HERMETIC_READS } from ${JSON.stringify(helper)}
 const run = promisify(execFile)
+// The kill leaves a docker command that still runs alive, and its container would come after the recovery: once the commit
+// is through, none starts and the others end before the parent hears of it.
+const running = new Set()
+let committed = false
 const docker = async (args) => {
-  if (args.some(arg => arg.startsWith('kovo-lab-volclone-'))) await new Promise(() => {})
-  const { stdout } = await run('docker', args, { maxBuffer: Infinity })
-  if (args[0] === 'commit') console.log(args.at(-1))
+  if (committed || args.some(arg => arg.startsWith('kovo-lab-volclone-'))) await new Promise(() => {})
+  const command = run('docker', args, { maxBuffer: Infinity })
+  running.add(command)
+  const { stdout } = await command.finally(() => running.delete(command))
+  if (args[0] === 'commit') {
+    committed = true
+    await Promise.allSettled(running)
+    console.log(args.at(-1))
+  }
   return stdout
 }
 setInterval(() => {}, 1000)
