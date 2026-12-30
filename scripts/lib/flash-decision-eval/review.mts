@@ -145,6 +145,7 @@ export function tier2Decision(id: string, itemId: string): DecisionPoint {
   const offer: VerdictOffer = {
     labels: labelsOf(draw),
     operation: reviewedOperationOf(snapshot),
+    effectPlane: 'state',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   }
   const open = item.expected === 'open'

@@ -137,6 +137,7 @@ function actorOwnsRestrictedRecord(
     case 'cross_principal_auth_material':
       return isCertainOwner(preWriteOwner.actor)
     case 'same_entity_same_operation_restricted':
+    case 'unescaped_stored_sink':
     case 'explicit_read_grant_or_write_only':
     case 'narrower_dedicated_surface':
     case 'other_operation_kind_only':

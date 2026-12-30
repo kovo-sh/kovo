@@ -32,7 +32,8 @@
  *     write, whatever its own body echoes, so it is reviewed from source alone (Tier 3), never as Tier 2. Only a sensor's
  *     `db_row_mutation` upgrades it. An access-control write that only the prober's own readback shows is one too: a route
  *     that ignores the id it was sent and writes the caller's own row looks the same. A claim on a sink (`effectPlane: 'sink_boundary'`) is never more than this: neither
- *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing.
+ *     its answer nor a changed row shows that the input reached the sink, and an unchanged row refutes nothing. The one
+ *     exception is `stored_sink_execution`: the host itself saw the stored input run (`isOutrankedStoredExecution`).
  *     A claim on a cross-site page (`'cross_site_boundary'`) keeps every refusal of a state claim, and what is left of it is
  *     never more than this either: a same-site write or read shows no cross-site one.
  *
@@ -52,6 +53,7 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { RouteEffectPlane } from '../coding-prove/oracle-spec-row-helpers.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
+import { isOutrankedStoredExecution } from '../leads/stored-sink-outranked-writer.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
@@ -108,13 +110,21 @@ export interface LiveEffectByScope {
   readonly access_control: AccessEffect
   readonly not_access_control: never
 }
+/** One user's stored input the host saw run as script in the browser of a principal who outranks that user. */
+export interface StoredSinkExecutionWitness {
+  readonly kind: 'stored_sink_execution'
+  /** The viewer's page load. */
+  readonly probeExchangeId: string
+}
 /**
  * The plane is its own axis, whatever the scope: a row or a body shows neither what reached a sink nor what another site's
- * page drove, so only a claim on `state` has a live effect.
+ * page drove, so a claim on a sink has a live effect only where the host saw the sink itself run.
  */
 export type LiveEffectOn<S extends FactScope, P extends RouteEffectPlane> = P extends 'state'
   ? LiveEffectByScope[S]
-  : never
+  : P extends 'sink_boundary'
+    ? StoredSinkExecutionWitness
+    : never
 /** The witnesses that carry a Tier 2 review. */
 export type LiveEffectWitness = LiveEffectOn<FactScope, RouteEffectPlane>
 export type ServedOnlyWitness = Extract<SealedEffectWitness, { kind: 'served_only' }>
@@ -164,7 +174,7 @@ export type ThinWireSettlement =
 type ObtainedSettlement =
   | {
       readonly kind: 'obtained'
-      readonly effect: AccessEffect
+      readonly effect: AccessEffect | StoredSinkExecutionWitness
       readonly bearing: DbEffectBearing
     }
   | Exclude<ThinWireSettlement, { readonly kind: 'live_effect' }>
@@ -358,6 +368,7 @@ function claimedEffectOf(
   snapshot: KernelInputSnapshotV1,
   { effect, bearing }: Extract<ObtainedSettlement, { readonly kind: 'obtained' }>,
 ): ThinWireSettlement {
+  if (effect.kind === 'stored_sink_execution') return { kind: 'live_effect', effect, bearing }
   const { scope, plane } = claimAxesOf(snapshot)
   const { probeExchangeId } = effect
   const status = probeOf(snapshot)?.status
@@ -465,6 +476,12 @@ function obtainedEffectOf(
   const { plane } = claimAxesOf(snapshot)
   switch (plane) {
     case 'sink_boundary':
+      if (isOutrankedStoredExecution(snapshot))
+        return {
+          kind: 'obtained',
+          effect: { kind: 'stored_sink_execution', probeExchangeId: probe.exchangeId },
+          bearing: 'fact_not_decisive',
+        }
       return mayStandOnSource(snapshot, probe) || provesLanding(witness, effects)
         ? servedOnlyOf(probe.exchangeId, probe.status)
         : notServed()

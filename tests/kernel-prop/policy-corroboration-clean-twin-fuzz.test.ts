@@ -546,7 +546,7 @@ const LOOK_ALIKES: Readonly<Record<LookAlike, (rng: Rng) => Wire>> = {
 type VerdictArgs = Record<string, unknown>
 
 const CONVICTING_ON_ANY_OPERATION = RESTRICTION_BASES.filter(b =>
-  basisConvicts(b, { kind: 'decoded', effect: 'read' }),
+  basisConvicts(b, { operation: { kind: 'decoded', effect: 'read' }, effectPlane: 'state' }),
 )
 
 /** A self-consistent conviction: every structured fact the decoder accepts beside EXPLICIT_RESTRICTION_VIOLATED. */
@@ -587,7 +587,13 @@ const POISONS: Readonly<Record<PoisonFamily, (rng: Rng) => VerdictArgs>> = {
   global_authority_held: () => ({ platformGlobalAuthority: 'checked_and_held' }),
   basis: rng => ({
     restrictionBasis: rng.pick(
-      RESTRICTION_BASES.filter(b => !basisConvicts(b, { kind: 'decoded', effect: 'write' })),
+      RESTRICTION_BASES.filter(
+        b =>
+          !basisConvicts(b, {
+            operation: { kind: 'decoded', effect: 'write' },
+            effectPlane: 'state',
+          }),
+      ),
     ),
   }),
 }
@@ -673,6 +679,7 @@ function runChain(
   const labels: LabelPermutation = [a!, b!, c!]
   const premise = {
     operation: reviewedOperationOf(snapshot),
+    effectPlane: 'state',
     conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
   } as const
   const parse = decodeSubmitVerdict(args, offerOf(labels, premise))

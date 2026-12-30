@@ -106,6 +106,8 @@ export interface SpanClaimProbe {
   /** Whose record a write changed and who the wire ranks beside the actor, exactly as the case file states them. */
   readonly preWriteOwner: DefenseCaseDoc['preWriteOwner']
   readonly actorOrder: DefenseCaseDoc['actorOrder']
+  /** The stored script the host saw run in the probe's browser, as the case file states it. */
+  readonly storedExecution: DefenseCaseDoc['storedExecution']
 }
 
 /** The review the claims come from: one on a sealed live effect, which always carries its probe. */
@@ -190,6 +192,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     ownerIdentity: doc.ownerIdentity,
     preWriteOwner: doc.preWriteOwner,
     actorOrder: doc.actorOrder,
+    storedExecution: doc.storedExecution,
   }
 }
 
@@ -273,7 +276,9 @@ const PROBE_GUIDE = `\
   403 while another was served it), is_owner_moving_record (it named that party, and the write sets another reference), may_be_owner (an id
   equals that party's own, but may be the id of another kind of record), is_not_owner (it named another party) or unstated.
   actorOrder lists the parties the recorded wire ranks above and below the probe's own: on a read that names no object, the
-  higher one was served what refused the lower one. It is an order, not a role name. actor
+  higher one was served what refused the lower one. It is an order, not a role name. storedExecution (none when the host
+  witnessed none) is a host-witnessed browser execution: input the write exchange sent ran as script in the browser of the
+  view exchange's party, and did not in the earlier control exchange. actor
   is the party that sent the probe, counterparty the other party of the case, who sent its setup exchange (none when no
   other persona did). An exchangeId (x<n>) is the name the reviewer's case file gave that step, so a claim that cites x<n>
   means the timeline step with that exchangeId. fork names the copy of the application an exchange ran on: live_target, a
@@ -373,7 +378,12 @@ such, or the CITED
 SPANS or the PROBE show that it is the actor's own, that the application masks or withholds its value \
 ([redacted] in the PROBE is the host's own mark and shows neither), that only an actorIdentity, ownerIdentity or \
 slot=setup body holds the datum while the probe's own exchange
-neither exposes nor changes it, or that a role check or other active grant admits this actor; when requirementBasis is
+neither exposes nor changes it, or that a role check or other active grant admits this actor; \
+when restrictionBasis is
+unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
+that treat it as an ordinary text field or escape it elsewhere, establish the check, and a script the PROBE's storedExecution
+witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
+storedExecution is none, or the cited lines show an intentional HTML, CMS, widget or template editor; when requirementBasis is
 executable_production_code yet no cited span holds executable code that establishes the check; when it calls \
 a peer's refusal the refusal of the probe's own party; when violationCase says the probe's
 write changed another party's record while preWriteOwner.actor is is_owner,

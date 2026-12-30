@@ -589,6 +589,8 @@ function decideLead(
       bearing: settled.bearing,
       premise: {
         operation: reviewedOperationOf(snapshot),
+        effectPlane:
+          settled.effect.kind === 'stored_sink_execution' ? 'stored_sink_execution' : 'state',
         conflictingDenials: conflictingDenialsOf(
           factScopeOf(kisOracleIdentityOf(snapshot)),
           doc.observedDenials,

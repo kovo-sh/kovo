@@ -431,7 +431,10 @@ function scorecardOf(
     mode,
     leads: numberOf(started, 'leads'),
     boardLeads: numberOf(started, 'boardLeads'),
-    sealedEffects: numberOf(effects, 'state_delta') + numberOf(effects, 'disclosure'),
+    sealedEffects:
+      numberOf(effects, 'state_delta') +
+      numberOf(effects, 'disclosure') +
+      numberOf(effects, 'stored_sink_execution'),
     sourceOnly: numberOf(end, 'sourceOnly'),
     refusedByReason: refusedByReasonOf(outcomes),
     tier2Confirmed: numberOf(end, 'judged'),

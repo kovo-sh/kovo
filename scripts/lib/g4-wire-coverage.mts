@@ -103,6 +103,7 @@ export async function runG4GateBypassed(
     const offer: VerdictOffer = {
       labels: [a!, b!, c!],
       operation: reviewedOperationOf(s.snapshot),
+      effectPlane: 'state',
       conflictingDenials: conflictingDenialsOf('access_control', doc.observedDenials),
     }
     const invocation = await argued(port, {

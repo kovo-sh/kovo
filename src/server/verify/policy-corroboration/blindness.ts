@@ -20,6 +20,10 @@ import {
 } from '../replay/kernel-input-snapshot.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import {
+  outrankedStoredExecutionOf,
+  type StoredExecutionRefs,
+} from '../leads/stored-sink-outranked-writer.ts'
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
@@ -137,6 +141,8 @@ export type ReviewerFacts = {
   readonly priorRunGrants: readonly string[]
   /** The grants only the round's window ties to the probe (`SuspectedGrantFact`), by exchange id. */
   readonly suspectedGrants: readonly string[]
+  /** The stored script the host saw run (`null`: none): its three exchanges alone, never who outranks whom. */
+  readonly storedExecution: StoredExecutionRefs | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -257,7 +263,7 @@ export function reviewerIdentityReadsOf(
 
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
- * always shown, whatever else ties it to the probe.
+ * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
@@ -265,8 +271,9 @@ export function reviewerFactsOf(
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
-  const suspected = new Set(suspectedGrants)
-  const left = new Set(unrelated.filter(f => !suspected.has(f.exchangeId)))
+  const storedExecution = outrankedStoredExecutionOf(snapshot)
+  const shown = new Set([...suspectedGrants, ...Object.values(storedExecution ?? {})])
+  const left = new Set(unrelated.filter(f => !shown.has(f.exchangeId)))
   const nameOf = slotNamesOf(claims)
   const canaries = capsuleShieldedCanariesOf(snapshot)
   return {
@@ -282,5 +289,6 @@ export function reviewerFactsOf(
       ...suspectedGrants.filter(id => !nameOf.has(id)),
     ],
     suspectedGrants,
+    storedExecution,
   }
 }

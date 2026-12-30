@@ -116,8 +116,23 @@ export interface DefenseCaseDoc {
   readonly actorOrder: CaseActorOrder
   /** The case file's own tokens (`x<n>`) of the grants only the round's window ties to the probe. */
   readonly suspectedGrants: readonly string[]
+  /** `none`: the host witnessed no stored script running in a browser. */
+  readonly storedExecution: CaseStoredExecution | 'none'
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
   readonly siblingSpans: SymmetricSiblingSpanPool
+}
+
+/** Input one party stored that ran as script in another's browser: a host-witnessed fact, in the case file's own tokens. */
+export interface CaseStoredExecution {
+  readonly write: CaseExecutionStep
+  /** The page load that ran it. */
+  readonly view: CaseExecutionStep
+  /** The same party's earlier load of the page, which ran nothing. */
+  readonly control: string
+}
+interface CaseExecutionStep {
+  readonly exchangeId: string
+  readonly party: CaseParty
 }
 
 export interface CasePreWriteOwner {
@@ -391,6 +406,12 @@ function caseDocOf(
       name: redact(name, secrets),
       value: redact(value, secrets),
     }))
+  const executionStepOf = (id: string): CaseExecutionStep => {
+    const at = facts.findIndex(f => f.exchangeId === id)
+    if (at < 0) throw new Error('A witnessed stored execution names an exchange its capsule lacks.')
+    return { exchangeId: `x${at + 1}`, party: partyOf(facts[at]!) }
+  }
+  const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const suspected = new Set(reviewed.suspectedGrants)
   // A multiplexed lead's route already ends in its `#<opId>`.
@@ -437,6 +458,14 @@ function caseDocOf(
       below: shuffled(rank.below.map(partyOfPersona), draw),
     },
     suspectedGrants: facts.flatMap((f, i) => (suspected.has(f.exchangeId) ? [`x${i + 1}`] : [])),
+    storedExecution:
+      ran === null
+        ? 'none'
+        : {
+            write: executionStepOf(ran.write),
+            view: executionStepOf(ran.probe),
+            control: executionStepOf(ran.control).exchangeId,
+          },
     siblingSpans: NO_SIBLING_SPANS,
   }
 }

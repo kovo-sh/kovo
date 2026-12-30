@@ -230,10 +230,11 @@ export function convictedKeysOf(session: Tier2JudgedSession): ReadonlySet<string
  */
 function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   const { trace } = session.graph
-  const { state_delta, disclosure, db_row, opaque_bytes } = summary.effects
+  const { state_delta, disclosure, stored_sink_execution, db_row, opaque_bytes } = summary.effects
   const { consistent, contradicted, not_established, decode_failed } = summary.spanClaims
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
+  trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
     summary.effects.admin_equals_member_identical_body,

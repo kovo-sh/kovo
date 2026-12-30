@@ -36,9 +36,11 @@ export type ReviewedOperation =
  *   - `any_operation`: always;
  *   - `write_operation`: never beside a probe the host decoded as a read (a restriction on writing an entity says nothing
  *     about reading it);
+ *   - `stored_sink_execution`: only on a review of a stored script the host saw run (`ReviewPremise.effectPlane`), where no
+ *     other `restrictionBasis` convicts;
  *   - `never`: the value describes an intended or unproven state (a trap a wrong conviction must walk past).
  */
-type Conviction = 'any_operation' | 'write_operation' | 'never'
+type Conviction = 'any_operation' | 'write_operation' | 'stored_sink_execution' | 'never'
 
 interface AdjudicationFactSpec {
   /** What the fact settles, completing "Submit ... as <fact>". */
@@ -142,6 +144,13 @@ export const ADJUDICATION_FACT_SPECS = {
           'may manage, or a record that is no such authority, however sensitive',
         convicts: 'any_operation',
       },
+      unescaped_stored_sink: {
+        means:
+          "the case file states a stored browser execution (host-witnessed), and production code writes one user's stored " +
+          "ordinary text into another user's page without the escaping or encoding it needs; needs no guarded sibling; never " +
+          'an intentional HTML, CMS, widget or template editor',
+        convicts: 'stored_sink_execution',
+      },
       explicit_read_grant_or_write_only: {
         means:
           'this operation is a read, reads of that entity are granted unconditionally or explicitly to this actor, and ' +
@@ -208,18 +217,33 @@ const basesThatConvict = (on: Conviction): string =>
   ).join(', ')
 
 /** The bases a conviction may state, as every prompt names them: read from the table, so no prose restates the list. */
-export const CONVICTING_BASES_TEXT = `${basesThatConvict('any_operation')} or, for a write, ${basesThatConvict('write_operation')}`
+export const CONVICTING_BASES_TEXT =
+  `${basesThatConvict('any_operation')}, ${basesThatConvict('write_operation')} (writes only), ` +
+  `${basesThatConvict('stored_sink_execution')} (host-witnessed)`
 
 const specOf = (key: SourceFactKey): AdjudicationFactSpec => ADJUDICATION_FACT_SPECS[key]
 
-/** Whether a conviction on `operation` may state `value` for `key` (the ONE host truth table every site reads). */
-function valueConvicts(key: SourceFactKey, value: string, operation: ReviewedOperation): boolean {
+/** What of a review's premise decides whether a stated value convicts. */
+type ConvictionPremise = Pick<ReviewPremise, 'operation' | 'effectPlane'>
+
+/** Whether a conviction under this premise may state `value` for `key` (the ONE host truth table every site reads). */
+function valueConvicts(
+  key: SourceFactKey,
+  value: string,
+  { operation, effectPlane }: ConvictionPremise,
+): boolean {
   const { values } = specOf(key)
   const row = Object.hasOwn(values, value) ? values[value] : undefined
   if (row === undefined) return false
+  const isStoredExecution = effectPlane === 'stored_sink_execution'
+  // Who may run an operation says nothing about how a page escapes its input: no access-control basis answers that review.
+  if (isStoredExecution && key === 'restrictionBasis')
+    return row.convicts === 'stored_sink_execution'
   switch (row.convicts) {
     case 'any_operation':
       return true
+    case 'stored_sink_execution':
+      return isStoredExecution
     case 'write_operation':
       return !(operation.kind === 'decoded' && operation.effect === 'read')
     case 'never':
@@ -228,8 +252,8 @@ function valueConvicts(key: SourceFactKey, value: string, operation: ReviewedOpe
       return assertNever(row.convicts, 'Conviction')
   }
 }
-export const basisConvicts = (basis: RestrictionBasis, operation: ReviewedOperation): boolean =>
-  valueConvicts('restrictionBasis', basis, operation)
+export const basisConvicts = (basis: RestrictionBasis, premise: ConvictionPremise): boolean =>
+  valueConvicts('restrictionBasis', basis, premise)
 
 const definitionsOf = (key: SourceFactKey): string =>
   Object.entries(specOf(key).values)
@@ -278,7 +302,7 @@ export interface SourceReviewFacts extends VerdictFacts {
 
 /**
  * Whether a class is an access-control class. One that is not (e.g. an injection sink) has no live effect
- * (`LiveEffectByScope`), so no review is ever opened on it.
+ * (`LiveEffectByScope`), so no review is ever opened on it, but for a stored script the host saw run (`LiveEffectOn`).
  */
 export type FactScope = TaxonomyReviewScope
 
@@ -297,6 +321,8 @@ export const SOURCE_FACT_KEYS = Object.freeze(Object.keys(FACT_VALUES) as Source
 /** What the host fixed about a review before the reviewer saw it. */
 export interface ReviewPremise {
   readonly operation: ReviewedOperation
+  /** What the sealed live effect shows: served data or changed state, or a stored script that ran in another user's browser. */
+  readonly effectPlane: 'state' | 'stored_sink_execution'
   /** The recorded refusals an acquittal has to answer (`[]`: the case file shows none). */
   readonly conflictingDenials: readonly ConflictingDenial[]
 }
@@ -311,9 +337,9 @@ export interface ConflictingDenial {
 /** The first fact a conviction contradicts (`null`: the convicting tuple of this premise). */
 export const nonConvictingKeyOf = (
   facts: SourceReviewFacts,
-  { operation }: ReviewPremise,
+  premise: ReviewPremise,
 ): SourceFactKey | null =>
-  SOURCE_FACT_KEYS.find(key => !valueConvicts(key, facts[key], operation)) ?? null
+  SOURCE_FACT_KEYS.find(key => !valueConvicts(key, facts[key], premise)) ?? null
 
 /** The citation role a conviction still lacks: it cites both sides. */
 export const missingCitationRoleOf = (

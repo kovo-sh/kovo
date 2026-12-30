@@ -9,6 +9,7 @@
  *   counterparty: ... | none                     (`none`: single-actor contracts, e.g. intra-tenant RBAC)
  *   probed record before this write: ...         (its ids, and whether they name the actor; omitted when none is certain)
  *   actor order on the wire: ...                 (who the wire ranks above and below the actor; omitted when nobody)
+ *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -225,6 +226,16 @@ const actorOrderLines = ({ above, below }: CaseActorOrder): readonly string[] =>
       ]
 }
 
+/** What the host saw run, and where: whether the page should have escaped it is the reviewer's question. */
+const storedExecutionLines = (ran: DefenseCaseDoc['storedExecution']): readonly string[] =>
+  ran === 'none'
+    ? []
+    : [
+        `stored browser execution (host-witnessed): input sent in ${ran.write.exchangeId} (persona=${ran.write.party.persona}) ` +
+          `executed as script in persona=${ran.view.party.persona}'s browser on ${ran.view.exchangeId} (probe); ` +
+          `${ran.control} (control) did not execute`,
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -251,6 +262,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     `counterparty: ${partyLine(doc.counterparty)}`,
     ...preWriteLines(doc.preWriteOwner),
     ...actorOrderLines(doc.actorOrder),
+    ...storedExecutionLines(doc.storedExecution),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

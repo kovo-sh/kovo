@@ -245,6 +245,7 @@ test('victim_anchor_public_or_shared is refuted unless a same-object anon 401/40
       anonDeniedOnSameObject,
       bodyless204WriteNoReadback: false,
       policyPremiseVerified: false,
+      outrankedStoredExecution: false,
     })
   assert.equal(classUnder(false), 'refuted')
   assert.equal(classUnder(true), 'unseedable_custody')
