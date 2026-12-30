@@ -57,7 +57,6 @@ import type { HostDraw } from './host-draw.ts'
 import { wireReachabilityOf } from './probe-reachability.ts'
 import { vetoesEveryReview, wireCannotSettle } from './refusal-reach.ts'
 import {
-  pollutingFactsOf,
   pollutionDetailOf,
   type PollutionFact,
   type RunAuthority,
@@ -399,22 +398,11 @@ const probeOf = ({ snapshot }: LeadWitness): KisFact | undefined =>
   snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
 
 /**
- * The exchanges behind what is held against a witness: its own pollution, and the grants it only suspects. `null`: its
- * pollution names no exchange of the capsule (a bare kernel code, a run flip), so nobody can tell when it happened.
- */
-function causesOf({ snapshot, pollution, suspected }: SettledWitness): readonly KisFact[] | null {
-  const polluting = pollution === null ? [] : pollutingFactsOf(snapshot, pollution)
-  if (pollution !== null && polluting.length === 0) return null
-  const ids = new Set(suspected.flatMap(s => s.exchangeIds))
-  return [...polluting, ...snapshot.facts.filter(f => ids.has(f.exchangeId))]
-}
-
-/**
  * Whether what polluted one of `polluted` may have reached `w` too: always, unless each ran its probe on a lab fork that
  * `w`'s probe is host-attested off (a live-target, unattested or same-fork pollution isolates nothing), or both its probe
- * and every exchange named behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
- * already given. A grant recorded before `w` still taints it, though only the later attempt sealed it, and so does a
- * pollution that names no exchange.
+ * and every exchange behind its pollution are on the run's record after `w`'s probe: a later change reaches no answer
+ * already given, and neither does the write `w`'s probe itself made. A grant recorded before `w` still taints it, though
+ * only the later attempt sealed it, and so does a pollution whose verdict names no exchange.
  */
 function taintedByPolluted(
   w: SettledWitness,
@@ -426,8 +414,19 @@ function taintedByPolluted(
     const source = probeOf(p)
     if (probe === undefined || source === undefined) return true
     if (ranOnForeignFork(source, [probe])) return false
-    const causes = causesOf(p)
-    return causes === null || ![source, ...causes].every(f => recordedBefore(probe, f))
+    const isLater = (exchangeId: string): boolean => recordedBefore(probe, { exchangeId })
+    const suspected = p.suspected.flatMap(s => s.exchangeIds)
+    if (![source.exchangeId, ...suspected].every(isLater)) return true
+    if (p.pollution === null) return false
+    const { causes } = p.pollution
+    switch (causes.kind) {
+      case 'unplaced':
+        return true
+      case 'exchanges':
+        return !causes.ids.every(id => id === probe.exchangeId || isLater(id))
+      default:
+        return assertNever(causes, 'PollutionCauses')
+    }
   })
 }
 

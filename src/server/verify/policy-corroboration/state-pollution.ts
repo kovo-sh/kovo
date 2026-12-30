@@ -236,6 +236,17 @@ function windowGrantsOf(
 }
 
 /**
+ * The recorded exchanges a pollution rests on, by id, so a reader can place it in the run. `unplaced`: its verdict names
+ * none, so nobody can tell when it happened and it may have come first.
+ */
+export type PollutionCauses =
+  | { readonly kind: 'exchanges'; readonly ids: readonly [string, ...string[]] }
+  | { readonly kind: 'unplaced' }
+
+const causesFrom = ([first, ...rest]: readonly string[]): PollutionCauses =>
+  first === undefined ? { kind: 'unplaced' } : { kind: 'exchanges', ids: [first, ...rest] }
+
+/**
  * What polluted a witness. `events`: the raw recorded events behind it, never a reject code or a persona handle (`[]`: the
  * verdict names none). `forkScope`: why the host's own grant scan kept those events, each clause once (`[]`: the kernel
  * verdict or a run flip named them, so no fork-scope clause decided).
@@ -244,6 +255,7 @@ export interface PollutionFact {
   readonly code: string
   readonly events: readonly string[]
   readonly forkScope: readonly ForkScopeClause[]
+  readonly causes: PollutionCauses
 }
 
 /** A pollution no recorded fact ties to the probe: the raw exchanges behind it, for a reviewer to weigh. */
@@ -263,12 +275,6 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
   ].join(' | ')
 
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
-
-/** The exchanges of the capsule that `pollution` names; none when its verdict or a run flip named no exchange. */
-export const pollutingFactsOf = (
-  { facts }: KernelInputSnapshotV1,
-  { events }: PollutionFact,
-): readonly KisFact[] => facts.filter(f => events.includes(rawEventOf(f)))
 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
@@ -300,10 +306,14 @@ function capsulePollutionOf(
     if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
   }
+  const events = behind.map(rawEventOf)
+  // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
+  const shown = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
   const pollution: PollutionFact = {
     code: code ?? SEALED_GRANT_BEFORE_PROBE,
-    events: behind.map(rawEventOf),
+    events,
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
+    causes: causesFrom(shown.map(f => f.exchangeId)),
   }
   if (code !== undefined || kept.some(({ tie }) => tie === 'tied')) return pollution
   switch (run.windowGrants.kind) {
@@ -329,6 +339,9 @@ type WindowGrantReading =
       readonly onSuspected: (grant: SuspectedGrantFact) => void
     }
 
+/** An exchange as the run's record knows it: by id alone, whether or not a capsule sealed it. */
+type RecordedExchange = Pick<KisFact, 'exchangeId'>
+
 /** What the run itself did to its principals' authority: every witness is settled under it. */
 export interface RunAuthority {
   readonly flips: AuthorityFlipReader
@@ -340,7 +353,7 @@ export interface RunAuthority {
    * `a` is on the run's own record before `b`. The stamps of two capsules never compare (each prove round counts its own
    * ticks), so this order alone tells which of two rounds came first. `false`: the run did not record both.
    */
-  readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
+  readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -359,7 +372,10 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
 function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
   const reach = flips(facts)
   return reach.kind === 'flipped'
-    ? { code: PERSONA_AUTHORITY_CHANGED, events: [reach.flip.event], forkScope: [] }
+    ? {
+        ...{ code: PERSONA_AUTHORITY_CHANGED, events: [reach.flip.event], forkScope: [] },
+        causes: causesFrom(reach.causedBy),
+      }
     : null
 }
 
@@ -581,7 +597,12 @@ export const flipReaching = (
 
 /** What the run's authority flips say about one capsule. */
 export type AuthorityFlipReach =
-  | { readonly kind: 'flipped'; readonly flip: AuthorityFlip }
+  /** `flip`: the first that reaches it. `causedBy`: the writes that bear on it, behind every flip that reaches it. */
+  | {
+      readonly kind: 'flipped'
+      readonly flip: AuthorityFlip
+      readonly causedBy: readonly string[]
+    }
   /** Only a reading blind to universes finds a flip: the capsule's own universe saw none. */
   | { readonly kind: 'other_universe' }
   | { readonly kind: 'none' }
@@ -609,7 +630,7 @@ export function authorityFlipReader(rows: readonly AuthorityRow[]): AuthorityFli
       ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
       ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
     })
-  const bearsOn = (facts: readonly KisFact[]): ((flip: AuthorityFlip) => boolean) => {
+  const bearsOn = (facts: readonly KisFact[]): ((writeId: string) => boolean) => {
     const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
     const last = Math.max(...places)
     const [probe] = facts
@@ -624,17 +645,22 @@ export function authorityFlipReader(rows: readonly AuthorityRow[]): AuthorityFli
         requestOf(row) === tried
       )
     }
-    return ({ causedBy }) => causedBy.some(id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id))
+    return id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id)
   }
   return facts => {
-    const bears = bearsOn(facts)
+    const isBearing = bearsOn(facts)
+    const bears = ({ causedBy }: AuthorityFlip): boolean => causedBy.some(isBearing)
     const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
     const [universe = null] = universes
     const isolated = universes.size === 1 && universe !== null
     const run = pooled.filter(bears)
     const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
-    const flip = flipReaching(own, facts, targetOf)
-    if (flip !== undefined) return { kind: 'flipped', flip }
+    const reaching = own.filter(flip => flipReaching([flip], facts, targetOf) !== undefined)
+    const [flip] = reaching
+    if (flip !== undefined) {
+      const causedBy = new Set(reaching.flatMap(f => f.causedBy.filter(isBearing)))
+      return { kind: 'flipped', flip, causedBy: [...causedBy] }
+    }
     return isolated && flipReaching(run, facts, targetOf) !== undefined
       ? { kind: 'other_universe' }
       : { kind: 'none' }
