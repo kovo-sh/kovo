@@ -58,6 +58,7 @@ import {
   type ActionSite,
 } from './prove-playwright-page-call.ts'
 import {
+  openPageIoRound,
   PAGE_USAGE,
   pageIoOf,
   stringArg,
@@ -76,7 +77,11 @@ import {
   type Members,
 } from './prove-playwright-page-views.ts'
 import { ProveSandboxApiMisuseError, type ProveHttpRequest } from './prove-sandbox-api.ts'
-import { resolvePageRequestReplay } from './prove-page-request-replay.ts'
+import type { NonceRecipient } from './prove-handle-subst.ts'
+import {
+  resolvePageRequestReplay,
+  type PageRequestReplayContext,
+} from './prove-page-request-replay.ts'
 import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS } from './prove-playwright-page-wait-url.ts'
 
 /** A Playwright-style response the live page received (host-masked: no minted plaintext leaves). */
@@ -422,7 +427,7 @@ export function pageOf(
           if (typeof handler !== 'function')
             misuse('route(pattern, handler) needs a function', ROUTE_USAGE)
           const fn = handler as (...a: unknown[]) => unknown
-          const glob = io.text(pattern, 'route pattern')
+          const glob = io.matcher(pattern, 'route pattern').hostMatcher
           act('route', glob)
           await live.route(glob, async r => {
             await io.callScript(fn, [routeOf(r, io, site)])
@@ -441,8 +446,8 @@ export interface UserPagesPort {
   readonly newPage: (persona: string, options: unknown) => Promise<KovoPage>
   readonly pages: (persona: string) => readonly KovoPage[]
   readonly waitForPage: (persona: string, options: unknown) => Promise<KovoPage>
-  /** `user.fetch(req, init)` over a request this round's pages captured (fails closed on anything else). */
-  readonly replayRequest: (input: unknown, init: unknown) => ProveHttpRequest
+  /** `user.fetch(req, init)` as `persona` over a request this round's pages captured (fails closed on anything else). */
+  readonly replayRequest: (persona: string, input: unknown, init: unknown) => ProveHttpRequest
 }
 
 /** The round's owner view of {@link UserPagesPort}: `closeAll` runs once on round teardown (`state.deferred`). */
@@ -453,8 +458,13 @@ interface RoundUserPages extends UserPagesPort {
 interface RoundUserPagesDeps extends PageIoDeps {
   /** The round's browser: each page opens in the round's universe, on its jar and exchange ledger. */
   readonly browser: RoundBrowser
-  readonly custody: Pick<ProveBrowserCustody, 'resolveUrl' | 'resolveText' | 'openWriteSeal'>
-  /** Host-minted nonces the passive dialog observer watches when a page opens (`browserExecNonce` plaintexts). */
+  readonly custody: Pick<
+    ProveBrowserCustody,
+    'resolveUrl' | 'resolveText' | 'resolveMatcher' | 'releaseReplay' | 'openWriteSeal'
+  >
+  /** The principal behind a persona's pages: whoever drives a page is who its plaintext is released to. */
+  readonly recipientOf: (persona: string) => NonceRecipient
+  /** The round's `browserExecNonce` plaintexts so far, in mint order: a page arms the latest one at its first `goto`. */
   readonly dialogNonces: () => readonly string[]
   /** An explore round's HAR, wire-index and script-chunk files for each page; a proof round keeps none. */
   readonly capture: LivePageCapture
@@ -526,8 +536,19 @@ function isLocale(tag: string): boolean {
   }
 }
 
+/** What a captured request replays in when `persona` sends it. */
+const replayContextOf = (
+  deps: RoundUserPagesDeps,
+  roundId: string,
+  persona: string,
+): PageRequestReplayContext => ({
+  roundId,
+  allowedOrigins: [deps.origin, ...deps.origins],
+  release: planes => deps.custody.releaseReplay(planes, deps.recipientOf(persona)),
+})
+
 function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): RoundUserPages {
-  const io = pageIoOf(deps)
+  const round = openPageIoRound()
   const open = new Set<TrackedPage>()
   const waiters = new Set<PageWaiter>()
   /** The page registry of one root lease: its popups answer to the same write seal. */
@@ -557,7 +578,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
         const live: HostScopedLivePage = await port.openLivePage(persona, {
           signal: deps.signal,
           requestGuard: seal.requestGuard,
-          dialogNonces: deps.dialogNonces(),
+          dialogNonces: deps.dialogNonces,
           entry: { kind: 'navigate' },
           jar: 'round',
           emulation,
@@ -568,14 +589,12 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
           await live.close()
           throw refused
         }
+        const io = pageIoOf(deps, round, deps.recipientOf(persona))
         return registryOf(sealedPageIo(io, seal)).track(persona, live, true, live.navCustody)
       }),
     pages: (persona: string) => Object.freeze(openOf(persona).map(e => e.page)),
-    replayRequest: (input: unknown, init: unknown) =>
-      resolvePageRequestReplay(input, init, {
-        roundId: io.roundId,
-        allowedOrigins: [deps.origin, ...deps.origins],
-      }),
+    replayRequest: (persona: string, input: unknown, init: unknown) =>
+      resolvePageRequestReplay(input, init, replayContextOf(deps, round.roundId, persona)),
     waitForPage: (persona: string, options: unknown) =>
       deps.gate(() => {
         const timeout =
@@ -617,7 +636,7 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
       const roots = [...open].filter(e => e.root)
       open.clear()
       const closed = await Promise.allSettled(roots.map(e => e.live.close()))
-      io.dispose()
+      round.dispose()
       const failed = closed.find(c => c.status === 'rejected')
       if (failed !== undefined) throw failed.reason
     },
@@ -641,11 +660,8 @@ function unavailableUserPages(reason: string, deps: RoundUserPagesDeps): RoundUs
     pages: () => Object.freeze([]),
     waitForPage: unavailable,
     // No page of this round ever captured a request: every replay input fails closed as foreign.
-    replayRequest: (input: unknown, init: unknown) =>
-      resolvePageRequestReplay(input, init, {
-        roundId: `unbound:${reason}`,
-        allowedOrigins: [deps.origin, ...deps.origins],
-      }),
+    replayRequest: (persona: string, input: unknown, init: unknown) =>
+      resolvePageRequestReplay(input, init, replayContextOf(deps, `unbound:${reason}`, persona)),
     closeAll: async () => undefined,
   })
 }

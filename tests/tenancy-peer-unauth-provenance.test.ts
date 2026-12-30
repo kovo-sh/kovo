@@ -168,6 +168,8 @@ const runIssued = (p: Step, ...extra: Step[]): string =>
 // DJ-K1: the CWE-306 claim's provenance reject (an unissued-capability gap); a probe that is not credential-free rejects as
 // `unauth_probe_not_credential_free` (REJECT_CRED).
 const REJECT = 'unauth_capability_provenance_unproven'
+/** The check after the object id alone: a segment no owner request sent and no declared route spells out. */
+const REJECT_SEGMENT = 'unauth_path_segment_undeclared'
 const REJECT_CRED = 'unauth_probe_not_credential_free'
 
 test('ORACLE-SHAPE-C TP: anonymous reads addressing the victim id in a query, body or non-final segment confirm', () => {
@@ -251,7 +253,13 @@ test('ORACLE-SHAPE-C FP: a principal credential, non-id value, unreadable plane 
       probe(`/api/posts?id=${POST_ID}`, 'GET', undefined, { 'x-share': 'opaque-0001' }),
     ],
   ] as const) {
-    assert.equal(run(p, outsiderDenied(p)), label === 'custom header' ? REJECT_CRED : REJECT, label)
+    const code =
+      label === 'custom header'
+        ? REJECT_CRED
+        : label === 'unknown trailing segment'
+          ? REJECT_SEGMENT
+          : REJECT
+    assert.equal(run(p, outsiderDenied(p)), code, label)
   }
   // An anonymous route used only by another anonymous request is not route vocabulary.
   const anonSibling: Step = {
@@ -264,7 +272,7 @@ test('ORACLE-SHAPE-C FP: a principal credential, non-id value, unreadable plane 
   }
   assert.equal(
     run(probe(`/api/posts/${POST_ID}/full`), anonSibling),
-    REJECT,
+    REJECT_SEGMENT,
     'anon-only route vocab',
   )
 })

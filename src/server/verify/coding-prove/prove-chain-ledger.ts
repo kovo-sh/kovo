@@ -56,11 +56,12 @@ import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import type {
-  BrowserAttestationRecord,
-  BrowserExecNonceMintRecord,
-  RoundChainState,
-  RoundState,
+import {
+  navigatedUrlsOf,
+  type BrowserAttestationRecord,
+  type BrowserExecNonceMintRecord,
+  type RoundChainState,
+  type RoundState,
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -376,7 +377,7 @@ const pivotRefused = (code: ChainBrowserPivotRefusalCode, detail: string): Chain
 /** The navigation fetched the nonce itself (URL or typed step), so its execution proves nothing about stored state. */
 const navigationCarriesNonce = (nav: BrowserAttestationRecord): boolean =>
   nav.stepsCarryNonce ||
-  nav.navigatedUrls.some(
+  navigatedUrlsOf(nav).some(
     u => u.includes(nav.attestationNonce) || u.includes(encodeURIComponent(nav.attestationNonce)),
   )
 

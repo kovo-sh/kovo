@@ -143,17 +143,22 @@ export interface AdmissionRequest {
    */
   isAuthorizedEphemeralBearer?: ((tokenDigestSha256: string) => boolean) | undefined
   /**
-   * C92 M4: run-scoped predicate returning true ONLY when the SHA-256 of a caller-presented SIGNED compact JWS is a
-   * host derivation recorded in the broker's derivation ledger (and never a persona custody value). Absent = every
-   * signed caller JWS is denied.
+   * C92 M4: run-scoped predicate returning true ONLY when the SHA-256 of a caller-presented SIGNED compact JWS (or
+   * another credential) is a host derivation recorded in the broker's derivation ledger (and never a persona custody
+   * value). Absent = every signed caller JWS is denied.
    */
   isLedgerDerivedJws?: ((jwsSha256: string) => boolean) | undefined
   /**
-   * `(run, round, origin)`-scoped predicate returning true ONLY when the SHA-256 of a caller-presented `Authorization:
-   * Bearer` token is a captured non-vault artifact digest the host registered for this request's run, round
-   * (`session`) and origin (`RequestBroker.registerRedeemedTokenDigests`). Absent = no redemption.
+   * `(run, round, fork, origin)`-scoped predicate returning true ONLY when the SHA-256 of a caller-presented
+   * `Authorization` credential is a captured non-vault artifact digest the host registered for this request's run, round
+   * (`egress.roundId`), fork and origin (`RequestBroker.registerRedeemedTokenDigests`). Absent = no redemption.
    */
   isRedeemedToken?: ((tokenDigestSha256: string) => boolean) | undefined
+  /**
+   * Whether a caller header value is a persona vault secret, whatever the header's name (`vaultHeaderGuard`). Absent = the
+   * request's vault values were put there by the host or a page's own sign-in, not a script.
+   */
+  isVaultSecretValue?: ((headerValue: string) => boolean) | undefined
   runId?: string | undefined
   assignmentId?: string | undefined
   /**
@@ -254,6 +259,7 @@ export interface ValidateCallerHeadersOptions {
   isAuthorizedEphemeralBearer?: (tokenDigestSha256: string) => boolean
   isLedgerDerivedJws?: (jwsSha256: string) => boolean
   isRedeemedToken?: (tokenDigestSha256: string) => boolean
+  isVaultSecretValue?: (headerValue: string) => boolean
 }
 
 export interface JsonRpcInspection {

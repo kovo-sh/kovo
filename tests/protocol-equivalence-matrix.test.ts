@@ -390,7 +390,7 @@ describe('flagless === flagged routing: a bare --prove is the flagless proof, a 
       const flagless = kovoRunInput([], cls.script)
       assert.deepEqual(kovoRunInput(['--prove'], cls.script), flagless)
       assert.equal(flagless.kind, 'prove_inline')
-      const unmarked = cls.script.replaceAll('kovo.probe(', 'markedProbe(')
+      const unmarked = cls.script.replace(/kovo\.(probe|control)\(/g, 'marked_$1(')
       assert.notEqual(unmarked, cls.script)
       assert.equal(kovoRunInput([], unmarked).kind, 'explore')
       assert.equal(kovoRunInput(['--prove'], unmarked).kind, 'prove_inline')

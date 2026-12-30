@@ -40,6 +40,7 @@ import type {
   LiveExecution,
   LiveExecWitnessSnapshot,
   LiveScriptTaint,
+  LiveWitnessUnarmed,
 } from '../../boundary/browser/scoped-browser-live-attest.ts'
 import { assertNever } from '../../run-status.ts'
 import { armedVisitFactsOf, type ProveBrowserCustody } from './prove-browser.ts'
@@ -123,6 +124,8 @@ export type LiveWitnessSelection =
       /** The round's first `probe` arm page, its binding never invoked (`null`: none opened). */
       readonly silent: LiveJudged | null
       readonly controlPages: readonly BrowserAttestationRecord[]
+      /** The round's pages the host never armed, in open order, each with why. */
+      readonly unarmed: readonly UnarmedLivePage[]
     }
   | LiveExecutedSelection
   | (LiveJudged & {
@@ -134,6 +137,12 @@ export type LiveWitnessSelection =
        */
       readonly executedElsewhere: LiveExecutedSelection | null
     })
+
+/** One script page no execution witness was armed on. */
+export interface UnarmedLivePage {
+  readonly persona: string
+  readonly why: LiveWitnessUnarmed
+}
 
 /** A live page as the round's probe, and its clean twin: the host's own pre-write render of its document (a `reflected`
  *  probe's is its control page). */
@@ -162,6 +171,27 @@ const TAINT_HINT =
   'query or fragment, and no nonce in any value the viewer page types. For a reflected or DOM payload (--oracle ' +
   'xss_reflected / xss_dom, nothing planted) deliver the nonce ONLY in the URL of one page.goto on its own page, with no ' +
   'other action, and open a second page of the same user on the same route with a plain value as its control.'
+
+const unarmedReasonText = (why: LiveWitnessUnarmed): string => {
+  switch (why.reason) {
+    case 'never_navigated':
+      return 'the page never started a goto'
+    case 'no_minted_nonce':
+      return "no kovo.mint('browserExecNonce') had run when its first goto started: mint the nonce before page.goto()"
+    case 'no_live_lease':
+      return 'no live browser lease backs the page'
+    case 'binding_install_failed':
+      return `the host binding install failed: ${why.detail}`
+    default:
+      return assertNever(why, 'LiveWitnessUnarmed')
+  }
+}
+
+/** Each unarmed page with the exact reason the host recorded (`''`: every page was armed). */
+export const unarmedPagesHint = (pages: readonly UnarmedLivePage[]): string =>
+  pages
+    .map(p => `unarmed live page of ${p.persona} (${p.why.reason}): ${unarmedReasonText(p.why)}`)
+    .join('; ')
 
 const taintLabel = (t: LiveScriptTaint): string => {
   switch (t.kind) {
@@ -242,7 +272,8 @@ function liveRecordOf(
   return Object.freeze({
     ...facts,
     navigationId: `${state.session}:live:${index + 1}`,
-    navigatedUrls: [first, ...rest] as const,
+    committedUrls: [first, ...rest] as const,
+    finalPageUrl: null,
     // One script navigation and no driven action is a single visit; anything else, a popup included, is a session.
     entry:
       window.target === 'root' &&
@@ -283,7 +314,7 @@ function deliveredByUrl(c: LiveCandidate, host: LiveWitnessHost): boolean {
     c.taints.length > 0 &&
     c.taints.every(t => t.kind === 'url') &&
     c.probe.entry === 'visit' &&
-    c.probe.navigatedUrls[0].includes(c.mint.nonce) &&
+    c.probe.committedUrls[0].includes(c.mint.nonce) &&
     settled !== null &&
     settled !== XSS_STORED
   )
@@ -380,9 +411,12 @@ export async function liveWitnessNavigationsOf(
   const pages = PAGES_OF_ROUND.get(state) ?? []
   const executing: LiveCandidate[] = []
   const controls: LiveLease[] = []
+  const unarmed: UnarmedLivePage[] = []
   const silent: LiveCandidate[] = []
   let silentProbe: LiveCandidate | null = null
   for (const [index, page] of pages.entries()) {
+    const witness = page.custody.execWitness()
+    if (witness.kind === 'unarmed') unarmed.push({ persona: page.persona, why: witness })
     const sealed = await sealedLeaseOf(state, page, index, host.emitCounter)
     if (sealed === null) continue
     if (page.phase === 'control') {
@@ -441,6 +475,7 @@ export async function liveWitnessNavigationsOf(
       kind: 'none',
       silent: silentProbe && pairOf(silentProbe),
       controlPages,
+      unarmed,
     }
   )
 }

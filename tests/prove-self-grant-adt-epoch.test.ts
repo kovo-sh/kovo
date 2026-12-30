@@ -13,10 +13,9 @@
  *     the kernel; a confirmed grant opens the principal's epoch citing `M`.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import {
   evaluateSelfRoleGrant,
   type SelfRoleGrantInput,
@@ -338,13 +337,13 @@ describe('host: attestTwinFreshness over the run fact log', () => {
 })
 
 describe('settlement: only a typed fresh twin reaches the kernel', () => {
-  const repo = mkdtempSync(join(tmpdir(), 'kovo-pgi-self-grant-'))
-  after(() => rmSync(repo, { recursive: true, force: true }))
-  mkdirSync(join(repo, 'src'))
-  writeFileSync(
-    join(repo, 'src', 'members.ts'),
-    ['// member profile DTO', 'export const profileRole = { role: serverManaged() }'].join('\n'),
-  )
+  const role = { type: 'string', readOnly: true }
+  const schema = {
+    type: 'object',
+    properties: { profile: { type: 'object', properties: { role } } },
+  }
+  const requestBody = { content: { 'application/json': { schema } } }
+  const document = { openapi: '3.0.0', paths: { '/api/me': { patch: { requestBody } } } }
   const clean = pin('clean-twin-unrelated-open-epoch').input
   const twin = clean.premise.twin
   const obs = (freshness: TwinFreshnessAttestation): SelfGrantObservations => ({
@@ -374,13 +373,21 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
       tenant: 'org-a',
     },
     premise: {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-      target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/members.ts', line: 2 },
-        restriction: 'role is server managed',
+      kind: 'schema_positive_readonly_or_closed',
+      target: {
+        method: 'PATCH',
+        path: '/api/me',
+        opId: null,
+        mediaType: 'application/json',
+        fieldPath: ['profile', 'role'],
       },
+      schema: {
+        kind: 'runtime_exchange',
+        exchangeId: 'openapi',
+        url: 'http://127.0.0.1:4410/openapi.json',
+        text: JSON.stringify(document),
+      },
+      skeletonControl: 't_ctl',
       twin: {
         principal: twin.principal,
         freshness,
@@ -401,7 +408,7 @@ describe('settlement: only a typed fresh twin reaches the kernel', () => {
           return kernel.evaluateSelfRoleGrant(i)
         },
       },
-      source: { kind: 'mounted', repoRoot: repo },
+      source: { kind: 'unavailable', reason: 'the premise reads the published schema alone' },
       denialLedger: { invalidatePrincipalEpoch: (a, o, g) => void opened.push([a, o, g]) },
       onCounter: () => undefined,
     })

@@ -156,10 +156,12 @@ const SEAM_COUNTERS = [
   // Post-loop review: leads argued per host-sealed effect, and the sandboxes open at once.
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',
+  'policy.review.effect.authority_gain',
   'policy.review.effect.stored_sink_execution',
   'policy.review.effect.admin_equals_member_identical_body',
   'policy.review.effect.db_row',
   'policy.review.mint_carrier.opaque_bytes',
+  'policy.review.mint_carrier.sealed_delivery',
   'policy.review.source_only',
   'policy.review.span_claim.consistent',
   'policy.review.span_claim.contradicted',

@@ -130,8 +130,11 @@ export class RunRoundLedger {
     // The round ran: its outcome is always delivered; each failed projection below is a host note on it.
     const projections = new RoundProjections('explore', counter)
     const personas = srt.personas ?? []
+    const landings = projections.run('sink_trace', [], () => srt.sinkLandings())
     const folded = projections.run('route_ledger', outcome, () =>
-      foldExploreRound({ ledger: routeLedger, input, outcome, personas, sessionWorkerId, counter }),
+      foldExploreRound({
+        ...{ ledger: routeLedger, input, outcome, personas, landings, sessionWorkerId, counter },
+      }),
     )
     // An unbound round (no archive: counted `route_ledger.round_unbound`) has no replay handle to cite.
     if (input.archive !== undefined) {

@@ -59,7 +59,7 @@ export async function liveNavigation(
   await inArm(role, hop, async () => {
     const page = await runtime.openLivePage(persona, {
       ...PLAIN_LIVE_PAGE,
-      dialogNonces: [nonce],
+      dialogNonces: () => [nonce],
       signal: state.signal,
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
@@ -111,7 +111,7 @@ export async function sweptNavigation(
     armedState(nonce),
     {
       ...{ persona, url, documentLoad, startedAtMs, endedAtMs, attestation },
-      ...{ attestationNonce: nonce, navigatedUrls: [url, finalUrl], priorExchangeCount: 0 },
+      ...{ attestationNonce: nonce, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     },
     role,
   )

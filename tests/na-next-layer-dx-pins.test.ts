@@ -237,7 +237,7 @@ describe('browser_exec without a clean browser render', () => {
     const { nonce } = mintBrowserExecNonce(state, 'run-next-dx', Date.now())
     const attestor = attestorHelper(1)
     const lease = new LiveExecAttestation({
-      nonces: [nonce],
+      nonces: () => [nonce],
       helpers: attestor.helpers,
       scrub: text => text,
       signal: new AbortController().signal,

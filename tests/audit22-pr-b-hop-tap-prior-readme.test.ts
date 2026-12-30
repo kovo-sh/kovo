@@ -352,6 +352,7 @@ describe('(d) monotonic, non-redundant exploration', () => {
       assert.equal(outcome.ok, true, JSON.stringify(outcome.error))
       const personas = rt.personas
       return foldExploreRound({
+        landings: [],
         ...{ ledger, input, outcome, personas, sessionWorkerId: 'root', counter: () => {} },
       })
     }

@@ -13,6 +13,8 @@
  *   dispatched   `POST /index.php?action=edit`            the front-controller query (`dispatchQueryOf`) names the
  *                                                         handler, so two handlers of one script never share a key; any
  *                                                         other query (`?sort=`, a REST path's own) is left out.
+ *   object-bound `GET /doc?doc_id=:id`                    the parameter a sealed attempt bound its object through
+ *                                                         (`objectBoundOperationKey`), never one read off a path.
  *
  * The operation a prover or explorer surface names (`--op`, `kovo-board lead --route`, source routes, confirmations) is
  * the branded {@link CanonicalOperationKey}: {@link parseCanonicalOperationKey} is its one parser. Both
@@ -26,6 +28,7 @@ import {
   declaredBranchNamesOf,
   declarableQueryOf,
   dispatchQueryOf,
+  isBranchName,
   sentParamNamesOf,
   surfaceQueryOf,
 } from '../http/request-dispatch-identity.ts'
@@ -131,6 +134,43 @@ export function canonicalLeadOperationKey(
   )
 }
 
+/** What an object selector's value reads as; no dispatch pair ends so (`dispatchPairOf` keeps URL-literal text alone). */
+const BOUND_VALUE = '=:id'
+
+/** A lead key without its object selector, and the selector (`null`: it names none). */
+function objectSelectorOf(operationKey: string): {
+  readonly unbound: string
+  readonly selector: string | null
+} {
+  const cut = Math.max(operationKey.lastIndexOf('?'), operationKey.lastIndexOf('&'))
+  return cut < 0 || !operationKey.endsWith(BOUND_VALUE)
+    ? { unbound: operationKey, selector: null }
+    : {
+        unbound: operationKey.slice(0, cut),
+        selector: operationKey.slice(cut + 1, -BOUND_VALUE.length),
+      }
+}
+
+/** The plain operation behind a lead key: what its attempts share whichever parameter bound their object. */
+export const withoutObjectSelector = (operationKey: string): string =>
+  objectSelectorOf(operationKey).unbound
+
+/**
+ * `key` naming the query parameter its sealed attempt binds the object through: `GET /doc?doc_id=:id`. Two such actions on
+ * one path are two operations. `selector` comes from the sealed binding alone (`sealed-object-selector.ts`). The key stays
+ * as it is without one, for a protocol operation, and for a name that is no plain URL text or already dispatches.
+ */
+export function objectBoundOperationKey(
+  key: LeadOperationKey,
+  selector: string | null,
+): LeadOperationKey {
+  if (selector === null || !isBranchName(selector) || key.includes('#')) return key
+  const at = key.indexOf('?')
+  const dispatch = at < 0 ? [] : key.slice(at + 1).split('&')
+  if (dispatch.some(pair => pair.startsWith(`${selector}=`))) return key
+  return `${key}${at < 0 ? '?' : '&'}${selector}${BOUND_VALUE}` as LeadOperationKey
+}
+
 /** One persona's concrete request, as the run's authority timeline compares its answers. */
 export interface ConcreteRequest {
   readonly personaHandle: string
@@ -192,24 +232,29 @@ export function splitLeadOperationKey(operationKey: string): { method: string; p
 
 /** Re-canonicalize any stored / minted `METHOD path[#opId]` key (e.g. `GET /orgs/{orgId}/x` -> `GET /orgs/:id/x`). */
 export function canonicalizeLeadOperationKey(operationKey: string): string {
-  const { method, path } = splitLeadOperationKey(operationKey)
+  const { unbound, selector } = objectSelectorOf(operationKey.trim())
+  const { method, path } = splitLeadOperationKey(unbound)
   if (!method) return operationKey.trim()
   return isUndecodedKey(path)
     ? canonicalRouteKeyOf(method, path, { kind: 'undecoded' })
-    : canonicalLeadOperationKey(method, path)
+    : objectBoundOperationKey(canonicalLeadOperationKey(method, path), selector)
 }
 
 /**
  * Template coverage between two canonical lead keys: same method, same protocol opId (a multiplexed operation never
  * covers a different one, nor an opId-less key on the same transport), same dispatch query (likewise), same segment count, and every segment of
  * `templateOp` either `:id` or equal to `concreteOp`'s. An `undecoded` key covers nothing, not even an equal key: two
- * unread bodies on one endpoint may be two operations.
+ * unread bodies on one endpoint may be two operations. Two object selectors never cover each other; a key that names none
+ * (a finding's receipt seals none) is about every one of its operation, either way round.
  */
 export function leadOperationKeyCovers(templateOp: string | null, concreteOp: string): boolean {
   if (!templateOp || isUndecodedKey(templateOp) || isUndecodedKey(concreteOp)) return false
   if (templateOp === concreteOp) return true
-  const t = splitLeadOperationKey(templateOp)
-  const c = splitLeadOperationKey(concreteOp)
+  const [bound, asked] = [objectSelectorOf(templateOp), objectSelectorOf(concreteOp)]
+  if (bound.selector !== null && asked.selector !== null && bound.selector !== asked.selector)
+    return false
+  const t = splitLeadOperationKey(bound.unbound)
+  const c = splitLeadOperationKey(asked.unbound)
   if (t.method !== c.method) return false
   const tp = splitOperationSuffix(t.path)
   const cp = splitOperationSuffix(c.path)

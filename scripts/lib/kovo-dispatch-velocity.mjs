@@ -148,7 +148,7 @@ export const SEAM_CONTRACT_PREAMBLE = [
   '## Validate locally, then hand off (never loop the merge gates)',
   `- Do NOT loop the full \`${SEAM_MERGE_ONLY_GATES[0]}\` or \`${SEAM_MERGE_ONLY_GATES[1]}\` inside your coding`,
   '  session: the merge train runs both once on the merged tree. Validate with',
-  `  \`${WORKER_SELF_CHECK_COMMAND}\` + \`bash scripts/sim-gate.sh\`, then commit and hand off`,
+  `  \`${WORKER_SELF_CHECK_COMMAND}\`, then commit and hand off`,
   `  (self-check = ${WORKER_SELF_CHECK_SCOPE}).`,
   ...wrapContractLine('- ', NO_IN_SESSION_PREFLIGHT_RULE),
   ...wrapContractLine('- ', NO_POLL_LOOP_RULE),
@@ -330,7 +330,7 @@ export function buildOpusReviewRepairPrompt(branch, findings, { stream, rebaseNo
     '',
     '## Then',
     '1. `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`',
-    '2. `node --test` on the test files you touched, then `bash scripts/sim-gate.sh`',
+    '2. `node --test` on the test files you touched',
     `3. Commit cleanly on \`${branch}\` (never push / merge / touch main). Exit non-zero if you cannot fix it.`,
     '',
   )

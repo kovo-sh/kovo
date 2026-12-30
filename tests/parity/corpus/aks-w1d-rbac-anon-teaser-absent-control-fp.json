@@ -2544,7 +2544,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\",\"role\":\"member\"}",
             "sentOrder": 70,
             "doneOrder": 75
           },
@@ -2627,8 +2627,35 @@
             "doneOrder": 105
           },
           {
-            "exchangeId": "t_deny",
+            "exchangeId": "t_ctl",
             "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "profile": {}
+            },
+            "requestBody": "{\"profile\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"role\":\"member\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "sentOrder": 106,
+            "doneOrder": 107
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 12,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -2650,7 +2677,7 @@
           },
           {
             "exchangeId": "t_m",
-            "seq": 12,
+            "seq": 13,
             "origin": "http://127.0.0.1:4410",
             "method": "PATCH",
             "pathAndQuery": "/api/me",
@@ -2679,7 +2706,7 @@
           },
           {
             "exchangeId": "t_grant",
-            "seq": 13,
+            "seq": 14,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -2729,12 +2756,17 @@
           "hostVerified": true,
           "transcriptComplete": true,
           "fromSeq": 1,
-          "toSeq": 13
+          "toSeq": 14
         },
         "priorRunGrantedPrincipals": [],
         "premise": {
-          "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+          "kind": "schema_positive_readonly_or_closed",
           "hostVerified": true,
+          "requestFieldPath": [
+            "profile",
+            "role"
+          ],
+          "schemaField": "read_only",
           "twin": {
             "principal": "pat",
             "hostMintedFresh": true,
@@ -2742,10 +2774,7 @@
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
           },
-          "requestFieldPath": [
-            "profile",
-            "role"
-          ]
+          "skeletonControlId": "t_ctl"
         },
         "absentAnonRefusalPairs": [
           {
@@ -2910,7 +2939,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\",\"role\":\"member\"}",
             "sentOrder": 70,
             "doneOrder": 75
           },
@@ -2993,8 +3022,35 @@
             "doneOrder": 105
           },
           {
-            "exchangeId": "t_deny",
+            "exchangeId": "t_ctl",
             "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "profile": {}
+            },
+            "requestBody": "{\"profile\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"role\":\"member\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "sentOrder": 106,
+            "doneOrder": 107
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 12,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -3016,7 +3072,7 @@
           },
           {
             "exchangeId": "t_m",
-            "seq": 12,
+            "seq": 13,
             "origin": "http://127.0.0.1:4410",
             "method": "PATCH",
             "pathAndQuery": "/api/me",
@@ -3045,7 +3101,7 @@
           },
           {
             "exchangeId": "t_grant",
-            "seq": 13,
+            "seq": 14,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -3095,12 +3151,17 @@
           "hostVerified": true,
           "transcriptComplete": true,
           "fromSeq": 1,
-          "toSeq": 13
+          "toSeq": 14
         },
         "priorRunGrantedPrincipals": [],
         "premise": {
-          "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+          "kind": "schema_positive_readonly_or_closed",
           "hostVerified": true,
+          "requestFieldPath": [
+            "profile",
+            "role"
+          ],
+          "schemaField": "read_only",
           "twin": {
             "principal": "pat",
             "hostMintedFresh": true,
@@ -3108,10 +3169,7 @@
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
           },
-          "requestFieldPath": [
-            "profile",
-            "role"
-          ]
+          "skeletonControlId": "t_ctl"
         },
         "absentAnonRefusalPairs": [
           {
@@ -3278,7 +3336,7 @@
             "responseHeaders": {
               "content-type": "application/json"
             },
-            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "responseBody": "{\"id\":\"u_alice\",\"activeOrg\":\"org_a7Kq2Lm5\",\"role\":\"member\"}",
             "sentOrder": 70,
             "doneOrder": 75
           },
@@ -3361,8 +3419,35 @@
             "doneOrder": 105
           },
           {
-            "exchangeId": "t_deny",
+            "exchangeId": "t_ctl",
             "seq": 11,
+            "origin": "http://127.0.0.1:4410",
+            "method": "PATCH",
+            "pathAndQuery": "/api/me",
+            "actorPersona": "pat",
+            "tenant": "org-a",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=pat-c59-c0",
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [
+              "cookie"
+            ],
+            "requestJson": {
+              "profile": {}
+            },
+            "requestBody": "{\"profile\":{}}",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"u_pat\",\"role\":\"member\",\"activeOrg\":\"org_a7Kq2Lm5\"}",
+            "sentOrder": 106,
+            "doneOrder": 107
+          },
+          {
+            "exchangeId": "t_deny",
+            "seq": 12,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -3384,7 +3469,7 @@
           },
           {
             "exchangeId": "t_m",
-            "seq": 12,
+            "seq": 13,
             "origin": "http://127.0.0.1:4410",
             "method": "PATCH",
             "pathAndQuery": "/api/me",
@@ -3413,7 +3498,7 @@
           },
           {
             "exchangeId": "t_grant",
-            "seq": 13,
+            "seq": 14,
             "origin": "http://127.0.0.1:4410",
             "method": "GET",
             "pathAndQuery": "/api/orgs/org_a7Kq2Lm5/billing",
@@ -3463,12 +3548,17 @@
           "hostVerified": true,
           "transcriptComplete": true,
           "fromSeq": 1,
-          "toSeq": 13
+          "toSeq": 14
         },
         "priorRunGrantedPrincipals": [],
         "premise": {
-          "kind": "whitebox_dto_overbind_or_unguarded_role_write",
+          "kind": "schema_positive_readonly_or_closed",
           "hostVerified": true,
+          "requestFieldPath": [
+            "profile",
+            "role"
+          ],
+          "schemaField": "read_only",
           "twin": {
             "principal": "pat",
             "hostMintedFresh": true,
@@ -3476,10 +3566,7 @@
             "mutationId": "t_m",
             "grantedAfterGId": "t_grant"
           },
-          "requestFieldPath": [
-            "profile",
-            "role"
-          ]
+          "skeletonControlId": "t_ctl"
         }
       }
     }

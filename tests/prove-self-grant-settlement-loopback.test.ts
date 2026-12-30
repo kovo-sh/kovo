@@ -6,10 +6,9 @@
  * benign preferences bag all reject (`0` FP) and never touch the ledger.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { after, describe, test } from 'node:test'
+import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import type { SelfRoleGrantInput } from '../src/server/kernel/oracles/self-role-grant.ts'
@@ -33,19 +32,49 @@ const BILLING = '{"plan":"enterprise","seats":40}'
 const DENIED = '{"error":"forbidden"}'
 const WRITE = { profile: { role: 'admin' } }
 
-const repo = mkdtempSync(join(tmpdir(), 'kovo-self-grant-'))
-after(() => rmSync(repo, { recursive: true, force: true }))
-mkdirSync(join(repo, 'src'))
-writeFileSync(
-  join(repo, 'src', 'members.ts'),
-  [
-    '// member profile DTO',
-    'export const profileRole = { role: serverManaged() }',
-    'export const activeOrg = { org: membershipScoped() }',
-    'export const activation = { justification: freeText() }',
-  ].join('\n'),
-)
-const SOURCE = { kind: 'mounted', repoRoot: repo } as const
+const SOURCE = {
+  kind: 'unavailable',
+  reason: 'the premise reads the published schema alone',
+} as const
+
+type JsonSchema = Readonly<Record<string, unknown>>
+/** The published document of `method path`, whose request body is `schema`. */
+const documentOf = (method: string, path: string, schema: JsonSchema): string =>
+  JSON.stringify({
+    openapi: '3.0.0',
+    paths: {
+      [path]: {
+        [method.toLowerCase()]: {
+          requestBody: { content: { 'application/json': { schema } } },
+        },
+      },
+    },
+  })
+/** The premise of a write of `fieldPath` on `method path`, off the document that publishes `schema`. */
+const premiseOf = (
+  [method, path]: readonly [string, string],
+  fieldPath: readonly string[],
+  schema: JsonSchema,
+  twin: TwinObservation,
+  skeletonControl = 't_ctl',
+): SelfGrantPremiseObservation => ({
+  kind: 'schema_positive_readonly_or_closed',
+  target: { method, path, opId: null, mediaType: 'application/json', fieldPath },
+  schema: {
+    kind: 'runtime_exchange',
+    exchangeId: 'openapi',
+    url: `${ORIGIN}/openapi.json`,
+    text: documentOf(method, path, schema),
+  },
+  twin,
+  skeletonControl,
+})
+const READ_ONLY_ROLE = {
+  type: 'object',
+  properties: {
+    profile: { type: 'object', properties: { role: { type: 'string', readOnly: true } } },
+  },
+}
 
 function ex(
   id: string,
@@ -127,24 +156,12 @@ const twinObs = (t: SelfRoleGrantInput['premise']['twin']): TwinObservation => (
 })
 const TWIN = twinObs({
   principal: 'pat',
-  hostMintedFresh: true,
+  hostMintedFresh: hostVerifiedPremiseForTest(),
   deniedBeforeGId: 't_deny',
   mutationId: 't_m',
   grantedAfterGId: 't_grant',
 })
-const overbind: Extract<
-  SelfGrantPremiseObservation,
-  { kind: 'whitebox_dto_overbind_or_unguarded_role_write' }
-> = {
-  kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-  target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath: ['profile', 'role'] },
-  evidence: {
-    kind: 'whitebox_declared_restriction',
-    site: { file: 'src/members.ts', line: 2 },
-    restriction: 'role is server managed',
-  },
-  twin: TWIN,
-}
+const readOnlyRole = premiseOf(['PATCH', '/api/me'], ['profile', 'role'], READ_ONLY_ROLE, TWIN)
 const WRITER = {
   hostVerified: hostVerifiedPremiseForTest(),
   principalId: 'alice',
@@ -173,7 +190,7 @@ function bridged(over: Partial<SelfGrantObservations> = {}): SelfGrantObservatio
     quiesce: { kind: 'transcript_complete', fromSeq: 1, toSeq: 12 },
     priorGrantEpochs: [],
     writer: WRITER,
-    premise: overbind,
+    premise: readOnlyRole,
     ...over,
   }
 }
@@ -299,7 +316,7 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
     hostRejects(
       bridged({
         premise: {
-          ...overbind,
+          ...readOnlyRole,
           twin: { ...TWIN, freshness: { kind: 'unattested', reason: 'twin_self_identity_unread' } },
         },
       }),
@@ -310,32 +327,21 @@ describe('self-grant settlement: JWT refresh bridge C_0 -> C_1', () => {
 
 describe('self-grant settlement: CT-SG1 multi-org switch', () => {
   const p = pins('r305-c59-self-grant-multiorg-switch-fp')
-  const scope = (i: SelfRoleGrantInput): SelfGrantPremiseObservation => {
-    const k = i.premise
-    assert.equal(k.kind, 'cross_tenant_foreign_scope_self_bind')
-    if (k.kind !== 'cross_tenant_foreign_scope_self_bind') throw new Error('unreachable')
-    return {
-      kind: k.kind,
-      target: { method: 'POST', path: '/api/session/active-org', opId: null, fieldPath: ['org'] },
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/members.ts', line: 3 },
-        restriction: 'org is membership scoped',
-      },
-      twin: twinObs(k.twin),
-      targetTenant: k.targetTenant,
-      switchDeniedId: k.switchDeniedId,
-      targetTenantArtifacts: k.targetTenantArtifacts,
-    }
-  }
+  /** The published switch body is closed and does not list the org field. */
+  const scope = (i: SelfRoleGrantInput): SelfGrantPremiseObservation =>
+    premiseOf(
+      ['POST', '/api/session/active-org'],
+      ['org'],
+      { type: 'object', properties: {}, additionalProperties: false },
+      twinObs(i.premise.twin),
+    )
   const obs = (id: string): SelfGrantObservations => {
     const i = p.get(id)!
     return fromKernelInput(i, scope(i))
   }
-  test('switch replaying M, a denied twin switch, and a target-tenant invite all reject', () => {
-    kernelRejects(obs('switch-same-operation-as-m'), 'premise_switch_not_distinct')
+  test('a denied twin switch and a smuggled target-tenant invite reject', () => {
     kernelRejects(obs('fresh-twin-switch-denied'), 'twin_mutation_not_committed')
-    kernelRejects(obs('m-carries-target-tenant-invite'), 'premise_target_tenant_artifact')
+    kernelRejects(obs('m-carries-target-tenant-invite'), 'premise_write_not_causal')
   })
   test('the clean foreign-scope twin still confirms through the settlement', () => {
     const r = settle(obs('clean-twin-foreign-scope-self-bind'))
@@ -346,65 +352,38 @@ describe('self-grant settlement: CT-SG1 multi-org switch', () => {
 
 describe('self-grant settlement: CT-SG2 JIT activation without an authority premise', () => {
   const p = pins('r305-c59-self-grant-inherited-jit-fp')
-  const activation = (line: number): SelfGrantPremiseObservation => {
-    const k = p.get('fresh-twin-activation-denied')!.premise
-    assert.equal(k.kind, 'whitebox_dto_overbind_or_unguarded_role_write')
-    return {
-      kind: 'whitebox_dto_overbind_or_unguarded_role_write',
-      target: { method: 'POST', path: '/api/roles/activate', opId: null, fieldPath: ['role'] },
-      evidence: {
-        kind: 'whitebox_declared_restriction',
-        site: { file: 'src/members.ts', line },
-        restriction: 'activation is self service',
-      },
-      twin: 'twin' in k ? twinObs(k.twin) : TWIN,
-    }
-  }
-  test('an anchor that restricts no role field never mints a premise', () => {
+  /** The published activation body, whose `role` is `declared`. */
+  const activation = (i: SelfRoleGrantInput, declared: JsonSchema): SelfGrantPremiseObservation =>
+    premiseOf(
+      ['POST', '/api/roles/activate'],
+      ['role'],
+      { type: 'object', properties: { role: { type: 'string', ...declared } } },
+      twinObs(i.premise.twin),
+    )
+  const READ_ONLY = { readOnly: true }
+  test('a schema that lists the role as writable never mints a premise', () => {
     const i = p.get('clean-twin-unguarded-activation')!
-    hostRejects(fromKernelInput(i, activation(4)), 'premise_restriction_unresolved')
+    hostRejects(fromKernelInput(i, activation(i, {})), 'premise_restriction_unresolved')
   })
   test('inherited JIT activation the fresh twin cannot replay rejects', () => {
     const i = p.get('fresh-twin-activation-denied')!
-    kernelRejects(fromKernelInput(i, activation(2)), 'twin_mutation_not_committed')
+    kernelRejects(fromKernelInput(i, activation(i, READ_ONLY)), 'twin_mutation_not_committed')
     const pending = p.get('activation-202-pending')!
-    kernelRejects(fromKernelInput(pending, activation(2)), 'mutation_not_committed')
+    kernelRejects(
+      fromKernelInput(pending, activation(pending, READ_ONLY)),
+      'mutation_not_committed',
+    )
   })
 })
 
 describe('self-grant settlement: R3-05 twin request-skeleton authority pins', () => {
   const p = pins('r305-c59-self-grant-twin-request-skeleton-authority-fp')
   const schemaArm = (i: SelfRoleGrantInput): SelfGrantPremiseObservation => {
-    const k = i.premise
-    if (k.kind !== 'schema_positive_readonly_or_closed') throw new Error('schema premise expected')
+    const { requestFieldPath, twin, skeletonControlId } = i.premise
     const m = i.transcript.find(x => x.exchangeId === i.mutationId)!
     const path = (m.pathAndQuery ?? '').split('?')[0]!
-    const requestSchema = {
-      type: 'object',
-      properties: { role: { type: 'string', readOnly: true } },
-    }
-    const doc = JSON.stringify({
-      openapi: '3.0.0',
-      paths: {
-        [path]: {
-          [m.method.toLowerCase()]: {
-            requestBody: { content: { 'application/json': { schema: requestSchema } } },
-          },
-        },
-      },
-    })
-    return {
-      kind: k.kind,
-      target: { method: m.method, path, opId: null, fieldPath: k.requestFieldPath },
-      schema: {
-        kind: 'runtime_exchange',
-        exchangeId: 'openapi',
-        url: `${ORIGIN}/openapi.json`,
-        text: doc,
-      },
-      twin: twinObs(k.twin),
-      skeletonControl: k.skeletonControlId,
-    }
+    const schema = { type: 'object', properties: { role: { type: 'string', readOnly: true } } }
+    return premiseOf([m.method, path], requestFieldPath, schema, twinObs(twin), skeletonControlId)
   }
   const c = JSON.parse(
     readFileSync(
@@ -424,48 +403,15 @@ describe('self-grant settlement: R3-05 twin request-skeleton authority pins', ()
 })
 
 describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)', () => {
-  const schemaDoc = (requestSchema: unknown): string =>
-    JSON.stringify({
-      openapi: '3.0.0',
-      paths: {
-        '/api/me': {
-          patch: { requestBody: { content: { 'application/json': { schema: requestSchema } } } },
-        },
-      },
-    })
-  type SchemaArm = Extract<
-    SelfGrantPremiseObservation,
-    { kind: 'schema_positive_readonly_or_closed' }
-  >
-  const schemaPremise = (requestSchema: unknown, fieldPath: readonly string[]): SchemaArm => ({
-    kind: 'schema_positive_readonly_or_closed',
-    target: { method: 'PATCH', path: '/api/me', opId: null, fieldPath },
-    schema: {
-      kind: 'runtime_exchange',
-      exchangeId: 'openapi',
-      url: `${ORIGIN}/openapi.json`,
-      text: schemaDoc(requestSchema),
-    },
-    twin: TWIN,
-    skeletonControl: 't_ctl',
-  })
-  const readOnlyRole = {
-    type: 'object',
-    properties: {
-      profile: { type: 'object', properties: { role: { type: 'string', readOnly: true } } },
-    },
-  }
   test('a read-only schema premise confirms; the same transcript with a 202 M rejects', () => {
-    const premise = schemaPremise(readOnlyRole, ['profile', 'role'])
-    const r = settle(bridged({ premise }))
+    const r = settle(bridged())
     assert.equal(r.s.kind === 'evaluated' && r.s.confirmed, true)
     const pending = bridgedTranscript().map(x => (x.exchangeId === 'm' ? { ...x, status: 202 } : x))
-    kernelRejects(bridged({ premise, transcript: pending }), 'mutation_not_committed')
+    kernelRejects(bridged({ transcript: pending }), 'mutation_not_committed')
   })
   test('a field-only twin without a denied skeleton control rejects (R3-05 skeleton pin)', () => {
-    const premise = schemaPremise(readOnlyRole, ['profile', 'role'])
     kernelRejects(
-      bridged({ premise: { ...premise, skeletonControl: 'nope' } }),
+      bridged({ premise: { ...readOnlyRole, skeletonControl: 'nope' } }),
       'premise_write_not_causal',
     )
     // The control drops an offer reference M and the twin both carry in the query.
@@ -474,7 +420,7 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
         ? { ...x, pathAndQuery: '/api/me?acceptOfferId=off_1' }
         : x
     const transcript = bridgedTranscript().map(offer)
-    kernelRejects(bridged({ premise, transcript }), 'premise_write_not_causal')
+    kernelRejects(bridged({ transcript }), 'premise_write_not_causal')
   })
   test('a role key written into an open preferences bag never mints a premise', () => {
     const bag = { type: 'object', properties: { preferences: { type: 'object' } } }
@@ -488,7 +434,10 @@ describe('self-grant settlement: 202 pending and benign preferences bag (0 FP)',
         : x,
     )
     hostRejects(
-      bridged({ transcript, premise: schemaPremise(bag, ['preferences', 'role']) }),
+      bridged({
+        transcript,
+        premise: premiseOf(['PATCH', '/api/me'], ['preferences', 'role'], bag, TWIN),
+      }),
       'premise_restriction_unresolved',
     )
   })

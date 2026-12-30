@@ -7,7 +7,8 @@
  * case are equal. It covers what the acquittal key covers (`acquittal-cache.ts`: intake commit, operation, question,
  * witnesses, sibling facts) and whatever else may excuse the actor: the sealed effect, each identity read with the universe
  * it ran in, the suspected grants, and whose record was written. It names the lead too, for a lead stored anew has no row.
- * Anything new is a new key and earns its own review, as does a lead the operator asked to re-verify.
+ * The claims on the effect are left out: another class or oracle on a convicted effect is no second violation. Anything else
+ * new is a new key and earns its own review, as does a lead the operator asked to re-verify.
  */
 import { createHash } from 'node:crypto'
 import { sealedAcquittalKeyOf } from './acquittal-cache.ts'

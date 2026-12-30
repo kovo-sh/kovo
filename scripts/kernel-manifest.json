@@ -244,6 +244,10 @@
     "src/server/kernel/oracles/resource-scoped-rbac.ts",
     "src/server/kernel/oracles/same-tenant-refused-then-done.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
+    "src/server/kernel/oracles/self-grant/commit.ts",
+    "src/server/kernel/oracles/self-grant/planes.ts",
+    "src/server/kernel/oracles/self-grant/twin.ts",
+    "src/server/kernel/oracles/self-grant/types.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
@@ -4032,14 +4036,53 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/oracles/self-grant/commit.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/self-role-grant.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/self-grant/planes.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/oracles/self-grant/twin.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/oracles/self-grant/types.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/self-role-grant.ts::re-export"
+      ]
+    },
+    {
       "file": "src/server/kernel/oracles/self-role-grant.ts",
       "reasons": [
-        "export_signature"
+        "kernel_directory",
+        "re_export_target"
       ],
-      "matchedExports": [
-        "assessSelfGrantAuthorityPremise"
-      ],
-      "reachableFrom": []
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/index.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/oracles/signed-url-upload-policy.ts",
@@ -5515,10 +5558,12 @@
     {
       "file": "src/server/kernel/support/id-segment.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
     },
     {
       "file": "src/server/kernel/support/identity-binding-cred-plane.ts",
@@ -5790,6 +5835,7 @@
         "assessRecordedWirePublicness"
       ],
       "reachableFrom": [
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/oracle-invariants.ts::assessAuthorizationImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessPublicness",

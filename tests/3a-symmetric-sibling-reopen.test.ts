@@ -53,8 +53,9 @@ describe('1. a conviction reopens once on lines it never read', () => {
       held: { route, review: (_b, nth) => (nth === 1 ? CONVICTS : acquits(READ, AUTHZ)) },
       sibling: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
     })
-    assert.deepEqual(run.reviews, { held: 2, sibling: 1 })
-    assert.equal(run.summary.siblingReopened, 1)
+    // The sibling acquitted the handler `held` convicted, so it is asked once more as well.
+    assert.deepEqual(run.reviews, { held: 2, sibling: 2 })
+    assert.equal(run.summary.siblingReopened, 2)
     const [blank, , , ...places] = addedTo(run).split('\n').slice(1)
     assert.equal(blank, '')
     assert.deepEqual(
@@ -75,7 +76,7 @@ describe('1. a conviction reopens once on lines it never read', () => {
       held: { route, review: () => CONVICTS },
       sibling: { route: HISTORY, review: () => acquits(READ, SCOPED_LIST, AUTHZ) },
     })
-    assert.deepEqual(run.reviews, { held: 2, sibling: 1 })
+    assert.deepEqual(run.reviews, { held: 2, sibling: 2 })
     assert.deepEqual(run.judged, ['held'])
     assert.equal(decidedBy(run), 'second')
   })

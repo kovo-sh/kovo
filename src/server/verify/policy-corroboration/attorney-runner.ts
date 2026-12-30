@@ -71,6 +71,7 @@ import type {
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
 import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
+import type { EffectClaim } from './sealed-effect-claims.ts'
 import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource } from './thin-wire-effect.ts'
@@ -231,6 +232,7 @@ export interface Tier2JudgedPass {
     lead: StoredVerificationLead,
     verdict: JudgedAssessment,
     key: ConvictionKey,
+    claims: readonly EffectClaim[],
   ) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
@@ -302,6 +304,8 @@ export interface Tier2JudgedSummary {
   readonly effects: {
     readonly state_delta: number
     readonly disclosure: number
+    /** Writes after which a principal they had refused was served (`authority-gain.ts`). */
+    readonly authority_gain: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
@@ -309,6 +313,8 @@ export interface Tier2JudgedSummary {
     readonly db_row: number
     /** The disclosures whose counterparty mint only the raw bytes show (`opaque-mint-carrier.ts`). */
     readonly opaque_bytes: number
+    /** The disclosures that left by a mail or webhook the probe caused (`delivery-attribution.ts`). */
+    readonly sealed_delivery: number
   }
 }
 
@@ -373,7 +379,7 @@ function recordSettled(
       return outcome
     }
     case 'judged':
-      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry))
+      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry), entry.claims)
       return { kind: 'judged' }
     default:
       return assertNever(verdict, 'Tier2Assessment')
@@ -718,12 +724,16 @@ export async function runTier2JudgedPass(
     effects: {
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),
+      authority_gain: effectCount(e => e.kind === 'authority_gain'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',
       ),
       db_row: effectCount(e => e.kind === 'state_delta' && e.plane === 'db_row'),
       opaque_bytes: effectCount(e => e.kind === 'disclosure' && e.carrier.kind === 'opaque_bytes'),
+      sealed_delivery: effectCount(
+        e => e.kind === 'disclosure' && e.carrier.kind === 'sealed_delivery',
+      ),
     },
   }
 }

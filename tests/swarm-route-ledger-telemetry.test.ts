@@ -96,6 +96,7 @@ function harness(
   /** One finished explore round through the engine's fold; returns its `[rN facts]` footer. */
   const round = (runTag: string, exchanges: ExploreScriptExchange[]): string => {
     const out = foldExploreRound({
+      landings: [],
       ledger,
       input: {
         script: '',

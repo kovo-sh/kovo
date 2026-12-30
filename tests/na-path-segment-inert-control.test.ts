@@ -56,7 +56,7 @@ function recordOf(url: string, finalUrl: string, callbackCount: number) {
   const documentLoad = { finalUrl, status: 200 }
   const render: SweptRender = {
     ...{ persona: 'bob', url, documentLoad, startedAtMs: 1, endedAtMs: 3 },
-    ...{ attestationNonce: NONCE, navigatedUrls: [url, finalUrl], priorExchangeCount: 0 },
+    ...{ attestationNonce: NONCE, finalPageUrl: finalUrl, priorExchangeCount: 0 },
     attestation: attestationOf(finalUrl, callbackCount),
   }
   return sweptRecordOf(newState(), render, 'probe')

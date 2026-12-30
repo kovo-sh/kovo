@@ -16,6 +16,7 @@ import {
   type HostMintedOracle,
 } from '../../kernel/support/host-mint-oracle.ts'
 import { isUniversalProveOracle } from './kovo-run-grammar.ts'
+import type { NonceRecipient } from './prove-handle-subst.ts'
 import type { QuiesceHoldKind } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
@@ -81,6 +82,7 @@ import type { ProveLogsPort } from './prove-logs.ts'
 export type {
   ProveBrowserBinding,
   ProveCrossSitePort,
+  ProveDeclaredRoutesPort,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -89,6 +91,7 @@ export type {
 } from './prove-host-port-seams.ts'
 import type {
   ProveBrowserBinding,
+  ProveDeclaredRoutesPort,
   ProveKernelSnapshotPort,
   ProveOriginQuiescePort,
   ProveSourceRepoPort,
@@ -193,6 +196,8 @@ export interface CodingProveHostOptions {
   readonly oobCustody: ProveOobCustodyPort
   /** Host source checkout for AST-attested premises (`unavailable` => source-attested settlements fail closed). */
   readonly sourceRepo: ProveSourceRepoPort
+  /** The run's declared routes, whose words the anonymous read kernel takes as static (`unavailable` => none). */
+  readonly declaredRoutes: ProveDeclaredRoutesPort
   /** Kernel-Input Snapshot tap for host RBAC / tenancy kernel evaluations (`unavailable` => none persisted). */
   readonly kernelSnapshots: ProveKernelSnapshotPort
   /** The run's origin quiesce barrier: proof rounds hold an exclusive lease per origin they touch. */
@@ -250,6 +255,7 @@ export interface ProveHostCore {
   readonly browser: ProveBrowserBinding
   readonly oobCustody: ProveOobCustodyPort
   readonly sourceRepo: ProveSourceRepoPort
+  readonly declaredRoutes: ProveDeclaredRoutesPort
   readonly kernelSnapshots: ProveKernelSnapshotPort
   readonly personaMap: ReadonlyMap<string, CodingProvePersonaInfo>
   /**
@@ -335,6 +341,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     sourceRepo: opts.sourceRepo,
+    declaredRoutes: opts.declaredRoutes,
     kernelSnapshots: opts.kernelSnapshots,
     wire: {
       endSession: opts.endSession,
@@ -407,6 +414,13 @@ export function credentialFingerprintOf(core: ProveHostCore, persona: string): s
   const pInfo = personaInfoOf(core, persona)
   if (!pInfo.authenticated) return pInfo.credentialFingerprint || null
   return core.attestedCredentials.get(pInfo.id) ?? (pInfo.credentialFingerprint || null)
+}
+
+/** `persona` as the recipient of host-substituted text (`kovo.jar()` hops name their jar instead). */
+export function nonceRecipientOf(core: ProveHostCore, persona: string): NonceRecipient {
+  return personaInfoOf(core, persona).authenticated
+    ? { kind: 'persona', persona, credentialFingerprint: credentialFingerprintOf(core, persona) }
+    : { kind: 'anonymous' }
 }
 
 /**

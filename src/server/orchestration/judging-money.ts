@@ -33,6 +33,7 @@ export function seriousnessOf({ effect }: Pick<BriefedCase, 'effect'>): number {
     })?.score ?? 0
   switch (effect.kind) {
     case 'state_delta':
+    case 'authority_gain':
       return scoreOf('POST', true)
     case 'disclosure': {
       const { bearing } = effect
@@ -74,11 +75,15 @@ export function judgingPricesOf({
     return (requestBytes: number, listed: LlmCallRates | null): number =>
       maxCallCostUsd(profile, requestBytes, maxTokens, listed)
   }
+  const reportUsd = mostOf('dedupe-judge')
   return {
     model: profile.model,
     emptyRequestBytes: estimatedRequestBytes([defenseAttorneySystemPromptOf(), ATTORNEY_BASH_TOOL]),
     callUsd: mostOf('worker'),
-    checkUsd: mostOf('dedupe-judge'),
+    // A check that reads before it reports (`fact-check-tools.ts`) sends its request once more. The few words of a read call,
+    // and any further read, are paid from what the ceilings leave over. This keeps money; it limits no check's calls.
+    checkUsd: (requestBytes, listed) =>
+      maxCallCostUsd(profile, requestBytes, 0, listed) + reportUsd(requestBytes, listed),
   }
 }
 

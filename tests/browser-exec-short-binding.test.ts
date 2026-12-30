@@ -291,7 +291,8 @@ function unattestedVisit(
   // A reflected round: only the probe navigation carries the nonce (sealed loads: test fill).
   const page = `${APP}/inbox${roleTag === 'probe' ? `?q=${nonce}` : ''}`
   recordBrowserAttestation(state, {
-    navigatedUrls: [page],
+    committedUrls: [page],
+    finalPageUrl: null,
     documentLoad: sealedLoad(page, `doc-${roleTag}`),
     entry: 'visit',
     renderedMarkupCarriesNonce: false,

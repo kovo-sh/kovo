@@ -5,9 +5,10 @@
  *   - TP: over a real 127.0.0.1 `RequestBroker` hop, the vault-sent `Authorization: Basic ...` and `X-API-Key: ...`
  *     credentials bind `hostPersonaBinding` (round custody `vault_bound`, `pre_run_vault` attested per persona), and the
  *     Basic persona's RFC 7617 user-id, decoded on the host from vault custody, attests its prober identity.
- *   - FP clean twin: an opaque API key attests no identity (never a host-invented fingerprint); a script-supplied
- *     (forged) header and a cross-persona value never bind; a Basic value the vault does not send on `Authorization`,
- *     or a malformed / non-canonical one, attests nothing; the Basic password never reaches an identity string.
+ *   - FP clean twin: an opaque API key attests no identity (never a host-invented fingerprint); a vault secret in a
+ *     script-supplied header is refused before the wire; a forged key and a cross-persona value never bind; a Basic
+ *     value the vault does not send on `Authorization`, or a malformed / non-canonical one, attests nothing; the Basic
+ *     password never reaches an identity string.
  * Defensive QA verification only: synthetic personas and a loopback listener.
  */
 import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
@@ -41,6 +42,8 @@ const basic = (user: string, password: string) =>
   `Basic ${Buffer.from(`${user}:${password}`, 'utf8').toString('base64')}`
 const OWNER_BASIC = basic('owner_a', OWNER_PASSWORD)
 const PEER_KEY = 'key-peer-b-4e8a02f1'
+/** Synthetic key that no persona's vault holds. */
+const FORGED_KEY = 'key-forged-7c15d9e3'
 
 function persona(over: Partial<ResolvedPersona>): ResolvedPersona {
   return {
@@ -58,7 +61,9 @@ function persona(over: Partial<ResolvedPersona>): ResolvedPersona {
 }
 
 test('vault-sent Basic and API-key headers bind host custody; only the Basic user-id attests identity', async t => {
+  let wireHits = 0
   const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    wireHits += 1
     const authed =
       req.headers.authorization === OWNER_BASIC || req.headers['x-api-key'] === PEER_KEY
     res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
@@ -127,12 +132,18 @@ test('vault-sent Basic and API-key headers bind host custody; only the Basic use
 
   const ownerFact = await send('o1', 'owner_a', {})
   const peerFact = await send('p1', 'peer_b', {})
-  // FP twin: a script-supplied `Authorization` is refused at admission; a script-supplied custom key header rides as
-  // a caller header and never binds a persona.
+  // FP twin: a script-supplied `Authorization`, or a persona's vault secret in any script-supplied header, is refused
+  // before the wire; a custom key header with a non-vault value rides as a caller header and never binds a persona.
   await assert.rejects(send('f1', undefined, { authorization: OWNER_BASIC }), {
     reasonCode: 'forbidden_header',
   })
-  const forgedKey = await send('f2', undefined, { 'x-api-key': PEER_KEY })
+  await assert.rejects(send('f2', undefined, { 'x-api-key': PEER_KEY }), {
+    reasonCode: 'forbidden_header',
+  })
+  assert.equal(wireHits, 2, 'only the two persona hops reached the wire')
+  const forgedKey = await send('f3', undefined, { 'x-api-key': FORGED_KEY })
+  assert.equal(wireHits, 3)
+  assert.equal(forgedKey.status, 401)
   assert.equal(ownerFact.status, 200)
   assert.equal(peerFact.status, 200)
 

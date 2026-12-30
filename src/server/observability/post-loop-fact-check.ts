@@ -36,14 +36,14 @@ export function recordFactCheck(
     ...{ kind: 'fact_check_opened', ...packet, startedAt, citations: [...citations] },
   }))
   let asked: string | null = null
-  const watch: FactCheckWatch = ({ system, user }, run) => {
+  const watch: FactCheckWatch = (prompt, run) => {
     const answered = timer()
-    const prompt = JSON.stringify([system, user])
-    if (prompt !== asked) {
+    const text = JSON.stringify(prompt)
+    if (text !== asked) {
       const at = answered().startedAt
-      write(() => ({ kind: 'fact_check_asked', ...packet, at, prompt: { system, user } }))
+      write(() => ({ kind: 'fact_check_asked', ...packet, at, prompt }))
     }
-    asked = prompt
+    asked = text
     const answer = (answerFrom: () => FactCheckAnswer): void => {
       const times = answered()
       write(() => ({ kind: 'fact_check_answered', ...packet, ...times, answer: answerFrom() }))

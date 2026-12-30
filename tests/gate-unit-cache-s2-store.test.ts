@@ -373,6 +373,7 @@ test('test lane: the static runner and unrelated scripts are no input; the runne
     'scripts/lib/fast-test-runner-driver.mts',
     'scripts/runtime-profile.ts',
     'scripts/lib/leak-detector-preload.ts',
+    'scripts/lib/fast-test-tap-reporter.mts',
     'scripts/lib/fast-test-cpu-preload.mts',
     'scripts/lib/fast-test-shared-program-hook.mts',
     // The quarantine manifest (`checkQuarantineManifest`) decides which failing cases the runner's pass bit absorbs.

@@ -57,7 +57,11 @@ function gap(probe: string, others: readonly Hop[]): boolean {
   )
   const probeFact = buildOracleFactGraph([probeEx]).exchangesById.get(oracleFactId(probeEx))
   assert.ok(probeFact)
-  return unissuedCapabilityGap(probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a')
+  const found = unissuedCapabilityGap(
+    ...([probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a'] as const),
+    { kind: 'unattested' },
+  )
+  return found !== null
 }
 
 const pinned = JSON.parse(

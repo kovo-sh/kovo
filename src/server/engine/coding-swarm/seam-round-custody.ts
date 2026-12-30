@@ -42,7 +42,7 @@ export interface SeamRoundCustody {
   readonly endSession: ProveSessionEnd
   /** The run broker's session-ending shared-principal shield (`openSessionEndingRound`). */
   readonly sessionEndingRounds: ProveSessionEndingRoundPort
-  /** `credential_redemption` redeemed-bearer registration on the run broker, scoped to the round's broker handle. */
+  /** redeemed-token registration on the run broker, scoped to the round's broker handle. */
   readonly redeemedTokens: ProveRedeemedTokenPort
   readonly originQuiesce: ProveOriginQuiescePort
   /** Bridge close: count the run barrier's distinct worker buckets (`broker.quiesce.distinct_worker_buckets`). */
@@ -186,9 +186,9 @@ export function createSeamRoundCustody(
   }
   const redeemedTokens: ProveRedeemedTokenPort = {
     kind: 'bound',
-    register: (session, origin, digests) =>
+    register: (session, origin, digests, forkScope) =>
       broker.registerRedeemedTokenDigests(
-        { runId: st.runId, round: roundSessionBrokerHandle(session), origin },
+        { runId: st.runId, round: roundSessionBrokerHandle(session), forkScope, origin },
         digests,
       ),
   }

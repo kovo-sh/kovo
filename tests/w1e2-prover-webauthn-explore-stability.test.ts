@@ -160,8 +160,14 @@ describe("2. kovo.mint('webauthnKeypair')", () => {
       walk(passkey, '')
       walk(passkey.create({ challenge: '${CHALLENGE}' }), 'create.')
       walk(passkey.get({ challenge: '${CHALLENGE}' }), 'get.')
+      walk(passkey.tamperedGet({ challenge: '${CHALLENGE}' }), 'tamperedGet.')
       return names`)) as string[]
-    assert.deepEqual(seen.filter(n => !n.includes('.')).sort(), ['create', 'get', 'id'])
+    assert.deepEqual(seen.filter(n => !n.includes('.')).sort(), [
+      'create',
+      'get',
+      'id',
+      'tamperedGet',
+    ])
     assert.ok(!seen.some(n => /private|secret|scalar|\.d$/i.test(n)), seen.join(' '))
   })
 
@@ -213,6 +219,23 @@ describe('3. trailing writes compare the dispatched operation', () => {
     ])
       assert.equal(judged('/index.php?action=save&id=7', trailing), 'ex-2', trailing)
     assert.equal(judged('/items/1', '/items/1', { method: 'PUT' }, { method: 'DELETE' }), 'ex-2')
+  })
+
+  it('another value of an option is still the same handler', () => {
+    for (const [probe, trailing] of [
+      ['/index.php?action=save&format=json', '/index.php?action=save&format=xml'],
+      ['/index.php?action=save&command=run&lang=en', '/index.php?action=save&command=stop&lang=fr'],
+      // No query action (it may ride in the body): the option alone never tells two handlers apart.
+      ['/index.php?lang=en', '/index.php?lang=fr'],
+      ['/save.php?mode=full', '/save.php?mode=quiet'],
+      ['/index.php?action=save', '/index.php?action=save&action=notify'],
+    ] as const)
+      assert.equal(judged(probe, trailing), 'ex-2', trailing)
+    assert.equal(
+      judged('/index.php?action=save&format=json', '/index.php?action=notify&format=json'),
+      null,
+      'a shared option does not hide another action',
+    )
   })
 
   it('two JSON-RPC methods are two handlers; a client-made GraphQL name proves nothing', () => {

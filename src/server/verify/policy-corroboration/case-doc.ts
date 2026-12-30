@@ -22,6 +22,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveTimelineRow } from '../../core/text/prove-timeline-text.ts'
+import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { routeReaderOf } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -120,6 +121,8 @@ export interface DefenseCaseDoc {
   readonly storedExecution: CaseStoredExecution | 'none'
   /** `none`: the probe carried a credential, or no signed-in persona's reads around it show a change. */
   readonly anonymousWrite: CaseAnonymousWrite | 'none'
+  /** `none`: the effect under review is no mail or webhook the probe caused. */
+  readonly delivery: CaseDelivery | 'none'
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
@@ -149,6 +152,14 @@ export interface CaseAnonymousWrite {
 interface CaseReadAnswer {
   readonly exchangeId: string
   readonly status: number
+}
+
+/** A mail or webhook the probe alone caused, without its address or any host id. */
+export interface CaseDelivery {
+  /** The case file's own token of the probe (`x<n>`). */
+  readonly probe: string
+  readonly plane: SealedDeliveryFact['plane']
+  readonly link: SealedDeliveryFact['link']
 }
 
 export interface CasePreWriteOwner {
@@ -257,8 +268,14 @@ export const defenseCaseDocOf = (
   { snapshot, ...context }: DefenseCaseInput,
   shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
   suspectedGrants: readonly string[] = [],
+  delivery: SealedDeliveryFact | 'none' = 'none',
 ): DefenseCaseDoc =>
-  caseDocOf(reviewerFactsOf(snapshot, suspectedGrants), context, blindedSiblingsOf(snapshot, shown))
+  caseDocOf(
+    reviewerFactsOf(snapshot, suspectedGrants),
+    context,
+    blindedSiblingsOf(snapshot, shown),
+    delivery,
+  )
 
 /** The selected sibling facts, their recorded reads already under the reviewer's projection. */
 interface BlindedSiblings {
@@ -301,6 +318,7 @@ function caseDocOf(
   reviewed: ReviewerFacts,
   { lead, secrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
   { denials, identityReads, ownerIdentity, preWrite, rank }: BlindedSiblings,
+  delivery: SealedDeliveryFact | 'none',
 ): DefenseCaseDoc {
   const { personas, canaries, slots } = reviewed
   const facts = [...reviewed.facts]
@@ -495,6 +513,14 @@ function caseDocOf(
             control: executionStepOf(ran.control).exchangeId,
           },
     anonymousWrite: anonymousWriteOf(),
+    delivery:
+      delivery === 'none'
+        ? 'none'
+        : {
+            probe: readAnswerOf(delivery.causeExchangeId).exchangeId,
+            plane: delivery.plane,
+            link: delivery.link,
+          },
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
   }

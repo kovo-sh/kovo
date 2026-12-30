@@ -41,7 +41,11 @@ import {
   installScopedBrowserEgressGuards,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
-import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import {
+  browserWsPrincipalOf,
+  BrowserWsVisitLedger,
+  type BrowserWsFrameTap,
+} from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import {
@@ -168,7 +172,7 @@ export async function installIsolatedContextGuards(
     assetScope: () => AssetOriginScope | undefined
     requestGuard: BrowserRequestGuard
     /** Host tap every admitted page socket is relayed through (`browser_observed` frames). */
-    wsTap: BrowserWsVisitLedger
+    wsTap: BrowserWsFrameTap
     wsPermits: WsConnectPermits
   },
 ): Promise<void> {
@@ -553,7 +557,7 @@ export async function runIsolatedVisit(
       )
     // Passive diagnostic only: a nonce-bearing dialog is logged, never attested; no script listener, so host-dismissed.
     attachPassiveDialogObserver(page, {
-      nonces: [attestor.nonce],
+      nonces: () => [attestor.nonce],
       onNonceSeen: seen => recordDialogNonceSeen(secondOrderStorage, req.runId ?? null, seen),
       onListenerError: reportDialogSettleFailure,
     })

@@ -405,7 +405,7 @@ test('a slow test file the branch adds: one warning line under the result, and n
   const warnings = (said: readonly string[]) => said.filter(l => l.includes('SLOW_TEST'))
   assert.deepEqual(warnings(with_.said), [
     `[kovo-dispatch] PRE_ENQUEUE_SLOW_TEST job=s1 file=${OWN_TEST} took=31.4s limit=55s load_per_core=0.42 ` +
-      '(warning only: over half of its wall limit; a load above 1 slows any test, else make it faster or split it)',
+      '(warning only: over half of its limit; a load above 1 slows any test, else make it faster or split it)',
   ])
   assert.match(with_.said.at(-2) ?? '', /PRE_ENQUEUE_CHECK job=s1 ok=1 /)
   assert.deepEqual(warnings(without.said), [])

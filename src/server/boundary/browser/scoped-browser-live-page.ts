@@ -65,7 +65,11 @@ import {
   resolveVisitTimeoutMs,
   validateVisitTarget,
 } from './scoped-browser-visit-validation.ts'
-import { browserWsPrincipalOf, BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import {
+  browserWsPrincipalOf,
+  BrowserWsVisitLedger,
+  type BrowserWsFrameTap,
+} from './scoped-browser-ws-tap.ts'
 import { WsConnectPermits } from './ws-connect-permits.ts'
 import type { PlaywrightContext } from './scoped-browser-types.ts'
 import {
@@ -296,7 +300,7 @@ export async function openIsolatedLivePage(
     browserWsPrincipalOf(normalizeRunKey(req.runId ?? grant.scopePolicy?.runId), req.persona),
   )
   const scrub = (text: string): string => req.scrub(redact(text, secrets))
-  // C-8 live execution witness + script-surface taint ledger, armed with the round's latest `browserExecNonce`.
+  // C-8 live execution witness + script-surface taint ledger, armed at the first `goto` with the latest `browserExecNonce`.
   const witness = new LiveExecAttestation({
     nonces: req.dialogNonces,
     helpers: host.helpers,
@@ -304,6 +308,17 @@ export async function openIsolatedLivePage(
     signal,
     sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
+  // A frame's bytes are never decoded (an editor may chunk or compress them): once the script handed this lease a nonce,
+  // any client frame may be carrying it. Told before the frame is forwarded.
+  const pageSocketTap: BrowserWsFrameTap = {
+    open: connection => wsTap.open(connection),
+    close: closed => wsTap.close(closed),
+    frame: frame => {
+      const exposed = frame.direction === 'c2s' ? witness.exposedNonces() : []
+      if (round !== null && exposed.length > 0) inOpener(() => round.onExposedSocketFrame(exposed))
+      wsTap.frame(frame)
+    },
+  }
   const withheld = new WithheldPageRequests()
   const tapGuard = withheld.watch(req.requestGuard, () => hopRequestStore.getStore())
   const navRequests = new CdpNavRequestListener()
@@ -467,7 +482,7 @@ export async function openIsolatedLivePage(
       allowLocalLab,
       assetScope: () => assetScope,
       requestGuard: req.requestGuard,
-      wsTap,
+      wsTap: pageSocketTap,
       wsPermits,
     })
     signal.throwIfAborted()
@@ -504,15 +519,15 @@ export async function openIsolatedLivePage(
         onDenied,
         onRecord: (record, event, raw) => {
           const exchange = event.exchange
+          const isStatic = isStaticResourceType(record.resourceType)
+          const { headers, body } = event.hop
+          if (round !== null && isStatic && event.hop.admission !== null)
+            inOpener(() => round.onStaticHop({ url: event.url, headers, body }))
           if (event.assetHydration) return
           if (exchange === null) {
             // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
-            if (
-              round !== null &&
-              event.hop.admission !== null &&
-              !isStaticResourceType(record.resourceType)
-            )
-              inOpener(() => round.onUnrecorded())
+            if (round !== null && event.hop.admission !== null && !isStatic)
+              inOpener(() => round.onUnrecorded({ url: event.url, headers, body }))
             return
           }
           const chromium = hopRequestStore.getStore()
@@ -525,12 +540,8 @@ export async function openIsolatedLivePage(
           // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
           const sentOrder =
             event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
-          if (
-            round !== null &&
-            !isStaticResourceType(record.resourceType) &&
-            sentOrder !== undefined
-          ) {
-            const { method, resourceType, headers, body } = event.hop
+          if (round !== null && !isStatic && sentOrder !== undefined) {
+            const { method, resourceType } = event.hop
             const request = { method, resourceType, headers, body }
             const from = chromium?.redirectedFrom() ?? null
             const hop = {
@@ -666,7 +677,12 @@ export async function openIsolatedLivePage(
         goto: async (url, options) => {
           const target = g.screenUrl(url)
           navigation = { origin: target.origin, href: target.href }
-          if (root) witness.noteScriptNavigation()
+          if (root) {
+            // C-8: the host binding is installed before the page's first document (never by a script option).
+            await witness.attach(rootPage)
+            signal.throwIfAborted()
+            witness.noteScriptNavigation()
+          }
           return respond(await latch.run(() => page.goto(target.href, options)))
         },
         reload: async options => {
@@ -732,9 +748,6 @@ export async function openIsolatedLivePage(
     rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
-    // C-8: the host binding is installed before the first `goto` (never by a script option).
-    await witness.attach(rootPage)
-    signal.throwIfAborted()
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
       .attach(leaseContext, rootPage)

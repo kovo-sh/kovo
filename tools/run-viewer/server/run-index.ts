@@ -15,12 +15,9 @@ import { z } from 'zod'
 import { id } from '../../../src/domain/primitives.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { type Manifest, type ManifestEntry, manifestPath, readManifest } from '../collect/manifest.ts'
-import { readRegularFile } from '../collect/redact-copy.ts'
+import { dataDirOf, readRegularFile, runDbOf } from '../collect/run-copy.ts'
 import type { DiskReserve, FoundRuns, RunRow, RunState } from '../shared.ts'
 import { databaseStamp, openUntouched } from './open-untouched.ts'
-
-const RUN_DB = 'kovo.sqlite'
-export const runDbOf = (dataDir: string): string => join(dataDir, RUN_DB)
 
 /** What the pages cannot do without. A run whose database lacks any of it is in an older format. */
 const CORE_COLUMNS = {
@@ -233,10 +230,6 @@ export function subfolders(dir: string): string[] {
     .filter(entry => entry.isDirectory() && !entry.name.startsWith('.'))
     .map(entry => join(dir, entry.name))
 }
-
-/** Where `folder` keeps its run database: itself, or `data/` beside a benchmark's result files. */
-export const dataDirOf = (folder: string): string | null =>
-  [folder, join(folder, 'data')].find(dir => existsSync(runDbOf(dir))) ?? null
 
 /** Of two entries for one run the better one is listed: a run in progress, then a copy, then a run in place. */
 function preference({ row }: FoundRun): number {

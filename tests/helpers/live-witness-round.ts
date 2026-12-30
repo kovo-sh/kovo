@@ -338,7 +338,8 @@ async function recordManualVisit(
   recordBrowserAttestation(state, {
     ...visit.attestation,
     ...(binding === undefined ? {} : { binding }),
-    navigatedUrls: [FEED, visit.finalUrl],
+    committedUrls: [FEED],
+    finalPageUrl: visit.finalUrl,
     entry: 'visit',
     stepsCarryNonce: false,
     persona,
@@ -475,7 +476,7 @@ export async function liveRound(
     drive: (lease: LiveExecAttestation) => Promise<void> | void,
   ): Promise<void> => {
     const lease = new LiveExecAttestation({
-      nonces: [mint.nonce],
+      nonces: () => [mint.nonce],
       helpers: attestor.helpers,
       scrub: t => t,
       signal: new AbortController().signal,

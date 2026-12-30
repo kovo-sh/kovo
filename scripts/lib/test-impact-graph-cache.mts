@@ -62,7 +62,7 @@ import { readOnlyCacheDir } from './test-impact-repo-guards-cache.mts'
 import { extendsOnly, type RepoGuardScan } from './test-impact-repo-guards-scan.mts'
 
 /** Bumped whenever an encoding below changes shape. */
-const SCHEMA = 3
+const SCHEMA = 4
 const CACHE_DIR = 'test-impact-graph-cache'
 /** Retained entries: a few trees' graph + guard + machinery slots (one graph entry is ~1-2 MB). */
 const GRAPH_CACHE_RETAINED = 24
@@ -217,6 +217,9 @@ type Encoded = {
   readonly lazyImports: Array<[number, number[]]>
   readonly urlResolvedEdges: number
   readonly nameOnly: Array<[number, number[]]>
+  readonly named: Array<[number, number[]]>
+  readonly namedDirRefs: Array<[number, number[]]>
+  readonly ruleDirRefs: Array<[number, number[]]>
 }
 
 /** Interned, insertion-order-preserving encoding: the decoded graph iterates exactly like `buildImportGraph`'s. */
@@ -246,6 +249,9 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       lazyImports: sets(g.lazyImports),
       urlResolvedEdges: g.urlResolvedEdges,
       nameOnly: sets(g.nameOnly),
+      named: sets(g.named),
+      namedDirRefs: sets(g.namedDirRefs),
+      ruleDirRefs: sets(g.ruleDirRefs),
     }
     return { files, ...out } satisfies Encoded
   },
@@ -273,6 +279,9 @@ const GRAPH_CODEC: Codec<ImportGraph> = {
       lazyImports: sets(e.lazyImports),
       urlResolvedEdges: e.urlResolvedEdges,
       nameOnly: sets(e.nameOnly),
+      named: sets(e.named),
+      namedDirRefs: sets(e.namedDirRefs),
+      ruleDirRefs: sets(e.ruleDirRefs),
     }
   },
   cacheable: () => true,

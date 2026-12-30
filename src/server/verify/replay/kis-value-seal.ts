@@ -6,7 +6,7 @@
  * A credential that is also the handle of an object (`share_token`, then `PATCH /shares/<token>`) is a whole path segment
  * of a recorded request. Such a value is sealed as a whole URL component on every plane, whatever it looks like, so the
  * issuance and the request that presents it stay bound on replay. A plain word the capsule's own operation spells is a
- * route word, never a handle. A token-shaped one is sealed even then: an operation the host could not template spells the
+ * route word, never a handle, unless the probe's declared route takes it as a parameter. A token-shaped one is sealed even then: an operation the host could not template spells the
  * concrete token, and sealing its slot alone would hide from the kernel that the server handed it to the prober. Pure, idempotent, zero I/O.
  */
 import {
@@ -216,6 +216,8 @@ export function capsuleValueSealOf(capsule: {
   readonly verbatim: ReadonlySet<string>
   /** {@link decodedPathSegmentsOf} the capsule's recorded requests. */
   readonly pathSegments: ReadonlySet<string>
+  /** What the probe sent in the parameters of its declared route: never a route word, though the operation spells it. */
+  readonly parameters: ReadonlySet<string>
   readonly opId: string | null
   readonly texts: KisTextWork
 }): CapsuleValueSeal {
@@ -226,7 +228,9 @@ export function capsuleValueSealOf(capsule: {
   const travelling = travellingCredentials(sealable)
   const travellingIn = spelledCandidatesOf(travelling)
   const routeWords = new Set(routeLiteralsOf(opId))
-  const handles = new Set(sealable.filter(v => pathSegments.has(v) && !routeWords.has(v)))
+  const isHandle = (v: string): boolean =>
+    pathSegments.has(v) && (!routeWords.has(v) || capsule.parameters.has(v))
+  const handles = new Set(sealable.filter(isHandle))
   const sealValue = credentialSlotSeal(canaries, slotValues)
   // One principal's credential rides most exchanges of a run: this capsule seals each value once.
   const sealedSlots = new Map<string, string>()

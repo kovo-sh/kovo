@@ -515,6 +515,13 @@ function decodeEncodedWords(value: string): string {
     )
 }
 
+/** The text of a captured message (`raw`: its DATA bytes as `latin1`), every part's transfer encoding undone. */
+export const mailTextOf = (raw: string): string =>
+  [
+    decodeEncodedWords(parseHeaders(headerBlock(raw)).get('subject') ?? ''),
+    ...mimeParts(Buffer.from(raw, 'latin1')).map(p => p.text),
+  ].join('\n')
+
 /** Media type and decoded text of every leaf part, walked iteratively (untrusted nesting depth never grows the call stack). */
 function mimeParts(raw: Buffer): { type: string; text: string }[] {
   const parts: { type: string; text: string }[] = []

@@ -133,7 +133,7 @@ describe('1. one settlement per lead', () => {
       ...{ authority: NO_RUN_AUTHORITY, effects: WIRE_ONLY },
     }
     const { leads, duplicates, settledChoices } = oneReviewPerProbeExchange(
-      { ...settling, source: NO_SOURCE_FACTS, isAcquitted: () => false },
+      { ...settling, source: NO_SOURCE_FACTS, isAcquitted: () => false, isConvicted: () => false },
       ['a', 'b', 'c', 'd'].map(leadOf),
     )
     assert.deepEqual(

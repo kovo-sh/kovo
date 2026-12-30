@@ -34,6 +34,7 @@ import {
   SHELL,
   type Scan,
 } from './helpers/post-loop-close.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 const refusedBy = (cause: Error): Error => {
   const refusal = new SwarmTurnRefusedError('the run refused another LLM turn')
@@ -105,7 +106,7 @@ const STAGES = {
   fact_check: (error: Error): Tier2AttorneyBinder =>
     scripted(
       async () => CONVICTS,
-      liveSpanClaimCheckOf(() => refusing(error), judgedSpanClaimMessagesOf),
+      liveSpanClaimCheckOf(() => refusing(error), judgedSpanClaimMessagesOf, NOTHING_READ),
     ),
 }
 

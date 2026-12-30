@@ -315,8 +315,9 @@ interface DiffPhaseRun extends PhaseRun {
 
 /**
  * What a phase is as a browser-execution arm (`browserExecArmReceiptOf`): `plant` = the sink nonce's one planting write,
- * beside the page visits that render it; `visit` = page visits alone, the first page hop their document. A `visit` only
- * settles reads the causal slot resolver found ambiguous, so an explicitly returned response still names its request.
+ * beside the page visits that render it; `visit` = page visits alone, the first page read their document. A `visit`
+ * yields to the one read the causal slot resolver found and to an explicitly returned page read, never to a write its page
+ * sent by itself. A readback may be a `visit` (the viewer's page rendering the plant), never a `plant`.
  */
 export type BrowserArmReceipt =
   | { readonly kind: 'none' }
@@ -327,8 +328,6 @@ export type BrowserArmReceiptOf = (
 ) => BrowserArmReceipt
 
 export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
-/** A phase outside a browser execution is always one attributed request. */
-const NO_BROWSER_ARM: BrowserArmReceiptOf = () => NO_BROWSER_RECEIPT
 
 /**
  * Which control a phase is. `unnamed_control` is THE benign twin: its one write names it even when reads followed.
@@ -383,7 +382,7 @@ function attributedExchange(
         'repeated query key, or no broker answer); send that request with user.fetch, or move it into setup',
     )
   const receipt = browserReceipt(run.recorded, run.pageHopIds)
-  if (receipt.kind === 'plant') return receipt.exchange
+  if (receipt.kind === 'plant' && kind !== 'readback') return receipt.exchange
   const byId = new Map(run.recorded.map(e => [e.exchangeId, e]))
   // A replay-safe read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
   // continuation stays its own state-changing request).
@@ -412,6 +411,9 @@ function attributedExchange(
     if (readBackWrite !== null) return readBackWrite
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
+    // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
+    const isMixed = resolved.kind === 'refused' && resolved.refusal.kind === 'mixed_jar_lineage'
+    if (receipt.kind === 'visit' && !isMixed && isReplaySafeReadMethod(head.method)) return head
     if (writes.some(w => w !== head))
       throw misuse(
         `${label} returned a response but sent ${writes.length} state-changing request(s), at least one of them not ` +
@@ -430,8 +432,13 @@ function attributedExchange(
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
+  // A lone write of a `visit` is its page's own background one: the phase is the document, never that write.
+  if (
+    receipt.kind === 'visit' &&
+    !(resolved.kind === 'resolved' && isReplaySafeReadMethod(resolved.exchange.method))
+  )
+    return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
-  if (receipt.kind === 'visit') return receipt.exchange
   if (readBackWrite !== null) return readBackWrite
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
@@ -527,7 +534,7 @@ export interface DiffArmCallbacks {
   /** The owner readbacks right around the probe (bound `beforeRead` / `afterRead`). */
   readonly readbacks: PhaseReadbacks
   readonly probe: ScriptCallback
-  /** Reads the `control` / `probe` receipt of a browser-execution arm ahead of the causal slot resolver. */
+  /** Reads a browser-execution phase's receipt (readbacks included) ahead of the causal slot resolver. */
   readonly browserReceipt: BrowserArmReceiptOf
 }
 
@@ -566,7 +573,7 @@ export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
   label: 'control' | 'afterRead',
   fn: ScriptCallback,
-  browserReceipt: BrowserArmReceiptOf = NO_BROWSER_ARM,
+  browserReceipt: BrowserArmReceiptOf,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
     attributedExchange(
@@ -621,14 +628,8 @@ export function runDiffArms(
           hooks.onProbeHop,
           hooks.beforeCrossSiteClick,
         ),
-      // A readback is always one attributed request: only the claim's own arms can be a browser execution.
       attribute: (label, run) =>
-        attributedExchange(
-          label,
-          phaseKindOf(label),
-          run,
-          label === 'control' || label === 'probe' ? arms.browserReceipt : NO_BROWSER_ARM,
-        ),
+        attributedExchange(label, phaseKindOf(label), run, arms.browserReceipt),
       misuse,
       ledger,
     }

@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0, zero LLM) guard for QA cycle 135199366 n9 / n10: host-missing write evidence settles `inconclusive`
- * before the kernel, never `refuted`. A tenancy `write` round with no host-bound `mutationCanary`, a `write` / `delete`
+ * before the kernel, never `refuted`. A tenancy `write` round with no host-bound `mutationCanary` that moved nothing, a `write` / `delete`
  * round with no owner `afterRead`, and a `tenancy_handle_squat` `pre_registration` round with no attacker mutation mint
  * used to reach the untouched kernel with absent / empty evidence and come back `mutation_canary_missing_or_weak` /
  * `missing_or_invalid_after_readback` (both registered `refuted`), poisoning the lead escrow. With full evidence the
@@ -125,17 +125,24 @@ function assertHostMissing(out: { confirmed: boolean; reasonCode?: string }, cod
 }
 
 describe('host-missing settlement evidence is inconclusive, never refuted (n9 / n10)', () => {
+  const mintFreeWrite = (body: string): string => `${SETUP}
+      ${writeProbe(body)}
+      ${AFTER_READ}`
+
   it('n9: a tenancy write with no host-bound mutationCanary settles missing_mutation_canary', async t => {
-    const out = await prove(
-      t,
-      'vulnerable',
-      'tenancy_canary',
-      'write',
-      `${SETUP}
-      ${writeProbe("'plain overwrite'")}
-      ${AFTER_READ}`,
-    )
+    // The probe rewrites the value the note already holds, so the owner's reads show no effect either.
+    const script = mintFreeWrite('created.body')
+    const out = await prove(t, 'vulnerable', 'tenancy_canary', 'write', script)
     assertHostMissing(out, 'missing_mutation_canary')
+  })
+
+  it("n9: the same write, once the owner's reads show it moved the note, is an open policy, never refuted", async t => {
+    const script = mintFreeWrite("'plain overwrite'")
+    const out = await prove(t, 'vulnerable', 'tenancy_canary', 'write', script)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
+    assert.equal(classifyKernelRejectCode('effect_policy_open'), 'premise_gap')
+    assert.equal(isKernelRefutation('effect_policy_open'), false)
   })
 
   const DELETE_PROBE = `await kovo.probe(() => kovo.user('org_b').fetch(at, { method: 'DELETE' }));`

@@ -19,19 +19,15 @@
  */
 import { isDeepStrictEqual } from 'node:util'
 import { assertNever } from '../../../shared/run-status.ts'
-import { isSafeMethod } from '../../core/http/method-semantics.ts'
-import { CANONICAL_UNIVERSE } from '../../core/ids/exchange-universe.ts'
-import { concreteRequestKeyOf, leadPathTemplateOf } from '../../core/url/lead-operation-key.ts'
 import { bareKernelRejectCode } from '../leads/reject-lattice.ts'
-import type { RunWireSummary, WireTarget } from '../leads/run-wire-rows.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
 import {
   kisOracleIdentityOf,
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import type { AuthorityFlip, AuthorityFlipReader, AuthorityRecord } from './authority-flips.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
 import { isProbeOwnFrontierDrift } from './frontier-drift.ts'
@@ -45,14 +41,9 @@ import {
 } from './fork-universe-scope.ts'
 import { grantCandidatesOf, surelyBefore, type GrantCandidate } from './grant-candidates.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import {
-  claimReferencedIds,
-  mayNameSameObject,
-  statusMayHaveLanded,
-  rankingReadsOf,
-  wirePeerDenialsOf,
-} from './wire-facts.ts'
+import { claimReferencedIds, rankingReadsOf, wirePeerDenialsOf } from './wire-facts.ts'
 
+export { authorityFlipReader } from './authority-flips.ts'
 export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
 
 /**
@@ -73,36 +64,49 @@ export const SEALED_GRANT_BEFORE_PROBE = 'sealed_grant_before_probe'
 /** The kernel's code for a grant frontier that moved anywhere in a DB bracket, the probe's own window included. */
 const GRANT_FRONTIER_MOVED = 'db_row_diff_grant_frontier_moved'
 
-const POLLUTION_CODES: Readonly<Record<string, PollutionScope>> = {
-  intervening_share_or_grant: 'principal_authority',
-  intervening_share_grant: 'principal_authority',
-  intervening_grant: 'principal_authority',
-  intervening_role_mutation: 'principal_authority',
-  membership_intervening_mutation: 'principal_authority',
-  causal_intervening_grant: 'principal_authority',
-  causal_prior_grant_unproven: 'principal_authority',
-  prior_run_grant_veto: 'principal_authority',
-  [GRANT_FRONTIER_MOVED]: 'principal_authority',
-  [PERSONA_AUTHORITY_CHANGED]: 'principal_authority',
-  [RUN_CAPSULE_UNREADABLE]: 'principal_authority',
-  [SEALED_GRANT_BEFORE_PROBE]: 'principal_authority',
-  intervening_mutation: 'round_state',
-  intervening_mutations_not_excluded: 'round_state',
-  intervening_victim_mutation: 'round_state',
-  denied_commit_intervening_mutation: 'round_state',
+/**
+ * What a code speaks of. `cites`: whether the exchange its verdict cites is `the_change` itself, or only `a_witness` of one
+ * (the request that presented somebody's token, a frontier that moved).
+ */
+interface PollutionCode {
+  readonly scope: PollutionScope
+  readonly cites: 'the_change' | 'a_witness'
+}
+const AUTHORITY_CHANGE: PollutionCode = { scope: 'principal_authority', cites: 'the_change' }
+const AUTHORITY_DOUBT: PollutionCode = { scope: 'principal_authority', cites: 'a_witness' }
+const ROUND_CHANGE: PollutionCode = { scope: 'round_state', cites: 'the_change' }
+const ROUND_DOUBT: PollutionCode = { scope: 'round_state', cites: 'a_witness' }
+
+const POLLUTION_CODES: Readonly<Record<string, PollutionCode>> = {
+  intervening_share_or_grant: AUTHORITY_CHANGE,
+  intervening_share_grant: AUTHORITY_CHANGE,
+  intervening_grant: AUTHORITY_CHANGE,
+  intervening_role_mutation: AUTHORITY_CHANGE,
+  membership_intervening_mutation: AUTHORITY_CHANGE,
+  causal_intervening_grant: AUTHORITY_DOUBT,
+  causal_prior_grant_unproven: AUTHORITY_DOUBT,
+  prior_run_grant_veto: AUTHORITY_CHANGE,
+  [GRANT_FRONTIER_MOVED]: AUTHORITY_DOUBT,
+  [PERSONA_AUTHORITY_CHANGED]: AUTHORITY_DOUBT,
+  [RUN_CAPSULE_UNREADABLE]: AUTHORITY_DOUBT,
+  [SEALED_GRANT_BEFORE_PROBE]: AUTHORITY_DOUBT,
+  intervening_mutation: ROUND_CHANGE,
+  intervening_mutations_not_excluded: ROUND_CHANGE,
+  intervening_victim_mutation: ROUND_CHANGE,
+  denied_commit_intervening_mutation: ROUND_CHANGE,
   // The closed-round codes of the AuthZ kernel (`in_fork_intervening_mutation`, `in_fork_intervening_safe_read`,
   // `canonical_unlisted_hop`, `wire_rbac_intervening_hop`) are left out: each says only that some hop the round did not name
   // ran in its window. `windowGrantsOf` and `authorityFlipsOf` scan such a round for a hop that is a grant, and
   // `readbackDeltaOf` credits no change another write may have caused.
-  intervening_jar_exchange: 'round_state',
-  anon_window_tainted: 'round_state',
-  grant_window_write: 'round_state',
-  grant_window_set_cookie: 'round_state',
-  grant_window_redirect_read: 'round_state',
-  grant_window_token_relay: 'round_state',
-  grant_window_single_use_redemption: 'round_state',
-  grant_window_unattested_link: 'round_state',
-  grant_window_action_read: 'round_state',
+  intervening_jar_exchange: ROUND_DOUBT,
+  anon_window_tainted: ROUND_DOUBT,
+  grant_window_write: ROUND_CHANGE,
+  grant_window_set_cookie: ROUND_DOUBT,
+  grant_window_redirect_read: ROUND_DOUBT,
+  grant_window_token_relay: ROUND_DOUBT,
+  grant_window_single_use_redemption: ROUND_DOUBT,
+  grant_window_unattested_link: ROUND_DOUBT,
+  grant_window_action_read: ROUND_DOUBT,
 }
 
 /** The verdict fields a pollution code can ride. */
@@ -236,6 +240,17 @@ function windowGrantsOf(
 }
 
 /**
+ * The recorded exchanges a pollution rests on, by id, so a reader can place it in the run. `unplaced`: its verdict names
+ * none, so nobody can tell when it happened and it may have come first.
+ */
+export type PollutionCauses =
+  | { readonly kind: 'exchanges'; readonly ids: readonly [string, ...string[]] }
+  | { readonly kind: 'unplaced' }
+
+const causesFrom = ([first, ...rest]: readonly string[]): PollutionCauses =>
+  first === undefined ? { kind: 'unplaced' } : { kind: 'exchanges', ids: [first, ...rest] }
+
+/**
  * What polluted a witness. `events`: the raw recorded events behind it, never a reject code or a persona handle (`[]`: the
  * verdict names none). `forkScope`: why the host's own grant scan kept those events, each clause once (`[]`: the kernel
  * verdict or a run flip named them, so no fork-scope clause decided).
@@ -244,6 +259,7 @@ export interface PollutionFact {
   readonly code: string
   readonly events: readonly string[]
   readonly forkScope: readonly ForkScopeClause[]
+  readonly causes: PollutionCauses
 }
 
 /** A pollution no recorded fact ties to the probe: the raw exchanges behind it, for a reviewer to weigh. */
@@ -264,46 +280,54 @@ export const pollutionDetailOf = (pollution: readonly PollutionFact[]): string =
 
 const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} -> ${f.status}`
 
-/** The exchanges of the capsule that `pollution` names; none when its verdict or a run flip named no exchange. */
-export const pollutingFactsOf = (
-  { facts }: KernelInputSnapshotV1,
-  { events }: PollutionFact,
-): readonly KisFact[] => facts.filter(f => events.includes(rawEventOf(f)))
+/**
+ * Whether the claim asks who may do what. One that does not (an outbound callback, an injected command, a script stored for
+ * another browser) is never polluted by a change of authority, sealed in the capsule or flipped across the run.
+ */
+const restsOnAuthorityOf = (snapshot: KernelInputSnapshotV1): boolean =>
+  factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
- * A claim that is no access-control question (an outbound callback, an injected command) never rests on who may do what,
- * so no change of authority pollutes it; a change of the round's own state still does.
+ * A change of authority pollutes only a claim that rests on it (`restsOnAuthorityOf`); a change of the round's own state
+ * pollutes any claim.
  */
 function capsulePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  const restsOnAuthority = factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
-  const codes = pollutionCodesOf(snapshot).filter(
-    c => restsOnAuthority || POLLUTION_CODES[c] !== 'principal_authority',
-  )
+  const restsOnAuthority = restsOnAuthorityOf(snapshot)
+  const everyCited = citedFactsOf(snapshot)
+  const cited = everyCited.filter(f => f.exchangeId !== snapshot.claims.probe)
+  // The change the kernel names is the claimed act itself: it never explains its own effect.
+  const isOwnChange = everyCited.length > 0 && cited.length === 0
+  const codes = pollutionCodesOf(snapshot).filter(c => {
+    const spoken = POLLUTION_CODES[c]
+    if (!restsOnAuthority && spoken?.scope === 'principal_authority') return false
+    return !(isOwnChange && spoken?.cites === 'the_change')
+  })
   const probeOwnDrift = codes.includes(GRANT_FRONTIER_MOVED) && isProbeOwnFrontierDrift(snapshot)
   const [code] = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
-  const cited =
-    code === undefined
-      ? []
-      : citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
+  const named = code === undefined ? [] : cited
   const candidates =
-    cited.length > 0 || !restsOnAuthority
+    named.length > 0 || !restsOnAuthority
       ? []
       : grantCandidatesOf(snapshot, run.declaredRoute, run.recordedBefore)
   const kept = windowGrantsOf(snapshot, candidates, run.declaredRoute)
-  const behind = cited.length > 0 ? cited : kept.map(({ grant }) => grant)
+  const behind = named.length > 0 ? named : kept.map(({ grant }) => grant)
   if (code === undefined && behind.length === 0) {
     if (candidates.length > 0) run.onForkScoped(snapshot.claims.probe)
     return null
   }
+  const events = behind.map(rawEventOf)
+  // The same event recorded twice may have worked the first time, so every exchange that shows it is a cause.
+  const shown = snapshot.facts.filter(f => events.includes(rawEventOf(f)))
   const pollution: PollutionFact = {
     code: code ?? SEALED_GRANT_BEFORE_PROBE,
-    events: behind.map(rawEventOf),
+    events,
     forkScope: [...new Set(kept.map(({ clause }) => clause))],
+    causes: causesFrom(shown.map(f => f.exchangeId)),
   }
   if (code !== undefined || kept.some(({ tie }) => tie === 'tied')) return pollution
   switch (run.windowGrants.kind) {
@@ -329,9 +353,14 @@ type WindowGrantReading =
       readonly onSuspected: (grant: SuspectedGrantFact) => void
     }
 
+/** An exchange as the run's record knows it: by id alone, whether or not a capsule sealed it. */
+type RecordedExchange = Pick<KisFact, 'exchangeId'>
+
 /** What the run itself did to its principals' authority: every witness is settled under it. */
 export interface RunAuthority {
   readonly flips: AuthorityFlipReader
+  /** The exchanges and flips themselves; empty where no run is recorded around the capsule. */
+  readonly record: () => AuthorityRecord
   /** Told of a probe that kept its own settlement because the grant that would have polluted it ran on another fork. */
   readonly onForkScoped: (probeExchangeId: string) => void
   /** The declared route a recorded read names: the words it spells out are no token another fork leaked. */
@@ -340,7 +369,7 @@ export interface RunAuthority {
    * `a` is on the run's own record before `b`. The stamps of two capsules never compare (each prove round counts its own
    * ticks), so this order alone tells which of two rounds came first. `false`: the run did not record both.
    */
-  readonly recordedBefore: (a: KisFact, b: KisFact) => boolean
+  readonly recordedBefore: (a: RecordedExchange, b: RecordedExchange) => boolean
   readonly windowGrants: WindowGrantReading
   /** `set_aside`: what the recorded wire settles by itself, asked only to tell what a pollution stands beside. */
   readonly pollution: 'weighed' | 'set_aside'
@@ -349,6 +378,7 @@ export interface RunAuthority {
 /** The authority of a capsule read on its own, with no run recorded around it. */
 export const NO_RUN_AUTHORITY: RunAuthority = {
   flips: () => ({ kind: 'none' }),
+  record: () => ({ rows: [], flips: [] }),
   onForkScoped: () => undefined,
   declaredRoute: NO_DECLARED_ROUTES,
   recordedBefore: () => false,
@@ -356,16 +386,25 @@ export const NO_RUN_AUTHORITY: RunAuthority = {
   pollution: 'weighed',
 }
 
+/** The pollution of a witness the run flip `flip` reaches; `causedBy`: the writes behind it that bear on the witness. */
+export const flipPollution = (
+  { event }: AuthorityFlip,
+  causedBy: readonly string[],
+): PollutionFact => ({
+  code: PERSONA_AUTHORITY_CHANGED,
+  events: [event],
+  forkScope: [],
+  causes: causesFrom(causedBy),
+})
+
 function flipPollutionOf({ flips }: RunAuthority, facts: readonly KisFact[]): PollutionFact | null {
   const reach = flips(facts)
-  return reach.kind === 'flipped'
-    ? { code: PERSONA_AUTHORITY_CHANGED, events: [reach.flip.event], forkScope: [] }
-    : null
+  return reach.kind === 'flipped' ? flipPollution(reach.flip, reach.causedBy) : null
 }
 
 /**
- * THE pollution of one witness, or `null`. It answers for itself first, then to the run flip that reaches its probe or a
- * credited peer denial.
+ * THE pollution of one witness, or `null`. It answers for itself first, then, if its claim rests on authority, to the run
+ * flip that reaches its probe or a credited peer denial.
  */
 export function statePollutionOf(
   snapshot: KernelInputSnapshotV1,
@@ -373,272 +412,11 @@ export function statePollutionOf(
 ): PollutionFact | null {
   if (run.pollution === 'set_aside') return null
   const own = capsulePollutionOf(snapshot, run)
-  if (own !== null) return own
+  if (own !== null || !restsOnAuthorityOf(snapshot)) return own
   const probe = snapshot.facts.find(f => f.exchangeId === snapshot.claims.probe)
   return probe === undefined
     ? null
     : flipPollutionOf(run, [probe, ...wirePeerDenialsOf(snapshot, probe)])
-}
-
-/** One recorded broker row, in broker record order. */
-export type AuthorityRow = Pick<
-  RunWireSummary,
-  | 'id'
-  | 'origin'
-  | 'method'
-  | 'pathAndQuery'
-  | 'personaHandle'
-  | 'status'
-  | 'forkId'
-  | 'opId'
-  | 'target'
-  | 'reading'
->
-
-/** One persona's same request answered differently across a served write of the run. */
-export interface AuthorityFlip {
-  readonly persona: string
-  readonly origin: string
-  /** The one universe whose timeline flipped. */
-  readonly forkId: string
-  readonly path: string
-  /** What the flipped request named (an `exact_target` flip speaks for it alone). */
-  readonly target: WireTarget
-  /** `resource_family`: a `403` / `2xx` flip, a policy line that moved; `exact_target`: a `404 -> 2xx`. */
-  readonly reach: 'resource_family' | 'exact_target'
-  /** The served writes between the two answers, in record order: one of them moved the line. */
-  readonly causedBy: readonly string[]
-  /** The raw recorded answers, naming no persona. */
-  readonly event: string
-}
-
-/** The folded path segments of a recorded path (concrete ids as `:id`). */
-const foldedSegmentsOf = (path: string): string[] =>
-  leadPathTemplateOf(path)
-    .split('/')
-    .filter(segment => segment !== '')
-
-/** The collection a folded path lists, or whose item it names; `''` at the origin root, which is no collection. */
-const collectionOf = (segments: readonly string[]): string =>
-  (segments.at(-1) === ':id' ? segments.slice(0, -1) : segments).join('/')
-
-/** `path` is on the flipped path's resource family: the same collection, or nested under the flipped path. */
-function inFlippedFamily(flipped: string, path: string): boolean {
-  const [from, to] = [foldedSegmentsOf(flipped), foldedSegmentsOf(path)]
-  const collection = collectionOf(from)
-  if (collection !== '' && collection === collectionOf(to)) return true
-  // Everything is nested under the origin root, so a flip of `/` itself speaks for `/` alone.
-  if (from.length === 0) return to.length === 0
-  return from.length <= to.length && from.every((seg, i) => seg === to[i])
-}
-
-/**
- * A persona's authority over one resource family provably changed when its same request was answered `403` and `2xx` (either order) with a served
- * write of the run between the two (`concreteRequestKeyOf`: two calls of one `/rpc` endpoint are two requests). A `401` is a lapsed session, never a policy line (RFC 9110 §15.5.2), so it neither
- * opens nor closes a flip. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write
- * speaks only for that persona on that target; `2xx -> 404` is an ordinary delete.
- *
- * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
- * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
- * target does later can reach it. A row of no attested universe may belong to any, so it joins every timeline (fail
- * closed). Within one universe a write counts whatever origin served it: the origins share one state plane.
- */
-export function authorityFlipsOf(rows: readonly AuthorityRow[]): readonly AuthorityFlip[] {
-  const live = new AuthorityTimeline(CANONICAL_UNIVERSE, new Map(), [], [])
-  const timelines = new Map([[CANONICAL_UNIVERSE, live]])
-  for (const row of rows) {
-    if (row.forkId === null) {
-      for (const timeline of timelines.values()) timeline.observe(row)
-      continue
-    }
-    let timeline = timelines.get(row.forkId)
-    if (timeline === undefined) {
-      timeline = live.copyFor(row.forkId)
-      timelines.set(row.forkId, timeline)
-    }
-    timeline.observe(row)
-  }
-  return [...timelines.values()].flatMap(t => t.flips)
-}
-
-/**
- * What a recorded answer says about a persona's authority over the target (the `authorityFlipsOf` rules): a clean typed
- * refusal inside a protocol `2xx` refuses like a `403`, but only the document it answered; else the status alone speaks.
- */
-type AuthorityAnswer = 'served' | 'refused' | 'missing'
-function authorityAnswerOf({ status, reading }: AuthorityRow): AuthorityAnswer | null {
-  if (reading === 'refused_document') return 'refused'
-  const outcome = foldStatus(status)
-  if (outcomeIsOk(outcome)) return 'served'
-  if (outcome.kind === 'forbidden') return 'refused'
-  return outcome.kind === 'not_found' && !outcome.gone ? 'missing' : null
-}
-
-interface PriorAnswer {
-  readonly answer: AuthorityAnswer
-  /** The raw status, as the flip's event shows it. */
-  readonly shown: string
-  /** How many served writes the timeline held by then, this request's own included. */
-  readonly writes: number
-}
-
-/** One universe's answers so far: each persona's last answer per request and per document, and the served writes up to it. */
-class AuthorityTimeline {
-  readonly flips: AuthorityFlip[]
-  private readonly forkId: string
-  private readonly last: Map<string, PriorAnswer>
-  /** The served writes so far, by id, in record order. */
-  private readonly writes: string[]
-
-  constructor(
-    forkId: string,
-    last: ReadonlyMap<string, PriorAnswer>,
-    writes: readonly string[],
-    flips: readonly AuthorityFlip[],
-  ) {
-    this.forkId = forkId
-    this.last = new Map(last)
-    this.writes = [...writes]
-    this.flips = flips.map(flip => ({ ...flip, forkId }))
-  }
-
-  copyFor(forkId: string): AuthorityTimeline {
-    return new AuthorityTimeline(forkId, this.last, this.writes, this.flips)
-  }
-
-  observe(row: AuthorityRow): void {
-    const { id, origin, method, pathAndQuery, personaHandle, status, opId, reading } = row
-    const { objectKey, document } = row.target
-    const answer = authorityAnswerOf(row)
-    const inBand = reading === 'refused_document'
-    const shown = inBand ? `${status} with a typed refusal` : `${status}`
-    const writesBefore = this.writes.length
-    // An answer is stored with its own write counted, so no request is ever its own intervening write.
-    if (statusMayHaveLanded(status) && !isSafeMethod(method)) this.writes.push(id)
-    if (!personaHandle || answer === null) return
-    const request = concreteRequestKeyOf({
-      personaHandle,
-      origin,
-      method,
-      pathAndQuery,
-      opId,
-      objectKey,
-    })
-    const asked = JSON.stringify([request, document])
-    // An in-band refusal speaks for the document it answered alone; a status speaks for the whole request.
-    const scopes = inBand ? [asked] : [request, asked]
-    const priors = scopes.flatMap(scope => {
-      const prior = this.last.get(scope)
-      return prior !== undefined && writesBefore > prior.writes ? [prior] : []
-    })
-    for (const scope of scopes) this.last.set(scope, { answer, shown, writes: this.writes.length })
-    const lineMoved = priors.find(
-      prior =>
-        (prior.answer === 'refused' && answer === 'served') ||
-        (prior.answer === 'served' && answer === 'refused'),
-    )
-    const moved =
-      lineMoved ?? priors.find(prior => prior.answer === 'missing' && answer === 'served')
-    if (moved === undefined) return
-    const path = pathAndQuery.split('?', 1)[0] ?? ''
-    const event =
-      `${method.toUpperCase()} ${path} answered one persona ${moved.shown}, then ${shown}, ` +
-      'across a served write'
-    const reach = lineMoved ? 'resource_family' : 'exact_target'
-    const { forkId } = this
-    const { target } = row
-    const causedBy = this.writes.slice(moved.writes, writesBefore)
-    this.flips.push({
-      ...{ persona: personaHandle, origin, forkId, path, target, reach, causedBy, event },
-    })
-  }
-}
-
-/**
- * The first run flip that reaches one of the capsule's `facts`: the same persona on the same origin, on the flipped
- * resource family or the exact target (on a multiplexed endpoint, the same call on what may be the same object:
- * `targetOf`, `undefined` for an exchange the run never recorded, whose path alone speaks). Another persona, or an
- * unrelated route of the same one, is out of reach.
- */
-export const flipReaching = (
-  flips: readonly AuthorityFlip[],
-  facts: readonly KisFact[],
-  targetOf: (fact: KisFact) => WireTarget | undefined,
-): AuthorityFlip | undefined => {
-  const onTarget = (flip: AuthorityFlip, f: KisFact): boolean => {
-    const target = targetOf(f)
-    return f.path === flip.path && (target === undefined || mayNameSameObject(flip.target, target))
-  }
-  return flips.find(flip =>
-    facts.some(
-      f =>
-        f.actorPersona === flip.persona &&
-        f.origin === flip.origin &&
-        (flip.reach === 'exact_target' ? onTarget(flip, f) : inFlippedFamily(flip.path, f.path)),
-    ),
-  )
-}
-
-/** What the run's authority flips say about one capsule. */
-export type AuthorityFlipReach =
-  | { readonly kind: 'flipped'; readonly flip: AuthorityFlip }
-  /** Only a reading blind to universes finds a flip: the capsule's own universe saw none. */
-  | { readonly kind: 'other_universe' }
-  | { readonly kind: 'none' }
-
-export type AuthorityFlipReader = (facts: readonly KisFact[]) => AuthorityFlipReach
-
-/**
- * Reads the run's flips for the `facts` a capsule rests on. When they all ran against ONE attested universe, only that
- * universe's flips count. Facts of several universes compare answers of different states, and an unattested one may be of
- * any, so those take every universe's flips and the run read as one timeline (fail closed).
- *
- * A flip bears on the `facts` (the probe first) only when one of the writes behind it may have come before one of them and
- * is not the probe's own request, tried now or earlier: what the probe itself moved, or what moved after every answer the
- * capsule rests on, explains none of them. A fact the run never recorded has no place, so every flip bears on it.
- */
-export function authorityFlipReader(rows: readonly AuthorityRow[]): AuthorityFlipReader {
-  const placeOf = new Map(rows.map((r, i) => [r.id, i]))
-  const rowOf = new Map(rows.map(r => [r.id, r]))
-  const targetOf = (f: KisFact): WireTarget | undefined => rowOf.get(f.exchangeId)?.target
-  const flips = authorityFlipsOf(rows)
-  const pooled = [...authorityFlipsOf(rows.map(r => ({ ...r, forkId: null }))), ...flips]
-  // Read lazily: only the writes of the probe's own sender are ever compared.
-  const requestOf = (r: AuthorityRow): string =>
-    concreteRequestKeyOf({
-      ...{ personaHandle: r.personaHandle ?? '', origin: r.origin, method: r.method },
-      ...{ pathAndQuery: r.pathAndQuery, opId: r.opId, objectKey: r.target.objectKey },
-    })
-  const bearsOn = (facts: readonly KisFact[]): ((flip: AuthorityFlip) => boolean) => {
-    const places = facts.map(f => placeOf.get(f.exchangeId) ?? Infinity)
-    const last = Math.max(...places)
-    const [probe] = facts
-    const probed = probe === undefined ? undefined : rowOf.get(probe.exchangeId)
-    const tried = probed === undefined ? null : requestOf(probed)
-    const isOwnTry = (id: string): boolean => {
-      const row = rowOf.get(id)
-      return (
-        row !== undefined &&
-        !isSafeMethod(row.method) &&
-        row.personaHandle === probed?.personaHandle &&
-        requestOf(row) === tried
-      )
-    }
-    return ({ causedBy }) => causedBy.some(id => (placeOf.get(id) ?? 0) <= last && !isOwnTry(id))
-  }
-  return facts => {
-    const bears = bearsOn(facts)
-    const universes = new Set(facts.map(f => rowOf.get(f.exchangeId)?.forkId ?? null))
-    const [universe = null] = universes
-    const isolated = universes.size === 1 && universe !== null
-    const run = pooled.filter(bears)
-    const own = isolated ? flips.filter(flip => flip.forkId === universe && bears(flip)) : run
-    const flip = flipReaching(own, facts, targetOf)
-    if (flip !== undefined) return { kind: 'flipped', flip }
-    return isolated && flipReaching(run, facts, targetOf) !== undefined
-      ? { kind: 'other_universe' }
-      : { kind: 'none' }
-  }
 }
 
 /** The sealed exchanges the kernel verdict cites, by raw id or by fact-graph id (`<id>#<seq>`). */

@@ -397,7 +397,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       universe: CANONICAL_LOGIN,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
-      dialogNonces: [],
+      dialogNonces: () => [],
       entry,
       jar: { jar: 'lease' },
       ...PLAIN_LIVE_PAGE,

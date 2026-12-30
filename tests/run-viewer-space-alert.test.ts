@@ -20,7 +20,7 @@ import {
   pullSweep,
   warnOnLowSpace,
 } from '../tools/run-viewer/collect/pull-sweep.mts'
-import { checkDiskReserve } from '../tools/run-viewer/collect/sweep-runs.ts'
+import { checkDiskReserve } from '../tools/run-viewer/collect/destination.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')

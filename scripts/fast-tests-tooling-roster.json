@@ -1,11 +1,6 @@
 {
   "description": "Legacy pure-tooling fast tests that predate the Wave 3 cap (TEST-DEL-TOOLING-CAP: a), checked by scripts/static-invariants/fast-tests-product-boundary.mts. Shrink-only: delete an entry with its test, drop a debt tag once paid down; never add one (a new pure-tooling test is capped instead).",
   "legacy": {
-    "tests/arch-w0b-kernel-gov.test.ts": [
-      "spawns",
-      "slow"
-    ],
-    "tests/brief-lease-caller-gap.test.ts": [],
     "tests/check-contract-change-history.test.ts": [
       "spawns",
       "slow"
@@ -87,10 +82,6 @@
       "slow"
     ],
     "tests/r3-06-quarantine.test.ts": [
-      "slow"
-    ],
-    "tests/r3-kernel-cosmetic-gate.test.ts": [
-      "spawns",
       "slow"
     ],
     "tests/remote-gate-transport-plumbing.test.ts": [

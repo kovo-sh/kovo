@@ -164,7 +164,7 @@ export interface ProviderOptionsForInput {
   onTelemetry?: TelemetryCallback
   onReasoningAdaptation?: ProviderOptions['onReasoningAdaptation']
   onStreamActivity?: () => void
-  onPermitGranted?: () => void
+  onPermitGranted?: ProviderOptions['onPermitGranted']
   onProfileSuccess?: (profileId: string) => void
   onProfileFailure?: ProviderOptions['onProfileFailure']
   onCandidatePolicy?: (policy: ProviderRuntimePolicy, candidate: ProviderConfig) => void

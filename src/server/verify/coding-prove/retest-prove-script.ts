@@ -556,6 +556,8 @@ export async function retestProveScript(
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.
     // Source-attested witnesses (signed-URL handler) re-attest over the lab's current workspace, as at confirmation.
     sourceRepo: deps.sourceRepo,
+    // A retest has no surface ledger, so no segment is cleared: a read that needed one is `inconclusive`, never `fixed`.
+    declaredRoutes: { kind: 'unavailable', reason: 'retest_no_surface_ledger' },
     kernelSnapshots: { kind: 'unavailable', reason: 'gate6_retest_no_kis_store' },
     // A Gate-6 retest has no rendered browser: `kovo.browser` fails closed. `kovo.ws` rides the lab's brokered port.
     browserPort: { kind: 'unavailable', reason: 'gate6_retest_no_rendered_browser' },

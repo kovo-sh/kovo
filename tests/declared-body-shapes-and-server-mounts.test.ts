@@ -67,6 +67,7 @@ describe('declared request bodies', () => {
       {
         location: 'json',
         shape: { kind: 'array_of_objects', itemKeys: ['id', 'ownerId'], complete: true },
+        fieldPaths: ['id', 'ownerId'],
       },
     ])
   })
@@ -143,8 +144,8 @@ describe('declared request bodies', () => {
     assert.deepEqual(
       operations.map(o => [o.method, o.bodies, o.params.map(p => p.name)]),
       [
-        ['POST', [{ location: 'json', shape }], ['id']],
-        ['PUT', [{ location: 'json', shape }], ['id', 'dry']],
+        ['POST', [{ location: 'json', shape, fieldPaths: ['ownerId'] }], ['id']],
+        ['PUT', [{ location: 'json', shape, fieldPaths: ['ownerId'] }], ['id', 'dry']],
       ],
     )
   })

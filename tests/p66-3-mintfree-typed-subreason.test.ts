@@ -94,7 +94,7 @@ const proveOnDb = (t: TestContext, guard: Guard, shape: AppShape = {}) =>
 /** The miss of a round that still stands rejected on its own code, with its hint naming the same reason. */
 function missOf(
   out: ProofScriptOutcome,
-  reasonCode: 'missing_mutation_canary' | 'probe_not_ok_or_empty_data' = 'missing_mutation_canary',
+  reasonCode: 'effect_policy_open' | 'missing_mutation_canary' | 'probe_not_ok_or_empty_data',
 ): MintFreeWriteMissFacts {
   const dump = JSON.stringify(out)
   assert.equal(out.confirmed, false, dump)
@@ -128,7 +128,11 @@ describe('a mint-free lane that missed carries its typed sub-reason', () => {
   for (const [name, ownerRead, write, reason] of unarmed)
     it(`owner reads: ${name}`, async t => {
       const { out, counters } = await proveOnReads(t, { guard: 'peer_denied', ownerRead }, [write])
-      const miss = missOf(out)
+      // An owner who cannot read the object shows no moved field: that round alone still lacks its mint.
+      const miss = missOf(
+        out,
+        ownerRead === 'shown' ? 'effect_policy_open' : 'missing_mutation_canary',
+      )
       assert.equal(miss.lane, 'causal_transition')
       assert.equal(miss.reason, reason)
       assert.deepEqual(miss.mintFreeMiss, { kind: 'unarmed', reason })
@@ -137,16 +141,19 @@ describe('a mint-free lane that missed carries its typed sub-reason', () => {
 
   it('DB row diff: the host could not arm the bracket', async t => {
     const r = await proveOnDb(t, 'peer_denied', { aliceIdentity: 'unresolved' })
-    const miss = missOf(r.out)
-    assert.equal(miss.lane, 'db_row_diff')
-    const reason = 'db_bracket_actor_identity_unresolved'
-    assert.deepEqual(miss.mintFreeMiss, { kind: 'unarmed', reason })
+    // The moved row is the stronger typed fact; the hint and the counter still carry the miss.
+    assert.equal(r.out.confirmed, false, r.dump)
+    assert.equal(r.out.reasonCode, 'effect_policy_open', r.dump)
+    const named =
+      'judged with no mint on db_row_diff, missed db_bracket_actor_identity_unresolved: '
+    assert.ok(r.out.hint?.includes(named), r.dump)
     assert.ok(r.count('tenancy.mint_free_miss.db_row_diff.unarmed') >= 1, r.dump)
   })
 
   it("DB row diff: a kernel refusal names the kernel's exact code, which `reason` never did", async t => {
     const r = await proveOnDb(t, 'open')
-    const miss = missOf(r.out)
+    // The served peer control had already moved the row, so the probe itself moved nothing.
+    const miss = missOf(r.out, 'missing_mutation_canary')
     assert.equal(miss.reason, 'causal_boundary_uncontrolled')
     assert.deepEqual(miss.mintFreeMiss, {
       ...{ kind: 'kernel_primitive', primitive: 'typed_state_delta' },

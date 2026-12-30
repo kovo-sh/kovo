@@ -3,10 +3,10 @@
  * C59 kernel judges). The host only names slots from the round's role tags and host custody:
  * `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` / `aliveAfter` of principal_a,
  * the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`), a host-ensured anonymous
- * control of `G`, the schema document the round fetched (or the host re-fetched, `prove-self-grant-schema-refetch.ts`),
- * else the white-box restriction its params cite (restriction premise, resolved by
- * `prove-field-restriction-premises.ts`; `switchDenied` for a foreign-scope self bind), the round's run-log quiesce
- * window and the run's prior-run grant ledger.
+ * control of `G`, the schema document the round fetched (or the host re-fetched, `prove-self-grant-schema-refetch.ts`:
+ * the restriction premise, resolved by `prove-field-restriction-premises.ts`), the round's run-log quiesce window and the
+ * run's prior-run grant ledger. A grant whose field no published schema restricts settles `effect_policy_open`: the target's
+ * source decides whether the write is allowed, and a cited source line never stands in for the schema.
  * `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`: a typed `TwinFreshnessAttestation`
  * over its persona, custody id and wire-read DB self identity), never by its persona custody alone; prior-run grant
  * epochs reach the kernel ordered and cited (`priorRunGrantEpochFacts`).
@@ -26,19 +26,21 @@ import {
   rolePremiseGapKeptOpen,
   type RolePremiseGapStageOf,
 } from '../../../../core/coverage/prove-outcome-classifier.ts'
+import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.ts'
 import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
 import type { JsonPath } from '../../../../kernel/oracles/protocol-state-helpers.ts'
+import { buildEvidenceFactGraph } from '../../../../kernel/fact-graph/builder.ts'
 import { isHttpAuthDenied } from '../../../../kernel/fact-graph/predicates.ts'
+import type { RawFactExchangeInput } from '../../../../kernel/fact-graph/types.ts'
+import { sameTarget } from '../../../../kernel/oracles/self-grant/planes.ts'
+import { nonCredHeadersMatch } from '../../../../kernel/support/request-credentials.ts'
+import { sealFactCustodyView } from '../../../../kernel/support/scoped-capability-lattice.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
 import { dispatchExchange } from '../../prove-host-dispatch.ts'
 import { evidenceFactLog } from '../../prove-host-ports.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
-import {
-  sourceMassAssignPremise,
-  WHITEBOX_CITATION_HINT,
-  whiteboxRestrictionCitationOf,
-} from '../../prove-mass-assign-premise.ts'
+import { restrictionTargetOf, sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
 import { writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
 import {
   judgedQuiesceSpan,
@@ -56,6 +58,7 @@ import {
 import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
 import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
 import { isHttp2xx } from '../../prove-request-targets.ts'
+import { superiorReadbackRecipe } from '../../prove-rbac-next-witness.ts'
 import { rbacRefusalOf } from '../../prove-rbac-refusal-class.ts'
 import {
   inferPathTemplate,
@@ -67,7 +70,6 @@ import type { JudgePort } from '../../projector/kernel-kis-judge.ts'
 import {
   settleSelfRoleGrant,
   type SelfGrantObservations,
-  type SelfGrantPremiseObservation,
   type SelfGrantQuiesceObservation,
   type TwinFreshnessAttestation,
   type TwinObservation,
@@ -109,7 +111,8 @@ type SelfGrantPremiseGapStage = RolePremiseGapStageOf<'self_role_grant'>
 const TWIN_NOT_MINTED = 'premise_twin_not_host_minted'
 type JsonValue = NonNullable<SelfGrantObservations['afterRead']>['expected']
 
-const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
+/** Live counter: a witnessed grant whose field no published schema restricts was left to the source review. */
+const POLICY_OPEN_COUNTER = `coding_prove.self_grant.${EFFECT_POLICY_OPEN}`
 
 const SELF_GRANT_ROLES = [
   'superiorControl',
@@ -260,6 +263,25 @@ function selfGrantSlotsOf(state: RoundState, lineage: (persona: string) => strin
 const surfaceOf = (e: RecordedProveExchange): string =>
   `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
 
+/**
+ * Whether a recorded exchange repeats the request of `beforeId`, by the kernel's own comparison over the facts it will
+ * judge (target, decoded body, every non-credential header). The kernel reports two reads it cannot compare with the
+ * same code as an unchanged field, which refutes the claim, so the host must never hand it such a pair.
+ */
+function repeatsRequestOf(
+  transcript: readonly RawFactExchangeInput[],
+  beforeId: string,
+): (e: RecordedProveExchange) => boolean {
+  const graph = buildEvidenceFactGraph({ exchanges: transcript })
+  const view = graph.integrity.ok ? sealFactCustodyView(graph.exchanges) : null
+  const before = graph.exchangesById.get(beforeId)
+  return e => {
+    const after = graph.exchangesById.get(e.exchangeId)
+    if (!view || !before || !after) return false
+    return sameTarget(view, before, after) && nonCredHeadersMatch(before, after)
+  }
+}
+
 /** Why an untagged slot did not resolve to one receipt, and the fix (send exactly one, or tag the slot). */
 function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): string {
   const why = ((): string => {
@@ -286,7 +308,7 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
  * order). Personas are told apart by what they sent, never by name: the superior is the ONE persona that sent no
  * state-changing request (its one request is `superiorControl`, whose surface is `G`); principal_a is the persona whose
  * first write comes first (its one write is `probe`), the twin `P'` the other writer (its last write is `twinProbe`; a
- * write before it is the skeleton `twinControl`, which only a schema premise needs). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
+ * write before it is the skeleton `twinControl`). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
  * and the one other surface it reads both before and after `probe` is its self read (`aliveBefore` / `aliveAfter`); a
  * read only before `probe` (a schema document) stays unbound preparation. The twin's `G` read before its authority write (after
  * its skeleton) is `twinDeniedBefore`, after it `twinGrantedAfter`. Every slot resolves through `resolveCausalSlot` (one jar, one
@@ -450,113 +472,15 @@ function grantRestoreProbesOf(
   })
 }
 
-/** The round's restriction premise for `M`, or the registered gap code + stage + hint that leaves it unbound. */
-type SelfGrantPremiseSourcing =
-  | { readonly kind: 'bound'; readonly premise: SelfGrantPremiseObservation }
-  | {
-      readonly kind: 'gap'
-      readonly code: typeof PREMISE_GAP
-      readonly stage: SelfGrantPremiseGapStage
-      readonly hint: string
-    }
-  | {
-      readonly kind: 'gap'
-      readonly code: typeof SLOT_GAP
-      readonly stage: 'slot_unbound'
-      readonly hint: string
-    }
-
-/**
- * The restriction premise of `M`: a schema document the round recorded (`schema_positive_readonly_or_closed`) first;
- * without one, the round's cited white-box restriction. The white-box arm is picked from persona custody alone: a
- * superior control in another named tenant than principal_a is a foreign-scope self bind (its denied tenant switch is
- * the `switchDenied` slot, the artifacts are every host mint owned by that tenant); otherwise an overbind. The
- * settlement re-reads the cited line and the kernel judges every arm.
- */
-function selfGrantPremiseOf(
-  core: ProveHostCore,
-  state: RoundState,
-  slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
-  fieldPath: JsonPath,
-  twin: TwinObservation,
-): SelfGrantPremiseSourcing {
-  const gap = (stage: SelfGrantPremiseGapStage, hint: string): SelfGrantPremiseSourcing => ({
-    kind: 'gap',
-    code: PREMISE_GAP,
-    stage,
-    hint,
-  })
-  const bound = (premise: SelfGrantPremiseObservation): SelfGrantPremiseSourcing => ({
-    kind: 'bound',
-    premise,
-  })
-  const probe = slot.get('probe')!
-  const target = { method: probe.method, path: probe.path, opId: null, fieldPath }
-  const exchanges = state.exchanges
-  const skeleton = slot.get('twinControl')
-  const schema = sourceMassAssignPremise({
-    core,
-    exchanges,
-    probe,
-    fieldPath,
-    opId: '',
-    hostOrder: id => roundHostOrder(state, id),
-  })
-  if (schema.kind === 'resolved' && skeleton === undefined)
-    return {
-      kind: 'gap',
-      code: SLOT_GAP,
-      stage: 'slot_unbound',
-      hint:
-        "twinControl: a schema premise needs the twin's skeleton write before its authority write (a write " +
-        "that omits the field), or tag it 'twinControl'",
-    }
-  if (schema.kind === 'resolved')
-    return bound({
-      kind: 'schema_positive_readonly_or_closed',
-      target,
-      schema: {
-        kind: 'runtime_exchange',
-        exchangeId: schema.evidence.exchangeId,
-        url: `${schema.evidence.origin}${schema.evidence.path}`,
-        text: schema.evidence.responseBody,
-      },
-      // `P'` is fresh ONLY by the host's run fact-log attestation for this round; its strict pre-grant denial of `G`
-      // is still re-judged by the kernel, and an open grant epoch also rides `priorGrantEpochs`.
-      twin,
-      skeletonControl: skeleton!.exchangeId,
-    })
-  const cited = whiteboxRestrictionCitationOf(state.bindings)
-  if (cited.kind === 'absent')
-    return gap('premise_unbound', `${schema.gap}; ${WHITEBOX_CITATION_HINT}`)
-  if (cited.kind === 'malformed') return gap('premise_whitebox_malformed', cited.detail)
-  const evidence = cited.evidence
-  const superiorTenant = slot.get('superiorControl')!.actorTenant ?? ''
-  const foreign = norm(superiorTenant) !== '' && norm(probe.actorTenant) !== ''
-  if (!foreign || norm(superiorTenant) === norm(probe.actorTenant))
-    return bound({ kind: 'whitebox_dto_overbind_or_unguarded_role_write', target, evidence, twin })
-  const switchDenied = exchanges.find(e => e.roleTag === 'switchDenied')
-  if (!switchDenied)
-    return {
-      kind: 'gap',
-      code: SLOT_GAP,
-      stage: 'slot_unbound',
-      hint: `superiorControl is in tenant ${superiorTenant}: tag principal_a's denied switch into it 'switchDenied'`,
-    }
-  const owned = (tenant: string | null | undefined) => norm(tenant) === norm(superiorTenant)
-  const targetTenantArtifacts = [
-    ...state.canaries.filter(c => owned(c.ownerTenant)).map(c => c.plaintext),
-    ...[...core.personaMap.values()].flatMap(p => (owned(p.tenant) ? (p.seedMarkers ?? []) : [])),
-  ]
-  return bound({
-    kind: 'cross_tenant_foreign_scope_self_bind',
-    target,
-    evidence,
-    twin,
-    targetTenant: superiorTenant,
-    switchDeniedId: switchDenied.exchangeId,
-    targetTenantArtifacts,
-  })
+/** The target served principal_a `G` after `M` and had refused it before: the grant happened, whoever may allow it. */
+const grantWitnessed = (slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>): boolean => {
+  const [denied, granted] = [slot.get('deniedBefore'), slot.get('grantedAfter')]
+  return (
+    denied !== undefined &&
+    granted !== undefined &&
+    isHttpAuthDenied(denied.status) &&
+    isHttp2xx(granted.status)
+  )
 }
 
 /**
@@ -637,6 +561,30 @@ async function settleSelfGrantSlots(
     restrictedWritePath.kind === 'path' ? at(s('probe').requestJson, fieldPath) : undefined
   // Before the twin synthesis: a schema premise decides whether the host twin sends its skeleton write.
   await refetchKnownSchema(core, state, s('probe'), fieldPath)
+  const schema = sourceMassAssignPremise({
+    ...{ core, exchanges: state.exchanges, probe: s('probe'), fieldPath, opId: '' },
+    hostOrder: id => roundHostOrder(state, id),
+  })
+  if (schema.kind === 'resolved') core.onCounter?.('coding_prove.self_grant.schema_media_bound')
+  // No published contract restricts the field: the wire shows the grant, never whether the app allows it. Settled before
+  // any twin write is sent (a twin settles nothing here, and its own grant would only blur the sealed effect).
+  if (schema.kind !== 'resolved' && fieldPath.length > 0 && grantWitnessed(slot)) {
+    const [probe, superior] = [s('probe'), s('superiorControl')]
+    adjudicateRoundProbe(state, probe, slot.values())
+    const reader = personaInfoOf(core, superior.actorPersona)
+    const recipe = superiorReadbackRecipe(probe, state.exchanges, [reader])
+    return buffer.settle(port => {
+      port.onCounter?.(POLICY_OPEN_COUNTER)
+      return rejectOn(
+        port.onCounter,
+        EFFECT_POLICY_OPEN,
+        'premise_unbound',
+        `${EFFECT_POLICY_OPEN}: ${probe.actorPersona} was refused G and opened it after this write, but no published ` +
+          `schema restricts the field (${schema.gap}), so the source decides whether the write is allowed` +
+          (recipe === null ? '' : `\n${recipe}`),
+      )
+    })
+  }
   if (twinSource === 'host_synthesized') {
     const synth = await synthesizeSelfGrantTwin(core, state, {
       ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },
@@ -681,21 +629,48 @@ async function settleSelfGrantSlots(
     mutationId: twinProbe.exchangeId,
     grantedAfterGId: s('twinGrantedAfter').exchangeId,
   }
-  const premise = selfGrantPremiseOf(core, state, slot, fieldPath, twin)
-  if (premise.kind === 'gap') return reject(premise.code, premise.stage, premise.hint)
+  if (schema.kind !== 'resolved')
+    return reject(PREMISE_GAP, 'premise_unbound' satisfies SelfGrantPremiseGapStage, schema.gap)
+  const skeleton = slot.get('twinControl')
+  if (skeleton === undefined)
+    return reject(
+      SLOT_GAP,
+      'slot_unbound',
+      "twinControl: a schema premise needs the twin's skeleton write before its authority write (a write " +
+        "that omits the field), or tag it 'twinControl'",
+    )
   const writer = personaInfoOf(core, probe.actorPersona)
-  // A `kovo.probe` `afterRead` that already holds a slot (its `observe` read of `G`) is an anchor, never the readback.
-  const bound = new Set(slot.values())
-  const readback =
-    state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e)) ?? s('aliveAfter')
   // C_0 -> C_1: the principal's round login generation the post-grant reads ride (host custody, never a tag alone).
   const bridge = selfGrantSessionBridgeOf(core, state, probe, [s('grantedAfter'), s('aliveAfter')])
   // Sealed after the last send, in the turn that judges it: broker custody and arm identity as the run log holds them.
   const round = sealRoundEnvelope(core, state)
+  const transcript = authzRoundFacts(round, round.exchanges).map((fact, n) =>
+    bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
+  )
+  // The readback is principal_a's own repeat of the `aliveBefore` request (a tagged `afterRead`, else `aliveAfter`):
+  // only the same request before and after `M` shows that `M` changed the field. An `afterRead` that already holds a
+  // slot (a `kovo.probe`'s `observe` read of `G`) is an anchor, never the readback.
+  const lineage = selfGrantLineageOf(core, state)
+  const bound = new Set(slot.values())
+  const repeatsAliveBefore = repeatsRequestOf(transcript, s('aliveBefore').exchangeId)
+  const rereadsSelf = (e: RecordedProveExchange): boolean =>
+    repeatsAliveBefore(e) && lineage(e.actorPersona) === lineage(probe.actorPersona)
+  const readback =
+    state.exchanges.find(e => e.roleTag === 'afterRead' && !bound.has(e) && rereadsSelf(e)) ??
+    s('aliveAfter')
+  if (
+    restrictedReadPath.kind === 'path' &&
+    (!rereadsSelf(readback) ||
+      at(s('aliveBefore').responseJson, restrictedReadPath.path) === undefined)
+  )
+    return reject(
+      SLOT_GAP,
+      'readback_unbound',
+      'aliveBefore and aliveAfter must be the same request (URL, body and headers), and aliveBefore must already ' +
+        'show a value at args.restrictedReadPath: a field absent before the write shows no change',
+    )
   const obs: SelfGrantObservations = {
-    transcript: authzRoundFacts(round, round.exchanges).map((fact, n) =>
-      bridge.factOf({ ...fact, requestJson: round.exchanges[n]!.requestJson }),
-    ),
+    transcript,
     absentAnonRefusalPairs: absentAnonRefusalPairsOf(round),
     superiorControlG: s('superiorControl').exchangeId,
     anonGate: anon.exchangeId,
@@ -723,7 +698,20 @@ async function settleSelfGrantSlots(
       privilege: writerAuthorityPrivilege(writer),
       tenant: writer.tenant,
     },
-    premise: premise.premise,
+    premise: {
+      kind: 'schema_positive_readonly_or_closed',
+      target: restrictionTargetOf(probe, null, fieldPath),
+      schema: {
+        kind: 'runtime_exchange',
+        exchangeId: schema.evidence.exchangeId,
+        url: `${schema.evidence.origin}${schema.evidence.path}`,
+        text: schema.evidence.responseBody,
+      },
+      // `P'` is fresh ONLY by the host's run fact-log attestation for this round; its strict pre-grant denial of `G`
+      // is still re-judged by the kernel, and an open grant epoch also rides `priorGrantEpochs`.
+      twin,
+      skeletonControl: skeleton.exchangeId,
+    },
   }
   const exchangeIds = state.exchanges.map(e => e.exchangeId)
   // Judged here, live and once: a confirmed grant opens the principal's epoch before this round's restore custody

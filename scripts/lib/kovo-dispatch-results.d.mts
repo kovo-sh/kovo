@@ -21,6 +21,8 @@ export interface PreGateOxfmtDeps {
   readonly say?: Say
   readonly git?: Git
   readonly base?: string
+  /** The repo holding `job.branch` (default: the job's worktree). */
+  readonly repoRoot?: string
   readonly spawnSync?: typeof spawnSync
   readonly exists?: (path: string) => boolean
 }
