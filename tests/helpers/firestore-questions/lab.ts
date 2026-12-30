@@ -21,7 +21,12 @@ export interface FirestorePlace {
   readonly connect: () => ClientHttp2Session
   /** An access token of the service account that is good now. */
   readonly administrator: () => Promise<string>
-  readonly serviceAccount: { readonly email: string; readonly key: KeyObject | string }
+  readonly serviceAccount: {
+    readonly email: string
+    readonly key: KeyObject | string
+    /** The key's name, which the libraries put into the tokens they sign themselves (group W). */
+    readonly keyId?: string
+  }
   /** The place's time, in seconds since 1970. */
   readonly now: () => number
   /** Lets the place's time pass until this second: by waiting, or by moving its clock. */
