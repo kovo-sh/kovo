@@ -32,7 +32,8 @@ export type BoardPostView =
     }
   | { readonly kind: 'member'; readonly name: string; readonly text: string }
 
-const AGENT_TAG = /^\[(board_lead|final_reply|wire_fact|refused_write) (\S+) \((root|child)\) @ ([^\n]*)\](?:\n|$)/
+const AGENT_TAG =
+  /^\[(board_lead|final_reply|wire_fact|refused_write) (\S+) \((root|child)\) @ ([^\n]*)\](?:\n|$)/
 
 const ENTITIES: Readonly<Record<string, string>> = {
   '&lt;': '<',

@@ -175,7 +175,11 @@ function ApprovalsCard({ now }: { now: number }) {
 
 // ---------------------------------------------------------------- agents dropdown (merged into compact filter bar)
 
-function AgentsDropdown({ agents, filter, setFilter }: { agents: ReturnType<typeof boardAgents>; filter: Filter; setFilter: (f: Filter) => void }) {
+function AgentsDropdown({ agents, filter, setFilter }: {
+  agents: ReturnType<typeof boardAgents>
+  filter: Filter
+  setFilter: (f: Filter) => void
+}) {
   const active = agents.find(a => `@${a.name}` === filter)
   return <Dropdown
     menuClassName="top-7 max-h-[280px] w-[240px] overflow-auto p-[5px]"
@@ -265,7 +269,9 @@ function BoardPost({ m, filter, setFilter }: { m: BoardMessage; filter: Filter; 
     <div className="min-w-0">
       <div className="flex items-baseline gap-2 text-[12.5px] font-medium leading-[18px] text-fg">
         <span className="min-w-0 truncate" data-board-author="">{op ? 'You' : view.name}</span>
-        <span className={cn('text-[11.5px] font-medium', kindColorClass(m.kind))}>{view.kind === 'agent' ? view.label : QUIET_KIND_LABELS[m.kind as BoardMessageKind] ?? cap(m.kind)}</span>
+        <span className={cn('text-[11.5px] font-medium', kindColorClass(m.kind))}>
+          {view.kind === 'agent' ? view.label : QUIET_KIND_LABELS[m.kind as BoardMessageKind] ?? cap(m.kind)}
+        </span>
         {m.tainted && <span className="text-[11.5px] font-medium italic text-fg-subtle" title="Scope revoked: excluded from future specialist wakes">Outdated</span>}
         <LocalTime ms={m.createdAt} format={fmtTime} className="num ml-auto text-[11.5px] font-normal text-fg-subtle" />
       </div>
@@ -273,7 +279,10 @@ function BoardPost({ m, filter, setFilter }: { m: BoardMessage; filter: Filter; 
       <MessageBody text={view.text} plain={op} tainted={m.tainted} />
       {(mentions.length > 0 || m.replyToSeq) && <div className="mt-[5px] flex flex-wrap gap-1">
         {m.replyToSeq && <span className="num text-[11.5px] text-fg-subtle" data-testid="board-reply">↳ #{m.replyToSeq}</span>}
-        {mentions.map(h => <button key={h} type="button" className={chipBtnClass(filter === `@${h}`)} onClick={() => setFilter(filter === `@${h}` ? 'all' : `@${h}`)}>@{h}</button>)}
+        {mentions.map(h => {
+          const on = filter === `@${h}`
+          return <button key={h} type="button" className={chipBtnClass(on)} onClick={() => setFilter(on ? 'all' : `@${h}`)}>@{h}</button>
+        })}
       </div>}
       {refs.length > 0 && <div className="mt-[5px] flex flex-wrap gap-1" aria-label="Evidence references">{refs.map(([k, id]) => chip(k, id, refLabel(k, id), `${cap(k)} · ID ${id}`))}</div>}
       {open && <RefDetail kind={open.kind} id={open.id} />}
@@ -511,7 +520,11 @@ export function BoardPane() {
           <span className="num ml-auto">{model.workerMessages.length}</span>
         </button>}
         <div className="flex flex-col gap-3.5 px-4 pb-2 pt-3.5" data-testid="board-timeline" aria-label="Board timeline">
-          {!items.length && <p className="mx-0.5 my-2 text-[12.5px] text-fg-subtle">{filter === 'all' ? 'Nothing on the board yet. Leads and replies from the agents land here as the run progresses.' : 'No board traffic for this filter yet.'}</p>}
+          {!items.length && <p className="mx-0.5 my-2 text-[12.5px] text-fg-subtle">
+            {filter === 'all'
+              ? 'Nothing on the board yet. Leads and replies from the agents land here as the run progresses.'
+              : 'No board traffic for this filter yet.'}
+          </p>}
           {items.map(it => <div key={'board' in it ? 'b' + it.board.id : 't' + it.thread.id}>
             {daySep(it.t)}
             {'board' in it ? <BoardPost m={it.board} filter={filter} setFilter={setFilter} /> : <ThreadMessage m={it.thread} />}

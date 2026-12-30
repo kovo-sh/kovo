@@ -304,7 +304,11 @@ function RunOverview() {
             </h4>
             {needsAny
               ? <div className="grid grid-cols-3 overflow-hidden rounded-lg border border-line">
-                {([['decide', 'Decide', 'To approve or deny'], ['review', 'Review', v.reviewed.sourceEvidenced > 0 ? 'Tier 2 and retired Tier 3 leads' : 'Tier 2 leads'], ['follow', 'Follow up', 'Flagged coverage']] as const).map(([k, l, sub], idx) => {
+                {([
+                  ['decide', 'Decide', 'To approve or deny'],
+                  ['review', 'Review', v.reviewed.sourceEvidenced > 0 ? 'Tier 2 and retired Tier 3 leads' : 'Tier 2 leads'],
+                  ['follow', 'Follow up', 'Flagged coverage'],
+                ] as const).map(([k, l, sub], idx) => {
                   const hot = k === 'decide' && s.decide.length > 0
                   return <button
                     key={k}

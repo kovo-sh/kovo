@@ -103,7 +103,10 @@ function useBaseCommands(): PaletteCommand[] {
       sub: r.goal + ' ' + r.projectName + ' ' + r.id,
       icon: <StatusGlyph status={r.status} />, right: r.projectName + ' · ' + fmtAgo(r.createdAt) + ' · ' + runStatusLabel(r.status), run: () => nav.switchRun(r.id),
     }))
-    out.push({ id: 'act.chat', section: 'Actions', label: 'Open the board · ask about this run', icon: 'chat', keys: ['C'], run: () => nav.openChat(null) })
+    out.push({
+      id: 'act.chat', section: 'Actions', label: 'Open the board · ask about this run', icon: 'chat', keys: ['C'],
+      run: () => nav.openChat(null),
+    })
     out.push({ id: 'act.settings', section: 'Actions', label: 'Open settings', icon: 'sliders', run: () => void navigate({ to: '/settings', search: { runId: model.run.id } }) })
     out.push({ id: 'act.pane', section: 'Actions', label: nav.paneCollapsed ? 'Show right panel' : 'Hide right panel', icon: 'panelR', keys: [']'], run: () => nav.togglePane() })
     out.push({ id: 'act.theme', section: 'Actions', label: 'Toggle light / dark theme', icon: theme === 'dark' ? 'sun' : 'moon', keys: ['⇧', 'T'], run: toggle })

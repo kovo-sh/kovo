@@ -334,14 +334,18 @@ test('no message or guide page offers `kovo setup` or `kovo upgrade` as the way 
 
 test("the dashboard's update hint shows the one command of the install, and npx only for a Kovo run with npx", () => {
   const hint = (install, platform) => upgradeCommand({ install, platform, latest: 'v9.9.9' })
-  for (const platform of ['win32', 'other']) assert.equal(hint('cli', platform).command, 'kovo upgrade')
-  assert.match(hint('cli', 'win32').help, /Only if you run Kovo with npx: npx\.cmd @kovo-sh\/cli@latest upgrade$/)
-  assert.match(hint('cli', 'other').help, /Only if you run Kovo with npx: npx @kovo-sh\/cli@latest upgrade$/)
-  assert.equal(hint('compose', 'other').command, 'KOVO_VERSION=v9.9.9 docker compose up -d')
-  assert.equal(
-    hint('compose', 'win32').command,
-    "$env:KOVO_VERSION='v9.9.9'; docker compose up -d",
+  for (const platform of ['win32', 'other'])
+    assert.equal(hint('cli', platform).command, 'kovo upgrade')
+  assert.match(
+    hint('cli', 'win32').help,
+    /Only if you run Kovo with npx: npx\.cmd @kovo-sh\/cli@latest upgrade$/,
   )
+  assert.match(
+    hint('cli', 'other').help,
+    /Only if you run Kovo with npx: npx @kovo-sh\/cli@latest upgrade$/,
+  )
+  assert.equal(hint('compose', 'other').command, 'KOVO_VERSION=v9.9.9 docker compose up -d')
+  assert.equal(hint('compose', 'win32').command, "$env:KOVO_VERSION='v9.9.9'; docker compose up -d")
   // The dialog has no command of its own beside these.
   const dialog = readFileSync(join(ROOT, 'src/components/shell/UpdateAvailablePill.tsx'), 'utf8')
   assert.doesNotMatch(dialog, /@kovo-sh\/cli/)

@@ -33,7 +33,8 @@ export function parseBoardMarkdown(source: string): BoardBlock[] {
   let paragraph: string[] = []
   let fence: string[] | null = null
   const flush = () => {
-    if (paragraph.length) blocks.push({ kind: 'paragraph', inline: parseInline(paragraph.join('\n')) })
+    if (paragraph.length)
+      blocks.push({ kind: 'paragraph', inline: parseInline(paragraph.join('\n')) })
     paragraph = []
   }
   for (const line of source.split('\n')) {
