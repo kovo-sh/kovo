@@ -434,12 +434,12 @@ export function isNetworkOriginHeader(
 const isJsonObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 /** Whole host-minted synthetic invalid credential value (broker auth-probe / API-key-probe nonce, kernel synth namespace). */
-// @syntactic-regex: canary host-minted synthetic credential grammar
-const HOST_MINTED_INVALID_CRED_RE =
+const HOST_MINTED_INVALID_CREDENTIAL =
+  // @syntactic-regex: canary `kovo-synth-invalid-` host-minted synthetic credential grammar
   /^(?:Bearer[ \t]+)?kovo-(?:invalid-auth-probe|invalid-api-key-probe|synth-invalid)-[0-9a-f]{8,64}$/i
 /** Whole empty-signature JWT (`header.payload.`), optionally `Bearer`-prefixed: carries no signature to verify. */
 // @syntactic-regex: rfc RFC 7519 §6 unsecured JWT compact serialization
-const UNSIGNED_JWT_RE = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
+const UNSIGNED_JWT = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
 
 /**
  * A credential value no target can have issued, so its acceptance is the bypass itself: the exact fixed synthetic
@@ -448,9 +448,9 @@ const UNSIGNED_JWT_RE = /^(?:Bearer[ \t]+)?([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\.$/i
  * redacted or opaque values, is indistinguishable from a valid issued credential.
  */
 export function isUnissuableCredentialValue(name: string, value: string): boolean {
-  if (isSyntheticProbeSentinelHeader(name, value) || HOST_MINTED_INVALID_CRED_RE.test(value))
+  if (isSyntheticProbeSentinelHeader(name, value) || HOST_MINTED_INVALID_CREDENTIAL.test(value))
     return true
-  const header = UNSIGNED_JWT_RE.exec(value)?.[1]
+  const header = UNSIGNED_JWT.exec(value)?.[1]
   if (!header) return false
   // An undecodable or repeated-key header is no provable unsigned JWT: the value stays a credential (fail closed).
   const text = Buffer.from(header, 'base64url').toString('utf8')
