@@ -402,7 +402,7 @@ test('an install of the programs that outlives the call is reported as running, 
   h.host = { now: () => now, sleep }
   for (const out of [await h.run(), await h.run()]) {
     assert.equal(out.envelope.status, 'ok', out.stdout)
-    assert.deepEqual(out.data.next, { kind: 'running', step: 'runtime', command: SETUP })
+    assert.deepEqual(out.data.next, { kind: 'running', step: 'runtime', command: 'kovo wait --json' })
   }
   const status = await h.cli(['status', '--json'], { runner: h.runner, ...h.host })
   assert.equal(status.data.next.kind, 'running', status.stdout)

@@ -32,7 +32,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-05 [core] A `remediation[].command` is exact: run it as written. «it is an exact `kovo …` command. Run it as written»
 - GR-06 [core] A line the user runs in their own terminal: relay it, never run it. «relay this in full, never run it yourself»
 - GR-07 [core] Never put secrets on argv; never ask the user to paste a key into the chat. «Never put secrets on argv, and never ask the user to paste a key»
-- GR-08 [core] Which setup calls return within seconds and which wait; only `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «Only `kovo wait` waits for the user»
+- GR-08 [core] Which setup calls return within seconds; no other command than `kovo wait` waits for the user. «returns within a few seconds» «waits up to about 25 seconds for it» «No other setup command waits for the user»
 - GR-09 [core] One setup at a time; after losing one, check status first. «Only one `kovo setup` runs at a time» «run `kovo status --json` before starting another»
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
@@ -91,8 +91,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-46 [core] Say what the sandbox script changes. «Relay the numbered list of changes in `data.message`»
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
-- S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; wait 30 seconds and re-run. «`data.job.kind` = `running`» «do not ask the user anything» «Wait about 30 seconds and run the same command again»
-- S2-14 [cli:setup-lab-commands.mjs] The running message carries the progress and when to check back. «Check again in about 30 seconds.»
+- S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
+- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -102,8 +102,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-21 [core] Explain the OpenRouter sign-in first, then the link; the user opens it. «Explain first, then the link: relay `data.message` word for word» «never open the link for the user unless they ask»
 - S2-22 [cli:cli.mjs] The sign-in link stays valid for 15 minutes. «it continues in the background (15 minutes)»
 - S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
-- S2-56 [core] First the link in the reply, then `kovo wait --json`: in the background if the tool tells when it ends, else in the foreground, again when cut off. «only then run `kovo wait --json`» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off»
-- S2-57 [core] A Kovo without `kovo wait`: check back every 20 seconds. «wait about 20 seconds and run `kovo setup --json` again, until the key is there»
+- S2-56 [core] First the link in the reply, then `kovo wait --json`. «only then run `kovo wait --json`»
+- S2-57 [dropped:the guide ships with the installed Kovo, which knows the command] A Kovo without `kovo wait`: check back every 20 seconds.
+- S2-60 [core] `kovo wait --json` waits for whatever goes on: in the background if the tool tells when it ends, else in the foreground, again when cut off. «it waits for whatever goes on now» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off» «`data.stillGoingOn` lists what is not over yet»
+- S2-61 [core] The admin script or a vendor's key in the user's own terminal: wait for it. «it ends when the script has ended» «it ends when the key is there»
 - S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
 - S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
@@ -148,7 +150,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - S3-11 [ref:troubleshooting] After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
 - S3-13 [ref:troubleshooting] Kovo's Docker was killed: Kovo comes back by itself, the lab with setup; when a container from before stands in the way, relay what helps. «Kovo comes back without a command. The lab needs one: `kovo setup --json`.» «setup alone does not help» «there a restart of the computer helps»
-- S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
+- S3-07 [core] Setup still running: wait for it. «if `next.kind` is `running`, it is `kovo wait --json`»
 - S3-09 [core] The message that brings the user back after a Windows restart. «"continue the Kovo setup" means this step»
 - S3-08 [dropped:expectation prose with no agent action] After a restart the user sees nothing.
 

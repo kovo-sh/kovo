@@ -75,23 +75,24 @@ const isRunning = ({ envelope }) => envelope.data.job?.kind === 'running'
 for (const files of [[OTHER], [OTHER, USUAL]]) {
   const what = files.length === 1 ? 'the only lab file' : 'one of two lab files'
 
-  test(`a boot with another lab file is checked on as Kovo says: ${what}`, async t => {
+  test(`a boot with another lab file is waited for, and any call of it is about that boot: ${what}`, async t => {
     const { world, run, repo, home } = await app(t, ...files)
     const first = await run('lab', 'boot', '--json', '--compose-file', OTHER)
     assert.ok(isRunning(first), first.stdout)
     // The boot has come to the containers, and noted what it starts.
     recordStart(home, labProjectName(repo), repo, OTHER)
-    const commands = printed(first)
-    assert.equal(commands.length, 1)
     const asks = [
-      ...commands,
+      ['lab', 'boot', '--json', '--compose-file', OTHER],
       ['lab', 'boot', '--json'],
       ['lab', 'boot', '--json', '--compose-file', '.kovo/slip.yml'],
     ]
     for (const args of asks) {
       const again = await run(...args)
       assert.ok(isRunning(again), `${args.join(' ')}: ${again.stdout}`)
-      assert.deepEqual(printed(again), commands)
+      assert.deepEqual(
+        again.envelope.remediation.map(({ command }) => command),
+        ['kovo wait --json'],
+      )
     }
     // Also when the file is gone by now.
     rmSync(join(repo, OTHER))

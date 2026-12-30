@@ -1,6 +1,6 @@
 // The one place that knows whether a `kovo wait` of the coding agent is there: each has a file of its own in `<kovoHome>/run` while it
-// waits. The process that brings what it waits for (the sign-in's listener, `kovo setup --key-prompt`) reads there whether the agent
-// goes on by itself. A wait that was killed leaves its file, which then names no live process.
+// waits. The process that brings what it waits for (the sign-in's listener, `kovo setup --key-prompt`, `kovo lab vendor` in the user's
+// terminal) reads there whether the agent goes on by itself. A wait that was killed leaves its file, which then names no live process.
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { uptime } from 'node:os'
@@ -11,13 +11,16 @@ import { lockHolder, lockRecord } from './setup-lock.mjs'
 const PREFIX = 'agent-wait-'
 
 /**
- * @typedef {'model_key'} WaitedFor what a wait is for; the lab, the admin step and scans come next
+ * @typedef {'model_key' | 'vendor_key'} WaitedFor what the user brings through a process of Kovo's that tells them who goes on
  * @typedef {import('./setup-lock.mjs').LockRecord & { waitsFor: WaitedFor, cameAt?: string }} WaitRecord `cameAt`: when what it waited
  *   for came. The wait ends then, often before the process that brought it has told the user, so the file stays
  */
 
-/** What an agent runs once the user has the link, or the line for the key. */
+/** What an agent runs once the user has the link, or the line for the key, and while Kovo itself is at work. */
 export const WAIT_COMMAND = 'kovo wait --json'
+
+/** What an answer says while Kovo is at work: the one place that words when to look again. */
+export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`: it ends as soon as there is something for you to do.`
 
 /** What the user reads in place of "tell your agent" while a wait is there. */
 export const AGENT_GOES_ON = 'Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.'

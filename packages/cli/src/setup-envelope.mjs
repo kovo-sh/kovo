@@ -76,7 +76,8 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const { message: said, ...key } = SETUP_COMMANDS.includes(command)
       ? withModelKey(ctx, resolveHome(ctx, flags.dir), message, flags.json ? 'agent' : 'person')
       : { message }
-    const text = flags.json && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said
+    const asks = status === 'needs_human' || data.next?.kind === 'needs_human'
+    const text = flags.json && asks && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said
     return emitOnboarding(ctx, flags, command, started, status, text, { ...data, ...key }, ...rest)
   }
   try {

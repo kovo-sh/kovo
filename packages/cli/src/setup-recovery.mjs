@@ -39,6 +39,8 @@ export const waitForKey = (command, text = AFTER_SIGN_IN) => ({
   ...remediation('Once the user has the text above: this ends by itself when the key is there', WAIT_COMMAND),
   byHand: remediation(text, command),
 })
+/** What an agent does while a job of Kovo's is at work. */
+export const WAIT_FIX = remediation('Wait until it is over or needs you', WAIT_COMMAND)
 /** `next` of the answer that goes with {@link waitForKey}. @param {string} reason @param {string} action */
 const waitNext = (reason, action) => {
   const [kind, step] = /** @type {const} */ (['needs_human', 'model_key'])

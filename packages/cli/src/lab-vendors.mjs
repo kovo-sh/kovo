@@ -27,6 +27,7 @@
 // The catalog and the lab file's `vendors` are read in `lab-vendor-catalog.mjs`, the reports and questions are worded in
 // `lab-vendor-advice.mjs`, and `.kovo/.env` keys are checked, minted and saved in `lab-vendor-keys.mjs`.
 import { createInterface } from 'node:readline/promises'
+import { AGENT_GOES_ON, agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
 import { gitTopLevel } from './app-pick.mjs'
 import { CLERK_ENV } from './lab-clerk.mjs'
 import { oldClerkLibrary } from './lab-clerk-library.mjs'
@@ -41,9 +42,10 @@ import { classifyVendorKey, mintFakeKeys, mintWebhookSecret, saveLabSecrets } fr
 import { readHiddenLine } from './openrouter-auth.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { remediation } from './setup-recovery.mjs'
+import { remediation, waitForKey } from './setup-recovery.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { kovoCommand } from './user-command.mjs'
+import { askVendorKey, vendorKeyCame } from './user-steps.mjs'
 import { CliError } from './util.mjs'
 
 export { vendorCatalog } from './lab-vendor-catalog.mjs'
@@ -66,8 +68,9 @@ export { saveLabSecret } from './lab-vendor-keys.mjs'
  *   and the Emulate sidecar (compose service) whose compatibility layer serves it over HTTPS
  * @typedef {{ kind: 'settled', vendors: VendorReport[] } | { kind: 'ask', reason: string, questions: VendorQuestion[] }
  *   | { kind: 'invalid', reason: string }} VendorSettlement
- * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string } | { kind: 'refused',
- *   reason: string }} VendorChoice
+ * @typedef {{ kind: 'recorded', message: string } | { kind: 'needs_human', reason: string, inTerminal?: string } | { kind: 'refused',
+ *   reason: string }} VendorChoice `inTerminal`: the name of the vendor whose key the user has to type in a terminal of
+ *   their own
  * @typedef {(prompt: string) => Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }
  *   | { kind: 'no_tty' }>} VendorKeyPrompt reads a test key at a hidden prompt (`prompt`: the text shown before it)
  */
@@ -328,6 +331,7 @@ export async function chooseVendor(repo, name, use, promptKey, git) {
         kind: 'needs_human',
         reason: `The ${label} test key is typed at a hidden prompt, so the user runs this in their own terminal (agents: ` +
           `relay it, never ask for the key in chat): ${useTest(name)}`,
+        inTerminal: label,
       }
     if (typed.kind === 'cancelled') return { kind: 'needs_human', reason: `Cancelled: no ${label} key was entered. ${relay}` }
     const key = typed.kind === 'line' ? typed.text.trim() : ''
@@ -415,11 +419,19 @@ export async function cmdLabVendor(ctx, flags, overrides = {}, positionals = [])
     const promptKey = deps.promptVendorKey ?? terminalKeyPrompt
     const chosen = await chooseVendor(lab.repo, name, /** @type {VendorUse} */ (flags.use), promptKey, args => ctx.runner('git', args, {}))
     switch (chosen.kind) {
-      case 'recorded':
+      case 'recorded': {
+        vendorKeyCame(home, lab.repo, name, chosen.message)
+        const goesOn = !flags.json && agentWaits(home, 'vendor_key')
+        if (goesOn) return emit('ok', `${chosen.message} ${AGENT_GOES_ON}`)
         return emit('ok', chosen.message, {}, [remediation('Boot the lab again', 'kovo lab boot')])
-      case 'needs_human':
-        return emit('needs_human', chosen.reason, {}, [remediation('The user runs this in their own terminal',
-          kovoCommand(['lab', 'vendor', name, '--use', flags.use]))])
+      }
+      case 'needs_human': {
+        const line = remediation('The user runs this in their own terminal', kovoCommand(['lab', 'vendor', name, '--use', flags.use]))
+        if (chosen.inTerminal === undefined || !flags.json) return emit('needs_human', chosen.reason, {}, [line])
+        askVendorKey(home, { repo: lab.repo, vendor: name, label: chosen.inTerminal })
+        const next = { kind: 'needs_human', step: 'lab_boot', command: WAIT_COMMAND }
+        return emit('needs_human', chosen.reason, { next }, [line, waitForKey('kovo lab boot --json')])
+      }
       case 'refused':
         return emit('error', chosen.reason, {}, [])
       default:

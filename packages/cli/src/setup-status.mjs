@@ -1,4 +1,5 @@
 // `kovo status`: setup progress, a running setup or job, and whether a finished setup is still live and can still scan.
+import { WAIT_COMMAND } from './agent-wait.mjs'
 import { chosenAppEmit } from './chosen-app-emit.mjs'
 import { withGuide } from './guide.mjs'
 import { withInstallBehind } from './install-behind.mjs'
@@ -13,7 +14,7 @@ import { onboardingCommand } from './setup-envelope.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
-import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, waitForKey } from './setup-recovery.mjs'
+import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, labLiveness, labReturn, markFailureShown, setupJobStatus, setupLabWay, setupRunStatus, stepJobStatus,
   unreadRestoreWarnings,
@@ -27,13 +28,24 @@ import { offText } from './sandbox-stop.mjs'
 import { appRepo } from './setup-job-poll.mjs'
 import { labStoppedAnswer, labUnknownAnswer } from './setup-lab-stopped.mjs'
 import { uncheckedWarning } from './scan-worker.mjs'
+import { adminTurn, bootIdNow, restartTurn, vendorKeyTurns } from './user-steps.mjs'
 
-const STATUS = 'kovo status --json'
 const KEPT_LAB = 'Kovo kept the lab of this app with its data. Run setup to go on with it; it is not booted again.'
 
 /** @param {object} overrides setup port overrides for hermetic tests */
 export const cmdSetupStatus = (ctx, flags, overrides = {}) =>
   onboardingCommand(ctx, flags, 'status', emit => answerStatus(ctx, flags, overrides, emit))
+
+/**
+ * What the user has done since the open step of setup asked for it, which setup has not seen yet; null: nothing.
+ * @param {import('./setup-state.mjs').SetupState} state @param {string | null} bootId
+ */
+function stepsOver(ctx, home, state, bootId) {
+  const isNext = !isPassed(state.steps.lab_boot) && isPassed(state.steps.app)
+  const keys = isNext ? vendorKeyTurns(home).filter(({ repo }) => repo === appRepo(state)).map(({ turn }) => turn) : []
+  const said = [restartTurn(state, bootId), adminTurn(ctx, state), ...keys].flatMap(turn => (turn?.kind === 'over' ? [turn.said] : []))
+  return said.length === 0 || keys.some(({ kind }) => kind === 'waiting') ? null : said.join(' ')
+}
 
 /**
  * What `kovo status` says, given to `plainEmit`: `kovo wait` ends with the same answer.
@@ -77,19 +89,22 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         steps,
         setupRun: { kind: 'running', ...run },
         ...(live.job ? { job: live.job } : {}),
-        next: { kind: 'running', step, command: STATUS },
+        next: { kind: 'running', step, command: WAIT_COMMAND },
       },
-      [remediation('Check setup progress', STATUS)],
+      [WAIT_FIX],
     )
   }
   // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
   // that restores Kovo or the lab after every step has passed.
   const job = state.restartPending ? null : setupJobStatus(home, state, ctx.now())
   if (job?.kind === 'running') {
-    const next = { kind: 'running', step: job.step, command: STATUS }
-    return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [
-      remediation('Check setup progress', STATUS),
-    ])
+    const next = { kind: 'running', step: job.step, command: WAIT_COMMAND }
+    return emit('ok', job.message, { ...data, complete: false, job: job.job, next }, [WAIT_FIX])
+  }
+  const came = stepsOver(ctx, home, state, await bootIdNow(ctx, deps, state))
+  if (came !== null && data.next.kind !== 'complete') {
+    const next = { kind: 'run', step: data.next.step, command: data.next.command }
+    return emit('ok', `${came} Go on with setup.`, { ...data, complete: false, next }, [remediation('Continue setup', next.command)])
   }
   if (!state.restartPending) askLeftQuestion(home, state, ctx.now())
   const health = isPassed(state.steps.start) && !state.restartPending ? await deps.checkHealth(ctx, localConnection(ctx, home)) : null

@@ -22,8 +22,13 @@ once: they do not change while this Kovo is installed.
   `remediation[].message` out in full in your reply and wait until they say it is done. Only then run the `command` of
   a later entry; running that one first only brings the same answer again.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
-- Only `kovo wait` waits for the user (step 2, "Waiting for the key"). No other command does, so call `kovo setup --json`
-  again whenever it asks you to check back. A call
+- **Waiting.** When an answer names `kovo wait --json`, run it: it waits for whatever goes on now, Kovo's own work and what the
+  user does outside this chat, and ends as soon as there is something for you to do. It prints nothing before that, has no time
+  limit, and changes nothing. If your tool can run a command in the background and tells you when it ends, do that. Else run it in
+  the foreground with the longest time limit your tool allows, and again when it was cut off: that harms nothing. Its answer is
+  that of `kovo status --json` with what happened, or after a scan that of `kovo scan --json`: go on with its
+  `data.next.command`, or its `remediation`. `data.stillGoingOn` lists what is not over yet: run it again for that.
+- No other setup command waits for the user, and setup and lab boot do not wait for long work either. A call
   that checks on work already running, or on a finished setup, returns within a few seconds. A call that starts long
   work (preparing the sandbox, starting Kovo, booting the lab) waits up to about 25 seconds for it, and the first check
   of Kovo and the lab after a restart or an update can take as long. Only one `kovo setup` runs at a time: if you lost one (for example your tool call was
@@ -69,7 +74,7 @@ status is `ok` and `data.complete` is `true`. `data.message` says why setup stop
 
 **Work in progress.** Long work (the Windows sandbox, starting Kovo, booting the lab) runs in the background: the call
 returns `ok` with `data.job.kind` = `running`, `data.complete` = `false` and the progress in `data.message`. This is not
-`needs_human`: do not ask the user anything. Wait about 30 seconds and run the same command again. On Windows, when
+`needs_human`: do not ask the user anything. Run its `next.command`, `kovo wait --json`. On Windows, when
 the progress says "Windows is installing updates first; this can take a while", tell the user once, in plain words,
 that this can take 20 minutes or more and nothing is stuck; do not repeat it on every check.
 
@@ -81,20 +86,16 @@ building. It is not an error: mention it to the user once and carry on with setu
 case not listed here.
 
 - **Admin dialog (Windows).** "Windows will ask for admin permission once, to turn on WSL. Please click Yes within
-  about 2 minutes; the dialog closes by itself after that." Then keep checking every 30 seconds.
+  about 2 minutes; the dialog closes by itself after that." Then run `kovo wait --json`.
 - **OpenRouter sign-in.** Explain first, then the link: relay `data.message` word for word, with the full
   `data.signInUrl` in it. A last paragraph that starts with "Agent:" is for you: leave it out. Kovo opens no browser; never
   open the link for the user unless they ask. Then wait (next point). If a later run returns a fresh `data.signInUrl`, write
   that new link out in full again.
 - **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
   `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
-  user does not have to tell you. If your tool can run a command in the background and tells you when it ends, do that.
-  Else run it in the foreground with the longest time limit your tool allows, and again when it was cut off: that harms
-  nothing. If the same answer also asks the user about the app or a restart, do not wait: they reply in the chat anyway.
-  Its answer is that of `kovo status --json`, with what happened: go on with its `data.next.command`. Every answer
-  of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
-  soon as it runs) or `saved`, tell the user at once that their key arrived, and do not offer the sign-in again. A Kovo
-  that does not know the command `wait`: wait about 20 seconds and run `kovo setup --json` again, until the key is there.
+  user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in
+  the chat anyway. Every answer of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
+  soon as it runs) or `saved`, tell the user at once that their key arrived, and do not offer the sign-in again.
 - **Remote session (`data.remote` is `true`).** The user creates a key and runs one line in their own terminal: relay
   `data.message` and `remediation[0].command` in full, then wait as above. Never run `--key-prompt` yourself, never ask the user to paste
   the key into the chat, and never pipe a key the user pasted. Details: "Setting up on a remote machine (SSH)" in
@@ -103,8 +104,8 @@ case not listed here.
   first envelope once the key is saved, and stays in later ones. Tell the user its text and link then, once; do not
   wait for the end of setup. Setup goes on; only a scan needs credit.
 - **The user wants to add the key later.** Run `kovo setup --json --skip-model-key`.
-- **Setup is already running** (`data.setupRun.kind` is `already_running`). Do not start another: poll
-  `kovo status --json` until it is no longer running, then continue with `kovo setup --json`.
+- **Setup is already running** (`data.setupRun.kind` is `already_running`). Do not start another: run
+  `kovo wait --json`, then continue with `kovo setup --json`.
 - **Restart now or later.** "Your computer needs a restart to finish setup. Save your work in other apps first: if you
   choose Restart now, Windows restarts at once. Restart now, or later; Kovo will pick up where it left off." Always
   include the part about saving, also when you offer the two choices as buttons. Tell them too: "After the restart, the
@@ -122,7 +123,8 @@ case not listed here.
   - `user_in_terminal`: the user, or someone with admin rights on this computer, runs it. Copy the `remediation[].message`
     text, with its full `sudo sh …/enable-sandbox.sh` line (or `doas sh …`, or `su - -c 'sh …'` on a computer without
     `sudo`), into your reply word for word: keep the quotes, and never swap one form for another.
-    Never run a `sudo`, `doas` or `su` line yourself, even if it would need no password.
+    Never run a `sudo`, `doas` or `su` line yourself, even if it would need no password. Then run `kovo wait --json`: it ends
+    when the script has ended.
 
   Never ask for the admin or root password, and never type or pipe one. The script finished when its last line starts with
   "Kovo: done." (or asks for a restart: relay that); running it a second time is safe. Then run `kovo setup --json`. If the text also offers the `kvm` group
@@ -141,11 +143,11 @@ A message like "Kovo is running. Continue the Kovo setup." or "continue the Kovo
 restarted, Kovo's own window went on with setup and sent the user back to you.
 
 Always check progress first with `kovo status --json`. Its `data.guide` names this guide for an agent that has not read it;
-you have. Then run its `next.command` (usually `kovo setup --json`; if `next.kind` is `running`, wait a few seconds and check again).
+you have. Then run its `next.command` (usually `kovo setup --json`; if `next.kind` is `running`, it is `kovo wait --json`).
 When `data.complete` is `true`, run `kovo setup --json` all the same: it answers within seconds, and step 5 goes on from there.
 When `data.live.kind` is `down`, `lab_down` or `lab_part_off`, that one setup call restarts what is off, in the background
-when it takes longer than the call: check `kovo status --json` until `next.kind` is no longer `running`. If something
-could not be restored, status names a `next.command` again: run it, and it says why and what to do. Never start over,
+when it takes longer than the call: then its `next.command` is `kovo wait --json`. If something
+could not be restored, the answer names a `next.command` again: run it, and it says why and what to do. Never start over,
 and never re-run the installer just to resume.
 
 When `data.live.kind` is `lab_stopped`, nothing is broken: the lab was stopped with `kovo lab stop`. Ask the user before you
@@ -189,9 +191,9 @@ Then boot it, and repeat until it returns `ok` without `data.job`:
 kovo lab boot --json
 ```
 
-- `ok` with `data.job.kind` = `running`: the boot is still going. Wait about 30 seconds and run it again. Do not edit
-  the lab file while a boot is running.
-- A first image build can take over 30 minutes: keep polling `kovo lab boot --json` while it reports progress.
+- `ok` with `data.job.kind` = `running`: the boot is still going. Run `kovo wait --json`, then `kovo lab boot --json`
+  again: it says how the boot ended. Do not edit the lab file while a boot is running.
+- A first image build can take over 30 minutes; the wait has no limit.
 - `lab_file_needed`: `.kovo/lab.compose.yml` does not exist yet. Write it as above, then boot again.
 - `lab_boot_failed`: read `data.stage`, `data.fixBy`, `data.message` and `data.logs`. If `data.fixBy` is `compose_file`,
   fix the lab file and boot again; for any other value (`this_computer`, `build_hosts`, `network`, `sandbox_memory`,
@@ -202,7 +204,8 @@ kovo lab boot --json
   `remediation[].command` (`kovo lab boot --json --service <name> --port <n>`). Ask the user only if you cannot tell.
   Kovo remembers the choice: later boots need no flags.
 - `needs_human` with `data.vendorQuestions`: relay each question to the user as written and wait. Never pick test
-  mode for the user (external-services page, "Vendor choice").
+  mode for the user (external-services page, "Vendor choice"). When they type a test key in their own terminal, run
+  `kovo wait --json` after you gave them the line: it ends when the key is there.
 
 When it returns `ok` without `data.job`, run `kovo setup --json` again. If the `ok` `data.message` asks you to offer the
 user a commit of `.kovo/` (Kovo asks only when the app is a git repo), ask, and never commit for them.
@@ -230,6 +233,8 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    then run `remediation[].command`.
 4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json`. Do not
    mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
+   The command ends with the scan. If your tool cuts it off before, the scan goes on: run `kovo wait --json`, which gives the same
+   answer (`kovo wait <run-id> --json` waits for that scan only). Do not start the scan again.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact, and the
    `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names.
@@ -241,7 +246,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 
 **When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
 live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
-budget on your own. Then run the matching `remediation[].command`. `kovo runs inspect <run-id> --json` shows the run.
+budget on your own. Then run the matching `remediation[].command`, and `kovo wait <run-id> --json` for the rest of the scan. `kovo runs inspect <run-id> --json` shows the run.
 
 **If the user asks for the dashboard.** Setup never opens the dashboard. Only when the user asks, you
 run `kovo login --json` and give them the one-time sign-in link in its `data.message` (it expires in minutes; run it

@@ -1,6 +1,7 @@
 // Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
+import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
@@ -84,6 +85,7 @@ import {
   runtimeOutcome,
   skippedFixes,
   STEP_COMMAND_RESUME,
+  WAIT_FIX,
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
 import { goneLabFileBoot, LAB_BOOT } from './setup-job-report.mjs'
@@ -220,9 +222,9 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
-        `Kovo setup is already running (step: ${step ?? 'starting'}). Wait a few seconds, then check progress.`,
+        `Kovo setup is already running (step: ${step ?? 'starting'}). ${WAIT_UNTIL_OVER}`,
         { setupRun },
-        [remediation('Check setup progress', 'kovo status --json')],
+        [WAIT_FIX],
       )
     }
     const window = surface.kind === 'resume_window'
