@@ -194,8 +194,8 @@ export const clerkBackend = (fetch, secretKey) =>
       })
       if (!res.ok) return { kind: 'failed', status: res.status, detail: await clerkError(res) }
       const text = await res.text()
-      const body = text === '' ? null : readJson(text)
-      return body === undefined ? { kind: 'failed', status: res.status, detail: `HTTP ${res.status}, but not with JSON` } : { kind: 'answer', body }
+      const said = text === '' ? null : readJson(text)
+      return said === undefined ? { kind: 'failed', status: res.status, detail: `HTTP ${res.status}, but no JSON` } : { kind: 'answer', body: said }
     } catch (error) {
       return { kind: 'failed', status: null, detail: unreachable(error) }
     }

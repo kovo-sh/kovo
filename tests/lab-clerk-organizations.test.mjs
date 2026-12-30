@@ -269,7 +269,11 @@ test('an account that is in its organization already changes nothing there, also
     /in the Clerk organization "org-a" already, as org:admin, not org:member as its privilege says/,
   )
   assert.deepEqual(clerk.members(), before)
-  assert.deepEqual(clerk.writes(), ['POST /v1/users', 'PATCH /v1/users/user_1'], 'only its password')
+  assert.deepEqual(
+    clerk.writes(),
+    ['POST /v1/users', 'PATCH /v1/users/user_1'],
+    'only its password',
+  )
 })
 
 test('an organization beyond the first page of the list is found, not made twice', async t => {
@@ -334,7 +338,10 @@ test('accounts that Clerk has already join theirs with --all-lab-accounts, also 
   clerk.users.push({ id: 'user_1', email: 'ada+clerk_test@example.com' })
   const first = await lab.persona(['add', '--all-lab-accounts'])
   assert.equal(first.status, 'ok', first.message)
-  assert.match(first.message, /In Clerk, Kovo made ada a member of the organization of its tenant\./)
+  assert.match(
+    first.message,
+    /In Clerk, Kovo made ada a member of the organization of its tenant\./,
+  )
   assert.deepEqual(clerk.members(), ['ada+clerk_test@example.com org-a org:admin'])
   assert.equal(clerk.organizations.length, 1, 'none for an account that Clerk does not have')
 
@@ -567,7 +574,11 @@ test("without internet a failed sign-in names Clerk's address and the connection
   assert.doesNotMatch(JSON.stringify(offline), /lab logs/)
 
   const online = await lab.persona(['test', 'ada', 'bob'])
-  assert.match(JSON.stringify(online.remediation), /lab logs/, 'with Clerk in reach nothing changes')
+  assert.match(
+    JSON.stringify(online.remediation),
+    /lab logs/,
+    'with Clerk in reach nothing changes',
+  )
 })
 
 test('a boot without internet goes on with the app it has, and says who cannot sign in and why', async t => {
