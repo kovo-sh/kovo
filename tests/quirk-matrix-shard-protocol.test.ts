@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import {
   conflictGrid,
   defineShardSuite,
+  OVERLAPPING_CELLS,
   stackAxes,
   type MatrixDefect,
 } from './helpers/quirk-kit/matrix-runner.ts'
@@ -130,5 +131,6 @@ defineShardSuite({
     ...conflictGrid(['Q19=503-retry-after'], ['Q12=*', 'Q16=*']),
   ],
   solo: [],
+  cellsInFlight: OVERLAPPING_CELLS,
   budgetMs: 15_000,
 })

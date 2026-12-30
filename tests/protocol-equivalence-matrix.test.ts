@@ -27,6 +27,7 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it, type TestContext } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
 import {
   kovoRunRouteOf,
   parseKovoRunCommand,
@@ -194,8 +195,24 @@ function kovoRunInput(argv: readonly string[], script: string) {
   return { kind: kovoRunRouteOf(command, script), input }
 }
 
+/**
+ * One cell's own teardown: its target, broker and KIS capture close as soon as its facts are read, not when the test
+ * ends. An open capture holds a KIS save thread, and each thread loads the whole kernel before its first save; closed,
+ * it hands its loaded thread to the next cell.
+ */
 async function proveCell(
-  t: TestContext,
+  ...cell: [protocol: WireProtocol, cls: VulnClass, twin: Twin, route: Route]
+) {
+  const scope = new RunScope()
+  try {
+    return await proveOpenCell({ after: close => scope.defer(close as () => void) }, ...cell)
+  } finally {
+    await scope.dispose()
+  }
+}
+
+async function proveOpenCell(
+  t: Pick<TestContext, 'after'>,
   protocol: WireProtocol,
   cls: VulnClass,
   twin: Twin,
@@ -334,20 +351,21 @@ function assertConfirmed({ out, oobEvents, custodies }: CellRun, cls: VulnClass)
   }
 }
 
-// Four cells at once: all 48 share one event loop, and a starved cell outlives the app's own 2 s egress timeout.
+// Four cells at once: all 48 share one event loop, and a starved cell outlives the app's own 2 s egress timeout. Fewer would
+// no longer overlap an SSRF callback with another run's watched secrets (the broker redacts every open run's).
 describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurrency: 4 }, () => {
   for (const protocol of PROTOCOLS)
     for (const cls of CLASSES) {
       const cell = `${protocol.name} x ${cls.name}`
       const gap = RECALL_GAPS.get(cell)
       const flaglessGap = FLAGLESS_GAPS.get(cell)
-      const both = async (t: TestContext, twin: Twin) => ({
-        flagged: await proveCell(t, protocol, cls, twin, 'flagged'),
-        flagless: await proveCell(t, protocol, cls, twin, 'flagless'),
+      const both = async (twin: Twin) => ({
+        flagged: await proveCell(protocol, cls, twin, 'flagged'),
+        flagless: await proveCell(protocol, cls, twin, 'flagless'),
       })
       if (gap === undefined)
-        it(`${cell}: the vulnerable app confirms`, async t => {
-          const { flagged, flagless } = await both(t, 'vulnerable')
+        it(`${cell}: the vulnerable app confirms`, async () => {
+          const { flagged, flagless } = await both('vulnerable')
           assertConfirmed(flagged, cls)
           if (flaglessGap === undefined) {
             assertConfirmed(flagless, cls)
@@ -358,16 +376,16 @@ describe('protocol equivalence matrix: 6 wire protocols x 4 classes', { concurre
           }
         })
       else
-        it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async t => {
-          for (const { out, leads } of Object.values(await both(t, 'vulnerable'))) {
+        it(`${cell}: recall gap, the vulnerable app fails closed as ${gap.reason}`, async () => {
+          for (const { out, leads } of Object.values(await both('vulnerable'))) {
             assert.equal(out.confirmed, false, JSON.stringify(out))
             if (gap.reason === 'effect_policy_open' && protocol.name !== 'WebSocket')
               assert.deepEqual(leads, [LEAD_OF.get(cls)], 'the open policy is a Tier 2 lead')
             assert.equal(out.reasonCode, gap.reason, JSON.stringify(out))
           }
         })
-      it(`${cell}: the clean twin rejects (0 FP)`, async t => {
-        const { flagged, flagless } = await both(t, 'clean')
+      it(`${cell}: the clean twin rejects (0 FP)`, async () => {
+        const { flagged, flagless } = await both('clean')
         for (const { out, oobEvents } of [flagged, flagless]) {
           assert.equal(out.confirmed, false, JSON.stringify(out))
           if (cls === SSRF) assert.equal(oobEvents, 0, 'the clean twin never calls back')
