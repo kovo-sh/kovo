@@ -483,6 +483,8 @@ export async function browserLoginStrategy(
     }
     let soFar: SoFar
     const settle = async (): Promise<void> => {
+      // The answer to the app's first hand-off ended the step; one more, which may leave too, may be what sets its session.
+      if (writes.handedOver()) await activity.quiet(containment.signal, deps.timeoutMs)
       await page
         .waitForLoadState?.('networkidle', { timeout: 5_000 })
         .catch(reportCustodyFailure('page_settle'))

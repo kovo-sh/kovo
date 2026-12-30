@@ -375,8 +375,7 @@ function addAnotherWay(handles, projectId, update, firebase) {
     + 'change --login-url or the secret. '
   if (firebase) {
     return [{
-      text: `${refused}${NO_WAY_BY_HAND[0].toUpperCase()}${NO_WAY_BY_HAND.slice(1)}. If the app can do without that request until it has `
-        + `handed over the token, change that in the app and test again${newer}`,
+      text: `${refused}Leave the app as it is, and ${NO_WAY_BY_HAND}${newer}`,
       command: null,
     }]
   }

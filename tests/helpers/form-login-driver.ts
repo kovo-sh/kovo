@@ -63,10 +63,17 @@ export interface DriveOptions {
 }
 
 /** Sign in at `<origin>/login`: the session, or the error it ended with. */
-export async function signInAt(
+export const signInAt = (
   origin: string,
   options: DriveOptions = {},
-): Promise<MintedPersonaSession | Error> {
+): Promise<MintedPersonaSession | Error> =>
+  signInResultAt(origin, options).then(
+    result => result.session ?? new Error('no session'),
+    (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
+  )
+
+/** The whole result of a sign-in at `<origin>/login`. */
+export async function signInResultAt(origin: string, options: DriveOptions = {}) {
   const { vendorRoutes = { kind: 'none' }, timeoutMs = 5_000, verifyPath, launchBrowser } = options
   const { plaintext = 'local_lab', email = ACCOUNT.email } = options
   const { gateway, mail, provider, timers, resolveHost = async () => ['127.0.0.1'] } = options
@@ -100,9 +107,6 @@ export async function signInAt(
       ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
     },
     { kind: 'no_run' },
-  ).then(
-    result => result.session ?? new Error('no session'),
-    (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
   )
 }
 
