@@ -44,6 +44,7 @@ import { followupAndRoundtripFindings } from './lib/brief-followup-and-roundtrip
 import { RAW_FACTS_CODE, rawFactsFindings } from './lib/raw-facts-brief-gate.mts'
 import { fileURLToPath } from 'node:url'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { COMMAND_ARGV_PREFIX, formatWorkerBriefArgv } from './lib/worker-brief-argv.mts'
 
 export const SAFETY_STOP_LEDGER_FILENAME = 'safety-stop-ledger.jsonl'
 export const ALLOW_RAW_SECURITY_TERMS_FLAG = '--allow-raw-security-terms'
@@ -59,7 +60,6 @@ const HOME_REPO_PATH_RULE = {
   rationale: 'Worker nodes have different home directories.',
 }
 
-const COMMAND_ARGV_PREFIX = '- Command argv: `'
 const FIXTURE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/i
 // A colon after the extension can introduce a source line. A further file suffix is part of the filename.
 const REPO_FILE_REFERENCE =
@@ -82,10 +82,6 @@ function isTrackedRepoFile(path, tracked) {
   const repoPath = path.replace(/^\.\//, '')
   const { files, basenames } = (tracked.value ??= trackedRepoFiles())
   return path.includes('/') ? files.has(repoPath) : basenames.has(repoPath)
-}
-
-export function formatWorkerBriefArgv(argv) {
-  return `${COMMAND_ARGV_PREFIX}${JSON.stringify(argv)}\``
 }
 
 /** Ignore class abbreviations in fixture identifiers carried by structured command metadata. */

@@ -22,7 +22,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { keepLaneLog, laneLogField, LOAD_DOCKER_LANE_SH } from './docker-landing-lane.mts'
+import {
+  keepLaneLog,
+  laneLogField,
+  LOAD_DOCKER_LANE_SH,
+  poolSuiteFailures,
+} from './docker-landing-lane.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { registryParked } from './host-parked.mts'
 import { hostPackagesMissing } from './link-worktree-deps.mts'
@@ -353,12 +358,13 @@ export async function runLandingChecks(req: LandingCheckRequest): Promise<Landin
     if (code === 0 && last === 'OK') return { ok: true, reason: '' }
     const kept = keepLaneLog(stateDir, `landing-${tipSha.slice(0, 12)}`, log)
     const lost = kept.kind === 'kept' ? '' : ` (${laneLogField(kept)})`
+    const why = code === 4 ? poolSuiteFailures(log).map(l => `: ${l}`) : []
     // Exit 4 = a lane FAILED on the tip; anything else (BROKEN loader, UNAVAILABLE pool Layer 1, spawn error,
     // signal) produced no verdict.
     return {
       ok: false,
       fault: code === 4 && last.startsWith('FAILED ') ? 'lane' : 'infra',
-      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}${lost}`,
+      reason: `landing checks: ${last.replace(/^(FAILED|BROKEN|UNAVAILABLE) /, '') || `exited ${code}`}${why.join('')}${lost}`,
       logPath: kept.kind === 'kept' ? kept.path : '',
     }
   } finally {

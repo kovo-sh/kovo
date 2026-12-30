@@ -27,8 +27,9 @@ import { StripeError, newId, newestFirst, replaceEntries } from './params.mjs'
  * @typedef {{ retryDelaysMs: readonly number[], timeoutMs: number }} DeliveryPolicy `retryDelaysMs`: the wait before
  *   each retry after a failed attempt (one entry per retry); `timeoutMs`: how long an attempt waits for an answer
  * @typedef {{ kind: 'none' } | { kind: 'http', status: number, body: string, bodyChars: number }
- *   | { kind: 'error', reason: string }} DeliveryAnswer the endpoint's answer to the last attempt: `body` is its start
- *   (the signing secret removed) and `bodyChars` the whole length; `error` when no HTTP answer came
+ *   | { kind: 'error', reason: string }} DeliveryAnswer the endpoint's answer to the last attempt: `body` is its start, or
+ *   the title of an HTML page (`answerExcerpt`; the signing secret removed), and `bodyChars` the whole length; `error` when
+ *   no HTTP answer came
  * @typedef {{ event: string, type: string, customer: string | null, endpoint: string, url: string,
  *   state: 'pending' | 'delivered' | 'failed', attempts: number, answer: DeliveryAnswer }} Delivery one event to one
  *   endpoint: `pending` while an attempt or a retry is still to come, `failed` once the retries ran out
@@ -44,7 +45,17 @@ import { StripeError, newId, newestFirst, replaceEntries } from './params.mjs'
 export const DELIVERY = { retryDelaysMs: [1_000, 5_000, 25_000], timeoutMs: 10_000 }
 
 /** How much of an endpoint's answer a delivery keeps (`DeliveryAnswer.bodyChars` says how long it was). */
-export const ANSWER_EXCERPT_CHARS = 600
+const ANSWER_EXCERPT_CHARS = 600
+
+/**
+ * What a delivery keeps of an endpoint's answer: its start, and of an HTML page only the title, because a page starts with
+ * markup that says nothing of the error. @param {string} text
+ */
+export function answerExcerpt(text) {
+  if (!/^\s*<(?:!doctype\s+html|html)\b/i.test(text)) return text.slice(0, ANSWER_EXCERPT_CHARS)
+  const title = /<title\b[^>]*>([^<]*)/i.exec(text)?.[1].replace(/\s+/g, ' ').trim() ?? ''
+  return title === '' ? '[HTML page without a title]' : `[HTML page: ${title.slice(0, ANSWER_EXCERPT_CHARS)}]`
+}
 
 /** A signing secret as Stripe makes one. */
 const newSecret = () => `whsec_${randomBytes(24).toString('hex')}`
@@ -157,7 +168,7 @@ export function createWebhooks({ seeded, now, log, outward, delivery }) {
       record.answer = {
         kind: 'http',
         status: res.status,
-        body: text.slice(0, ANSWER_EXCERPT_CHARS),
+        body: answerExcerpt(text),
         bodyChars: text.length,
       }
       log(`kovo-compat service=stripe ${where} status=${res.status}`)

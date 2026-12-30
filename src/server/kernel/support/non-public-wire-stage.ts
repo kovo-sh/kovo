@@ -9,10 +9,11 @@ import { stepRequestBody } from '../../core/receipts/recorded-request-body.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import { decodeRawWireJson } from '../evidence-view/wire-completeness.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
+import type { FactExchange } from '../fact-graph/types.ts'
 import type { ImpactStep, ActorIdentity } from '../ir/oracle-invariants-types.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { asJson, repeatsJsonKey } from './json-leaves.ts'
-import { hostSpanOf, strictlyBeforeByHostOrder } from './host-order.ts'
+import { type HostOrderArm, hostSpanOf, strictlyBeforeByHostOrder } from './host-order.ts'
 import { isSyntheticProbeSentinelHeader } from './request-credentials.ts'
 import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
@@ -274,9 +275,23 @@ export interface ProbeValueCarrier {
   readonly requestJson?: unknown
   readonly requestBody?: string | null
   readonly responseHeaders?: NonNullable<HeaderBag> | null
+  /** Host clock window (ms). */
   readonly startedAt?: number
   readonly endedAt?: number
+  /** Host event-order stamps. */
+  readonly sentOrder?: number
+  readonly doneOrder?: number
 }
+
+type HostStamps = Pick<ProbeValueCarrier, 'startedAt' | 'endedAt' | 'sentOrder' | 'doneOrder'>
+/** The host stamps of a sealed fact. One with malformed event-order stamps keeps none: its clock must not stand in. */
+export const hostStampsOf = ({ hostOrder, hostOrderStamp, hostMs }: FactExchange): HostStamps =>
+  hostOrderStamp === 'malformed'
+    ? {}
+    : {
+        ...(hostMs && { startedAt: hostMs.startedAtMs, endedAt: hostMs.endedAtMs }),
+        ...(hostOrder && { sentOrder: hostOrder.sent, doneOrder: hostOrder.done }),
+      }
 
 /** Sent request values: non-transport header `name=value`, query pair, top-level JSON body field (or whole body). */
 function sentValues(c: ProbeValueCarrier): Set<string> {
@@ -505,22 +520,31 @@ function strippedRequest(c: ProbeValueCarrier): string | null {
   return JSON.stringify([c.pathAndQuery, wireText(body) ?? '', lines])
 }
 
+/** `a` was answered before `b` was sent, on the event order once either hop has it, else on the host clock. */
+function answeredBefore(a: ProbeValueCarrier, b: ProbeValueCarrier): boolean {
+  const orders = [a, b].map(c => hostSpanOf(c.sentOrder, c.doneOrder))
+  const spans = orders.every(s => s === 'unstamped')
+    ? [a, b].map(c => hostSpanOf(c.startedAt, c.endedAt))
+    : orders
+  const [x, y] = spans.map((span): HostOrderArm => ({ span }))
+  const bothStamped = () => spans.every(s => typeof s === 'object')
+  return strictlyBeforeByHostOrder(x!, y!, bothStamped)
+}
+
 /**
- * The denials of `candidates` sent after `witness` was answered: ledger position in `window`, and the host clock spans
- * must agree (`strictlyBeforeByHostOrder`). A denial seen only before the witness may be from a time the route was still closed;
- * one that overlaps it, or that the window does not hold, counts for nothing.
+ * The denials of `candidates` sent after `witness` was answered. Such a denial lifts a veto, so the host stamps of both
+ * must show it (`answeredBefore`) and the place in `window` must agree; the place alone never does. A denial seen only
+ * before the witness may be from a time the route was still closed; one that overlaps it, that has no host stamps, or
+ * that the window does not hold, counts for nothing.
  */
 export function denialsAfterWitness<T extends ProbeValueCarrier>(
   window: readonly T[],
   witness: T,
   candidates: readonly T[],
 ): readonly T[] {
-  const rank = new Map(window.map((e, i) => [e, { i, span: hostSpanOf(e.startedAt, e.endedAt) }]))
-  const at = rank.get(witness)
-  return candidates.filter(c => {
-    const later = rank.get(c)
-    return !!at && !!later && strictlyBeforeByHostOrder(at, later, (x, y) => x.i < y.i)
-  })
+  const at = window.indexOf(witness)
+  const after = new Set(at < 0 ? [] : window.slice(at + 1))
+  return candidates.filter(c => after.has(c) && answeredBefore(witness, c))
 }
 
 /**

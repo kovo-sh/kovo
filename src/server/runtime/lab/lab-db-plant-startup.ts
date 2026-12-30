@@ -54,6 +54,7 @@ import {
   sqliteCandidateFiles,
 } from './lab-db-discovery.ts'
 import { sealPlantedRow, type PersonaPlantedRow } from '../../../domain/persona.ts'
+import { DB_PLANT_SKIPPED_TOKEN } from '../../../shared/infra-error-tokens.ts'
 import {
   catalogDatabaseConnections,
   connKey,
@@ -190,8 +191,7 @@ export type LabDbPlantExpectation =
   | { readonly kind: 'expected' }
   | { readonly kind: 'not_expected' }
 
-/** The settlement / stdout token of an expected plant that skipped (`infra-error-counters` `dbPlantSkipped`). */
-export const DB_PLANT_SKIPPED_TOKEN = 'infra_db_plant_skipped'
+export { DB_PLANT_SKIPPED_TOKEN }
 
 /** Why an expected plant failed closed: the typed skip, or a plant that ran but wrote zero rows. */
 export type LabDbPlantFailClosedReason = LabDbPlantSkipReason | 'zero_rows_planted'

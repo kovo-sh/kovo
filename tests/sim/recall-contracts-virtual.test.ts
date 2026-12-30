@@ -1,6 +1,7 @@
 /**
  * The recall contracts on the virtual clock. Their 64 seeds run in the `recall-contracts-virtual-shard-<k>.test.ts`
- * files, pinned complete here. Then each of five guards is taken out in memory, and exactly its contract trips.
+ * files, pinned complete here. Then each of five guards is taken out in memory, and exactly its contract trips. One
+ * process holds all five edits, each behind a switch: a guard's cell runs with every edit off, then with its own on.
  *
  * @recall-contracts-lane virtual
  */
@@ -13,8 +14,8 @@ import { MessageChannel, Worker } from 'node:worker_threads'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { storeScratchDir } from '../helpers/store-scratch-root.ts'
 import type { LedgerFaultSpec } from '../scenarios/fault-injection-hook.ts'
-import { runCell, SWARM } from './recall-contracts.ts'
-import { runCells } from './recall-contracts-cli.ts'
+import { SWARM } from './recall-contracts.ts'
+import { startCells, whilePlanted } from './recall-contracts-cli.ts'
 import { assertLaneCovered } from './recall-contracts-shards.ts'
 import type { TwinMode } from './sim-loopback-edge.ts'
 import { createSimProvider, createSimTapes } from './sim-provider.ts'
@@ -28,7 +29,10 @@ interface Mutant {
   readonly contract: string
   readonly scenario: string
   readonly twin: TwinMode
-  readonly fault: Omit<LedgerFaultSpec, 'id'>
+  /** `replace` maps the source text of "this edit is on" to the edited source. */
+  readonly fault: Pick<LedgerFaultSpec, 'file' | 'find'> & {
+    readonly replace: (on: string) => string
+  }
 }
 
 const MUTANTS: Readonly<Record<string, Mutant>> = {
@@ -38,7 +42,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/verify/replay/kis-param-pair-seal.ts',
       find: 'const pair = sealedPair(segment, shield)',
-      replace: 'const pair: string | null = null',
+      replace: on => `const pair = ${on} ? null : sealedPair(segment, shield)`,
     },
   },
   'a stopped worker keeps its lead': {
@@ -47,7 +51,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/engine/coding-swarm/board-lead-lifecycle.ts',
       find: 'this.releaseWorkerClaims(e.workerId, e.seq)',
-      replace: "this.releaseWorkerClaims('nobody', e.seq)",
+      replace: on => `this.releaseWorkerClaims(${on} ? 'nobody' : e.workerId, e.seq)`,
     },
   },
   'a rewritten prompt head is sent as it is': {
@@ -56,7 +60,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/engine/live-turn-kv-prefix.ts',
       find: 'if (headHash !== state.hash) {',
-      replace: 'if (false) {',
+      replace: on => `if (!${on} && headHash !== state.hash) {`,
     },
   },
   'a fork is served at the live origin': {
@@ -65,7 +69,8 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'tests/sim/sim-engine-exec.ts',
       find: 'const origin = target.openFork(forkId, s0)',
-      replace: 'target.openFork(forkId, s0); const { origin } = target',
+      replace: on =>
+        `const forked = target.openFork(forkId, s0); const origin = ${on} ? target.origin : forked`,
     },
   },
   'finish_scan is accepted over running workers': {
@@ -74,7 +79,7 @@ const MUTANTS: Readonly<Record<string, Mutant>> = {
     fault: {
       file: 'src/server/engine/coding-swarm/root-orchestration.ts',
       find: 'const inFlight = spent ? null : this.childrenInFlight()',
-      replace: 'const inFlight = null as ChildrenInFlight | null',
+      replace: on => `const inFlight = spent || ${on} ? null : this.childrenInFlight()`,
     },
   },
 }
@@ -153,13 +158,30 @@ setTimeout(() => workerData.postMessage('done'), 200)`
 })
 
 describe('each guard taken out trips its own contract', () => {
-  for (const [name, { contract, scenario, twin, fault }] of Object.entries(MUTANTS))
-    test(`${name}: ${contract}`, async t => {
-      const intact = await runCell('virtual', { scenario, twin, seed: 1 })
+  const mutants = Object.entries(MUTANTS)
+  const runOf = ({ scenario, twin }: Mutant, fault: string | null) =>
+    ({ lane: 'virtual', scenario, twins: [twin], seeds: [1], fault }) as const
+  // Three guards are met by the same cell: intact, it runs once for all of them.
+  const intact = new Set<string>()
+  const intactRunOf = (m: Mutant) => {
+    const cell = `${m.scenario} ${m.twin}`
+    if (intact.has(cell)) return []
+    intact.add(cell)
+    return [runOf(m, null)]
+  }
+  const cells = startCells(
+    mutants.flatMap(([, m]) => [...intactRunOf(m), runOf(m, m.contract)]),
+    mutants.map(([, { contract: id, fault }]) => ({
+      ...{ ...fault, id, replace: fault.replace(whilePlanted(id)) },
+    })),
+  )
+  for (const [name, { contract, scenario, twin }] of mutants)
+    test(`${name}: ${contract}`, async () => {
+      const intact = await cells.cell({ scenario, twin, seed: 1 })
       assert.equal(intact.failure, null)
-      const planted = { id: contract, ...fault }
-      const [broken] = await runCells(t, { scenario, twins: [twin], seeds: [1], fault: planted })
-      assert.deepEqual(broken!.trips, [contract], broken!.failure ?? 'held')
-      assert.notEqual(broken!.failure, null)
+      const broken = await cells.cell({ scenario, twin, seed: 1 }, contract)
+      assert.deepEqual(broken.trips, [contract], broken.failure ?? 'held')
+      assert.notEqual(broken.failure, null)
+      if (name === mutants.at(-1)![0]) await cells.ended()
     })
 })

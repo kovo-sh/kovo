@@ -37,6 +37,7 @@ const GATE_RUNNER_FILES: readonly string[] = [
   'scripts/pool-scheduler.mjs', // run-fast-tests.sh --pool; the gate/shard placement path
   // pool-scheduler.mjs's own body, split by responsibility: probe, placement, remote scripts and remote runs
   'scripts/lib/pool-node-probe.mts',
+  'scripts/lib/pool-ssh-exec.mts',
   'scripts/lib/pool-node-select.mts',
   'scripts/lib/pool-remote-gate.mts',
   'scripts/lib/pool-remote-job.mts',
