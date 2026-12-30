@@ -6,10 +6,12 @@ import {
   proofSettlementStateOf,
 } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
-import { surfaceOutcomeOf } from '../../core/coverage/surface-ledger-types.ts'
+import { type SurfaceProve, surfaceOutcomeOf } from '../../core/coverage/surface-ledger-types.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import { declarableFormPairsOf } from '../../core/http/request-dispatch-identity.ts'
 import { sentSpellingOf } from '../../core/url/lead-operation-key.ts'
-import type { HostFactLog } from '../../host-fact-log.ts'
+import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
+import { sentFormFieldsOf } from '../../protocol/sent-form-fields.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
 import { probedInputOf } from './prove-probed-input.ts'
@@ -28,6 +30,8 @@ function sentRequestOf(
   readonly actor: string | null
   /** `null`: the browser's own request, stamped without a query, so it attests no served-id parameter. */
   readonly exchangeId: string | null
+  /** The declarable pairs of its form body (`[]`: it sent none). */
+  readonly formPairs: readonly string[]
 } | null {
   const navigated = outcome.confirmed ? navigatedTargetOf(outcome) : null
   if (navigated !== null)
@@ -36,9 +40,16 @@ function sentRequestOf(
       pathAndQuery: navigated.path,
       actor: navigated.persona,
       exchangeId: null,
+      formPairs: [],
     }
-  return probeExchangeId === null ? null : (factLog.getExchange(probeExchangeId) ?? null)
+  const probe = probeExchangeId === null ? null : (factLog.getExchange(probeExchangeId) ?? null)
+  return probe === null ? null : { ...probe, formPairs: formPairsOf(probe) }
 }
+
+const formPairsOf = ({ requestHeaders, rawRequestBody }: HostExchangeFact): string[] =>
+  declarableFormPairsOf(
+    sentFormFieldsOf({ headers: requestHeaders ?? {}, body: rawRequestBody ?? '' }),
+  )
 
 /**
  * Record one final prove verdict on the operation its decisive exchange attests, as the persona that sent it. A verdict no
@@ -65,7 +76,7 @@ export function recordProveVerdict(
   const operation = attestedOperationOf(outcome)
   if (sent === null || operation === null) return bump('surface.prove_outcomes_unkeyed')
   const verdict = proofSettlementStateOf(outcome)
-  const recorded = ledger.recordProve({
+  const settled = {
     ...sentSpellingOf(operation, sent.pathAndQuery),
     origin: sent.origin,
     oracle: resolveOracleRoute(outcome.oracle)?.canonical ?? outcome.oracle,
@@ -79,7 +90,8 @@ export function recordProveVerdict(
       sent.exchangeId === null
         ? { kind: 'unattributed' }
         : probedInputOf(outcome, sent.exchangeId, factLog),
-  })
+  } satisfies SurfaceProve
+  const recorded = ledger.recordProve(settled, sent.formPairs)
   bump(
     recorded.kind === 'recorded'
       ? `surface.prove_outcome.${surfaceOutcomeOf(verdict)}`

@@ -113,6 +113,26 @@ describe('a lead posted with a page filter nobody declared', () => {
   })
 })
 
+describe('a lead on a REST path posted with a query nobody declared', () => {
+  it('is settled by a confirmation of the bare read, never of another path', t => {
+    const h = harness(t)
+    h.lead('GET /items?sort=name')
+    h.lead('GET /orders?sort=name')
+    h.confirm('GET /items')
+    assert.deepEqual(h.states(), ['settled_confirmed', 'open'])
+  })
+
+  it('stays open on a write until a proof sent its pair: it may name an action', t => {
+    const h = harness(t)
+    h.lead('POST /items/7?mode=approve')
+    h.confirm('POST /items/7?mode=reject')
+    h.confirm('POST /items/7')
+    assert.deepEqual(h.states(), ['open'])
+    h.confirm('POST /items/7?mode=approve')
+    assert.deepEqual(h.states(), ['settled_confirmed'])
+  })
+})
+
 describe('a lead on a query nobody declared, beside a declared handler', () => {
   const EXPORT = `${LIST}?action=export`
   const EDIT = `${LIST}?view=edit`

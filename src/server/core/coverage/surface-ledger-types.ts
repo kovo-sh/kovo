@@ -188,7 +188,7 @@ export interface SurfaceOperationRecord extends OperationParams {
   readonly answers: readonly SurfaceAnswer[]
   readonly proofs: readonly SurfaceProof[]
   /**
-   * The `command=` / `action=` queries its `2xx` requests sent to a REST path that its key leaves out, because nothing had
+   * The literal queries its `2xx` writes sent to a REST path that its key leaves out, because nothing had
    * declared them when the answer landed (`undeclaredActionOf`). Distinct, first-seen order; this
    * session's only, as a checkpoint carries none over.
    */

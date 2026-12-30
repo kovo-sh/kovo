@@ -298,7 +298,7 @@ describe('F-15: one operation key from the prover to the board', () => {
 })
 
 describe('F-22: source routes keep their dispatched operation', () => {
-  it('each handler is its own row, owed route and handler file; a REST query is still dropped', t => {
+  it('each handler is its own row, owed route and handler file, a declared REST query included', t => {
     const h = boardHarness(t)
     const batch = [
       `${OP_A} a.ts:1`,
@@ -312,7 +312,7 @@ describe('F-22: source routes keep their dispatched operation', () => {
     const ops = [
       ...[OP_A, OP_B, ACTION_A, ACTION_B],
       'POST /orgs/:orgId#next-action:save',
-      'GET /items/:id',
+      'GET /items/:id?sort=asc',
     ]
     assert.deepEqual(h.rows(), ops)
     assert.deepEqual(

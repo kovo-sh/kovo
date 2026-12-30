@@ -307,10 +307,20 @@ describe('source-declared query-parameter branches', () => {
 
   it('pagination, sort and undeclared parameters collapse onto the bare operation', t => {
     const s = surface(t)
-    s.register('GET /items/:id?page=2&sort=asc', 'GET /items/:id?filter=open')
-    for (const query of ['', '?page=3', '?sort=desc&filter=a', '?source_id=4'])
+    s.register('GET /items/:id?page=2')
+    for (const query of ['', '?page=3', '?sort=desc&filter=a', '?sort=asc', '?source_id=4'])
       s.send(`/items/7${query}`)
     assert.deepEqual(s.ops(), ['GET /items/:id sent'])
+  })
+
+  it('a pair source declares on a read is its own operation', t => {
+    const s = surface(t)
+    s.register('GET /items/:id?page=2&sort=asc', 'GET /items/:id?filter=open')
+    s.send('/items/7?page=3&filter=open')
+    assert.deepEqual(s.ops().toSorted(), [
+      'GET /items/:id?filter=open sent',
+      'GET /items/:id?sort=asc unsent',
+    ])
   })
 
   it('a branch the anchored file never spells is refused by name, beside the valid row', t => {
