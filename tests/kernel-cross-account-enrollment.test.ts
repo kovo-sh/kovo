@@ -298,6 +298,12 @@ const REJECTS: readonly (readonly [string, string, Parameters<typeof edited>[1],
     'enrolled_factor_unobserved',
   ],
   [
+    'an invite code in the enrollment path',
+    PASSKEY,
+    (_, a) => void (a('enroll').pathAndQuery += '/INV-7731'),
+    'argument_untraced',
+  ],
+  [
     'an inline literal in a GraphQL document',
     API_KEY,
     (_, a) => {

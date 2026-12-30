@@ -19,15 +19,13 @@
 import { hash } from 'node:crypto'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import type { SightingUniverse } from '../../core/coverage/surface-ledger-types.ts'
-import { parseAuthCredentials } from '../../core/http/auth-credentials.ts'
 import { isContentNegotiationHeader } from '../../core/http/header-read.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import type { HostArmIdentity, NonEmptyReadonlyArray } from '../../core/ports/arm-identity-port.ts'
 import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
-import { decodeURIComponentSafe } from '../../core/url/decode-uri-component.ts'
-import { isStaticRouteLiteral } from '../../core/url/static-route-literal.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isBatchOperation } from '../../protocol/operation-ir.ts'
+import { percentDecodedOnce } from '../causal/entity-slot-codec.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, ProtocolStateSealExchange } from '../evidence-view/types.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
@@ -38,7 +36,11 @@ import {
   type EnvelopeReading,
   type EnvelopeScope,
 } from '../support/protocol-state-arms-view.ts'
-import { isMaskedWireValue, isVolatileTransportHeader } from '../support/request-credentials.ts'
+import {
+  credentialValueAtoms,
+  isMaskedWireValue,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
 import {
   foldStatus,
   outcomeIsAuthDenial,
@@ -285,7 +287,7 @@ function readArm(view: EvidenceView, ref: AttestedExchangeRef, arm: EnrollmentAr
   const served = new Set<string>()
   for (const l of res.leaves.filter(isOpaqueLeaf)) {
     served.add(l.value)
-    if (l.format === 'cookie') served.add(decodeURIComponentSafe(l.value))
+    if (l.format === 'cookie') served.add(percentDecodedOnce(l.value))
   }
   if (res.kind === 'opaque')
     for (const t of htmlTokens(reply ?? ''))
@@ -328,7 +330,7 @@ function slotsOf(
   const credentials = new Set(atoms.filter(a => a.carrier === 'header').map(a => a.name))
   const slots: (readonly [string, string])[] = [['method', arm.method.toUpperCase()]]
   const path = arm.pathAndQuery.split('?', 1)[0]!
-  path.split('/').forEach((s, i) => slots.push([`path:${i}`, decodeURIComponentSafe(s)]))
+  path.split('/').forEach((s, i) => slots.push([`path:${i}`, percentDecodedOnce(s)]))
   // A bare `?code` is its own value.
   for (const [k, v] of pairs.value) slots.push([`query:${k}`, v === '' ? k : v])
   for (const a of atoms) if (a.carrier === 'cookie') slots.push([`cookie:${a.name}`, ''])
@@ -416,12 +418,8 @@ function roundOf(input: CrossAccountEnrollmentInput): Round | null {
     return s!
   }
   const { anonPrivate: n, peerPrivate: p, actorPrivate: a, enrolled: e, mechanism } = input
-  const [enrollment, me, read, plant] = [
-    at(input.enrollment),
-    at(e.me),
-    at(e.privateRead),
-    at(input.canaryPlant),
-  ]
+  const [enrollment, plant] = [at(input.enrollment), at(input.canaryPlant)]
+  const [me, read] = [at(e.me), at(e.privateRead)]
   const lineage = [...lineageArms(input.lineage), ...input.actorHops].map(at)
   const actor = [...lineage, at(a.before), enrollment, at(a.after)]
   const ceremony = (mechanism.kind === 'ceremony_exchanged' ? mechanism.ceremony : []).map(at)
@@ -467,10 +465,14 @@ function custodyGap(k: Round): Code | null {
   const [owner, peer] = [personaOf(k.plant), personaOf(k.peer[0]!)]
   const sentBy = (xs: readonly Sealed[], p: typeof owner): boolean =>
     xs.every(s => personaOf(s)?.handle === p?.handle && personaOf(s)?.tenant === owner?.tenant)
-  if (!owner?.tenant || !peer || owner.handle === peer.handle) return 'cae_principals_not_distinct'
-  if (!sentBy(k.owner, owner) || !sentBy(k.peer, peer)) return 'cae_principals_not_distinct'
-  if (k.anon.some(s => attested(s.arm)!.principal.kind !== 'anonymous'))
-    return 'cae_principals_not_distinct'
+  const distinct =
+    owner?.tenant &&
+    peer &&
+    owner.handle !== peer.handle &&
+    sentBy(k.owner, owner) &&
+    sentBy(k.peer, peer) &&
+    k.anon.every(s => attested(s.arm)!.principal.kind === 'anonymous')
+  if (!distinct) return 'cae_principals_not_distinct'
   if (outsiders.some(s => !s.arm.vaultSecretAbsent)) return 'vault_secret_carried'
   const vault = new Set(k.all.filter(personaOf).flatMap(hmacsOf))
   if (outsiders.some(s => personaOf(s) || hmacsOf(s).some(h => vault.has(h))))
@@ -547,12 +549,23 @@ const isFresh = (k: Round, v: string): boolean =>
 const holds = (xs: readonly Sealed[], v: string): boolean =>
   xs.some(s => s.served.has(v) || [...(s.slots ?? [])].some(([at, w]) => w === v && isBody(at)))
 const isBody = (at: string): boolean => at.startsWith('body:')
+const isDigit = (c = ''): boolean => c >= '0' && c <= '9'
+const isLetter = (c = ''): boolean => c.toLowerCase() !== c.toUpperCase()
+/** Route text: words (`notes`, `apiKeys`) or a version (`v2`) joined by `-`, `_` or `.`; never a number or a code. */
+const isRouteWord = (v: string): boolean =>
+  ['-', '_', '.']
+    .reduce((words, mark) => words.flatMap(w => w.split(mark)), [v])
+    .every(w => {
+      if (w[0] === 'v' && isDigit(w[1])) return [...w.slice(1)].every(isDigit)
+      const capital = (c = ''): boolean => c !== c.toLowerCase()
+      return w !== '' && [...w].every((c, n) => isLetter(c) && !(capital(c) && capital(w[n + 1])))
+    })
 /** A GraphQL document with an inline string or number: a value no variable shows. */
-function holdsInlineLiteral(doc: string): boolean {
-  const digit = (c = ''): boolean => c >= '0' && c <= '9'
-  const named = (c = ''): boolean => digit(c) || c === '_' || c.toLowerCase() !== c.toUpperCase()
-  return [...doc].some((c, n, all) => c === '"' || (digit(c) && !named(all[n - 1])))
-}
+const holdsInlineLiteral = (doc: string): boolean =>
+  [...doc].some((c, n, all) => {
+    const before = all[n - 1]
+    return c === '"' || (isDigit(c) && !(isDigit(before) || isLetter(before) || before === '_'))
+  })
 
 /** The first leaf of `x` no allowed source explains. A read an outsider sent too is explained but for its credentials. */
 function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | null): Code | null {
@@ -567,7 +580,7 @@ function untraced(k: Round, x: Sealed, own: readonly Sealed[], issued: string | 
   const isOwner = (s: Sealed): boolean => personaOf(s)?.handle === personaOf(k.plant)?.handle
   const [ofOwner, ofOthers] = [personas.filter(isOwner), personas.filter(s => !isOwner(s))]
   const routeText = (v: string): boolean =>
-    v === '' || (isStaticRouteLiteral(`/${v}`) && (!holds(ofOwner, v) || holds(ofOthers, v)))
+    v === '' || (isRouteWord(v) && (!holds(ofOwner, v) || holds(ofOthers, v)))
   const explained = (at: string, v: string): boolean => {
     if (v === '' || at === 'method' || traced(v)) return true
     if (repeated && !at.startsWith('cred:')) return true
@@ -649,10 +662,8 @@ const isFromKey = (k: Round, v: string, fingerprint: string): boolean =>
 
 const digestOf = (v: string): string => hash('sha256', v, 'hex')
 /** A header value without its RFC 9110 auth scheme. */
-function bareToken(v: string): string {
-  const credentials = parseAuthCredentials(v)
-  return credentials && 'token68' in credentials ? credentials.token68 : v
-}
+const bareToken = (v: string): string =>
+  credentialValueAtoms([['authorization', v]])?.[0]?.values.at(-1) ?? v
 function tokenOf(x: Sealed, name: string): string | null {
   const lower = name.toLowerCase()
   const v = x.slots?.get(`cred:${lower}`) ?? x.slots?.get(`hdr:${lower}`)
@@ -681,9 +692,8 @@ function credentialGap(k: Round, factor: string): Code | null {
     }
     case 'header_token': {
       const token = tokenOf(k.me, custody.headerName)
-      if (token === null || digestOf(token) !== custody.tokenDigestSha256)
-        return 'cae_custody_mismatch'
-      if (tokenOf(k.read, custody.headerName) !== token) return 'cae_custody_mismatch'
+      const same = token !== null && tokenOf(k.read, custody.headerName) === token
+      if (!same || digestOf(token) !== custody.tokenDigestSha256) return 'cae_custody_mismatch'
       if (direct)
         return token === factor && mechanism.headerName === custody.headerName
           ? null
@@ -699,10 +709,9 @@ function credentialGap(k: Round, factor: string): Code | null {
 }
 
 /** Two spellings of one format: same length, the same separators at the same positions. */
-function sameShape(a: string, b: string): boolean {
-  const word = (c = ''): boolean => (c >= '0' && c <= '9') || c.toLowerCase() !== c.toUpperCase()
-  return a.length === b.length && [...a].every((c, n) => (word(c) ? word(b[n]) : c === b[n]))
-}
+const sameShape = (a: string, b: string): boolean =>
+  a.length === b.length &&
+  [...a].every((c, n) => (isDigit(c) || isLetter(c) ? isDigit(b[n]) || isLetter(b[n]) : c === b[n]))
 
 /**
  * One control against the real login. Its hops fill the same slots: a factor slot holds another host mint (before the
@@ -851,9 +860,8 @@ function privacyGap(k: Round): Code | null {
   if (!servedWhole(read) || !keptLeaves.some(l => holdsLeaf(read, l)))
     return 'canary_absent_in_enrolled_read'
   const holders = [...k.owner, k.me, read]
-  return k.all.some(s => !holders.includes(s) && carries(s.servedText, canary))
-    ? 'cae_canary_disclosed_elsewhere'
-    : null
+  const leaked = k.all.some(s => !holders.includes(s) && carries(s.servedText, canary))
+  return leaked ? 'cae_canary_disclosed_elsewhere' : null
 }
 
 // ===== Verdict =====
@@ -890,7 +898,6 @@ export function evaluateCrossAccountEnrollmentOracle(
     factor: input.factor.kind,
     mechanism: input.mechanism.kind,
     enrollment: input.enrollment.exchangeId,
-    enrolledMe: input.enrolled.me.exchangeId,
     enrolledPrivateRead: input.enrolled.privateRead.exchangeId,
   })
   const reason =
