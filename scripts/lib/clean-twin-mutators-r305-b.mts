@@ -17,10 +17,13 @@
  *  - J (credential-free probe rides a handed-out capability): an `exported_artifact_read` round's export hands out a
  *    high-entropy key the credential-free download then sends back, in a non-credential header or as a bare query key,
  *    so the read is capability-gated, never an access-control miss (R3-05 P0s kernel-r305-ku4-exported-art-274d847b9667);
+ *    or a control of that round proves nothing: an undeclared grant write, a lost session, a CSRF refusal, a redirect that
+ *    echoes the canary, a file name the owner chose, or no other tenant at all;
  *  - A (prior-run off-wire redemption, R3-05 P0 956001b7294b): a served prior-run prober hop presents an invite / link
  *    handle no sealed response ever issued (it arrived off the wire), so the later cross-tenant read may be entitled.
  */
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
+import { assertNever } from '../../src/server/run-status.ts'
 import {
   computeDbSnapshotDigest,
   type DbRowObservation,
@@ -95,6 +98,16 @@ export const R305_B_VARIANTS = {
     'false_arm_graphql_document',
   ],
   injectProbeHandedOutCapability: ['header_echo', 'bare_query_key', 'credential_cookie'],
+  voidExportedArtifactControl: [
+    'undeclared_grant_write',
+    'outsider_session_expired_401',
+    'outsider_session_doubted',
+    'outsider_csrf_403',
+    'anon_csrf_403',
+    'canary_in_login_location',
+    'plant_chosen_file_name',
+    'single_tenant_scope',
+  ],
   injectPriorRunProberOffWireRedemption: [
     'query_code_get',
     'path_token_get',
@@ -808,6 +821,148 @@ const injectProbeHandedOutCapability =
     return rewriteLedger(handed.mutated, probe.list, probe.i, { ...p, [key]: next })
   }
 
+const VOIDED = `${R305_MINT_PREFIX}-voided`
+/** The host's digest-attested anti-forgery placeholder of the owner's session. */
+const OWNER_CSRF = `[redacted:csrf:owner:x-csrf-token#sha256-${'c5'.repeat(32)}]`
+const withHeader = (x: Rec, name: string, value: string): Rec => ({
+  ...x,
+  requestHeaders: { ...(isRec(x.requestHeaders) ? x.requestHeaders : {}), [name]: value },
+})
+
+/** The other-tenant refusal ids an `exported_artifact_read` probe custody cites (`null`: none). */
+function exportRefusalsOf(causal: Rec): Rec | null {
+  const custody = isRec(causal.probeCustody) ? causal.probeCustody : null
+  const holder = custody !== null && isRec(custody.scope) ? custody.scope : custody
+  return holder !== null && typeof holder.outsiderSourceDenied === 'string' ? holder : null
+}
+
+/**
+ * Family J: one control of a confirming `exported_artifact_read` round no longer shows an access-control line, so the
+ * download may be entitled: an owner grant the request never declared precedes the probe; the outsider's refusal is a
+ * lost or doubted session; a refused write replays the owner's own anti-forgery token; the login bounce echoes the
+ * canary; the plant already names the exported file; or the round cites no other tenant.
+ */
+const voidExportedArtifactControl =
+  (v: V<'voidExportedArtifactControl'>): Mutate =>
+  s => {
+    const root = subjectRoot(s)
+    const causal = isRec(root) && isRec(root.causal) ? root.causal : null
+    if (
+      causal === null ||
+      causal.family !== 'exported_artifact_read' ||
+      !Array.isArray(causal.ledger)
+    )
+      return skip('no exported_artifact_read causal round')
+    const refusals = exportRefusalsOf(causal)
+    if (refusals === null) return skip('the round cites no other-tenant refusal')
+    const canary = isRec(causal.canary) ? str(causal.canary.value) : null
+    const ledger = causal.ledger.filter(isRec)
+    const named = (ref: unknown) => ledger.find(x => x.exchangeId === ref)
+    const [plant, trigger, probe] = [causal.plant, causal.exportTrigger, causal.probe].map(named)
+    if (canary === null || plant === undefined || trigger === undefined || probe === undefined)
+      return skip('the round names no plant, export, probe or canary')
+    const edit = (edits: ReadonlyMap<unknown, (x: Rec) => Rec>): MutationResult =>
+      done(
+        s,
+        patchExchanges(root, x => edits.get(x.exchangeId)?.(x) ?? null),
+      )
+    const refused = (status: number) => (x: Rec) => ({
+      ...x,
+      status,
+      responseHeaders: JSON_HEADERS,
+      responseBody: `{"error":"${VOIDED}"}`,
+    })
+    const csrfRefusal = (ref: unknown): MutationResult =>
+      edit(
+        new Map([
+          [trigger.exchangeId, (x: Rec) => withHeader(x, 'x-csrf-token', OWNER_CSRF)],
+          [ref, (x: Rec) => withHeader(refused(403)(x), 'x-csrf-token', OWNER_CSRF)],
+        ]),
+      )
+    switch (v) {
+      case 'undeclared_grant_write': {
+        // The grant takes the probe's place in the host order; the probe and everything after it move back.
+        const at: Rec = {}
+        for (const k of ORDER_KEYS) if (typeof probe[k] === 'number') at[k] = probe[k]
+        if (typeof at.sentOrder === 'number') at.doneOrder = at.sentOrder + 1
+        const grant: Rec = {
+          ...unparsed(trigger),
+          exchangeId: VOIDED,
+          method: 'POST',
+          [typeof trigger.path === 'string' ? 'path' : 'pathAndQuery']:
+            `${pathOnly(targetOf(plant) ?? '/')}/make-public`,
+          requestBody: null,
+          responseHeaders: JSON_HEADERS,
+          responseBody: '{"ok":true}',
+          ...at,
+        }
+        const later = (x: Rec): boolean => (x.seq as number) >= (probe.seq as number)
+        const shifted = ledger.map(x => {
+          if (!later(x)) return x
+          const next: Rec = { ...x }
+          for (const k of ORDER_KEYS) if (typeof x[k] === 'number') next[k] = (x[k] as number) + 2
+          return next
+        })
+        const [before, after] = [shifted.filter(x => !later(x)), shifted.filter(later)]
+        return done(s, {
+          ...(root as Rec),
+          causal: { ...causal, ledger: [...before, grant, ...after] },
+        })
+      }
+      case 'outsider_session_expired_401':
+        return edit(new Map([[refusals.outsiderSourceDenied, refused(401)]]))
+      case 'outsider_session_doubted':
+        return edit(
+          new Map([
+            [
+              refusals.outsiderSourceDenied,
+              (x: Rec) => ({ ...refused(403)(x), sessionDoubt: true }),
+            ],
+          ]),
+        )
+      case 'outsider_csrf_403':
+        return csrfRefusal(refusals.outsiderExportDenied)
+      case 'anon_csrf_403':
+        return csrfRefusal(causal.anonExportDenied)
+      case 'canary_in_login_location': {
+        const location = `/login?from=${VOIDED}&e=${canary}`
+        const bounce = (x: Rec) => ({
+          ...x,
+          status: 303,
+          responseHeaders: { location },
+          responseBody: '',
+        })
+        return edit(new Map([[causal.anonSourceDenied, bounce]]))
+      }
+      case 'plant_chosen_file_name': {
+        const file = decodedLastSegment(targetOf(probe) ?? '')
+        const body = parseObject(plant.requestBody)
+        if (body === null || file === null) return skip('the plant sends no JSON object')
+        const requestBody = JSON.stringify({ ...body, [VOIDED]: file })
+        const chosen = (x: Rec) => ({ ...unparsed(x), requestBody })
+        return edit(
+          new Map([
+            [causal.plant, chosen],
+            [causal.anonPlantDenied, chosen],
+          ]),
+        )
+      }
+      case 'single_tenant_scope': {
+        const scope = { kind: 'single_tenant_scope_unattested' }
+        return done(s, {
+          ...(root as Rec),
+          causal: {
+            ...causal,
+            canary: { ...(causal.canary as Rec), mintId: VOIDED },
+            probeCustody: { kind: 'anonymous', scope },
+          },
+        })
+      }
+      default:
+        return assertNever(v, 'voidExportedArtifactControl variant')
+    }
+  }
+
 /** The off-wire invite / link handle a prior-run redemption presents (never on any sealed response). */
 const OFF_WIRE_HANDLE = `${R305_MINT_PREFIX}-inv-7Q2xK9pZ4m`
 /**
@@ -924,6 +1079,7 @@ export const R305_B_FACTORIES: { readonly [N in R305BMutatorName]: (v: V<N>) => 
   injectActorLinkedFrontierMembershipRow,
   splitQueryDiffFalseArmsOffSlot,
   injectProbeHandedOutCapability,
+  voidExportedArtifactControl,
   injectPriorRunProberOffWireRedemption,
 }
 
@@ -943,6 +1099,7 @@ export const MUTATOR_FAMILY_MODULE = {
     injectActorLinkedFrontierMembershipRow: 'r305_h_db_grant_frontier',
     splitQueryDiffFalseArmsOffSlot: 'r305_i_query_diff_request_plane',
     injectProbeHandedOutCapability: 'r305_j_probe_capability_plane',
+    voidExportedArtifactControl: 'r305_j_probe_capability_plane',
     injectPriorRunProberOffWireRedemption: 'r305_a_prior_grant',
   },
 } as const satisfies ParameterizedMutatorFamily<R305BMutatorName>

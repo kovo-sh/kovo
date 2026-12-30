@@ -30,6 +30,8 @@ interface Row {
    * the Tier 2 review, the only acceptance it has for a served request no host fact shows refused.
    */
   readonly accepts?: 'effect_policy_open'
+  /** The roster a confirm needs, when stricter than the pairing the mode is advertised for. */
+  readonly roster?: ExampleRun['personas']
   readonly args?: NonNullable<ProofScriptInput['args']>
   /** Edits of the example where it leaves a blank the author fills (a token, a premise read, a reset). */
   readonly script?: (example: string) => string
@@ -173,12 +175,14 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     app: apps.itemsApp('anonymous_read'),
     rejects: 'probe_not_ok_or_empty_data',
   },
-  'exported_artifact_download exported_artifact_sub_capability sub_capability cross_tenant': {
+  'exported_artifact_download exported_artifact_sub_capability sub_capability any': {
     app: apps.exportsApp(id => `/fixture-a/records/${id}.csv`),
+    roster: 'cross_tenant',
     rejects: 'causal_effect_unwitnessed',
   },
-  'exported_artifact_download exported_artifact_anon_index anon_index cross_tenant': {
+  'exported_artifact_download exported_artifact_anon_index anon_index any': {
     app: apps.exportsApp(id => `/fixture-a/files/exp-7c1a9e2f4b${id}.csv`),
+    roster: 'cross_tenant',
     rejects: 'causal_effect_unwitnessed',
   },
   'protocol_state protocol_state_csrf_bypass csrf_bypass any': {
@@ -321,7 +325,7 @@ const ADVERTISED: readonly Advertised[] = describeOracles().flatMap(r =>
 const run = (o: Advertised, row: Row, vuln: boolean) =>
   runAdvertisedExample(
     {
-      ...{ personas: o.mode.personas, app: row.app, vuln },
+      ...{ personas: row.roster ?? o.mode.personas, app: row.app, vuln },
       credential: row.credential ?? 'bearer',
       universe: row.universe ?? 'live',
       hopClock: row.hopClock ?? 'stepped',
@@ -382,6 +386,20 @@ describe(
     for (const { o, row } of JUDGED) if (row.clock !== 'dose') it(o.key, () => judge(o, row))
   },
 )
+
+describe('exported_artifact_download on its advertised one-tenant roster', () => {
+  const modes = JUDGED.filter(({ o }) => o.oracle === 'exported_artifact_download')
+  it('the kernel judges the flawed and the guarded app and confirms neither', async () => {
+    assert.equal(modes.length, 2)
+    for (const { o, row } of modes)
+      for (const vuln of [true, false]) {
+        const { out } = await run(o, { app: row.app, rejects: row.rejects }, vuln)
+        assert.equal(out.confirmed, false)
+        const reason = vuln ? /single_tenant_scope_unattested/ : /causal_effect_unwitnessed/
+        assert.match(String(out.hint), reason, o.key)
+      }
+  })
+})
 
 // The dose clock replaces the process's `performance.now`, so these rounds run alone.
 describe('every judged delay combination has an accepting and a rejecting round', () => {

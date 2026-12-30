@@ -85,6 +85,7 @@ export const UNREACHED_SHAPE_MUTATORS: readonly MutatorName[] = [
   'swapRevocationEffectArmToWriteOrSibling',
   'splitQueryDiffFalseArmsOffSlot',
   'injectProbeHandedOutCapability',
+  'voidExportedArtifactControl',
   'refuseRedemptionInCodecEnvelope',
   'admitSerialTwinInMultiStatus',
   'injectRequiredRoleHolderBelowActor',

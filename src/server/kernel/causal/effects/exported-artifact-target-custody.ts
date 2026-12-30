@@ -7,7 +7,7 @@
  */
 import type { WireBindingHmac } from '../../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalEqual } from '../../support/bounded-json-walk.ts'
-import { isDecimalIntKey } from '../../support/carries-token.ts'
+import { carriesToken, isDecimalIntKey } from '../../support/carries-token.ts'
 import { requestPathSegments } from '../../support/object-address.ts'
 import {
   credentialAtomContrast,
@@ -26,7 +26,7 @@ import {
 } from '../../support/tenant-boundary-relation.ts'
 import { isValidBaselineObjectId } from '../../support/value-provenance.ts'
 import { textCarriesPercentDecoded } from '../../support/percent-decode-run.ts'
-import { decodeComponentOrNull } from '../../wire-leaves.ts'
+import { decodeComponentOrNull, sealedBodyText } from '../../wire-leaves.ts'
 import { idNeedle, jsonTexts } from './private-read-custody.ts'
 import {
   bodyText,
@@ -62,6 +62,12 @@ export type ArtifactTargetCustody =
       readonly peerDownload: string
     }
 
+/** Why {@link subCapability} refuses a target. */
+export type SubCapabilityRejectReason =
+  | 'artifact_target_undecodable'
+  | 'owner_target_undecodable'
+  | 'artifact_capability_url_unproven'
+
 const asciiAlnum = (c: number): boolean =>
   (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
 
@@ -86,6 +92,26 @@ function isStaticSegment(segment: string): boolean {
   }
   return segment !== ''
 }
+/** A final segment may be a chosen file name: it has a letter (no number or date) and is no static action word (`csv`). */
+const mayBeChosenName = (segment: string): boolean =>
+  !isStaticSegment(segment) &&
+  [...segment].some(ch => ch.charCodeAt(0) >= 128 || ch.toLowerCase() !== ch.toUpperCase())
+/**
+ * An earlier request positively spells `name` as a whole word, raw or decoded: never a piece of a longer one (the `e4`
+ * of a trace id), and an escape the view cannot decode chose nothing.
+ */
+function choseName(p: FactEvidenceProjection, arm: CustodyArm, name: string): boolean {
+  if (requestCarries(p, arm, name) !== true) return false
+  const body = sealedBodyText(p.view, arm.ref, 'request') ?? ''
+  const json = jsonTexts(body)
+  return [
+    arm.fact.pathAndQuery,
+    ...(targetTokens(p, arm) ?? []),
+    ...Object.values(arm.fact.requestHeaders),
+    body,
+    ...(json.kind === 'json' ? json.strings : []),
+  ].some(text => [text, decodeComponentOrNull(text) ?? ''].some(t => carriesToken(t, name)))
+}
 /** A character that continues a URL path (`NaN`, a text edge, does not); a non-ASCII unit always does. */
 const isPathChar = (c: number): boolean =>
   c >= 128 || asciiAlnum(c) || [37, 45, 46, 47, 95, 126].includes(c)
@@ -102,12 +128,18 @@ function namesWholePath(text: string, origin: string, path: string): boolean {
 /**
  * Module doc, 3: the export's response names the probe's final segment that nothing the owner sent or saw before did;
  * or, for a static action word below a fresh id (`/api/exports/318/download`), the probe's whole path, whose
- * penultimate segment is that id: the export's request never sent it and no `prior` owner response showed it.
+ * penultimate segment is that id. The answering request (`trigger`: the export, or a job poll) never carried the name
+ * and no `prior` owner response showed it. A name that {@link mayBeChosenName} was also chosen ({@link choseName}) by no
+ * `queuedBy` export a job poll answers for and no `prior` request: a file name the owner chose is no mint (B6). The
+ * penultimate id was not sent by the `trigger` request and shown by no `prior` response; an opaque one was positively
+ * sent by no `queuedBy` or `prior` request either. A decimal one is not checked there: `charset=utf-8` or a timestamp's
+ * day spells it by coincidence.
  */
 export function exportMintsTarget(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   trigger: CustodyArm,
+  queuedBy: readonly CustodyArm[],
   prior: readonly CustodyArm[],
 ): boolean {
   const path = probe.fact.pathAndQuery.split('?')[0]!.split('#')[0]!
@@ -116,6 +148,7 @@ export function exportMintsTarget(
   const decoded = last === undefined ? null : decodeComponentOrNull(last)
   if (last === undefined || decoded === null) return false
   const names = [...new Set([last, decoded])]
+  const earlier = mayBeChosenName(decoded) ? [...queuedBy, ...prior] : []
   const headers = [
     ...(responseHeaders(p, trigger, 'location') ?? []),
     ...(responseHeaders(p, trigger, 'content-disposition') ?? []),
@@ -124,6 +157,7 @@ export function exportMintsTarget(
   if (![...headers, body].some(text => names.some(n => text.includes(n)))) return false
   if (
     names.every(n => requestCarries(p, trigger, n) === false) &&
+    earlier.every(arm => names.every(n => !choseName(p, arm, n))) &&
     prior.every(arm => names.every(n => !responseShows(p, arm, n)))
   )
     return true
@@ -138,6 +172,8 @@ export function exportMintsTarget(
   return [...new Set([parent, id])].every(
     n =>
       !sendsNeedle(p, trigger, idNeedle(n)) &&
+      (isDecimalIntKey(id) ||
+        [...queuedBy, ...prior].every(arm => requestCarries(p, arm, n) !== true)) &&
       prior.every(arm => !showsNeedle(p, arm, idNeedle(n))),
   )
 }
@@ -170,7 +206,8 @@ export const crossTenant = (
 /**
  * Module doc, 5 (C1): a host-declared other write intrudes unless it is sealed strictly after the probe, or strictly
  * before the plant by a writer `cross_tenant` to the owner and to every `prober` (the ROUND `quiet` leaf already
- * placed each one outside `[plant, probe]`). An unsealed member intrudes (fail closed).
+ * placed each one outside `[plant, probe]`). An unsealed member intrudes (fail closed). Returns the first intruder's
+ * exchange id (`null`: none).
  */
 export function grantWindowIntruded(
   p: FactEvidenceProjection,
@@ -179,8 +216,8 @@ export function grantWindowIntruded(
   probers: readonly CustodyArm[],
   writes: readonly string[],
   hierarchy: TenantHierarchyAttestation,
-): boolean {
-  return writes.some(id => {
+): string | null {
+  const intruder = writes.find(id => {
     const f = p.facts.find(x => x.exchangeId === id)
     const w = f === undefined ? null : p.arm(f)
     if (w === null) return true
@@ -188,6 +225,7 @@ export function grantWindowIntruded(
     if (p.view.order(w.ref, plant.ref) !== 'before') return true
     return ![plant, ...probers].every(party => crossTenant(party, w, hierarchy))
   })
+  return intruder ?? null
 }
 
 /** Maximal ASCII-alphanumeric runs; every non-ASCII code unit is its own run (never a separator). */
@@ -228,7 +266,7 @@ export function subCapability(
   arm: CustodyArm,
   owner: readonly CustodyArm[],
   template: CustodyArm | null,
-): string | null {
+): SubCapabilityRejectReason | null {
   const tokens = targetTokens(p, arm)
   if (tokens === null) return 'artifact_target_undecodable'
   const known = new Set<string>()
@@ -247,7 +285,7 @@ export function subCapability(
 }
 
 /** Every wire value of every header on one plane (`null`: a repeated header's values are unobserved). */
-function planeHeaderValues(
+export function planeHeaderValues(
   p: FactEvidenceProjection,
   arm: CustodyArm,
   plane: 'request' | 'response',
@@ -492,8 +530,9 @@ export function sendsChosenHeader(sender: CustodyArm): boolean {
 
 /**
  * Module doc, 3 (`async_poll`): the export's response names an id-like run of the job poll's target (a path segment, a
- * query key or value, or a run of one) that the export's request never sent and no `prior` owner response showed; or it
- * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) under the same freshness.
+ * query key or value, or a run of one) that neither the export's request nor any `prior` owner exchange carried; or it
+ * names a sequential decimal job id structurally ({@link exportNamesDecimalJob}) that the export's request never sent and
+ * no `prior` response showed (a `prior` request's `charset=utf-8` or timestamp spells a small id by coincidence).
  */
 export function exportBindsJob(
   p: FactEvidenceProjection,
@@ -512,7 +551,7 @@ export function exportBindsJob(
     id =>
       [...headerValues, body].some(text => textCarriesPercentDecoded(text, id) === true) &&
       requestCarries(p, trigger, id) === false &&
-      prior.every(arm => !responseShows(p, arm, id)),
+      prior.every(arm => requestCarries(p, arm, id) !== true && !responseShows(p, arm, id)),
   )
   if (opaque) return true
   return [...new Set(tokens)].some(

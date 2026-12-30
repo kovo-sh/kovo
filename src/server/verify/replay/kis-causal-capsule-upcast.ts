@@ -13,12 +13,15 @@
  *    returned as the same object, so a current capsule replays byte-for-byte; an unknown bracket kind is left untouched
  *    and refused whole by the gate (never coerced);
  *  - FN6-K5: a `secret_mint` disclosure's `lowBefore` read becomes its `observed` viewer baseline (`upcastDisclosure`)
- *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded.
+ *    and an untagged race its `forked_equal` state custody (`upcastRace`): the one reading each had when recorded;
+ *  - an `exported_artifact_read` round's top-level other-tenant refusals move into its probe custody
+ *    (`upcastExportedArtifactRead`), where a single-tenant scope cites none.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { custodyTaggedRace } from '../../kernel/causal/effects/event-plane-race-effect.ts'
 import { baselineTaggedMint } from '../../kernel/causal/effects/read-disclosure-effect.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
+import { upcastExportedArtifactRead } from './kis-causal-exported-artifact.ts'
 import { closedTagOf, DB_BRACKETS, STATE_MINTS } from './kis-closed-tags.ts'
 
 /** The `causal_authz` capsule version (the only causal one written; every other KIS family stays `1`). */
@@ -146,7 +149,8 @@ function upcastMember(
 function upcastCausalRequest(request: unknown): unknown {
   if (!isRec(request)) return request
   const onEffect = (e: unknown) => (isRec(e) ? upcastMember(e, 'disclosure', upcastDisclosure) : e)
-  const disclosed = upcastMember(request, 'disclosure', upcastDisclosure)
+  const artifact = upcastExportedArtifactRead(request)
+  const disclosed = upcastMember(artifact, 'disclosure', upcastDisclosure)
   const causal = upcastMember(upcastMember(disclosed, 'effect', onEffect), 'race', upcastRace)
   if (causal.dbRowDiff === undefined) return causal
   const dbRowDiff = upcastDbBracket(causal.dbRowDiff)

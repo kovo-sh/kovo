@@ -127,6 +127,11 @@ export interface RouteRow {
   readonly menuRank: number
   readonly route: readonly [canonical: string, settlement: string, kernelVulnClass: string]
   readonly personas: PersonaPairing
+  /**
+   * The pairing every confirm of the route crossed, where a run needs less to call it: the kernel confirms an
+   * authenticated probe of the route only against another tenant's refused principal.
+   */
+  readonly confirmedPairing?: PersonaPairing
   /** The origin isolation the route's verdict needs (see {@link IsolationClaim}). */
   readonly isolation: IsolationClaim
   /**
