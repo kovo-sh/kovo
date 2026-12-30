@@ -1,6 +1,7 @@
 // `kovo lab boot`, `kovo lab stop` and `kovo lab down`.
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { dropRead, isStop, JOB_POLL_MS, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
@@ -33,7 +34,7 @@ import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { remediation } from './setup-recovery.mjs'
+import { remediation, WAIT_FIX } from './setup-recovery.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import {
   bootFlags, bootSource, dropEndedRestore, dropOutdatedReady, dropQuestion, dropReadyOfDownLab, JOB_WAIT_MS, keepYes, keptStart,
@@ -270,9 +271,9 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     if (poll.kind === 'running') {
       return emit(
         'ok',
-        `Lab boot in progress: ${progressText(poll.progress)}. Check again in about 30 seconds.`,
+        `Lab boot in progress: ${progressText(poll.progress)}. ${WAIT_UNTIL_OVER}`,
         { job: runningJobData(poll), source },
-        [remediation('Check the lab boot again', LAB_BOOT)],
+        [WAIT_FIX],
       )
     }
     const result = poll.kind === 'finished' ? poll.result : { kind: 'error', reason: poll.reason, fixes: [] }

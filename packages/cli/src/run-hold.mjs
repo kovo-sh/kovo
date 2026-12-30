@@ -77,6 +77,21 @@ export function runHold(data) {
   return approvals.length ? { kind: 'awaiting_approval', approvals } : { kind: 'none' }
 }
 
+/**
+ * Whose turn it is with a run: the one answer for `kovo scan` and `kovo wait`. The judging of what a scan found is part of its run.
+ * @typedef {{ kind: 'working', at: string } | { kind: 'needs_user', hold: Exclude<RunHold, { kind: 'none' }> } | { kind: 'scope_open' }
+ *   | { kind: 'over' }} RunTurn `at`: where it is; `scope_open`: Kovo has looked at the app, and nobody has approved what to scan
+ * @param {any} data `runData` @returns {RunTurn}
+ */
+export function runTurn(data) {
+  const run = data?.run ?? {}
+  const hold = runHold(data)
+  if (hold.kind !== 'none') return { kind: 'needs_user', hold }
+  if (ENDED.includes(run.status)) return { kind: 'over' }
+  if (run.phase === 'review' && run.status === 'waiting' && !data.subdomainDiscoveryPending) return { kind: 'scope_open' }
+  return { kind: 'working', at: `${run.phase}/${run.status}` }
+}
+
 /** A raised cap to offer the user: double the old one, within the server ceiling, or null when it cannot grow. */
 export function suggestedBudgetUsd(hold) {
   const next = Math.min(MAX_BUDGET_USD, Math.ceil(Math.max(hold.budgetUsd * 2, hold.spentUsd + 1)))
@@ -152,7 +167,7 @@ export function nextCommands(runId, status, hold) {
       if (ENDED.includes(String(status))) {
         return [{ text: 'Write the readable report into the repo', command: kovoCommand(['runs', 'export', runId]) }]
       }
-      return [{ text: 'Check on the run again', command: kovoCommand(['runs', 'inspect', runId]) }, stop]
+      return [{ text: 'Wait until the run is over or asks the user', command: kovoCommand(['wait', runId]) }, stop]
     default:
       throw new Error(`unknown run hold ${JSON.stringify(hold)}`)
   }

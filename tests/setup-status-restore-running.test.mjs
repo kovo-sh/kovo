@@ -10,7 +10,7 @@ import { identityOf } from '../packages/cli/src/process-identity.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { harness } from './helpers/cli-setup-harness.ts'
 
-const STATUS = 'kovo status --json'
+const WAIT = 'kovo wait --json'
 const SETUP = 'kovo setup --json'
 const readyLab = origin => ({
   kind: 'ready',
@@ -100,7 +100,7 @@ for (const { what, step, down, live, result } of RESTORES) {
       const out = await h.status()
       assert.equal(out.envelope.status, 'ok', out.stdout)
       assert.equal(out.data.complete, false)
-      assert.deepEqual(out.data.next, { kind: 'running', step, command: STATUS })
+      assert.deepEqual(out.data.next, { kind: 'running', step, command: WAIT })
       assert.equal(out.data.job.kind, 'running')
       assert.deepEqual(out.data.job.progress, PROGRESS)
       assert.equal(out.data.live, undefined, 'a restore under way is not reported as down')

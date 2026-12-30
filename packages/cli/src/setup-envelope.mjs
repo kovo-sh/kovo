@@ -78,7 +78,9 @@ function emitOnboarding(
 export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
   const emit = (status, message, data = {}, ...rest) => {
-    const withShowFirst = said => (flags.json && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said)
+    const asks = status === 'needs_human' || data.next?.kind === 'needs_human'
+    const showsFirst = flags.json && asks && data.next?.command === WAIT_COMMAND
+    const withShowFirst = said => (showsFirst ? `${said}\n\n${SHOW_FIRST}` : said)
     if (!SETUP_COMMANDS.includes(command)) {
       return emitOnboarding(ctx, flags, command, started, status, withShowFirst(message), data, ...rest)
     }
@@ -86,8 +88,9 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const { message: said, ...key } = withModelKey(ctx, home, message, flags.json ? 'agent' : 'person')
     const text = withShowFirst(said)
     const all = { ...data, ...key }
-    // `kovo status --url` is about a server; setup has its own display for a person, and a person's wait says one sentence.
-    const hasOverview = flags.url === undefined && (flags.json || command === 'status')
+    // `kovo status --url` is about a server, and an answer with a run about a scan; setup has its own display for a person, and a
+    // person's wait says one sentence.
+    const hasOverview = flags.url === undefined && data.runId === undefined && (flags.json || command === 'status')
     const overview = hasOverview ? setupOverview(ctx, home, command, status, all) : null
     if (overview === null) return emitOnboarding(ctx, flags, command, started, status, text, all, ...rest)
     if (flags.json) {

@@ -1,11 +1,14 @@
-// `kovo wait`: a coding agent that gave the user the sign-in link (or the line for the key) waits on one command, which ends as soon
-// as it is the agent's turn again. The setup harness with temp homes and the real sign-in code; no network but this computer's loopback.
+// `kovo wait`: a coding agent waits on one command for whatever goes on: the user's sign-in (or the key they type), a job of setup or of a
+// lab, what the user does outside the chat, and scans. It ends as soon as it is the agent's turn again, with the answer that `kovo status`
+// or `kovo scan` gives. The setup harness with temp homes and the real sign-in code; no network but this computer's loopback.
 import assert from 'node:assert/strict'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
 import { agentWaits, startWait } from '../packages/cli/src/agent-wait.mjs'
+import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import {
   browserSignIn,
   runDir,
@@ -13,7 +16,14 @@ import {
   stageModel,
 } from '../packages/cli/src/openrouter-signin.mjs'
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
+import { labProjectName } from '../packages/cli/src/lab-engine.mjs'
+import { UAC_WAITING } from '../packages/cli/src/runtime/windows-features.mjs'
+import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
+import { recordScan } from '../packages/cli/src/scan-record.mjs'
+import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
+import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 
@@ -84,7 +94,7 @@ function signIn(t, h, { refuses = false } = {}) {
 async function wait(
   h,
   atLook = () => assert.fail('it waits for nothing'),
-  { args = ['--json'], ...more } = {},
+  { args = ['--json'], code = 0, ...more } = {},
 ) {
   let looks = 0
   const sleep = async () => {
@@ -92,7 +102,7 @@ async function wait(
     await atLook(looks)
   }
   const out = await h.cli(['wait', ...args], { sleep, ...more })
-  assert.equal(out.code, 0, out.stderr)
+  assert.equal(out.code, code, out.stderr)
   assert.doesNotMatch(`${out.stdout}${out.stderr}`, /openrouter\.ai\/auth|code_challenge|sk-or-/)
   if (args.includes('--json')) assert.equal(out.stderr, '')
   return { ...out, looks }
@@ -145,7 +155,7 @@ test('the answer with the link has it before the wait; two waits end with the ap
   const next = await h.cli(['setup', '--json', '--full'])
   assert.equal(next.data.modelKey.kind, 'saved')
   const late = await wait(h)
-  assert.match(late.data.message, /^There is nothing to wait for: your OpenRouter key is saved\. /)
+  assert.match(late.data.message, /^There is nothing to wait for now\. /)
   assert.equal(late.data.next.step, 'app')
 })
 
@@ -285,10 +295,7 @@ test('a new sign-in after the key step has passed: the wait names the call that 
 test('with nothing to wait for it says so at once; a person reads one line at the start and one at the end', async t => {
   const h = harness(t)
   const none = await wait(h)
-  assert.match(
-    none.data.message,
-    /^There is nothing to wait for: no OpenRouter key is asked for now\. /,
-  )
+  assert.match(none.data.message, /^There is nothing to wait for now\. /)
   assert.equal(none.data.next.command, SETUP)
   const byHand = await wait(h, undefined, { args: [] })
   assert.deepEqual([byHand.stdout.split('\n').length, byHand.stderr], [2, ''])
@@ -333,4 +340,459 @@ test('a wait that is killed harms nothing, and no longer counts', async t => {
   assert.equal(printed, '')
   assert.equal(agentWaits(h.home, 'model_key'), false)
   assert.deepEqual(JSON.parse(readFileSync(signInFile(h.home), 'utf8')), open)
+})
+
+// --- Work of Kovo's, what the user does outside the chat, and scans ---
+
+const WAIT = 'kovo wait --json'
+const { pid: GONE } = spawnSync(process.execPath, ['-e', ''])
+const PROJECT = '11111111-1111-4111-8111-111111111111'
+const RUN = '22222222-2222-4222-8222-222222222222'
+const OTHER_RUN = '33333333-3333-4333-8333-333333333333'
+const TOKEN = 'a'.repeat(64)
+const URL_ = 'http://127.0.0.1:8000'
+const PROGRESS = { label: 'loading images', step: 2, total: 3 }
+
+/** Setup has passed every step before `open` (null: all); `more` changes the record of the open step or the state. */
+function stateAt(h, open, record = { status: 'pending' }, more = {}) {
+  const state = initialSetupState(Date.now())
+  const done = { status: 'done', at: new Date().toISOString(), details: {} }
+  const to = open === null ? SETUP_STEPS.length : SETUP_STEPS.indexOf(open)
+  SETUP_STEPS.slice(0, to).forEach(step => (state.steps[step] = done))
+  if (open !== null) state.steps[open] = record
+  const app = to > SETUP_STEPS.indexOf('app') ? { kind: 'repo', path: h.repo } : null
+  mkdirSync(h.home, { recursive: true })
+  saveSetupState(h.home, { ...state, app, driver: { kind: 'agent', since: done.at }, ...more })
+}
+
+/** The record of a job: at work, or with its `result`. */
+const job = (h, name, task, more = {}) =>
+  publishJob(h.home, name, {
+    ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, startedAt: Date.now(), task },
+    ...('result' in more ? { kind: 'finished' } : { kind: 'running', progress: PROGRESS }),
+    ...more,
+  })
+
+/** What `kovo wait` and the `kovo status` after it have in common. */
+async function sameAsStatus(h, out, more = {}) {
+  const status = await h.cli(['status', '--json'], more)
+  assert.equal(out.envelope.status, status.envelope.status)
+  assert.deepEqual(out.data.next, status.data.next)
+  assert.ok(out.data.message.endsWith(status.data.message), out.data.message)
+}
+
+/** Kovo's server, with these runs; `world.gone`: it does not answer. */
+function server(runs) {
+  const names = new Map(Object.keys(SERVER_FNS).map(name => [serverFnId(name), name]))
+  const world = { runs, gone: false, asked: [] }
+  const answers = {
+    workspaceData: () => ({
+      ...{ projects: [], recentRuns: [] },
+      openRuns: Object.values(world.runs)
+        .filter(({ run }) => !['complete', 'failed', 'stopped'].includes(run.status))
+        .map(({ run }) => ({ id: run.id, status: run.status })),
+    }),
+    runData: ({ runId }) => {
+      if (world.runs[runId] === undefined) throw new Error('Run not found')
+      return world.runs[runId]
+    },
+    exportSarifAction: () => ({ filename: 'a.sarif', content: '{"version":"2.1.0","runs":[]}' }),
+    listVerificationLeadsAction: () => ({
+      judgedAssessments: [],
+      tierCounts: { tier3SourceEvidenced: 0 },
+    }),
+    findingReproductionsAction: () => [],
+    projectData: () => ({ assets: [{ origin: 'http://web:3000', thirdParty: false }] }),
+    createRun: () => ({ id: RUN }),
+    commandRun: ({ action }) => {
+      if (action === 'scope') world.runs[RUN] = runOf('running')
+      return { id: RUN }
+    },
+  }
+  world.request = async (url, { method, body }) => {
+    if (world.gone) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+    const { pathname, searchParams } = new URL(url)
+    const name = names.get(pathname.split('/').at(-1))
+    world.asked.push(name)
+    const { data } = decodePayload(
+      JSON.parse(method === 'GET' ? searchParams.get('payload') : body),
+    )
+    let answer
+    try {
+      answer = { result: answers[name](data) }
+    } catch (error) {
+      answer = { error: { message: error.message } }
+    }
+    const text = JSON.stringify(encodePayload(answer).t)
+    return { status: 200, headers: { 'content-type': 'application/json' }, text }
+  }
+  return world
+}
+const runOf = (status, more = {}, id = RUN) => ({
+  run: {
+    ...{ id, projectId: PROJECT, status, budgetUsd: 25, spentUsd: 3 },
+    ...{ phase: status === 'complete' ? 'complete' : 'investigation', ...more },
+  },
+  ...{ approvals: [], findings: [], reports: [] },
+})
+/** A signed-in CLI. */
+const online = world => ({ env: { KOVO_TOKEN: TOKEN }, request: world.request, pollMs: 1 })
+/** `kovo scan` was asked this, and its process is gone. */
+function cutOff(h, asked = {}) {
+  recordScan(h.home, RUN, URL_, {
+    ...{ failOn: 'low', projectId: PROJECT, budget: { kind: 'preset', preset: 'quick', usd: 10 } },
+    ...{ target: { kind: 'local_lab' }, personas: null, sarif: null, markdown: null, ...asked },
+  })
+  const file = join(h.home, 'scans', `${RUN}.json`)
+  const record = JSON.parse(readFileSync(file, 'utf8'))
+  writeFileSync(file, JSON.stringify({ ...record, pid: GONE, identity: null }))
+}
+
+const BLOCKED = {
+  ...{ kind: 'failed', stage: 'build', fixBy: 'compose_file', services: [], blockedHosts: [] },
+  ...{ hint: 'The build of web failed.', fixes: [], baseImageRegistries: [], credentialChecks: [] },
+  buildHosts: { kind: 'not_built' },
+}
+const ENDS = [
+  {
+    ...{ step: 'start', platform: 'linux', nameOf: () => 'start', task: { kind: 'start' } },
+    ends: [
+      [{ result: { kind: 'ready', origin: URL_, note: null } }, /^Starting Kovo is done\. /],
+      [
+        { result: { kind: 'error', reason: 'The disk is full.', fixes: [] } },
+        /^Starting Kovo failed: The disk is full\. /,
+      ],
+      [{ pid: GONE }, /^The background job stopped before it finished/],
+    ],
+  },
+  {
+    ...{ step: 'runtime', platform: 'win32', nameOf: () => 'runtime', task: { kind: 'runtime' } },
+    ends: [
+      [
+        { result: { kind: 'ready', engine: 'wsl-kovo', restarted: false } },
+        /^Preparing the sandbox is done\. /,
+      ],
+      [{ result: { kind: 'restart_required' } }, /^Preparing the sandbox has stopped: the next/],
+    ],
+  },
+  {
+    ...{ step: 'lab_boot', platform: 'linux', nameOf: h => labJobName(h.repo) },
+    task: { kind: 'lab_boot', source: { kind: 'not_copied' } },
+    ends: [
+      [{ result: { kind: 'ready' } }, /^Starting the app in the lab is done\. /],
+      [{ result: BLOCKED }, /^Starting the app in the lab failed: The build of web failed\. /],
+      [
+        { result: { kind: 'vendor_choice', reason: 'Which Stripe?', questions: [] } },
+        /^Starting the app in the lab has stopped: the next command says what it needs\. /,
+      ],
+    ],
+  },
+]
+for (const { step, platform, nameOf, task, ends } of ENDS)
+  test(`the job of ${step}: the wait ends with it, however it ends, and leaves its end for the next command`, async t => {
+    for (const [end, said] of ends)
+      for (const isOver of [false, true]) {
+        const h = harness(t, platform)
+        stateAt(h, step)
+        const name = nameOf(h)
+        const at = { ...task, ...(step === 'lab_boot' ? { repo: h.repo } : {}) }
+        job(h, name, at, isOver ? end : {})
+        const status = await h.cli(['status', '--json'])
+        if (!isOver) assert.equal(status.data.next.command, WAIT)
+        if ('pid' in end && isOver) continue
+        const out = await wait(h, look => look === 3 && job(h, name, at, end))
+        assert.equal(out.looks, isOver ? 0 : 3)
+        assert.match(out.data.message, said)
+        assert.notEqual(out.data.next.command, WAIT)
+        assert.deepEqual(out.data.stillGoingOn, [])
+        assert.notEqual(readJob(h.home, name), null)
+        if (!('pid' in end)) await sameAsStatus(h, out)
+      }
+  })
+
+test('a question of a job is asked by the wait as status asks it', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' })
+  const reason = 'Is the folder still the app?'
+  const result = { kind: 'error', status: 'needs_human', reason, fixes: [] }
+  const out = await wait(h, () => job(h, 'start', { kind: 'start' }, { result }))
+  assert.equal(out.envelope.status, 'needs_human')
+  assert.equal(out.data.message, reason)
+})
+
+test('the Windows permission: the answer is told to the user first, and the wait goes on until the job is over', async t => {
+  const h = harness(t, 'win32')
+  stateAt(h, 'runtime')
+  const uac = { label: UAC_WAITING, step: 1, total: 2 }
+  job(h, 'runtime', { kind: 'runtime' }, { progress: uac })
+  const asked = await h.cli(['setup', '--json'], { sleep: turn })
+  assert.equal(asked.envelope.status, 'needs_human')
+  assert.equal(asked.data.next.command, WAIT)
+  assert.match(asked.data.message, /permission prompt.*Agent: first write all of the text above/s)
+  const out = await wait(h, look => {
+    if (look === 2) job(h, 'runtime', { kind: 'runtime' })
+    const result = { kind: 'blocked', reason: 'The permission was not given.', remediation: [] }
+    if (look === 4) job(h, 'runtime', { kind: 'runtime' }, { result })
+  })
+  assert.equal(out.looks, 4)
+  assert.match(out.data.message, /^Preparing the sandbox failed: The permission was not given\. /)
+  assert.equal(out.data.next.command, SETUP)
+})
+
+test('a setup at work is waited for, also between its jobs; the lab of another app goes on by a command of its own', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  const lock = acquireSetupLock(h.home, Date.now(), process.ppid)
+  lock.setStep('start')
+  const busy = await h.cli(['setup', '--json'])
+  assert.equal(busy.data.setupRun.kind, 'already_running')
+  assert.equal(busy.envelope.remediation[0].command, WAIT)
+  const out = await wait(h, look => {
+    if (look === 2) job(h, 'start', { kind: 'start' })
+    // That setup reads how its job ended.
+    if (look === 4) rmSync(join(runDir(h.home), 'start.json'))
+    if (look === 6) lock.release()
+  })
+  assert.equal(out.looks, 6)
+  assert.match(out.data.message, /^What Kovo waited for is over\. /)
+
+  const other = join(h.home, '..', 'other')
+  const task = { kind: 'lab_boot', repo: other, source: { kind: 'not_copied' } }
+  job(h, labJobName(other), task)
+  const lab = await wait(h, () => job(h, labJobName(other), task, { result: BLOCKED }))
+  assert.match(lab.data.message, /The build of web failed\. That is the lab of /)
+  assert.equal(lab.data.next.command, `kovo lab boot --repo ${other} --json`)
+})
+
+test('a restart of Windows that the user does later: the wait ends once it is no longer open, or has happened', async t => {
+  const h = parkedWindows(t)
+  await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  assert.equal((await wait(h)).looks, 0, 'now or later: they say so in the chat')
+  await h.cli(['setup', '--json', '--restart-later'])
+  const parked = JSON.parse(readFileSync(h.stateFile, 'utf8'))
+  const out = await wait(h, look => {
+    if (look === 3) writeFileSync(h.stateFile, JSON.stringify({ ...parked, restartPending: false }))
+  })
+  assert.equal(out.looks, 3)
+
+  writeFileSync(h.stateFile, JSON.stringify(parked))
+  h.state.rebooted = true
+  const after = await wait(h)
+  assert.equal(after.data.message, 'Windows has restarted. Go on with setup.')
+  assert.equal(after.data.next.command, SETUP)
+  await sameAsStatus(h, after)
+})
+
+test('the admin script in the terminal of the user: done, or ended with an error', async t => {
+  for (const [code, said] of [
+    ['0', 'The admin script is done. Go on with setup.'],
+    [
+      '100',
+      'The admin script ended with an error, which stands in the terminal it ran in. Go on with setup.',
+    ],
+  ]) {
+    const h = harness(t)
+    const { enableScript, enableEnded } = linuxPaths(join(h.home, '..'))
+    const action = `Run \`sudo sh ${enableScript}\`.`
+    const at = new Date().toISOString()
+    stateAt(h, 'runtime', { status: 'needs_human', at, reason: 'One change is needed.', action })
+    mkdirSync(runDir(h.home), { recursive: true })
+    writeFileSync(enableScript, '')
+    assert.equal((await wait(h)).looks, 0, 'a script of an older Kovo does not say when it ends')
+    writeFileSync(enableEnded, '')
+    const out = await wait(h, look => look === 2 && writeFileSync(enableEnded, `${code}\n`))
+    assert.equal(out.looks, 2)
+    assert.equal(out.data.message, said)
+    assert.equal(out.data.next.command, SETUP)
+    await sameAsStatus(h, out)
+    assert.equal((await wait(h)).data.message, said, 'also when it was over before')
+    writeFileSync(enableEnded, '')
+    const byHand = await wait(h, () => writeFileSync(enableEnded, `${code}\n`), { args: [] })
+    const line = 'Kovo waits for the admin script that you run. Ctrl+C ends only this wait.\n'
+    assert.equal(byHand.stderr, line)
+  }
+})
+
+test('a test key for a vendor in the terminal of the user: they read that the agent goes on, and it boots the lab', async t => {
+  const h = harness(t)
+  stateAt(h, 'lab_boot')
+  mkdirSync(join(h.repo, '.kovo'))
+  const vendors = { stripe: { uses: ['checkout_sessions'] } }
+  writeFileSync(join(h.repo, '.kovo', 'lab.json'), JSON.stringify({ vendors }))
+  const use = ['lab', 'vendor', 'stripe', '--use', 'test', '--repo', h.repo]
+  const runner = async () => ({ code: 0, stdout: '', stderr: '' })
+  const agent = { promptVendorKey: async () => ({ kind: 'no_tty' }) }
+  const asked = await h.cli([...use, '--json'], { runner, setup: agent })
+  assert.equal(asked.envelope.status, 'needs_human')
+  assert.equal(asked.envelope.remediation[1].command, WAIT)
+  assert.match(asked.data.message, /--use test[^\n]*\n\nAgent: first write/)
+  const secret = 'sk_test_nobodymayseethis123'
+  let typed
+  const out = await wait(h, async look => {
+    if (look !== 2) return
+    const user = { promptVendorKey: async () => ({ kind: 'line', text: secret }) }
+    typed = await h.cli(use, { runner, setup: user })
+  })
+  assert.ok(typed.stdout.includes(GOES_ON), `${typed.stdout}${typed.stderr}`)
+  assert.equal(out.looks, 2)
+  assert.match(out.data.message, /^Stripe: recorded "test"\. /)
+  assert.ok(!out.stdout.includes(secret))
+  assert.equal(out.data.next.command, `kovo lab boot --repo ${h.repo} --json`)
+  writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
+  const booted = await h.cli(['lab', 'boot', '--json'], { runner })
+  assert.equal(booted.envelope.status, 'ok', booted.stdout)
+  assert.match((await wait(h)).data.message, /^There is nothing to wait for now\. /)
+})
+
+/** One scan with this end, as `kovo scan` and as `kovo wait` tell it. */
+async function toldTwice(t, end, code) {
+  const h = harness(t)
+  stateAt(h, null)
+  mkdirSync(join(h.home, 'labs'), { recursive: true })
+  const world = server({ [RUN]: runOf('waiting', { phase: 'review', candidates: [] }) })
+  world.runs[RUN].run.candidates = [{ id: PROJECT, origin: 'http://web:3000' }]
+  const lab = JSON.stringify({ projectId: PROJECT, origin: 'http://web:3000' })
+  writeFileSync(join(h.home, 'labs', `${labProjectName(h.repo)}.json`), lab)
+  const sleep = async () => void (world.runs[RUN] = end)
+  const args = ['--project', PROJECT, '--fail-on', 'low', '--budget', 'quick', '--json']
+  const scan = await h.cli(['scan', ...args], { ...online(world), sleep })
+  const again = await wait(h, undefined, { ...online(world), args: [RUN, '--json'], code })
+  return { scan, again }
+}
+
+test('a scan whose command was cut off: `kovo wait <run-id>` gives the answer the scan gives', async t => {
+  const paused = runOf('budget_paused', { spentUsd: 10, budgetUsd: 10 })
+  for (const [end, status, code] of [
+    [runOf('complete'), 'ok', 0],
+    [runOf('failed'), 'error', 1],
+    // Only `kovo scan` stops a build then.
+    [paused, 'needs_human', 0],
+  ]) {
+    const { scan, again } = await toldTwice(t, end, code)
+    assert.equal(scan.envelope.status, status, scan.stdout)
+    assert.equal(again.envelope.status, status)
+    const { modelKey, ...told } = again.data
+    assert.deepEqual({ ...told, export: null }, { ...scan.data, export: null })
+    assert.deepEqual(again.envelope.remediation, scan.envelope.remediation)
+  }
+})
+
+test('the wait without a run id ends with a scan that is over, pauses at its budget, or was over before', async t => {
+  const h = harness(t)
+  stateAt(h, null)
+  const world = server({ [RUN]: runOf('running') })
+  const at = online(world)
+  const over = await wait(h, look => look === 3 && (world.runs[RUN] = runOf('complete')), at)
+  assert.equal(over.looks, 3)
+  assert.match(over.data.message, new RegExp(`^Run ${RUN} passed`))
+  assert.equal(over.data.failOn, 'high', 'nobody asked for another level')
+
+  world.runs[RUN] = runOf('running')
+  const paused = runOf('budget_paused', { spentUsd: 25 })
+  const held = await wait(h, look => look === 2 && (world.runs[RUN] = paused), at)
+  assert.equal(held.data.hold.kind, 'budget_paused')
+  assert.match(held.envelope.remediation[0].command, /^kovo runs budget .* --resume --json$/)
+  assert.equal((await wait(h, undefined, at)).data.hold, undefined, 'the user has been asked')
+
+  // The scan was cut off, and what it had to say has not been said. Once.
+  cutOff(h)
+  world.runs[RUN] = runOf('complete')
+  const late = await wait(h, undefined, at)
+  assert.equal(late.data.failOn, 'low')
+  assert.deepEqual(late.data.budget, { kind: 'preset', preset: 'quick', usd: 10 })
+  assert.match((await wait(h, undefined, at)).data.message, /^There is nothing to wait for now\. /)
+})
+
+test('a scan that was cut off before it began, and a run that somebody made in the dashboard', async t => {
+  const h = harness(t)
+  stateAt(h, null)
+  const world = server({ [RUN]: runOf('waiting', { phase: 'review' }) })
+  const at = online(world)
+  assert.match((await wait(h, undefined, at)).data.message, /^There is nothing to wait for now/)
+  cutOff(h)
+  const looksAt = async args => h.cli(['wait', ...args, '--json'], at)
+  for (const args of [[], [RUN]]) {
+    const out = await looksAt(args)
+    assert.equal(out.envelope.status, 'error', out.stdout)
+    assert.match(out.data.message, /has not begun: the `kovo scan` that made it was cut off/)
+    assert.equal(out.envelope.remediation[0].command, `kovo runs stop ${RUN} --json`)
+  }
+})
+
+test('two at once: it ends at the first that needs the agent, and says what goes on', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' })
+  const world = server({ [RUN]: runOf('running'), [OTHER_RUN]: runOf('running', {}, OTHER_RUN) })
+  const at = online(world)
+  const scan = await wait(h, look => look === 2 && (world.runs[RUN] = runOf('complete')), at)
+  assert.match(scan.data.message, new RegExp(`^Run ${RUN} passed.* Not over yet: Starting Kovo:`))
+  assert.ok(scan.data.message.includes(`and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.`))
+  assert.deepEqual(scan.data.stillGoingOn, [
+    { kind: 'setup', onUser: false, step: 'start' },
+    { kind: 'scan', onUser: false, runId: OTHER_RUN },
+  ])
+  assert.equal(scan.envelope.remediation.at(-1).command, WAIT)
+
+  const result = { kind: 'error', reason: 'The disk is full.', fixes: [] }
+  const setup = await wait(h, () => job(h, 'start', { kind: 'start' }, { result }), at)
+  assert.match(
+    setup.data.message,
+    /^Starting Kovo failed: The disk is full\. .*Not over yet: the scan/,
+  )
+  assert.equal(setup.data.next.command, SETUP)
+  assert.equal(setup.envelope.remediation.at(-1).command, WAIT)
+})
+
+test("Kovo's server goes away, or the run does: the wait ends and says so", async t => {
+  const h = harness(t)
+  stateAt(h, null)
+  h.setup.checkHealth = async () => ({ ok: !world.gone, status: world.gone ? 0 : 200 })
+  const world = server({ [RUN]: runOf('running') })
+  const at = online(world)
+  const goes = async look => void (look === 2 && (world.gone = true))
+  const out = await wait(h, goes, at)
+  assert.equal(out.looks, 2)
+  const said = new RegExp(`^Kovo's server went away while run ${RUN} was at work.*ECONNREFUSED`)
+  assert.match(out.data.message, said)
+  assert.deepEqual(out.data.live, { kind: 'down' })
+  assert.equal(out.data.next.command, SETUP)
+
+  world.gone = false
+  let looks = 0
+  const sleep = async () => void goes((looks += 1))
+  const one = await h.cli(['wait', RUN, '--json'], { ...at, sleep })
+  assert.equal(one.envelope.status, 'error')
+  assert.match(one.data.message, said)
+  assert.equal(one.envelope.remediation[0].command, SETUP)
+
+  world.gone = false
+  const deleted = await wait(h, () => void delete world.runs[RUN], at)
+  assert.match(deleted.data.message, /^Kovo has nothing more on run .*: Run not found/)
+})
+
+test('a person sees the lines that setup and a scan have', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' })
+  const world = server({ [RUN]: runOf('running') })
+  const verify = () => (world.runs[RUN] = runOf('running', { phase: 'verification' }))
+  const ready = { kind: 'ready', origin: URL_, note: null }
+  const out = await wait(
+    h,
+    look => {
+      if (look === 2) verify()
+      if (look === 4) job(h, 'start', { kind: 'start' }, { result: ready })
+    },
+    { ...online(world), args: [] },
+  )
+  assert.deepEqual(out.stderr.trim().split('\n'), [
+    `[kovo] ${RUN.slice(0, 8)} investigation/running`,
+    '[kovo] Starting Kovo (about 5 minutes the first time, mostly loading the images; faster later)',
+    '   loading images',
+    `[kovo] ${RUN.slice(0, 8)} verification/running`,
+    'ok [3/7] Starting Kovo - 0 s',
+  ])
+  assert.match(out.stdout, /^Starting Kovo is done\. Not over yet: the scan .* Next: kovo setup\n$/)
 })

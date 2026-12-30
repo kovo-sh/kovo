@@ -478,9 +478,9 @@ esac
     const busyOnPath = envelope(await npxAgain(t, home, RELEASE, ['setup', '--json'], known))
     lock.release()
     assert.deepEqual([busy.status, busy.exitCode], ['needs_human', 0])
-    assert.equal(busy.remediation[0].command, `${FULL} status --json`)
+    assert.equal(busy.remediation[0].command, `${FULL} wait --json`)
     assert.equal(busy.data.cli.kind, 'unchanged')
-    assert.equal(busyOnPath.remediation[0].command, 'kovo status --json')
+    assert.equal(busyOnPath.remediation[0].command, 'kovo wait --json')
     assert.deepEqual(busyOnPath.warnings, [], 'nothing was done and nothing is to be said')
 
     // npm empties its cache; a new terminal finds `kovo`.

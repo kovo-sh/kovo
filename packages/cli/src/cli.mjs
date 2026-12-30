@@ -25,7 +25,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  wait      Wait until you have signed in to OpenRouter or typed the key
+  wait      Wait until setup, the lab, a scan or a step of yours is over
   lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
@@ -196,15 +196,21 @@ setup is complete or needs you, or with Ctrl+C, and changes nothing.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   wait: {
-    options: { json: bool },
+    options: { ...DIR, ...CONN, json: bool },
     load: () => import('./wait.mjs'),
-    run: ({ cmdWait }, ctx, flags, overrides) => cmdWait(ctx, flags, overrides.setup),
-    help: `Usage: kovo wait [--json]
+    run: ({ cmdWait }, ctx, flags, overrides, _argv, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
+    positionals: 1,
+    help: `Usage: kovo wait [<run-id>] [--json]
 
-Wait until you have signed in to OpenRouter, or typed the key in your own terminal. It ends when the key is there,
-when it was refused, and when the sign-in link has ended (after 15 minutes); with nothing to wait for, at once. It starts and
-changes nothing: you can stop it at any time, and several can wait at once.
-With --json, the envelope is that of \`kovo status --json\`, with what happened and the next command. It prints nothing before.`,
+Wait for what is going on now: a step of setup at work, the start of a lab, a scan with the judging after it, and what only you can
+do (sign in to OpenRouter or type the key, the Windows permission, a restart, the admin script, a vendor's key in your own terminal).
+It ends at the first of them that is over, failed or asks something, and names what still goes on; with nothing to wait for, at
+once. With a run id it waits for that scan only.
+It has no time limit, and starts and changes nothing: you can stop it at any time, and several can wait at once. When Kovo's server
+goes away while a scan runs, it ends and says so.
+With --json, the envelope is that of \`kovo status --json\`, or after a scan that of \`kovo scan --json\`. It prints nothing before.
+
+Options: --url <url>, --token <hex>, --dir <path>`,
   },
   lab: {
     subcommands: {
