@@ -40,7 +40,7 @@ function asAdded({ handle, tenantRef, privilege }) {
   return labels.length === 0 ? handle : `${handle} (added as ${labels.join(', ')})`
 }
 
-/** Each fact's name with every value it has. @param {AppFact[]} facts @returns {Map<string, string>} */
+/** Each fact's name with every value it has. @param {readonly AppFact[]} facts @returns {Map<string, string>} */
 function valuesByName(facts) {
   /** @type {Map<string, string[]>} */
   const values = new Map()
