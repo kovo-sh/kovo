@@ -24,6 +24,7 @@ import {
   stageOutboundHeaders,
 } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
+import { frozenForkSourceKey } from './broker-jar-seed.ts'
 import { isJarBudgetExhausted } from './broker-jar-policy.ts'
 import { runScopeKey } from './broker-jar-scope.ts'
 import {
@@ -51,6 +52,9 @@ import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
+import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
+import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { mintRedirectHopArmIdentity } from './broker-arm-identity.ts'
@@ -66,6 +70,8 @@ type H1Options = Parameters<RequestBroker['executePreparedHttp']>[4]
 
 /** H1 hop state: the shared exchange state plus the redirect-following hop fields. */
 interface H1HopState extends ExchangeHopState {
+  /** The request target as asked for, before `hostOmitCredentialAtoms` took a query credential off it. */
+  readonly askedPathAndQuery: string
   signal: AbortSignal
   followRedirects: boolean
   redirectOrigins: Set<string>
@@ -102,12 +108,15 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
    */
   protected h1ExchangeHooks(
     preparedInput: PreparedHttp | null,
-    req: BrokerHttpRequest,
+    asked: BrokerHttpRequest,
     grant: Grant,
     options: H1Options,
   ): ExchangeHooks {
+    const req = withoutOmittedQuery(asked)
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
+      askedPathAndQuery: asked.pathAndQuery,
+      livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
       isCrossSiteHop: false,
       redirectPaths: [],
@@ -269,6 +278,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     return {
       'request-admission': () => {
         s.prepared = preparedInput ?? this.prepareHttpRequest(req, grant)
+        const why = atomOmissionRefusal(req, preparedInput !== null)
+        if (why === null) return
+        s.url = s.prepared.url
+        s.activeMethod = req.method
+        deny(`Credential omission refused: ${why}; no request was sent.`)
       },
       'auth-mutation': async ctx => {
         await this.applyAuthMutationIfNeeded(s.prepared, req, grant, boundSignal(ctx))
@@ -287,8 +301,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           maxRps: s.maxRps,
           timeoutMs: s.timeoutMs,
         } = prepared)
+        // A hop that leaves credentials out leaves them out of the login its source session rides, never another one.
+        const source =
+          req.hostOmitCredentialAtoms === undefined ? undefined : req.frozenForkFromJarId
         s.effectivePersona = await this.resolveEffectivePersonaHeaders(
-          req,
+          source === undefined ? req : { ...req, session: source },
           grant,
           s.initialOrigin,
           s.personaHandle,
@@ -299,8 +316,10 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         )
         s.personaHeaders = s.effectivePersona.personaHeaders
         s.url = new URL(prepared.url.href)
-        s.jar = this.getOrCreateSessionJar(req, grant)
+        s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
 
+        // Its own answer is the evidence: the page a redirect leads to is another request.
+        if (req.hostOmitCredentialAtoms !== undefined) s.followRedirects = false
         s.started = this.now()
         s.deadline = s.wireDeadline.arm(s.signal, s.timeoutMs)
         s.redirectOrigins = new Set<string>([s.url.origin])
@@ -509,6 +528,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     s.csrfCarriers = mergeCsrfWireCarriers(s.csrfCarriers, bound.carriers)
     s.csrfWireBinding = bound.wireBinding
     s.vaultHeaderNames = bound.vaultHeaderNames
+    this.withholdAtoms(s, req, grant)
 
     s.wireCredentialProvenance = buildWireCredentialProvenance({
       outboundHeaders,
@@ -522,6 +542,60 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       authMutated: Boolean(req.authMutation),
       ephemeralObservedAuth: s.prepared.ephemeralObservedAuth,
     })
+  }
+
+  /**
+   * The request whose jar `req` rides. A source session that was never set a cookie holds no jar to fork, and its own
+   * hops carry vault credentials alone: a hop that leaves one of those out rides the plain frozen session instead.
+   */
+  private jarRequestOf(req: BrokerHttpRequest, grant: Grant): BrokerHttpRequest {
+    if (req.hostOmitCredentialAtoms === undefined) return req
+    const holdsJar = (source: BrokerHttpRequest): boolean =>
+      this.sessionJars.has(frozenForkSourceKey(source, grant) ?? '')
+    // A first hop inside a lab fork may clone the live source jar (`jarSeedOf`).
+    const { forkDial: _dial, ...live } = req
+    if (holdsJar(req) || holdsJar(live)) return req
+    const { frozenForkFromJarId: _source, ...plain } = req
+    return plain
+  }
+
+  /** Take the credentials `hostOmitCredentialAtoms` names off the finished hop, after the binder read them. */
+  private withholdAtoms(s: H1HopState, req: BrokerHttpRequest, grant: Grant): void {
+    const omit = req.hostOmitCredentialAtoms
+    if (omit === undefined) return
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const { outboundHeaders } = s
+    const left = withheldAtomsOf(omit, {
+      atoms: wireCredentialAtomsOf(this.wireAuthCustody, runKey, {
+        ...{ outboundHeaders, attestedHeaderNames: s.vaultHeaderNames },
+        url: new URL(s.askedPathAndQuery, s.url),
+        secrets: [...s.secrets, ...this.getRegisteredSecrets(runKey), ...s.extraSecrets],
+        ...{ vault: { kind: 'no_vault_credential' }, jar: { kind: 'other' } },
+      }),
+      cookies: s.cookies,
+      cookieHeader: headerCI(outboundHeaders, 'cookie'),
+    })
+    if (left.kind === 'refused')
+      return this.denyH1Hop(
+        s,
+        req,
+        grant,
+        `Credential omission refused: ${left.why}; no request was sent.`,
+      )
+    for (const name of Object.keys(outboundHeaders)) {
+      const lower = name.toLowerCase()
+      if (left.headerNames.has(lower) || lower === 'cookie') delete outboundHeaders[name]
+    }
+    if (left.cookieHeader !== null)
+      this.setOutboundHeader(outboundHeaders, 'Cookie', left.cookieHeader)
+    s.vaultHeaderNames = s.vaultHeaderNames.filter(name => !left.headerNames.has(name))
+    s.cookies = left.cookies
+    if (s.hopCookieLineage) s.hopCookieLineage = { ...s.hopCookieLineage, binding: left.cookies }
+    s.jarSnapshot = null
+    const mirrored = s.csrfWireBinding?.mirroredCookie ?? null
+    if (s.csrfWireBinding && mirrored !== null && !left.cookies.mergedCookies.has(mirrored))
+      s.csrfWireBinding = { ...s.csrfWireBinding, mirroredCookie: null }
+    s.livenessAblatedAtomHmac = left.livenessAblatedAtomHmac
   }
 
   /**
@@ -660,6 +734,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         this.observeExchangeResponse(s, req, grant)
       },
       'session-refresh': async ctx => {
+        // The refusal of a hop that left a credential out says nothing about the persona's own session.
+        if (req.hostOmitCredentialAtoms !== undefined) return
         // Before the session is blamed: the app may only refuse a credential it does not expect there.
         if (await this.askCredentialPlace(s, req, grant, options)) {
           const again = { ...s.prepared, secrets: this.collectRequestSecrets(req, grant) }
@@ -699,6 +775,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         }
       },
       'cookie-jar-capture': () => {
+        // Nor does a cookie it sets or clears: the frozen jar absorbs none, and no custody ledger records it.
+        if (req.hostOmitCredentialAtoms !== undefined) return
         this.captureExchangeJar(s, grant, s.activeMethod, s.hopBody ?? s.activeBody)
       },
       'redirect-follow': ctx => this.followH1Redirect(s, ctx, req, grant, options),

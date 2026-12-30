@@ -1,17 +1,22 @@
-// A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`, `securetoken`)
-// as recorded in `tests/fixtures/firebase-expected.json`, so an app that signs its users in with Firebase runs without a
-// Google account. The app keeps calling Google's host names; the lab leads them here, with a certificate the app trusts.
-// Any other address answers 404. Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and
+// A strict Firebase sign-in service for a Kovo lab: it answers the calls of the real one (`identitytoolkit`,
+// `securetoken`) as recorded in `tests/fixtures/firebase-expected.json`, so an app that signs its users in with
+// Firebase runs without a Google account. The app keeps calling Google's host names; the lab leads them here, with a
+// certificate the app trusts. Mailed links open a page of its own on the project's `authDomain`. Any other address
+// answers 404, or goes to the lab's stand-in for Google where the host is shared with it (`hosts.mjs`): this file is
+// the one place that splits them. Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and
 // answers, never a key, a password, a token or an address.
 import { mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { createAccountCalls } from './accounts.mjs'
+import { ACTION_PATH, createActionPage } from './action-page.mjs'
 import { createAdministrator } from './administrator.mjs'
 import { noWebKey, Refusal, wrongWebKey } from './answers.mjs'
 import { certificateOf } from './certificate.mjs'
 import { createCodes } from './codes.mjs'
 import { createGoogle } from './google.mjs'
+import { handOn } from './hand-on.mjs'
+import { SHARED_HOSTS } from './hosts.mjs'
 import { openKeys } from './keys.mjs'
 import { createSessions } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
@@ -38,6 +43,8 @@ const TOKEN_KEYS_PATH = '/robot/v1/metadata/x509/securetoken@system.gserviceacco
 /**
  * @typedef {{ url: URL, headers: import('node:http').IncomingHttpHeaders, body: string }} Asked
  * @typedef {{ call: string, answer: (asked: Asked) => object | Promise<object> }} Route `call`: its name in the log
+ * @typedef {{ call: string, status: number, code: string, headers: import('node:http').OutgoingHttpHeaders,
+ *   body: string | Buffer }} Answer
  */
 
 /** @param {string} body */
@@ -51,13 +58,14 @@ function json(body) {
 
 /** Google's answers are for pages of any origin; no cookie takes part in them. */
 const FOR_ANY_PAGE = { 'access-control-allow-origin': '*' }
+const NOT_KEPT = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 const PREFLIGHT = { ...FOR_ANY_PAGE, 'access-control-allow-methods': 'GET, POST', 'access-control-allow-headers': '*' }
 
 /** @param {{ settings: import('./settings.mjs').Settings, now: () => number, log: (line: string) => void }} lab */
 function createRoutes({ settings, now, log }) {
   const dir = settings.dataDir
   mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const keys = openKeys({ dir, project: settings.project })
+  const keys = openKeys(settings)
   const store = openStore(dir, () => firstUsers(settings.accounts, now()))
   const sessions = createSessions({ keys, store, now })
   const codes = createCodes({ settings, keys, store, now, log })
@@ -99,7 +107,7 @@ function createRoutes({ settings, now, log }) {
     return call && { call: `admin accounts:${name}`, answer: asAdministrator(project, call) }
   }
 
-  /** The hosts this server stands in for. @type {Record<string, (method: string, path: string) => Route | undefined>} */
+  /** The hosts this server stands in for. @type {Record<string, (method: string, path: string, body: string) => Route | undefined>} */
   const hosts = {
     'identitytoolkit.googleapis.com': (method, path) => {
       if (method === 'GET') return path === '/v1/projects' ? aboutProject : undefined
@@ -119,19 +127,19 @@ function createRoutes({ settings, now, log }) {
       method === 'POST' && path === '/v1/token'
         ? { call: 'token', answer: withWebKey(({ body }) => sessions.renew(new URLSearchParams(body))) }
         : undefined,
-    'oauth2.googleapis.com': (method, path) =>
-      method === 'POST' && path === '/token'
+    'oauth2.googleapis.com': (method, path, body) =>
+      method === 'POST' && path === '/token' && (settings.googleStandIn === null || administrator.asksAsAccount(new URLSearchParams(body)))
         ? { call: 'access token', answer: ({ body }) => administrator.accessToken(new URLSearchParams(body)) }
         : undefined,
   }
-  return hosts
+  return { hosts, actionPage: createActionPage({ settings, keys, calls }) }
 }
 
 /** @param {import('node:http').IncomingMessage} req */
 async function readBody(req) {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
-  return Buffer.concat(chunks).toString('utf8')
+  return Buffer.concat(chunks)
 }
 
 /**
@@ -140,42 +148,78 @@ async function readBody(req) {
  */
 export async function startLabFirebase({ settings, now = Date.now, log = console.log }) {
   const { host, port, certFile, keyFile } = settings.listen
-  const hosts = createRoutes({ settings, now, log })
+  const { hosts, actionPage } = createRoutes({ settings, now, log })
 
-  /** @param {import('node:http').IncomingMessage} req @returns {Promise<{ call: string, status: number, body: object | null, code: string }>} */
+  /** @param {string} call @param {number} status @param {string} code @param {object} body @returns {Answer} */
+  const jsonAnswer = (call, status, code, body) => {
+    const headers = { ...FOR_ANY_PAGE, ...NOT_KEPT, 'content-type': 'application/json; charset=UTF-8' }
+    return { call, status, code, headers, body: JSON.stringify(body) }
+  }
+  /** @type {Answer} */
+  const nothing = {
+    call: 'unknown',
+    status: 404,
+    code: 'NOT_FOUND',
+    headers: { ...FOR_ANY_PAGE, ...NOT_KEPT, 'content-type': 'text/html; charset=UTF-8' },
+    body: '<!DOCTYPE html><title>Error 404 (Not Found)</title><p>Not found.</p>\n',
+  }
+  /** @type {Answer} */
+  const preflight = { call: 'preflight', status: 204, code: 'OK', headers: PREFLIGHT, body: '' }
+
+  /** The path as Google reads it, or null. @param {URL} url */
+  function pathOf(url) {
+    try {
+      return decodeURIComponent(url.pathname)
+    } catch (error) {
+      if (error instanceof URIError) return null
+      throw error
+    }
+  }
+
+  /** @param {string} call @param {() => Promise<Answer>} answer @returns {Promise<Answer>} */
+  async function orFailure(call, answer) {
+    try {
+      return await answer()
+    } catch (error) {
+      if (error instanceof Refusal) return jsonAnswer(call, error.status, error.code, error.body())
+      log(`lab-firebase call=${JSON.stringify(call)} failed: ${error instanceof Error ? error.message : String(error)}`)
+      return jsonAnswer(call, 500, 'INTERNAL_ERROR', { error: { code: 500, message: 'INTERNAL_ERROR', status: 'INTERNAL' } })
+    }
+  }
+
+  /** @param {import('node:http').IncomingMessage} req @returns {Promise<Answer>} */
   async function answerTo(req) {
     const name = String(req.headers.host).toLowerCase().replace(/:\d+$/, '')
     const target = `https://${name}${req.url}`
     const url = URL.canParse(target) ? new URL(target) : null
-    let route
-    try {
-      if (url !== null && Object.hasOwn(hosts, name) && (req.method === 'GET' || req.method === 'POST'))
-        route = hosts[name](req.method, decodeURIComponent(url.pathname))
-    } catch (error) {
-      if (!(error instanceof URIError)) throw error
+    const raw = await readBody(req)
+    const body = raw.toString('utf8')
+    const isPreflight = req.method === 'OPTIONS'
+    const method = String(isPreflight ? req.headers['access-control-request-method'] : req.method)
+    const path = url === null ? null : pathOf(url)
+    const isAsked = url !== null && path !== null && ['GET', 'POST'].includes(method)
+    if (isAsked && name === settings.authDomain && path === ACTION_PATH && !isPreflight) {
+      const form = method === 'POST' ? new URLSearchParams(body) : null
+      return orFailure('action page', async () => {
+        const { status, code, headers, text } = await actionPage(url, form)
+        return { call: 'action page', status, code, headers: { ...NOT_KEPT, ...headers }, body: text }
+      })
     }
-    const body = await readBody(req)
-    if (url === null || route === undefined) return { call: 'unknown', status: 404, body: null, code: 'NOT_FOUND' }
-    try {
-      return { call: route.call, status: 200, body: await route.answer({ url, headers: req.headers, body }), code: 'OK' }
-    } catch (error) {
-      if (error instanceof Refusal) return { call: route.call, status: error.status, body: error.body(), code: error.code }
-      log(`lab-firebase call=${JSON.stringify(route.call)} failed: ${error instanceof Error ? error.message : String(error)}`)
-      return { call: route.call, status: 500, body: { error: { code: 500, message: 'INTERNAL_ERROR', status: 'INTERNAL' } }, code: 'INTERNAL_ERROR' }
-    }
+    const route = isAsked && Object.hasOwn(hosts, name) ? hosts[name](method, path, body) : undefined
+    const { googleStandIn } = settings
+    if (route === undefined && googleStandIn !== null && SHARED_HOSTS.includes(name))
+      return orFailure('handed on', async () => ({ call: 'handed on', code: '-', ...(await handOn(googleStandIn, req, raw)) }))
+    if (isPreflight) return preflight
+    if (route === undefined || url === null) return nothing
+    const { call, answer } = route
+    return orFailure(call, async () => jsonAnswer(call, 200, 'OK', await answer({ url, headers: req.headers, body })))
   }
 
   const server = https.createServer({ cert: readFileSync(certFile), key: readFileSync(keyFile) }, (req, res) => {
-    if (req.method === 'OPTIONS') {
-      res.writeHead(204, PREFLIGHT).end()
-      return
-    }
     answerTo(req).then(
-      ({ call, status, body, code }) => {
-        log(`lab-firebase call=${JSON.stringify(call)} status=${status} code=${JSON.stringify(code)}`)
-        const type = body === null ? 'text/html; charset=UTF-8' : 'application/json; charset=UTF-8'
-        res.writeHead(status, { ...FOR_ANY_PAGE, 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
-        res.end(body === null ? '<!DOCTYPE html><title>Error 404 (Not Found)</title><p>Not found.</p>\n' : JSON.stringify(body))
+      ({ call, status, code, headers, body }) => {
+        if (call !== preflight.call) log(`lab-firebase call=${JSON.stringify(call)} status=${status} code=${JSON.stringify(code)}`)
+        res.writeHead(status, headers).end(body)
       },
       error => {
         log(`lab-firebase request broke off: ${error instanceof Error ? error.message : String(error)}`)

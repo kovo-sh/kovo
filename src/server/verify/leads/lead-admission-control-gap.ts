@@ -1,6 +1,6 @@
 /**
  * The `control_gap` admit class: a kernel-rejected attempt that lacks only a control the prover never sent (an anonymous
- * request, a privileged baseline, a before-read), whose effect the host sealed all the same. The missing control keeps it
+ * request, a privileged baseline, a before-read) or got its own choreography wrong (`missing_exchange`), whose effect the host sealed all the same. The missing control keeps it
  * out of Tier 1; the sealed effect is what a blind reviewer argues (Tier 2, advisory).
  *
  * Only an access-control claim on state is promoted: a changed row or a disclosed mint says nothing about whether an
@@ -16,6 +16,7 @@ import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
+import { isAttemptDefect } from './reject-lattice.ts'
 import { factScopeOf } from '../policy-corroboration/verdict-facts-shared.ts'
 import {
   decodedRequestOf,
@@ -76,14 +77,16 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
 
 /**
  * The class a rejected attempt is selected under: its own, or `control_gap` when only a control, a host input or a
- * conclusive answer was missing (`flash_suppliable`, `glue`, `inconclusive`). A refutation or a tainted capsule never is.
+ * conclusive answer was missing (`flash_suppliable`, `glue`, `inconclusive`), or the code names a defect of the attempt
+ * itself (`isAttemptDefect`). A code that shows the target safe or the actor entitled, or a tainted capsule, never is.
  */
 export function selectionClassOf(
   s: KernelInputSnapshotV1,
   probe: KisFact,
   cls: LeadRejectClass,
+  code: string,
 ): LeadRejectClass {
-  if (cls === 'refuted' || cls === 'integrity' || isLeadAdmitClass(cls)) return cls
+  if (isLeadAdmitClass(cls) || !isAttemptDefect(cls, code)) return cls
   const oracle = kisOracleIdentityOf(s)
   if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state') return cls
   const effect = controlGapEffectOf(s, probe)

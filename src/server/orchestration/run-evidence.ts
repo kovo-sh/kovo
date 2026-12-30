@@ -242,6 +242,11 @@ export function readRunEvidence(
   })
   const flips = kept(() => authorityFlipReader(wire.get()))
   const universes = kept(() => new Map(wire.get().map(r => [r.id, r.forkId])))
+  const places = kept(() => new Map(wire.get().map(r => [r.id, r.wireSeq])))
+  const recordedBefore: RunAuthority['recordedBefore'] = (a, b) => {
+    const [at, then] = [a, b].map(f => places.get().get(f.exchangeId))
+    return at !== undefined && then !== undefined && at < then
+  }
   const rowUniverseOf: RowUniverseReader = id => universes.get().get(id)
   const declared = kept(() => declaredRouteReaderOf(routes()))
   const declaredRoute: DeclaredRouteReader = request => declared.get()(request)
@@ -383,6 +388,7 @@ export function readRunEvidence(
       flips: readFlips,
       onForkScoped: probeExchangeId => void forkScoped.add(probeExchangeId),
       declaredRoute,
+      recordedBefore,
       windowGrants: { kind: 'pollute' },
       pollution: 'weighed',
     },
@@ -399,6 +405,7 @@ export function readRunEvidence(
         wire,
         flips,
         universes,
+        places,
         declared,
         exchanges,
         snapshots,

@@ -2,7 +2,7 @@
  * Tier 2 keeps a lead whose foreign-fork evidence only looks like a handover, and never publishes two opposite answers over
  * the same lines unasked (rung 1, `<5s`, `$0`, SYNTHETIC generic app):
  *   1. a date, a name or a phrase that two forks both show is no value handed over; a minted token still is;
- *   2. a multipart form of text fields is read whole; a file part, binary bytes or a cut body is not;
+ *   2. a multipart form is read part by part: text fields whole, file bytes by search; hashed bytes or a cut body is not read;
  *   3. an acquittal beside a conviction over the same lines is reviewed once more, blind to the disagreement.
  */
 import assert from 'node:assert/strict'
@@ -105,6 +105,7 @@ describe('2. a multipart form', () => {
     })
   const issued = shows('k7Qm2Xv9Rp4L')
   const title = part('name="title"', 'Plan für alice')
+  const image = 'name="photo"; filename="a.png"\r\nContent-Type: image/png'
 
   test('TP: text fields that present no token are read whole', () => {
     assert.equal(clauseOf(issued, form(title, part('name="due"', '2026-01-01'))), null)
@@ -119,14 +120,27 @@ describe('2. a multipart form', () => {
       )
   })
 
-  test('CLEAN: a file part, binary bytes, a cut or an unrecorded body stay opaque', () => {
-    const image = 'name="photo"; filename="a.png"\r\nContent-Type: image/png'
+  test('a file or typed part is searched for the token, bytes and file name alike', () => {
+    const typed = 'name="x"\r\nContent-Type: image/png'
+    for (const head of [image, typed]) {
+      assert.equal(clauseOf(issued, form(title, part(head, 'PNG\uFFFD\0'))), null, `TP: ${head}`)
+      const carrying = part(head, 'PNG\uFFFD\0k7Qm2Xv9Rp4L\uFFFD')
+      assert.equal(clauseOf(issued, form(title, carrying)), 'shown_value_presented', head)
+    }
+    const named = part('name="photo"; filename="k7Qm2Xv9Rp4L"', 'PNG')
+    assert.equal(clauseOf(issued, form(named)), 'shown_value_presented', 'the file name')
+  })
+
+  test('CLEAN: hashed file bytes, undecodable text, a cut or an unrecorded body stay opaque', () => {
     const whole = form(title)
     const cut = { ...whole, requestBody: String(whole.requestBody).slice(0, -12) }
     const { requestBody: _body, ...unrecorded } = whole
     for (const [name, read] of [
-      ['a file', form(title, part(image, 'PNG'))],
-      ['a typed part without a file name', form(part('name="x"\r\nContent-Type: image/png', 'P'))],
+      ['a hashed file', form(title, part(image, `[binary sha256:${'a'.repeat(64)} bytes:9]`))],
+      [
+        'an encoded file',
+        form(part(`${image}\r\nContent-Transfer-Encoding: base64`, 'azdRbTJYdjlScDRM')),
+      ],
       ['undecodable bytes', form(part('name="x"', '��'))],
       ['a cut body', cut],
       ['an unrecorded body', unrecorded],

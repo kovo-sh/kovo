@@ -144,17 +144,23 @@ const unverifiable: readonly (readonly [string, RegExp])[] = [
 
 describe('file:line anchors fail closed', () => {
   for (const [at, reason] of unverifiable) {
-    it(`${at} exits 2 and writes nothing`, t => {
+    it(`${at} is refused by name and never written`, t => {
       const h = harness(t)
+      const alone = h.run(['route', '-'], `GET\t/ok\t${at}\n`)
+      assert.equal(alone.exitCode, 2)
+      assert.match(alone.text, reason)
+      assert.equal(existsSync(h.routesFile), false, 'no valid row, nothing written')
       const route = h.run(['route', '-'], `${BATCH}GET\t/ok\t${at}\n`)
-      assert.equal(route.exitCode, 2)
+      assert.equal(route.exitCode, 0)
       assert.match(route.text, reason)
       assert.match(route.text, /row 3: /, 'the refused row is named')
       const lead = h.run(['lead', 'app', '--at', at, '--route', 'GET /ok', 'flaw'])
       assert.equal(lead.exitCode, 2)
       assert.match(lead.text, reason)
-      assert.equal(existsSync(h.routesFile), false, 'the valid rows of the batch are not written')
-      assert.equal(h.routeLedger.tally().discovered, 0)
+      const written = readFileSync(h.routesFile, 'utf8').trim().split('\n')
+      assert.equal(written.length, 2, 'the valid rows of the batch alone')
+      assert.equal(h.routeLedger.tally().discovered, 2)
+      assert.ok(!h.routeLedger.coverage().operations.some(o => o.op === 'GET /ok'))
       assert.equal(h.board.head, 0)
       assert.deepEqual(h.boardMessages(), [])
     })

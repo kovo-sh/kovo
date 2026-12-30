@@ -7,6 +7,7 @@
  *   - another persona was answered a different document for the same request.
  * A read addressed by a query alone, or by the persona's own id, counts when its root record states the persona's own
  * identity (`selfReadAddressOf`); one a query addressed must also have been answered so to nobody else.
+ * So does the answer that signed the persona in (`sign-in-answer.ts`), shown without the request that carried its secret.
  * One read per request. A fork's state may have moved since it was copied, so the probe's own universe is preferred, then
  * the live target, then any other fork; within one, broker record order.
  */
@@ -26,6 +27,7 @@ import {
   selfReadAddressOf,
   standaloneRecordsOf,
 } from './prober-recipient.ts'
+import { isSignInAnswer } from './sign-in-answer.ts'
 
 /** The whole request, its query in name order: one endpoint may multiplex many calls told apart by their body. */
 const requestKeyOf = (f: KisFact): string => {
@@ -103,8 +105,12 @@ function identityReadsOf(
     .filter(f => f.actorPersona === persona)
     .toSorted((a, b) => universeRankOf(probe, a) - universeRankOf(probe, b))
   for (const read of mine) {
-    const key = requestKeyOf(read)
-    if (!picked.has(key) && isSelfRead(read)) picked.set(key, read)
+    const isSignIn = isSignInAnswer(snapshot, persona, read)
+    const { requestBody: _sent, ...answered } = read
+    // One sign-in per endpoint, whatever each request sent.
+    const shown = isSignIn ? answered : read
+    const key = requestKeyOf(shown)
+    if (!picked.has(key) && (isSignIn || isSelfRead(read))) picked.set(key, shown)
   }
   return [...picked.values()]
 }

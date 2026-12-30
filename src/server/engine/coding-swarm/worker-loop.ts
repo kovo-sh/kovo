@@ -85,6 +85,7 @@ import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
+import { ownOpenWorkOf } from './worker-open-work.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { WorkerShellHealth } from './shell-health.ts'
@@ -385,7 +386,7 @@ class MinimalCodingWorker {
             e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
           )
           if (unread) this.counter('board.read_before_finish')
-          const warning = this.turnShape.endWarning()
+          const warning = this.turnShape.endWarning(() => ownOpenWorkOf(this.o))
           if (warning !== null) {
             this.counter('llm.text_only_warning')
             const metadata = { textOnlyWarning: true }

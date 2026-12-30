@@ -360,5 +360,6 @@ export function renderWorkerEvents(b: RootEventPush): string {
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
     `frontier ${JSON.stringify(b.frontier)}`,
+    ...(b.gapDigest === null ? [] : [b.gapDigest]),
   ].join('\n')
 }

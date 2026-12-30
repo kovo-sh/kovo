@@ -436,9 +436,18 @@ const rejectedWith = (code: string): KernelInputSnapshotV1 => {
   }
 }
 
-test('Tier 2 FP: an intervening hop abstains its own round', () => {
-  const polluted = rejectedWith('wire_rbac_intervening_hop')
-  const settled = thinWireEffectOf(polluted, WIRE_ONLY)
+test('Tier 2: the bare code of an intervening hop pollutes nothing, and the hop itself does when it is a grant', () => {
+  const s = rejectedWith('wire_rbac_intervening_hop')
+  assert.equal(thinWireEffectOf(s, WIRE_ONLY).kind, 'live_effect')
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)!
+  const grant = {
+    ...probe,
+    ...{ exchangeId: 'grant', seq: null, sentOrder: null, doneOrder: null, method: 'POST' },
+    ...{ path: '/api/shares', status: 201, actorPersona: 'granter' },
+    requestBody: JSON.stringify({ to: probe.actorPersona }),
+    isShareOrGrantMutation: true,
+  }
+  const settled = thinWireEffectOf({ ...s, facts: [...s.facts, grant] }, WIRE_ONLY)
   assert.equal(settled.kind === 'refused' && settled.reason, 'intervening_state_pollution')
 })
 

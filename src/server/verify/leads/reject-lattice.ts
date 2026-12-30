@@ -152,8 +152,12 @@ export function isProveSandboxMisuseCode(code: string): code is ProveSandboxMisu
 /** Shared-object reject that is `refuted` unless paired with a same-object host `anon -> 401/403` witness. */
 const VICTIM_ANCHOR_PUBLIC_OR_SHARED = 'victim_anchor_public_or_shared'
 
-/** A privileged writer's stored script: `refuted` unless the host sealed it running in a higher-ranked viewer's browser. */
-const STORED_PRIVILEGED_WRITER = 'xss_stored_privileged_writer'
+/**
+ * A stored script refused only for who wrote it: a privileged writer (`refuted`) or one of no declared privilege
+ * (`flash_suppliable`), unless the host sealed it running in the browser of another principal the writer does not outrank.
+ */
+const refusesStoredWriter = (c: string): boolean =>
+  c === 'xss_stored_privileged_writer' || c === 'xss_stored_writer_undeclared'
 
 /** What a reject code is read beside: nothing (`code_only`), or the wire facts of the capsule that sealed it. */
 export type RejectCodeWitness =
@@ -170,8 +174,8 @@ export type RejectCodeWitness =
       readonly policyPremiseVerified: boolean
       /** A write sent with no credential changed what a signed-in principal reads (`anonymousWriteEffectOf`). */
       readonly anonymousWriteEffect: boolean
-      /** A privileged writer's stored input ran in a higher-ranked viewer's browser (`isOutrankedStoredExecution`). */
-      readonly outrankedStoredExecution: boolean
+      /** Stored input ran in the browser of another principal its writer does not outrank (`isCrossPrincipalStoredExecution`). */
+      readonly crossPrincipalStoredExecution: boolean
     }
 
 /**
@@ -282,10 +286,12 @@ function registeredClassOf(c: string, witness: RejectCodeWitness): LeadRejectCla
     const anonDenied = witness.kind === 'sealed_capsule' && witness.anonDeniedOnSameObject
     return anonDenied ? 'unseedable_custody' : 'refuted'
   }
-  if (c === STORED_PRIVILEGED_WRITER) {
-    const isOutranked = witness.kind === 'sealed_capsule' && witness.outrankedStoredExecution
-    return isOutranked ? 'structural_block' : 'refuted'
-  }
+  if (
+    refusesStoredWriter(c) &&
+    witness.kind === 'sealed_capsule' &&
+    witness.crossPrincipalStoredExecution
+  )
+    return 'structural_block'
   if (lacksSignedInTwin(c) && witness.kind === 'sealed_capsule' && witness.anonymousWriteEffect)
     return 'control_gap'
   const ceiling = readbacklessCeilingClass(c, witness)
@@ -366,7 +372,23 @@ export function integrityReadingOf(code: string): IntegrityReading {
 }
 
 /**
- * Classes that can never become a lead regardless of witnesses. `refuted` and `integrity` are the 0% FP bedrock; an
+ * The rejection says only that this attempt fell short: it names no safe target, no entitled actor and no tainted value, so
+ * a sealed effect beside it may still be reviewed.
+ */
+export function isAttemptDefect(cls: LeadRejectClass, code: string): boolean {
+  switch (cls) {
+    case 'refuted':
+      return refutedReadingOf(code) === 'attempt_defect'
+    case 'integrity':
+      return integrityReadingOf(code) === 'script_defect'
+    default:
+      return true
+  }
+}
+
+/**
+ * Classes that can never become a lead as they stand. A target shown safe and a provenance taint are the 0% FP bedrock
+ * (`isAttemptDefect` tells the rest of `refuted` and `integrity` apart); an
  * anonymous-public operation drops separately in the wire selector (`operation_anon_2xx`), whatever its class.
  */
 export function isHardDropRejectClass(

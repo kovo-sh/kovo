@@ -3,8 +3,9 @@
  * sits on a route that reads like a grant (`/access/create`) and embeds an anti-forgery token, which the capsule seal
  * redacts. The redacted value used to pollute every read of the run, whatever those reads sent.
  *   TP     the page clears when the actor's reads on the other fork send no value the page could have shown;
- *   CLEAN  a redeemed link, a value handed on, and an unattested, live-target or same-fork page still veto, and the
- *          `PollutionFact` names the clause that decided.
+ *   CLEAN  a redeemed link, a value handed on, and an unattested, live-target or same-fork page still veto outside the
+ *          review, and the `PollutionFact` names the clause that decided. The review argues a lead beside such a page and
+ *          shows it to the reviewer.
  * A peer denial recorded on that other fork is evidence about the policy, never the probe's own state: it does not pull
  * its fork into the probe's scope, and a grant that moved it counts only when the witness rests on it alone.
  */
@@ -272,8 +273,15 @@ describe('the production close over a real store', () => {
       0,
       ROLES,
     ],
-    ['CLEAN: not when the page ran on the probed fork', 'fork-b', CONFIG, 0, 0, FORM],
-    ['CLEAN: not when the page ran on no attested universe', null, CONFIG, 0, 0, FORM],
+    [
+      'TP: beside a form page on the probed fork, which the reviewer is shown',
+      'fork-b',
+      CONFIG,
+      1,
+      0,
+      FORM,
+    ],
+    ['TP: beside a form page of no attested universe, shown too', null, CONFIG, 1, 0, FORM],
     [
       'CLEAN: not when the probe may present its token',
       'fork-a',
@@ -327,5 +335,7 @@ describe('the production close over a real store', () => {
       await s.close(session, 'complete', async () => CONVICTION)
       assert.equal(s.storage.listPolicyCorroboratedAssessmentsForRun(s.runId).length, tier2)
       assert.equal(session.graph.trace.get('policy.review.pollution_fork_scoped'), scoped)
+      const shown = opens === FORM && pageFork !== 'fork-a' ? 1 : 0
+      assert.equal(session.graph.trace.get('policy.review.suspected_grants_shown') ?? 0, shown)
     })
 })

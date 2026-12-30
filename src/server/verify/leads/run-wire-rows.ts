@@ -20,6 +20,7 @@ import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protoc
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
 import { RUN_CAPSULE_UNREADABLE } from '../policy-corroboration/state-pollution.ts'
 import { withRowUniverse } from '../policy-corroboration/fork-universe-scope.ts'
+import { issuesCredential } from '../policy-corroboration/sign-in-answer.ts'
 import {
   argumentValuesOf,
   decodedRequestOf,
@@ -29,6 +30,7 @@ import {
   namesNoObject,
   operationKeyOf,
   outcomeExchangeOf,
+  pathAndQueryOf,
   probedObjectOf,
   probeReachOf,
   servesAnonymously,
@@ -95,6 +97,8 @@ export interface DecodedWire {
   /** Sent without a host credential. */
   readonly isAnonymous: boolean
   readonly servesAnonymously: boolean
+  /** The answer handed its caller a credential (`issuesCredential`): it may be a sign-in. */
+  readonly issuesCredential: boolean
 }
 
 /** Where one recorded exchange sits in its run. */
@@ -220,7 +224,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
   const fact = factOf(row, status)
   const target = targetOf(fact)
   const decoded = decodedRequestOf(fact)
-  const endpointKey = canonicalRouteKeyOf(row.method, fact.path, { kind: 'rest' })
+  const endpointKey = canonicalRouteKeyOf(row.method, pathAndQueryOf(fact), { kind: 'rest' })
   const isProtocolCall = target.calls.length > 0
   return {
     status,
@@ -233,6 +237,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     namesNoObject: namesNoObject(fact),
     isAnonymous: fact.actorPersona === null || isAnonymousKisFact(NO_CAPSULE, fact),
     servesAnonymously: servesAnonymously(fact),
+    issuesCredential: issuesCredential(fact),
   }
 }
 

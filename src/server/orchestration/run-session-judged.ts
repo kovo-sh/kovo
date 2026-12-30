@@ -405,9 +405,10 @@ export const observedDenialsReaderOf = (
     ...{ flips: evidence.authority.flips, readExchange: evidence.readExchange },
   })
 
-export const sealedEffectsOf = ({ run, graph }: Tier2JudgedSession): SealedEffectSource => ({
+/** No sensor reports beside the capsules: a DB bracket is sealed in the capsule it was read around (`db-row-effect.ts`). */
+export const sealedEffectsOf = ({ run }: Pick<Tier2JudgedSession, 'run'>): SealedEffectSource => ({
   runId: run.id,
-  port: graph.storage.sealedEffectFacts.port(),
+  port: { kind: 'wire_only' },
 })
 
 /** `open` with one lead per probe exchange its review would argue, and what each kept lead is argued on. Records nothing. */

@@ -96,8 +96,9 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
     'code-graph directories no verified file:line names a file of / all indexed (omitted: no graph)',
   unvisited_graph_files: 'the same, by file',
   open_work:
-    'left to try (none: nothing): 2xx writes no prove was sent on; source files beside route handlers, and whole ' +
-    'directories, no command or anchor named',
+    'left to try (none: nothing): 2xx writes no prove reached a verdict on (untried) or still open (unsettled), unsent ' +
+    'writes, unproved reads and redirects, unplaced GraphQL fields, open leads; source files beside route handlers, and ' +
+    'whole directories, no command or anchor named',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_*, get_only_paths and ' +
@@ -113,8 +114,9 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
-    'open_work, route_coverage and changed facts (one that drops out reads <key>=none: now zero / cleared); ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, open_work, ' +
+    'the unproved_* / unsent_mutating_ops counts, route_coverage and changed facts (one that drops out reads ' +
+    '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
   )
@@ -122,7 +124,7 @@ export function renderRootProgressLegend(): string {
 
 /** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
 const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
-  untriedServedWrites: 'writes answered 2xx that no prove was sent on',
+  untriedServedWrites: 'writes answered 2xx on which no prove reached a verdict',
   unreadSiblingDirs:
     'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +
     'served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as spelled or under a ' +
@@ -130,6 +132,9 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
   singlePersonaServedOps:
     'unproved operations never answered 2xx to two personas in the same state',
+  unsentMutatingOps: 'discovered state-changing operations no request has reached',
+  unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
+  unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
 }
 
 /** The static legend of a `[worker events]` push (`renderWorkerEvents`), and how a Root waits for the next one. */
@@ -141,7 +146,8 @@ export function renderWorkerEventsLegend(): string {
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
     'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
     '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
-    `name: ${lists.join('; ')}). ` +
+    `name: ${lists.join('; ')}). When the last running worker settles and something is still open, a ` +
+    '[surface gap digest] row follows with the open_work counts: a fact, it holds nothing. ' +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
     'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
     'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +

@@ -120,6 +120,7 @@ export async function startRig(t, settings = {}) {
 
   const rig = {
     dir,
+    settings: given,
     log,
     clock,
     apiKey,

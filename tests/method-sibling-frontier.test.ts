@@ -138,8 +138,12 @@ describe('kovo-board route with several methods', () => {
   ])
     it(`refuses '${line}' whole`, t => {
       const h = harness(t)
-      assert.equal(h.route('-', `GET /ok ${AT}\n${line}`).exitCode, 2)
+      assert.equal(h.route('-', line).exitCode, 2)
       assert.deepEqual(h.states(), [])
+      const beside = h.route('-', `GET /ok ${AT}\n${line}`)
+      assert.equal(beside.exitCode, 0)
+      assert.match(beside.text, /1 row\(s\) refused .*\nrow 2: /)
+      assert.deepEqual(h.states(), ['GET /ok unsent'])
     })
 })
 

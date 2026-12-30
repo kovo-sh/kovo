@@ -52,9 +52,10 @@ describe('the Root over a real code graph', () => {
       [second!, 2],
     ] as const)
       assert.ok(at(line, ` unproved_source_routes=${n} `) < at(line, ' unvisited_graph_dirs='))
-    // Nothing changed on this turn: only the coverage file pointer repeats, no count does.
+    // Nothing changed on this turn: the open counts and the coverage file pointer repeat, no other count does.
     at(idle!, ' route_coverage=')
-    assert.doesNotMatch(idle!, /unproved_|unvisited_graph/)
+    at(idle!, ' unproved_source_routes=1 ')
+    assert.doesNotMatch(idle!, /unvisited_graph/)
     assert.deepEqual(
       coverage[3]!.unproved_source_routes.map(r => r.op),
       ['GET /admin', 'GET /users/:id'],
@@ -183,7 +184,7 @@ describe('the unproved facts', () => {
     assert.equal(adapter.tally().unproved.deleteBesideCollection403, 0)
   })
 
-  it('render in priority order ahead of the graph counts, once while unchanged, and state a zero once', () => {
+  it('render in priority order ahead of the graph counts, ride every delta while open, and state a zero once', () => {
     const { adapter, answer, prove } = surface()
     adapter.bindCodeGraph(() => ({ kind: 'ready', index: { files: ['src/a.x', 'src/b.x'] } }))
     adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
@@ -220,7 +221,10 @@ describe('the unproved facts', () => {
     const left = 'left=$10.00 (100%) / none'
     const again = renderRootFooterDelta(rootFooterSegments(facts()), first.state)
     // What is left to try rides every delta: the write until it is tried, the directory until it is read.
-    assert.equal(again.text, `${left} open_work(untried_2xx_writes=1 unread_dirs=1)`)
+    const standing =
+      'unproved_source_routes=1 unproved_cross_persona_2xx=1 (reads=0 writes=1) ' +
+      'open_work(untried_2xx_writes=1 unsettled_2xx_writes=1 unread_dirs=1)'
+    assert.equal(again.text, `${left} ${standing}`)
     prove('DELETE', '/keys/7')
     prove('DELETE', '/keys/7', 'bob')
     const closed = renderRootFooterDelta(rootFooterSegments(facts()), again.state)

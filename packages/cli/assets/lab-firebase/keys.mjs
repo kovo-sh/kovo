@@ -1,8 +1,10 @@
 // The secrets of one lab, made at its first start and kept in its folder: the key that signs ID tokens, the one that signs
 // session cookies, the service account's key, the web key, and the key that seals renewal and access tokens. The app gets
-// its part from two files beside them: `service-account.json`, in the form Google hands out, and `web-app.json`.
+// its part from two files beside them: `service-account.json`, in the form Google hands out, and `web-app.json`. The app's
+// server gets the first at `accountFile` of the settings.
 import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto'
-import { join } from 'node:path'
+import { chmodSync, mkdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { keyId } from './certificate.mjs'
 import { readJsonFile, writeJsonFile } from './files.mjs'
 import { fromBase64Url } from './jwt.mjs'
@@ -19,7 +21,7 @@ const newRsaKey = () =>
   generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
 
 /** @param {string} pem @returns {SigningKey} */
-function signingKey(pem) {
+export function signingKey(pem) {
   const privateKey = createPrivateKey(pem)
   return { id: keyId(privateKey), privateKey, publicKey: createPublicKey(privateKey) }
 }
@@ -36,9 +38,14 @@ const newSecrets = project => ({
   accountKey: newRsaKey(),
 })
 
-/** @param {{ dir: string, project: string }} lab @returns {LabKeys} */
-export function openKeys({ dir, project }) {
-  const path = join(dir, 'keys.json')
+/** Where the secrets are. @param {string} dir */
+export const keysFile = dir => join(dir, 'keys.json')
+/** The address of the lab's service account. @param {string} project */
+export const accountEmailOf = project => `firebase-adminsdk-kovo@${project}.iam.gserviceaccount.com`
+
+/** @param {import('./settings.mjs').Settings} settings @returns {LabKeys} */
+export function openKeys({ dataDir: dir, project, webKey: ownWebKey, authDomain, accountFile }) {
+  const path = keysFile(dir)
   let secrets = readJsonFile(path)
   if (secrets === undefined) {
     secrets = newSecrets(project)
@@ -46,8 +53,9 @@ export function openKeys({ dir, project }) {
   }
   if (secrets.project !== project) throw new Error(`${dir} holds the data of another project`)
   const account = signingKey(secrets.accountKey)
-  const accountEmail = `firebase-adminsdk-kovo@${project}.iam.gserviceaccount.com`
-  writeJsonFile(join(dir, 'service-account.json'), {
+  const accountEmail = accountEmailOf(project)
+  const webKey = ownWebKey ?? secrets.webKey
+  const accountKeyFile = {
     type: 'service_account',
     project_id: project,
     private_key_id: account.id,
@@ -56,13 +64,20 @@ export function openKeys({ dir, project }) {
     client_id: secrets.projectNumber,
     token_uri: 'https://oauth2.googleapis.com/token',
     universe_domain: 'googleapis.com',
-  })
-  writeJsonFile(join(dir, 'web-app.json'), { apiKey: secrets.webKey, authDomain: `${project}.firebaseapp.com`, projectId: project })
+  }
+  writeJsonFile(join(dir, 'service-account.json'), accountKeyFile)
+  if (accountFile !== null) {
+    mkdirSync(dirname(accountFile), { recursive: true })
+    chmodSync(dirname(accountFile), 0o755)
+    // The app's server may run as any user of its own container.
+    writeJsonFile(accountFile, accountKeyFile, 0o644)
+  }
+  writeJsonFile(join(dir, 'web-app.json'), { apiKey: webKey, authDomain, projectId: project })
   const sealKey = Buffer.from(secrets.sealKey, 'base64url')
   return {
     project,
     projectNumber: secrets.projectNumber,
-    webKey: secrets.webKey,
+    webKey,
     accountEmail,
     idTokens: signingKey(secrets.idTokenKey),
     cookies: signingKey(secrets.cookieKey),

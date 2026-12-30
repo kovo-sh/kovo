@@ -76,6 +76,8 @@ export type VaultStampedAtom = WireCredentialAtom & {
 export interface WireAuthCustody {
   readonly wireCredentialAtoms: readonly VaultStampedAtom[]
   readonly setCookieTransitions: readonly SetCookieTransition[]
+  /** The one credential the host left out of the hop (`hostOmitCredentialAtoms`); absent: none, or several. */
+  readonly livenessAblatedAtomHmac?: WireBindingHmac
 }
 
 /**
@@ -330,7 +332,10 @@ const byAtom = (a: VaultStampedAtom, b: VaultStampedAtom): number =>
 export function wireCredentialAtomsOf(
   custody: BrokerWireAuthCustody,
   runKey: string,
-  input: WireAuthCustodyInput,
+  input: Pick<
+    WireAuthCustodyInput,
+    'outboundHeaders' | 'attestedHeaderNames' | 'url' | 'secrets' | 'vault' | 'jar'
+  >,
 ): VaultStampedAtom[] {
   const attested = new Set(input.attestedHeaderNames.map(n => n.trim().toLowerCase()))
   const atoms: VaultStampedAtom[] = []
@@ -425,7 +430,7 @@ function noteJarProvenance(
 /**
  * E1 producer: project one exchange's pre-redaction wire-auth custody under the run's broker HMAC and emit
  * `broker.wire_auth_atoms.projected` (atom / transition counts only) when anything was projected. A closed or failing
- * event sink never alters the exchange.
+ * event sink never alters the exchange. It reads only what was sent: `projectHopWireAuth` adds a credential left out.
  */
 export function projectWireAuthCustody(
   custody: BrokerWireAuthCustody,
@@ -467,8 +472,8 @@ export function projectWireAuthCustody(
  * C104a W0-A2 (Edge E1): the host fact-log form of one exchange's broker wire-auth custody. `hostPersonaBinding` binds
  * a persona hop to exactly its `pre_run_vault` atoms (PGI M2: the broker's per-atom vault stamp) on the carriers the
  * broker's wire-credential provenance names as vault-contributed; no provenance, or no such atom: `unbound`. The
- * kernel-typed atoms drop the stamp (`HostWireAuthCustody` shape only). The broker has no host-directed
- * liveness-ablation dispatch, so it never withholds a persona atom (`livenessAblatedAtomHmac: null`).
+ * kernel-typed atoms drop the stamp (`HostWireAuthCustody` shape only). `livenessAblatedAtomHmac` names the one
+ * credential the host left out of the hop (`hostOmitCredentialAtoms`).
  */
 export function hostWireAuthCustodyOf(
   wireAuth: WireAuthCustody,
@@ -504,7 +509,7 @@ export function hostWireAuthCustodyOf(
       valueHmac,
     })),
     setCookieTransitions: wireAuth.setCookieTransitions,
-    livenessAblatedAtomHmac: null,
+    livenessAblatedAtomHmac: wireAuth.livenessAblatedAtomHmac ?? null,
     hostPersonaBinding,
     // A guest-free custody stays byte-identical to its pre-DJ-7 record.
     ...(guestAtomHmacs.length > 0 ? { guestAtomHmacs } : {}),
