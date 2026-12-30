@@ -35,13 +35,15 @@ import { KERNEL_REVIEW_CHILD_TIMEOUT_MS, trainKernelReview } from './merge-train
 import { settleKernelCheckUnplaced } from './kernel-check-offload.mts'
 import { settleKernelCheckFault } from './kernel-gate-verdict.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
-import { buildKernelReviewPacket, kernelReviewPacketLogLine } from './kernel-review-packet.mts'
+import { kernelReviewPacket } from './kernel-review-packet-ask.mts'
+import { kernelReviewPacketLogLine } from './kernel-review-packet-text.mts'
 import {
   KERNEL_DIR_PREFIX,
   KERNEL_MANIFEST_REL,
   isTrainSpecialPath,
   kernelLaneFilesTouched,
 } from './kernel-lane.mts'
+import { poolOpPorts } from './pool-op.mts'
 import { wallClock } from './post-job-placement.mts'
 import { buildKernelRevisionPrompt, kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
@@ -184,7 +186,7 @@ function reviewChain(job, deps) {
     )
     return { ok: true, skipped: true, kernelFiles }
   }
-  if (onlyEquivalentKernelEdits(job, kernelFiles, { repoRoot, spawnSync })) {
+  if (onlyEquivalentKernelEdits(job, kernelFiles, { repoRoot, spawnSync, opts })) {
     say(
       `[kovo-dispatch] KERNEL_REVIEW_SKIP job=${job.stream} (${kernelFiles.length} kernel file(s) format- or emit-equivalent)`,
     )
@@ -258,13 +260,8 @@ function reviewChain(job, deps) {
     const files = delta ? delta.deltaFiles : kernelFiles
     // Advisory host context map, appended after the unchanged brief (reviewer/model/effort untouched).
     const [baseRef, headRef] = delta ? [delta.prior.to, delta.head] : [KERNEL_REVIEW_BASE, branch]
-    const packet = buildKernelReviewPacket({
-      cwd: repoRoot,
-      baseRef,
-      headRef,
-      kernelFiles: files,
-      spawnSync,
-    })
+    const range = { repoRoot, base: baseRef, head: headRef }
+    const packet = kernelReviewPacket(range, files, poolOpPorts(env))
     say(kernelReviewPacketLogLine(stream, packet))
     const promptOf = reviewerModel =>
       buildKernelReviewPrompt({
@@ -315,7 +312,10 @@ function reviewChain(job, deps) {
       base: KERNEL_REVIEW_BASE,
       head: branchHeadSha(repoRoot, job.branch, spawnSync),
       staleImports: (reviewedMain, head) =>
-        staleKernelImports({ repoRoot, base: KERNEL_REVIEW_BASE, reviewedMain, head, kernel }),
+        staleKernelImports(
+          { repoRoot, base: KERNEL_REVIEW_BASE, reviewedMain, head, kernel },
+          poolOpPorts(env),
+        ),
     })
     const why =
       elig.pass === 'delta'

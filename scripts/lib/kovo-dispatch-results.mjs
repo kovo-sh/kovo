@@ -52,9 +52,8 @@ import {
   DELIVERABLE_CHECK_INFRA_FAULT_DETAIL,
   runHostDeliverableGate,
 } from './host-deliverable-gate.mts'
-import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
-import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
+import { fixOxfmt } from './oxfmt-drift-fix.mts'
 import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
   extractMergeErrorSummary,
@@ -285,13 +284,15 @@ export function runPreGateOxfmtAll(job, deps = {}) {
     if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
     const base = oxfmtBase(job, deps.base)
     // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
-    const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
-    if (plan.kind === 'error') return done(false, 'check-error')
-    legacy = plan.legacy
-    const md = planMarkdownFix(wt, base, { git, spawnSync, env })
-    if (!md.ok) return done(false, `markdown-${md.error}`)
-    if (plan.drifted.length === 0 && md.drifted.length === 0)
-      return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
+    const fix = fixOxfmt(wt, base, 'code-and-markdown', { spawnSync, env, git })
+    if (fix.kind === 'error') {
+      legacy = fix.legacy
+      if (fix.at === 'markdown') return done(false, `markdown-${fix.detail}`)
+      return done(false, fix.at === 'check' ? 'check-error' : 'infrastructure-no-verdict')
+    }
+    legacy = fix.drift.legacy
+    const drifted = [...fix.drift.drifted, ...fix.markdown]
+    if (drifted.length === 0) return done(false, fix.drift.clean ? 'clean' : 'legacy-lines-only')
     // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
     const restore = reason => {
       git(wt, ['reset', '-q', '--hard', head.stdout])
@@ -300,15 +301,13 @@ export function runPreGateOxfmtAll(job, deps = {}) {
         git(wt, ['diff', '--quiet', 'HEAD']).code === 0
       return done(false, back ? reason : `${reason}+rollback-failed`)
     }
-    const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
-    const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
     const diff = git(wt, ['diff', '--name-only'])
     if (diff.code !== 0) return restore('diff-failed')
     const changed = diff.stdout.split('\n').filter(Boolean)
     if (changed.length === 0) return done(false, 'write-noop')
-    const allowed = new Set([...plan.drifted, ...md.drifted])
+    const allowed = new Set(drifted)
     if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
-    if (!mdOk || fmtFailure !== null) return restore('still-failing')
+    if (fix.stillFailing !== null) return restore('still-failing')
     const ident = git(wt, ['config', 'user.email']).stdout
       ? []
       : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']

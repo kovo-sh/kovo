@@ -9,7 +9,7 @@
  * status null (a routing miss or a frameless remote run, kernel-check-offload.mts) keeps that module's contract: a
  * failed check, never a pass.
  */
-import { CHECK_KERNEL_REVIEW_EXITS } from '../check-kernel-review.ts'
+import { CHECK_KERNEL_REVIEW_EXITS } from './check-kernel-review-exits.mts'
 import { gateVerdict } from './merge-infra-verdict.mts'
 import type { RunResult } from './post-job-remote-offload.mts'
 

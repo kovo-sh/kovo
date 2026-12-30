@@ -8,11 +8,8 @@
 
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { streamKeyOf } from './merge-train-stream-key.mts'
-import {
-  defaultSymbolMapCacheDir,
-  loadOrBuildSymbolMap,
-  type RepoSymbolMap,
-} from './repo-symbol-neighborhood.mts'
+import { headSymbolMap } from './symbol-facts.mts'
+import { defaultSymbolMapCacheDir, type RepoSymbolMap } from './symbol-map.mts'
 
 /** The parsed `--dag` node fields the lint reads (scripts/lib/kovo-dispatch-dag.mjs parseDagManifest). */
 export interface DagLintNode {
@@ -56,10 +53,10 @@ export interface DagLintCliOpts {
   readonly loadImportGraph: () => DagImportGraph
 }
 
-/** The import graph of `repoDir`'s HEAD through the shared symbol-map cache; a git / cache failure is a value. */
+/** The import graph of `repoDir`'s HEAD through the shared symbol-map cache; a failure (no pool node too) is a value. */
 export const headImportGraph = (repoDir: string) => (): DagImportGraph => {
   try {
-    const { map } = loadOrBuildSymbolMap({ repoDir, cacheDir: defaultSymbolMapCacheDir() })
+    const { map } = headSymbolMap({ repoDir, cacheDir: defaultSymbolMapCacheDir() })
     return { kind: 'loaded', map }
   } catch (err) {
     return { kind: 'unavailable', message: err instanceof Error ? err.message : String(err) }

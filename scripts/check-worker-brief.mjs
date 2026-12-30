@@ -37,8 +37,8 @@ import {
   DESIGN_JAM_GATE_CODES,
   designJamGateFindings,
   leaseBaselineFindings,
-  vacuousDeliverableFinding,
 } from './lib/design-jam-brief-gates.mts'
+import { vacuousDeliverableFinding } from './lib/vacuous-deliverable.mts'
 import { selfFileCallerFindings } from './lib/brief-self-file-caller.mts'
 import { followupAndRoundtripFindings } from './lib/brief-followup-and-roundtrip-gates.mts'
 import { RAW_FACTS_CODE, rawFactsFindings } from './lib/raw-facts-brief-gate.mts'
@@ -630,26 +630,14 @@ function parseCliArgs(argv) {
 
 /** `LEASE_CALLER_GAP_WARNING` advisories: unleased direct callers of the brief's `must_not_exist` symbols. */
 async function leaseCallerGapWarnings(text, repoRoot, stderr) {
-  // The scan loads `typescript-v6`, most of this CLI's start-up: a brief that deletes nothing never pays for it.
+  // The scan parses the repository: a brief that deletes nothing never pays for it.
   const check = parseDeliverableCheck(text)
   if (check.kind !== 'present' || check.manifest.must_not_exist.length === 0) return 0
-  const lease = parseBriefLease(text)
-  const [
-    { scanLeaseCallerGaps, formatLeaseCallerGap },
-    { fileInLease },
-    { defaultSymbolMapCacheDir },
-  ] = await Promise.all([
-    import('./lib/brief-lease-caller-gap.mts'),
-    import('./lib/kovo-dispatch-greening.mjs'),
-    import('./lib/repo-symbol-neighborhood.mts'),
+  const [{ askLeaseCallerGaps }, { formatLeaseCallerGap }] = await Promise.all([
+    import('./lib/brief-lease-caller-gap-ask.mts'),
+    import('./lib/brief-lease-caller-gap-text.mts'),
   ])
-  const scan = await scanLeaseCallerGaps({
-    briefText: text,
-    lease,
-    inLease: file => fileInLease(file, lease),
-    repoRoot,
-    cacheDir: defaultSymbolMapCacheDir(),
-  })
+  const scan = askLeaseCallerGaps(repoRoot, { briefText: text, lease: parseBriefLease(text) })
   if (scan.kind === 'unavailable')
     stderr.write(
       `[check-worker-brief] LEASE_CALLER_GAP_UNAVAILABLE ${JSON.stringify(scan.message)}\n`,

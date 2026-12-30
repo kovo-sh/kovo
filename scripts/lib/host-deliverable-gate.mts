@@ -106,9 +106,9 @@ export function pinnedCheckerBase(repoRoot: string, sha: string, git: Git): stri
   return fork.code === 0 ? fork.stdout.trim() : ''
 }
 
-/** A manifest whose exit_commands must leave this host (its registry parks `local`). */
-export function deliverableLeavesHost(manifest: DeliverableManifest, env: Env): boolean {
-  return manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, env)
+/** The checker must leave this host (its registry parks `local`): it parses the tree, and exit_commands may run a test. */
+export function deliverableLeavesHost(env: Env): boolean {
+  return isLocalNodeDisabled(undefined, env)
 }
 
 /**
@@ -132,7 +132,7 @@ export function runPinnedDeliverableCheck(
     args: ['--manifest-b64', b64, '--repo', '.', '--stream', stream],
     subject: [],
   })
-  const offload = deliverableLeavesHost(manifest, deps.env)
+  const offload = deliverableLeavesHost(deps.env)
   const { repoRoot, env, git } = deps
   const scratch = { repoRoot, sha, env, git, prefix: 'kovo-deliverable-' }
   return withScratchWorktree(scratch, (wt, runEnv): RunResult => {

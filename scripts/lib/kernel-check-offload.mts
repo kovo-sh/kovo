@@ -12,7 +12,7 @@
  *    the candidate leaves `scripts/` and the package manifests byte-identical to `--base` (landed code); otherwise
  *    (`checker_inputs_changed`) the pool node checks out the trusted tree at `--base` beside the snapshot and runs
  *    THAT checker against `--root .` (`trustedBaseCommand`), never the candidate's copy and never this host.
- *  - `pinLocal` names host-only inputs (e.g. the `--delta-session` host-custody ledger).
+ *  - `pinLocal` names host-only inputs (a custom checker script); `stateFile` ships one (the `--delta-session` ledger).
  *  - A clean worktree runs at its exact HEAD, which can reuse the scheduler's commit bundle.
  * The remote command's stdout crosses `remote-exec --json` (which routes it to stderr) as ONE base64 frame line.
  * Fail closed: an unplaced pick, an unreachable remote, a missing frame or any routing error is `unplaced` /
@@ -26,6 +26,7 @@
  * on any other repo (a temp fixture) is a routing miss at once: no later pick could place it.
  */
 import { spawnSync } from 'node:child_process'
+import { gzipSync } from 'node:zlib'
 import {
   type ChildExit,
   childVerdict,
@@ -87,6 +88,8 @@ export interface KernelCheckSpec {
   readonly checker: 'worktree' | 'trusted-host'
   /** Why this check must stay on this host, else null. */
   readonly pinLocal: string | null
+  /** A host-custody state file the check reads (`<KOVO_STATE_DIR>/<name>`), shipped with a remote run; null: none. */
+  readonly stateFile: { readonly name: string; readonly text: string } | null
   /** The check's run timeout, local (`LocalCheckBounds`) or remote; also the capacity wait's budget (from the first pick). */
   readonly timeoutMs: number
   /** The capacity wait's clock (production: post-job-placement `wallClock`). */
@@ -171,6 +174,19 @@ function trustedBaseCommand(base: string, script: string, args: readonly string[
   )
 }
 
+/** `cmd` with `KOVO_STATE_DIR` = a scratch state root on the node holding only `file`; it is removed after. */
+function withStateFile(
+  file: { readonly name: string; readonly text: string },
+  cmd: string,
+): string {
+  const packed = shellQuote(gzipSync(file.text).toString('base64'))
+  return (
+    `KOVO_STATE_DIR="$(mktemp -d)" || exit ${INFRA_FAULT_EXIT}; export KOVO_STATE_DIR; ` +
+    `trap 'rm -rf "$KOVO_STATE_DIR"' EXIT; ` +
+    `printf %s ${packed} | base64 -d | gunzip > "$KOVO_STATE_DIR"/${shellQuote(file.name)} || exit ${INFRA_FAULT_EXIT}; ${cmd}`
+  )
+}
+
 const unframe = (r: RunResult): RunResult => unframeOutput(r, 'remote kernel check')
 
 /** Run one kernel check: remote when `local` is disabled and the remote run is provably identical (module doc). */
@@ -201,7 +217,7 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
     }
     const route = remoteCommand(s)
     if ('reason' in route) return { where: 'unplaced', cause: 'routing', reason: route.reason }
-    const argv = framedRemoteArgv(route.cmd)
+    const argv = framedRemoteArgv(s.stateFile ? withStateFile(s.stateFile, route.cmd) : route.cmd)
     const transport = s.scheduler
     const extraRef = route.extraRef
     // Preserve the shared transport's identity check that disarms SSH in test processes.
@@ -232,11 +248,11 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
   }
 }
 
-/** A capacity-unplaced kernel check (its wait budget spent): no verdict exists, so no caller may read one. */
+/** A kernel check nobody ran (the wait budget spent, or no pool answer): no verdict exists, so no caller may read one. */
 export class KernelCheckUnplacedError extends Error {
   readonly reason: string
   constructor(reason: string) {
-    super(`kernel check not run (${reason}); capacity wait spent, failing closed`)
+    super(`kernel check not run (${reason}); failing closed`)
     this.name = 'KernelCheckUnplacedError'
     this.reason = reason
   }

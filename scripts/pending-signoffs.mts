@@ -44,7 +44,11 @@ import {
 import { withFileLockSync } from './lib/file-lock.mts'
 import { branchLandedOnMainline } from './lib/kovo-dispatch-dag-landed.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
-import { collectSignoffAuditDigest, signoffAuditMarkdown } from './lib/signoff-audit-digest.mts'
+import {
+  collectSignoffAuditDigest,
+  signoffAuditMarkdown,
+  signoffFacts,
+} from './lib/signoff-audit-digest.mts'
 import {
   SignoffLedgerError,
   fail,
@@ -593,12 +597,15 @@ export function main(
     env = process.env,
     cwd = process.cwd(),
     now = () => new Date().toISOString(),
+    digestFacts = signoffFacts,
   }: {
     stdout?: Writable
     stderr?: Writable
     env?: Readonly<Record<string, string | undefined>>
     cwd?: string
     now?: () => string
+    /** Reads the `digest` facts where a parser is (the CLI entry asks a pool node when this host has none). */
+    digestFacts?: typeof signoffFacts
   } = {},
 ): number {
   try {
@@ -629,7 +636,8 @@ export function main(
     if (cmd === 'digest') {
       const base = v.base ?? fail('digest needs --base <sha>')
       const repoRoot = resolve(cwd, v.repo ?? '.')
-      const d = collectSignoffAuditDigest({ repoRoot, base, head: v.head ?? 'HEAD' })
+      const range = { repoRoot, base, head: v.head ?? 'HEAD' }
+      const d = collectSignoffAuditDigest(range, digestFacts)
       stdout.write(v.json ? `${JSON.stringify(d, null, 2)}\n` : signoffAuditMarkdown(d))
       return 0
     }
@@ -725,4 +733,11 @@ export function main(
   }
 }
 
-if (import.meta.main) process.exitCode = main()
+if (import.meta.main) {
+  // Loaded by this one command: the pool transport has top-level awaits, and dispatch graphs import this module.
+  if (process.argv[2] === 'digest')
+    void import('./lib/signoff-audit-digest-ask.mts').then(({ askSignoffFacts }) => {
+      process.exitCode = main(process.argv.slice(2), { digestFacts: askSignoffFacts })
+    })
+  else process.exitCode = main()
+}

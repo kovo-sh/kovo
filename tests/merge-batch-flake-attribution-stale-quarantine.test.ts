@@ -39,7 +39,10 @@ const io: FlakeAttributionIo = {
   isKernelTest: () => false,
   kernelLane: () => [],
   diff: () => ({ kind: 'changed', files: ['scripts/tool.mts'] }),
-  reach: () => ({ kind: 'closure', tests: new Set(['tests/tool.test.ts']) }),
+  reach: lists => ({
+    kind: 'reached',
+    reaches: lists.map(() => ({ kind: 'closure', tests: new Set(['tests/tool.test.ts']) })),
+  }),
 }
 const M = [{ name: 'b1', sha: 'a'.repeat(40) }]
 

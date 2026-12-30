@@ -1,6 +1,6 @@
 /** The `PRE_ENQUEUE_FAIL` line's failure fields (pre-enqueue-check.mts `formatPreEnqueueLine`). */
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import { preEnqueueContractFailure } from './pre-enqueue-static-ratchets.mts'
+import { preEnqueueContractFailure } from './pre-enqueue-guard-suites.mts'
 
 /** Files named on one `failed=` field before `,+<n>` (the dispatch log line stays one readable line). */
 const FAILED_FILES_SHOWN = 6

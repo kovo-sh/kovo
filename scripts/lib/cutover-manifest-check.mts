@@ -772,11 +772,11 @@ function callPatternSites(
   })
 }
 
-/** Async entry for `callPatternSites` (loads `typescript-v6` lazily): the brief lint's caller-gap advisory. */
-export async function findCallPatternSites(
+/** `callPatternSites` for the brief lint's caller-gap advisory. */
+export function findCallPatternSites(
   rule: CallPatternRule,
   repo: string,
-): Promise<readonly CallSite[] | null> {
+): readonly CallSite[] | null {
   const { api, unwrap } = loadTs()
   return callPatternSites(api, unwrap, repo, rule)
 }
@@ -952,10 +952,10 @@ function* staticRuleFailures(
 }
 
 /** Evaluate `must_exist`-shaped rules against any snapshot (e.g. a git commit); empty = every rule holds. */
-export async function evaluateMustExist(
+export function evaluateMustExist(
   rules: readonly MustExistRule[],
   snapshot: SourceSnapshot,
-): Promise<DeliverableFailure[]> {
+): DeliverableFailure[] {
   const { api, unwrap } = loadTs()
   return mustExistFailures(api, unwrap, rules, snapshot)
 }

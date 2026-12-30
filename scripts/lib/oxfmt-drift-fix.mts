@@ -8,15 +8,23 @@
  * never consulted here. Callers own only their commit / ref step: `runPreGateOxfmtAll`
  * (kovo-dispatch-results.mjs: job-done, worker-exec, scratch) and the enqueue autofix (enqueue-autofix.mts).
  *
+ * `fixOxfmt` is the whole pass (detect, write, re-check; Markdown too when asked) on a clean checkout. It needs the pinned
+ * formatter and a parser: a host without packages has it done on a pool node (oxfmt-fix-op.mts) and copies the written
+ * files back, in one round trip.
+ *
  * Every check-oxfmt-changed child maps through the merge-infra verdict primitive: a crash, spawn failure or timeout
  * is an error detail, never a "clean" or "fixed" result.
  */
-import { dirname, resolve } from 'node:path'
+import { writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { hostParked } from './host-parked.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { foldInfraVerdict, verdictExits } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { type PoolOpPorts, poolOpPorts, runPoolOp } from './pool-op.mts'
+import { planMarkdownFix, type SpawnLike, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -99,7 +107,7 @@ function runCheck(
 }
 
 /** Detect drift in `wt` against `base`: exit 0 is clean; exit 1 must carry a `failures[]` JSON report. */
-export function detectOxfmtDrift(wt: string, base: string, deps: OxfmtDeps): OxfmtDrift {
+function detectOxfmtDrift(wt: string, base: string, deps: OxfmtDeps): OxfmtDrift {
   const r = runCheck(wt, base, ['--json'], deps)
   if ('error' in r) return { kind: 'error', detail: r.error }
   if (r.clean) return { kind: 'drift', clean: true, drifted: [], legacy: 0 }
@@ -118,7 +126,7 @@ export function detectOxfmtDrift(wt: string, base: string, deps: OxfmtDeps): Oxf
  * `--write` ONLY the drifted `files`, then re-check them. null when they now pass (or there was nothing to write),
  * else why not. The caller verifies the tree diff and owns the commit / rollback.
  */
-export function writeOxfmtDrift(
+function writeOxfmtDrift(
   wt: string,
   base: string,
   files: readonly string[],
@@ -131,4 +139,117 @@ export function writeOxfmtDrift(
   const re = runCheck(wt, base, only, deps)
   if ('error' in re) return `oxfmt-recheck: ${re.error}`
   return re.clean ? null : 'still-failing'
+}
+
+/** One finished pass: what drifted, and why a written file still fails (null: canonical, or nothing was written). */
+export interface OxfmtFix {
+  readonly kind: 'fixed'
+  readonly drift: Extract<OxfmtDrift, { kind: 'drift' }>
+  readonly markdown: readonly string[]
+  readonly stillFailing: string | null
+}
+/** Nothing was written: a check failed to answer (`check`, `markdown`), or no pool node did (`infrastructure`). */
+export type OxfmtFixResult =
+  | OxfmtFix
+  | {
+      readonly kind: 'error'
+      readonly at: 'check' | 'markdown' | 'infrastructure'
+      readonly detail: string
+      /** Unfixable legacy lines the code check had already counted. */
+      readonly legacy: number
+    }
+/** Whether the Markdown files changed since `base` are formatted too (pre-gate-markdown-fmt.mts). */
+export type OxfmtScope = 'code' | 'code-and-markdown'
+
+type FixGit = (cwd: string, args: string[]) => { code: number; stdout: string }
+
+/** The pass on `wt` in this process: the drifted files are written in place. */
+export function fixOxfmtHere(
+  wt: string,
+  base: string,
+  scope: OxfmtScope,
+  deps: OxfmtDeps & { readonly git: FixGit },
+): OxfmtFixResult {
+  const drift = detectOxfmtDrift(wt, base, deps)
+  if (drift.kind === 'error') return { kind: 'error', at: 'check', detail: drift.detail, legacy: 0 }
+  const spawnSync: SpawnLike = (cmd, args, opts) =>
+    deps.spawnSync(cmd, args, { ...opts, timeout: KERNEL_REVIEW_CHILD_TIMEOUT_MS })
+  const mdDeps = { ...deps, spawnSync }
+  const md =
+    scope === 'code' ? { ok: true as const, drifted: [] } : planMarkdownFix(wt, base, mdDeps)
+  if (!md.ok) return { kind: 'error', at: 'markdown', detail: md.error, legacy: drift.legacy }
+  const failure = writeOxfmtDrift(wt, base, drift.drifted, deps)
+  const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, mdDeps)
+  const stillFailing = failure ?? (mdOk ? null : 'still-failing')
+  return { kind: 'fixed', drift, markdown: md.drifted, stillFailing }
+}
+
+/** `<head> <base>` pairs a pool node found canonical in this process. */
+const canonical = new Set<string>()
+const FORMATTED_RE = /\.(?:[cm]?[jt]s|[jt]sx|md)$/i
+
+/** `fixOxfmtHere`, on a pool node when this host has no packages. `wt` is a clean checkout. */
+export function fixOxfmt(
+  wt: string,
+  base: string,
+  scope: OxfmtScope,
+  deps: OxfmtDeps & { readonly git: FixGit },
+  ports: PoolOpPorts = poolOpPorts(deps.env),
+): OxfmtFixResult {
+  const at = deps.git(wt, ['rev-parse', '--verify', `${base}^{commit}`])
+  const changed = deps.git(wt, ['diff', '--name-only', '-z', `${base}...HEAD`])
+  const parked = hostParked(ports.env).kind !== 'open'
+  const head = deps.git(wt, ['rev-parse', '--verify', 'HEAD'])
+  const key = `${head.stdout.trim()} ${at.stdout.trim()}`
+  // No round trip when nothing either formatter reads changed, or when job-done's own pre-gate pass (Markdown too) just
+  // found this head canonical and the enqueue autofix asks again.
+  const unread = changed.code === 0 && !changed.stdout.split('\0').some(f => FORMATTED_RE.test(f))
+  if (parked && (unread || (scope === 'code' && head.code === 0 && canonical.has(key))))
+    return { kind: 'fixed', drift: CLEAN, markdown: [], stillFailing: null }
+  const r = runPoolOp<OxfmtFixAnswer | { readonly here: OxfmtFixResult }>(
+    {
+      label: 'oxfmt-fix',
+      script: 'scripts/lib/oxfmt-fix-op.mts',
+      input: { base: at.stdout.trim(), scope } satisfies OxfmtFixQuestion,
+      repo: wt,
+      tree: { commit: 'HEAD' },
+      refs: at.code === 0 ? [at.stdout.trim()] : [],
+      waitForCapacity: true,
+      here: () => ({ here: fixOxfmtHere(wt, base, scope, deps) }),
+      decode: decodeFixAnswer,
+    },
+    ports,
+  )
+  if (r.kind === 'no_verdict')
+    return { kind: 'error', at: 'infrastructure', detail: r.reason, legacy: 0 }
+  if ('here' in r.value) return r.value.here
+  const { result } = r.value
+  if (result.kind === 'fixed' && result.drift.clean) canonical.add(key)
+  for (const [path, text] of Object.entries(r.value.files)) writeFileSync(join(wt, path), text)
+  return result
+}
+
+const CLEAN: OxfmtFix['drift'] = { kind: 'drift', clean: true, drifted: [], legacy: 0 }
+
+/** What a pool node is asked, and answers: the pass's result and the text of every file it wrote. */
+export interface OxfmtFixQuestion {
+  readonly base: string
+  readonly scope: OxfmtScope
+}
+export interface OxfmtFixAnswer {
+  readonly result: OxfmtFixResult
+  readonly files: Readonly<Record<string, string>>
+}
+
+function decodeFixAnswer(v: unknown): OxfmtFixAnswer | null {
+  const { result, files } = (v ?? {}) as Partial<OxfmtFixAnswer>
+  if (!result || typeof files !== 'object' || files === null) return null
+  if (result.kind === 'error') return typeof result.detail === 'string' ? { result, files } : null
+  if (result.kind !== 'fixed' || !Array.isArray(result.drift?.drifted)) return null
+  if (!Array.isArray(result.markdown)) return null
+  // Only a file the pass names as drifted may be written here.
+  const named = new Set([...result.drift.drifted, ...result.markdown])
+  return Object.entries(files).every(([f, text]) => named.has(f) && typeof text === 'string')
+    ? { result, files }
+    : null
 }

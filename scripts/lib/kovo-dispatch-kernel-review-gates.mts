@@ -13,8 +13,10 @@ import {
 } from './kovo-dispatch-kernel-review-lane.mts'
 import type { SpawnFn } from './kovo-dispatch-review-commit.mts'
 import { behaviouralKernelFiles } from './kernel-review-staleness.mts'
+import { reviewerSessionsFile } from './kernel-reviewer-sessions.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { poolOpPorts } from './pool-op.mts'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 
@@ -108,19 +110,23 @@ export function verifiedKernelMoveTicket(
 
 /**
  * Every touched kernel file is format- or emit-equivalent since the merge-base (the predicates the range gate itself exempts
- * from review), so the branch changes no kernel behaviour. Any doubt is `false`: the full review.
+ * from review), so the branch changes no kernel behaviour. Any doubt is `false`: the full review; no parser answer throws
+ * (kernel-review-staleness.mts).
  */
 export function onlyEquivalentKernelEdits(
   job: KernelCheckJob,
   kernelFiles: readonly string[],
-  { repoRoot, spawnSync }: Pick<CheckDeps, 'spawnSync'> & { readonly repoRoot: string },
+  { repoRoot, spawnSync, opts }: CheckDeps & { readonly repoRoot: string },
 ): boolean {
-  const args = ['-C', repoRoot, 'merge-base', KERNEL_REVIEW_BASE, job.branch]
-  const r = spawnSync('git', args, { encoding: 'utf8' })
-  const baseRef = String(r.stdout ?? '').trim()
-  if (r.status !== 0 || !baseRef) return false
-  const range = { rootDir: repoRoot, baseRef, headRef: job.branch }
-  return behaviouralKernelFiles(range, kernelFiles).length === 0
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', ['-C', repoRoot, ...args], { encoding: 'utf8' })
+    return r.status === 0 ? String(r.stdout ?? '').trim() : ''
+  }
+  const base = git('merge-base', KERNEL_REVIEW_BASE, job.branch)
+  const head = git('rev-parse', '--verify', `${job.branch}^{commit}`)
+  if (!base || !head) return false
+  const range = { repoRoot, base, head }
+  return behaviouralKernelFiles(range, kernelFiles, poolOpPorts(opts.env)).length === 0
 }
 
 /** The one-line output tail a failure detail quotes. */
@@ -148,7 +154,11 @@ function worktreeKernelCheck(
     local: argv,
     remote: argv.slice(1),
     checker: 'worktree',
-    pinLocal: argv.includes('--delta-session') ? 'delta_session_host_ledger' : null,
+    pinLocal: null,
+    // `--delta-session` proves its chain against the sessions this host recorded, so they travel with the check.
+    stateFile: argv.includes('--delta-session')
+      ? reviewerSessionsFile(opts.env ?? process.env)
+      : null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     clock: wallClock,
     env: opts.env ?? process.env,
@@ -161,6 +171,12 @@ function worktreeKernelCheck(
     scheduler: spawnPoolScheduler,
     say: line => void process.stderr.write(`${line}\n`),
   })
+}
+
+/** The plain range gate of `job` as the host review commit runs it (kovo-dispatch-review-commit.mts). */
+export function kernelRangeGate(job: KernelCheckJob, deps: CheckDeps) {
+  const argv = buildKernelCheckCommands()[0]!
+  return { label: argv.slice(1).join(' '), run: () => worktreeKernelCheck(job, argv, deps) }
 }
 
 /** Re-attach the branch worktree when it is absent (remote jobs pull back only the branch). */

@@ -15,7 +15,7 @@ import { existsSync, realpathSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { canShardPreEnqueue, preEnqueueCommand } from './gate-batch-dispatch.mts'
 import { isDocsLane } from './pre-enqueue-tree-check.mts'
-import type { ForkDiff } from './pre-enqueue-matched-guards.mts'
+import { type ForkDiff, forkDiff, type Git } from './fork-diff.mts'
 import {
   formatPlanLine,
   overlapSpawn,
@@ -28,8 +28,6 @@ import type { GateFailureHistory } from './gate-failure-history.mts'
 import { gateFailuresFrom, gateFailureSource } from './pre-enqueue-gate-failures.mts'
 
 type Env = Record<string, string | undefined>
-type GitOut = { code: number; stdout: string; stderr?: string }
-export type Git = (cwd: string, args: string[], timeout?: number) => GitOut
 type SpawnText = (
   cmd: string,
   args: string[],
@@ -37,19 +35,6 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 
 const SHA_RE = /^[0-9a-f]{40}$/
-
-/** `merge-base(main, tip)..tip` (the branch) and `merge-base..main` files (renames split into delete + add). */
-export function forkDiff(git: Git, cwd: string, main: string, tip: string) {
-  const base = git(cwd, ['merge-base', main, tip])
-  if (base.code !== 0) throw new Error(`pre-enqueue: no merge-base of main ${main} and ${tip}`)
-  const files = (to: string) => {
-    const diff = git(cwd, ['diff', '--name-only', '--no-renames', '-z', base.stdout, to])
-    if (diff.code !== 0)
-      throw new Error(`pre-enqueue: cannot diff ${to} against its main fork point`)
-    return diff.stdout.split('\0').filter(Boolean)
-  }
-  return { changed: files(tip), mainChanged: base.stdout === main ? [] : files(main) }
-}
 
 /** The fanout's selection at checkout `wt`, or null when it must not shard (too few suites, docs lane). */
 function planShards(

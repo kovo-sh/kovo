@@ -12,19 +12,10 @@
  * tail still running carries `retryAt`, because a caller caching the answer on its inputs would never see it expire.
  */
 import { createHash } from 'node:crypto'
+import { activeLeases, PRODUCTION_PATHSPEC } from './bug-hunt-git.mts'
 import { loadAuditDeliveries, loadPendingSignoffs } from '../pending-signoffs.mts'
 import type { PendingSignoff } from '../pending-signoffs.mts'
 
-interface Leases {
-  activeLeaseFiles: string[]
-  activeLeaseFilesTruncated: boolean
-}
-const { activeLeases, PRODUCTION_PATHSPEC } = (await import(
-  new URL('../bug-hunt-gate.mjs', import.meta.url).href
-)) as {
-  activeLeases(repo: string, env?: NodeJS.ProcessEnv): Leases
-  PRODUCTION_PATHSPEC: readonly string[]
-}
 const { git, isReachable } = (await import(
   new URL('./fingerprint-ledger.mjs', import.meta.url).href
 )) as {

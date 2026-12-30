@@ -9,15 +9,16 @@
  * is missing: `PREFLIGHT_MISSING_PREREQ` names each missing file / export, and the node fails before any worker spend.
  * An unreadable base (git failure) fails closed the same way (`PREFLIGHT_UNREADABLE_BASE`), never launches.
  */
-import { spawnSync } from 'node:child_process'
+import { createRequire } from 'node:module'
 import {
   type DeliverableFailure,
-  evaluateMustExist,
   formatDeliverableFailure,
   type MustExistRule,
-  type SourceSnapshot,
   validateMustExistRules,
 } from './cutover-manifest-check.mts'
+import type { PoolOpPorts } from './pool-op.mts'
+
+const require = createRequire(import.meta.url)
 
 export const PREFLIGHT_MISSING_PREREQ = 'PREFLIGHT_MISSING_PREREQ'
 export const PREFLIGHT_UNREADABLE_BASE = 'PREFLIGHT_UNREADABLE_BASE'
@@ -25,8 +26,6 @@ const REFUSAL_DETAIL = {
   missing: 'preflight-missing-prereq',
   unreadable: 'preflight-unreadable-base',
 } as const
-// kovo-cap: physical: `git cat-file --batch` stdout buffer for the required files at one SHA.
-const GIT_BLOB_BUFFER_BYTES = 256 << 20
 const CONTROL_CHAR = /[\u0000-\u001f\u007f]/
 
 type UsageErrorCtor = new (message: string) => Error
@@ -56,69 +55,53 @@ export function parseRequires(
   return raw as MustExistRule[]
 }
 
-/** Regular-file texts of `paths` at commit `sha`, read in ONE `git cat-file --batch` round trip. */
-function gitCommitSnapshot(
-  repoRoot: string,
-  sha: string,
-  paths: readonly string[],
-): SourceSnapshot {
-  const files = new Map<string, string>()
-  const wanted = [...new Set(paths)]
-  if (wanted.length > 0) {
-    const verify = spawnSync('git', [
-      '-C',
-      repoRoot,
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      `${sha}^{commit}`,
-    ])
-    if (verify.status !== 0) throw new Error(`base ${sha} is not a commit in ${repoRoot}`)
-    const specs = wanted.map(path => `${sha}:${path}`)
-    const r = spawnSync('git', ['-C', repoRoot, 'cat-file', '--batch'], {
-      input: `${specs.join('\n')}\n`,
-      maxBuffer: GIT_BLOB_BUFFER_BYTES,
-    })
-    if (r.status !== 0) {
-      const detail = r.error?.message ?? r.stderr.toString('utf8').trim()
-      throw new Error(`git cat-file --batch failed in ${repoRoot}: ${detail}`)
-    }
-    const buf = r.stdout
-    let at = 0
-    for (const [i, spec] of specs.entries()) {
-      const eol = buf.indexOf(0x0a, at)
-      if (eol < 0) throw new Error(`git cat-file --batch: truncated output at ${spec}`)
-      const header = buf.toString('utf8', at, eol)
-      at = eol + 1
-      if (header === `${spec} missing` || header === `${spec} ambiguous`) continue
-      const [, type, sizeText] = header.split(' ')
-      const size = Number(sizeText)
-      if (!type || !Number.isSafeInteger(size) || size < 0 || at + size > buf.length)
-        throw new Error(`git cat-file --batch: unexpected header "${header}" for ${spec}`)
-      if (type === 'blob') files.set(wanted[i]!, buf.toString('utf8', at, at + size))
-      at += size + 1
-    }
-  }
-  return { hasFile: path => files.has(path), readFile: path => files.get(path) ?? null }
+const isFailure = (v: unknown): v is DeliverableFailure =>
+  ['code', 'rule', 'detail'].every(
+    k => typeof (v as Record<string, unknown> | null)?.[k] === 'string',
+  )
+
+function decodeRequires(v: unknown): RequiresPreflight | null {
+  const r = (v ?? {}) as { kind?: unknown; failures?: unknown; message?: unknown }
+  if (r.kind === 'ok') return { kind: 'ok' }
+  if (r.kind === 'unreadable' && typeof r.message === 'string')
+    return { kind: 'unreadable', message: r.message }
+  return r.kind === 'missing' && Array.isArray(r.failures) && r.failures.every(isFailure)
+    ? { kind: 'missing', failures: r.failures }
+    : null
 }
 
-/** Check every `requires` rule against commit `baseSha` of `repoRoot` (the worktree is never read). */
+/**
+ * Check every `requires` rule against commit `baseSha` of `repoRoot` (the worktree is never read). The rules are read
+ * with a parser (deliverable-rules-op.mts): a host without one asks a pool node, and no answer is `unreadable`.
+ */
 export async function checkRequiresAtBase(
   rules: readonly MustExistRule[],
   { repoRoot, baseSha }: { repoRoot: string; baseSha: string },
+  ports?: PoolOpPorts,
 ): Promise<RequiresPreflight> {
-  let snapshot: SourceSnapshot
-  try {
-    snapshot = gitCommitSnapshot(
-      repoRoot,
-      baseSha,
-      rules.map(r => (r.kind === 'file' ? r.path : r.file)),
-    )
-  } catch (err) {
-    return { kind: 'unreadable', message: err instanceof Error ? err.message : String(err) }
-  }
-  const failures = await evaluateMustExist(rules, snapshot)
-  return failures.length ? { kind: 'missing', failures } : { kind: 'ok' }
+  // Loaded here: the pool transport has top-level awaits, and this module sits in `require`d graphs.
+  const { runPoolOp } = await import('./pool-op.mts')
+  const q = { kind: 'must_exist', sha: baseSha, rules } as const
+  const r = runPoolOp<RequiresPreflight>(
+    {
+      label: 'requires-preflight',
+      script: 'scripts/lib/deliverable-rules-op.mts',
+      input: q,
+      repo: repoRoot,
+      tree: 'none',
+      refs: [baseSha],
+      waitForCapacity: true,
+      here: () =>
+        (
+          require('./deliverable-rules-op.mts') as typeof import('./deliverable-rules-op.mts')
+        ).requiresAtCommit(repoRoot, q),
+      decode: decodeRequires,
+    },
+    ports,
+  )
+  return r.kind === 'answered'
+    ? r.value
+    : { kind: 'unreadable', message: `no verdict (infrastructure): ${r.reason}` }
 }
 
 /** One structured `[kovo-dispatch] PREFLIGHT_*` line naming every missing prerequisite. */

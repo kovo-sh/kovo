@@ -8,9 +8,9 @@ import {
   readSync,
   statSync,
 } from 'node:fs'
-import { createRequire } from 'node:module'
 import { basename, dirname, join } from 'node:path'
 import { renderFrictionMetric } from '../agent-friction-census.mts'
+import type { BlDebtAnswer } from './bl-debt-ask.mts'
 import { ownerAlive } from './boot-safe-lock.mts'
 import { isLiveOpenRun, readDagRuns } from './dag-run-dir-reap.mts'
 import { BACKLOG_FILENAME, parseBacklogJsonl, summarizeBacklog } from './coord-backlog.mts'
@@ -537,17 +537,16 @@ function huntTrack(runsDir: string, ledger: ReturnType<typeof ledgerStats>) {
   })
 }
 
-function debtTrack(repoDir: string) {
+function debtTrack(repoDir: string, blDebt: NorthStarSyncOptions['blDebt']) {
   return liveTrack('bitter-lesson', 'Bitter-Lesson Factory & Heuristic Debt', () => {
     const root = join(repoDir, 'src', 'server')
     if (!existsSync(root)) return { progress: 'No `src/server` to scan', status: 'Idle' }
-    // Loaded on use: the scanner pulls in the TypeScript compiler, and dispatch scripts import this module.
-    const { buildBlHeuristicTotals, scanBlHeuristicFiles } = createRequire(import.meta.url)(
-      './bl-audit-debt.mts',
-    ) as typeof import('./bl-audit-debt.mts')
-    const { total } = buildBlHeuristicTotals('src/server', scanBlHeuristicFiles(root))
+    const debt = blDebt(repoDir, root)
+    if (debt.kind === 'no_verdict')
+      return { progress: `No debt counts (infrastructure): ${debt.reason}`, status: 'Unknown' }
+    const sum = (k: 'regexHits' | 'wordlistSets') => debt.value.reduce((n, r) => n + r[k], 0)
     return {
-      progress: `${total.regexHits} regexHits · ${total.wordlistSets} wordlistSets (live scan)`,
+      progress: `${sum('regexHits')} regexHits · ${sum('wordlistSets')} wordlistSets (live scan)`,
       status: 'Ratcheting',
     }
   })
@@ -719,6 +718,8 @@ interface NorthStarSyncOptions {
   head: string | null
   now: number
   writeFileAtomic: (path: string, text: string) => void
+  /** The debt counts of a checkout (bl-debt-ask.mts `askBlDebt`; given, because this module is `require`d). */
+  blDebt: (repoDir: string, scanRoot: string) => BlDebtAnswer
 }
 
 /** Render the North Star board from bounded local snapshots and publish through the priority sync's writer. */
@@ -732,6 +733,7 @@ export function syncNorthStar({
   head,
   now,
   writeFileAtomic,
+  blDebt,
 }: NorthStarSyncOptions) {
   if (!head) throw new Error('Unable to resolve HEAD for North Star')
   const advisories = renderAdvisories(runsDir)
@@ -746,7 +748,7 @@ export function syncNorthStar({
   const tracks = [
     canaryTrack(runsDir, runs, programs.canaryMerged),
     huntTrack(runsDir, advisories.ledger),
-    debtTrack(repoDir),
+    debtTrack(repoDir, blDebt),
     bugHuntTrack(repoDir, backlog.open),
     ...programs.tracks,
   ]

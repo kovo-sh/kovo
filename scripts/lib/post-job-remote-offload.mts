@@ -112,6 +112,8 @@ export interface OffloadedPostJobCommand {
 /** A command placed on one pool node (never `local`) at `baseRef`, an existing commit of the `cwd` repo. */
 export interface PoolCommandAtRef extends Omit<OffloadedPostJobCommand, 'runLocal'> {
   readonly baseRef: string
+  /** More commits of the `cwd` repo the command reads (`remote-exec --extra-ref`). */
+  readonly extraRefs?: readonly string[]
 }
 /** Where a pool-only command ended: ran on a remote node, or never placed (the caller fails closed). */
 export type PoolOutcome = Exclude<OffloadOutcome, { readonly where: 'local' }>
@@ -198,7 +200,7 @@ function git(cwd: string, args: readonly string[], env: Env): string {
 }
 
 /** An unreferenced commit (parent HEAD) holding `cwd`'s working tree as-is: what the command would read locally. */
-function snapshotWorktree(cwd: string, env: Env): string {
+export function snapshotWorktree(cwd: string, env: Env): string {
   const dir = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-offload-index-'))
   try {
     const idx = { ...env, GIT_INDEX_FILE: join(dir, 'index') }
@@ -270,6 +272,7 @@ function runRemote(o: PoolCommandAtRef, p: Placed): PoolOutcome {
     '--base-ref',
     o.baseRef,
   ]
+  for (const ref of o.extraRefs ?? []) args.push('--extra-ref', ref)
   args.push('--branch', outBranch, '--job-name', `post-job-${o.label}`, '--job-kind', o.jobKind)
   args.push('--cmd', remoteCommand(o.argv, o.writes, o.label), '--json')
   const hold: PoolLeaseHold = {

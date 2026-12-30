@@ -420,7 +420,7 @@ async function deliverableHolds(
   let marksUnruled = true
   // Loaded here, never at the top: its placement graph (run-batch.mjs, top-level await) imports this module back.
   const hostGate = await import('./host-deliverable-gate.mts')
-  if (hostGate.deliverableLeavesHost(manifest, deps.env)) {
+  if (hostGate.deliverableLeavesHost(deps.env)) {
     const base = hostGate.pinnedCheckerBase(deps.repoRoot, sha, deps.git)
     if (!base)
       return { kind: 'fails', why: `no merge-base of main and ${sha}: no base checker to pin` }

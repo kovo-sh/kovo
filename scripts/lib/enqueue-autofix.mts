@@ -23,7 +23,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { ENQUEUE_AUTOFIX_AUTHOR, ENQUEUE_AUTOFIX_SUBJECT } from './dispatch-lease-rules.mts'
-import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
+import { fixOxfmt } from './oxfmt-drift-fix.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Env = Record<string, string | undefined>
@@ -70,12 +70,13 @@ function gitOut(git: Git, cwd: string, args: string[], what: string): string {
 function planEdits(wt: string, main: string, tip: string, i: EnqueueAutofixInput): Plan {
   const { git, env } = i
   const stop = (reason: string): Plan => ({ kind: 'stopped', reason })
-  const oxfmt = { spawnSync, env }
-  const drift = detectOxfmtDrift(wt, main, oxfmt)
-  if (drift.kind === 'error') return stop(`oxfmt-check: ${drift.detail}`)
-  const format = new Set(drift.drifted)
-  const fmtFailure = writeOxfmtDrift(wt, main, drift.drifted, oxfmt)
-  if (fmtFailure !== null) return stop(fmtFailure)
+  const fix = fixOxfmt(wt, main, 'code', { spawnSync, env, git })
+  if (fix.kind === 'error') {
+    const at = fix.at === 'infrastructure' ? 'no verdict (infrastructure)' : 'oxfmt-check'
+    return stop(`${at}: ${fix.detail}`)
+  }
+  if (fix.stillFailing !== null) return stop(fix.stillFailing)
+  const format = new Set(fix.drift.drifted)
   const files = gitOut(git, wt, ['diff', '--name-only', '-z'], 'worktree diff')
     .split('\0')
     .filter(p => p && format.has(p))

@@ -72,7 +72,7 @@ import { preGateOxfmtShaLine } from './pre-gate-oxfmt-sha.mts'
 import { openWorkerInbox } from './worker-inbox.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './worker-registry.mjs'
 import { readWorkerResult, RESULT_LOG_UNREADABLE } from './worker-result-relay.mts'
-import { workerGateFailuresEnv } from './worker-self-check-select.mts'
+import { workerGateFailuresEnv } from './worker-gate-failures-env.mts'
 import type { PreGateOxfmtResult } from './kovo-dispatch-results.mjs'
 import type { ChildProcess, SpawnOptions } from 'node:child_process'
 import type {

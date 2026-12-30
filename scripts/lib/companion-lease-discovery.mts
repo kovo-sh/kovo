@@ -7,7 +7,7 @@
  * serializes unrelated lanes behind one holder. The classification is structural, never a file-name list: a test's
  * direct `src/` fan-in is the number of distinct tracked `src/` code files it names through a runtime import, a path
  * literal, or a directory it scans (every tracked code file below the directory counts), read with the merge gate's
- * own scanner (test-impact.ts `scanSource`). A test at or above `HIGH_FANIN_CENSUS_MIN_SOURCES` is skipped from
+ * own scanner (test-impact-scan.mts `scanSource`). A test at or above `HIGH_FANIN_CENSUS_MIN_SOURCES` is skipped from
  * auto-expansion (COMPANION_LEASE_SKIPPED_HIGH_FANIN); a lease that names it explicitly is untouched (candidates never
  * include already-leased files), and the merge train still runs it on every merged tree that impacts it.
  */
@@ -15,7 +15,8 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { FAST_TEST_FILE_RE } from './dispatch-lease-rules.mts'
-import { isCodeFile, scanSource } from './test-impact.ts'
+import { isCodeFile } from './test-impact-code-file.mts'
+import { scanSource } from './test-impact-scan.mts'
 
 /** Distinct direct `src/` sources at which a test is a whole-repo census suite (operator-set in the brief). */
 export const HIGH_FANIN_CENSUS_MIN_SOURCES = 15 // kovo-cap: physical:COMPANION_LEASE_HIGH_FANIN

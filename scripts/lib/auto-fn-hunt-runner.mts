@@ -17,11 +17,8 @@ import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from './atomic-write.mts'
 import { FN_HUNT_PREFIX, type FnHuntShard } from './auto-fn-hunt-gate.mts'
+import { activeLeases } from './bug-hunt-git.mts'
 import { writeGeneratedBrief } from './log-redact.mts'
-
-const { activeLeases } = (await import(new URL('../bug-hunt-gate.mjs', import.meta.url).href)) as {
-  activeLeases(repo: string): { activeLeaseFiles: string[]; activeLeaseFilesTruncated: boolean }
-}
 
 /** What the backfill hands the runner (one JSON file). */
 export interface FnHuntTask {
