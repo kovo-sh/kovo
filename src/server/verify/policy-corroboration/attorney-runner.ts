@@ -71,6 +71,7 @@ import type {
 } from './blindness.ts'
 import { sealAcquittal } from './acquittal-cache.ts'
 import { convictionKeyOf, type ConvictionKey } from './conviction-cache.ts'
+import type { EffectClaim } from './sealed-effect-claims.ts'
 import type { JudgedAssessment } from './verdict.ts'
 import type { RunAuthority } from './state-pollution.ts'
 import type { SealedEffectSource } from './thin-wire-effect.ts'
@@ -231,6 +232,7 @@ export interface Tier2JudgedPass {
     lead: StoredVerificationLead,
     verdict: JudgedAssessment,
     key: ConvictionKey,
+    claims: readonly EffectClaim[],
   ) => void
   /** Told of every abstain as its case settles, so an acquittal outlives a crash later in the pass. */
   readonly onAbstain: (abstained: AbstainedOutcome) => void
@@ -375,7 +377,7 @@ function recordSettled(
       return outcome
     }
     case 'judged':
-      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry))
+      pass.record(lead, verdict, convictionKeyOf(pass.repo.intakeHeadSha, entry), entry.claims)
       return { kind: 'judged' }
     default:
       return assertNever(verdict, 'Tier2Assessment')

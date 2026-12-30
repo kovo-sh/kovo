@@ -93,7 +93,7 @@ export function declarableQueryOf(method: string, url: URL): string {
 }
 
 /** Whether a parameter name may name a branch: URL-literal text that reads as no id, opaque token or credential. */
-const isBranchName = (name: string): boolean =>
+export const isBranchName = (name: string): boolean =>
   name !== '' &&
   encodeURIComponent(name) === name &&
   normalizeRouteTemplate(`/${name}`) === `/${name}` &&
