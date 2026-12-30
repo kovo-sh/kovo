@@ -56,12 +56,13 @@ import {
 import { PersonaRateLimitedError } from './persona-auth-types.ts'
 import { stillGoodAt } from './persona-role-refusal.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
-import { describeRateLimit, rateLimitAnswer } from './sign-in-rate-limit.ts'
+import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { SignInObservation } from './sign-in-seen.ts'
 import { witnessPathsOn } from './signed-in-page-gets.ts'
-import { appSays, type AppSays } from './what-the-app-says.ts'
+import type { AppSays } from './app-fact.ts'
+import { appSays } from './what-the-app-says.ts'
 import {
   checkAnswer,
   compareMadeUp,
@@ -110,6 +111,8 @@ interface PersonaAuthTestResult {
   madeUp: Exclude<MadeUpDifferential['kind'], 'unreadable'> | null
   /** What the check page of a good check says of whoever is signed in; null for every other check. */
   appSays: AppSays | null
+  /** What the app itself said when it refused the check page (401 or 403); null when it said nothing quotable. */
+  refusal: string | null
   /** The page of the last good check, when it still answers a session the named page refused for its role; else null. */
   stillGoodAt: string | null
   /** What the app did not answer in time, in words, when that ended the check; else null. */
@@ -134,7 +137,7 @@ type FreshSignIn =
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
   ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
-  unanswered: null,
+  ...{ refusal: null, unanswered: null },
 } as const
 
 /**
@@ -647,6 +650,9 @@ async function checkSession(
     }
   }
 
+  const rejected = res.status === 401 || res.status === 403
+  const words = rejected && limited === null ? ownWords(res.body, NOTHING_TYPED) : null
+  const refusal = words === null ? null : redact(words, secrets)
   if (!hints.length) {
     if (res.status >= 200 && res.status < 300) {
       hints.push(
@@ -658,17 +664,19 @@ async function checkSession(
       // What was sent and what came back; a cause is not to be had from a refusal.
       const tried = describeTried(triedCredentials(scope, effectivePath, res))
       hints.push(tried ?? 'The app answered HTTP 401')
-    } else if (res.status === 401 || res.status === 403) {
-      hints.push('Rejected with auth error — verify credentials or session freshness')
+    } else if (rejected) {
+      // The app's own words, added below, come before a guess.
+      if (refusal === null)
+        hints.push('Rejected with auth error — verify credentials or session freshness')
     } else {
       hints.push(`HTTP ${res.status} (${res.mediaType || 'response'})`)
     }
   }
+  if (refusal !== null) hints.push(`The app said "${refusal}"`)
   if (loginAdapterHint) {
     hints.push(loginAdapterHint)
   }
 
-  const rejected = res.status === 401 || res.status === 403
   const outcome: PersonaAuthTestOutcome = ok
     ? 'ok'
     : inconclusive
@@ -695,6 +703,7 @@ async function checkSession(
     signedOut,
     madeUp,
     appSays: says,
+    refusal,
     stillGoodAt: null,
     unanswered: check.unanswered,
   }

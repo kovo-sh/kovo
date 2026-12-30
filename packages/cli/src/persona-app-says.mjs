@@ -7,22 +7,24 @@ import { verifyFixes } from './persona-verify-request.mjs'
 
 /**
  * @typedef {import('../../../src/server/boundary/auth/app-fact.ts').AppFact} AppFact
+ * @typedef {import('../../../src/server/boundary/auth/app-fact.ts').AppSays} AppSays
  * @typedef {{ text: string, command: string | null }} Fix
  * @typedef {{ handle: string, tenantRef: string | null, privilege: string | null }} Added
- * @typedef {{ persona: Added, page: string, facts: AppFact[], duplicateOf: string[] }} Answer what `page` (method and URL) says
+ * @typedef {{ persona: Added, page: string, duplicateOf: string[] } & AppSays} Answer what `page` (method and URL) says
  *   of one account that signs in
  * @typedef {{ lines: Map<string, string>, notes: string[], fixes: Fix[] }} AppSaysReport `lines`: by handle, one short line in
  *   the app's words, for each account the page says something of; `notes`: what is wrong or missing, one sentence each
  */
 
-/** What the server sent, or null: it did not ask, or it is an older one. @param {unknown} raw @returns {AppFact[] | null} */
+/** What the server sent, or null: it did not ask, or it is an older one. @param {unknown} raw @returns {AppSays | null} */
 export function parseAppSays(raw) {
-  if (!Array.isArray(raw)) return null
-  return raw.flatMap(fact =>
+  const { facts, listsOthers } = /** @type {any} */ (raw ?? {})
+  if (!Array.isArray(facts)) return null
+  return { listsOthers: listsOthers === true, facts: facts.flatMap(fact =>
     (typeof fact?.digest === 'string'
       ? [{ name: typeof fact.name === 'string' ? fact.name : null, text: typeof fact.text === 'string' ? fact.text : null,
         digest: fact.digest, own: fact.own === true }]
-      : []))
+      : [])) }
 }
 
 /** About how long the app's words in a line may get, and one text in it. */
@@ -222,11 +224,14 @@ export function appSaysReport(answers, projectId, ctx) {
     const same = sameAnswerNotes(speaks, personal)
     notes.push(...same.map(({ note }) => note))
     if (same.some(({ isFault }) => isFault)) again.push(...speaks.map(({ persona }) => persona.handle))
-    const silent = here.filter(answer => !speaks.includes(answer)).map(({ persona }) => persona.handle)
-    if (silent.length === 0) continue
-    notes.push(`${page} does not show who is signed in, so check yourself that ${and(silent)} ${silent.length > 1 ? 'have' : 'has'} the role `
-      + 'and tenant you gave, or name a page that shows them.')
-    again.push(...silent)
+    for (const lists of [false, true]) {
+      const silent = here.filter(answer => !speaks.includes(answer) && answer.listsOthers === lists).map(({ persona }) => persona.handle)
+      if (silent.length === 0) continue
+      const why = lists ? 'lists several people or things and does not tell who is signed in' : 'does not show who is signed in'
+      notes.push(`${page} ${why}, so check yourself that ${and(silent)} ${silent.length > 1 ? 'have' : 'has'} the role `
+        + 'and tenant you gave, or name a page that shows them.')
+      again.push(...silent)
+    }
   }
   const test = ['persona', 'test', ...again, '--project', projectId]
   const fixes = again.length === 0

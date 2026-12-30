@@ -114,7 +114,7 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
  *   secret, else null; never the words of an error the server threw, whose advice contradicts the duplicate's
  * @typedef {{ status: import('./persona-test-output.mjs').TestStatus, signsIn: import('./persona-test-output.mjs').SignsIn, check: SignInCheck,
- *   appSays?: import('./persona-app-says.mjs').AppFact[] | null, sessionRefusedAt?: string,
+ *   appSays?: import('./persona-app-says.mjs').AppSays | null, sessionRefusedAt?: string,
  *   say: (handles: string[]) => SignInWords }} SignInVerdict `say`: the words for every persona with this same verdict;
  *   `appSays`: what the check page of an `ok` one says of the account; `sessionRefusedAt`: the page that refused the session of an
  *   account that signed in
@@ -324,12 +324,13 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
   const refused = refusedAfterSignIn(check, persona)
   if (refused === 'account') {
     // The server's hint for a 403 blames the credentials, which the finished sign-in proved right.
+    const refusal = typeof result?.refusal === 'string' ? result.refusal : null
     return { status: 'error', signsIn: 'page_refused', check: { ...check, outcome: 'page_refused' }, say: handles => ({
       message: `${subject(handles)} signed in; ${where} refused ${handles.length === 1 ? 'this persona' : 'these personas'} `
-        + '(likely the role), so the sign-in page and the secret are not the problem.'
+        + `${refusal === null ? '(likely the role)' : `and said "${refusal}"`}, so the sign-in page and the secret are not the problem.`
         + (check.stillGoodAt === null ? '' : ` The last good check, on ${check.stillGoodAt}, still passes and still counts.`)
         + (unanswered === null ? '' : ` The app did not answer ${unanswered} in time.`),
-      fixes: nameOther(handles, 'Test a page this role may open'),
+      fixes: nameOther(handles, `Test a page this ${refusal === null ? 'role' : 'account'} may open`),
       facts: null,
     }) }
   }

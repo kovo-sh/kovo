@@ -31,7 +31,7 @@ const MANAGERS_ONLY = { path: '/reports' }
 /** An app whose `/me` any member opens and whose `/reports` only a manager does; Ada is an ordinary member. */
 async function app(t: TestContext, authKind: 'login' | 'bearer') {
   /** `refuseAll`: every page answers 403, as some apps do to a dead session; `refuseSignIn`: the password is wrong now. */
-  const now = { refuseAll: false, refuseSignIn: false, meStatus: 200 }
+  const now = { refuseAll: false, refuseSignIn: false, meStatus: 200, refusal: '{}' }
   let signIns = 0
   const { origin } = await listenDisposable(t, async (req, res) => {
     for await (const _chunk of req);
@@ -49,7 +49,7 @@ async function app(t: TestContext, authKind: 'login' | 'bearer') {
     if (now.refuseAll) return void answer(403, '{}')
     if (req.url === '/me')
       return void answer(known ? now.meStatus : 401, known ? '{"id":7,"name":"Ada"}' : '{}')
-    if (req.url === '/reports') return void answer(known ? 403 : 401, '{}')
+    if (req.url === '/reports') return void answer(known ? 403 : 401, now.refusal)
     if (req.url === '/billing') return void answer(401, '{}')
     answer(200, '<div id="app"></div>')
   })
@@ -162,7 +162,7 @@ test('a sign-in that fails after a good check is recorded', async t => {
 test('kovo persona test says the last good check still counts, and never to remove the account', async t => {
   const site = await app(t, 'bearer')
   await site.check({ path: '/me' })
-  const result = await site.check(MANAGERS_ONLY)
+  let result = await site.check(MANAGERS_ONLY)
   const checkId = wire.serverFnId('testPersonaAuthAction')
   const { origin } = await listenDisposable(t, (req, res) => {
     const answer = req.url?.includes(checkId) ? result : { personas: [site.stored()] }
@@ -171,14 +171,45 @@ test('kovo persona test says the last good check still counts, and never to remo
   })
   const home = mkdtempSync(join(tmpdir(), 'kovo-role-refusal-cli-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  let out = ''
   const at = ['--project', randomUUID(), '--url', origin, '--token', 'a'.repeat(64), '--dir', home]
-  await runCli(['persona', 'test', 'ada', '--verify-path', '/reports', ...at, '--json'], {
-    ...{ env: {}, homedir: home, cwd: home, sleep: async () => {} },
-    ...{ stdout: (text: string) => (out += text), stderr: () => {} },
-  })
-  const { data, remediation } = JSON.parse(out)
-  assert.equal(data.check.outcome, 'page_refused', out)
+  const personaTest = async () => {
+    let out = ''
+    await runCli(['persona', 'test', 'ada', '--verify-path', '/reports', ...at, '--json'], {
+      ...{ env: {}, homedir: home, cwd: home, sleep: async () => {} },
+      ...{ stdout: (text: string) => (out += text), stderr: () => {} },
+    })
+    const envelope = JSON.parse(out)
+    assert.equal(envelope.data.check.outcome, 'page_refused', out)
+    return envelope
+  }
+  const { data, remediation } = await personaTest()
   assert.match(data.message, /refused this persona \(likely the role\).* on \/me, still passes/)
   assert.doesNotMatch(JSON.stringify(remediation), /remove/)
+
+  // What the app says of its refusal stands in the place of the guess.
+  site.now.refusal = '{"message":"You are in no team yet."}'
+  result = await site.check(MANAGERS_ONLY)
+  const quoted = JSON.stringify(await personaTest())
+  assert.match(quoted, /refused this persona and said \\"You are in no team yet\.\\", so the sign-in/)
+  assert.doesNotMatch(quoted, /likely the role|this role/)
+})
+
+test('a refusal carries what the app said, without a secret, and nothing for a page or an empty body', async t => {
+  const site = await app(t, 'bearer')
+  for (const [body, said] of [
+    ['{"message":"You are in no team yet."}', 'You are in no team yet.'],
+    ['{"error":"You are in no team yet."}', 'You are in no team yet.'],
+    ['<!doctype html><title>403</title><p>You are in no team yet.</p>', null],
+    ['', null],
+    [`{"message":"The token ${TOKEN} is in no team."}`, /^The token \S*\[\S+\]\S* is in no team\.$/],
+  ] as const) {
+    site.now.refusal = body
+    const { refusal, authHint, outcome } = await site.check(MANAGERS_ONLY)
+    assert.equal(outcome, 'rejected')
+    if (said instanceof RegExp) assert.match(refusal ?? '', said)
+    else assert.equal(refusal, said, body)
+    assert.ok(!`${refusal} ${authHint}`.includes(TOKEN), authHint)
+    // Kovo's guess at the cause is only for a refusal without words.
+    assert.equal(authHint.includes('verify credentials'), said === null, authHint)
+  }
 })
