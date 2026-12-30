@@ -83,15 +83,15 @@
 
 <p>macOS or Linux:</p>
 
-<pre><code class="language-sh">curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup
+<pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup
 kovo setup</code></pre>
 
 <p>Windows (PowerShell):</p>
 
-<pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; irm https://kovo.sh/install.ps1 | iex
+<pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; $env:KOVO_INSTALL_REF=&#39;main&#39;; irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex
 kovo setup</code></pre>
 
-<p>If you installed Kovo with <code>npx</code>, this one line does both. In PowerShell, type <code>npx.cmd</code>.</p>
+<p>If you installed Kovo with <code>npx</code>, this one line does both. In PowerShell, type <code>npx.cmd</code>. This way works from Kovo 0.0.7 on, which is not out yet.</p>
 
 <pre><code class="language-sh">npx @kovo-sh/cli@latest setup</code></pre>
 

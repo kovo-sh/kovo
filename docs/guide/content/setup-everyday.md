@@ -69,18 +69,19 @@ Run the installer again, and then the setup. Your settings and data stay.
 macOS or Linux:
 
 ```sh
-curl -fsSL https://kovo.sh/install.sh | sh -s -- --no-setup
+{{INSTALL_SH}}
 kovo setup
 ```
 
 Windows (PowerShell):
 
 ```powershell
-$env:KOVO_INSTALL_NO_SETUP='1'; irm https://kovo.sh/install.ps1 | iex
+{{INSTALL_PS1}}
 kovo setup
 ```
 
-If you installed Kovo with `npx`, this one line does both. In PowerShell, type `npx.cmd`.
+If you installed Kovo with `npx`, this one line does both. In PowerShell, type `npx.cmd`. This way works from Kovo 0.0.7
+on, which is not out yet.
 
 ```sh
 npx @kovo-sh/cli@latest setup
