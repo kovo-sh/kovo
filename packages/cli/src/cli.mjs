@@ -25,6 +25,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
+  wait      Wait until you have signed in to OpenRouter or typed the key
   lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
@@ -158,7 +159,7 @@ Install or resume the sandbox and Kovo stack, connect OpenRouter, and choose an 
 \`npx @kovo-sh/cli setup\` first installs Kovo into ~/.kovo and puts \`kovo\` on the PATH.
 Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> to select the app.
 With --json, setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
-re-run \`kovo setup --json\` to check on it. In your own terminal, setup waits for the sign-in and goes on by itself.
+\`kovo wait --json\` ends when it is over. In your own terminal, setup waits for the sign-in and goes on by itself.
 Use --key-stdin to read an existing OpenRouter key from stdin.
 Use --key-prompt in your own terminal to type or paste a key at a hidden prompt (needs a TTY; agents never run it).
 Over SSH Kovo skips the browser sign-in (its localhost redirect cannot reach a remote browser): create a key at
@@ -191,6 +192,17 @@ With --json, the envelope holds only what comes next; add --full for every step'
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
+  },
+  wait: {
+    options: { json: bool },
+    load: () => import('./wait.mjs'),
+    run: ({ cmdWait }, ctx, flags, overrides) => cmdWait(ctx, flags, overrides.setup),
+    help: `Usage: kovo wait [--json]
+
+Wait until you have signed in to OpenRouter, or typed the key in your own terminal. It ends when the key is there,
+when it was refused, and when the sign-in link has ended (after 15 minutes); with nothing to wait for, at once. It starts and
+changes nothing: you can stop it at any time, and several can wait at once.
+With --json, the envelope is that of \`kovo status --json\`, with what happened and the next command. It prints nothing before.`,
   },
   lab: {
     subcommands: {

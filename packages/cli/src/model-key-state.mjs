@@ -1,7 +1,9 @@
 // Where the OpenRouter key of this install stands, worked out from what is on disk. Every answer of `kovo setup` and `kovo status`
 // carries it (`setup-envelope.mjs`), so an agent sees at once that a key arrived, also while Kovo itself cannot run yet.
 import { existsSync } from 'node:fs'
-import { isPidAlive, listenerFailure, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
+import { isRemoteSession } from './openrouter-auth.mjs'
+import { listenerFailure, pendingKeyFile, signInNow } from './openrouter-signin.mjs'
+import { activeSetupRun } from './setup-lock.mjs'
 import { isPassed, loadSetupState } from './setup-state.mjs'
 import { settleSkippedSignIn, signInFailureMessage } from './signin-failure.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -14,6 +16,10 @@ import { assertNever, CliError } from './util.mjs'
  *   `waiting`: a sign-in link is open; `received`: OpenRouter accepted the key, and Kovo keeps it until its server can save it;
  *   `earlier_install`: the kept data of an earlier install has one, which setup looks for once Kovo runs; `refused`: the last key
  *   given did not get into Kovo, and `failure` says where and why; `unknown`: the setup state cannot be read
+ * @typedef {{ kind: 'waiting' } | { kind: 'received' } | { kind: 'saved' } | { kind: 'failed', failure: SignInFailure }
+ *   | { kind: 'nothing' }} KeyTurn whose turn it is with the key. `waiting`: the user's (a link is open, or a remote session was given
+ *   the line for its key), or a setup is taking the key; `failed`: refused, cancelled, or the link has ended; `nothing`: no key is
+ *   asked for
  */
 
 /** The sentence that goes with `received`, in the terminal and for an agent. */
@@ -49,13 +55,38 @@ export function modelKeyState(ctx, home) {
   }
   const { model_key: step } = state.steps
   if (step.status === 'done') return { kind: 'saved' }
-  const listener = readSignInState(home)
+  const listener = signInNow(home, ctx.now())
   if (listener?.kind === 'saved') return { kind: 'saved' }
   const failure = (listener && listenerFailure(listener)) ?? (isPassed(step) ? undefined : state.signInFailure)
   if (failure !== undefined && KEY_STAGES.includes(failure.stage)) return { kind: 'refused', failure }
-  if (listener?.kind === 'waiting' && ctx.now() < listener.expiresAt && isPidAlive(listener.pid)) return { kind: 'waiting' }
+  if (listener?.kind === 'waiting') return { kind: 'waiting' }
   if (step.status === 'skipped' || state.modelKeyChoice === 'skip') return { kind: 'skipped' }
   return { kind: state.keptKey === undefined ? 'missing' : 'earlier_install' }
+}
+
+/**
+ * Whose turn it is with the key, for `kovo wait` and for an answer that could name it.
+ * @param {{ now: () => number, env: Record<string, string | undefined> }} ctx @param {string} home
+ * @param {boolean} waited a key was asked for before: while a setup is at work, that nothing is asked for any more is only half the story
+ * @returns {KeyTurn} throws when the setup state cannot be read
+ */
+export function keyTurn(ctx, home, waited) {
+  const { restartPending, steps: { model_key: step } } = loadSetupState(home, ctx.now())
+  const key = modelKeyState(ctx, home)
+  // The setup that took it goes on for some seconds, and no other one can start before that.
+  if (key.kind === 'received') return { kind: activeSetupRun(home) === null ? 'received' : 'waiting' }
+  const signIn = signInNow(home, ctx.now())
+  // Of a new sign-in after the step has passed, too: the key of before still counts then.
+  const ended = signIn && listenerFailure(signIn)
+  if (ended) return { kind: 'failed', failure: ended }
+  // A key was refused since setup last asked: setup asks again. Its `needs_human` is newer than the refusal.
+  if (key.kind === 'refused' && step.status !== 'needs_human') return { kind: 'failed', failure: key.failure }
+  if (signIn?.kind === 'waiting') return { kind: 'waiting' }
+  if (key.kind === 'saved') return { kind: 'saved' }
+  // No file says that a line for the key was given: over SSH setup asks in no other way. Before a Windows restart its step is not next.
+  const asked = step.status === 'needs_human' || (restartPending && step.status === 'pending')
+  if (asked && isRemoteSession(ctx.env) && (key.kind === 'missing' || key.kind === 'refused')) return { kind: 'waiting' }
+  return { kind: waited && activeSetupRun(home) !== null ? 'waiting' : 'nothing' }
 }
 
 /**
