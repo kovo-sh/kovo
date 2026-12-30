@@ -26,7 +26,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import type { SwarmConfirmationInput } from '../src/server/engine/coding-swarm/shared-plane-receipts.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
 
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -149,7 +149,7 @@ describe('boardLeadRows: raw lead notes, no host claim fold', () => {
       forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
       authenticatedPersonaSends: () => [],
       personaExchanges: () => [],
-      ...idleSurfaceHost(),
+      ...emptySurfaceHost(),
       spendUsd: () => 0,
       elapsedSec: () => 1,
       counter: n => void counters.push(n),

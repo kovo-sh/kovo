@@ -39,7 +39,7 @@ import type {
   SwarmLlmRequest,
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -78,7 +78,7 @@ function orchestrator(f: Facts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     refusedWrites: () => f.refused ?? refused(3),
     anchoredDirs: () => f.anchoredDirs ?? ['src/'],
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/']) }),

@@ -113,7 +113,7 @@ describe('Root [host progress] raw facts', () => {
         () => reply(bash('kovo-board note one')),
         () => {
           workerHeld.resolve()
-          return reply(['wait_for_workers', {}])
+          return reply()
         },
       ],
       child: [() => workerHeld.promise.then(() => reply()), () => reply()],

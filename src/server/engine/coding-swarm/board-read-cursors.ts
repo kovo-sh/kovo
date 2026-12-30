@@ -1,7 +1,7 @@
 /**
  * How far each session has READ the run's one `SwarmBoard`: the board seq its latest served LLM turn had in context
  * (never merely delivered: an event appended to a session that got no further turn was read by no one). The Root's
- * cursor decides which board events still wake its `wait_for_workers`; a child's decides which `message_worker` notes
+ * cursor decides which board events still wake it from a park; a child's decides which `message_worker` notes
  * its report lists as undelivered.
  */
 import type { SwarmBoard } from './swarm-board.ts'

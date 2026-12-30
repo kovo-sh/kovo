@@ -3,7 +3,7 @@
  *
  *   (a) a lab fork that answered both a source spelling and its mounted twin shows the mount as well as the live target
  *       does; one half on a fork and the other elsewhere, an unattested answer or an unobserved prefix joins nothing;
- *   (b) every `wait_for_workers` result names the writes the target served with no settled access prove, and holds nothing.
+ *   (b) every `[worker events]` push names the writes the target served with no settled access prove, and holds nothing.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -16,6 +16,7 @@ import {
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { pushedFrontier } from './helpers/worker-events.ts'
 
 const A = 'http://app-a.test'
 const LIVE: SightingUniverse = { kind: 'canonical' }
@@ -161,7 +162,7 @@ describe('(a) a mount pair a lab fork answered', () => {
   })
 })
 
-describe('(b) wait_for_workers names the served writes nobody tried to prove', () => {
+describe('(b) a worker-events push names the served writes nobody tried to prove', () => {
   function rootOver(adapter: RunSurfaceAdapter) {
     const counters: string[] = []
     const host: RootOrchestrationHost = {
@@ -170,11 +171,6 @@ describe('(b) wait_for_workers names the served writes nobody tried to prove', (
       stopWorker: () => 'not_running',
       activeChildren: () => 0,
       uncollectedReports: () => 0,
-      waitForWorkers: async (_waitSec, hostSummary) => ({
-        text: JSON.stringify({ hostSummary: hostSummary() }),
-        reports: 0,
-        openLeads: 0,
-      }),
       provesRun: () => ({ authz: 0, nonAuthz: 0 }),
       confirmed: () => ({ authz: 0, nonAuthz: 0 }),
       unresolvedTransportErrorProves: () => 0,
@@ -206,26 +202,22 @@ describe('(b) wait_for_workers names the served writes nobody tried to prove', (
         type: 'function',
         function: { name, arguments: JSON.stringify(args) },
       })
-    const named = async (): Promise<string[]> => {
-      const out = await call('wait_for_workers', {})
-      assert.ok(out.kind === 'output')
-      return JSON.parse(out.text).hostSummary.untriedServedWrites
-    }
+    const named = () => pushedFrontier(root).untriedServedWrites
     return { call, named, counters }
   }
 
   it('during the run, until each is tried, with no finish_scan and no hold', async () => {
     const { adapter, answer, judge } = surface()
     const { call, named, counters } = rootOver(adapter)
-    assert.deepEqual(await named(), [])
+    assert.deepEqual(named(), [])
     answer('PATCH /orders/7', 200, LIVE)
     answer('POST /notes', 201, LIVE)
     answer('GET /orders/7', 200, LIVE)
     answer('DELETE /orders/7', 403, LIVE)
-    assert.deepEqual(await named(), ['PATCH /orders/:id', 'POST /notes'])
+    assert.deepEqual(named(), ['PATCH /orders/:id', 'POST /notes'])
     judge('PATCH', '/orders/7')
-    assert.deepEqual(await named(), ['POST /notes'])
-    assert.deepEqual(new Set(counters), new Set(['root.tool.wait_for_workers']), 'no new counter')
+    assert.deepEqual(named(), ['POST /notes'])
+    assert.deepEqual(counters, [], 'no counter')
     const done = { disposition: 'inconclusive', summary: 'done' }
     assert.deepEqual(await call('finish_scan', done), { kind: 'finished', ...done })
   })

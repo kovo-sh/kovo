@@ -98,7 +98,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'target with kovo-run, and prove each differential with a kovo.probe script. Fan-out over disjoint ' +
       'unvisited areas comes before your own deep-dives: spawn_worker delegates an independent source area, route ' +
       'family or role to a parallel sub-worker while you investigate another, ' +
-      'wait_for_workers joins its report, message_worker steers it, stop_worker cancels it.',
+      'its report is pushed to you as [worker events], message_worker steers it, stop_worker cancels it.',
     targetModeLine(f.targetMode),
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children minus the ` +
       'running ones; the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +

@@ -10,6 +10,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import yaml from 'js-yaml'
 import './no-outside-fetch.ts'
 import { fittingEngine } from './windows-command-line.ts'
@@ -23,6 +25,15 @@ type Run = (args: string[], options?: { input?: Buffer }) => Promise<Res>
 type Engine = { kovoProject: string; docker: Run; compose: Run }
 
 const ok = (stdout = ''): Res => ({ code: 0, stdout, stderr: '' })
+/** A computer without an engine of Kovo's own: a stop of a lab finds no list of labs to start in its home. */
+const NO_SANDBOX = {
+  homedir: join(tmpdir(), 'kovo-test-without-a-home'),
+  env: {},
+  runner: async (command: string) => assert.fail(`Unexpected process ${command}`),
+  now: () => 0,
+  sleep: async () => {},
+  err: () => {},
+}
 /** The running Kovo server's image and data volume, as `docker inspect` tells `lab-ext-state.mjs`. */
 export const KOVO_IMAGE = `sha256:${'b'.repeat(64)}`
 export const KOVO_DATA_VOLUME = 'kovo_kovo_data'
@@ -217,6 +228,7 @@ export function withEgressFakes<More extends object>(
   let appVolume = '{}'
   const listening = `${JSON.stringify({ kovoEgress: 'listening', phase: 'build' })}\n`
   return fittingEngine({
+    sandbox: NO_SANDBOX,
     ...engine,
     docker: async (args: string[], opts?: { input?: Buffer }) => {
       const cmd = args.join(' ')

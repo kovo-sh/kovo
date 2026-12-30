@@ -24,6 +24,7 @@ import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/l
 import { markCopyDue } from '../packages/cli/src/lab-files.mjs'
 import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labLive, labRestore } from '../packages/cli/src/lab-restore.mjs'
+import { KOVO_STARTS_IT } from '../packages/cli/src/lab-stop.mjs'
 import { stepsWithin } from '../packages/cli/src/path-containment.mjs'
 import { noProjects, withEgressFakes } from './helpers/lab-egress-engine.ts'
 
@@ -54,8 +55,9 @@ function folders(t) {
 
 /**
  * A lab whose lab file Compose turns into `web` and `db` with these mounts. `calls`: what Compose was asked to do, each with the model
- * it read; `engine.ran`: the containers of the last start, as `docker inspect` tells their mounts. `copy`: where the engine has a copy
- * of the app, if it has; `kind`: what the source of the lab says it is, when the path does not tell.
+ * it read; `state.ran`: the containers of the last start, as `docker inspect` tells their mounts; `state.runs`: its one
+ * container. `copy`: where the engine has a copy of the app, if it has; `kind`: what the source of the lab
+ * says it is, when the path does not tell.
  */
 function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null, kind = null }) {
   const at = folders(t)
@@ -82,6 +84,7 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
   const engine = withEgressFakes({
     kovoProject: 'kovo',
     compose: async args => {
+      if (args.at(-1) === 'stop') return ok()
       const file = args[args.indexOf('-f') + 1]
       const verb = ['config', 'build', 'up', 'ps', 'stop', 'down', 'logs'].find(v =>
         args.includes(v),
@@ -104,15 +107,26 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
     docker: async args => {
       const cmd = args.join(' ')
       state.asked.push(args)
-      if (
-        state.runs !== null &&
-        cmd.startsWith('ps -aq --filter') &&
-        cmd.endsWith(`project=${project}`)
-      )
-        return ok(`${LAB_ID}\n`)
-      if (cmd.includes('.RestartPolicy.Name'))
-        return ok(`${LAB_ID} ${state.runs?.[1]} ${state.runs?.[0]}\n`)
-      if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
+      const { runs } = state
+      if (runs !== null && args[0] === 'ps' && cmd.endsWith(`project=${project}`))
+        return ok(args[1] === '-aq' || runs.status === 'running' ? `${LAB_ID}\n` : '')
+      if (runs !== null && cmd.startsWith('container inspect'))
+        return ok(
+          JSON.stringify({
+            ...{ id: LAB_ID, policy: { Name: runs.policy, MaximumRetryCount: 0 }, mode: 'default' },
+            ...{ state: { Status: runs.status }, memory: 0, swap: runs.swap ?? 0 },
+            networks: runs.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
+          }),
+        )
+      if (runs !== null && args.includes(LAB_ID)) {
+        if (args[0] === 'update')
+          if (args[1] === '--restart') runs.policy = args[2]
+          else runs.swap = Number(args[2])
+        if (args[0] === 'stop') runs.status = 'exited'
+        if (args[0] === 'network') runs.isHeld = args[1] === 'connect'
+      }
+      if (cmd.startsWith('ps -q --filter'))
+        return ok(runs !== null && cmd.includes('kovo-lab-') ? '' : `${KOVO_ID}\n`)
       if (cmd.startsWith('ps -aq --filter') && cmd.endsWith(`project=${project}`))
         return ok(state.ran === null ? '' : `${LAB_ID}\n`)
       if (cmd.startsWith('inspect --type container') && cmd.includes('{{json .Mounts}}'))
@@ -426,7 +440,6 @@ test('a boot and a restore read only files of the app, and start nothing otherwi
 test('a lab that Kovo refuses is stopped, and does not come back by itself', async t => {
   const app = lab(t, {})
   isReady(await app.boot())
-  app.state.runs = ['running', 'always']
   for (const [text, hint] of [
     ['services:\n  web:\n    env_file: ../../beside/marker.env\n', /env_file/],
     ['services: {}\n', /privileged/],
@@ -434,19 +447,14 @@ test('a lab that Kovo refuses is stopped, and does not come back by itself', asy
     app.write(LAB_COMPOSE_FILE, text)
     if (hint.test('privileged')) app.model.services.web.privileged = true
     for (const start of [app.boot, app.restore]) {
-      app.state.asked.length = 0
+      app.state.runs = { status: 'running', policy: 'on-failure', isHeld: false }
       const result = await start()
       assert.equal(result.kind, 'failed')
       assert.match(result.hint, hint)
       assert.match(result.hint, /Kovo stopped the lab, which was still running; its data stays\.$/)
-      const stops = app.state.asked.filter(args => ['update', 'stop'].includes(args[0]))
-      assert.deepEqual(stops, [
-        ['update', '--restart', 'unless-stopped', LAB_ID],
-        ['stop', LAB_ID],
-      ])
+      assert.deepEqual(app.state.runs, { status: 'exited', policy: 'no', isHeld: true, swap: 1 })
     }
   }
-  app.state.runs = ['exited', 'no']
   app.state.asked.length = 0
   assert.ok(!(await app.boot()).hint.includes('stopped the lab'), 'nothing ran')
   assert.deepEqual(

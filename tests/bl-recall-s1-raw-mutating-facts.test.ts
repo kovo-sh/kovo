@@ -1,12 +1,11 @@
 /**
  * Raw mutating-method facts of the Root (Rung 1, hermetic, `$0`, < 5s), over the real surface ledger, adapter and footer
  * renderer: the unsent state-changing operations, the GET-only paths and the server-declared unsent methods stand in the
- * footer by origin until cleared, and the `wait_for_workers` summary carries the sends per method.
+ * footer by origin until cleared, and `verbs_sent` carries the sends per method.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import {
   FRESH_ROOT_FOOTER,
   renderRootFooterDelta,
@@ -15,7 +14,6 @@ import {
 } from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
 import {
   rootFooterFactsOf,
-  rootHostSummaryOf,
   type RootSurface,
 } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -150,19 +148,16 @@ describe('unsent mutating operations, GET-only paths and unsent Allow methods', 
   })
 })
 
-describe('wait_for_workers hostSummary.verbsSent', () => {
+describe('verbs_sent', () => {
   it('is the ledger tally of answered sends per method', () => {
     const h = harness()
-    assert.deepEqual(rootHostSummaryOf(h.surface).verbsSent, {})
+    assert.deepEqual(h.adapter.tally().verbsSent, {})
     h.hop('GET', `${A}/items`, 200)
     h.hop('GET', `${A}/items`, 200)
     h.hop('DELETE', `${A}/items/7`, 403)
-    const { verbsSent } = rootHostSummaryOf(h.surface)
-    assert.deepEqual(verbsSent, { GET: 2, DELETE: 1 })
-    assert.deepEqual(verbsSent, h.adapter.tally().verbsSent)
-  })
-
-  it('is named by the tool description', () => {
-    assert.match(WAIT_FOR_WORKERS_PI_TOOL.description, /hostSummary is \{[^}]*\bverbsSent\b/)
+    assert.deepEqual(h.adapter.tally().verbsSent, { GET: 2, DELETE: 1 })
+    const shown = h.segments().find(s => s.key === 'verbs_sent')?.text ?? ''
+    assert.match(shown, /GET=2\b/)
+    assert.match(shown, /DELETE=1\b/)
   })
 })

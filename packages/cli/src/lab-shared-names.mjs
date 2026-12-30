@@ -11,6 +11,7 @@ import {
   containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, leaveLabNetworks, PROJECT_LABEL,
 } from './lab-network.mjs'
 import { labRecords } from './lab-record.mjs'
+import { bootCommandFor } from './lab-state.mjs'
 import { labFolder } from './lab-stop.mjs'
 import { inspected } from './stack-owner.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -98,10 +99,10 @@ export const sharedNameReason = (ctx, home, { tested, origin, other }) =>
 function waysOut(ctx, home, { tested, origin }, stop) {
   const repo = labFolder(ctx, home, stop)
   const away = repo === null ? `Remove the containers of ${stop} in Docker` : `Stop the lab of ${repo} (this deletes the lab's data)`
-  const again = ['lab', 'boot', '--force', '--repo', labTitle(ctx, home, tested), '--json']
+  const again = bootCommandFor(ctx, home, labTitle(ctx, home, tested), ['--force'])
   return {
     text: `${away}, or take ${origin} out of the project of ${labTitle(ctx, home, tested)} in the dashboard and run ` +
-      `\`${kovoCommand(again, ctx)}\`, which gives the container an address that no other lab has`,
+      `\`${again}\`, which gives the container an address that no other lab has`,
     command: repo === null ? null : kovoCommand(['lab', 'down', '--repo', repo, '--json'], ctx),
   }
 }

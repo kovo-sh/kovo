@@ -18,7 +18,7 @@ import {
   forkBranchFactor,
   forkWorkerPrefix,
 } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 
@@ -41,7 +41,7 @@ function rootHarness() {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     spendUsd: () => 1,
     elapsedSec: () => 30,
     counter: name => void counters.push(name),

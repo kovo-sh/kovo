@@ -2,7 +2,7 @@
  * Council #46 stream S4a (Rung 1, < 5s): the Root's raw sub-worker facts, tool-batch counters and the run cell's
  * measured-vs-unavailable terminal metrics.
  *
- *   (b) a REAL pool sub-worker: the Root's `wait_for_workers` facts carry its raw `{ workerId, area, status, turns,
+ *   (b) a REAL pool sub-worker: the pool's live facts carry its raw `{ workerId, area, status, turns,
  *       wireHops, proves, confirmed, elapsedSec }` (host-counted; the per-worker activity tally was retired), and the
  *       loop emits `tool_batch.*`;
  *   (c) terminal metrics are `measured` (with the seam's numbers) or explicitly `unavailable`, never a silent `0`.
@@ -31,7 +31,6 @@ import {
   type SwarmLlmRequest,
   type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 
@@ -82,8 +81,8 @@ const bash = (command: string, stdin?: string): [string, unknown] => [
   stdin === undefined ? { command } : { command, stdin },
 ]
 
-describe('Root wait_for_workers: raw Law-3 live facts', () => {
-  it('(b) raw worker facts reach wait_for_workers; batch counters emitted', async () => {
+describe('raw Law-3 live worker facts', () => {
+  it('(b) a running worker shows its raw facts; batch counters emitted', async () => {
     const counters = new Map<string, number>()
     const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
     let release = (): void => {}
@@ -206,10 +205,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
     const waitUntil = Date.now() + 10_000
     while ((pool.activeFacts()[0]?.turns ?? 0) < 2 && Date.now() < waitUntil)
       await new Promise(r => setImmediate(r))
-    const raw = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-      workers: Record<string, unknown>[]
-    }
-    const w1 = raw.workers.find(w => w['workerId'] === 'w1')!
+    const w1 = pool.activeFacts().find(w => w.workerId === 'w1')!
     assert.deepEqual(Object.keys(w1).sort(), [
       'area',
       'confirmed',
@@ -220,7 +216,7 @@ describe('Root wait_for_workers: raw Law-3 live facts', () => {
       'wireHops',
       'workerId',
     ])
-    assert.deepEqual([w1['area'], w1['status'], w1['turns']], ['items', 'running', 2])
+    assert.deepEqual([w1.area, w1.status, w1.turns], ['items', 'running', 2])
     release()
     await pool.drain()
     pool.dispose()

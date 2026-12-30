@@ -126,8 +126,6 @@ const ROOT_SCRIPT: readonly Call[] = [
   ],
   ['spawn_worker', { area: 'app', brief: 'settle the lead', lead: 3 }],
   ['spawn_worker', { area: 'app', brief: 'map the other handlers' }],
-  ['wait_for_workers', {}],
-  ['wait_for_workers', {}],
   ['finish_scan', { disposition: 'inconclusive', summary: 'done' }],
 ]
 

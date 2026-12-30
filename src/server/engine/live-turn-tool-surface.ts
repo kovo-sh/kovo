@@ -9,7 +9,6 @@ import {
   requestsCoordinatorTools,
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
 } from './coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
@@ -31,7 +30,6 @@ export function isOneShotPlannerRequest(
 export const OPTION7_PI_TOOLS: readonly Tool[] = [
   CODING_SWARM_BASH_PI_TOOL,
   SPAWN_WORKER_PI_TOOL,
-  WAIT_FOR_WORKERS_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
   FINISH_SCAN_PI_TOOL,

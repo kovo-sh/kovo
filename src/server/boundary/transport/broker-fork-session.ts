@@ -138,6 +138,26 @@ export interface ForkSentinelResult {
 }
 
 /**
+ * Record a hop that may have ended the shared session on its own fork, whatever its answer was classed as: a sign-out
+ * often answers with a redirect, to the login page included. A refused write changed nothing.
+ */
+export function noteForkWrite(
+  latches: ForkLoginLatches,
+  key: ForkCarryKey,
+  hop: Pick<PersonaSessionSentinel, 'signal' | 'callerRevocation'> & {
+    readonly exchange: Pick<PersonaSessionSentinel['exchange'], 'mutating' | 'status'>
+  },
+): void {
+  const { signal, callerRevocation, exchange } = hop
+  if (!exchange.mutating && !callerRevocation) return
+  const redirected = signal.reason === 'login_redirect' || signal.reason === 'rpc_login_redirect'
+  const refused = signal.expired
+    ? !redirected
+    : !callerRevocation && exchange.status >= 400 && exchange.status < 500
+  if (!refused) latches.noteTouched(key)
+}
+
+/**
  * Recover a fork hop whose session is gone (single-flighted per fork, persona and origin) and say whether its answer
  * counts. The session is gone when the answer says so, or when the clones never held it ({@link ensureForkSession}).
  */
@@ -154,9 +174,7 @@ export async function runForkSessionSentinel(
         }
       : null
   const carry = fork && key ? { latches: fork.latches, key, reads } : null
-  // A refused write changed nothing; any other one may have ended the session itself.
-  if (carry && !signal.expired && (exchange.mutating || x.callerRevocation))
-    carry.latches.noteTouched(carry.key)
+  if (carry) noteForkWrite(carry.latches, carry.key, x)
   const recovery = await recoverForkSession(x, carry)
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'

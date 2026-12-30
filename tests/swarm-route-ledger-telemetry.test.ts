@@ -45,6 +45,7 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { discoveredRoutes, liveRoutes, sentRoutes } from './helpers/route-coverage.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { nextReports } from './helpers/worker-events.ts'
 
 const TARGET = 'http://app-a.test'
 const dirs: string[] = []
@@ -313,7 +314,7 @@ describe('(f) a child re-reads the board before it exits', () => {
       start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
-    const { reports } = await pool.wait(run.signal)
+    const reports = await nextReports(pool, run.signal)
     pool.dispose()
     board.dispose()
     return { transcripts, report: reports[0] }

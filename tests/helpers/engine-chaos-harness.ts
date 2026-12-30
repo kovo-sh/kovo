@@ -83,7 +83,7 @@ const call = (name: string, args: Record<string, unknown>): SynthToolCall => ({
   arguments: args,
 })
 
-/** One tool call of any advertised tool (`spawn_worker`, `stop_worker`, `wait_for_workers`, ...). */
+/** One tool call of any advertised tool (`spawn_worker`, `stop_worker`, ...). */
 export const toolReply = (
   label: string,
   name: string,
@@ -173,6 +173,23 @@ export function seamLlm(
     () => undefined,
   )
   return { llm, events }
+}
+
+/**
+ * `llm`, and the newest Root request as text: a worker's report reaches the Root as a user message, which a
+ * `SynthRequestView` (tool results only) does not show its brain.
+ */
+export function readingRoot(llm: SwarmLlmPort): {
+  readonly llm: SwarmLlmPort
+  readonly rootText: () => string
+} {
+  let rootText = ''
+  const complete: SwarmLlmPort['complete'] = req => {
+    if (req.tools?.some(t => t.function.name === 'spawn_worker'))
+      rootText = req.messages.map(m => m.content ?? '').join('\n')
+    return llm.complete(req)
+  }
+  return { llm: { ...llm, complete }, rootText: () => rootText }
 }
 
 export interface ChaosRuntimeOptions {

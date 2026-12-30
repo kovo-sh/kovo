@@ -181,7 +181,10 @@ test('lab boot in a plain folder (no git) with .kovo/lab.json boots that folder,
 test('retry prose names the same --repo as the remediation command, through one helper', () => {
   const sent = []
   const plainEmit = (status, message, data, fixes) => sent.push({ status, message, data, fixes })
-  const lab = { kind: 'cwd', repo: '/work/app b', selectedRepo: '/work/app-a', platform: 'linux' }
+  const lab = {
+    ...{ kind: 'cwd', repo: '/work/app b', selectedRepo: '/work/app-a', platform: 'linux' },
+    labFile: null,
+  }
   labRepo.labScopedEmit(plainEmit, lab)(
     'lab_boot_failed',
     'Show the user this message, then retry `kovo lab boot --json`; or run `kovo lab down --json` first.',

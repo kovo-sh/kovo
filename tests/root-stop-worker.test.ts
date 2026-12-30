@@ -62,8 +62,8 @@ function stopScript(runSignal: AbortSignal): StopScript {
       if ((r.conversation?.id ?? '') === 'coordinator') {
         const turn = r.conversation?.turn ?? 0
         rootSaw = r.messages.map(m => m.content ?? '').join('\n')
-        const stoppedSeen = /"status": "stopped_by_root"/.test(rootSaw)
-        const siblingSeen = /"workerId": "w2"[\s\S]*?"status": "finished"/.test(rootSaw)
+        const stoppedSeen = /^report \{"workerId":"w1".*"status":"stopped_by_root"/m.test(rootSaw)
+        const siblingSeen = /^report \{"workerId":"w2".*"status":"finished"/m.test(rootSaw)
         let tools
         if (turn === 0)
           tools = [
@@ -81,7 +81,7 @@ function stopScript(runSignal: AbortSignal): StopScript {
             atStopReport = { runAborted: runSignal.aborted }
             siblingGate.resolve()
           }
-          tools = [call('wait_for_workers', { waitSec: 0.05 }, 0)]
+          return { ...done(), text: 'Waiting for the workers.' }
         } else tools = [call('finish_scan', { disposition: 'inconclusive', summary: 'done' }, 0)]
         return { ...done(), text: '', toolCalls: tools, finishReason: 'tool_calls' }
       }

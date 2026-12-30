@@ -34,7 +34,7 @@ import {
   recordPhase0TransportDead,
   transportDeadOrigins,
 } from '../src/server/orchestration/planner/exec-recon-planner-state.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const NOW = 1_000_000
 const PERSONAS = [
@@ -68,7 +68,7 @@ function harness(ledger: Ledger, o: { proves?: number } = {}) {
     forbiddenShare: () => ({ forbidden: ledger.sends403, sends: ledger.sends }),
     authenticatedPersonaSends: () => authenticatedPersonaSends(ledger.sendsByPersona, PERSONAS),
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     spendUsd: () => state.spend,
     elapsedSec: () => 120,
     counter: name => void counters.push(name),

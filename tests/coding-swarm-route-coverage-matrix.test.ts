@@ -36,7 +36,7 @@ import {
 import { discoveredOps, liveRoutes } from './helpers/route-coverage.ts'
 import {
   EMPTY_COVERAGE,
-  idleSurfaceHost,
+  emptySurfaceHost,
   EMPTY_TALLY,
   surfaceRow,
 } from './helpers/root-surface-host.ts'
@@ -179,7 +179,7 @@ function rootOf(routes: RouteCoverageFacts) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     anchoredDirs: () => routes.anchoredDirs,
     liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(['lib/', 'src/admin/']) }),
     surfaceTally: () => ({ ...EMPTY_TALLY, wireSent: 1, live: 1 }),

@@ -2,8 +2,9 @@
  * A finance-report app on real 127.0.0.1 listeners, one copy per lab fork, proved over the production in-process seam (no
  * internal mocks). The reports of a workspace are its owner's. `raw_path` guards the path as sent and routes it decoded,
  * so `/api/%72eports/..` walks past it; `decoded_path` guards what it routes; `none` serves every member by design.
- * A report may be created under a `slug` its author picks (its id from then on). It can be edited (`PATCH`) and commented
- * on (`POST ../comments`) behind the same guard.
+ * A report's id is `rep_` and a whole UUID: a cut one can come out nearly all letters, which a route template keeps as
+ * a literal word. It may be created under a `slug` its author picks (its id from then on). It can be edited (`PATCH`)
+ * and commented on (`POST ../comments`) behind the same guard.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -74,7 +75,7 @@ async function serveCopy(guard: Guard, perOwner: boolean, listing: Listing) {
         return send(503, { error: 'unavailable' })
       if (req.method === 'POST' && leaf === undefined) {
         const asked = JSON.parse(raw) as { note?: unknown; slug?: string }
-        const made = { id: asked.slug ?? `rep_${randomUUID().slice(0, 13)}`, owner: who }
+        const made = { id: asked.slug ?? `rep_${randomUUID()}`, owner: who }
         reports.set(made.id, { ...made, note: String(asked.note) })
         return send(201, { id: made.id })
       }

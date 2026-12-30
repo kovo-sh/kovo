@@ -346,7 +346,7 @@ function transportReject(oracle: string, hint: string): ProofScriptOutcome {
 
 /**
  * Root: prove the read (settled), spawn `w1`, wait until w1's write round is in flight, stop w1, release the round,
- * wait for w1's `stopped_by_root` report, finish. w1 proves the write; its round holds until released or aborted.
+ * finish once w1's `stopped_by_root` report was pushed. w1 proves the write; its round holds until released or aborted.
  */
 async function stopMidSettlement(deadlineMs: number | undefined) {
   const inFlight = Promise.withResolvers<void>()
@@ -362,14 +362,12 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
     if (n === 0) return proveReply('prove-read', READ_OP)
     if (n === 1)
       return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
-    if (!roundEntered) return toolReply('wait-round', 'wait_for_workers', { waitSec: 0.05 })
+    if (!roundEntered) return bashReply('wait-round', 'true')
     if (!stopSent) {
       stopSent = true
       return toolReply('stop', 'stop_worker', { workerId: 'w1', reason: 'coverage reached' })
     }
     release.resolve() // the stop already landed: the held round may settle now
-    if (!outputs(view).includes('"status": "stopped_by_root"'))
-      return toolReply('wait-report', 'wait_for_workers', { waitSec: 0.05 })
     return finishReply('finish')
   }
   return withSynth(async server => {
@@ -462,7 +460,8 @@ const CUTOFF_WINDOW_MS = 6_000
 
 /**
  * Root: prove the read (settled), spawn `w1` + `w2` (each proves its own write op; both rounds hold until the gate has
- * tripped, then settle unless their caller signal aborted), then heartbeat `wait_for_workers` until the operator cutoff stops the run. Once BOTH worker
+ * tripped, then settle unless their caller signal aborted), then run one command per turn until the operator
+ * cutoff stops the run. Once BOTH worker
  * rounds are in flight the cutoff arrives: the wall clock reaches `deadlineMs`, or the provider bill reaches the
  * $1 `budgetUsd`. Every brain call after the gate tripped is a turn admitted past the cutoff. `rounds: 'hang'` never
  * settles a worker round: only its caller's abort ends it.
@@ -491,7 +490,7 @@ async function cutoffMidSettlement(trip: 'deadline' | 'usd_budget', rounds: 'set
         return toolReply('spawn-a', 'spawn_worker', { area: 'svc/a', brief: 'prove the write' })
       if (n === 2)
         return toolReply('spawn-b', 'spawn_worker', { area: 'svc/b', brief: 'prove the delete' })
-      return toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+      return bashReply(`busy-${n}`, 'true')
     }
     const { pool } = synthPool(server, brain, [clean])
     const { llm } = seamLlm(runId, pool, FAST_TURNS)
@@ -771,9 +770,7 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
       graphOutput = lastResult(view)
       release.resolve()
     }
-    return outputs(view).includes('"status": "finished"')
-      ? finishReply('finish')
-      : toolReply(`wait-${n}`, 'wait_for_workers', { waitSec: 0.05 })
+    return graphAsked ? finishReply('finish') : bashReply(`wait-${n}`, 'true')
   }
   await withSynth(async server => {
     const { pool } = synthPool(server, brain, [clean])

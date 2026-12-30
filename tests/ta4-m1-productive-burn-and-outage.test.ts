@@ -16,10 +16,7 @@ import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator
 import { RefusedWriteFrontier } from '../src/server/engine/coding-swarm/refused-write-lead.ts'
 import { AgentBurnMeter } from '../src/server/engine/coding-swarm/root-burn-meter.ts'
 import { SwarmBoard, UNANCHORED_LEAD } from '../src/server/engine/coding-swarm/swarm-board.ts'
-import {
-  SwarmWorkerPool,
-  type SwarmWorkerReport,
-} from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
+import { SwarmWorkerPool } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
 import {
   createSwarmRunLedger,
   type MinimalSwarmRuntime,
@@ -29,7 +26,8 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { FAILURE_POLICY } from '../src/server/runtime/llm/failure-policy.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
+import type { SettledWorkerReport } from '../src/server/engine/coding-swarm/root-worker-events.ts'
+import { nextReports } from './helpers/worker-events.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
@@ -232,14 +230,12 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
   const until = async (done: () => boolean): Promise<void> => {
     while (!done()) await new Promise(r => setImmediate(r))
   }
-  const reports = async (): Promise<readonly SwarmWorkerReport[]> => {
+  const reports = async (): Promise<readonly SettledWorkerReport[]> => {
     await pool.drain()
-    const raw = JSON.parse((await pool.waitForWorkers(undefined, noHostSummary)).text) as {
-      reports: SwarmWorkerReport[]
-    }
+    const settled = await nextReports(pool, run.signal)
     pool.dispose()
     board.dispose()
-    return raw.reports
+    return settled
   }
   return { clock, pool, run, seen, failed, stalls, until, reports, c }
 }
@@ -333,7 +329,7 @@ test('the engine credits a sub-worker wait to the burn meter and finishes', asyn
       rootCalls += 1
       if (rootCalls === 1)
         return reply('', [['spawn_worker', { area: 'items', brief: 'cover items' }]])
-      if (c('worker.settled') === 0) return reply('', [['wait_for_workers', {}]])
+      if (c('worker.settled') === 0) return reply('Waiting for the worker.')
       return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
     },
   }

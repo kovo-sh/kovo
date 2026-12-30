@@ -239,8 +239,8 @@ export function createLandGroup(
     }
     // Flocked prepare (red lock / CAS / ff-feasibility / stamp) -> push -> local follow: origin never moves on a refusal.
     const tickets = res.group.filter(b => !b.carry)
-    // A ticket dropped / superseded while its batch gated never lands: the claims are read again under the queue lock, and
-    // noted there as being landed, so no drop or new head is accepted between that read and the end of the push.
+    // A ticket dropped, superseded or held while its batch gated never lands: the queue is read again under its lock, and
+    // the tickets noted there as being landed, so no drop, hold or new head is accepted between that read and the end of the push.
     const gone = beginPublish(tickets)
     if (gone === null) return
     if (gone.size) {

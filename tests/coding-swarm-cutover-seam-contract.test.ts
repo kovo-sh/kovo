@@ -9,7 +9,7 @@
  *   - areas never exclude: a spawn overlapping a running child's area launches in the live run;
  *   - Law 1: every conversation (Root + each child) is append-only — each request's messages extend the previous
  *     request's messages byte-for-byte;
- *   - `wait_for_workers` forwards `waitSec` to `pool.wait`; the production provider transport sends
+ *   - every child's report is pushed to the Root; the production provider transport sends
  *     `parallel_tool_calls: true` on tool-bearing requests.
  */
 import {
@@ -72,20 +72,16 @@ const ROOT_ID = 'coordinator'
 const isRoot = (id: string): boolean => id === ROOT_ID || id.startsWith(`${ROOT_ID}.`)
 const text = (req: SwarmLlmRequest, i: number): string => req.messages[i]?.content ?? ''
 
-/** Root: spawn a child, spawn a second one on an overlapping area, wait, then finish (reflection + accept). */
+/** Root: spawn a child, spawn a second one on an overlapping area, then finish (held until both reported). */
 function scriptedLlm() {
   const seen: Seen[] = []
-  // The child holds its final turn until the Root's 4th request (after its wait heartbeat), so the child still
+  // The child holds its final turn until the Root's 3rd request, so the child still
   // runs when the Root spawns onto an overlapping area (deterministic interleaving).
   let releaseWorkers = (): void => {}
   const rootSpawned = new Promise<void>(r => (releaseWorkers = r))
   const rootTurns = [
     reply('', [['spawn_worker', { area: 'src/api', brief: 'verify item reads' }]]),
     reply('', [['spawn_worker', { area: 'src/api/items', brief: 'verify item writes' }]]),
-    // The heartbeat argument reaches `pool.wait`: the held child cannot exit, so a 1 ms heartbeat wakes the Root.
-    reply('', [['wait_for_workers', { waitSec: 0.001 }]]),
-    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
-    reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]]),
   ]
   const workerTurns = [
     reply('', [
@@ -102,16 +98,14 @@ function scriptedLlm() {
       const { id, turn } = req.conversation!
       seen.push({ id, snapshot: req.messages.map(m => JSON.stringify(m)), req })
       await new Promise(r => setImmediate(r))
-      if (isRoot(id) && turn === 3) releaseWorkers()
+      if (isRoot(id) && turn === 2) releaseWorkers()
       if (!isRoot(id) && turn === 1) await rootSpawned
       const turns = isRoot(id) ? rootTurns : workerTurns
       const scripted = turns[turn]
       if (scripted !== undefined) return scripted
       if (!isRoot(id)) return reply('done', [])
-      // Past the script: collect the children's reports, then finish.
-      return turn % 2 === 1
-        ? reply('', [['wait_for_workers', {}]])
-        : reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
+      // Past the script: finish, re-issued until the children's reports were pushed.
+      return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
     },
   }
   return { port, seen }
@@ -256,11 +250,13 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
       .flatMap(s => s.req.messages.filter(m => m.role === 'tool').map(m => m.content ?? ''))
     assert.ok(toolOut.some(c => c.includes("spawned w2 area='src/api/items'")))
     assert.ok(!toolOut.some(c => c.includes('spawn_worker refused')))
-    // `waitSec` is forwarded to `pool.wait` (not dropped by the Root dispatch): a 1 ms heartbeat woke the Root.
-    assert.ok(
-      toolOut.some(c => /"wokeOn": \[\n\s+"heartbeat"/.test(c)),
-      'wait_for_workers heartbeat argument reaches pool.wait',
-    )
+    const pushed = seen
+      .findLast(s => isRoot(s.id))!
+      .req.messages.filter(m => m.role === 'user' && m.content?.startsWith('[worker events '))
+      .map(m => m.content)
+      .join('\n')
+    for (const id of ['w1', 'w2'])
+      assert.equal(pushed.split(`report {"workerId":"${id}"`).length, 2, `${id}: pushed once`)
 
     assertAppendOnly(seen)
   })

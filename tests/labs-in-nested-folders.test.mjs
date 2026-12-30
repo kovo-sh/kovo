@@ -632,6 +632,39 @@ test('kovo lab stop keeps the containers, and nothing starts them by itself unti
   }
 })
 
+for (const start of ['boot', 'restore']) {
+  test(`a lab that Kovo refuses at a ${start} rests: it starts only through Kovo, which puts its restart policy back`, async t => {
+    const pc = apps(t)
+    const lab = pc.app('app')
+    const file = join(lab.repo, LAB_COMPOSE_FILE)
+    const good = readFileSync(file, 'utf8')
+    isReady(await lab.boot())
+    const { Id } = lab.container()
+    for (const [policy, retries] of [['on-failure', 3], ['always'], ['unless-stopped']]) {
+      lab.policy(policy, retries)
+      writeFileSync(file, `${good}    env_file: ../../beside.env\n`)
+      const refused = await lab[start]()
+      assert.equal(refused.kind, 'failed')
+      assert.match(
+        refused.hint,
+        /env_file.* Kovo stopped the lab, which was still running; its data stays\.$/,
+      )
+      assert.equal(lab.isRunning(), false)
+      isHeld(lab)
+      // Asked once more, there is nothing left to stop.
+      assert.doesNotMatch((await lab[start]()).hint, /stop/)
+      isHeld(lab)
+
+      writeFileSync(file, good)
+      isReady(await lab[start]())
+      assert.equal(lab.container().Id, Id)
+      assert.deepEqual(lab.container().HostConfig.RestartPolicy, {
+        ...{ Name: policy, MaximumRetryCount: retries ?? 0 },
+      })
+    }
+  })
+}
+
 test('status only says that two nested labs run, and the next setup stops the inner one', async t => {
   const pc = withCli(t)
   const setup = () => pc.lab('setup', '--skip-model-key', '--app-folder', pc.h.repo)

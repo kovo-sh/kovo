@@ -47,7 +47,6 @@ import {
   RUN_WORKER_CONCURRENCY_DEFAULTS,
   RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
 } from '../src/server/run-safety-budgets.ts'
-import { noHostSummary } from './helpers/host-summary.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { HOST_ONLY_TEST_WORKSPACES } from './helpers/inert-scan-runtime-ports.ts'
 import { FINISHED } from './helpers/swarm-board-test-factory.ts'
@@ -74,11 +73,6 @@ function harness(topology: KovoConcurrencyTopology, provesRun = 0) {
     stopWorker: () => 'not_running',
     activeChildren: () => launched.length,
     uncollectedReports: () => 0,
-    waitForWorkers: async waitSec => ({
-      text: JSON.stringify({ wokeOn: 'heartbeat', waitSec: waitSec ?? null }),
-      reports: 0,
-      openLeads: 0,
-    }),
     provesRun: () => ({ authz: provesRun, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,
@@ -180,7 +174,7 @@ describe('RootOrchestrator control tools', () => {
   it('keeps spawn_worker in the run-constant schema and refuses cleanly at max_children = 0', async () => {
     assert.deepEqual(
       COORDINATOR_SWARM_TOOLS.map(t => t.name),
-      ['spawn_worker', 'wait_for_workers', 'message_worker', 'stop_worker', 'finish_scan'],
+      ['spawn_worker', 'message_worker', 'stop_worker', 'finish_scan'],
     )
     const { root, launched } = harness({ explicitOverride: 1 })
     assert.equal(root.topology.maxChildren, 0)
@@ -234,12 +228,13 @@ describe('RootOrchestrator control tools', () => {
     assert.deepEqual(fin, { kind: 'finished', disposition: 'budget', summary: 's' })
   })
 
-  it('routes wait_for_workers to the host and message_worker to a targeted board note', async () => {
+  it('refuses the retired wait_for_workers and routes message_worker to a targeted board note', async () => {
     const { board, root } = harness({ explicitOverride: 3 })
-    const w = await root.dispatch(call('wait_for_workers', { waitSec: 5 }))
-    assert.deepEqual(w, { kind: 'output', text: '{"wokeOn":"heartbeat","waitSec":5}' })
-    const neg = await root.dispatch(call('wait_for_workers', { waitSec: -1 }))
-    assert.match(neg.kind === 'output' ? neg.text : '', /positive number/)
+    const retired = await root.dispatch(call('wait_for_workers', {}))
+    assert.match(
+      retired.kind === 'output' ? retired.text : '',
+      /^unknown tool 'wait_for_workers' \(root tools: spawn_worker, message_worker, stop_worker, finish_scan\)$/,
+    )
     const absent = await root.dispatch(call('message_worker', { workerId: 'w9', message: 'hi' }))
     assert.match(
       absent.kind === 'output' ? absent.text : '',
@@ -393,7 +388,7 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
     )
   })
 
-  it('wait_for_workers delivers each lead once (no host re-surfacing)', async () => {
+  it('each open lead is handed over once (no host re-surfacing)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'w5-5-idle-'))
     const controller = new AbortController()
     const board = new SwarmBoard(() => {})
@@ -429,17 +424,14 @@ describe('W5-5: Root refused writes, whole-target leads, delta-only lead deliver
         throw err
       },
     })
-    const leadsOf = async () => {
-      const r = JSON.parse((await pool.waitForWorkers(0.01, noHostSummary)).text) as {
-        openLeadCount: number
-        openLeads: { seq: number }[]
-      }
-      return [r.openLeadCount, r.openLeads.map(l => l.seq)]
+    const leadsOf = () => {
+      const { openLeadCount, openLeads } = pool.events.openLeadsDelta()
+      return [openLeadCount, openLeads.map(l => l.seq)]
     }
     try {
       board.postLead('w9', 'src/billing', 'tenant id flows unchecked', { kind: 'model_authored' })
-      assert.deepEqual(await leadsOf(), [1, [1]], 'a new lead is delivered once')
-      assert.deepEqual(await leadsOf(), [1, []], 'no re-delivery')
+      assert.deepEqual(leadsOf(), [1, [1]], 'a new lead is delivered once')
+      assert.deepEqual(leadsOf(), [1, []], 'no re-delivery')
       assert.deepEqual(counters.filter(n => n === 'root.idle_open_leads_resurfaced').length, 0)
     } finally {
       controller.abort()

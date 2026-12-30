@@ -192,7 +192,7 @@ interface MockModel { baseUrl: string; calls: () => number; close(): Promise<voi
 
 /**
  * Per-conversation scripted turns over the Synth-LLM prompt-aware policy.
- * The promoted Coordinator session (spawn_worker / wait_for_workers / finish_scan; narration never finishes it) is
+ * The promoted Coordinator session (spawn_worker / finish_scan; narration never finishes it) is
  * driven by the shared `coordinatorScriptReply` (ONE worker); `script` drives that worker's `bash` turns.
  */
 async function startMockModel(script: (step: number) => MockTurn): Promise<MockModel> {

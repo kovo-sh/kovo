@@ -3,7 +3,7 @@
  *   - `kovo-board route` rides `WORKER_TOOL_DOCS` (both session heads) while the scoring objective stays byte-identical;
  *   - `kovo-board fact --route --oracle` scopes a rule-out to that `(route, oracle)` pair (rendered, mirrored, deduped
  *     per pair), so a negative authz fact never reads as a rule-out of another oracle on the same route;
- *   - the idle `wait_for_workers` surface names every untouched source directory and the live `provesRun` split;
+ *   - the Root footer names every untouched source directory and the live `provesRun` split;
  *   - an unconfirmed universal set attributes its reject to the verdict-bearing `tenancy_canary` twin, never to an
  *     inapplicable `intra_tenant_rbac` twin's `missing_role_restriction_premise`;
  *   - a probe the target denied leads the RBAC reject hint with its `probe_<outcome>` facts.

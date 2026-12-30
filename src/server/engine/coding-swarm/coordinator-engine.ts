@@ -6,7 +6,7 @@
  * (`--no-llm`) fails closed (`NO_LLM_RETIRED`): there is no deterministic crawl to fall back to. The model then runs:
  *   - ONE continuous Universal Root Agent from Turn 0 (`worker-loop.ts` role `root`, `root-session.ts`) owns the full
  *     read / explore / prove loop (`bash` / `kovo-run` / `kovo-board`), spawning only on its own judgment
- *     (`root-orchestration.ts`: `spawn_worker` area workers up to the live burn-bound `max_children`, `wait_for_workers`,
+ *     (`root-orchestration.ts`: `spawn_worker` area workers up to the live burn-bound `max_children`,
  *     `message_worker`, `finish_scan`); an area worker proves the leads it posts. A tool-less Root turn is never terminal; checkpoint resets (`coordinator.r<n>`); an
  *     accepted `finish_scan` ends the Root session.
  *   - H2: `PassiveRunFactsLedger` emits the host fairness summary at stop (only the operator's `cfg.maxTurns` caps).
@@ -320,7 +320,6 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         workerLeases: () => p.workerLeases(),
         labCopy: () => srt.labCopy(),
         uncollectedReports: () => p.uncollected,
-        waitForWorkers: (waitSec, hostSummary) => p.waitForWorkers(waitSec, hostSummary),
         provesRun: () => ({ ...ctx.provesRun }),
         // The ledger's per-oracle tally equals the board's receipts (`reconcile` fails the run otherwise).
         confirmed: () => oracleClassSplit(ctx.ledger.confirmedByOracle),
@@ -347,6 +346,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
         counter,
       },
     })
+    orchestrator.bindWorkerEvents(p.events)
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)

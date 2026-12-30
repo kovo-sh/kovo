@@ -30,7 +30,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
-import { idleSurfaceHost } from './helpers/root-surface-host.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -164,7 +164,7 @@ function rootHarness(activeChildren: () => number) {
     forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
-    ...idleSurfaceHost(),
+    ...emptySurfaceHost(),
     spendUsd: () => 0.5,
     elapsedSec: () => 60,
     counter: name => void counters.push(name),
@@ -198,7 +198,7 @@ describe('P2-C: a held finish_scan is one raw host-facts line', () => {
     const h = rootHarness(() => active)
     const held = textOf(await h.finish())
     assert.ok(held.startsWith('[host facts] finish_scan not applied: sub-worker results'), held)
-    assert.match(held, /active_children=2 uncollected_reports=0;/)
+    assert.match(held, /active_children=2 uncollected_reports=0\)/)
     assert.doesNotMatch(held, /worker_activity=/)
     active = 1
     assert.match(textOf(await h.finish()), /active_children=1 /, 'live, not a snapshot')

@@ -1,18 +1,21 @@
 /**
  * merge-batch's pre-publish ticket re-read (split out of the 800-line merge-batch.mjs): which members of a gated tip
- * may no longer publish because the merge-train queue changed while they gated. Two queue views, one per caller:
+ * may no longer publish because the merge-train queue changed while they gated. In every view an operator hold on the
+ * branch stops it, unless the hold sweep would drop that hold (merge-train-hold-sweep.mts `landingHold`). Then, per
+ * caller, one of two queue views:
  *   - `claims` (`--train-queue <file>`: a rolling-train cycle, red fix-forward): the member's ticket must still be
  *     claimed (`in_flight`) at its pinned SHA (merge-train-operator.mts `liveClaimBranches`); an operator drop or a
  *     superseding enqueue mid-gate unclaims it.
  *   - `admission` (`--admission-queue <file>`: the operator fast lane, whose ticket stays `queued` or does not exist):
- *     the same `branchAdmission` check the fast lane runs before spawning, re-run after the gate, so a hold or drop
+ *     the same ticket check the fast lane runs before spawning (`ticketAdmission`), re-run after the gate, so a drop
  *     issued during the gate never lands (an open ticket must still name the pinned SHA).
  * Either way a ticket another process is landing right now (merge-train-landing-note.mts) is not published here too.
  *   - `none`: direct CLI runs naming no queue (red-revert's unticketed revert branch, manual runs).
  */
 import { assertNever } from './merge-infra-verdict.mts'
 import { landedByAnother } from './merge-train-landing-note.mts'
-import { branchAdmission, heldLine, liveClaimBranches } from './merge-train-operator.mts'
+import { type HoldFacts, landingHold } from './merge-train-hold-sweep.mts'
+import { heldLine, liveClaimBranches, ticketAdmission } from './merge-train-operator.mts'
 import type { TrainQueue } from './merge-train-queue-store.mts'
 
 type QueueView = { readonly kind: 'claims' | 'admission'; readonly file: string }
@@ -32,10 +35,8 @@ export function publishLiveness(o: {
 
 /** Why `name` may not publish at `pin` under the fast lane's admission check, or null when it may. */
 function admissionBlock(q: TrainQueue, name: string, pin: string | undefined): string | null {
-  const a = branchAdmission(q, name)
+  const a = ticketAdmission(q, name)
   switch (a.kind) {
-    case 'held':
-      return `operator hold issued (${heldLine(a.hold)})`
     case 'dropped':
       return `ticket dropped (${a.status})`
     case 'open':
@@ -56,11 +57,14 @@ export function unpublishableTickets(
   pins: Readonly<Record<string, string>>,
   names: readonly string[],
   q: TrainQueue,
+  holdFacts: HoldFacts,
 ): Map<string, string> {
   const live = liveClaimBranches(q, pins)
   const blocked = (n: string): string | null => {
     if (q.entries.some(e => e.branch === n && landedByAnother(e)))
       return 'another process is landing its ticket'
+    const hold = landingHold(q, n, holdFacts)
+    if (hold) return `operator hold issued (${heldLine(hold)})`
     switch (kind) {
       case 'claims':
         return live.has(n) ? null : 'ticket no longer claimed: dropped or superseded'

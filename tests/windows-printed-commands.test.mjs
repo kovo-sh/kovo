@@ -300,7 +300,10 @@ test('an origin the app sends the browser to is quoted in the advice that names 
 })
 
 test('a folder and its script names are quoted for kovo.cmd and for git, which is not a batch file', () => {
-  const lab = { kind: 'cwd', repo: 'C:\\a&hostname\\', selectedRepo: null, platform: 'win32' }
+  const lab = {
+    ...{ kind: 'cwd', repo: 'C:\\a&hostname\\', selectedRepo: null, platform: 'win32' },
+    labFile: null,
+  }
   const { args, others } = runOnWindows(labCommand(lab, 'kovo lab boot --json'))
   assert.deepEqual([args, others], [['lab', 'boot', '--repo', lab.repo, '--json'], []])
   let shown = ''

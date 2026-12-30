@@ -1,8 +1,10 @@
 /**
  * The Root's `[host progress]` footer keys and their static prompt legend (Harness Design Law 3: raw host facts, never
  * a cage). The keys are a closed union and the legend a `Record` over it: adding a rendered key without its one-line
- * legend (or keeping a legend row for a deleted key) is a `tsc` error, so the legend stays 1:1.
+ * legend (or keeping a legend row for a deleted key) is a `tsc` error, so the legend stays 1:1. The rows of a
+ * `[worker events]` push, and how the Root waits for one, are documented the same way (`spawn_worker` carries them).
  */
+import type { RootFrontier } from './root-surface-facts.ts'
 
 /** The Root's `[host progress]` footer segments (`root-finish-telemetry.ts`, `renderRootFooter`): a closed union. */
 export type RootFooterKey =
@@ -70,7 +72,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   idle_worker_slots: 'area workers you can still spawn',
   max_children: 'live sub-worker ceiling',
   lab_copy: 'first lab copy, while being prepared',
-  uncollected_reports: 'reports wait_for_workers has not delivered',
+  uncollected_reports: 'settled reports not pushed to you yet',
   proves_run: 'kernel proves as N (authz=A non_authz=B)',
   confirmed: 'kernel confirmations, same split',
   transport_error_unresolved: 'prove keys last settled by a transport failure',
@@ -115,5 +117,34 @@ export function renderRootProgressLegend(): string {
     'open_work, route_coverage and changed facts (one that drops out reads <key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
+  )
+}
+
+/** One-line meaning of every list on the `frontier` row of a `[worker events]` push. */
+const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
+  untriedServedWrites: 'writes answered 2xx that no prove was sent on',
+  unreadSiblingDirs:
+    'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +
+    'served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as spelled or under a ' +
+    'mount the app named; 0: no 2xx answer was joined to the directory, never proof that it is unserved',
+  unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
+  singlePersonaServedOps:
+    'unproved operations never answered 2xx to two personas in the same state',
+}
+
+/** The static legend of a `[worker events]` push (`renderWorkerEvents`), and how a Root waits for the next one. */
+export function renderWorkerEventsLegend(): string {
+  const lists = Object.entries(ROOT_FRONTIER_LEGEND).map(([key, meaning]) => `${key} (${meaning})`)
+  return (
+    'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
+    'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
+    'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
+    'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
+    '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
+    `name: ${lists.join('; ')}). ` +
+    'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
+    'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
+    'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +
+    'that turn. With active_children=0 nothing will wake you: go on with the review, or finish the scan.'
   )
 }

@@ -294,18 +294,10 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
           ])
         case 3:
           releaseW2()
-          return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
-        default: {
-          // finish_scan is held while sub-worker results are undelivered: collect them first.
-          const lastTurn = req.messages.slice(
-            req.messages.findLastIndex(m => m.role === 'assistant'),
-          )
-          if (
-            lastTurn.some(m => (m.content ?? '').includes('sub-worker results not delivered yet'))
-          )
-            return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
+          return reply('Waiting for both workers.')
+        default:
+          // finish_scan is held (and the session sleeps) until every report was pushed.
           return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
-        }
       }
     })
     const { rt, counters, exploreScripts } = runtime(port)
@@ -388,7 +380,6 @@ function orchestrator(f: {
     stopWorker: () => 'not_running',
     activeChildren: () => 0,
     uncollectedReports: () => 0,
-    waitForWorkers: async () => ({ text: '{}', reports: 0, openLeads: 0 }),
     provesRun: () => ({ authz: f.provesRun ?? 2, nonAuthz: 0 }),
     confirmed: () => ({ authz: f.confirmed ?? 0, nonAuthz: 0 }),
     unresolvedTransportErrorProves: () => 0,

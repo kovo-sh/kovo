@@ -49,14 +49,6 @@ const call = (label: string, name: string, args: Record<string, unknown>): Plann
   calls: [{ name, arguments: args }],
 })
 
-/** Workers still running per the Root's latest `wait_for_workers` result (`null`: it has not waited yet). */
-function runningWorkers(view: SynthRequestView): number | null {
-  const wait = view.results.findLast(r => r.toolName === 'wait_for_workers')
-  if (wait === undefined) return null
-  const facts = JSON.parse(wait.output.slice(wait.output.indexOf('{'))) as { workers: unknown[] }
-  return facts.workers.length
-}
-
 /** The whole round on one fork, the signed-out probe included (no hop may follow the fork). */
 const FORKED_PROOF = ['await kovo.fork(async () => {', tenancyScriptOf(RECORDS), '})'].join('\n')
 
@@ -66,7 +58,7 @@ function brain(view: SynthRequestView): PlannedSynthReply {
   if (view.toolNames.includes('spawn_worker')) {
     if (turn === 0)
       return call('spawn', 'spawn_worker', { area: RECORDS, brief: `verify ${RECORDS}` })
-    if (runningWorkers(view) !== 0) return call('wait', 'wait_for_workers', {})
+    if (turn === 1) return { kind: 'text', label: 'wait', text: 'waiting for the worker' }
     return call('finish', 'finish_scan', { disposition: 'verified', summary: 'area settled' })
   }
   if (turn === 0)

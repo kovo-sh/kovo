@@ -1,18 +1,16 @@
 /**
  * Static-first session KV prefix (BL-R5-HARNESS-SIGNOFF-2 -> a; C47-MWPI W1-S4 Universal Root Agent). Rung 1,
- * hermetic, `$0`, well under 5s: renders the real prompt builders and the real `wait_for_workers` schema.
+ * hermetic, `$0`, well under 5s: renders the real prompt builders.
  *
  *   - two runs on different targets / origins / personas / oracles share a byte-identical >= 4 KB worker prefix that
  *     ends before the first per-run fact (cross-run KV-cache reuse);
  *   - a worker runtime missing any required fact fails closed (no silent script-less or origin-less prompt);
  *   - the Root shares the Script API with verification workers, adds Root progress and runway guidance,
  *     and is byte-identical across runs before its per-run facts;
- *   - `wait_for_workers` exposes only `waitSec`.
  */
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { WAIT_FOR_WORKERS_PI_TOOL } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import {
@@ -195,16 +193,6 @@ describe('Root system prompt: shared Script API, progress fields and runway guid
       'board visibility rides the child head',
     )
   })
-})
-
-test('wait_for_workers schema exposes waitSec only (no timeoutSec alias)', () => {
-  const params = WAIT_FOR_WORKERS_PI_TOOL.parameters as {
-    properties: Record<string, unknown>
-    required: readonly string[]
-  }
-  assert.deepEqual(Object.keys(params.properties), ['waitSec'])
-  assert.deepEqual(params.required, [])
-  assert.doesNotMatch(WAIT_FOR_WORKERS_PI_TOOL.description, /timeoutSec/)
 })
 
 test('session heads stay byte-identical across rebuilds and targets; no post-confirm escalation prose rides any', () => {

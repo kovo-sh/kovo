@@ -49,7 +49,7 @@ export interface MergeBatchArgs {
   pins: Record<string, string>
   /**
    * `--train-queue <file>`: the merge-train queue whose claims (`in_flight` at the pin) merge-batch re-reads before
-   * a publish; a ticket dropped / superseded mid-gate is never published (red fix-forward runs).
+   * a publish; a ticket dropped / superseded / held mid-gate is never published (red fix-forward runs).
    */
   trainQueueFile?: string
   /**
@@ -89,7 +89,8 @@ in rolling groups as slots free up (binary bisect over a group's passers if that
   --pin <branch>=<sha>  gate exactly <sha> for <branch> even if the branch moved since (red-revert / red
                         fix-forward claims); <sha> no longer on <branch>: MISSING (naming its head), nothing gated
   --train-queue <file>  re-read the merge-train claims in <file> before publishing: a member whose ticket is no
-                        longer in flight at its pin (operator drop / superseded mid-gate) is DROPPED, not published
+                        longer in flight at its pin (operator drop / superseded mid-gate), or whose
+                        branch an operator holds, is DROPPED, not published
   --admission-queue <file>
                         re-check the operator admission in <file> before publishing (unclaimed tickets: the fast
                         lane): a hold, a drop or a re-headed ticket issued mid-gate is DROPPED, not published

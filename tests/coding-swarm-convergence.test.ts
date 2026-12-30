@@ -64,25 +64,15 @@ const prove = (): [string, unknown] =>
   bash('kovo-run --prove cross_tenant_read --op "GET /api/items/2"', 'proof script')
 
 /**
- * Worker ids whose reports the host has delivered to this conversation: every `wait_for_workers` tool result is
- * `exit=0` plus the raw `SwarmWaitResult` JSON. The scripted Root reads the same host facts a model reads, never a
- * test-side flag raised before the host has collected the child's exit.
+ * Worker ids whose reports the host has pushed into this conversation. The scripted Root reads the same host facts a
+ * model reads, never a test-side flag raised before the host has collected the child's exit.
  */
 function deliveredReports(req: SwarmLlmRequest): string[] {
-  const waits = new Set(
-    req.messages.flatMap(m =>
-      (m.tool_calls ?? []).filter(c => c.function.name === 'wait_for_workers').map(c => c.id),
-    ),
-  )
   return req.messages
-    .filter(m => m.role === 'tool' && m.tool_call_id !== undefined && waits.has(m.tool_call_id))
-    .flatMap(m => {
-      const text = m.content ?? ''
-      const wait = JSON.parse(text.slice(text.indexOf('\n') + 1)) as {
-        reports: readonly { workerId: string }[]
-      }
-      return wait.reports.map(r => r.workerId)
-    })
+    .filter(m => m.role === 'user' && m.content?.startsWith('[worker events '))
+    .flatMap(m => (m.content ?? '').split('\n'))
+    .filter(line => line.startsWith('report '))
+    .map(line => (JSON.parse(line.slice('report '.length)) as { workerId: string }).workerId)
 }
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
@@ -254,9 +244,9 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
           ])
         }
         if (turn === 2) steered.resolve()
-        // The host holds finish_scan until wait_for_workers has delivered every child report, so the Root waits
-        // (event-driven: a worker exit or board post wakes it) until both reports arrived, then finishes.
-        if (deliveredReports(req).length < 2) return reply('', [['wait_for_workers', {}]])
+        // The host holds finish_scan until every child report was pushed, so the Root sleeps on a text-only reply
+        // (a worker exit or board post wakes it) until both reports arrived, then finishes.
+        if (deliveredReports(req).length < 2) return reply('Waiting for both workers.')
         return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
       }
       if (id === 'w1') {
