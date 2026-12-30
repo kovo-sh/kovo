@@ -1,0 +1,165 @@
+/**
+ * One stored browser execution on the real `CodingProveHost`: `settledRound` runs it, `sealed` persists its capsule through
+ * the live KIS taps, `select` reads that back through the lead selector. Only the target app and its browser are in-memory
+ * fakes.
+ */
+import assert from 'node:assert/strict'
+import type { PersonaPrivilege } from '../../src/domain/persona.ts'
+import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
+import type {
+  RuntimeBrowserAttestedCallback,
+  RuntimeHttpRequest,
+  RuntimeHttpResponse,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  createKernel,
+  type BrowserExecCausalRequest,
+  type CausalProofRequest,
+} from '../../src/server/kernel/index.ts'
+import type { ProveBrowserPort } from '../../src/server/verify/coding-prove/prove-browser.ts'
+import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
+import { selectWireLeads } from '../../src/server/verify/leads/lead-admission.ts'
+import type { KernelInputSnapshotV1 } from '../../src/server/verify/replay/kernel-input-snapshot.ts'
+import { attestedLivePages } from './attested-live-page.ts'
+import { sealedLoad, sealedProveRun } from './browser-exec-causal-host.ts'
+import { QUIESCED_HYDRATION } from './browser-visit-outcome.ts'
+import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './kis-inline-read.ts'
+import { liveKisTapsOver } from './live-kis-taps.ts'
+import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+
+const ORIGIN = 'http://127.0.0.1:9'
+export const PRIVILEGED = 'xss_stored_privileged_writer'
+export const UNDECLARED = 'xss_stored_writer_undeclared'
+
+interface Principal {
+  readonly privilege: PersonaPrivilege | null
+  readonly tenant?: string
+}
+export interface RoundShape {
+  readonly writer: Principal
+  readonly viewer: Principal
+}
+
+/** One stored round on the real host: its outcome, and the kernel request it settled. */
+export async function settledRound({ writer, viewer }: RoundShape) {
+  const posts = new Map([['1001', 'plain post']])
+  const send = async (_persona: string, req: RuntimeHttpRequest): Promise<RuntimeHttpResponse> => {
+    if (req.method !== 'POST') return { status: 404, headers: {}, body: '' }
+    const id = String(1000 + 2 * posts.size)
+    posts.set(id, String((JSON.parse(String(req.body)) as { text?: unknown }).text ?? ''))
+    return {
+      status: 201,
+      headers: { 'content-type': 'application/json' },
+      body: `{"id":"${id}"}`,
+    }
+  }
+  const run = sealedProveRun(send)
+  const visitPage: ProveBrowserPort['visitPage'] = async (persona, url, o) => {
+    const post = posts.get(new URL(url).pathname.split('/').at(-1) ?? '') ?? ''
+    const html = `<html><body><p>${post}</p></body></html>`
+    const nonce = o?.attestationNonce
+    const ran = nonce !== undefined && html.includes(`__kovoAttestExecution("${nonce}")`)
+    const at = Date.now()
+    const callbacks: RuntimeBrowserAttestedCallback[] = ran
+      ? [{ frameUrl: url, runtimeOrigin: ORIGIN, attestedAtMs: at, channel: 'isolated_binding' }]
+      : []
+    return {
+      ...{ status: 200, finalUrl: url, title: '', domText: '', domHtml: html },
+      ...{ domHtmlTruncated: false, exchangesOmitted: 0, exchanges: [], console: [], steps: [] },
+      c8Attested: ran,
+      hydration: QUIESCED_HYDRATION,
+      c8Attestation:
+        nonce === undefined
+          ? null
+          : {
+              ...{ verified: ran, callbackCount: callbacks.length, rejectedAttempts: 0, callbacks },
+              ...{ frameOrigin: ran ? ORIGIN : null, attestedAtMs: ran ? at : null },
+              shortAlias: { status: 'unattached' },
+              binding: { kind: 'attached' },
+              priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+            },
+      documentLoad: sealedLoad(url, run.sealLoad(persona, url, 200, html)),
+    }
+  }
+  const browser: ProveBrowserPort = {
+    openLivePage: attestedLivePages((persona, url, attestationNonce) =>
+      browser.visitPage(persona, url, { attestationNonce } as Parameters<
+        ProveBrowserPort['visitPage']
+      >[2]),
+    ),
+    visitPage,
+    runSession: async (p, u, _s, o) => visitPage(p, u, o),
+  }
+  const requests: CausalProofRequest[] = []
+  const persona = (id: string, p: Principal) => ({
+    ...{ id, tenant: p.tenant ?? 't-a', role: p.privilege, privilege: p.privilege },
+    ...{ authenticated: true, routingHeaders: {} },
+  })
+  const ports = proveHostTestPorts(run.evidence)
+  const host = createCodingProveHost({
+    ...ports,
+    runId: 'stored-sink-outranked-writer',
+    targetOrigin: ORIGIN,
+    personas: attestedPersonas([persona('writer', writer), persona('viewer', viewer)]),
+    send: run.send,
+    browserPort: {
+      kind: 'bound',
+      forRound: () => browser,
+      crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
+    },
+    kernelSnapshots: {
+      kind: 'bound',
+      onCausalProofEvaluated: r => void requests.push(r),
+      onTenancyCanaryEvaluated: () => undefined,
+      onProjectorSettled: () => undefined,
+      onScenarioOracleEvaluated: () => undefined,
+      onDirectKernelEvaluated: () => undefined,
+    },
+  })
+  const outcome = await host.runProofScript({
+    oracle: 'xss_stored',
+    script: `
+      const n = kovo.mint('browserExecNonce')
+      const open = async id => { await (await kovo.user('viewer').newPage()).goto('/posts/' + id) }
+      await kovo.control(() => open(1001))
+      await kovo.probe(async () => {
+        const text = '<script>__kovoAttestExecution("' + n + '")</script>'
+        const made = await kovo.user('writer').fetch('/posts', { method: 'POST', json: { text } })
+        await open((await made.json()).id)
+      })`,
+  })
+  const request = requests.find(r => r.family === 'browser_exec')
+  assert.ok(request, JSON.stringify(outcome))
+  return { outcome, request, shape: { writer, viewer } }
+}
+
+/** The capsule the live taps persist for `request`, under the run's persona roster. */
+export async function sealed(
+  request: BrowserExecCausalRequest,
+  { writer, viewer }: RoundShape,
+): Promise<KernelInputSnapshotV1> {
+  const rows: string[] = []
+  const resolved = (p: Principal) =>
+    ({ tenantRef: p.tenant ?? 't-a', privilege: p.privilege }) as unknown as ResolvedPersona
+  const { taps, settled } = liveKisTapsOver(
+    {
+      insertKernelInputSnapshot: row => {
+        rows.push(inlineInsertedSnapshotJson(row))
+        return { ...row, id: 'kis-1', attemptIndex: 1, createdAt: new Date(0).toISOString() }
+      },
+    },
+    new Map([
+      ['writer', resolved(writer)],
+      ['viewer', resolved(viewer)],
+    ]),
+  )
+  taps.onCausalProofEvaluated(request, createKernel().evaluateCausalProof(request))
+  await settled()
+  const snapshot = parseKernelInputSnapshot(rows[0]!)
+  assert.ok(snapshot?.causal)
+  return snapshot
+}
+
+export const select = (snapshot: KernelInputSnapshotV1) =>
+  selectWireLeads({ rows: [{ id: 'kis-1', snapshot }], confirmed: [] })

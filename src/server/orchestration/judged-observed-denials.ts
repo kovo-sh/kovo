@@ -27,7 +27,7 @@
  * A `302` that withheld an object is read apart, off the whole exchange (`judged-redirect-denials.ts`).
  *
  * Beside the denials ride the whole served reads that may answer their own caller, of every persona
- * (`identityReadIndexOf`): the rows are picked off the same decoded stream, and only those have their bodies read.
+ * and the answers that may have signed one in (`identityReadIndexOf`): the rows are picked off the same decoded stream, and only those have their bodies read.
  */
 import type { PublicPersona } from '../../domain/persona.ts'
 import { decodeProtocolRequest } from '../protocol/operation-ir.ts'
@@ -265,7 +265,8 @@ interface IdentityRow {
 
 /** `null`: the read names an object that is not its caller's by the request alone. */
 function identityRowOf(row: IdentityRow['row']): IdentityRow | null {
-  if (row.namesNoObject) return { row, ownId: null }
+  // An answer that issued a credential may be a sign-in, whatever arguments its request sent.
+  if (row.namesNoObject || !row.isReadOperation) return { row, ownId: null }
   if (row.opId !== '') return null
   const { origin, method, pathAndQuery } = row
   const decoded = decodeProtocolRequest({ origin, method, path: pathAndQuery })
@@ -278,7 +279,8 @@ function identityRowOf(row: IdentityRow['row']): IdentityRow | null {
 /**
  * The run's whole served reads that may answer their own caller, by any persona whose authority there never flipped: the
  * earliest per request, persona and universe. They name no object, or a query alone, or an id of the persona itself: one
- * the host attests, or one its other reads here state. Which of them show who it is, the case decides on their bodies
+ * the host attests, or one its other reads here state. A served write that issued a credential rides along: it may be the
+ * persona's own sign-in, whose answer often alone states its role, office or tenant. Which of them show who it is, the case decides on their bodies
  * (`actor-identity-reads.ts`). The returned reader hydrates one origin's on its first lead.
  */
 function identityReadIndexOf({
@@ -294,7 +296,7 @@ function identityReadIndexOf({
   for (const row of rows) {
     const { personaHandle: handle, method, pathAndQuery, forkId, target } = row
     if (handle === null || row.reading !== 'served') continue
-    if (!row.isReadOperation) continue
+    if (!row.isReadOperation && !row.issuesCredential) continue
     const origin = originOf(row.origin)
     if (origin === null) continue
     if (row.finalOrigin !== null && originOf(row.finalOrigin) !== origin) continue

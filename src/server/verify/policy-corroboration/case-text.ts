@@ -144,7 +144,7 @@ const identityLines = (reads: readonly CaseIdentityRead[]): readonly string[] =>
     : [
         '',
         'actor identity reads (host-recorded wire, same origin; raw application responses to this actor on reads that name no',
-        'object or its own account; each states an identity of this actor or differs from what another persona was answered; host-shuffled order):',
+        'object or its own account, or on its own sign-in (its request body left out); each states an identity of this actor or differs from what another persona was answered; host-shuffled order):',
         ...identityFilesGuideOf(reads),
         ...reads.flatMap(identityRowLines),
       ]

@@ -94,9 +94,11 @@ describe('what the GET reading leaves alone', () => {
       assert.equal(read('GET', `/index.php?${query}`), '', query)
   })
 
-  it('other methods and persisted lead keys carry no dispatch query', () => {
+  it('other methods carry no dispatch query; a persisted lead key reads it as the prover key does', () => {
     for (const method of ['HEAD', 'OPTIONS', 'PUT', 'DELETE'])
       assert.equal(read(method, '/index.php?action=view'), '', method)
-    assert.equal(canonicalLeadOperationKey('GET', '/index.php?action=view'), 'GET /index.php')
+    const view = '/index.php?action=view'
+    assert.equal(canonicalLeadOperationKey('GET', `${view}&id=7`), `GET ${view}`)
+    assert.equal(canonicalLeadOperationKey('GET', '/reports?action=view'), 'GET /reports')
   })
 })
