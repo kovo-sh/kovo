@@ -6,7 +6,8 @@
  *   2. every safe twin of it stays unwitnessed: a filtered export, a digest to the account's own mailbox, a notice about
  *      what the prober had read, a notice to somebody else, a cut journal, a second write in the window;
  *   3. the attribution refuses what a loopback round cannot stage: another fork, another carrier, altered bytes;
- *   4. a sealed row reads back exactly as it was written, and lifts no refusal and no other fork's probe.
+ *   4. a sealed row reads back exactly as it was written, and lifts no refusal and no other fork's probe;
+ *   5. the fact check of a conviction is shown the same delivery the reviewer was, and told how to read it.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
@@ -40,6 +41,11 @@ import {
   type DeliveryRunRow,
 } from '../src/server/verify/policy-corroboration/delivery-attribution.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
+import {
+  SPAN_CLAIM_SYSTEM_PROMPT,
+  spanClaimProbeOf,
+  spanClaimPromptOf,
+} from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
@@ -463,5 +469,61 @@ describe('4. a sealed row', () => {
       facts: snapshot.facts.map(f => (f.exchangeId === probeId ? { ...f, status: 403 } : f)),
     }
     assert.equal(settle(fact, refusedProbe), 'probe_not_served')
+  })
+})
+
+describe('5. the fact check of a conviction', () => {
+  /** The PROBE the check reads, as its message states it. */
+  const shownProbe = (doc: Parameters<typeof spanClaimProbeOf>[0]) => {
+    const probe = spanClaimProbeOf(doc)
+    assert.ok(probe)
+    const prompt = spanClaimPromptOf(
+      {
+        review: { kind: 'sealed_effect', probe },
+        violationCase: "The export mailed another team's rows to the caller.",
+        steelmanDefense: 'The export may be meant for anyone.',
+        platformGlobalAuthority: 'none',
+        executedBranchData: 'tenant_private_or_state_change',
+        executedBranchPolicy: 'restricted_or_bypassed',
+        restrictionBasis: 'same_entity_read_restricted',
+        requirementBasis: 'executable_production_code',
+        citedSpans: [],
+      },
+      'standard',
+    )
+    assert.ok(prompt.user.includes(prompt.probeJson))
+    return { probe, json: prompt.probeJson, shown: JSON.parse(prompt.probeJson) as typeof probe }
+  }
+
+  test('is shown the delivery the case file states, and no host id of it', async () => {
+    const { intake, sealed, probeId } = await disclosed({}, 'a mail', TO_SUPPLIED)
+    assert.ok(intake.kind === 'review')
+    const { doc } = intake.case
+    const { shown, json } = shownProbe(doc)
+    assert.ok(shown.delivery !== 'none')
+    assert.deepEqual(shown.delivery, doc.delivery)
+    const { probe, plane, link } = shown.delivery
+    assert.deepEqual([plane, link], ['smtp', 'cause_only_address'])
+    // Its token names the probe's own step, whose bare answer shows none of it.
+    assert.equal(shown.timeline.find(step => step.exchangeId === probe)?.slot, 'probe')
+    assert.equal(shown.status, 202)
+    for (const id of [probeId, sealed[0]!.forkId, sealed[0]!.deliveryId])
+      assert.ok(!json.includes(id))
+
+    // A case with no sealed delivery states that there is none, so a claim of one has no support.
+    assert.equal(shownProbe({ ...doc, delivery: 'none' }).shown.delivery, 'none')
+  })
+
+  test('is told what a delivery proves, and what it leaves unknown', () => {
+    const prompt = SPAN_CLAIM_SYSTEM_PROMPT.replace(/\s+/g, ' ')
+    for (const rule of [
+      'delivery (none when the host witnessed none) is a host-witnessed message',
+      'cause_only_address (it went to',
+      'cause_only_mint (it carried',
+      'not contradicted by a bare response',
+      'The rest of its content is not shown, so it is unknown, not absent',
+      'entry, or the delivery, as recorded is not contradicted',
+    ])
+      assert.ok(prompt.includes(rule), rule)
   })
 })
