@@ -19,8 +19,9 @@ import type { ObligationOutcome } from '../../core/ports/kovo-scan-runtime.ts'
 import { wasSent } from './method-sibling-frontier.ts'
 import { schemaParamNameOf } from '../../protocol/param-name.ts'
 import { PARAM_DECLARATION_SOURCES, PARAM_PLANES } from '../../protocol/param-name-types.ts'
-import { declaredNamesReader } from './param-frontier.ts'
+import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
+import { testedInputsOf } from './unproved-operations.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
 
@@ -207,6 +208,8 @@ const operationFields = {
   declaredParams: z.array(declaredParam).readonly().default([]),
   sentParams: z.array(sentParam).readonly().default([]),
   unreadRequests: z.number().int().nonnegative().default(0),
+  /** How many untested sent names were left out because nothing declares them; an older row never counted them. */
+  undeclaredSentCount: z.number().int().nonnegative().default(0),
 }
 const mounts = z.array(
   z.strictObject({
@@ -263,6 +266,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
       const { identity, sources, spelledInSource, handlers, answers } = o
       const { declaredParams, unreadRequests } = o
       const { sentParams, proofs } = declaredNamesOf(o)
+      const undeclaredSentCount = undeclaredSentCountOf(o, sentParams, testedInputsOf(o))
       return {
         origin: identity.origin,
         op: identity.operation.key,
@@ -272,6 +276,7 @@ export function surfaceCheckpointOf(s: RestorableSurface): SurfaceCheckpointV4 {
         ...(declaredParams.length > 0 ? { declaredParams: [...declaredParams] } : {}),
         ...(sentParams.length > 0 ? { sentParams: [...sentParams] } : {}),
         ...(unreadRequests > 0 ? { unreadRequests } : {}),
+        ...(undeclaredSentCount > 0 ? { undeclaredSentCount } : {}),
         answers: [...answers],
         proofs: [...proofs],
       }
@@ -377,6 +382,7 @@ export const asPriorRun = ({ operations, mounts }: RestorableSurface): Restorabl
     proofs: o.proofs.map(p => ({ ...p, phase: 'prior_run' as const })),
     sentParams: [],
     unreadRequests: 0,
+    undeclaredSentCount: 0,
   })),
   mounts,
 })
