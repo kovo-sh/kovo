@@ -90,8 +90,8 @@ export async function chooseSubmitControl<L extends SubmitControlLocator<L>>(
 
 export const LOGIN_AFFORDANCES: LoginAffordanceSelectors = parseLoginAffordances(raw)
 
-/** The one submit button of the form of a field just filled, switched off. */
-export interface OffButton {
+/** The one submit button of the form of a field just filled. */
+export interface FormButton {
   /** What it says, or its markup. */
   readonly words: string
   /** What a person would still have to fill in there: the name of a field, or null when Kovo sees none. */
@@ -100,15 +100,18 @@ export interface OffButton {
 
 /**
  * The form of a field just filled, all of it seen at one moment. `gone`: the page no longer shows the field. `kept`: what was
- * typed is still in it. `wantsPassword`: it shows a password field that is empty.
+ * typed is still in it. `wantsPassword`: it shows a password field that is empty. `off`: its button, when that is switched off.
+ * `texts`: every line of text the page shows.
  */
-type FilledForm =
+export type FilledForm =
   | { readonly kind: 'gone' }
   | {
       readonly kind: 'shown'
       readonly kept: boolean
       readonly wantsPassword: boolean
-      readonly off: OffButton | null
+      readonly button: FormButton | null
+      readonly off: FormButton | null
+      readonly texts: readonly string[]
     }
 
 /**
@@ -130,21 +133,26 @@ export function describeFilledForm([field]: Element[]): FilledForm {
   const [button] = buttons
   const isOff = button?.matches(':disabled, [aria-disabled="true"], [aria-disabled="true"] *')
   const password = controls.find(other => other.type === 'password' && other.value === '')
-  const seen = { kind: 'shown', kept: value !== '', wantsPassword: password !== undefined } as const
-  if (button === undefined || buttons.length > 1 || !isOff) return { ...seen, off: null }
+  // `innerText` leaves out what stands in a shadow tree, so that of the field is read beside the page's.
+  const roots = [field.ownerDocument.body, ...('host' in page ? page.children : [])]
+  const texts = roots.flatMap(root => (root as HTMLElement | null)?.innerText?.split('\n') ?? [])
+  const seen = {
+    kind: 'shown' as const,
+    ...{ kept: value !== '', wantsPassword: password !== undefined },
+    texts: texts.map(text => text.trim()).filter(text => text !== ''),
+  }
+  if (button === undefined || buttons.length > 1) return { ...seen, button: null, off: null }
   const said = [button.getAttribute('aria-label'), button.innerText, button.value, button.title]
   const words = said.find(text => text?.trim())?.replace(/\s+/g, ' ')
   const empty =
     password ?? controls.find(other => other.willValidate && other.validity.valueMissing)
   const name = empty?.name || empty?.id || empty?.type || ''
   const kind = password === undefined ? 'field' : 'password'
-  return {
-    ...seen,
-    off: {
-      words: words?.trim() ?? `<${button.tagName.toLowerCase()}>`,
-      lacks: empty === undefined ? null : { kind, name },
-    },
+  const described: FormButton = {
+    words: words?.trim() ?? `<${button.tagName.toLowerCase()}>`,
+    lacks: empty === undefined ? null : { kind, name },
   }
+  return { ...seen, button: described, off: isOff ? described : null }
 }
 
 /** The submit controls that go with the field just filled, by its form owner (`input.form`, a `form=` attribute included). */

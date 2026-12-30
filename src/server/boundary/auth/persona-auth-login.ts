@@ -91,11 +91,10 @@ import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, passwordFormOn } from './sign-in-mail-form.ts'
-import { actOn, CoveredFormError, fillField } from './sign-in-cover.ts'
-import { assertTaken, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
+import { actOn, fillField } from './sign-in-cover.ts'
+import { answerToPress, prepareSubmit, type SubmitCovering } from './sign-in-submit.ts'
 import { askedAgain, provenSignIn, refusalCode, withCode, type SoFar } from './sign-in-proof.ts'
-import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
-import { onceAborted, openSignedInAtProvider } from './provider-session.ts'
+import { openSignedInAtProvider } from './provider-session.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /**
@@ -206,7 +205,7 @@ export async function browserLoginStrategy(
   const typedSecrets = () => typed.filter(value => value !== email)
   const network = new SignInNetwork(() => typed.length === 0 && !wrote && !wroteNow(), typedSecrets)
   // What kept the press of the step under way from its control.
-  const covering: SubmitCovering = { cover: null, off: null, spentMs: 0 }
+  const covering: SubmitCovering = { cover: null, pressed: null, spentMs: 0 }
   // Kovo opened the form with a press: Escape would close it again.
   let formPressedOpen = false
   let codeTyped = false
@@ -257,28 +256,9 @@ export async function browserLoginStrategy(
     else activity.begin(intent.kind === 'mfa' ? { kind: 'exact', value: intent.typed } : null)
     await writes.withSubmit(intent, deps.timeoutMs, async submitting => {
       await act(submitting)
-      const { over, stopped } = submitting
-      // What the window or the button took counts as the step's, and as no later one's.
-      const { spentMs, off } = covering
-      Object.assign(covering, { spentMs: 0, off: null })
-      // A page that stands at a write Kovo refused shows nothing next.
-      const showing = Promise.race([
-        firstReached(p, next, Math.max(1, deps.timeoutMs - spentMs)),
-        onceAborted(stopped),
-      ])
-      if (covering.cover !== null) {
-        // Enter in a covered field may still submit it; a page that then sends nothing kept the key to its window.
-        const shown = new AbortController()
-        void showing.then(() => shown.abort())
-        const answered = AbortSignal.any([over, shown.signal])
-        await activity.quiet(answered, deps.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-        if (!answered.aborted && !activity.sentAnything())
-          throw new CoveredFormError('submit', covering.cover)
-      }
-      const reached = await showing
-      if (off !== null && reached === null && !stopped.aborted)
-        await assertTaken(p, off, next, activity, { over, timeoutMs: deps.timeoutMs })
-      if (next.length === 0 || reached?.state === 'hidden' || stopped.aborted)
+      const pressing = { submitting, activity }
+      const reached = await answerToPress(p, covering, next, pressing, deps.timeoutMs)
+      if (next.length === 0 || reached?.state === 'hidden' || submitting.stopped.aborted)
         await activity.quiet(submitting.over, deps.timeoutMs)
     })
   }

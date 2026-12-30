@@ -1,6 +1,7 @@
 /**
- * The press that submits one step of the browser sign-in: which control takes it, what lay over that control, and a button that
- * the page keeps switched off, as one does whose library has not loaded yet.
+ * The press that submits one step of the browser sign-in: which control takes it, what lay over that control, and a form that is
+ * not ready yet, because its library has not loaded. Such a page keeps its button switched off, and Kovo waits for it, or it
+ * lets a press do nothing, and Kovo presses once more.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { SignInStepHandle } from './form-login-write-guard.ts'
@@ -8,17 +9,20 @@ import {
   chooseSubmitControl,
   describeFilledForm,
   submitControlsOf,
-  type OffButton,
+  type FilledForm,
+  type FormButton,
   type SubmitChoice,
 } from './login-affordances.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { pathOf } from './provider-control.ts'
-import { actOn, clearPath, type ClickCover } from './sign-in-cover.ts'
-import type { StepWait } from './sign-in-fields.ts'
+import { onceAborted } from './provider-session.ts'
+import { actOn, clearPath, CoveredFormError, type ClickCover } from './sign-in-cover.ts'
+import { firstReached, type StepWait } from './sign-in-fields.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 import type { SignInStep } from './sign-in-seen.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 const POLL_MS = 50
 
@@ -29,38 +33,73 @@ const isShown = async (page: AuthBrowserPage, selector: string): Promise<boolean
 export interface SubmitCovering {
   /** What stayed over it after Kovo tried to close it. */
   cover: ClickCover | null
-  /** The form's one button, which the page left switched off. */
-  off: OffButton | null
+  /** The form as it was when Kovo pressed; null before that. */
+  pressed: PressedForm | null
   /** How much of the step's time that took. */
   spentMs: number
+}
+
+type ShownForm = Extract<FilledForm, { kind: 'shown' }>
+
+interface PressedForm {
+  readonly filled: AuthBrowserLocator
+  readonly url: string
+  readonly texts: readonly string[]
+  /** What still lay over its button or field. */
+  readonly cover: ClickCover | null
+  /** Its button was switched off. */
+  readonly off: boolean
+  readonly times: 'once' | 'twice'
+  readonly typeAgain: (() => Promise<void>) | null
+  /** Gets the same form ready for a press once more, within this time. */
+  readonly prepare: (timeoutMs: number) => Promise<PreparedSubmit>
+  readonly shown: (text: string) => string
 }
 
 /** `went_on`: the page left the form, or showed what comes next, while its button was off. Nothing was pressed. */
 type PreparedSubmit =
   | {
       readonly kind: 'press'
+      /** The form's one button, which the page left switched off. */
+      readonly off: FormButton | null
       readonly press: (submitting: SignInStepHandle) => Promise<void>
     }
   | { readonly kind: 'went_on' }
 
-/** The page kept the one button of the form switched off, and sent nothing when Kovo pressed Enter instead. */
-export class ButtonOffError extends PersonaAuthError {
+type NotSent =
+  | { readonly kind: 'button_off' }
+  | { readonly kind: 'form_not_sent'; readonly times: PressedForm['times'] }
+
+/** The page sent nothing of the form although Kovo pressed: its button stayed switched off, or the press did nothing. */
+export class FormNotSentError extends PersonaAuthError {
   static {
-    brandAcrossModuleCopies(this, 'ButtonOffError')
+    brandAcrossModuleCopies(this, 'FormNotSentError')
   }
 
-  constructor({ words, lacks }: OffButton, page: string) {
-    const why =
+  readonly why: NotSent['kind']
+
+  constructor(why: NotSent, button: FormButton | null, page: string) {
+    const lacks = button?.lacks ?? null
+    const filled =
       lacks === null
         ? 'although Kovo filled in what the form asks for'
         : `and the form still wants its field ${JSON.stringify(lacks.name)}, which Kovo does not fill in`
+    const words = button === null ? null : JSON.stringify(button.words)
+    const pressed = words === null ? 'submitted it with Enter' : `pressed its button ${words}`
+    const [what, waitsFor] =
+      why.kind === 'button_off'
+        ? [`its button ${words} stayed switched off`, 'switches the button on']
+        : [
+            `the page sent nothing when Kovo ${pressed}${why.times === 'twice' ? ', twice' : ''}`,
+            'the form waits for',
+          ]
     super(
       'AUTH_FAILED',
-      `Kovo could not submit the sign-in form on ${page}, so the app refused nobody: its button ${JSON.stringify(words)} ` +
-        `stayed switched off, ${why}. What helps: open that page in your own browser and see what switches the button on (a ` +
-        'script that has to load, a box to tick, another field). If the sign-in cannot do without it, sign in by hand and add ' +
-        'the account with `--storage-state <file>`.',
+      `Kovo could not submit the sign-in form on ${page}, so the app refused nobody: ${what}, ${filled}. What helps: open ` +
+        `that page in your own browser and see what ${waitsFor} (a script that has to load, a box to tick, another field). ` +
+        'If the sign-in cannot do without it, sign in by hand and add the account with `--storage-state <file>`.',
     )
+    this.why = why.kind
   }
 }
 
@@ -104,9 +143,7 @@ export async function prepareSubmit(
   // The page may have shown its password field and switched the button on since `instead` was looked for.
   if (instead !== null && form.kind === 'shown' && form.wantsPassword) return { kind: 'went_on' }
   const off = form.kind === 'shown' ? form.off : null
-  // A form that shows an empty password is not the one of an account that types it: that is said where it is known.
-  covering.off =
-    off === null || off.lacks?.kind === 'password' ? null : { ...off, words: shown(off.words) }
+  const texts = form.kind === 'shown' ? form.texts : []
   covering.spentMs = Date.now() - startedMs
   const untilMs = Date.now() + 5_000
   const controls = (await submitControlsOf(filled)).map(control =>
@@ -148,28 +185,134 @@ export async function prepareSubmit(
       })
       covering.cover = null
     }
+    covering.pressed = {
+      ...{ filled, url: p.url(), texts, cover: covering.cover, off: off !== null },
+      ...{ times: 'once', typeAgain, shown },
+      prepare: async ms => await prepareSubmit(p, filled, { ...submit, timeoutMs: ms }),
+    }
     submitting.press()
     await (choice.kind === 'click'
       ? choice.control.click({ timeout: 5_000 })
       : filled.press('Enter', { timeout: 5_000 }))
   }
-  return { kind: 'press', press }
+  return { kind: 'press', off, press }
+}
+
+/** The form as it is now; null when the page left it, or cannot be read. */
+async function stillThere(page: AuthBrowserPage, pressed: PressedForm) {
+  const form = await pressed.filled
+    .evaluateAll(describeFilledForm)
+    .catch(reportCustodyFailure('page_settle'))
+  return form?.kind === 'shown' && page.url() === pressed.url ? form : null
+}
+
+const saysMore = (form: ShownForm, { texts }: PressedForm): boolean =>
+  form.texts.some(text => !texts.includes(text))
+
+interface Pressing {
+  readonly submitting: SignInStepHandle
+  readonly activity: Pick<SignInPageActivity, 'quiet' | 'caughtUp' | 'sentAnything' | 'sentStep'>
 }
 
 /**
- * Kovo pressed Enter in a form whose button is off, and the step showed nothing for it: that counts only when the page sent
- * something all the same, or shows by now what the step waited for.
+ * A press that nothing followed is no answer of the app: the script that hears it may not be there yet. Press once more when
+ * the page is more ready than it was, or as late as the step's time leaves room for an answer. "Nothing" is that the page
+ * sent nothing that may be the step's, went nowhere and shows no text it did not show before, so nothing is ever sent twice.
+ * `answered`: aborted once the page showed what the step waits for, or the step is over.
  */
-export async function assertTaken(
+async function pressAgainOnceReady(
   page: AuthBrowserPage,
-  off: OffButton,
+  covering: SubmitCovering,
+  first: PressedForm,
+  { submitting, activity }: Pressing,
+  { answered, untilMs }: { readonly answered: AbortSignal; readonly untilMs: number },
+): Promise<PressedForm> {
+  const left = (): number => untilMs - Date.now()
+  const nothing = (): boolean => !answered.aborted && !activity.sentStep() && left() > 0
+  const waitMs = left() - SIGN_IN_STEP_BUDGET.formSettleMs
+  if (waitMs <= 0 || first.cover !== null) return first
+  await activity.caughtUp(answered, waitMs)
+  // What it asked for since the press may be what it needs to send the form.
+  if (nothing()) await activity.quiet(answered, left())
+  if (!nothing()) return first
+  const form = await stillThere(page, first)
+  if (form === null || saysMore(form, first) || (!form.kept && first.typeAgain === null))
+    return first
+  if (!form.kept) await first.typeAgain?.()
+  const again = await first.prepare(Math.max(1, left()))
+  if (again.kind === 'press' && again.off === null && nothing()) await again.press(submitting)
+  const { pressed } = covering
+  Object.assign(covering, { spentMs: 0, pressed: null })
+  return pressed === null ? first : { ...pressed, times: 'twice' }
+}
+
+/**
+ * The step showed nothing it waited for. When the page sent nothing either and only stands there as it was, that is no answer
+ * to the account, and the error says so.
+ */
+async function assertTaken(
+  page: AuthBrowserPage,
+  pressed: PressedForm,
   next: readonly StepWait[],
-  activity: Pick<SignInPageActivity, 'quiet' | 'sentAnything'>,
-  step: { readonly over: AbortSignal; readonly timeoutMs: number },
+  { submitting, activity }: Pressing,
+  timeoutMs: number,
 ): Promise<void> {
-  await activity.quiet(step.over, step.timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
-  if (activity.sentAnything()) return
+  // A press late in the step may still wait for its answer.
+  const late = pressed.off || pressed.times === 'twice'
+  if (!late && (activity.sentStep() || next.length === 0)) return
+  await activity.quiet(submitting.over, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
+  if (activity.sentStep()) return
   for (const { selector, state } of next)
     if (state === 'visible' && (await isShown(page, selector))) return
-  throw new ButtonOffError(off, pathOf(page.url()) ?? 'a page without a web address')
+  const form = await stillThere(page, pressed)
+  if (form === null) return
+  const { button } = form
+  const stayedOff = pressed.off && form.off !== null
+  // A step that waits for nothing on the page says itself that nothing was sent, unless a button that is off explains it.
+  if (!stayedOff && (next.length === 0 || saysMore(form, pressed))) return
+  // A form that shows an empty password is not the one of an account that types it: that is said where it is known.
+  if (button?.lacks?.kind === 'password') return
+  if (pressed.cover !== null) throw new CoveredFormError('submit', pressed.cover)
+  throw new FormNotSentError(
+    stayedOff ? { kind: 'button_off' } : { kind: 'form_not_sent', times: pressed.times },
+    button === null ? null : { ...button, words: pressed.shown(button.words) },
+    pathOf(page.url()) ?? 'a page without a web address',
+  )
+}
+
+/**
+ * What the page showed first of `next` after the step's press, or null; a form that was not ready for the press gets another
+ * one. Throws when nothing left the page and that is known to be no answer of the app.
+ */
+export async function answerToPress(
+  page: AuthBrowserPage,
+  covering: SubmitCovering,
+  next: readonly StepWait[],
+  pressing: Pressing,
+  timeoutMs: number,
+): Promise<StepWait | null> {
+  const { submitting, activity } = pressing
+  const { over, stopped } = submitting
+  // What the window or the button took counts as the step's, and as no later one's.
+  const { spentMs, pressed } = covering
+  Object.assign(covering, { spentMs: 0, pressed: null })
+  const stepMs = Math.max(1, timeoutMs - spentMs)
+  const untilMs = Date.now() + stepMs
+  // A page that stands at a write Kovo refused shows nothing next.
+  const showing = Promise.race([firstReached(page, next, stepMs), onceAborted(stopped)])
+  const shown = new AbortController()
+  if (next.length > 0) void showing.then(() => shown.abort())
+  const answered = AbortSignal.any([over, stopped, shown.signal])
+  if (covering.cover !== null) {
+    // Enter in a covered field may still submit it; a page that then sends nothing kept the key to its window.
+    await activity.quiet(answered, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs)
+    if (!answered.aborted && !activity.sentAnything())
+      throw new CoveredFormError('submit', covering.cover)
+  }
+  const last =
+    pressed && (await pressAgainOnceReady(page, covering, pressed, pressing, { answered, untilMs }))
+  const reached = await showing
+  if (last !== null && reached === null && !stopped.aborted)
+    await assertTaken(page, last, next, pressing, timeoutMs)
+  return reached
 }

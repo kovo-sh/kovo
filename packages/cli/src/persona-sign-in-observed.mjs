@@ -140,6 +140,7 @@ const CAUSE_READERS = {
   mail_not_used: readNothing,
   mail_not_requested: readScripts,
   button_off: readScripts,
+  form_not_sent: readScripts,
   unexplained: readNothing,
 }
 
@@ -497,6 +498,12 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [...listScriptHosts(cause.scriptHosts), {
         text: "The sign-in form's button stayed switched off, so Kovo sent nothing and the secret is not the problem: open "
           + `${o.url ?? 'the sign-in page'} in a browser, see what switches the button on, and correct that in the app. Then test again`,
+        command: again,
+      }]
+    case 'form_not_sent':
+      return [...listScriptHosts(cause.scriptHosts), {
+        text: 'The page sent nothing when Kovo submitted its sign-in form, so nobody refused the account and the secret is not the '
+          + `problem: open ${o.url ?? 'the sign-in page'} in a browser, see what the form waits for, and correct that in the app. Then test again`,
         command: again,
       }]
     case 'code_step':

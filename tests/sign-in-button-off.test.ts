@@ -143,7 +143,7 @@ test('a button that turns on together with the password field sends no form with
         instead: '#password',
       },
       ...{ typeAgain: null, formPressedOpen: false, shown: text => text },
-      covering: { cover: null, off: null, spentMs: 0 },
+      covering: { cover: null, pressed: null, spentMs: 0 },
     },
   )
   assert.deepEqual(submit, { kind: 'went_on' })
