@@ -1,7 +1,7 @@
 /**
  * Two stored / witnessed facts that reach their reader whole (< 5s, `$0`), over the real `Store`, surface ledger, adapter
  * and Root orchestrator:
- *   - a judged lead export (`leads.json` and the RPC) carries its backing lead's stored `vulnClass`;
+ *   - a judged lead export (`leads.json` and the RPC) carries its backing lead's stored `vulnClass` and its CWE;
  *   - every `[worker events]` push names the unproved served reads and the single-persona-only served operations beside
  *     the unproved served writes, and none of them holds a `finish_scan`.
  */
@@ -73,8 +73,8 @@ describe('a judged lead export', () => {
     const rpc = leadsRpc.listVerificationLeads(context, { runId })
     for (const { judgedAssessments } of [doc, rpc])
       assert.deepEqual(
-        Object.fromEntries(judgedAssessments.map(j => [j.pathTemplate, j.vulnClass])),
-        { '/docs/:id': 'bola', '/admin': 'bfla' },
+        Object.fromEntries(judgedAssessments.map(j => [j.pathTemplate, [j.vulnClass, j.cwe]])),
+        { '/docs/:id': ['bola', 'CWE-639'], '/admin': ['bfla', 'CWE-285'] },
       )
   })
 })
