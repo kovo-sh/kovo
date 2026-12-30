@@ -50,7 +50,7 @@ export interface CsrfSurfaceHop {
 
 /** What the pre-window warm-up of one (round, origin) did. */
 export type CsrfSurfaceOutcome =
-  | { readonly kind: 'acquired'; readonly status: Extract<CsrfSurfaceStatus, { kind: 'armed' }> }
+  | { readonly kind: 'acquired'; readonly status: Exclude<CsrfSurfaceStatus, { kind: 'unarmed' }> }
   | { readonly kind: 'unarmed' }
   | { readonly kind: 'failed'; readonly code: string }
 
@@ -197,6 +197,10 @@ const MAX_WARM_REDIRECTS = CSRF_SURFACE_WARM_BUDGETS.maxRedirects
  * broker's `followRedirects`), so each hop's `Set-Cookie` lands in the jar and is recorded on its own. Only a single
  * attested `Location` on the hop's own origin is followed (stricter than the round's scope); a cross-origin, unattested,
  * self or revisited target ends that target's walk.
+ *
+ * A page whose only carrier is a generic `<meta>` token (maybe a map key) never ends the walk, but when no target hands
+ * out a better one the jar keeps it: for an app that reads `<meta name="token">` it is the guest's real token, and a
+ * control sent without it would meet a token refusal that passes for a sign-in denial.
  */
 async function warmControlJar(
   core: ProveHostCore,
@@ -207,6 +211,7 @@ async function warmControlJar(
   const headers = warmUpHeadersOf(core, hop)
   const { dial } = hop
   const origin = hop.resolvedUrl.origin
+  let fallback: CsrfSurfaceOutcome | null = null
   for (const target of csrfSurfaceTargets(hop)) {
     const visited = new Set<string>([new URL(target).href])
     let current = target
@@ -232,9 +237,10 @@ async function warmControlJar(
         }
       } catch (err) {
         const code = (err as { code?: unknown } | null)?.code
-        return { kind: 'failed', code: typeof code === 'string' ? code : 'error' }
+        return fallback ?? { kind: 'failed', code: typeof code === 'string' ? code : 'error' }
       }
       if (res.status.kind === 'armed') return { kind: 'acquired', status: res.status }
+      if (res.status.kind === 'generic_meta') fallback = { kind: 'acquired', status: res.status }
       const next = res.next
       if (next === null || next.origin !== origin || visited.has(next.href)) break
       if (hops >= MAX_WARM_REDIRECTS) {
@@ -246,7 +252,7 @@ async function warmControlJar(
       current = next.href
     }
   }
-  return { kind: 'unarmed' }
+  return fallback ?? { kind: 'unarmed' }
 }
 
 /** The round's held quiesce lease on `origin` (the warm-up rides it: a held exclusive hold never admits a lease-less send). */

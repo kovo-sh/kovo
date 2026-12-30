@@ -35,7 +35,9 @@ const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 const KOVO_ID = 'kovo0000ebeb'
 const LAB_ID = 'lab00000ebeb'
 const VOLUME = 'kovo-app-folder'
-const clock = { now: () => 0, sleep: async () => {} }
+/** Each wait takes a minute, so that a file that never stays the same uses up a start's time in a few looks. */
+let minutes = 0
+const clock = { now: () => minutes * 60_000, sleep: async () => void (minutes += 1) }
 
 /** An app folder in a new folder, and `write` for files relative to the app. */
 function folders(t) {
@@ -111,12 +113,14 @@ function lab(t, { volumes = {}, more = {}, text = 'services: {}\n', copy = null,
         return ok(
           JSON.stringify({
             ...{ id: LAB_ID, policy: { Name: runs.policy, MaximumRetryCount: 0 }, mode: 'default' },
-            state: { Status: runs.status },
+            ...{ state: { Status: runs.status }, memory: 0, swap: runs.swap ?? 0 },
             networks: runs.isHeld ? { [KOVO_STARTS_IT]: { NetworkID: '' } } : {},
           }),
         )
       if (runs !== null && args.includes(LAB_ID)) {
-        if (args[0] === 'update') runs.policy = args[2]
+        if (args[0] === 'update')
+          if (args[1] === '--restart') runs.policy = args[2]
+          else runs.swap = Number(args[2])
         if (args[0] === 'stop') runs.status = 'exited'
         if (args[0] === 'network') runs.isHeld = args[1] === 'connect'
       }
@@ -429,7 +433,7 @@ test('a boot and a restore read only files of the app, and start nothing otherwi
   let n = 0
   app.state.meanwhile = () =>
     app.write('.kovo/lab.compose.yml', `services: {} # ${++n}${'.'.repeat(n)}\n`)
-  await refused(/changed while Kovo read it/, 'kovo')
+  await refused(/^\.kovo\/lab\.compose\.yml kept changing while Kovo read it/, 'this_computer')
 })
 
 test('a lab that Kovo refuses is stopped, and does not come back by itself', async t => {
@@ -447,7 +451,7 @@ test('a lab that Kovo refuses is stopped, and does not come back by itself', asy
       assert.equal(result.kind, 'failed')
       assert.match(result.hint, hint)
       assert.match(result.hint, /Kovo stopped the lab, which was still running; its data stays\.$/)
-      assert.deepEqual(app.state.runs, { status: 'exited', policy: 'no', isHeld: true })
+      assert.deepEqual(app.state.runs, { status: 'exited', policy: 'no', isHeld: true, swap: 1 })
     }
   }
   app.state.asked.length = 0

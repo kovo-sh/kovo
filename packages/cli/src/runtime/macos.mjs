@@ -14,6 +14,7 @@
 // This path is first exercised on a real Mac by a human, so every step logs verbosely to `~/.kovo/logs/runtime.log`.
 import { join } from 'node:path'
 import { readUsernsRepair, usernsRepairCommand } from './chromium-userns.mjs'
+import { ENGINE_VERSION_ARGS, engineAnswer } from './docker-answer.mjs'
 import { guestWallCommand } from './lab-wall.mjs'
 import { NEVER_RAN, OWN_DOCKER, usersDockerBlocked, usersDockerMissing } from './last-docker.mjs'
 import { repairClient } from './macos-client-repair.mjs'
@@ -154,7 +155,7 @@ async function ensureEngine(ctx, last) {
   log(ctx, 'ensureRunning: looking for a working Docker engine')
   const found = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (found.kind === 'ready') return found
-  if (found.kind === 'needs_program' && found.program === 'buildx') return repairClient(ctx, paths, PINNED_ASSETS, found, last)
+  if (found.kind === 'needs_program' && onlyClient(found, last)) return repairClient(ctx, paths, PINNED_ASSETS, found, last)
   if (last.kind === 'users') return usersDockerMissing()
   if (!(await exists(ctx, paths.colima))) return noEngine(ctx, paths)
   // A new start of the VM brings no program back.
@@ -174,6 +175,12 @@ async function ensureEngine(ctx, last) {
       throw new Error(`unknown VM start ${JSON.stringify(started)}`)
   }
 }
+
+/**
+ * Is a plugin for the docker client all that is missing? On a Docker of the user's that Kovo runs in always, because it answers.
+ * @param {import('./macos-engine.mjs').NeedsProgram} found @param {LastDocker} last
+ */
+const onlyClient = (found, last) => found.program === 'buildx' || last.kind === 'users'
 
 /** One check of Docker in the VM. @param {RuntimeCtx} ctx @param {MacPaths} paths @param {LastDocker} last */
 async function askEngine(ctx, paths, last) {
@@ -290,7 +297,7 @@ async function installWith(ctx, assets, last) {
   log(ctx, `install: start (log: ${paths.logFile})`)
   const existing = await probeEngine(ctx, paths, await availableClis(ctx, paths), last)
   if (existing.kind === 'ready') return existing
-  if (existing.kind === 'needs_program' && existing.program === 'buildx') return repairClient(ctx, paths, assets, existing, last)
+  if (existing.kind === 'needs_program' && onlyClient(existing, last)) return repairClient(ctx, paths, assets, existing, last)
   if (last.kind === 'users') return usersDockerBlocked()
 
   const mac = await macosVersion(ctx)
@@ -324,9 +331,9 @@ async function installWith(ctx, assets, last) {
   const [cmd, ...base] = cliArgv(kovoCli, endpoint.host)
   // The folders of an earlier VM go once its labs have stopped (`../sandbox-folders.mjs`): they may still read the app there.
   const started = await startVm(ctx, paths, reuse.kind === 'reused' ? VM_ARGS : COLIMA_START_ARGS, async () => {
-    const info = await run(ctx, cmd, [...base, 'info', '--format', '{{.ServerVersion}}'], { env: kovoEnv(ctx, paths) })
-    if (info.code !== 0) return { kind: 'silent', reason: firstLine(info.stderr) || `exit ${info.code}` }
-    return { kind: 'answers', version: info.stdout.trim() }
+    const info = await run(ctx, cmd, [...base, ...ENGINE_VERSION_ARGS], { env: kovoEnv(ctx, paths) })
+    const engine = engineAnswer(info)
+    return engine.kind === 'answers' ? engine : { ...engine, reason: firstLine(info.stderr) || `exit ${info.code}` }
   })
   if (started.kind === 'blocked') return started
   log(ctx, `ready: Docker ${started.engine.version} at ${paths.kovoSocket}`)

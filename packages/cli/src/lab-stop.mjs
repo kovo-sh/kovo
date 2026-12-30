@@ -10,8 +10,8 @@ import { endJob, forgetEnded, runningJobs } from './background-job.mjs'
 import { BUILD_LABEL } from './lab-egress.mjs'
 import { labProjectName, RELAY_LABEL, stopInOrder } from './lab-engine.mjs'
 import {
-  clearStoppedByDown, clearStoppedByUser, heldRestarts, holdRestarts, labsToBringBack, markKeptByUninstall, markStoppedByDown,
-  recordStart, rememberedLabFolders,
+  clearStoppedByDown, clearStoppedByUser, heldRestarts, heldSwaps, holdRestarts, holdSwaps, labsToBringBack, markKeptByUninstall,
+  markStoppedByDown, recordStart, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { dropEndedStarts, LAB_JOB_PREFIX, labJobOf } from './lab-held-files.mjs'
 import { LAB_PROJECT_PREFIX, lastLine, PROJECT_LABEL } from './lab-network.mjs'
@@ -86,8 +86,11 @@ async function stopContainers(engine, project) {
 }
 
 /** @typedef {{ id: string, policy: { Name: string, MaximumRetryCount: number }, state: { Status: string, ExitCode: number, Error: string,
- *   StartedAt: string }, mode: string, networks: Record<string, { NetworkID?: string }> | null }} LabContainer `mode`: its network mode */
+ *   StartedAt: string }, memory: number, swap: number, mode: string,
+ *   networks: Record<string, { NetworkID?: string }> | null }} LabContainer
+ *   `memory`: its limit in bytes, 0: none; `swap`: that of memory and swap together, 0 or -1: none; `mode`: its network mode */
 const CONTAINER = '{"id":{{json .Id}},"policy":{{json .HostConfig.RestartPolicy}},"state":{{json .State}},' +
+  '"memory":{{json .HostConfig.Memory}},"swap":{{json .HostConfig.MemorySwap}},' +
   '"mode":{{json .HostConfig.NetworkMode}},"networks":{{json .NetworkSettings.Networks}}}'
 const DESCRIBE = ['container', 'inspect', '--format', CONTAINER]
 
@@ -98,10 +101,13 @@ const DESCRIBE = ['container', 'inspect', '--format', CONTAINER]
 export const labContainers = ({ docker }, project) =>
   inspected(docker, `containers of ${project}`, ['ps', '-aq', '--filter', `label=${PROJECT_LABEL}=${project}`], DESCRIBE)
 
-/** @param {Pick<Engine, 'docker'>} engine @param {string} policy @param {string[]} ids */
-async function setRestart({ docker }, policy, ids) {
-  const updated = await docker(['update', '--restart', policy, ...ids])
-  if (updated.code !== 0) throw new Error(`Docker did not change the restart policy of the lab's containers: ${lastLine(updated)}`)
+/** @type {Record<'--restart' | '--memory-swap', string>} */
+const SETTINGS = { '--restart': 'restart policy', '--memory-swap': 'swap limit' }
+
+/** @param {Pick<Engine, 'docker'>} engine @param {keyof typeof SETTINGS} flag @param {string} value @param {string[]} ids */
+async function update({ docker }, flag, value, ids) {
+  const updated = await docker(['update', flag, value, ...ids])
+  if (updated.code !== 0) throw new Error(`Docker did not change the ${SETTINGS[flag]} of the lab's containers: ${lastLine(updated)}`)
 }
 
 /**
@@ -115,7 +121,7 @@ async function takeRestarts(engine, home, project, containers) {
   if (Object.keys(policies).length === 0) return false
   // Written down first: whatever ends Kovo here, the next start puts them back.
   holdRestarts(home, project, { ...heldRestarts(home, project), ...policies })
-  await setRestart(engine, 'no', Object.keys(policies))
+  await update(engine, '--restart', 'no', Object.keys(policies))
   return true
 }
 
@@ -172,42 +178,68 @@ async function restUnlocked(ctx, engine, home, project, job) {
 
 /**
  * A network that no Docker has. Docker looks for every network of a container before it runs anything in it, so one that is on this
- * network does not start: not by hand, not with the engine, and not without a network of its own (`network_mode: none`). Docker's error
- * names the network, and so says what to do. Its other networks, its files and its volumes stay as they are.
+ * network does not start: not by hand, not with the engine, and not without a network of its own (`network_mode: none`). Its other
+ * networks, its files and its volumes stay as they are.
  */
 export const KOVO_STARTS_IT = 'kovo:start-this-lab-with-kovo-lab-boot'
 
 /** Whether only {@link beginStart} makes this container one that Docker can start. @param {LabContainer} container */
 export const startsOnlyThroughKovo = ({ networks }) => networks?.[KOVO_STARTS_IT]?.NetworkID === ''
 
+/**
+ * A limit for memory and swap together that Docker refuses: it is below every memory limit, and one without a memory limit is refused
+ * too. Docker looks at the limits first when somebody starts a container. The networks come too late for that since Docker 28: it has
+ * prepared the mounts by then, and has made an empty folder for each that lies inside another one and for each source that is missing,
+ * wherever the path of the app leads now. (https://github.com/moby/moby/blob/docker-v29.0.0/daemon/start.go, `ContainerStart`;
+ * `docker update` takes the limit, as it does not look at the two together.)
+ * `docker restart` does not look first: there the runtime refuses the limit, before it makes a folder for a mount inside another one, but
+ * Docker has made the missing sources by then. An engine without swap limits (`docker info`) drops this one for a container that has a
+ * memory limit: then only {@link KOVO_STARTS_IT} refuses the start.
+ */
+const REFUSED_SWAP = 1
+
 /** One that Docker could not remove: it never starts, and nothing about it changes. @param {LabContainer} container */
 const isDead = ({ state }) => state.Status === 'dead'
 
 /**
- * A container in the network of another one has none of its own, and cannot start before that one.
+ * A container in the network of another one has none of its own. Docker looks first whether that one runs.
  * @param {LabContainer} container
  */
-const canStart = container =>
-  !startsOnlyThroughKovo(container) && !String(container.mode).startsWith('container:') && !isDead(container)
+const startsAlone = container => !String(container.mode).startsWith('container:') && !isDead(container)
+
+/** @param {LabContainer} container */
+const canStart = container => startsAlone(container) && !startsOnlyThroughKovo(container)
 
 /**
- * From now on a resting lab starts only through Kovo, which looks at its folder first, and Docker does not try to by itself: since
- * version 28 it prepares the mounts of a container before it looks for the networks, so a start that it refuses can leave empty folders
- * where the app's folder leads. Throws when that is not certain.
+ * From now on a resting lab starts only through Kovo, which looks at its folder first. Docker does not try to by itself, and refuses a
+ * start by hand before it prepares anything for it ({@link REFUSED_SWAP}). Throws when it is not certain that nothing starts.
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project
  */
 export async function startOnlyThroughKovo(engine, home, project) {
   const containers = await labContainers(engine, project)
   await takeRestarts(engine, home, project, containers.filter(container => !isDead(container)))
   const open = containers.filter(canStart)
-  if (open.length === 0) return
   for (const { id } of open) {
     const joined = await engine.docker(['network', 'connect', KOVO_STARTS_IT, id])
     if (joined.code !== 0) throw new Error(`Docker did not change a container of ${project}: ${lastLine(joined)}`)
   }
+  await refuseFirst(engine, home, project, containers.filter(startsAlone))
   // Docker takes the name of a network it does not have. With one that it has, the container would start.
-  if ((await labContainers(engine, project)).some(canStart))
+  if (open.length > 0 && (await labContainers(engine, project)).some(canStart))
     throw new Error(`a container of ${project} can still be started without Kovo; no Docker network may be named ${KOVO_STARTS_IT}`)
+}
+
+/**
+ * {@link REFUSED_SWAP} for these containers, until {@link beginStart}.
+ * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {LabContainer[]} containers
+ */
+async function refuseFirst(engine, home, project, containers) {
+  const due = containers.filter(({ swap }) => swap !== REFUSED_SWAP)
+  if (due.length === 0) return
+  // Written down first, as the restart policies are.
+  const swaps = Object.fromEntries(due.filter(({ memory }) => memory > 0).map(({ id, swap }) => [id, swap]))
+  holdSwaps(home, project, { ...heldSwaps(home, project), ...swaps })
+  await update(engine, '--memory-swap', String(REFUSED_SWAP), due.map(({ id }) => id))
 }
 
 /**
@@ -234,22 +266,28 @@ async function held(engine, home, project, stop) {
 
 /**
  * Somebody starts the lab, and its containers are about to change: from now on it is the lab of the folder that is there, and its
- * containers have the restart policies of the lab file again, and Docker can start them ({@link startOnlyThroughKovo}).
+ * containers have the restart policies and limits of the lab file again, and Docker can start them ({@link startOnlyThroughKovo}).
  * @param {Pick<Engine, 'docker'>} engine @param {string} home @param {string} project @param {string} repo
  * @param {string} labFile relative to `repo`
  * @returns {Promise<{ kind: 'begun' } | { kind: 'failed', reason: string }>}
  */
 export async function beginStart(engine, home, project, repo, labFile) {
-  const held = heldRestarts(home, project)
+  const [held, swaps] = [heldRestarts(home, project), heldSwaps(home, project)]
   try {
     const containers = await labContainers(engine, project)
+    for (const { id, memory, swap } of containers) {
+      // Without a memory limit -1 is the same as none was set. With one, Docker's own choice is twice as much.
+      if (swap === REFUSED_SWAP) await update(engine, '--memory-swap', String(memory > 0 ? swaps[id] || 2 * memory : -1), [id])
+    }
+    holdSwaps(home, project, {})
     for (const { id } of containers.filter(startsOnlyThroughKovo)) {
       const left = await engine.docker(['network', 'disconnect', '-f', KOVO_STARTS_IT, id])
       if (left.code !== 0) throw new Error(`Docker cannot start the lab's containers yet: ${lastLine(left)}`)
     }
     if (Object.keys(held).length > 0) {
       const there = containers.map(({ id }) => id).filter(id => Object.hasOwn(held, id))
-      for (const policy of new Set(there.map(id => held[id]))) await setRestart(engine, policy, there.filter(id => held[id] === policy))
+      for (const policy of new Set(there.map(id => held[id])))
+        await update(engine, '--restart', policy, there.filter(id => held[id] === policy))
       holdRestarts(home, project, {})
     }
   } catch (error) {

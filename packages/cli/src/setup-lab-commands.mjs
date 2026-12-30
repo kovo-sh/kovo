@@ -8,11 +8,11 @@ import { failed } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
+import { acceptFolder, clearStoppedByUser, isStoppedByUser, markStoppedByUser, wasStarted } from './lab-folders.mjs'
 import { dropEndedStarts } from './lab-held-files.mjs'
 import { signInOrigins } from './lab-idp.mjs'
 import { restLab } from './lab-stop.mjs'
-import { refusedElsewhere, settleBefore } from './nested-labs.mjs'
+import { otherPlace, settleBefore } from './nested-labs.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
@@ -103,7 +103,9 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
     // Before anything of the lab is read, changed or started: it is the lab of another app.
-    const elsewhere = refusedElsewhere(ctx, home, repo)
+    if (flags['same-app'] && otherPlace(ctx, home, repo)?.kind === 'unclear') acceptFolder(home, labProjectName(repo), repo)
+    const elsewhere = otherPlace(ctx, home, repo, flags['compose-file'])
+    if (elsewhere?.kind === 'unclear') return emit('needs_human', elsewhere.reason, {}, elsewhere.fixes)
     if (elsewhere !== null) {
       // What an earlier start left running stops too. With Kovo off nothing runs, and asking Docker would start it.
       if (!(await offSinceDown(ctx, home))) settled = (await settleBefore(ctx, () => deps.labEngine(ctx, home), home, repo)).said

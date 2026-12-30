@@ -79,7 +79,7 @@ import { labDatabase, labDataPlaces } from './lab-database.mjs'
 import { planLabSubnets, readHostRoutes } from './lab-dns.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { linkLabExt, prepareLabExt, withLabExt } from './lab-ext-state.mjs'
-import { askComposeVersion, LAB_BOOT_WAIT_MS, labAlias, labProjectName } from './lab-engine.mjs'
+import { askComposeVersion, labAlias, labProjectName } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
@@ -125,9 +125,11 @@ import {
 } from './lab-supabase.mjs'
 import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
-import { bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, readServiceStates, serviceStates } from './lab-up-failure.mjs'
+import {
+  bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,
+} from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
-import { mayRunHere, startApart } from './nested-labs.mjs'
+import { mayRunHere, startApart, stopLedElsewhere } from './nested-labs.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -200,14 +202,19 @@ async function bootAndReport(ctx, input) {
   /** @type {LabBootSecrets} */
   const secrets = { lab: [], clerk: [], clerkFrom: KOVO_CLERK_KEYS }
   /** @type {BootSink} */
-  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' } }
+  const egress = { reports: [], runtime: null, registries: [], credentialChecks: [], buildHosts: { kind: 'not_built' }, begun: false }
   const repo = resolve(ctx.cwd, input.repo)
   const at = { home: input.home, repo, otherFolder: /** @type {const} */ ('start') }
   const { result, stopped } = await blamingDeadEngine(input.engine, engine =>
     startApart(ctx, { ...at, engine }, ({ reason, fixes }) => failed('start', 'kovo', [], reason, fixes), () =>
       bootLab(ctx, { ...input, engine }, secrets, egress)))
   const { buildHosts } = egress
-  const note = buildHostsNote(buildHosts)
+  // A dead engine runs nothing, and the result says so already.
+  const asks = result.kind !== 'ready' && egress.begun && !stopped
+  const said = result.kind === 'failed' ? result.hint : 'reason' in result ? result.reason : ''
+  const elsewhere = asks ? await stopLedElsewhere(ctx, input.engine, input.home, repo, said) : ''
+  const left = asks && egress.runtime !== null ? elsewhere + (await leftRunning(ctx, egress.runtime.lab, repo)) : ''
+  const note = left + buildHostsNote(buildHosts)
   if (result.kind === 'needs_human') return { ...result, reason: result.reason + note, buildHosts }
   if (result.kind === 'vendor_choice' || result.kind === 'lab_file_missing') return result
   if (egress.runtime !== null && !stopped) egress.reports.push(await runtimeEgressReport(egress.runtime.lab, egress.runtime.override))
@@ -251,8 +258,8 @@ async function bootLab(ctx, input, secrets, egress) {
   // that the containers may not have yet.
   const appFilesNow = appFiles(files.repoDir, files.composePath)
   const source = await input.labSource()
-  if (source.kind === 'blocked')
-    return failed('start', 'kovo', [], redactText(source.reason), normalizeRemediation(source.remediation))
+  const notCopied = ({ reason, remediation }) => failed('start', 'kovo', [], redactText(reason), normalizeRemediation(remediation))
+  if (source.kind === 'blocked') return notCopied(source)
   clearCopyDue(input.home, files.project)
   const labRoot = source.path
   const { repoDir, composePath, shown, project, git, signInFile, supabase, prepared, vendors, clerk, clerked } = files
@@ -270,8 +277,14 @@ async function bootLab(ctx, input, secrets, egress) {
   const compose = checkLabCompose(await askComposeVersion(engine), ctx.platform)
   if (compose.kind === 'unfit') return failed('validate', 'this_computer', [], compose.hint)
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ label, step: 1, total: null }, amount))
-  const file = await readLabFile(engine, { home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload })
+  const file = await readLabFile(engine, {
+    home: input.home, bound, root: labRoot, composeFile: shown, onDownload: onHelperDownload, clock: ctx,
+    onWait: label => input.onProgress({ label, step: 1, total: null }), copyAgain: input.labSource,
+  })
+  if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return failed('validate', file.fixBy, [], file.hint)
+  // Nothing is wrong with the lab, so what runs of it goes on.
+  if (file.kind === 'still_changing') return failed('validate', 'this_computer', [], file.hint)
   if (file.kind === 'refused') return refuse(failed('validate', file.fixBy, file.services, file.hint))
   const text = readFileSync(composePath, 'utf8')
   const read = readLabModel(file.normalized, { text, shown, envFiles: envFiles.map(segments => join(repoDir, ...segments)) })
@@ -386,7 +399,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const { override } = mounted
   const volumes = await existingLabVolumes(engine, project)
   const before = await containerStops(engine, project)
-  let deadline = ctx.now() + LAB_BOOT_WAIT_MS
+  let deadline = ctx.now() + file.leftMs
   egress.runtime = { lab, override }
   const states = () => readServiceStates(lab)
   const onceSeeds = () => settleOnceSeeds(engine, { home: input.home, project, model, supabase, states })
@@ -417,6 +430,7 @@ async function bootLab(ctx, input, secrets, egress) {
   deadline += ctx.now() - outAt
   const begun = await beginStart(engine, input.home, project, repo, shown)
   if (begun.kind === 'failed') return failed('start', 'kovo', [], redactText(begun.reason))
+  egress.begun = true
   const mounts = labMounts(full.model, { root: labRoot, repo: repoDir, files: appFilesNow })
   const again = startAgain(input.home, project, full.model, mounts, input.force)
   const sayWaiting = what => input.onProgress({ ...starting, label: `${starting.label}: ${what}` })
@@ -476,6 +490,12 @@ async function bootLab(ctx, input, secrets, egress) {
     const fake = await diagnoseStoppedFake(ctx, engine, { attempt: 'boot', home: input.home, shown, model, lab, boot })
     return fake.kind === 'none' ? null : failed('health', fake.fixBy, fake.services, fake.hint)
   }
+  /**
+   * A stand-in that accepts made-up credentials makes every finding worthless, so its lab does not go on running, as after a restore.
+   * One that only gave no clear answer does: its logs say why. @param {CredentialCheck[]} checks @returns {Promise<string>} for the reason
+   */
+  const stopAccepting = async checks =>
+    checks.some(({ result }) => result === 'accepted') ? (await stop()) || ' Kovo stopped the lab; the data in its volumes stays.' : ''
 
   stage('waiting for the app to answer')
   const logTail = async service => (await logsOfStart(engine, boot, lab))(service)
@@ -545,7 +565,9 @@ async function bootLab(ctx, input, secrets, egress) {
       const fake = proof.kind === 'unanswered' ? await stoppedFake() : null
       if (fake !== null) return fake
       const name = proof.composeService
-      return failed('health', proof.fixBy, [{ name, healthy: false, logTail: await logTail(name) }], proof.hint)
+      // Before the stop, which removes the containers.
+      const services = [{ name, healthy: false, logTail: await logTail(name) }]
+      return failed('health', proof.fixBy, services, proof.hint + (await stopAccepting(proof.checks)))
     }
   }
 
@@ -557,14 +579,14 @@ async function bootLab(ctx, input, secrets, egress) {
       timeoutMs: LAB_PROBE_ATTEMPT_TIMEOUT_MS,
     })
     egress.credentialChecks.push(...proof.checks)
-    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason))
+    if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.reason) + (await stopAccepting(proof.checks)))
   }
 
   if (supabase.kind === 'on') {
     stage("checking that the lab's Supabase refuses forged credentials")
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(repoDir, supabase) })
     egress.credentialChecks.push(...proof.checks)
-    if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint))
+    if (proof.kind === 'failed') return failed('health', proof.fixBy, [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
 
   stage('registering the lab with Kovo')

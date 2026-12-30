@@ -19,8 +19,15 @@ import {
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { ledElsewhere, markStoppedByDown, recordStart } from '../packages/cli/src/lab-folders.mjs'
+import {
+  folderNow,
+  markStoppedByDown,
+  recordStart,
+  rememberLabFolder,
+  writeDownFolder,
+} from '../packages/cli/src/lab-folders.mjs'
 import { writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { beginStart } from '../packages/cli/src/lab-stop.mjs'
@@ -264,32 +271,242 @@ test('a link that leads nowhere is named too, without a command for that place',
   assert.deepEqual(refused.envelope.remediation, [])
 })
 
-test('a start that did not write down the real path: only a folder that is itself a link now counts', async t => {
-  const pc = await finished(t)
-  const started = join(pc.home, 'labs', `${pc.project}.started-in`)
-  const forget = () => {
-    const { real, ...mark } = JSON.parse(readFileSync(started, 'utf8'))
-    assert.equal(real, pc.shop)
-    writeFileSync(started, JSON.stringify(mark))
-  }
-  forget()
+/** Another app comes to the path of the lab, through a link. */
+function linkOther(pc) {
   const other = join(pc.top, 'other')
   writeLab(other)
   renameSync(pc.shop, `${pc.shop}-before`)
   symlinkSync(other, pc.shop)
-  const refused = await boot(pc)
-  saysElsewhere(pc, refused, 'lab_boot_failed', { from: null, to: other })
-  assert.match(refused.data.message, /and led to another folder when the lab was last started/)
+  return other
+}
+const startedIn = pc => join(pc.home, 'labs', `${pc.project}.started-in`)
+const writtenPlace = pc =>
+  existsSync(startedIn(pc)) ? (JSON.parse(readFileSync(startedIn(pc), 'utf8')).real ?? null) : null
 
-  // The link is above the folder: nothing says whether it was there.
+/** What an older Kovo left on record of the lab: which folder it was, or not even that. */
+const OLDER = {
+  'the mark of the folder': pc => {
+    const { real, ...mark } = JSON.parse(readFileSync(startedIn(pc), 'utf8'))
+    assert.equal(typeof real, 'string')
+    writeFileSync(startedIn(pc), JSON.stringify(mark))
+  },
+  'the path only': pc => {
+    rememberLabFolder(pc.home, pc.project, pc.shop)
+    rmSync(startedIn(pc))
+  },
+}
+
+test('a start that did not write down the real path never refuses: it is asked about once', async t => {
+  // The app was always named through a link.
+  const pc = await finished(t, {
+    prepare: top => {
+      mkdirSync(join(top, 'code'))
+      mkdirSync(join(top, 'clone'))
+      symlinkSync(join(top, 'clone'), join(top, 'code/shop'))
+    },
+  })
+  const [clone, other] = [join(pc.top, 'clone'), join(pc.top, 'other')]
+  const started = startedIn(pc)
+  const forget = (from, instead) => {
+    const { real, ...mark } = JSON.parse(readFileSync(started, 'utf8'))
+    assert.equal(real, from)
+    writeFileSync(started, JSON.stringify({ ...mark, ...instead }))
+  }
+  const starts = async (to, ...more) => {
+    const answer = await boot(pc, ...more)
+    assert.equal(answer.envelope.status, 'ok', answer.stdout)
+    assert.deepEqual(pc.starts.splice(0), [['boot', pc.shop]])
+    assert.equal(writtenPlace(pc), to)
+  }
+  const askedOnce = async (to, ...more) => {
+    const asked = await boot(pc, ...more)
+    assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+    assert.ok(asked.data.message.includes(`It leads to ${to} now. Is that the app`), asked.stdout)
+    assert.deepEqual(
+      asked.envelope.remediation.map(fix => fix.command),
+      [`kovo lab boot --repo ${pc.shop} --same-app --json`],
+    )
+    assert.deepEqual([pc.starts, writtenPlace(pc)], [[], null])
+    await starts(to, '--same-app', ...more)
+    // From here on Kovo knows the place.
+    await starts(to, '--force')
+  }
+  // The folder is made anew at the same target, as by a fresh clone. The link never changed.
+  for (const [at, [instead, ...more]] of [[{}], [{}, '--force'], [{ real: null }]].entries()) {
+    forget(clone, instead)
+    renameSync(clone, `${clone}-before-${at}`)
+    writeLab(clone)
+    await askedOnce(clone, ...more)
+  }
+  // Once the place is written down, a folder made anew there starts without a question.
+  renameSync(clone, `${clone}-before`)
+  writeLab(clone)
+  await starts(clone)
+
+  // Nothing says whether the link led to another folder before.
+  forget(clone, {})
+  writeLab(other)
+  unlinkSync(pc.shop)
+  symlinkSync(other, pc.shop)
+  await askedOnce(other)
+
+  // The lab has started: from here on, Kovo knows where the path led, and no answer starts it elsewhere.
+  unlinkSync(pc.shop)
+  symlinkSync(clone, pc.shop)
+  for (const more of [[], ['--same-app']])
+    saysElsewhere(pc, await boot(pc, ...more), 'lab_boot_failed', { from: other, to: clone })
+
+  // The same with a link above the folder.
+  forget(other, {})
   unlinkSync(pc.shop)
   renameSync(dirname(pc.shop), join(pc.top, 'disk'))
   symlinkSync(join(pc.top, 'disk'), dirname(pc.shop))
   writeLab(pc.shop)
-  assert.equal((await boot(pc)).envelope.status, 'ok')
-  // Without any record of a start there is nothing to compare.
-  rmSync(started)
-  assert.equal(ledElsewhere(pc.home, pc.project, pc.shop), null)
+  await askedOnce(join(pc.top, 'disk/shop'))
+})
+
+for (const [what, makeOlder] of Object.entries(OLDER)) {
+  test(`after an update, setup writes down the place of a lab once (on record: ${what})`, async t => {
+    // A link that was there before the lab.
+    const pc = await finished(t, {
+      prepare: top => {
+        mkdirSync(join(top, 'disk'))
+        symlinkSync(join(top, 'disk'), join(top, 'code'))
+      },
+    })
+    makeOlder(pc)
+    assert.equal(writtenPlace(pc), null)
+    assert.equal((await pc.cli('setup')).data.complete, true)
+    assert.equal(writtenPlace(pc), join(pc.top, 'disk/shop'))
+    const written = readFileSync(startedIn(pc), 'utf8')
+    assert.equal(JSON.parse(written).labFile, LAB_COMPOSE_FILE)
+    assert.deepEqual(pc.starts, [])
+
+    // From here on a swap is seen, and setup does not write the new place over the old one.
+    const other = linkOther(pc)
+    const led = { from: join(pc.top, 'disk/shop'), to: other }
+    saysElsewhere(pc, await boot(pc), 'lab_boot_failed', led)
+    await setupSaysElsewhere(pc, led)
+    assert.equal(readFileSync(startedIn(pc), 'utf8'), written)
+  })
+
+  for (const git of [true, false])
+    test(`${git ? 'in a git repository' : 'outside of git'}: a link that is newer than the lab of an older Kovo is asked about (on record: ${what})`, async t => {
+      const pc = await finished(t, { git })
+      makeOlder(pc)
+      renameSync(dirname(pc.shop), join(pc.top, 'disk'))
+      symlinkSync(join(pc.top, 'disk'), dirname(pc.shop))
+      // What runs goes on, and nothing is written down.
+      assert.equal((await pc.cli('setup')).data.complete, true)
+      assert.equal(writtenPlace(pc), null)
+
+      pc.engine.docker(['stop', pc.project])
+      const command = `kovo lab boot --repo ${pc.shop} --same-app --json`
+      for (const [args, status] of [
+        [['status'], 'ok'],
+        [['setup'], 'needs_human'],
+        [['lab', 'boot', '--repo', pc.shop], 'needs_human'],
+        [['lab', 'boot', '--repo', pc.shop, '--force'], 'needs_human'],
+      ]) {
+        const asked = await pc.cli(...args)
+        assert.equal(asked.envelope.status, status, asked.stdout)
+        assert.ok(asked.data.message.includes(`It leads to ${join(pc.top, 'disk/shop')} now.`))
+        assert.match(asked.data.message, /Is that the app this lab was started with\?/)
+        assert.equal(asked.envelope.remediation[0].command, command)
+        if (args[0] !== 'lab') assert.deepEqual(asked.data.live, { kind: 'lab_folder_unclear' })
+      }
+      assert.deepEqual([pc.starts, writtenPlace(pc)], [[], null])
+
+      const started = await pc.cli('lab', 'boot', '--repo', pc.shop, '--same-app')
+      assert.equal(started.envelope.status, 'ok', started.stdout)
+      assert.deepEqual(pc.starts, [['boot', pc.shop]])
+      assert.equal(writtenPlace(pc), join(pc.top, 'disk/shop'))
+      assert.equal((await boot(pc, '--force')).envelope.status, 'ok')
+    })
+
+  // On a Mac Kovo does not go by the birth of a folder, so there the path alone says nothing.
+  const skip = process.platform === 'darwin' && what === 'the path only'
+  test(
+    `a folder that was made after the last start of an older Kovo is asked about (on record: ${what})`,
+    { skip },
+    async t => {
+      const pc = await finished(t)
+      makeOlder(pc)
+      // Where the clock of the file system is coarse (tmpfs), the new folder would get the time of the record.
+      await delay(20)
+      renameSync(pc.shop, `${pc.shop}-before`)
+      writeLab(pc.shop)
+      // Work in the folder: from then on its last change is later than its birth.
+      await delay(20)
+      writeFileSync(join(pc.shop, 'work'), '')
+      const asked = await boot(pc)
+      assert.equal(asked.envelope.status, 'needs_human', asked.stdout)
+      assert.match(asked.data.message, /The folder there now can be another one/)
+      assert.deepEqual(pc.starts, [])
+      assert.equal((await boot(pc, '--same-app')).envelope.status, 'ok')
+    },
+  )
+}
+
+test('without its lab file, the lab of an older Kovo is not written down, and nobody is asked about its folder', async t => {
+  const pc = await finished(t)
+  OLDER['the path only'](pc)
+  rmSync(join(pc.shop, LAB_COMPOSE_FILE))
+  writeDownFolder(pc.home, pc.project, pc.shop)
+  assert.equal(writtenPlace(pc), null)
+  assert.deepEqual(folderNow(pc.home, pc.project, pc.shop), { kind: 'same' })
+  // With the file, the same call does.
+  writeLab(pc.shop)
+  writeDownFolder(pc.home, pc.project, pc.shop)
+  assert.equal(writtenPlace(pc), pc.shop)
+})
+
+test('a lab that nobody started is not asked about', async t => {
+  const pc = await finished(t)
+  const fresh = join(pc.top, 'fresh')
+  writeLab(join(pc.top, 'real-fresh'))
+  rememberLabFolder(pc.home, labProjectName(fresh), fresh)
+  symlinkSync(join(pc.top, 'real-fresh'), fresh)
+  assert.deepEqual(folderNow(pc.home, labProjectName(fresh), fresh), { kind: 'same' })
+  assert.equal((await pc.cli('lab', 'boot', '--repo', fresh)).envelope.status, 'ok')
+})
+
+test('Kovo does not bring back by itself a lab whose folder is unclear, and a yes in a terminal starts it', async t => {
+  const pc = await finished(t)
+  OLDER['the path only'](pc)
+  const other = linkOther(pc)
+  pc.engine.docker(['stop', pc.project])
+  markStoppedByDown(pc.home, pc.project, pc.shop)
+  const ctx = { now: () => 0, sleep: async () => {}, platform: 'linux' }
+  const deps = { spawnJob: () => async () => assert.fail('nothing to start') }
+  const { starting, off } = await startStoppedLabs(ctx, pc.home, deps, null)
+  assert.deepEqual([starting, off.length], [[], 1])
+  assert.ok(off[0].reason.includes(`It leads to ${other} now.`))
+
+  const inTerminal = async answer => {
+    const asked = []
+    const ask = async question => (asked.push(question), answer)
+    await pc.h.cli(['setup'], { cwd: pc.top, runner: async () => ok(), setup: { ask } })
+    assert.equal(asked.length, 1)
+    assert.ok(asked[0].includes(`that path leads to ${other} now. Is that the same app`), asked[0])
+  }
+  await inTerminal('')
+  assert.deepEqual([pc.starts, writtenPlace(pc)], [[], null])
+  await inTerminal('y')
+  assert.deepEqual([pc.starts, writtenPlace(pc)], [[['restore', pc.shop]], other])
+})
+
+test('the refusal says where the lab goes on with its data, and where one starts empty', async t => {
+  const pc = await finished(t)
+  const moved = join(pc.top, 'moved')
+  renameSync(pc.shop, moved)
+  symlinkSync(moved, pc.shop)
+  const back = `With the folder itself back at ${pc.shop}, this lab goes on with its data; `
+  for (const said of [await boot(pc), await pc.cli('status'), await pc.cli('setup')])
+    assert.ok(said.data.message.includes(`${back}under ${moved} it starts empty.`), said.stdout)
+  assert.equal((await pc.cli('lab', 'boot', '--repo', moved)).envelope.status, 'ok')
+  const again = await boot(pc)
+  assert.ok(again.data.message.includes(`${back}${moved} has a lab of its own, with other data.`))
 })
 
 test('what Kovo brings back by itself stays off, and comes back once the folder is back', async t => {

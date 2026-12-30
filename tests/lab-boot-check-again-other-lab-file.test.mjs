@@ -4,7 +4,7 @@
  * after the boot failed names that lab file, so it works as printed. The real CLI, jobs and setup state run; the boot itself is a fake.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
 import { publishJob, readJob } from '../packages/cli/src/background-job.mjs'
@@ -178,4 +178,54 @@ test('without a job, a slip in the name still changes nothing and names the lab 
     assert.deepEqual(printed(slip), [['lab', 'boot', '--compose-file', OTHER, '--json']])
   }
   assert.deepEqual(world.boots, [])
+})
+
+/** The app folder is moved away, and this one with the same lab files is at its path. */
+function anotherFolder({ repo }, isLink) {
+  renameSync(repo, `${repo}-before`)
+  const at = isLink ? `${repo}-other` : repo
+  mkdirSync(join(at, '.kovo'), { recursive: true })
+  for (const file of [OTHER, USUAL]) writeFileSync(join(at, file), 'services: {}\n')
+  if (isLink) symlinkSync(at, repo)
+  return at
+}
+
+test('the question whether a folder is still the same app names the lab file: the one asked for, else the one of the last start', async t => {
+  for (const [asked, started] of [
+    [[], OTHER],
+    [['--compose-file', OTHER], USUAL],
+  ]) {
+    const pc = await app(t, OTHER, USUAL)
+    const { world, run, repo, home } = pc
+    const project = labProjectName(repo)
+    recordStart(home, project, repo, started)
+    // An older Kovo did not write down where the path led.
+    const mark = { ino: '1', born: null, real: null, labFile: started }
+    writeFileSync(join(home, 'labs', `${project}.started-in`), JSON.stringify(mark))
+    anotherFolder(pc, false)
+    world.ends = failure
+    // As a terminal shows it.
+    const question = await run('lab', 'boot', ...asked)
+    const boot = ['lab', 'boot', '--repo', repo, '--compose-file', OTHER, '--same-app', '--json']
+    assert.equal(question.code, 3, question.stderr)
+    assert.match(question.stderr, /Is that the app this lab was started with\?/)
+    const commands = question.stderr.match(/kovo lab boot[^`\n]*?--json/g)
+    assert.deepEqual([...new Set(commands)], [`kovo ${boot.join(' ')}`])
+    assert.deepEqual(world.boots, [])
+    await run(...boot)
+    assert.deepEqual(world.boots, [OTHER])
+  }
+})
+
+test('the command for the folder that a path leads to now names the lab file of that folder', async t => {
+  const pc = await app(t, OTHER, USUAL)
+  const { run, repo, home } = pc
+  recordStart(home, labProjectName(repo), repo, USUAL)
+  const other = anotherFolder(pc, true)
+  recordStart(home, labProjectName(other), other, OTHER)
+  const refused = await run('lab', 'boot', '--json')
+  assert.equal(refused.envelope.status, 'lab_boot_failed', refused.stdout)
+  assert.deepEqual(printed(refused), [
+    ['lab', 'boot', '--repo', other, '--compose-file', OTHER, '--json'],
+  ])
 })

@@ -10,6 +10,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { labEntryCandidates } from './lab-compose-policy.mjs'
 import { LAB_COMPOSE_FILE, labProjectName } from './lab-engine.mjs'
 import { startedLabFile } from './lab-folders.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
@@ -59,6 +60,16 @@ export function labFileOf(home, repo) {
 /** What `kovo lab boot` has to name to read this lab file; null for the usual one. @param {string} repo @param {string} composeFile */
 export const unusualLabFile = (repo, composeFile) =>
   (resolve(repo, composeFile) === resolve(repo, LAB_COMPOSE_FILE) ? null : composeFile)
+
+/**
+ * The command that boots the lab of the app folder it names, whatever lab the call around it is about.
+ * @param {{ platform: NodeJS.Platform }} ctx @param {string} home @param {string} repo @param {string[]} [more] other flags
+ * @param {string} [composeFile] when somebody has just named one
+ */
+export function bootCommandFor(ctx, home, repo, more = [], composeFile = labFileOf(home, repo)) {
+  const labFile = unusualLabFile(repo, composeFile)
+  return kovoCommand(['lab', 'boot', '--repo', repo, ...(labFile === null ? [] : ['--compose-file', labFile]), ...more, '--json'], ctx)
+}
 
 /** @param {string} home @param {string} project @param {LabEntryCandidate} entry */
 export function saveLabEntry(home, project, { service, port }) {

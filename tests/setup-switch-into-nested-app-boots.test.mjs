@@ -49,7 +49,8 @@ function computer(t, policy) {
       for (const one of asked(args)) one.missing = args[2]
     if (args[0] === 'network' && args[1] === 'disconnect')
       for (const one of asked(args)) delete one.missing
-    if (args[0] === 'update') for (const one of asked(args)) one.policy = args[2]
+    if (args[0] === 'update' && args[1] === '--restart')
+      for (const one of asked(args)) one.policy = args[2]
     if (args[0] === 'stop') for (const one of asked(args)) one.running = false
     return ok()
   }

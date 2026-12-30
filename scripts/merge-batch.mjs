@@ -95,7 +95,7 @@ import { composedTip, createStaticAttribution } from './lib/merge-batch-static-a
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
   from './lib/merge-batch-publish.mts'
-import { deferringOnLanded, landedAwareRelease } from './lib/merge-train-settle.mts'
+import { landedAwareRelease } from './lib/merge-train-settle.mts'
 import { createLandingTiming } from './lib/merge-batch-landing-timing.mts'
 import { processCodeFreshness } from './lib/merge-train-code-freshness.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
@@ -169,7 +169,6 @@ export function consumeMergeHookEnv(push, env = process.env) {
  *   wrapGate(gate) => gate (speculative train / critical lane: reuse an exact base+tree stacked verdict, observe the head tip)
  *   pickBisectHosts() / pickSoloFanoutHosts() => Promise<string[] | null> (bisect pair / solo fan-out pool hosts)
  *   runHook(cmd, args, { cwd, timeoutMs }) => { status, stderr, error? } (push/fetch/post-landing hooks; landingGitTimeoutMs)
- *   onLanded({ branches, sha }) (settle tickets once their landing is pushed; runQueuedBatch: queue markLanded)
  *   startSync() (pool sync after each pushed landing; default sync-remote-main.mjs --async, off with skipSync)
  *   claimedAt: { [branch]: ms } (merge-train claim times -> LANDING_TIMING `claim`; lib/merge-batch-landing-timing.mts)
  *   claimWindow: ClaimWindow (speculative / critical pass: its speculative gate + settle clock -> LANDING_TIMING claim split)
@@ -245,8 +244,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     stateDir: opts.stateDir, timeoutMs: deps.landingGitTimeoutMs || LANDING_GIT_TIMEOUT_MS, // a stalled origin fails the push, never wedges
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
-    onLanded: (l) => timing.time(state.publishing, 'queue_write', () => deps.onLanded?.(l)) })
-  const { state, set, fault, goneTickets, summary, landedBase } = createRunState({ rawOpts, opts, now, t0, say, revParse,
+    onLanded: (l) => timing.time(state.publishing, 'queue_write', () => settleLanded(l)) })
+  const { state, set, fault, beginPublish, settleLanded, endPublish, summary, landedBase } =
+    createRunState({ rawOpts, opts, now, t0, say, revParse,
     isAncestor, moveBase: fastForward })
 
   // --- Step 1: preflight ------------------------------------------------------------------------
@@ -270,7 +270,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
   const { test, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health, timing, landingChecks,
     kernelReview, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }), now, say, set, fault })
-  const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault, goneTickets,
+  const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault,
+    beginPublish, endPublish,
     landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase: fastForward,
     tipRefused: deps.tipRefused || (() => {}),
     solve: (...a) => settle.solve(...a), bisect: (...a) => settle.bisect(...a), soloFanout: (...a) => settle.soloFanout(...a),
@@ -304,7 +305,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
   const gate = deps.gate || ((req) => (specGate ??= makeDefaultGate({ repo, base, remoteGate: landing.resolved().remoteGate, stateDir,
     dryRun: !!o.dryRun }, { planned }))(req))
   const treeOf = (r, sha) => git(r, ['rev-parse', '--verify', '--quiet', `${sha}^{tree}`], { allowFail: true }).out
-  // A pushed landing is final: early settle errors are deferred; release-on-throw settles contained claims landed.
+  // A pushed landing is final: release-on-throw settles contained claims landed.
   const settle = { markLanded, log: (l) => process.stderr.write(`${l}\n`), ...deps.settle }
   const originBase = `refs/remotes/origin/${base}` // a pushed landing can lead the local base: both count as landed
   const claimedAt = {} // branch -> claim ms (this consume cycle only) -> LANDING_TIMING `claim`
@@ -320,19 +321,19 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     batchPassRate: (file) => batchPassRate(readQueue(file || queuePath()).entries, (deps.now || Date.now)()),
     releaseClaims: landedAwareRelease({ ...settle, releaseClaims, isAncestor: (a, b) => ancestry(repo, a, b), landingOf: (sha, ref) =>
       landingCommitOf(repo, sha, ref), baseRefs: [base, ...(revParse(repo, originBase) ? [originBase] : [])] }) }
-  const settleEarly = (po, pd) => runMergeBatch(po, { ...pd, claimedAt, onLanded: deferringOnLanded(po.pins, queueOpts.file, settle) })
+  const runPass = (po, pd) => runMergeBatch(po, { ...pd, claimedAt })
   const checks = createTipChecks({ repo, integration: !!o.integration, stateDir, landingChecks: deps.landingChecks || runLandingChecks,
     kernelReview: deps.kernelReview || defaultKernelReview })
   const isKernelTest = (f) => isKernelOrCriticalTestFileWithTags(f, repo)
   // A candidate's tip checks start beside its gate and end with its use.
   const candidateGate = withSpecChecks(gate, checks, (log) => mayLandRedGate(log, { stateDir, isKernelTest }), settle.log)
-  const io = withCycleLanding({ runMergeBatch: settleEarly, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
+  const io = withCycleLanding({ runMergeBatch: runPass, gate: candidateGate, buildTip: buildTipInChild, revParse, treeOf, queue,
     selectMember: memberSelector(planned.tipPlans, repo, base), // PARITY-PIN-SCOPE b: per-member selection union
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, codeFreshness: processCodeFreshness, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null
   const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(), log: settle.log }) // ceiling
-  const trainQueueFile = queueOpts.file || queuePath() // the claims liveTickets re-reads before a publish
+  const trainQueueFile = queueOpts.file || queuePath() // the claims a publish re-reads, notes and settles
   const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile }, deps, { ...queueOpts, soloSlots }, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
     queue: { dequeued: 0, settled: null } }

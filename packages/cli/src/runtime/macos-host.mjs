@@ -40,8 +40,9 @@ const PROBE_TIMEOUT_MS = 15_000
  *   serverReachesDocker: () => Promise<boolean>,
  * }} RuntimeCtx `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine; `serverReachesDocker`:
  *   the Kovo server, which runs in the VM, says that Docker answers it
- * @typedef {{ kind: 'fresh' } | { kind: 'reused', notice: string }} Reuse
+ * @typedef {{ kind: 'fresh' } | { kind: 'reused' | 'beside_stopped', notice: string }} Reuse
  *   `reused`: setup kept a Kovo Colima VM (and its data disk) left by an earlier install; `notice` says so in plain words.
+ *   `beside_stopped` (Linux): Kovo set up its own Docker because the one of this computer is not running.
  * @typedef {{ kind: 'ready', engine: string, dockerHost: string, reuse: Reuse, restart: import('./sick-vm.mjs').Restart,
  *   composeArgv: (args: string[]) => string[], dockerArgv: (args: string[]) => string[] }} Ready
  * @typedef {{ kind: 'blocked', reason: string, remediation: Remediation[] }} Blocked

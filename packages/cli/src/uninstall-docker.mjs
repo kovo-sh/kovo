@@ -25,7 +25,7 @@ import { lastLine } from './lab-network.mjs'
 import { ALL_LABS, inScope, keptLabsNote, labProjectOf, labScope, labsDown } from './lab-scope.mjs'
 import { stopAndKeepLabs } from './lab-stop.mjs'
 import { systemDocker } from './runtime/index.mjs'
-import { sandboxLeft, usersDockerGone } from './sandbox-left.mjs'
+import { sandboxLeft, usersDockerLeft } from './sandbox-left.mjs'
 import { loadSetupState } from './setup-state.mjs'
 import { compose, dockerFailure, isOwnEngine, runStackDocker, stackRuntime } from './stack-engine.mjs'
 import { dataVolumeName, pulledImages, stackPaths } from './stack-files.mjs'
@@ -57,6 +57,13 @@ export const DOCKER_GONE = Object.freeze({
   kind: 'skipped',
   reason: 'The Docker that Kovo ran in is no longer on this computer, so nothing of Kovo runs there.',
 })
+
+/**
+ * What to add to the message that the user's Docker does not answer, when no docker program is there but a folder of it is.
+ * @param {Awaited<ReturnType<typeof usersDockerLeft>>} left
+ */
+export const removedForGood = left => (left?.kind !== 'reused_down' || left.trace.kind !== 'folder' ? ''
+  : ` If you removed that Docker for good: its folder ${left.trace.folder} is still there, and Kovo uninstalls once that folder is gone too.`)
 
 /** Written once Kovo's own sandbox is deleted, so that a retry does not take the user's Docker for the one Kovo used. */
 export const OWN_ENGINE_REMOVED = 'own-engine-removed'
@@ -118,12 +125,12 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
   let dockerGone = false
   let leftBehind = false
 
-  /** @param {unknown} error @returns {StepResult} */
-  const unreachable = error => ({
+  /** @param {unknown} error @param {Awaited<ReturnType<typeof usersDockerLeft>>} [left] @returns {StepResult} */
+  const unreachable = (error, left = null) => ({
     kind: 'failed',
     detail: redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY }).replace(/\.$/, '') +
       `. Kovo's data may still be in that Docker: the volume ${volume} holds its database and the saved sign-ins of your test accounts. Start that Docker, then ` +
-      'run `kovo uninstall --purge --json` again to delete it.',
+      'run `kovo uninstall --purge --json` again to delete it.' + removedForGood(left),
   })
 
   /** @param {Omit<Target, 'names' | 'ran' | 'since'>} engine @param {import('./docker-leftovers.mjs').EngineState} state */
@@ -153,7 +160,11 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
    * @param {boolean} required @returns {Promise<StepResult>}
    */
   const addSystemDocker = async required => {
-    if (!commandOnPath('docker', ctx.env)) return { kind: 'skipped', reason: 'No stack files found, and no Docker on this computer.' }
+    if (!commandOnPath('docker', ctx.env)) {
+      const left = required ? await usersDockerLeft(ctx, home) : null
+      if (left?.kind === 'reused_down' && left.trace.kind !== 'none') return unreachable(new Error(left.cause), left)
+      return { kind: 'skipped', reason: 'No stack files found, and no Docker on this computer.' }
+    }
     const { dockerArgv } = systemDocker()
     const run = (args, options = {}) => {
       const [command, ...argv] = dockerArgv(args)
@@ -215,13 +226,14 @@ export function dockerPurge(ctx, { home, config, ownedRuntime }) {
         }, state)
       }
     } catch (error) {
-      if (!started && (await usersDockerGone(ctx, home))) {
+      const left = started ? null : await usersDockerLeft(ctx, home)
+      if (left?.kind === 'gone') {
         dockerGone = true
         own = false
         return DOCKER_GONE
       }
       // An engine that started says itself whose it is.
-      if (!(started ? own : await ranInOwnSandbox())) return unreachable(error)
+      if (!(started ? own : await ranInOwnSandbox())) return unreachable(error, left)
       own = ownIsBroken = true
       await addSystemDocker(false)
       const why = redactText(error?.message ?? error, { max: Number.POSITIVE_INFINITY })

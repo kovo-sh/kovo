@@ -222,7 +222,8 @@ export async function notifyStopped(ctx, deps, stop, home) {
  *
  * A lab boot calls this once, after its other writes to `.kovo/` (`lab-boot.mjs` `labSource`): the boot has no other way to
  * a path for the engine, so no boot builds from a copy older than those writes. A restore calls it only when the copy is
- * older than a write (`lab-files.mjs` `trackLabWrites`). A running lab bind-mounts the copy, so a poll never calls it.
+ * older than a write (`lab-files.mjs` `trackLabWrites`). Both call it again when a file of the lab changes while Kovo reads it
+ * (`lab-file-reads.mjs`). A running lab bind-mounts the copy, so a poll never calls it.
  * @param {(where: string, amount: import('./terminal-progress.mjs').Amount | null) => void} onCopy called when a copy starts, and
  *   as it goes on where the amount is known
  * @returns {Promise<LabSource>}

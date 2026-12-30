@@ -91,12 +91,13 @@ function settle(
   Object.assign(e, patch, { claimedBy: null, updatedAt: at })
   delete e.claimStop // settled: no claim left for a stop record to describe
   delete e.claimOwner
+  delete e.landingBy
   for (const line of reslice.retireSettledSlices(q, e, e.updatedAt)) log(line)
   if (patch.state === 'landed') landed.push(branch)
   return true
 }
 
-/** `from`: the states a ticket settles from (default any live ticket; force-land settles a `failed` one). */
+/** `from`: the states a ticket settles from (default any live ticket). */
 export function markLanded(
   branch: string,
   sha: string,

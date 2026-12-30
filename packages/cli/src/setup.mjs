@@ -26,7 +26,7 @@ import {
   stoppedData,
 } from './setup-state.mjs'
 import { appPlaceRefusal, changeApp, stopLeftLabs } from './setup-app.mjs'
-import { settleBefore } from './nested-labs.mjs'
+import { settleBefore, writeDownFolders } from './nested-labs.mjs'
 import { askToStartLab, labStopped, labStoppedAnswer } from './setup-lab-stopped.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { pickNamedApp } from './named-app.mjs'
@@ -358,6 +358,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over }, recordE
       }
     }
   }
+  // Before anything can start a lab.
+  writeDownFolders(ctx, home)
   const runtime = deps.runtime(ctx, interactive)
   if (state.restartPending && state.restart?.bootId === (await deps.bootId(ctx))) {
     state = { ...state, restart: withChat(ctx, surface, state.restart) }

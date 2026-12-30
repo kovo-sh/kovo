@@ -79,7 +79,7 @@ const LAB_COMMAND = /^kovo lab (boot|down|logs|mail|vendor|address)(?=\s|$)/
 /**
  * The same `kovo lab …` command with `--repo` when the call resolved to a repo other than the setup-selected one, or when
  * the current folder has a lab of its own, so running it acts on the same lab. A boot also names the lab file when it is not the usual
- * one. Other commands (and ones already naming `--repo`) pass through unchanged.
+ * one. Other commands (and ones already naming `--repo`, see `bootCommandFor`) pass through unchanged.
  * @template {string | null | undefined} C @param {LabRepo} lab @param {C} command @returns {C | string}
  */
 export function labCommand(lab, command) {

@@ -29,10 +29,22 @@ import {
   isEffectiveGrant,
 } from '../../kernel/support/share-grant-visibility.ts'
 import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import { isTransportHeaderKey } from '../../kernel/fact-graph/predicates.ts'
+import type { FactExchange } from '../../kernel/fact-graph/types.ts'
+import { inertSuccess } from '../../kernel/support/tenancy-third-party-reach.ts'
+import {
+  isMethodOverridden,
+  isOpenGrantSegment,
+  safeReadGrantVerb,
+} from '../../kernel/support/tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { toOracleExchange } from '../replay/kernel-input-snapshot-hydrator.ts'
-import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { isActorlessKisFact } from '../replay/kis-capsule-arms.ts'
+import {
+  kisOracleIdentityOf,
+  type KernelInputSnapshotV1,
+  type KisFact,
+} from '../replay/kernel-input-snapshot.ts'
+import { isActorlessKisFact, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { NO_DECLARED_ROUTES, type DeclaredRouteReader } from './declared-route-words.ts'
 import { isProbeOwnFrontierDrift } from './frontier-drift.ts'
@@ -43,8 +55,8 @@ import {
   ranOnForeignFork,
   type ForkScopeClause,
 } from './fork-universe-scope.ts'
-import { isOrdinaryAuthorityRead } from './ordinary-authority-read.ts'
 import { perFact } from './per-fact-memo.ts'
+import { factScopeOf } from './verdict-facts-shared.ts'
 import {
   claimReferencedIds,
   mayNameSameObject,
@@ -143,6 +155,61 @@ export function isGrantOnWire(f: KisFact): boolean {
   return sealed === undefined || isEffectiveGrant(sealed, f.isShareOrGrantMutation)
 }
 
+/**
+ * `read` names a redemption or a grant: a grant verb in its route, or a grant name on a query parameter or on a header the
+ * probe did not send alike. An id, a cursor or a request id is none, whatever its value looks like.
+ */
+function mayRedeem(read: KisFact, sealed: FactExchange, probe: KisFact): boolean {
+  const [route = '', query = ''] = read.path.split('?', 2)
+  if (safeReadGrantVerb(sealed, route)) return true
+  const sent = new Set(
+    Object.entries(probe.requestHeaders ?? {}).map(([k, v]) => `${k.toLowerCase()}: ${v}`),
+  )
+  const headers = Object.entries(read.requestHeaders ?? {}).filter(
+    ([k, v]) => !isTransportHeaderKey(k) && !sent.has(`${k.toLowerCase()}: ${v}`),
+  )
+  return [...new URLSearchParams(query), ...kisQueryPairsOf(read), ...headers].some(([name]) =>
+    isOpenGrantSegment(name),
+  )
+}
+
+/** The round a safe read is judged in. */
+interface ReadRound {
+  readonly probe: KisFact
+  readonly facts: readonly KisFact[]
+  readonly routes: DeclaredRouteReader
+  /** `a` provably completed before `b` was sent. */
+  readonly isBefore: (a: KisFact, b: KisFact) => boolean
+}
+
+/** The actor's same request as the probe was not served, and not provably after `read`: its authority may have moved. */
+const mayHaveUnlocked = (read: KisFact, { probe, facts, isBefore }: ReadRound): boolean =>
+  facts.some(
+    f =>
+      f !== probe &&
+      f.actorPersona === probe.actorPersona &&
+      f.origin === probe.origin &&
+      f.method.toUpperCase() === probe.method.toUpperCase() &&
+      f.path === probe.path &&
+      !outcomeIsOk(foldStatus(f.status)) &&
+      !isBefore(read, f),
+  )
+
+/**
+ * The wire shows that the actor's own `GET` / `HEAD` may have conferred something: the host flagged a share, the request
+ * wrote, carried a body or could redeem, the answer set a session or moved the client, it handed the probe a value, or
+ * the probed request was refused before it. A directory word in its path and the format of its answer never do.
+ */
+const confersOnWire = (read: KisFact, sealed: FactExchange, round: ReadRound): boolean =>
+  read.shareGrant !== undefined ||
+  !sealed.isReadOperation ||
+  isMethodOverridden(sealed) ||
+  (read.requestBody !== undefined && read.requestBody !== null && read.requestBody !== '') ||
+  !inertSuccess(sealed) ||
+  mayRedeem(read, sealed, round.probe) ||
+  !handedNothingTo(read, round.probe, round.routes) ||
+  mayHaveUnlocked(read, round)
+
 /** An effective grant the probe may have run under. */
 interface GrantCandidate {
   readonly grant: KisFact
@@ -160,7 +227,7 @@ interface GrantCandidate {
  * the probed operation, so it counts only when it names the actor. A run-wide sibling has no window: it must touch. A
  * safe-method read (RFC 9110 §9.2.1) changes nothing for anyone but its own sender (a redeemed link): another
  * principal's `GET` / `HEAD` is no grant, whatever its route or body names, unless the host flagged it as one.
- * Nor is the actor's own read of a permission / access / member view that redeemed nothing (`isOrdinaryAuthorityRead`).
+ * The actor's own is one only on wire evidence that it conferred something (`confersOnWire`).
  * Whatever universe each one ran on: `windowGrantsOf` scopes them to the round's own reads.
  */
 function grantCandidatesOf(
@@ -188,7 +255,7 @@ function grantCandidatesOf(
     if (!mayGrant && f.actorPersona !== probe.actorPersona) return null
     const sealed = sealedFactOf(f)
     if (sealed === undefined || !isEffectiveGrant(sealed, f.isShareOrGrantMutation)) return null
-    if (!mayGrant && isOrdinaryAuthorityRead(f, sealed, round)) return null
+    if (!mayGrant && !confersOnWire(f, sealed, round)) return null
     if (reach.actor(f)) return 'tied'
     if (controls.has(f.exchangeId)) return null
     if (reach.object(f)) return 'tied'
@@ -320,19 +387,25 @@ const rawEventOf = (f: KisFact): string => `${f.method.toUpperCase()} ${f.path} 
 /**
  * The capsule's own pollution: the code its verdict carries, else its own grant-window scan's; or `null`. Grants that are
  * all `window_only` go where `run.windowGrants` sends them; one tied grant beside them, or a kernel code, pollutes.
+ * A claim that is no access-control question (an outbound callback, an injected command) never rests on who may do what,
+ * so no change of authority pollutes it; a change of the round's own state still does.
  */
 function capsulePollutionOf(
   snapshot: KernelInputSnapshotV1,
   run: RunAuthority,
 ): PollutionFact | null {
-  const codes = pollutionCodesOf(snapshot)
+  const restsOnAuthority = factScopeOf(kisOracleIdentityOf(snapshot)) === 'access_control'
+  const codes = pollutionCodesOf(snapshot).filter(
+    c => restsOnAuthority || POLLUTION_CODES[c] !== 'principal_authority',
+  )
   const probeOwnDrift = codes.includes(GRANT_FRONTIER_MOVED) && isProbeOwnFrontierDrift(snapshot)
   const [code] = probeOwnDrift ? codes.filter(c => c !== GRANT_FRONTIER_MOVED) : codes
   const cited =
     code === undefined
       ? []
       : citedFactsOf(snapshot).filter(f => f.exchangeId !== snapshot.claims.probe)
-  const candidates = cited.length > 0 ? [] : grantCandidatesOf(snapshot, run.declaredRoute)
+  const candidates =
+    cited.length > 0 || !restsOnAuthority ? [] : grantCandidatesOf(snapshot, run.declaredRoute)
   const kept = windowGrantsOf(snapshot, candidates, run.declaredRoute)
   const behind = cited.length > 0 ? cited : kept.map(({ grant }) => grant)
   if (code === undefined && behind.length === 0) {
