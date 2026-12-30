@@ -110,7 +110,8 @@ export function readbackCapabilityOf(
     )
   if (isCleanOk(r) && writeAccepted(r).kind === 'acknowledged') {
     const json = sealedResponseJsonReadings(r)
-    return (json.kind === 'read' && json.readings.length > 0) || v.responseText(r) === ''
+    return (json.kind === 'read' && json.readings.some(x => x !== undefined)) ||
+      v.responseText(r) === ''
       ? { kind: 'mutating_2xx', r }
       : gap(
           'readback_persistence_unwitnessed',
