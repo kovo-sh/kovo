@@ -23,7 +23,7 @@ import { openRunSession } from '../src/server/orchestration/run-session.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { shimArchives } from './helpers/sqlite-archives.ts'
+import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -69,7 +69,7 @@ if (a[0] === 'inspect') {
   ok(a.slice(at + 2).map(id => render(a[at + 1], DOCS.find(d => d.Id === id)) + '\\n').join(''))
 }
 const argv = a
-${shimArchives([])}
+${shimListings([])}
 process.stderr.write('unhandled ' + JSON.stringify(a))
 process.exit(1)
 `

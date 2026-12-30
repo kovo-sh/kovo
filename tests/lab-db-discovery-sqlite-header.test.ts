@@ -1,6 +1,6 @@
 /**
  * Lab SQLite candidate discovery keeps only files that can be SQLite databases. Rung 1, hermetic, `$0`, < 2s: the
- * engine's archives are the host's real `tar`'s, over a temp tree mirroring the container paths.
+ * container's `find` and `head`, or the engine's archives, are the host's real programs, over a temp tree mirroring its paths.
  *
  *   - a `.db` file without the 16-byte `SQLite format 3\0` header (another embedded store, a text data file) is never a
  *     candidate, so it never lands in `unreachable`;
@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { after, describe, test } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import {
   labDbConnections,
   runLabDbPlantStartup,
@@ -64,7 +65,10 @@ function labContainer(opts: {
           ...['/lab-app-1', [], '/app', [{ Destination: '/data', RW: true }]],
           ...[null, null, 'none'], // no networks, no tmpfs, no `/dev/shm`
         ])
-      if (argv[0] === 'cp' && opts.archive === 'refused') throw new Error('the engine is busy')
+      if (opts.archive === 'refused') {
+        if (argv[0] === 'cp') throw new Error('the engine is busy')
+        throw new EngineArgvExitError('exec: "find": executable file not found', 127, '')
+      }
       const listing = await treeListing(argv, host)
       if (listing !== null) return listing
       if (argv[2] === 'sqlite3') {

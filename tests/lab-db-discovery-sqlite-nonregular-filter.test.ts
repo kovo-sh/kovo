@@ -1,8 +1,8 @@
 /**
  * An env path that is a directory, socket or FIFO is never a SQLite candidate, nor is one that leads nowhere. A container that
  * declares SQLite names many bare absolute paths in its env (config dirs, data dirs, a socket); each one kept as a database
- * would be one no fork can read. Hermetic: the engine's archives are the host's real `tar`'s, over a temp tree mirroring the
- * container paths. The same on real containers: `lab-db-discovery-sqlite-docker.test.ts`.
+ * would be one no fork can read. Hermetic: `find`, `head` and the archives are real ones of this host, over a temp tree mirroring
+ * the container paths. The same on real containers: `lab-db-discovery-sqlite-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -59,7 +59,8 @@ function writeSqlite(file: string): void {
   db.exec('CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)')
   db.close()
 }
-const noFile = (at: number): string => `APP_PATH_${at} names no SQLite file that is there`
+const isNone = (at: number): string => `APP_PATH_${at} is no SQLite file`
+const isGone = (at: number): string => `APP_PATH_${at} names no SQLite file that is there`
 
 describe('non-regular env paths are never SQLite candidates', () => {
   test('a real SQLite file beside directories and a socket is the one database a fork has', async t => {
@@ -73,7 +74,7 @@ describe('non-regular env paths are never SQLite candidates', () => {
       server.closeAllConnections()
       server.close()
     })
-    assert.deepEqual(await c.found(), { files: [DB], notes: [1, 2, 3, 4].map(noFile) })
+    assert.deepEqual(await c.found(), { files: [DB], notes: [1, 2, 3, 4].map(isNone) })
   })
 
   test('a symlink to a SQLite file outside the searched folders is followed; one to a directory is not', async () => {
@@ -81,7 +82,7 @@ describe('non-regular env paths are never SQLite candidates', () => {
     writeSqlite(c.host('/data/real.sqlite'))
     symlinkSync('real.sqlite', c.host('/data/link.sqlite'))
     symlinkSync('../config', c.host('/data/dirlink'))
-    assert.deepEqual(await c.found(), { files: ['/data/link.sqlite'], notes: [noFile(1)] })
+    assert.deepEqual(await c.found(), { files: ['/data/link.sqlite'], notes: [isNone(1)] })
   })
 
   test('a setting that leads through a linked folder means the file that was found, once', async () => {
@@ -94,20 +95,20 @@ describe('non-regular env paths are never SQLite candidates', () => {
   test('a FIFO with the name of a database blocks nothing and is none', async () => {
     const c = container('/app/app.db', '/run/app.db')
     for (const path of ['/app/app.db', '/run/app.db']) execFileSync('mkfifo', [c.host(path)])
-    assert.deepEqual(await c.found(), { files: [], notes: [0, 1].map(noFile) })
+    assert.deepEqual(await c.found(), { files: [], notes: [0, 1].map(isNone) })
   })
 
   test('a missing path, a dangling symlink and an empty file are notes, never databases', async () => {
     const c = container('/data/absent.sqlite', '/data/dangling.sqlite', '/data/empty.sqlite')
     symlinkSync('gone.sqlite', c.host('/data/dangling.sqlite'))
     writeFileSync(c.host('/data/empty.sqlite'), '')
-    assert.deepEqual(await c.found(), { files: [], notes: [0, 1, 2].map(noFile) })
+    assert.deepEqual(await c.found(), { files: [], notes: [isNone(2), isGone(0), isGone(1)] })
   })
 
   test('two genuine SQLite files that settings name are two databases', async () => {
     const c = container(DB, '/data/second.sqlite', '/config')
     writeSqlite(c.host(DB))
     writeSqlite(c.host('/data/second.sqlite'))
-    assert.deepEqual(await c.found(), { files: [DB, '/data/second.sqlite'], notes: [noFile(2)] })
+    assert.deepEqual(await c.found(), { files: [DB, '/data/second.sqlite'], notes: [isNone(2)] })
   })
 })

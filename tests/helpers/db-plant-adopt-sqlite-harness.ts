@@ -10,7 +10,7 @@ import type { TestContext } from 'node:test'
 import { DatabaseSync } from 'node:sqlite'
 import { loadPersonaBundleFile } from '../../src/server/runtime/lab/persona-bundle.ts'
 import { spawnAsync } from './spawn-async.ts'
-import { shimArchives } from './sqlite-archives.ts'
+import { shimListings } from './sqlite-archives.ts'
 
 const ORIGIN = 'http://127.0.0.1:4312'
 const CONTAINER_DB_FILE = '/srv/app/data/app.db'
@@ -37,7 +37,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv/app']))
   process.exit(0)
 }
-${shimArchives([CONTAINER_DB_FILE])}
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

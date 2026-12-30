@@ -25,7 +25,7 @@ import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { shimArchives, sqliteListing } from './helpers/sqlite-archives.ts'
+import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -261,7 +261,7 @@ if (argv[0] === 'inspect' && argv[2].includes('.NetworkSettings.Ports')) {
   out(rows.join('\\n') + '\\n')
 }
 if (argv[0] === 'inspect') out(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv']))
-${shimArchives([CONTAINER_DB_FILE])}
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

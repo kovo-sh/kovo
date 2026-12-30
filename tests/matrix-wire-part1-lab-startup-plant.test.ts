@@ -39,7 +39,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { packsMemory, shimArchives, sqliteListing } from './helpers/sqlite-archives.ts'
+import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -573,7 +573,7 @@ describe('lab DB detection over the image env contract (`<KEY>_FILE` secrets, ba
       )
       assert.ok(!outcome.detail.includes(secret))
       assert.deepEqual(
-        argvLog.filter(a => a[0] === 'exec' && !packsMemory(a)),
+        argvLog.filter(a => a[0] === 'exec' && a[2] !== 'find'),
         [],
         'no cat, no client',
       )
@@ -665,7 +665,7 @@ if (argv[0] === 'inspect') {
   process.stdout.write(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/srv/app']))
   process.exit(0)
 }
-${shimArchives([CONTAINER_DB_FILE])}
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3' || argv.at(-2) !== ${JSON.stringify(CONTAINER_DB_FILE)}) process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

@@ -36,7 +36,7 @@ import type { RunSession, TurnSource } from '../src/server/orchestration/run-ses
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { shimArchives } from './helpers/sqlite-archives.ts'
+import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
@@ -139,7 +139,7 @@ if (fmt === '{{.Name}}\\t{{.State.Status}}')
   ok(a.slice(a.indexOf('--format') + 2).map(n => '/' + n + '\\trunning\\n').join(''))
 if (fmt.startsWith('[{{json .Id}},{{json .State.StartedAt}}')) ok('["c1","2026-01-01T00:00:00Z"]\\n')
 const argv = a
-${shimArchives(['/data/app.db'])}
+${shimListings(['/data/app.db'])}
 if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }
 if (a[0] === 'unpause') { fs.rmSync(FROZEN); ok('') }
 if (a[0] === 'diff') ok('C /data/app.db\\n')

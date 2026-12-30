@@ -1,0 +1,116 @@
+/**
+ * What a setting of the app says and what is on its disk, when both name SQLite files (`lab-db-discovery.ts`): only a file that
+ * is there is a database, and a setting never leaves one out. Hermetic: a scripted engine; on a real one:
+ * `lab-db-discovery-sqlite-docker.test.ts`.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
+import { candidateConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
+import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
+import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
+import { sqliteListing } from './helpers/sqlite-archives.ts'
+
+interface App {
+  readonly env?: Readonly<Record<string, string>>
+  readonly files: readonly string[]
+  readonly tmpfs?: readonly string[]
+  /** Whether its image ships `find` and `head`. */
+  readonly image?: 'with_find' | 'without_find'
+}
+
+/** What discovery says of an app in `/srv` with a volume at `/data`. */
+async function discovered(t: TestContext, { env = {}, files, tmpfs = [], image }: App) {
+  t.mock.method(console, 'warn', () => undefined)
+  const run = async (argv: readonly string[]): Promise<string> => {
+    assertSandboxRuleArgv(argv, 'lab')
+    if (argv[0] === 'exec' && image === 'without_find')
+      throw new EngineArgvExitError(`exec: "${argv[2]}": not found in $PATH`, 127, '')
+    return sqliteListing(argv, files) ?? assert.fail(argv.join(' '))
+  }
+  const { conns, gaps, notes } = await candidateConnections(
+    {
+      ...{ id: 'app', name: 'app', env: new Map(Object.entries(env)), workdir: '/srv' },
+      ...{ mounts: [{ destination: '/data', writable: true }], endpoints: [] },
+      ram: { tmpfs, shm: 'mounted' },
+    },
+    { run, readSession: HERMETIC_READS },
+    t.signal,
+  )
+  return {
+    files: conns.map(conn => (conn.engine === 'sqlite' ? conn.file : conn.engine)),
+    gaps: gaps.map(gap => `${gap.reason}: ${gap.detail}`),
+    notes,
+  }
+}
+const only = (file: string) => ({ files: [file], gaps: [], notes: [] })
+
+test('sqlite:///app.db means the one file that exists, not a second one in the root folder', async t => {
+  const env = { DATABASE_URL: 'sqlite:///app.db' }
+  assert.deepEqual(await discovered(t, { env, files: ['/srv/app.db'] }), only('/srv/app.db'))
+})
+
+test('sqlite+aiosqlite:///app.db means the same', async t => {
+  const env = { DATABASE_URL: 'sqlite+aiosqlite:///app.db' }
+  assert.deepEqual(await discovered(t, { env, files: ['/srv/app.db'] }), only('/srv/app.db'))
+  // Outside every folder that is searched, it is found because it is named.
+  const named = { DATABASE_URL: 'sqlite+aiosqlite:////opt/state/app.db' }
+  const files = ['/opt/state/app.db', '/opt/state/fixture.db']
+  assert.deepEqual(await discovered(t, { env: named, files }), only('/opt/state/app.db'))
+})
+
+test('a placeholder inside a file name is the file on the disk', async t => {
+  const env = { DATABASE_URL: 'sqlite:///%kernel.project_dir%/var/data_%kernel.environment%.db' }
+  const file = '/srv/var/data_prod.db'
+  assert.deepEqual(await discovered(t, { env, files: [file] }), only(file))
+})
+
+test('an image that ships no program at all is searched from outside: the log says so, and it is no gap', async t => {
+  const { files, gaps, notes } = await discovered(t, { files: ['/data/app'], image: 'without_find' })
+  assert.deepEqual([files, gaps], [['/data/app'], []])
+  assert.deepEqual(notes, [
+    'sqlite discovery@app: the image has no usable find: read from outside',
+    'sqlite discovery@app: in memory, not looked at: /dev/shm',
+  ])
+})
+
+test('two real SQLite files stay two, whatever the settings say', async t => {
+  const settings = [
+    'sqlite:////data/app.db', // names one of them; the other may be the main one, written into the code
+    'sqlite:////srv/cache.db',
+    'sqlite:///app.db',
+    'postgres://user@db/app',
+  ]
+  for (const image of ['with_find', 'without_find'] as const)
+    for (const DATABASE_URL of settings) {
+      const files = ['/data/app.db', '/srv/cache.db']
+      const found = await discovered(t, { env: { DATABASE_URL }, files, image })
+      assert.deepEqual([found.files, found.gaps], [files, []], DATABASE_URL)
+    }
+  const packages = ['/data/app.db', '/srv/node_modules/pkg/fixture.db']
+  assert.deepEqual(await discovered(t, { files: packages }), only('/data/app.db'))
+})
+
+test('a setting that fits no file is a note with its key, never its value, and is looked for again', async t => {
+  const env = { DATABASE_URL: 'sqlite:////data/gone.db?key=s3cret' }
+  const note = 'sqlite discovery@app: DATABASE_URL names no SQLite file that is there'
+  assert.deepEqual(await discovered(t, { env, files: ['/srv/app.db'] }), {
+    ...{ files: ['/srv/app.db'], gaps: [`file_awaited: ${note}`], notes: [note] },
+  })
+})
+
+test('a database in memory is found by the container, and is a gap when its image cannot look', async t => {
+  const env = { DATABASE_URL: 'sqlite:////ram/app.db' }
+  const app = { env, tmpfs: ['/ram'], files: ['/ram/app.db'] }
+  assert.deepEqual(await discovered(t, app), only('/ram/app.db'))
+  const { files, gaps } = await discovered(t, { ...app, image: 'without_find' })
+  assert.deepEqual(files, [])
+  assert.deepEqual(gaps, [
+    'db_unreachable: sqlite discovery@app: DATABASE_URL: a file in memory, not looked at',
+  ])
+  // `/dev/shm` alone is no folder of the app's, so only the setting leads there.
+  const shared = { DATABASE_URL: 'sqlite:////dev/shm/node_modules/app.db' }
+  const file = '/dev/shm/node_modules/app.db'
+  assert.deepEqual(await discovered(t, { env: shared, files: [file] }), only(file))
+})

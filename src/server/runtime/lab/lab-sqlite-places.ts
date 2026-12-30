@@ -3,7 +3,7 @@
  * (`lab-db-discovery.ts`) and of the lab copy gate (`lab-copy-gate/sqlite-files.ts`). Both read archives of the container. A leaf
  * module: the gate runs with nothing installed beside it.
  *
- *   - a file the container's settings name, wherever it is;
+ *   - a file the container's settings name, wherever it is (a setting only ever adds a place to look: it leaves no other file out);
  *   - a file below one of the folders the app keeps state in ({@link sqliteRootsOf}), on that folder's own filesystem, unless a
  *     folder of installed packages, of version control or of the system holds it, or Kovo made it itself.
  *
@@ -34,27 +34,28 @@ export interface ContainerPlaces {
 }
 
 /** File extensions a SQLite database file carries (`sqlite` / `sqlite3` engine tokens, plus the common `db`). */
-const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlite3']
+export const SQLITE_FILE_EXTENSIONS: readonly string[] = ['db', 'sqlite', 'sqlite3']
 
-/** A folder no search goes into: one of this name, or one whose whole path fits (a `*` in front stands for any path). */
-interface PrunedTree {
-  readonly test: 'name' | 'path'
+/** A folder no search goes into, as the test of `find` that says so: a folder of this name, or one whose whole path fits. */
+export interface PrunedTree {
+  readonly test: '-name' | '-path'
+  /** For `-path`, a `*` in front stands for any path. */
   readonly pattern: string
 }
-const named = (pattern: string): PrunedTree => ({ test: 'name', pattern })
-const at = (pattern: string): PrunedTree => ({ test: 'path', pattern })
+const named = (pattern: string): PrunedTree => ({ test: '-name', pattern })
+const at = (pattern: string): PrunedTree => ({ test: '-path', pattern })
 /**
  * Where package managers install third-party packages (npm, Python, Bundler) and version control keeps its own: files there ship
  * with a dependency, never runtime data. Then the virtual kernel filesystems and the OS image directories, matched exactly (a
  * root below one, e.g. a workdir `/usr/src/app`, is still searched; only the directory itself is pruned).
  */
-const PRUNED_TREES: readonly PrunedTree[] = [
+export const PRUNED_TREES: readonly PrunedTree[] = [
   ...[named('node_modules'), named('site-packages'), named('dist-packages'), named('.git')],
   at('*/vendor/bundle'),
   ...[at('/proc'), at('/sys'), at('/dev'), at('/usr'), at('/lib')],
 ]
 const fits = ({ test, pattern }: PrunedTree, path: string): boolean => {
-  if (test === 'name') return posix.basename(path) === pattern
+  if (test === '-name') return posix.basename(path) === pattern
   return pattern.startsWith('*') ? path.endsWith(pattern.slice(1)) : path === pattern
 }
 
@@ -118,66 +119,27 @@ export function sqliteFilesNamedIn(
   return files
 }
 
-/** Whether a plain file name holds `char`. Any other one ends a scheme or an option, or belongs to a placeholder. */
-const isPlain = (char: string): boolean =>
-  char > '\u007f' ||
-  '._-+~'.includes(char) ||
-  char.toLowerCase() !== char.toUpperCase() ||
-  isDigit(char)
-const isDigit = (char: string): boolean => char >= '0' && char <= '9'
-
-/** Whether the last part of a setting is the file name `base`, whatever scheme is before it or placeholder in it. */
-function namesFile(last: string, base: string): boolean {
-  if (last === base) return true
-  const isSign = (at: number): boolean => !isPlain(last.charAt(at))
-  if (last.endsWith(base) && isSign(last.length - base.length - 1)) return true
-  let first = 0
-  while (first < last.length && !isSign(first)) first += 1
-  if (first === last.length) return false
-  let end = last.length
-  while (!isSign(end - 1)) end -= 1
-  // `$NAME` has no sign at its end: it goes on for as long as a name can.
-  if (last[end - 1] === '$')
-    while (end < last.length && !'.-+~'.includes(last.charAt(end))) end += 1
-  const [start, rest] = [last.slice(0, first), last.slice(end)]
-  const isLongEnough = base.length >= start.length + rest.length
-  return rest !== '' && isLongEnough && base.startsWith(start) && base.endsWith(rest)
-}
-
-/** How many path parts a setting and `file` have in common at their ends; 0 when it does not name this file. */
-export function literalEndOf(setting: string, file: string): number {
-  // @syntactic-regex: rfc RFC 3986 — where the query or the fragment of a URL starts
-  const [path = ''] = setting.trim().split(/[?#]/)
-  const scheme = path.indexOf(':')
-  const isScheme = scheme > 0 && [...path.slice(0, scheme)].every(isPlain)
-  const parted = path
-    .slice(isScheme ? scheme + 1 : 0)
-    .split('/')
-    .reverse()
-  const parts = file.split('/').reverse()
-  if (!namesFile(parted[0] ?? '', parts[0] ?? '')) return 0
-  const differs = parts.findIndex((part, at) => at > 0 && part !== parted[at])
-  return differs < 0 ? parts.length : differs
-}
-
 /**
- * The databases among the SQLite files found in a container: the one there is, or of several those that its env names, each
- * setting the ones with the longest end in common with it. All of them when no setting names any. A single word names no file.
+ * Whether `file` can be the one that a setting means by `path`, though nothing is there: `file` ends like it. A part of `path` with a
+ * placeholder in it stands for any folders, or for any file name that starts and ends like it.
  */
-export function chosenSqlite(
-  files: readonly string[],
-  env: ReadonlyMap<string, string>,
-): readonly string[] {
-  if (files.length < 2) return files
-  const chosen = new Set<string>()
-  for (const value of env.values()) {
-    if (![...'/:.'].some(sign => value.includes(sign))) continue
-    const ends = files.map(file => literalEndOf(value, file))
-    const longest = Math.max(...ends)
-    if (longest > 0)
-      for (const [at, file] of files.entries()) if (ends[at] === longest) chosen.add(file)
+export function isMeantBy(path: string, file: string): boolean {
+  const parts = file.split('/').reverse()
+  for (const [at, part] of path.slice(1).split('/').reverse().entries()) {
+    const own = parts[at] ?? ''
+    if (part === own) continue
+    // @syntactic-regex: wire-grammar a name with an unexpanded placeholder: plain characters around any others, or `$NAME`
+    const open =
+      /^([\p{L}\p{N} ._~+-]*)(?:[^\p{L}\p{N} ._~+-].*)?(?:\$\w+|[^\p{L}\p{N} ._~+-])([\p{L}\p{N} ._~+-]*)$/u.exec(
+        part,
+      )
+    if (open === null) return false
+    if (at > 0) return true
+    const [, start = '', end = ''] = open
+    const isLongEnough = own.length >= start.length + end.length
+    if (end === '' || !isLongEnough || !own.startsWith(start) || !own.endsWith(end)) return false
   }
-  return chosen.size === 0 ? files : files.filter(file => chosen.has(file))
+  return true
 }
 
 const isAtOrUnder = (path: string, folder: string): boolean =>

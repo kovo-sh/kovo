@@ -7,8 +7,7 @@
  *   1. Lab DB containers come from the compose project's container metadata, plus the DB containers its env names by a
  *      DNS alias on a shared network (`lab-db-anchor.ts`; engine image env contract, each key also via its
  *      `<KEY>_FILE` secret confined to a read-only `/run/*` mount; SQLite from the files found in the container's
- *      writable mounts / working directory or where its env names one, the env choosing among several:
- *      `lab-db-discovery.ts`); a candidate counts only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
+ *      writable mounts / working directory or where its env names one: `lab-db-discovery.ts`); a candidate counts only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
  *      other catalog databases. Identity lookups and owned inserts are batched (`lab-db-plant-identity.ts`).
  *   2. A persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
  *      one of the persona's own attested values (login email, verified principal id); an ambiguous value is
@@ -58,6 +57,7 @@ import {
   type ContainerMeta,
   expandServerSiblingDatabases,
   inspectContainerMeta,
+  isUnreadDb,
   type LabDbGap,
   type LabDbGapReason,
   labDbSkipReason,
@@ -356,7 +356,10 @@ export async function candidateConnections(
   const sqlite = await findSqlite(meta, exec, signal)
   for (const file of sqlite.files) conns.push({ engine: 'sqlite', container: meta.id, file })
   for (const what of sqlite.unread) gaps.push(dbUnreachable(`sqlite discovery@${at}: ${what}`))
-  const notes = sqlite.notes.map(note => `sqlite discovery@${at}: ${note}`)
+  const awaited = sqlite.awaited.map(what => `sqlite discovery@${at}: ${what}`)
+  for (const detail of awaited)
+    gaps.push({ permanence: 'transient', reason: 'file_awaited', detail })
+  const notes = [...sqlite.notes.map(note => `sqlite discovery@${at}: ${note}`), ...awaited]
   for (const note of notes) console.warn(`[lab] ${note}`)
   return { conns, gaps, notes }
 }
@@ -439,7 +442,7 @@ export type LabDbConnections =
       readonly conns: readonly DbConnection[]
       /**
        * Mutable: callers append their own per-connection refusals. Every discovery gap but `no_engine_env` (a
-       * container naming no DB vetoes nothing) is rendered here as its detail.
+       * container naming no DB vetoes nothing) and `file_awaited` is rendered here as its detail.
        */
       readonly unreachable: string[]
       /** The typed discovery gaps (`labDbSkipReason`); details are value-free. */
@@ -496,7 +499,7 @@ export async function labDbConnections(
     containers: found.listed + found.anchored.length,
     conns,
     unreachable: gaps
-      .filter(g => g.reason !== 'no_engine_env')
+      .filter(g => g.reason !== 'no_engine_env' && isUnreadDb(g))
       .map(g => redactSecrets(g.detail, conns)),
     gaps,
     notes,

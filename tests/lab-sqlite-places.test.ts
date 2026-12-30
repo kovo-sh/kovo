@@ -1,8 +1,8 @@
 /**
  * Which SQLite files of a container are databases of its app (`lab/lab-sqlite-places.ts`): the lab copy gate names each one
  * once, by a path the container itself finds it at, and takes for one just what the live discovery does. The live side reads
- * real `tar` archives of a scratch tree; the gate on a real engine: `lab-copy-gate-sqlite-docker.test.ts`. Then how a setting
- * chooses among several.
+ * a scratch tree with the real `find`; the gate on a real engine: `lab-copy-gate-sqlite-docker.test.ts`. Then which file a setting
+ * means.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,7 +12,7 @@ import { test } from 'node:test'
 import { databasesOf } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import type { AppMount } from '../src/server/runtime/lab-copy-gate/sqlite-files.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
-import { chosenSqlite } from '../src/server/runtime/lab/lab-sqlite-places.ts'
+import { isMeantBy } from '../src/server/runtime/lab/lab-sqlite-places.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
 import { treeListing } from './helpers/sqlite-archives.ts'
 
@@ -85,7 +85,7 @@ test('the gate takes the files for databases of the app that the live discovery 
     t.signal,
   )
   const wanted = [workdir, data].flatMap(dir => kept.map(path => join(dir, path))).sort()
-  assert.deepEqual(live, { files: wanted, unread: [], notes: [] })
+  assert.deepEqual(live, { files: wanted, unread: [], awaited: [], notes: [] })
 
   const seen = databasesOf(
     { env: new Map(), config: { WorkingDir: workdir }, inMemory: [] },
@@ -114,32 +114,19 @@ test('a read-only mount and a folder of packages hold no database of the app, un
   ])
 })
 
-test('of several files a setting chooses those with the longest end in common with it, whatever scheme or placeholder it has', () => {
-  const files = ['/data/app.db', '/srv/app.db', '/srv/var/data_dev.db', '/srv/var/jobs.sqlite3']
-  const [volume, app, dev, jobs] = files
-  const cases: readonly (readonly [string, readonly (string | undefined)[]])[] = [
-    ['sqlite:////data/app.db', [volume]],
-    ['sqlite+aiosqlite:///srv/app.db', [app]],
-    ['sqlite:///app.db', [volume, app]],
-    ['anything-new+driver:///var/jobs.sqlite3?mode=rwc', [jobs]],
-    ['sqlite:jobs.sqlite3', [jobs]],
-    ['Data Source=jobs.sqlite3', [jobs]],
-    ['sqlite:///%kernel.project_dir%/var/data_%kernel.environment%.db', [dev]],
-    ['./var/data_${APP_ENV}.db', [dev]],
-    ['var/data_$APP_ENV.db', [dev]],
-    // Nothing of these is the end of one file's name.
-    ['sqlite:///other.db', files],
-    ['sqlite:///${DB_FILE}', files],
-    ['sqlite::memory:', files],
-    ['sqlite', files],
-    ['postgres://user@db/app', files],
+test('a setting means a file that ends like it, whatever placeholder it has', () => {
+  const cases: readonly (readonly [string, string, boolean])[] = [
+    ['/app.db', '/srv/app.db', true],
+    ['/data/app.db', '/srv/app.db', false],
+    ['/srv/my app.db', '/srv/my other app.db', false],
+    ['/%kernel.project_dir%/var/data_%kernel.environment%.db', '/srv/var/data_dev.db', true],
+    ['/%kernel.project_dir%/var/data_%kernel.environment%.db', '/srv/data_dev.db', false],
+    ['/srv/${DATA_DIR}/data_${APP_ENV}.db', '/mnt/deep/er/data_dev.db', true],
+    ['/srv/data_$APP_ENV.db', '/srv/data_dev.db', true],
+    ['/srv/data_$A-$B.db', '/srv/data_dev-1.db', true],
+    ['/srv/data_$APP_ENV.db', '/srv/data_dev.sqlite', false],
+    ['/srv/${DB_FILE}', '/srv/app.db', false],
   ]
-  for (const [value, chosen] of cases)
-    assert.deepEqual(chosenSqlite(files, new Map([['DB', value]])), chosen, value)
-  const two = new Map([
-    ['DATABASE_URL', 'file:/srv/app.db'],
-    ['QUEUE_DB', 'var/jobs.sqlite3'],
-  ])
-  assert.deepEqual(chosenSqlite(files, two), [app, jobs])
-  assert.deepEqual(chosenSqlite(['/srv/x.db'], new Map([['DB', 'sqlite:///y.db']])), ['/srv/x.db'])
+  for (const [setting, file, isMeant] of cases)
+    assert.equal(isMeantBy(setting, file), isMeant, `${setting} ${file}`)
 })

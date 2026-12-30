@@ -1,48 +1,66 @@
 /**
- * The archives a scripted container shows Kovo its SQLite files in (`lab-sqlite-archive.ts`): as the engine runner keeps them
- * ({@link sqliteListing}, {@link treeListing}), and as the tar a `docker` program on `PATH` writes ({@link shimArchives}).
+ * How a scripted container shows Kovo its SQLite files (`lab-db-discovery.ts`): by its own `find` and `head`, or in the archives
+ * of the engine as the runner keeps them ({@link sqliteListing}; {@link treeListing} over a real tree), and as a `docker` program
+ * on `PATH` ({@link shimListings}).
  */
-import { spawnSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { posix } from 'node:path'
 import { archiveListingOf } from '../../src/server/runtime/lab/lab-sqlite-archive.ts'
 
-/** The path an archive command is about; null for another command, and for folders in memory. */
+/** The path an archive command is about; null for another command. */
 export const archivedPath = (argv: readonly string[]): string | null => {
   const from = argv[0] !== 'cp' ? null : argv[1] === '-L' ? argv[2] : argv[1]
   return from?.slice(from.indexOf(':') + 1) ?? null
 }
 
-/** Whether `argv` has the container pack the folders it keeps in memory. */
-export const packsMemory = (argv: readonly string[]): boolean =>
-  argv[0] === 'exec' && argv[2] === 'tar'
+/** The folders that the `find` of a container is to search; null for another command. */
+export const searchedRoots = (argv: readonly string[]): readonly string[] | null =>
+  argv[0] === 'exec' && argv[2] === 'find' && argv.includes('-xdev')
+    ? argv.slice(3, argv.indexOf('-xdev'))
+    : null
 
-/** The listing of an archive command over a container that holds the SQLite `files`; null when `argv` is another command. */
+/** What `find` and `head` print of the SQLite `files`. */
+export const headListing = (files: readonly string[]): string =>
+  files.map(file => `==> ${file} <==\nSQLite format 3\0`).join('\n')
+
+/** The answer to a listing command over a container that holds the SQLite `files`; null when `argv` is another command. */
 export function sqliteListing(argv: readonly string[], files: readonly string[]): string | null {
   const below = (folder: string) =>
     files.filter(file => file === folder || file.startsWith(`${folder}/`))
-  if (packsMemory(argv))
-    return JSON.stringify(
-      argv
-        .slice(5)
-        .flatMap(below)
-        .map(file => file.slice(1)),
-    )
-  const path = archivedPath(argv)
-  if (path === null) return null
-  if (argv[1] === '-L') {
-    if (files.includes(path)) return JSON.stringify(['itself'])
+  const roots = searchedRoots(argv)
+  if (roots !== null) return headListing([...new Set(roots.flatMap(below))])
+  const isFind = argv[2] === 'find' && argv[3] === '-L'
+  const path = isFind ? argv[4] : archivedPath(argv)
+  if (path === null || path === undefined) return null
+  if (isFind || argv[1] === '-L') {
+    if (files.includes(path)) return isFind ? headListing([path]) : JSON.stringify(['itself'])
     throw new Error(`Error response from daemon: Could not find the file ${path} in container x`)
   }
   return JSON.stringify(below(path).map(file => posix.basename(path) + file.slice(path.length)))
 }
 
-/** The listing of `argv` over a real tree: `hostOf` says where a path of the container is here. The archive is real `tar`'s. */
+/**
+ * The answer to `argv` over a real tree: `hostOf` says where a path of the container is here. A program of the container is the
+ * real one of this host, over those paths, and an archive is real `tar`'s.
+ */
 export async function treeListing(
   argv: readonly string[],
   hostOf: (path: string) => string,
 ): Promise<string | null> {
+  const [verb, , program = '', ...words] = argv
+  if (verb === 'exec' && ['find', 'ls', 'id'].includes(program)) {
+    // The paths come first, or after `--`; what follows them are tests of `find`.
+    const tests = words.findIndex((word, at) => at > 0 && word.startsWith('-') && word !== '--')
+    const mapped = words.map((word, at) =>
+      word.startsWith('/') && word !== '/dev/null' && (tests < 0 || at < tests)
+        ? hostOf(word)
+        : word,
+    )
+    const output = execFileSync(program, mapped, { encoding: 'utf8', stdio: 'pipe' })
+    return output.replaceAll(hostOf('/'), '/')
+  }
   const path = archivedPath(argv)
-  if (path === null) return packsMemory(argv) ? '[]' : null
+  if (path === null) return null
   const host = hostOf(path)
   const follow = argv[1] === '-L' ? ['-h'] : []
   const packed = ['-C', posix.dirname(host), ...follow, '-cf', '-', posix.basename(host)]
@@ -55,12 +73,16 @@ export async function treeListing(
   return archiveListingOf(argv, archive())
 }
 
-/** Source of a `docker` program (its words in `argv`) that answers archive commands over the SQLite `files`, and exits. */
-export const shimArchives = (files: readonly string[]): string => `
-if (argv[0] === 'cp' || (argv[0] === 'exec' && argv[2] === 'tar')) {
+/** Source of a `docker` program (its words in `argv`) that answers the listing commands over the SQLite `files`, and exits. */
+export const shimListings = (files: readonly string[]): string => `
+if (argv[0] === 'exec' && argv[2] === 'find') {
+  process.stdout.write(${JSON.stringify(headListing(files))})
+  process.exit(0)
+}
+if (argv[0] === 'cp') {
   const from = argv[1] === '-L' ? argv[2] : argv[1]
   const path = from.slice(from.indexOf(':') + 1)
-  const under = argv[0] === 'cp' ? ${JSON.stringify(files)}.filter(f => f === path || f.startsWith(path + '/')) : []
+  const under = ${JSON.stringify(files)}.filter(f => f === path || f.startsWith(path + '/'))
   const packed = under.flatMap(f => {
     const [header, body] = [Buffer.alloc(512), Buffer.alloc(512)]
     header.write(path.slice(path.lastIndexOf('/') + 1) + f.slice(path.length))

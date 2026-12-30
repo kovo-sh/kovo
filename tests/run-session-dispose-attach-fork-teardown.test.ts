@@ -25,7 +25,7 @@ import { runRunSession } from '../src/server/orchestration/run-session.ts'
 import type { TurnSource } from '../src/server/orchestration/run-session.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { Store } from '../src/server/store.ts'
-import { shimArchives } from './helpers/sqlite-archives.ts'
+import { shimListings } from './helpers/sqlite-archives.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
@@ -79,7 +79,7 @@ if (a[0] === 'inspect') {
 }
 if (a[0] === 'network' && a[1] === 'inspect') ok(JSON.stringify({ [ID]: { Name: 'app-a-web-1' } }) + '\\n')
 const argv = a
-${shimArchives(['/data/app.db'])}
+${shimListings(['/data/app.db'])}
 if (a[0] === 'pause') { fs.writeFileSync(FROZEN, ''); ok('') }
 if (a[0] === 'unpause') { fs.rmSync(FROZEN); ok('') }
 if (a[0] === 'diff') ok('C /data/app.db\\n')

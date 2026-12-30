@@ -122,7 +122,7 @@ async function* filesOf(chunks: AsyncIterator<Buffer>, keep: number): AsyncGener
 }
 
 /** How a SQLite database file starts. */
-const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1')
+export const SQLITE_MAGIC = Buffer.from('SQLite format 3\0', 'latin1')
 
 /** The paths of the SQLite databases in one tar stream, as it names them. */
 export async function sqliteFilesIn(stream: AsyncIterable<Buffer>): Promise<string[]> {

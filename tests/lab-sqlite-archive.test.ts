@@ -10,11 +10,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { runEngineArgv } from '../src/server/runtime/lab/container-engine-runner.ts'
-import {
-  folderOnDisk,
-  foldersInMemory,
-  namedFile,
-} from '../src/server/runtime/lab/lab-sqlite-archive.ts'
+import { folderOnDisk, namedFile } from '../src/server/runtime/lab/lab-sqlite-archive.ts'
 
 /** Runs `argv` over a `docker` that writes what `body` says; `file(name)` is a tar entry of a SQLite database. */
 function ask(t: TestContext, body: string, argv: readonly string[]): Promise<string> {
@@ -41,10 +37,10 @@ ${body}
 }
 
 test('a whole archive counts, though the program that packed it complains', async t => {
-  const body = `process.stdout.write(Buffer.concat([file('ram/app.db'), end]))
-    process.stderr.write('tar: ram/other: Permission denied')
-    process.exitCode = 2`
-  assert.equal(await ask(t, body, foldersInMemory('app', ['/ram'])), '["ram/app.db"]')
+  const body = `process.stdout.write(Buffer.concat([file('data/app.db'), end]))
+    process.stderr.write('a file changed as it was read')
+    process.exitCode = 1`
+  assert.equal(await ask(t, body, folderOnDisk('app', '/data')), '["data/app.db"]')
 })
 
 test('an archive that is cut is an error, though the command ends well', async t => {

@@ -44,11 +44,7 @@ function lab(dbFile: string, sidecar: boolean): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
-        return JSON.stringify([
-          '/lab-app-1',
-          [`DATABASE_URL=sqlite://${PRIMARY_FILE}`, `TELEMETRY_DB=${SIDECAR_FILE}`],
-          '/srv',
-        ])
+        return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${PRIMARY_FILE}`], '/srv'])
       const listing = sqliteListing(argv, [PRIMARY_FILE, ...(sidecar ? [SIDECAR_FILE] : [])])
       if (listing !== null) return listing
       assert.equal(argv[2], 'sqlite3')

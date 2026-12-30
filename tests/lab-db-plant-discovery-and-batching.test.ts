@@ -35,7 +35,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { printedRows } from './helpers/fake-sqlite3-cli.ts'
 import { catalogAnswer, rowLines, sqliteOfPostgres } from './helpers/db-row-stream.ts'
 import { HERMETIC_READS } from './helpers/hermetic-db-reads.ts'
-import { shimArchives, sqliteListing } from './helpers/sqlite-archives.ts'
+import { shimListings, sqliteListing } from './helpers/sqlite-archives.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -221,14 +221,16 @@ describe('SQLite volume and placeholder discovery', () => {
     })
     assert.equal(outcome.kind, 'planted', JSON.stringify(outcome))
     if (outcome.kind !== 'planted') return
-    const searched = log.filter(a => a[0] === 'cp' && a[1] !== '-L').map(a => a[1])
-    assert.deepEqual(searched, ['ctr-app:/config', 'ctr-app:/var/www/html'], 'no read-only mount')
+    const finds = log.filter(a => a[2] === 'find')
+    assert.equal(finds.length, 1)
+    assert.deepEqual(finds[0]!.slice(3, 7), ['/config', '/dev/shm', '/var/www/html', '-xdev'])
+    assert.ok(!finds[0]!.includes('/etc/app-ro'), 'read-only mounts are never searched')
     assert.deepEqual(
       outcome.databases.map(d => [d.database, d.rows.map(r => r.status)]),
       [['/var/www/html/var/data.db', ['planted']]],
     )
     const opened = new Set(log.filter(a => a[2] === 'sqlite3').map(a => a.at(-2)))
-    assert.deepEqual([...opened], ['/var/www/html/var/data.db'], 'the one file a setting names')
+    assert.deepEqual([...opened].sort(), ['/config/cache.sqlite3', '/var/www/html/var/data.db'])
   })
 
   test('an unresolvable placeholder path is reported, never opened as a literal path', async () => {
@@ -360,7 +362,7 @@ if (argv[0] === 'ps') {
 if (argv[0] === 'info') out(JSON.stringify(serving && podman ? { host: { security: { rootless: true } } } : { SecurityOptions: ['name=seccomp'] }))
 if (argv[0] === 'version') out(JSON.stringify({ Server: { Components: [{ Name: 'Engine' }] } }))
 if (argv[0] === 'inspect') out(JSON.stringify(['/lab-app-1', ['DATABASE_URL=sqlite://${CONTAINER_DB_FILE}'], '/', null]))
-${shimArchives([CONTAINER_DB_FILE])}
+${shimListings([CONTAINER_DB_FILE])}
 if (argv[0] !== 'exec' || argv[2] !== 'sqlite3') process.exit(7)
 const db = new DatabaseSync(${JSON.stringify(dbFile)})
 const sql = argv.at(-1)

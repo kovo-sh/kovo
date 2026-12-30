@@ -40,8 +40,11 @@ export type StandingLabDbGapReason =
   | 'no_tables'
   | 'no_engine_env'
 
-/** A read that failed this time: the outside containers' endpoints, or a candidate DB (its container, catalog, files). */
-export type TransientLabDbGapReason = 'neighbours_unread' | 'db_unreachable'
+/**
+ * A read that failed this time: the outside containers' endpoints, or a candidate DB (its container, catalog, files). Or a
+ * SQLite file that a setting names and the app has not made yet (`file_awaited`).
+ */
+export type TransientLabDbGapReason = 'neighbours_unread' | 'db_unreachable' | 'file_awaited'
 
 /** Why a lab DB candidate never reached planting. */
 export type LabDbGapReason = StandingLabDbGapReason | TransientLabDbGapReason
@@ -68,6 +71,9 @@ export const dbUnreachable = (detail: string): TransientLabDbGap => ({
   reason: 'db_unreachable',
   detail,
 })
+
+/** Whether `gap` is a database left unread. A file that is not there holds no row: it is only looked for again. */
+export const isUnreadDb = (gap: LabDbGap): boolean => gap.reason !== 'file_awaited'
 
 /** One network endpoint of a container: the network's id and the DNS names the engine answers for it there. */
 export interface NetworkEndpoint {
@@ -556,6 +562,7 @@ export function labDbSkipReason(
   if (has('app_login_only')) return 'app_login_only'
   if (has('dsn_unread')) return 'dsn_unread'
   if (has('no_tables')) return 'no_tables'
+  if (has('file_awaited')) return 'file_awaited'
   return 'no_engine_env'
 }
 

@@ -1,8 +1,9 @@
 /**
  * DJ-DB-OWNERSHIP-PLANE G9 (<5s, `$0`, Rung 1):
- *   1. `findSqlite` reads every file's 16-byte header in one archive of the working directory: extensionless SQLite files
- *      are found, a text file naming the SQLite header and a file whose bytes hold it further on are not, pruned trees
- *      stay pruned; an archive that is refused fails closed with its diagnostic;
+ *   1. `findSqlite` reads every file's 16-byte header in batched `head -c 16 -v` runs inside ONE `find`: extensionless
+ *      SQLite files are found, a text file naming the SQLite header and a file whose bytes mimic a `head` header line are
+ *      not, pruned trees stay pruned; an image without a usable `find` or `head` is read from outside, and a real `EACCES`
+ *      failure still fails closed with its `Permission denied` diagnostic;
  *   2. lab containers are inspected and searched concurrently, connections kept in container order;
  *   3. a `kovo.probe` read disclosing ONE of two rows of bob's that share `pk = 1` (different tables) replays and
  *      confirms on the DB read bracket; a probe disclosing both, or served to the third tenant too, never confirms.
@@ -10,7 +11,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -24,6 +25,7 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { EngineArgvExitError } from '../src/server/runtime/lab/container-engine-runner.ts'
 import type { DbPlantExecutor } from '../src/server/runtime/lab/db-plant.ts'
 import { findSqlite } from '../src/server/runtime/lab/lab-db-discovery.ts'
 import { labDbConnections } from '../src/server/runtime/lab/lab-db-plant-startup.ts'
@@ -73,38 +75,99 @@ function appTree(): string {
   return app
 }
 
-describe('G9-1: SQLite discovery reads one archive', () => {
+describe('G9-1: batched `head -c 16 -v` SQLite discovery', () => {
   const places = { mounts: [], ram: { tmpfs: [], shm: 'absent' } } as const
-  const find = (workdir: string, run: DbPlantExecutor['run']) =>
-    findSqlite(
-      { id: 'ctr-app', env: new Map(), workdir, ...places },
-      { run, readSession: HERMETIC_READS },
-      signal,
-    )
+  /** What is found in `workdir` when `answer` is the engine, and the programs it was asked for, in order. */
+  const find = async (workdir: string, answer: (argv: readonly string[]) => unknown) => {
+    const log: (readonly string[])[] = []
+    const run = async (argv: readonly string[]): Promise<string> => {
+      assertSandboxRuleArgv(argv, 'lab')
+      log.push(argv)
+      return String(await answer(argv))
+    }
+    const meta = { id: 'ctr-app', env: new Map<string, string>(), workdir, ...places }
+    const found = await findSqlite(meta, { run, readSession: HERMETIC_READS }, signal)
+    return { found, log, programs: log.map(argv => (argv[0] === 'exec' ? argv[2] : argv[0])) }
+  }
+  const real = (argv: readonly string[]) => treeListing(argv, path => path)
+  const only = (files: readonly string[]) => ({ files, unread: [], awaited: [], notes: [] })
+  const databasesOf = (app: string) => [join(app, 'data', 'app.db'), join(app, 'data', 'store')]
 
-  it('extensionless SQLite is found in it; mimics and pruned trees are not', async () => {
+  it('one find batches headers through head: extensionless SQLite found, mimics and pruned trees not', async () => {
     const app = appTree()
-    const log: string[][] = []
-    const found = await find(app, async argv => {
-      log.push([...argv])
-      return (await treeListing(argv, path => path)) ?? assert.fail(argv.join(' '))
-    })
-    const files = [join(app, 'data', 'app.db'), join(app, 'data', 'store')]
-    assert.deepEqual(found, { files, unread: [], notes: [] })
-    assert.deepEqual(log, [['cp', `ctr-app:${app}`, '-']])
+    const { found, log } = await find(app, real)
+    assert.deepEqual(found, only(databasesOf(app)))
+    assert.equal(log.length, 1)
+    assert.deepEqual(log[0]!.slice(-7), ['-exec', 'head', '-c', '16', '-v', '{}', '+'])
   })
 
-  it('an archive the engine does not give fails closed, its diagnostic kept', async () => {
-    const found = await find('/srv/app', async () => {
-      throw new Error("open '/srv/app/private': Permission denied")
+  it('batch boundaries: a glued next-batch header parses exactly; file bytes list nothing', async () => {
+    const root = '/srv/app'
+    const out = [
+      // Batch 1: a foreign file whose bytes mimic a header line, then a SQLite file with no newline after it.
+      `==> ${root}/x/mimic <==\n==> /srv/app/f <`,
+      `\n==> ${root}/x/live <==\nSQLite format 3\0`,
+      `==> ${root}/x/blob <==\n0123456789abcdef`,
+      `==> ${root}/x/tail <==\nSQLite format 3\0`,
+    ].join('')
+    const { found } = await find(root, () => out)
+    assert.deepEqual(found, only([`${root}/x/live`, `${root}/x/tail`]))
+  })
+
+  it('an image without find, or with a head that prints no first bytes, is read from outside, and is asked once', async () => {
+    const app = appTree()
+    const noFind = await find(app, argv => {
+      if (argv[0] === 'cp') return real(argv)
+      throw new EngineArgvExitError('exec: "find": executable file not found in $PATH', 127, '')
+    })
+    assert.deepEqual(noFind.programs, ['find', 'cp'])
+    const noHead = await find(app, argv => {
+      if (argv[0] === 'cp') return real(argv)
+      if (argv.includes('-xdev')) throw new Error("head: invalid option -- 'v'")
+      return ''
+    })
+    assert.deepEqual(noHead.programs, ['find', 'find', 'cp'])
+    for (const [{ found }, program] of [
+      [noFind, 'find'],
+      [noHead, 'head'],
+    ] as const) {
+      const notes = [`the image has no usable ${program}: read from outside`]
+      assert.deepEqual(found, { ...only(databasesOf(app)), notes })
+    }
+  })
+
+  it('a real EACCES failure of the root user fails closed, its Permission denied diagnostic kept', async () => {
+    const { found, programs } = await find('/srv/app', argv => {
+      if (argv[2] === 'id') return '0\n'
+      if (argv[3] === '/dev/null') return '==> /dev/null <==\n'
+      throw new Error("find: '/srv/app/private': Permission denied")
     })
     assert.deepEqual(found.files, [])
-    assert.match(found.unread.join(), /^\/srv\/app: open .*Permission denied/)
+    assert.match(found.unread.join(), /^find: .*Permission denied/)
+    assert.ok(!programs.includes('cp'), 'an image that has find is never read from outside')
+  })
+
+  it('a file the user of the app may not read hides no other, and the engine says what it is', async t => {
+    const app = appTree()
+    const [locked, folder] = [join(app, 'data', 'locked.db'), join(app, 'private')]
+    sqliteAt(locked)
+    sqliteAt(join(folder, 'inside.db'))
+    writeAt(join(app, 'data', 'secret.key'), Buffer.alloc(32))
+    for (const path of [locked, folder, join(app, 'data', 'secret.key')]) chmodSync(path, 0)
+    t.after(() => chmodSync(folder, 0o700))
+    const { found, log } = await find(app, argv => (argv[0] === 'cp' ? '["itself"]' : real(argv)))
+    const [plain, store] = databasesOf(app)
+    assert.deepEqual(found, {
+      ...only([plain!, locked, store!]),
+      notes: [`unsearchable ${folder}`],
+    })
+    const asked = log.filter(argv => argv[0] === 'cp')
+    assert.deepEqual(asked, [['cp', '-L', `ctr-app:${locked}`, '-']])
   })
 })
 
 describe('G9-2: concurrent container inspection and candidate discovery', () => {
-  /** 3 containers whose `inspect` / `cp` resolve slowest-first; `inFlight` peaks above 1 only when concurrent. */
+  /** 3 containers whose `inspect` / `find` resolve slowest-first; `inFlight` peaks above 1 only when concurrent. */
   function slowLab() {
     const ids = ['ctr-1', 'ctr-2', 'ctr-3']
     const delay = (id: string) => 40 - 15 * ids.indexOf(id)
