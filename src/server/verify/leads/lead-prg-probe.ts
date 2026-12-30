@@ -4,7 +4,7 @@
  */
 import { headerCI } from '../../core/http/header-read.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { literalQueryOf } from '../../core/http/request-dispatch-identity.ts'
+import { redirectQueryOf } from '../../core/http/request-dispatch-identity.ts'
 import { foldStatus, outcomeIsAuthDenial, outcomeIsRedirect } from '../../protocol/wire-outcome.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
@@ -18,7 +18,7 @@ import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snap
 /**
  * `origin + pathname[?literals]` a redirect `Location` resolves to against its request; `null` when absent or unparsable.
  * The query may name the page (`/index.php?page=records`) or the outcome (`/done?return=success0`), so its literal pairs
- * count on any path. An id, an opaque token or a credential in it names neither and is left out.
+ * count on any path. An id, an opaque token, a credential or a path to return to names neither and is left out.
  */
 function redirectTargetOf(f: KisFact): string | null {
   const location = headerCI(f.responseHeaders, 'location')
@@ -26,7 +26,7 @@ function redirectTargetOf(f: KisFact): string | null {
   const base = new URL(f.path, f.origin)
   if (!URL.canParse(location, base)) return null
   const url = new URL(location, base)
-  return `${url.origin}${url.pathname}${literalQueryOf(url)}`
+  return `${url.origin}${url.pathname}${redirectQueryOf(url)}`
 }
 
 /**

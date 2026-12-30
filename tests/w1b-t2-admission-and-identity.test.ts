@@ -319,6 +319,8 @@ describe('4. a redirect to a query-routed page', () => {
       ['/start?from=records', '/start?from=records'],
       ['/start?from=records&id=7', '/start?from=records&id=8'],
       ['/done?return=error0', '/done?return=error0'],
+      ['/session/new?next=/records/list', '/session/new?next=/records/save'],
+      ['/session/new?next=%2Frecords', '/session/new?next=records/save'],
     ] as const)
       assert.deepEqual(dropsOf([write(to, anonTo)]), { probe_not_live_2xx: 1 }, to)
   })
