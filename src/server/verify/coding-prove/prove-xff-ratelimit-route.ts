@@ -142,7 +142,7 @@ interface NamedArm {
 /** An arm's wire cookies as the broker recorded them: name -> run-keyed value HMACs (never a value). */
 function wireCookiesOf(factLog: HostFactLog, arm: NamedArm): ReadonlyMap<string, string> {
   const cookies = new Map<string, string>()
-  const custody = factLog.getExchange(arm.exchange.signedExchangeId)?.wireAuthCustody
+  const custody = factLog.getExchange(arm.exchange.hostWitness.signedExchangeId)?.wireAuthCustody
   const atoms = (custody?.wireCredentialAtoms ?? []).filter(a => a.carrier === 'cookie')
   for (const { name, valueHmac } of atoms.toSorted((a, b) => (a.valueHmac < b.valueHmac ? -1 : 1)))
     cookies.set(name, `${cookies.get(name) ?? ''}${valueHmac},`)
