@@ -800,9 +800,11 @@ before(async () => {
     srv.closeAllConnections()
     return new Promise<void>(r => srv.close(() => r()))
   }
-  // The dose-clock arm runs alone first; every wall-clock arm then runs concurrently on its own cell.
+  // The dose-clock arm runs alone first; the wall-clock arms then share a few lanes, each arm on its own cell.
   for (const arm of ARMS) if (CASES[arm].clock === 'dose' && runnable(arm)) await pairFor(arm)
-  for (const arm of ARMS) if (runnable(arm)) void pairFor(arm)
+  const lanes: Promise<unknown>[] = Array.from({ length: LANES }, () => Promise.resolve())
+  for (const [i, arm] of ARMS.filter(a => CASES[a].clock === 'wall' && runnable(a)).entries())
+    lanes[i % LANES] = pairFor(arm, lanes[i % LANES])
 })
 
 after(async () => {
@@ -842,14 +844,25 @@ const settle = (
     value => ({ status: 'fulfilled', value }),
     (reason: unknown) => ({ status: 'rejected', reason }),
   )
-/** Each arm's twins run in order (vulnerable, then clean) on its own cell; settled so no late await leaks an error. */
+/**
+ * Arms proven at once. Every open cell holds a snapshot thread of its own, which loads the whole kernel; a closed cell
+ * leaves its thread to the next one, so a lane loads the kernel once for all of its arms.
+ */
+const LANES = 3
+/**
+ * Each arm's twins run in order (vulnerable, then clean) on its own cell once `turn` has come; settled so no late await
+ * leaks an error. The cell closes with them (`after` closes it again, which reports a failed close).
+ */
 const pairs = new Map<Arm, Promise<TwinOutcomes>>()
-function pairFor(arm: Arm): Promise<TwinOutcomes> {
+function pairFor(arm: Arm, turn: Promise<unknown> = Promise.resolve()): Promise<TwinOutcomes> {
   const known = pairs.get(arm)
   if (known) return known
   const pending = (async () => {
+    await turn
     const vuln = await settle(prove(arm, 'vuln'))
-    return { vuln, clean: await settle(prove(arm, 'clean')) }
+    const clean = await settle(prove(arm, 'clean'))
+    await Promise.allSettled([cellFor(arm).then(cell => cell.dispose())])
+    return { vuln, clean }
   })()
   pairs.set(arm, pending)
   return pending

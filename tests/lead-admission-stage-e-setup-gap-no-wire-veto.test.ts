@@ -1,6 +1,6 @@
 /**
- * Rung-1: a write capsule Stage E could not settle holds its sealed lead back but refutes nothing on the
- * wire. The clean twin (a complete, ordered 2xx after-read without the canary: the
+ * Rung-1: a write capsule Stage E could not settle carries no lead itself but refutes nothing on
+ * the wire, so a settled attempt beside it keeps its own. The clean twin (a complete, ordered 2xx after-read without the canary: the
  * write never persisted) and a public object stay strict wire vetoes.
  */
 import assert from 'node:assert/strict'
@@ -126,10 +126,16 @@ test('clean twin: an observed no-op write stays a strict veto, alone or beside a
   }
 })
 
-test('a gap still holds back a settled attempt on the same object, without a veto', () => {
-  const { leads, wireVetoes } = select(write(UNREADABLE), write())
-  assert.equal(leads.length, 0)
-  assert.deepEqual(wireVetoes, [])
+test('a gap holds back its own attempt alone: a settled one on the same object keeps its lead', () => {
+  for (const rows of [
+    [write(UNREADABLE), write()],
+    [write(), write(UNREADABLE)],
+  ]) {
+    const { leads, drops, wireVetoes } = select(...rows)
+    assert.equal(leads.length, 1)
+    assert.deepEqual(Object.fromEntries(drops), { operation_kernel_refuted: 1 })
+    assert.deepEqual(wireVetoes, [])
+  }
 })
 
 test('clean twin: a gap never hides that an anonymous caller was served the same operation', () => {

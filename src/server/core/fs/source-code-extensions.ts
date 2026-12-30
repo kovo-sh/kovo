@@ -1,10 +1,13 @@
 /**
- * File extensions that name program source: code in a language, or a template that embeds one. Data, configuration,
- * markup, style and schema formats (`.json`, `.yaml`, `.toml`, `.lock`, `.sql`, `.graphql`, `.css`, `.svg`, `.xml`,
- * `.html`, `.md`) are deliberately absent: they may hold values, never first-party logic. One table, read by the
- * credentials-directory custody rules (`secret-workspace-path.ts`) and by the repo walk's
- * `sourceFileEligibilityOf`.
+ * What a file is, by its extension alone:
+ *   - `code`              program source, or a template format that only ever embeds a language (`.erb`, `.jsp`);
+ *   - `template`          markup a template engine may execute (`.html`, `.twig`). The same extension also names plain
+ *                         exports and dumps, so it is listed as source but never lifts credentials-directory custody;
+ *   - `non_source_asset`  data, configuration, style, schema and prose (`.json`, `.yaml`, `.sql`, `.css`, `.svg`, `.md`).
  */
+export type SourceFileKind = 'code' | 'template' | 'non_source_asset'
+
+/** The `code` extensions: the only ones the credentials-directory custody rules (`secret-workspace-path.ts`) admit. */
 const SOURCE_CODE_EXTENSIONS: Readonly<Record<string, true>> = {
   // ECMAScript family and its single-file components
   '.ts': true,
@@ -74,10 +77,34 @@ const SOURCE_CODE_EXTENSIONS: Readonly<Record<string, true>> = {
   '.mli': true,
 }
 
+/** The `template` extensions. */
+const TEMPLATE_EXTENSIONS: Readonly<Record<string, true>> = {
+  '.html': true,
+  '.htm': true,
+  '.twig': true,
+  '.hbs': true,
+  '.handlebars': true,
+  '.mustache': true,
+  '.njk': true,
+  '.jinja': true,
+  '.jinja2': true,
+  '.j2': true,
+  '.liquid': true,
+  '.ftl': true,
+  '.pug': true,
+  '.vm': true,
+}
+
 /** Exact-key lookup over a literal table (`Object.hasOwn`, so prototype names like `constructor` never match). */
 export const tableHas = (table: Readonly<Record<string, true>>, key: string): boolean =>
   Object.hasOwn(table, key)
 
-/** Whether `ext` (with its dot, any case) names program source. */
-export const isSourceCodeExtension = (ext: string): boolean =>
-  tableHas(SOURCE_CODE_EXTENSIONS, ext.toLowerCase())
+/** The kind `ext` (with its dot, any case) names. */
+export function sourceFileKindOf(ext: string): SourceFileKind {
+  const key = ext.toLowerCase()
+  if (tableHas(SOURCE_CODE_EXTENSIONS, key)) return 'code'
+  return tableHas(TEMPLATE_EXTENSIONS, key) ? 'template' : 'non_source_asset'
+}
+
+/** Whether `ext` (with its dot, any case) names `code`; a `template` does not. */
+export const isSourceCodeExtension = (ext: string): boolean => sourceFileKindOf(ext) === 'code'

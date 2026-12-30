@@ -5,7 +5,7 @@
  * (both outcomes, attempt order) and the operations Tier 1 confirmed in `findings`. One operation identity:
  * `(leadOrigin, canonicalLeadOperationKey)` of a sealed fact, its decoded protocol opId (`#gql:` / `#trpc:` / ...) kept.
  * A rejected row admits iff ALL hold:
- *   1. its sealed probe is a live 2xx, or a live authenticated Post-Redirect-Get `302`/`303` mutation
+ *   1. its sealed probe is a live 2xx, or a live Post-Redirect-Get `302`/`303` mutation
  *      (`isLivePrgProbe`), and its own lattice class is an admit class (fail closed), or it lacks only a control beside a
  *      sealed effect (`selectionClassOf`). A claim that is no access-control question (`factScopeOf`) also stands on a
  *      probe answered without a 2xx once its handler was reached (`ProbeReachability`), and on an anonymous one: a
@@ -22,8 +22,8 @@
  *      oracle: a family premise refutation speaks for its family, a wire / custody fact for every family. A defect of the
  *      attempt itself (`attempt_defect`, `script_defect`) drops that attempt alone (`refutationOf`),
  *      and not even that one beside a sealed effect (`selectionClassOf`). A host
- *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle also
- *      holds the lead back, but is no refutation either (`wireVetoes`). A refutation with no admissible attempt beside
+ *      setup gap (`tenancySetupGapOf`) never judged the claim: it refutes nothing. A write Stage E could not settle
+ *      carries no lead itself (`leadHoldOf`), but holds back no other attempt and is no refutation (`wireVetoes`). A refutation with no admissible attempt beside
  *      it is a veto too, when it shows the target safe (`RowRefutation.alone`);
  *   4. on an access-control / tenancy capsule (`publicServeRefutes`), no sealed anonymous 2xx served substantive data
  *      (but for that corroborated read itself) on the probe's EXACT request target (operation + concrete pathname, any row; never a template-erased sibling
@@ -101,6 +101,7 @@ import {
   isAccessControlCapsule,
   leadHoldOf,
   refutationOf,
+  type LeadHoldReach,
   type RefutationReach,
   type RowRefutation,
 } from './lead-refutation.ts'
@@ -187,7 +188,7 @@ export interface WireLeadSelection {
   readonly drops: ReadonlyMap<WireLeadDrop, number>
   /** The codes behind `reject_code_unregistered`, by token. */
   readonly unregisteredRejectCodes: ReadonlyMap<string, number>
-  /** Rejected capsules whose refutation, provenance taint or Stage E gap suppresses their operation (any family). */
+  /** Rejected capsules whose refutation, provenance taint or own Stage E gap holds a lead back (any family). */
   readonly refutingCapsules: number
   /**
    * Every object of an (operation, oracle) dropped as `operation_kernel_refuted` / `operation_anon_2xx`, or refuted by
@@ -295,8 +296,8 @@ interface BoundRowSummary {
   readonly refutes: RowRefutation
   /** The claim is reviewed as an access-control question (`factScopeOf`). */
   readonly isAccessControl: boolean
-  /** Which oracles' leads on the object it holds back (`leadHoldOf`): at least what it refutes. */
-  readonly holdsLeads: RefutationReach
+  /** Which leads it holds back (`leadHoldOf`): its own alone, or those of every attempt it refutes. */
+  readonly holdsLeads: LeadHoldReach
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
   /** Every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`), by exact target. */
@@ -617,7 +618,6 @@ function selectFromSummaries(
   }
   const live = rows.flatMap(r => (r.bound ? [{ r, b: r.bound }] : []))
   const holding = live.filter(({ b }) => b.holdsLeads !== 'none')
-  const held = new Set(holding.flatMap(({ b }) => refutationKeysOf(b, b.holdsLeads)))
   const refuted = new Set(holding.flatMap(({ b }) => refutationKeysOf(b, b.refutes.reach)))
   const anonPublic = new Map<string, AnonServe[]>()
   for (const serve of live.flatMap(({ b }) => b.anonServedTargets))
@@ -692,8 +692,8 @@ function selectFromSummaries(
     else if (isProved(r, b)) drop(r, 'operation_already_confirmed')
     else if (isRefuted(refuted, b)) veto('operation_kernel_refuted')
     else if (b.publicServeRefutes && servedAnonTo(b)) veto('operation_anon_2xx')
-    // Held by a Stage E gap alone: no lead rests on it, but the wire refuted nothing, so it is no veto.
-    else if (isRefuted(held, b)) drop(r, 'operation_kernel_refuted')
+    // A Stage E gap of its own: no lead rests on this attempt, but the wire refuted nothing, so it is no veto.
+    else if (b.holdsLeads === 'self_only') drop(r, 'operation_kernel_refuted')
     else if (pick !== undefined && objects.has(object)) drop(r, 'duplicate_operation')
     else if (pick !== undefined) {
       objects.add(object)

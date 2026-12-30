@@ -334,8 +334,8 @@ test('real process: a confirming untransformed clean twin exits 1 with FP_IDENTI
   writeFileSync(path, `${records.map(r => JSON.stringify(r)).join('\n')}\n`)
   writeFileSync(lonePath, `${JSON.stringify(records[2])}\n`)
   const [res, lone] = await Promise.all([
-    runCli(t, ['--cassettes', path]),
-    runCli(t, ['--cassettes', lonePath]),
+    runCli(t, ['--cassettes', path, '--no-combos']),
+    runCli(t, ['--cassettes', lonePath, '--no-combos']),
   ])
   assert.equal(res.status, 1, res.stderr)
   // A cassette's case id names its recorded app: stderr carries only the hashed alias.
