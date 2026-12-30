@@ -25,6 +25,7 @@ import {
   sourceAuthorityTwinPremise,
   whiteboxRestrictionCitationOf,
 } from '../src/server/verify/coding-prove/prove-mass-assign-premise.ts'
+import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { proveHostTestPorts, sealedRoundEvidence } from './helpers/prove-host-test-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -203,6 +204,50 @@ describe('authority_twin_mass_assign white-box premise sourcing', () => {
       gapOf(sourced({ 'application/json': plan(true), [form]: plan(false) })),
       /schema_field_writable/,
     )
+  })
+
+  describe('a FormData probe (no recorded Content-Type: the transport writes it with the boundary)', () => {
+    const plan = (readOnly: boolean) => ({
+      schema: { type: 'object', properties: { plan: { type: 'string', readOnly } } },
+    })
+    const multipart = 'multipart/form-data'
+    const sealedParts = {
+      multipartParts: [
+        { name: 'name', value: 'n' },
+        { name: 'plan', value: 'pro' },
+      ],
+    }
+    const sourced = (
+      content: unknown,
+      sent: Pick<RecordedProveExchange, 'wireRequestBody'> = { wireRequestBody: sealedParts },
+    ) => {
+      const paths = { '/account': { patch: { requestBody: { content } } } }
+      const doc = { openapi: '3.0.3', paths }
+      const schemaRead = exchange({ method: 'GET', path: '/openapi.json', response: doc })
+      const base = exchange({ method: 'PATCH', path: '/account' })
+      const body = proveWireBodyTranscript(sealedParts)
+      const probe = { ...base, rawRequestBody: body, requestBody: body, ...sent }
+      assert.deepEqual(probe.requestHeaders, {})
+      return source(bindings({}), [schemaRead], probe)
+    }
+
+    it('binds the declared multipart/form-data schema from the sealed parts', () => {
+      const r = sourced({ [multipart]: plan(true) })
+      assert.equal(r.kind, 'resolved', JSON.stringify(r))
+    })
+
+    it('clean twins stay unresolved: JSON-only operation, writable multipart field, no sealed parts', () => {
+      const jsonOnly = gapOf(sourced({ 'application/json': plan(true) }))
+      assert.match(jsonOnly, /schema_media_type_unbound.*declares no 'multipart\/form-data' entry/)
+      const writable = { 'application/json': plan(true), [multipart]: plan(false) }
+      assert.match(gapOf(sourced(writable)), /schema_field_writable/)
+      const noParts = [{}, { wireRequestBody: { multipartParts: [] } }]
+      for (const sent of [...noParts, { wireRequestBody: { bodyBase64: 'AAEC' } }])
+        assert.match(
+          gapOf(sourced({ [multipart]: plan(true) }, sent)),
+          /schema_media_type_unbound.*the probe sent 'no Content-Type'/,
+        )
+    })
   })
 
   it('clean twins stay unresolved: a line naming no such field, an out-of-repo path, malformed, absent', () => {
