@@ -119,7 +119,10 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
       'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a method its server declared that nobody sent, or an object path only GET ' +
-      'was sent to (stateChangingSent=none). DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
+      "was sent to (stateChangingSent=none). GQL: a root field the repo's GraphQL schema declares whose serving path no " +
+      'answered request has shown (graphqlSeenAt: the paths that answered GraphQL, where to try it, never proof that it is ' +
+      "served there; unsentParams: its arguments), claimed as '<opType> <field>'. " +
+      'DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
       "kovo-board claim 'METHOD /path' or kovo-board claim <dir>/ takes a row for one session; a stopped worker's rows " +
       'reopen by themselves.',
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +

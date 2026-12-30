@@ -53,7 +53,7 @@ export const KOVO_BOARD_USAGE =
   "kovo-board note <text> | kovo-board fact [--prelude | --route 'METHOD /path' --oracle <id>] <text> | " +
   "kovo-board lead <area> [--route 'METHOD /path'] [--at <file:line>] [--oracle <id>] [--param <name>] <text> " +
   '(--route, --at or both; --route takes another in-scope origin as METHOD http://host/path or --origin <origin>) | kovo-board leads [--open] | kovo-board open | ' +
-  "kovo-board claim (<lead#> | 'METHOD /path' | <dir>/) | " +
+  "kovo-board claim (<lead#> | 'METHOD /path' | '<opType> <field>' | <dir>/) | " +
   "kovo-board attach <lead#> --route 'METHOD /path' [--oracle <id>] [--param <name>] | " +
   'kovo-board acquit <lead#> (--basis source --at <file:line> | --basis wire --round r<N>) <text> | ' +
   'kovo-board route METHOD[,METHOD] /path --at <file:line> ' +
@@ -84,7 +84,8 @@ const LEAD_ROUTE_HINT =
  * `--params` declares the parameters its handler reads.
  *
  * `leads` lists the whole run's leads with their state (`--open`: the open ones and those this worker holds),
- * `open` lists the operations and source directories nobody else holds, `claim` takes a lead or one of those rows for
+ * `open` lists the operations, unplaced GraphQL root fields and source directories nobody else holds,
+ * `claim` takes a lead or one of those rows for
  * this worker until it stops, and `acquit` rules a held lead out on a basis the host checks, for the live board only.
  * Every post is a team coordination note: only a sealed prove round enters Tier 1 confirmation or Tier 2 policy review.
  * A refused verb exits 2 and changes nothing.
@@ -344,7 +345,7 @@ function frontierStateOf(
   return holder === workerId ? 'held_by_you' : 'held_by_other'
 }
 
-/** `kovo-board open`: one tab-separated `OP` / `DIR` row per piece of open work no other worker holds (`frontierItemsOf`). */
+/** `kovo-board open`: one tab-separated `OP` / `GQL` / `DIR` row per piece of open work no other worker holds (`frontierItemsOf`). */
 function listOpenWork(
   board: SwarmBoard,
   workerId: string,
@@ -362,7 +363,7 @@ function listOpenWork(
   return { exitCode: 0, text: lines.join('\n') || 'no open work' }
 }
 
-/** `kovo-board claim`: a lead by its number, else an operation or a source directory by the name `open` prints. */
+/** `kovo-board claim`: a lead by its number, else an operation, a GraphQL root field or a source directory by the name `open` prints. */
 function claimBoardRow(
   board: SwarmBoard,
   workerId: string,

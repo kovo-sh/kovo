@@ -231,7 +231,8 @@ const ROOT_OPEN_LEADS_LINE =
   'You cover the surface by fan-out first: while idle_worker_slots > 0 and disjoint unvisited areas remain, ' +
   'hand them out in parallel with spawn_worker, one area each, before you deep-dive an area alone with bash or run a ' +
   'kovo.probe script yourself; then investigate beside your workers. kovo-board open names what is left: its DIR rows ' +
-  '(source directories, raw file counts) and OP rows (operations with an outstanding proof family). Hand out areas, not ' +
+  '(source directories, raw file counts), OP rows (operations with an outstanding proof family) and GQL rows ' +
+  '(declared GraphQL root fields with no known path). Hand out areas, not ' +
   'single leads or rows: a worker proves what it finds, then pulls its next row itself with kovo-board claim. ' +
   'Each spawn_worker call covers one cohesive module or directory, not a bundle of several. ' +
   'open_leads are leads no session holds: once their poster stopped, take one with kovo-board claim <lead#>, then ' +
