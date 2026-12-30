@@ -152,7 +152,11 @@ describe('the parameter names a send carried', () => {
       ['/items?sortBy=asc&sortBy=desc', { method: 'GET' }, ['query:sortBy']],
       ['/items?sortBy=asc', json({ title: VALUE }), ['query:sortBy body:title']],
       ['/items?title=x', json({ title: VALUE }), ['query:title body:title']],
-      ['/items', json([{ roleId: VALUE }, { roleId: VALUE, note: VALUE }]), ['body:roleId body:note']],
+      [
+        '/items',
+        json([{ roleId: VALUE }, { roleId: VALUE, note: VALUE }]),
+        ['body:roleId body:note'],
+      ],
       [
         '/items',
         { headers: FORM, body: `ids[]=${VALUE}&ids=${VALUE}&user[role]=${VALUE}` },
@@ -163,7 +167,11 @@ describe('the parameter names a send carried', () => {
         {
           multipartParts: [
             { name: 'title', value: VALUE },
-            { name: 'file', filename: 'a.bin', contentBase64: Buffer.from(VALUE).toString('base64') },
+            {
+              name: 'file',
+              filename: 'a.bin',
+              contentBase64: Buffer.from(VALUE).toString('base64'),
+            },
           ],
         },
         ['body:title body:file'],
@@ -180,10 +188,15 @@ describe('the parameter names a send carried', () => {
   })
 
   it('names more fields than the codec keeps slots for', async () => {
-    const names = Array.from({ length: 26 * 4 }, (_, i) =>
-      `field${String.fromCharCode(97 + (i % 26))}${'abcd'[Math.floor(i / 26)]}`)
+    const names = Array.from(
+      { length: 26 * 4 },
+      (_, i) => `field${String.fromCharCode(97 + (i % 26))}${'abcd'[Math.floor(i / 26)]}`,
+    )
     const { sent } = await run().sentBy('/items', json(Object.fromEntries(names.map(n => [n, 1]))))
-    assert.deepEqual(sent[0]!.names.map(p => p.name), names)
+    assert.deepEqual(
+      sent[0]!.names.map(p => p.name),
+      names,
+    )
   })
 
   it('keeps no name that is itself data', async () => {

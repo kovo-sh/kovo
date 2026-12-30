@@ -225,11 +225,7 @@ function ownedElementsOf(scope: HtmlFormScope, page: readonly HtmlToken[]): Html
  * Each rendered `<form>` of an HTML page that submits to the page's own origin, with the URL it submits to, resolved as a
  * browser resolves it (`<base href>`, else the page URL). An absent / empty `action` submits to the page itself.
  */
-function sameOriginForms(
-  mediaType: string,
-  body: string,
-  pageUrl: URL,
-): readonly SameOriginForm[] {
+function sameOriginForms(mediaType: string, body: string, pageUrl: URL): readonly SameOriginForm[] {
   if (!body || !looksLikeHtml(mediaType, body)) return []
   const html = boundedCsrfHtmlScanWindow(body)
   const scopes = htmlFormScopes(html)
@@ -239,7 +235,7 @@ function sameOriginForms(
   return scopes.flatMap(scope => {
     const action = attributeOf(scope.form, 'action')
     const target = action ? resolvedUrlOf(action, base) : pageUrl
-    return target?.origin === pageUrl.origin 
+    return target?.origin === pageUrl.origin
       ? [{ ...scope, target, owned: ownedElementsOf(scope, page) }]
       : []
   })
