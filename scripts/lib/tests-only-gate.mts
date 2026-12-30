@@ -9,7 +9,8 @@
  *   - Run: the pre-queue check's own streamed test-only shard (`treeGateArgv`, `gate-batch-dispatch.mts` markers).
  *   - Proof: `openFiles` (tests-only-failures.mts) over everything the machine was handed. A file it does not prove is
  *     open, whatever happened there. Open files go back to the head of the tail queue while a pool shard still pulls;
- *     else a new pool shard runs them (`GateSide.rerun`). END is never held back for them.
+ *     else a new pool shard runs them (`GateSide.rerun`). END is never held back for them, and the gate never waits for
+ *     a machine alone: once no pool shard runs, what still runs there is stopped and is open (`TestsOnlyShares.stop`).
  *   - Accounting: the proven files join the exact cover of the gate beside the pool shards' files, so a file nobody
  *     proved, or two did, leaves the gate without a verdict.
  *
@@ -143,6 +144,8 @@ export interface TestsOnlyShares {
   busy(): boolean
   /** The gate is over: end every run. */
   cancel(): void
+  /** No pool shard runs any more: end every run, so that its files get a new pool shard (`GateSide.rerun`). */
+  stop(): void
   /** Resolves once nothing of it runs. */
   settled(): Promise<void>
   readonly shares: readonly Share[]
@@ -159,7 +162,8 @@ const unrun = (files: readonly string[], reason: string): OpenFile[] =>
 /** Offer the gate's tail to its tests-only machines until the gate is nearly drained. Never throws, never fails a gate. */
 export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   const shares: Share[] = []
-  const handles = new Set<ShardHandle>()
+  const handles = new Map<ShardHandle, TestsOnlyNode>()
+  const stopped = new WeakSet<ShardHandle>()
   const runs = new Set<Promise<void>>()
   const id = randomBytes(6).toString('hex')
   /** What a machine left open: only a pool shard runs it from then on. */
@@ -186,7 +190,7 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     const run = async (): Promise<number> => {
       if (gate.over()) throw new Error('the gate ended first')
       const handle = gate.spawn(side.argv(node, head, at.token), at.logPath)
-      handles.add(handle)
+      handles.set(handle, node)
       let exited = false
       const done = handle.done.finally(() => {
         exited = true
@@ -262,7 +266,15 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   return {
     shares,
     busy: () => runs.size > 0,
-    cancel: () => handles.forEach(h => h.cancel()),
+    cancel: () => handles.forEach((_, h) => h.cancel()),
+    stop: () => {
+      for (const [h, node] of handles) {
+        if (stopped.has(h)) continue
+        stopped.add(h)
+        gate.say(`TESTS_ONLY_STOPPED node=${node.name} reason=no_pool_shard_runs`)
+        h.cancel() // it leaves no receipt: `judge` finds every file it held open
+      }
+    },
     settled: async () => {
       while (runs.size > 0) await Promise.all(runs)
     },

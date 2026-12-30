@@ -476,6 +476,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   const pump = (async () => {
     try {
       while (running() || side.busy()) {
+        if (!running()) side.stop() // a machine that hangs would hold the merge train until its remote time limit
         for (const i of await dispatch.poll()) {
           handles[i].cancel()
           failFast(i)

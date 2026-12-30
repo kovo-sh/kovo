@@ -42,6 +42,9 @@ const pool = (when: GateNodeScript['pullAfter'], more: GateNodeScript = {}) => (
   [PRIMARY]: { pullAfter: when, ...more },
   [LINUX]: { pullAfter: when, ...more },
 })
+/** The queue told both pool nodes END, and they run on until the machine is done. */
+const ENDED = [`${PRIMARY}:queue`, `${LINUX}:queue`]
+const LASTS = { outlastsMac: true } as const
 const onPool = (runs: readonly RigRun[]) => [...ranOn(runs, PRIMARY), ...ranOn(runs, LINUX)]
 const share = (g: Gate) => {
   const m = /^MAC_SHARES node=(\S+) handed=(\d+) proven=(\d+) open=(\d+)$/m.exec(g.log)
@@ -114,8 +117,10 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
 
   test('every pool shard got END while it still held files: a new shard on a pool node runs the open one', async t => {
     const rig = macGateRig(t)
-    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
-    const g = await rig.gate({ ...pool('mac-started'), [MAC]: { skip: [M0], holdEnd } })
+    const g = await rig.gate({
+      ...pool('mac-started', LASTS),
+      [MAC]: { skip: [M0], holdEnd: ENDED },
+    })
     green(g)
     assert.match(g.log, /SHARD_GATE_OPEN_FILES shard=3\/3@\S+ after=rig-mac files=1/)
     const last = g.runs.filter(r => r.kind === 'gate' && r.phase === 'start').at(-1)
@@ -129,11 +134,10 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
 
   test('the file fails on the pool node too: the gate is red with that output', async t => {
     const rig = macGateRig(t)
-    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
     const fail = { fail: [M0] }
     for (const script of [
       { ...pool('mac-gone', fail), [MAC]: fail },
-      { ...pool('mac-started', fail), [MAC]: { ...fail, holdEnd } },
+      { ...pool('mac-started', { ...fail, ...LASTS }), [MAC]: { ...fail, holdEnd: ENDED } },
     ] satisfies Record<string, Script>[]) {
       const g = await rig.gate(script)
       assert.deepEqual([g.r.ok, g.r.unavailable], [false, false], g.log)
@@ -154,6 +158,22 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
     assert.deepEqual([proven, open], [0, handed])
     assert.deepEqual(onPool(g.runs).sort(), FILES)
     assert.deepEqual(rig.record(), [], 'no result says nothing about a file')
+    noTrace(rig, g)
+  })
+
+  test('it hangs: once no pool shard runs it is stopped, and a pool node runs every file it held', async t => {
+    const rig = macGateRig(t)
+    const g = await rig.gate({ ...pool('mac-started'), [MAC]: { holdEnd: ['nobody:gate'] } })
+    green(g)
+    const { handed, proven, open } = share(g)
+    assert.deepEqual([proven, open], [0, handed])
+    assert.match(g.stderr, /TESTS_ONLY_STOPPED node=rig-mac reason=no_pool_shard_runs/)
+    assert.equal(g.stderr.match(/TESTS_ONLY_STOPPED/g)?.length, 1)
+    assert.match(
+      g.log,
+      new RegExp(`SHARD_GATE_OPEN_FILES shard=3/3@\\S+ after=rig-mac files=${handed}`),
+    )
+    assert.deepEqual(rig.record(), [], 'a stopped run says nothing about a file')
     noTrace(rig, g)
   })
 
@@ -180,13 +200,12 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
 
   test('no pool node can run the open file: no verdict, never green', async t => {
     const rig = macGateRig(t)
-    const holdEnd = [`${PRIMARY}:gate`, `${LINUX}:gate`]
-    const mac = { fail: [M0], holdEnd }
-    const g = await rig.gate({ ...pool('mac-started', { loseOpen: 1 }), [MAC]: mac })
+    const mac = { fail: [M0], holdEnd: ENDED }
+    const g = await rig.gate({ ...pool('mac-started', { ...LASTS, loseOpen: 1 }), [MAC]: mac })
     assert.deepEqual([g.r.ok, g.r.unavailable], [false, true], g.log)
     assert.match(g.log, /INCONCLUSIVE/)
     // A pool node that is gone altogether sends the whole gate to one node, as for any shard.
-    const gone = await rig.gate({ ...pool('mac-started', { loseOpen: 255 }), [MAC]: mac })
+    const gone = await rig.gate({ ...pool('mac-started', { ...LASTS, loseOpen: 255 }), [MAC]: mac })
     assert.equal(gone.result, null, gone.log)
     assert.match(gone.log, /SINGLE_NODE_GATE/)
     assert.deepEqual(rig.record(), [])
@@ -194,8 +213,8 @@ describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
 
   test('the only pool shard is the coordinator’s own worktree: it runs the open file after its shard', async t => {
     const rig = macGateRig(t, { probes: { [PRIMARY]: null, [LINUX]: null } })
-    const mac = { fail: [M0], holdEnd: ['local:gate'] }
-    const script = { local: { pullAfter: 'mac-started' }, [MAC]: mac } as const
+    const mac = { fail: [M0], holdEnd: ['local:queue'] }
+    const script = { local: { pullAfter: 'mac-started', ...LASTS }, [MAC]: mac } as const
     const g = await rig.gate(script, { local: rig.local })
     assert.deepEqual([g.r.ok, g.r.unavailable], [true, false], `${g.log}\n${g.stderr}`)
     assert.deepEqual([...provenIn(g), ...ranOn(g.runs, 'local')].sort(), FILES)

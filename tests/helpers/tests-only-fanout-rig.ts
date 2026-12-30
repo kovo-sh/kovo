@@ -61,8 +61,8 @@ export interface NodeScript {
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
 }
 export interface RigRun {
-  /** `gate`: a merge-gate shard (mac-gate-rig.ts). */
-  readonly kind: 'checks' | 'stream' | 'retry' | 'gate'
+  /** `gate`: a merge-gate shard (mac-gate-rig.ts); `queue`: the moment one was told END. */
+  readonly kind: 'checks' | 'stream' | 'retry' | 'gate' | 'queue'
   readonly node: string
   readonly files: readonly string[]
   /** `end`: it reached its own end (a cancelled run has none). */

@@ -22,6 +22,8 @@ export interface GateNodeScript {
   readonly pullAfter?: 'mac-started' | 'mac-gone'
   /** A shard of files a machine left open ends here at once with this status and no verdict. */
   readonly loseOpen?: number
+  /** The queue told it END; it runs on until the machine's run is over and its lease is gone. */
+  readonly outlastsMac?: boolean
   /** Its head waits for the machine's run to start. */
   readonly headAfterMac?: boolean
 }
@@ -71,7 +73,11 @@ for (let n = 1; failed.length === 0; n++) {
   say('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
   until('batch ' + n, () => existsSync(inbox + '/' + n))
   const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
-  if (batch[0] === 'END') break
+  if (batch[0] === 'END') {
+    appendFileSync(dir + '/runs.jsonl', JSON.stringify({ kind: 'queue', node, files: [], phase: 'end' }) + '\\n')
+    if (!open && me.outlastsMac) until('the machine to end', macGone)
+    break
+  }
   files.push(...batch)
   run(batch)
   if (failed.length === 0) say('[gate-batch] DONE ' + token + ' ' + n)
