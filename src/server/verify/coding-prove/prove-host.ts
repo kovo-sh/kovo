@@ -494,7 +494,8 @@ export class CodingProveHost {
   /**
    * Explore mode: ONE zero-custody sandbox round (`kovo.round === 0`) with the proof rounds' capabilities
    * (`kovo.http` / `ws` / `mint`, `afterEach`, buffered `console`) and timeout; `afterEach` cleanups always
-   * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`), no exchange is custody-stamped, and each hop
+   * run. Its mints come from a private ephemeral oracle (`kovo_exp_*`; an `oobCanary` is a real
+   * callback URL of the run's broker), its sensors are read before `afterEach` (`ExploreScriptOutcome.sensors`), no exchange is custody-stamped, and each hop
    * enters the origin quiesce barrier on the transport's own per-hop lease. It NEVER settles: no kernel, no finding.
    */
   runExploreScript(

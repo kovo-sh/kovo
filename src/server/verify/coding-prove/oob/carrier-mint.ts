@@ -260,7 +260,7 @@ export type RoundOobMint =
   | { readonly kind: 'minted'; readonly mint: ProveOobMint }
   | { readonly kind: 'unbacked'; readonly reason: string }
 
-/** Mint a real broker canary for a proof round. */
+/** Mint a real broker canary for a round (an explore round only observes its callbacks). */
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,
