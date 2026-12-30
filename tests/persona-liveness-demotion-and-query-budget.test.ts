@@ -8,7 +8,10 @@ import test, { type TestContext } from 'node:test'
 import { credentialGeneration } from '../src/server/boundary/auth/persona-auth-types.ts'
 import type { CustodyExchange } from '../src/server/boundary/transport/persona-auth-custody-types.ts'
 import type { CustodyHost } from '../src/server/boundary/transport/persona-custody-host.ts'
-import type { CarriedLivenessTemplate } from '../src/server/boundary/transport/persona-death-corroboration.ts'
+import {
+  type CarriedLivenessTemplate,
+  retireOkGet,
+} from '../src/server/boundary/transport/persona-death-corroboration.ts'
 import { PersonaLivenessGate } from '../src/server/boundary/transport/persona-liveness-gate.ts'
 import { admitOkGet } from '../src/server/boundary/transport/persona-ok-gets.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
@@ -152,6 +155,7 @@ test('a route known to serve one private page is asked in full', async () => {
 test('many queries of one route never starve another route of the candidate budget', () => {
   const { maxTemplates } = PERSONA_SESSION_KEEPER_LIMITS
   const okGets = new Map<string, CarriedLivenessTemplate>()
+  const stores = { okGets, refusedGets: new Map<string, CarriedLivenessTemplate>() }
   const get = (template: string, search = ''): CustodyExchange => ({
     ...{ runKey: 'run', ...X, persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm') },
     ...page(template, search),
@@ -161,21 +165,30 @@ test('many queries of one route never starve another route of the candidate budg
   })
   const has = (pathAndQuery: string) => okGets.has(`run\0m\0${pathAndQuery}`)
   for (let i = 0; i < maxTemplates; i += 1)
-    assert.equal(admitOkGet(okGets, get('/list', `?page=${i}`)), true)
-  assert.equal(admitOkGet(okGets, get('/list', '?page=more')), false, 'its own surplus is omitted')
+    assert.equal(admitOkGet(stores, get('/list', `?page=${i}`)), true)
+  assert.equal(admitOkGet(stores, get('/list', '?page=more')), false, 'its own surplus is omitted')
   assert.equal(has('/list?page=more'), false)
-  assert.equal(admitOkGet(okGets, get('/account')), false, 'the displaced query is reported')
-  assert.equal(admitOkGet(okGets, get('/index.php', '?q=home')), false)
-  assert.equal(admitOkGet(okGets, get('/index.php', '?q=report')), false)
-  assert.equal(admitOkGet(okGets, get('/account')), true, 'a known request loses nothing')
+  assert.equal(admitOkGet(stores, get('/account')), false, 'the displaced query is reported')
+  assert.equal(admitOkGet(stores, get('/index.php', '?q=home')), false)
+  assert.equal(admitOkGet(stores, get('/index.php', '?q=report')), false)
+  assert.equal(admitOkGet(stores, get('/account')), true, 'a known request loses nothing')
   assert.ok(['/account', '/index.php?q=home', '/index.php?q=report', '/list?page=0'].every(has))
   assert.equal(has(`/list?page=${maxTemplates - 1}`), false, 'the crowded route gave up its newest')
   assert.equal(okGets.size, maxTemplates)
 
   // A budget full of distinct routes keeps them all.
   okGets.clear()
-  for (let i = 0; i < maxTemplates; i += 1) admitOkGet(okGets, get(`/r${i}`))
-  assert.equal(admitOkGet(okGets, get('/late')), false)
+  for (let i = 0; i < maxTemplates; i += 1) admitOkGet(stores, get(`/r${i}`))
+  assert.equal(admitOkGet(stores, get('/late')), false)
   assert.equal(has('/late'), false)
   assert.ok(has('/r0') && has(`/r${maxTemplates - 1}`))
+
+  // Refused pages share the budget: the oldest one makes room, and a new `2xx` takes its own page back.
+  for (const path of ['/r1', '/r2']) assert.equal(retireOkGet(stores, `run\0m\0${path}`), true)
+  assert.equal(admitOkGet(stores, get('/late')), false, 'the given-up refused page is reported')
+  assert.deepEqual([...stores.refusedGets.keys()], ['run\0m\0/r2'])
+  assert.equal(admitOkGet(stores, get('/r2')), true)
+  assert.equal(stores.refusedGets.size, 0)
+  assert.ok(has('/late') && has('/r2') && has('/r0'))
+  assert.equal(okGets.size, maxTemplates)
 })

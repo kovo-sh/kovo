@@ -2,15 +2,12 @@
  * Admission of persona `2xx` GETs into the custody's run-bounded candidate store. The store keeps exact requests
  * (template AND query), yet its budget is shared fairly between routes: once full, a route holding many queries
  * (`?page=1..n`) gives up its newest one to a route holding fewer, so no route is starved by another's queries.
+ * Refused pages share the budget and are given up first.
  */
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import type { CustodyExchange } from './persona-auth-custody-types.ts'
 import type { LivenessTemplate } from './persona-custody-host.ts'
-import {
-  type CarriedLivenessTemplate,
-  carrierOf,
-  livenessOf,
-} from './persona-death-corroboration.ts'
+import { carrierOf, type KnownGetStores, livenessOf } from './persona-death-corroboration.ts'
 import { livenessKey, livenessRouteKey, searchOf } from './persona-liveness-request.ts'
 
 /** The route part of a stored `livenessKey` (its exact query cut off). */
@@ -33,14 +30,14 @@ function displaceable(
 }
 
 /** Record `x` unless known. `false` = the full budget lost a candidate (`x` itself, or the query it displaced). */
-export function admitOkGet(
-  okGets: Map<string, CarriedLivenessTemplate>,
-  x: CustodyExchange,
-): boolean {
+export function admitOkGet({ okGets, refusedGets }: KnownGetStores, x: CustodyExchange): boolean {
   const key = livenessKey(x.personaKey, x)
   if (okGets.has(key)) return true
-  const full = okGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates
-  if (full) {
+  refusedGets.delete(key)
+  const full = okGets.size + refusedGets.size >= PERSONA_SESSION_KEEPER_LIMITS.maxTemplates
+  const [oldestRefused] = refusedGets.keys()
+  if (full && oldestRefused !== undefined) refusedGets.delete(oldestRefused)
+  else if (full) {
     const displaced = displaceable(okGets, livenessRouteKey(x.personaKey, x.template))
     if (displaced === undefined) return false
     okGets.delete(displaced)
