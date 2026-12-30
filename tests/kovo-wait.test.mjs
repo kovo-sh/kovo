@@ -414,7 +414,9 @@ function server(runs) {
     const { pathname, searchParams } = new URL(url)
     const name = names.get(pathname.split('/').at(-1))
     world.asked.push(name)
-    const { data } = decodePayload(JSON.parse(method === 'GET' ? searchParams.get('payload') : body))
+    const { data } = decodePayload(
+      JSON.parse(method === 'GET' ? searchParams.get('payload') : body),
+    )
     let answer
     try {
       answer = { result: answers[name](data) }
@@ -585,7 +587,10 @@ test('a restart of Windows that the user does later: the wait ends once it is no
 test('the admin script in the terminal of the user: done, or ended with an error', async t => {
   for (const [code, said] of [
     ['0', 'The admin script is done. Go on with setup.'],
-    ['100', 'The admin script ended with an error, which stands in the terminal it ran in. Go on with setup.'],
+    [
+      '100',
+      'The admin script ended with an error, which stands in the terminal it ran in. Go on with setup.',
+    ],
   ]) {
     const h = harness(t)
     const { enableScript, enableEnded } = linuxPaths(join(h.home, '..'))
@@ -728,7 +733,10 @@ test('two at once: it ends at the first that needs the agent, and says what goes
 
   const result = { kind: 'error', reason: 'The disk is full.', fixes: [] }
   const setup = await wait(h, () => job(h, 'start', { kind: 'start' }, { result }), at)
-  assert.match(setup.data.message, /^Starting Kovo failed: The disk is full\. .*Not over yet: the scan/)
+  assert.match(
+    setup.data.message,
+    /^Starting Kovo failed: The disk is full\. .*Not over yet: the scan/,
+  )
   assert.equal(setup.data.next.command, SETUP)
   assert.equal(setup.envelope.remediation.at(-1).command, WAIT)
 })

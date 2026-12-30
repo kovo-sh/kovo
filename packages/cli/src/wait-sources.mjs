@@ -159,6 +159,8 @@ function scanSource(ctx, flags, home) {
   let latest = []
   /** @type {{ code: string, message: string }[]} */
   let warnings = []
+  /** The server has answered this wait before. */
+  let answered = false
 
   /** @param {string} runId @param {boolean} isCutOff @param {Set<string>} seen @returns {Promise<(Going | Over)[]>} */
   const lookAt = async (conn, runId, isCutOff, seen) => {
@@ -200,10 +202,12 @@ function scanSource(ctx, flags, home) {
       if (conn.token === undefined) return []
       const mine = [...seen].filter(id => id.startsWith('scan:')).map(id => id.slice('scan:'.length))
       try {
-        const cutOff = look === 0 ? cutOffScans(home, conn.url) : []
+        const cutOff = answered ? [] : cutOffScans(home, conn.url)
         const open = activeRuns(await listWorkspace(ctx, conn)).map(({ id }) => id)
         const all = [...new Set([...mine, ...open, ...cutOff])]
         latest = (await Promise.all(all.map(runId => lookAt(conn, runId, cutOff.includes(runId), seen)))).flat()
+        answered = true
+        warnings = []
       } catch (error) {
         if (!(error instanceof CliError)) throw error
         if (mine.length > 0 && !isServerGone(error)) throw error
