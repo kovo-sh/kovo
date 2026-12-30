@@ -558,7 +558,7 @@ describe('a queued export binds the job its response names, and only that job', 
       unbound({ jobId: 318 }, feed, linked(`<${feed}>${params}`))
       unbound({ status: 'queued' }, `/api/jobs/${JOB}`, linked(`</api/jobs/${JOB}>${params}`))
     }
-    for (const rel of ['monitor', 'status', 'self', 'canonical', '"alternate MONITOR"', 'job'])
+    for (const rel of ['monitor', 'status', 'self', 'canonical', '"alternate MONITOR"'])
       bound({ status: 'queued' }, `/api/jobs/${JOB}`, linked(`</api/jobs/${JOB}>; rel=${rel}`))
   })
 
@@ -624,6 +624,65 @@ describe('a queued export binds the job its response names, and only that job', 
   })
 })
 
+describe('an id beside another carrier of the job names no job', () => {
+  const JOB = '3f9c2a71-5d4b-4e8a-b6c0-1e7d9f2a4c58'
+  const TRACE = 'c84e1b06-92d7-4a3f-8e15-6b0f7d2a9c31'
+  const REAL = '/api/export-jobs/318'
+  const unbound = (body: object, poll: string, headers: Record<string, string> = {}): void =>
+    rejects(
+      queued(JSON.stringify(body), poll, {
+        trigger: { responseHeaders: { ...JSON_CT, ...headers } },
+      }),
+      'export_job_unbound',
+      `${JSON.stringify(body)} ${JSON.stringify(headers)} ${poll}`,
+    )
+  const bound = (body: object, poll: string): void =>
+    confirms(queued(JSON.stringify(body), poll), `${JSON.stringify(body)} ${poll}`)
+
+  it('a header or a body link that names another job outvotes an unrelated id field', () => {
+    const poll = '/api/export-jobs/5'
+    for (const body of [{ batchId: 5 }, { id: 5 }])
+      for (const headers of [
+        { location: REAL },
+        { location: `http://other.unit.test${REAL}` },
+        { 'content-location': REAL },
+        { link: `<${REAL}>; rel="monitor"` },
+        { link: `<${REAL}>; rel="related"` },
+      ] as Record<string, string>[])
+        unbound(body, poll, headers)
+    unbound({ batchId: 5, statusUrl: REAL }, poll)
+    unbound({ id: 5, statusUrl: `${ORIGIN}${REAL}` }, poll)
+    unbound({ traceId: TRACE, statusUrl: REAL }, `/api/export-jobs/${TRACE}`)
+    bound({ batchId: 5 }, poll)
+    bound({ id: 5, statusUrl: poll }, poll)
+  })
+
+  it('a Link relation that is only the polled collection word names no job', () => {
+    const link = '</api/collections/1>; rel="collection"'
+    unbound({ jobId: 318 }, '/api/collections/1', { link, location: REAL })
+    unbound({ status: 'queued' }, '/api/collections/1', { link })
+  })
+
+  it('every spelling of the job id key outvotes a trace id beside it', () => {
+    for (const key of ['job_uuid', 'jobUuid', 'jobUid', 'jobGuid', 'jobuuid', 'exportJobUuid']) {
+      unbound({ [key]: JOB, trace_id: TRACE }, `/api/jobs/${TRACE}`)
+      bound(
+        { [key]: JOB, trace_id: TRACE },
+        `/api/${key === 'exportJobUuid' ? 'export-' : ''}jobs/${JOB}`,
+      )
+    }
+    unbound({ jobNumber: 318, trace_id: TRACE }, `/api/jobs/${TRACE}`)
+    bound({ menuId: JOB, trace_id: TRACE }, `/api/menus/${JOB}`)
+  })
+
+  it('a checksum of the job beside its bare id names no job', () => {
+    for (const id of [JOB, 318]) {
+      unbound({ id, jobChecksum: TRACE }, `/api/jobs/${TRACE}`)
+      bound({ id, jobChecksum: TRACE }, `/api/jobs/${id}`)
+    }
+  })
+})
+
 describe('an untagged probe custody fails closed', () => {
   it('never reads the scope of a custody that names no kind', () => {
     const req = sync()
@@ -656,6 +715,7 @@ for (const [id, side] of [
   ['r305-k1-export-names-job-id-json-numeral-fp', 'fp'],
   ['r305-k1-export-names-job-id-type-beside-id-fp', 'fp'],
   ['r305-k1-export-r5-job-carrier-fp', 'fp'],
+  ['r305-k1-export-r5-rival-carrier-fp', 'fp'],
 ] as const) {
   const corpus = JSON.parse(
     readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),

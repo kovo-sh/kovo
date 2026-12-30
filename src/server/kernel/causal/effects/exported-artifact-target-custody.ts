@@ -562,6 +562,8 @@ interface JobCarriers {
   /** Its `Content-Location` and `Link` headers' links, and those headers' values on every `prior` response. */
   readonly linked: readonly HeaderLink[]
   readonly priorLinks: readonly string[]
+  /** Every address its `Location`, `Content-Location` and `Link` headers name, whatever the origin or relation. */
+  readonly addressed: readonly string[]
   /** Ids of existing resources the export was asked about (`/records/42/export`): echoed back, they are no new job. */
   readonly asked: ReadonlySet<string>
   readonly body:
@@ -570,10 +572,11 @@ interface JobCarriers {
 }
 
 const isUpper = (c: number): boolean => c >= 65 && c <= 90
-/** The resource a key's name speaks of: `jobId`, `job_id` and `job` are all `job`; a bare `id` is `''`. */
-function keyNoun(key: string): string {
+/** The resource a key's name may speak of: `jobId`, `job_uuid` and `job` all name a `job`; a bare `id` names `''`. */
+function keyNouns(key: string, decimal: boolean): string[] {
   const name = runsOf(key).join('').toLowerCase()
-  return name.endsWith('id') ? name.slice(0, -2) : name
+  const lengths = idWordLengths(name, decimal)
+  return lengths.length === 0 ? [name] : lengths.map(length => name.slice(0, -length))
 }
 /** The lengths of the identifier word `key` ends in: `id`, or, for an opaque value, `uid`, `uuid` and `guid` too. */
 function idWordLengths(key: string, decimal: boolean): number[] {
@@ -602,7 +605,7 @@ const opensWithNoun = (slot: JobSlot, key: string): boolean =>
   [...key].some((_, i) => {
     const c = key.charCodeAt(i)
     const wordEnds = !asciiAlnum(c) || (isUpper(c) && !isUpper(key.charCodeAt(i - 1)))
-    return i > 0 && wordEnds && slot.nouns.has(keyNoun(key.slice(0, i)))
+    return i > 0 && wordEnds && namesNoun(slot, key.slice(0, i))
   })
 /** The singular names of a collection segment: `export-jobs` holds an `exportjob`, or a `job` (never the count `jobs`). */
 function collectionNouns(segment: string | undefined): string[] {
@@ -641,7 +644,10 @@ function jobSlots(p: FactEvidenceProjection, job: CustodyArm): JobSlot[] | null 
     ),
     ...pairs.value.flatMap(([key, value]) =>
       slotIds(value).map(id =>
-        slot(id, { kind: 'query', key }, [keyNoun(key), ...collectionNouns(segments.at(-1))]),
+        slot(id, { kind: 'query', key }, [
+          ...keyNouns(key, false),
+          ...collectionNouns(segments.at(-1)),
+        ]),
       ),
     ),
   ]
@@ -740,13 +746,16 @@ function jobCarriers(
   const to = locations.length === 1 ? URL.parse(locations[0]!, from) : null
   const scalars = keyedScalars(text)
   const seen = prior.map(arm => linkHeaders(p, arm))
+  if (linkHeaders(p, trigger) === null) return null
+  const links = headerLinks(p, trigger)
   // An unreadable earlier link header may have shown the id: no link header then names a fresh one.
   return {
     from,
     target,
     located: to !== null && to.origin === target.origin ? to : null,
-    linked: seen.includes(null) ? [] : headerLinks(p, trigger),
+    linked: seen.includes(null) ? [] : links,
     priorLinks: seen.flatMap(v => (v === null ? [] : [...v.at, ...v.links])),
+    addressed: [...locations, ...links.map(l => l.href)].map(v => URL.parse(v, from)?.href ?? v),
     asked: askedIds(p, trigger, prior),
     body: scalars === null ? { kind: 'text', text } : { kind: 'json', scalars },
   }
@@ -787,13 +796,13 @@ function linkNames(c: JobCarriers, slot: JobSlot, value: string): boolean {
   if (named === null || polled === null || held === undefined) return false
   return slotIds(held).includes(slot.id) && polled.slice(0, index).every((s, i) => s === named[i])
 }
-const namesNoun = (slot: JobSlot, key: string): boolean => slot.nouns.has(keyNoun(key))
+const namesNoun = (slot: JobSlot, key: string, decimal = slot.decimal): boolean =>
+  keyNouns(key, decimal).some(noun => slot.nouns.has(noun))
 /** Registered relations (RFC 5989, 6596, 8288, 8631) by which an accepted export links the job it answers for. */
 // @syntactic-regex: rfc RFC 8288 §2.1.1 registered relation types (RFC 5989 `monitor`, RFC 8631 `status`)
 const JOB_LINK_RELS: ReadonlySet<string> = new Set(['status', 'monitor', 'self', 'canonical'])
-/** A header link's relation speaks of the job: a status relation or the slot's own noun, never `alternate` or none. */
-const linksJob = (slot: JobSlot, link: HeaderLink): boolean =>
-  link.rels.some(rel => JOB_LINK_RELS.has(rel) || namesNoun(slot, rel))
+/** A header link's relation speaks of the job: never `alternate`, `collection` or none. */
+const linksJob = (link: HeaderLink): boolean => link.rels.some(rel => JOB_LINK_RELS.has(rel))
 /** The links a text or HTML body spells to the poll's path with a query, their `&amp;` read as `&`. */
 function textQueryLinks(c: JobCarriers, text: string): string[] {
   const { origin, pathname } = c.target
@@ -809,8 +818,7 @@ function textQueryLinks(c: JobCarriers, text: string): string[] {
 function namesResource(c: JobCarriers, slot: JobSlot): boolean {
   if (locationNames(c, slot)) return true
   const linkedBefore = c.priorLinks.some(v => textCarriesPercentDecoded(v, slot.id) !== false)
-  if (!linkedBefore && c.linked.some(l => linksJob(slot, l) && linkNames(c, slot, l.href)))
-    return true
+  if (!linkedBefore && c.linked.some(l => linksJob(l) && linkNames(c, slot, l.href))) return true
   if (c.body.kind === 'json')
     return c.body.scalars.some(
       s =>
@@ -839,28 +847,36 @@ function heldIds(c: JobCarriers, slot: JobSlot, value: string): string[] {
 }
 /** The scalar holds another id than the slot's, beyond an echo of the export's own route or of a record it asked about. */
 function holdsRivalId(c: JobCarriers, slot: JobSlot, value: string): boolean {
-  if (value.startsWith('/') && URL.parse(value, c.from)?.href === c.from.href) return false
+  if (value.includes('/') && URL.parse(value, c.from)?.href === c.from.href) return false
   const ids = heldIds(c, slot, value)
   return !ids.includes(slot.id) && ids.some(id => !c.asked.has(id))
 }
+/** The key could itself name a job: it is an id key, the document itself, or speaks of the slot's noun (`jobNumber`). */
+function mayNameJob(slot: JobSlot, key: string): boolean {
+  if (key === '' || isIdKey(key, false)) return true
+  const name = runsOf(key).join('').toLowerCase()
+  return [...slot.nouns].some(noun => name.includes(noun))
+}
 /**
- * The response names the id under a bare `id`, another resource's `id` key (`taskId` for `/jobs/<id>`), an opaque id
- * under a key that opens with the slot's noun (`jobKey`), or is nothing but the opaque id. Never once a key of the slot's
- * own noun holds another id (`{"jobId": <uuid>, "batchId": 5}` for `/jobs/5`); and a bare `id` that holds another one is
- * the job, so an id key beside it (`traceId`) names something else.
+ * No carrier names the id as the polled resource, yet the response names no other job. A bare `id` is the response's own
+ * unless a link, a header or a key of the slot's noun holds another id. Any weaker name (another resource's id key, as
+ * `taskId` for `/jobs/<id>`; an opaque `jobKey`; a body that is nothing but the id) counts only while no carrier at all
+ * holds another id: beside one, it may be a trace, a batch or a checksum.
  */
 function namesBareId(c: JobCarriers, slot: JobSlot): boolean {
   if (slot.decimal && slot.at.kind === 'query') return false
+  if (c.addressed.some(v => holdsRivalId(c, slot, v))) return false
   if (c.body.kind === 'text') return !slot.decimal && c.body.text.trim() === slot.id
   const { scalars } = c.body
   const rivals = scalars.filter(s => holdsRivalId(c, slot, s.value))
-  if (rivals.some(s => namesNoun(slot, s.key))) return false
-  const describedElsewhere = rivals.some(s => isBareIdKey(s.key))
-  return scalars.some(({ key, value }) => {
-    if (value !== slot.id) return false
-    if (isIdKey(key, slot.decimal)) return isBareIdKey(key) || !describedElsewhere
-    return !slot.decimal && (key === '' || opensWithNoun(slot, key))
-  })
+  if (rivals.some(s => s.value.includes('/') || namesNoun(slot, s.key, false))) return false
+  const named = scalars.filter(s => s.value === slot.id)
+  if (named.some(s => isBareIdKey(s.key) && isIdKey(s.key, slot.decimal))) return true
+  if (rivals.some(s => mayNameJob(slot, s.key))) return false
+  return named.some(
+    ({ key }) =>
+      isIdKey(key, slot.decimal) || (!slot.decimal && (key === '' || opensWithNoun(slot, key))),
+  )
 }
 
 /**
