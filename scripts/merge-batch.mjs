@@ -102,12 +102,13 @@ import { createCycleLanding, MERGE_HOOK_ENV_KEYS, resolveBatchPush, withCycleLan
 import { adaptiveCeiling, batchPassRate, ceilingSoloSlots } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
-import { defaultBisectHosts, defaultSoloFanoutHosts, localGateState, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
+import { defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate } from './lib/merge-batch-default-gate.mts'
+import { localGateState } from './lib/merge-local-gate-state.mts'
 export { DEFAULT_GATE_CMD, USAGE, buildReusable, fastForward, formatTable, parseArgs, runPostLandingHooks }
 export { isWaivedRedLock, snapshotRedLock } from './lib/merge-batch-red-waiver.mts'
 // Default gate + its pool placement: lib/merge-batch-default-gate.mts (re-exported: one public surface).
 export { HEADLESS_RESCUE_MIN_RATIO, REMOTE_UNREACHABLE, defaultBisectHosts, defaultSoloFanoutHosts, makeDefaultGate,
-  localGateState, pickBisectNodes, pickPoolHost, pickSoloFanoutNodes, placeHeadlessRescue, releasePoolLease,
+  pickBisectNodes, pickPoolHost, pickSoloFanoutNodes, placeHeadlessRescue, releasePoolLease,
   resolveBisectHosts, selectHeadlessRescue } from './lib/merge-batch-default-gate.mts'
 
 // Every sharded gate's lane + start placement feed the speculative overlap guard (no speculation beside a full-lane
@@ -333,7 +334,7 @@ export async function runQueuedBatch(o, deps = {}, queueOpts = {}) {
     redLockPath: join(stateDir, 'main-red.lock'), pollMs, codeFreshness: processCodeFreshness, ...deps.speculative,
     recordCriticalLane: (rec) => { if (!o.dryRun) writeCriticalLaneRecord(stateDir, rec) } }, landing)
   const picker = soloHostPicker(deps, o.remoteGate || 'auto'), configured = picker === defaultSoloFanoutHosts ? probeGatePool : null
-  const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(), log: settle.log }) // ceiling
+  const soloSlots = await ceilingSoloSlots({ configured, soloHosts: picker, localGate: localGateState(repo), log: settle.log }) // ceiling
   const trainQueueFile = queueOpts.file || queuePath() // the claims a publish re-reads, notes and settles
   const s = await runSpeculativeBatches({ ...o, repo, base, trainQueueFile }, deps, { ...queueOpts, soloSlots }, io)
   return s || { base, dryRun: !!o.dryRun, gateCalls: 0, landings: 0, elapsedMs: 0, results: [], merged: [], failed: [],
