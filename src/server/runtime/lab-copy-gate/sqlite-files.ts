@@ -131,7 +131,7 @@ export async function sqliteFilesNow(
  * Whether the settings of an app name a journal mode of SQLite under which a write that is cut off leaves a file nobody can
  * put right (`OFF`, `MEMORY`). No file says so, and neither does this when the app sets the mode in its code.
  */
-export function namesUnsafeJournal({ env, config }: Original): boolean {
+export function namesUnsafeJournal({ env, config }: Pick<Original, 'env' | 'config'>): boolean {
   const settings = [
     ...[...env].map(([key, value]) => `${key}=${value}`),
     ...[config.Entrypoint, config.Cmd].flatMap(asList).map(String),

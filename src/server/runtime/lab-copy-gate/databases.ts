@@ -477,7 +477,7 @@ console.log(checked(process.argv[1]))`
 
 /** What SQLite says of the database at `file` in a reader container. */
 export async function sqliteCheckOf(
-  engine: Engine,
+  engine: Pick<Engine, 'exec'>,
   reader: string,
   file: string,
   signal: AbortSignal,
