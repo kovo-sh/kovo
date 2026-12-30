@@ -55,6 +55,9 @@ export const PERSON_WORDS = Object.freeze([
   ['only if the user wants that', 'only if you want that'],
   ['would be committed. Ask the user to run', 'would be committed. Run'],
   ['If it is a part of the app, the user can turn off', 'If it is a part of the app, you can turn off'],
+  ['also one whose index is missing. Leave it out and tell the user', 'also one whose index is missing. Leave it out'],
+  ['If the repo has none, ask the user for the text (Firebase console, Firestore, Rules) and save it there',
+    'If the repo has none, copy the text from the Firebase console (Firestore, Rules) and save it there'],
   ['Leave "google" out and tell the user that sign-in with Google is not tested',
     'Leave "google" out: sign-in with Google is not tested then'],
 
