@@ -1,6 +1,17 @@
-/** A `testsOnly` registry node is invisible to every `loadPoolConfig` caller that does not ask for it by name. */
+/**
+ * Registry flags that keep a node out of placement. `testsOnly`: invisible to every `loadPoolConfig` caller that does
+ * not ask for it by name. `gateDisabled`: configured gate-pool capacity (lib/pool-gate-capacity.mts) never counts the
+ * node: it refuses every gate-class job (pool-profiles `node_gate_disabled`), so counting it as a solo slot sizes the
+ * adaptive merge batch too large. It is reported as a `gate_disabled` exclusion.
+ */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import {
+  computeConfiguredGatePoolCapacity,
+  mergeGateSlotProfile,
+  type GateNodeProbe,
+  type GateRegistryNode,
+} from '../scripts/lib/pool-gate-capacity.mts'
 import { loadPoolConfig, PoolConfigError } from '../scripts/lib/pool-registry.mts'
 
 const warnings: string[] = []
@@ -94,4 +105,48 @@ test('every other node normalizes exactly as before, with no new keys', () => {
   ]
   assert.deepEqual(load(OTHERS), expected)
   assert.deepEqual(load([...OTHERS, MAC]), expected)
+})
+
+const remote = (name: string, extra: Partial<GateRegistryNode> = {}): GateRegistryNode => ({
+  name,
+  local: false,
+  interactive: false,
+  disabled: false,
+  ...extra,
+})
+const online = (name: string): GateNodeProbe => ({
+  name,
+  reachability: 'online',
+  nproc: 64,
+  caps: new Set(['claude', 'docker', 'kvm']),
+})
+
+test('a gateDisabled node is excluded from gate nodes, solo slots and gate cores', () => {
+  const gate = mergeGateSlotProfile()
+  const probes = ['a', 'b', 'slow'].map(online)
+  const withSlow = computeConfiguredGatePoolCapacity({
+    nodes: [remote('a'), remote('b'), remote('slow', { gateDisabled: true })],
+    probes,
+    gate,
+  })
+  const without = computeConfiguredGatePoolCapacity({
+    nodes: [remote('a'), remote('b')],
+    probes,
+    gate,
+  })
+  assert.deepEqual(withSlow.onlineGateNodeNames, ['a', 'b'])
+  assert.equal(withSlow.configuredSoloSlots, 2)
+  assert.equal(withSlow.configuredGateNodes, without.configuredGateNodes)
+  assert.equal(withSlow.configuredGateCores, without.configuredGateCores)
+  assert.deepEqual(withSlow.excludedNodes, [{ name: 'slow', reason: 'gate_disabled' }])
+})
+
+test('gateDisabled: false still counts the node', () => {
+  const cap = computeConfiguredGatePoolCapacity({
+    nodes: [remote('a', { gateDisabled: false })],
+    probes: [online('a')],
+    gate: mergeGateSlotProfile(),
+  })
+  assert.deepEqual(cap.onlineGateNodeNames, ['a'])
+  assert.deepEqual(cap.excludedNodes, [])
 })
