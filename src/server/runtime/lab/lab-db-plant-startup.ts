@@ -7,7 +7,8 @@
  *   1. Lab DB containers come from the compose project's container metadata, plus the DB containers its env names by a
  *      DNS alias on a shared network (`lab-db-anchor.ts`; engine image env contract, each key also via its
  *      `<KEY>_FILE` secret confined to a read-only `/run/*` mount; SQLite from the files found in the container's
- *      writable mounts / working directory or where its env names one: `lab-db-discovery.ts`); a candidate counts only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
+ *      writable mounts / working directory or where its env names one: `lab-db-discovery.ts`); a candidate counts
+ *      only once the engine catalog introspects. A Postgres server whose `POSTGRES_DB` plants no row is planted in its
  *      other catalog databases. Identity lookups and owned inserts are batched (`lab-db-plant-identity.ts`).
  *   2. A persona's identity row is the ONE row of an FK-referenced table whose text cell (or primary key) exactly equals
  *      one of the persona's own attested values (login email, verified principal id); an ambiguous value is

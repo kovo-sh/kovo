@@ -12,7 +12,8 @@
  * the read, nor relabels a verified database's `row_absent` locate answer (a refused location arms nothing either
  * way). A located row names its database (`plantIndex`), and `capturePlant` reads a bracket there.
  * Only a settled discovery is kept: a failed one, or a provisional one (a transient gap: a neighbour that exited mid-inspect, a server still starting), is retried by the next read, which introspects only what
- * is not verified yet. So is one with a SQLite file still to come (`file_awaited`), which refuses nothing. A verified database keeps its catalog and its `plantIndex` for the run. The port never throws: every failure is a typed
+ * is not verified yet. So is one with a SQLite file still to come (`file_awaited`), which refuses nothing.
+ * A verified database keeps its catalog and its `plantIndex` for the run. The port never throws: every failure is a typed
  * refusal, and a `database_unverified` location names its cause (`detail`). D3's key-scoped locate and grant scan span
  * every verified database holding a table (`everyPlant`), so a multi-database lab answers them; a skipped candidate
  * refuses both, since the second addressed row, or the grant, may sit there.
