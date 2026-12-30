@@ -340,7 +340,9 @@ test('corroborateDeath: every same-carrier, never-public, other GET of the perso
       ...{ liveness: templates, witnesses, lastAliveProbeAt, gate },
       attribution: new PersonaDeathAttribution(),
     }
-    const dead = await corroborateDeath(stores, x, liveness, h.host)
+    const suspected = { liveness, verdict: 'dead' } as const
+    const decision = await corroborateDeath(stores, x, suspected, 'every_page', h.host)
+    const dead = decision.kind === 'dead'
     const aliveAt = lastAliveProbeAt.get('run\0m')
     const template = templates.get('run\0m')?.template
     const refused = witnesses
@@ -423,7 +425,10 @@ async function walk(
     ...{ liveness: templates, witnesses, lastAliveProbeAt: new Map<string, number>() },
     ...{ gate: new PersonaLivenessGate(), attribution: new PersonaDeathAttribution() },
   }
-  const dead = await corroborateDeath(stores, x, livenessOf(x), { ...host, probe, callerAborted })
+  const suspected = { liveness: livenessOf(x), verdict: 'dead' } as const
+  const probing = { ...host, probe, callerAborted }
+  const decision = await corroborateDeath(stores, x, suspected, 'every_page', probing)
+  const dead = decision.kind === 'dead'
   const refused = witnesses.candidatesFor('run\0m').filter(w => w.status === 'refused').length
   const template = templates.get('run\0m')?.template
   return { dead, waves, widths: waves.map(w => w.length), events, refused, template }
