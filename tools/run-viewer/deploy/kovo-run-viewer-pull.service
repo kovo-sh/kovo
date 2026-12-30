@@ -8,7 +8,7 @@ Type=oneshot
 WorkingDirectory=@REPO@
 # The roots, staging folder and checkout are the workers' own; ~ is the home folder there.
 ExecStart="@NODE@" tools/run-viewer/collect/pull-sweep.mts --workers "@WORKERS@" --roots "@ROOTS@" --dest "@DEST@" \
-  --staging "@STAGING@" --min-free-gb "@MIN_FREE_GB@" --remote-repo "@REMOTE_REPO@"@WORKER_REPO_FLAGS@@WARN_FLAGS@
+  --staging "@STAGING@" --min-free-gb "@MIN_FREE_GB@" --remote-repo "@REMOTE_REPO@"@WORKER_REPO_FLAGS@
 UMask=0077
 NoNewPrivileges=yes
 Nice=10
