@@ -1,0 +1,430 @@
+/**
+ * The path of a pre-queue test shard on a macOS pool node: the ssh probe and its exit-code proof, the shard receipt, the
+ * worktree and temp-folder clean-up, the priority lane and the CPU readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
+ * `df` and `uname` answer with output in the form macOS prints, and `lsof` tells the real folders of this host's
+ * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
+ */
+import assert from 'node:assert/strict'
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { hostSystem, macCpuTimes } from '../scripts/lib/host-counters.mts'
+import { BOOT_ID_SH } from '../scripts/lib/node-boot-identity.mts'
+import { classifyRemoteExecEnd } from '../scripts/lib/pool-exec-exit.mts'
+import { probeRemote, REMOTE_PROBE_SCRIPT, type SshExec } from '../scripts/lib/pool-node-probe.mts'
+import { remoteWorktreeLifecycle } from '../scripts/lib/pool-remote-run.mts'
+import { shardVerdict } from '../scripts/lib/pre-enqueue-tree-result.mts'
+import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
+
+const ROOT = new URL('..', import.meta.url).pathname
+const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts/lib', name)).href
+
+const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               12345.
+Pages active:                            303094.
+Pages inactive:                          301325.
+Pages speculative:                          966.
+Pages throttled:                              0.
+Pages wired down:                        137302.
+Pages purgeable:                           4480.
+"Translation faults":                 468213221.
+Pages copy-on-write:                   11222333.
+File-backed pages:                       120000.
+`
+const AVAIL_KB = ((12345 + 301325 + 966 + 4480) * 16384) / 1024
+const BOOT_UUID = '5C2D7A10-93B4-4E0E-9C1A-0F6E4B7D2A11'
+const SYSCTL: Readonly<Record<string, string>> = {
+  'vm.loadavg': '{ 2.31 2.10 1.98 }',
+  'hw.ncpu': '10',
+  'hw.memsize': '17179869184',
+  'kern.bootsessionuuid': BOOT_UUID,
+  'kern.boottime': '{ sec = 1767000000, usec = 123456 } Mon Dec 29 09:20:00 2025',
+}
+/** `ps -o pid= -o ppid= -o pgid= -o stat= -o etime= -o args=`: a fresh gate, a settled tsc, a login shell, a zombie. */
+const PS_PROBE = `    1     0     1 Ss   12-03:04:05 /sbin/launchd
+  501     1   501 S          00:09 bash scripts/worker-gate.sh
+  777     1   777 R+   01-02:03:04 node /opt/x/tsc -p .
+  800     1   800 Ss      02:03:04 -bash
+  900   800   900 Z              - (node)
+`
+const DF = `Filesystem   1024-blocks      Used Available Capacity  Mounted on
+/dev/disk3s5   482797652 201234567 250000000    45%    /System/Volumes/Data
+`
+
+type Shims = Readonly<Record<string, string>>
+const cat = (text: string) => `cat <<'__EOF__'\n${text.trimEnd()}\n__EOF__`
+const sysctlShim = (over: Shims = {}) =>
+  `[ "$1" = -n ] || exit 64\ncase "$2" in\n${Object.entries({ ...SYSCTL, ...over })
+    .map(([k, v]) => `${k}) ${v === '' ? 'exit 1' : `echo '${v}'`};;`)
+    .join('\n')}\n*) exit 1;; esac`
+const MAC: Shims = {
+  uname: 'case "$1" in -m) echo arm64;; *) echo Darwin;; esac',
+  sysctl: sysctlShim(),
+  vm_stat: cat(VM_STAT),
+  ps: cat(PS_PROBE),
+  df: cat(DF),
+}
+
+function scratch(t: TestContext): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-mac-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  return dir
+}
+/** A PATH with `shims` first. */
+function shimPath(t: TestContext, shims: Shims): string {
+  const bin = join(scratch(t), 'bin')
+  mkdirSync(bin)
+  for (const [name, body] of Object.entries(shims)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
+    chmodSync(join(bin, name), 0o755)
+  }
+  return `${bin}:${process.env.PATH}`
+}
+/** Module that makes a node process take the macOS side. */
+function darwinPreload(t: TestContext): string {
+  const file = join(scratch(t), 'darwin.cjs')
+  writeFileSync(file, `Object.defineProperty(process, 'platform', { value: 'darwin' })\n`)
+  return file
+}
+
+/** Probe a node whose ssh runs the real script here; `exit` rewrites the code ssh reports. */
+async function probe(t: TestContext, shims: Shims, exit = (code: number | null) => code) {
+  const env = { HOME: scratch(t), PATH: shimPath(t, shims) }
+  const exec: SshExec = async (_host, script) => {
+    const r = spawnSync('sh', ['-c', script], { encoding: 'utf8', env })
+    const code = exit(r.status)
+    return { code, stdout: r.stdout, ...(code === 0 ? {} : { error: `exit_${code}` }) }
+  }
+  return probeRemote({ name: 'mac-1', host: 'mac-1' } as never, { exec })
+}
+const offline = async (t: TestContext, shims: Shims, exit?: (code: number | null) => number) => {
+  const n = await probe(t, shims, exit)
+  return n.online ? 'online' : n.offlineReason
+}
+
+test('a Mac probe reads load, cores, memory, disk and processes', async t => {
+  const n = await probe(t, MAC)
+  assert.ok(n.online, JSON.stringify(n))
+  assert.deepEqual([n.load1, n.load5, n.nproc], [2.31, 2.1, 10])
+  assert.deepEqual([n.memTotalKb, n.memAvailKb], [16 * 1024 * 1024, AVAIL_KB])
+  assert.equal(n.diskAvailGb, Math.round((250000000 / 1024 / 1024) * 10) / 10)
+  assert.equal(n.hasKvm, false)
+  assert.ok(n.heavyProcs && 'gate' in n.heavyProcs, JSON.stringify(n.heavyProcs))
+  const heavy = n.heavyProcs as unknown as {
+    total: number
+    kindCores: { gate: number; tsc: number }
+  }
+  assert.equal(heavy.total, 2)
+  // 9 s into the 45 s ramp from 8 to 2 cores; the day-old tsc is settled. An unread age would give the gate 2.
+  assert.deepEqual([heavy.kindCores.gate, heavy.kindCores.tsc], [6.8, 2])
+})
+
+test('a Mac whose ssh turns every exit code into 0, or into another one, is offline', async t => {
+  assert.equal(await offline(t, MAC, () => 0), 'ssh_exit_code_lost')
+  assert.equal(await offline(t, MAC, () => 1), 'exit_1')
+  // A failed read under the same ssh is still the lost code: that is what makes the node unusable.
+  assert.equal(await offline(t, { ...MAC, ps: 'exit 1' }, () => 0), 'ssh_exit_code_lost')
+})
+
+test('a Mac value that is missing or odd is an error, never a zero', async t => {
+  const cases: readonly (readonly [string, Shims])[] = [
+    ['mac_loadavg', { sysctl: sysctlShim({ 'vm.loadavg': '' }) }],
+    ['mac_loadavg', { sysctl: sysctlShim({ 'vm.loadavg': '{ 2,31 2,10 1,98 }' }) }],
+    ['mac_ncpu', { sysctl: sysctlShim({ 'hw.ncpu': '' }) }],
+    ['mac_memsize', { sysctl: sysctlShim({ 'hw.memsize': 'unknown' }) }],
+    ['mac_vm_stat', { vm_stat: 'exit 1' }],
+    ['mac_vm_stat', { vm_stat: cat(VM_STAT.replace(/Pages purgeable.*\n/, '')) }],
+    ['mac_vm_stat', { vm_stat: cat(VM_STAT.replace('page size of 16384 bytes', '')) }],
+    ['mac_vm_stat', { vm_stat: cat(VM_STAT.replace('301325', '301325000')) }],
+    ['mac_df', { df: 'exit 1' }],
+    ['ps_failed', { ps: 'exit 1' }],
+    ['ps_unreadable', { ps: 'exit 0' }],
+    ['ps_unreadable', { ps: cat(PS_PROBE.replace('00:09', 'soon')) }],
+  ]
+  for (const [reason, over] of cases)
+    assert.equal(await offline(t, { ...MAC, ...over }), reason, JSON.stringify(over))
+})
+
+test('a system that is neither is named, and a Linux probe keeps its line and exit 0', async t => {
+  assert.equal(
+    await offline(t, { ...MAC, uname: 'echo FreeBSD' }, c => c ?? 1),
+    'unsupported_system_FreeBSD',
+  )
+  assert.throws(() => hostSystem('freebsd'), /unsupported_system_freebsd/)
+  if (process.platform !== 'linux') return
+  const r = spawnSync('sh', ['-c', REMOTE_PROBE_SCRIPT], { encoding: 'utf8' })
+  assert.deepEqual([r.status, r.stdout.trim().split('\n').length], [0, 1], r.stdout)
+  assert.equal(await offline(t, {}), 'online')
+  assert.equal(await offline(t, { ps: 'exit 1' }), 'ps_failed')
+})
+
+test('a shard passes only on a receipt that agrees with the exit code', () => {
+  const files = ['tests/a.test.ts']
+  const stats = { elapsedMs: 1, selected: 1, deferredBuild: 0, selection: 's' }
+  const line = (o: object) => `PRE_ENQUEUE_RESULT ${JSON.stringify({ ...o, ...stats })}\n`
+  const pass = line({ ok: true, tsc: 'skipped:shard', ran: files })
+  const failure = { reason: 'fast-test', detail: 'd', failedFiles: files, firstError: 'e' }
+  const red = line({ ok: false, ...failure })
+  const kind = (status: number, out: string) => {
+    const v = shardVerdict(status, out, 'mac-1', files, true)
+    return v.kind === 'conclusive' ? v.value.ok : v.kind
+  }
+  assert.deepEqual([kind(0, pass), kind(1, red)], [true, false])
+  // The Tailscale fault: a red shard, or one that died before its receipt, behind exit 0.
+  assert.deepEqual([kind(0, red), kind(0, '')], ['inconclusive', 'inconclusive'])
+  // pool-exec: the read-back code decides, a contradicting ssh code is a transport fault.
+  assert.equal(classifyRemoteExecEnd(0, 1).kind, 'transport')
+  assert.equal(classifyRemoteExecEnd(0, null).kind, 'transport')
+})
+
+// --- clean-up on real processes -------------------------------------------------------------------------------
+
+/** lsof's `-F pn` answer for this user's real processes; `KOVO_HIDE_PID` is a process whose folder it cannot read. */
+const LSOF_JS = `
+const fs = require('node:fs')
+for (const pid of fs.readdirSync('/proc').filter(p => /^[0-9]+$/.test(p))) {
+  try {
+    if (fs.statSync('/proc/' + pid).uid !== process.getuid()) continue
+    const cwd = fs.readlinkSync('/proc/' + pid + '/cwd')
+    if (pid !== process.env.KOVO_HIDE_PID) console.log('p' + pid + '\\nfcwd\\nn' + cwd)
+  } catch {}
+}
+process.exitCode = 1`
+function cleanupShims(t: TestContext): Shims {
+  const node = `exec '${process.execPath}'`
+  const real = existsSync('/proc/self/cwd')
+  return {
+    node: `${node} -r '${darwinPreload(t)}' "$@"`,
+    sysctl: sysctlShim(),
+    ...(real ? { lsof: `${node} -e '${LSOF_JS.replaceAll("'", `'\\''`)}'` } : {}),
+  }
+}
+function sleeper(t: TestContext, cwd: string, script = 'exec sleep 300'): ChildProcess {
+  const child = spawn('sh', ['-c', script], { cwd, detached: true, stdio: 'ignore' })
+  t.after(() => {
+    if (child.exitCode === null && child.signalCode === null) process.kill(-child.pid!, 'SIGKILL')
+  })
+  return child
+}
+const ended = (c: ChildProcess) =>
+  c.signalCode !== null ? c.signalCode : new Promise(r => c.once('exit', (_, sig) => r(sig)))
+/** State letter of a live process (`T` = stopped), or '' when it is gone. */
+const state = (c: ChildProcess) =>
+  spawnSync('ps', ['-o', 'stat=', '-p', String(c.pid)], { encoding: 'utf8' }).stdout.trim()[0] ?? ''
+
+function dispose(t: TestContext, wt: string, shims: Shims) {
+  const script = `REMOTE_REPO=/nonexistent\n${remoteWorktreeLifecycle(75)}\nremote_worktree_dispose "$1" 1 0`
+  return spawnSync('sh', ['-c', script, 'sh', wt], {
+    encoding: 'utf8',
+    cwd: '/',
+    env: { ...process.env, PATH: shimPath(t, shims) },
+  })
+}
+
+test('the worktree clean-up kills strays in the worktree and leaves a sibling worktree alone', async t => {
+  const root = scratch(t)
+  const [wt, sibling] = [join(root, 'wt'), join(root, 'wt2')]
+  for (const d of [join(wt, 'sub'), sibling]) mkdirSync(d, { recursive: true })
+  const stray = sleeper(t, wt)
+  const deep = sleeper(t, join(wt, 'sub'))
+  const other = sleeper(t, sibling)
+  // One group with a member in each worktree: only the member inside may go.
+  const mixed = sleeper(t, sibling, `(cd '${wt}' && exec sleep 300) & echo $! > '${root}/in'; wait`)
+  while (!existsSync(join(root, 'in')) || readFileSync(join(root, 'in'), 'utf8') === '')
+    await new Promise(r => setTimeout(r, 5))
+  const r = dispose(t, wt, cleanupShims(t))
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stderr, /SIGKILLed 3 process\(es\)/)
+  assert.deepEqual(await Promise.all([ended(stray), ended(deep)]), ['SIGKILL', 'SIGKILL'])
+  assert.equal(state(other), 'S')
+  // The shell in the sibling saw its child die and ended by itself, not by a signal.
+  assert.equal(await ended(mixed), null)
+})
+
+test('a clean-up that cannot read the processes fails, and kills or stops nothing', async t => {
+  const wt = join(scratch(t), 'wt')
+  mkdirSync(wt)
+  const stray = sleeper(t, wt)
+  const shims = cleanupShims(t)
+  const answers: readonly (readonly [Shims, RegExp])[] = [
+    [{ lsof: 'exit 2' }, /lsof failed \(exit 2\)/],
+    [{ lsof: 'exit 1' }, /did not list this process/],
+    [{ lsof: 'echo lsof: odd' }, /unparseable lsof line/],
+    [{ ps: 'exit 1' }, /ps failed \(exit 1\)/],
+  ]
+  for (const [over, why] of answers) {
+    const r = dispose(t, wt, { ...shims, ...over })
+    assert.notEqual(r.status, 0)
+    assert.match(r.stderr, why)
+    assert.equal(state(stray), 'S')
+  }
+})
+
+test('the temp-folder clean-up on a Mac removes only folders it can prove dead', t => {
+  // Only the processes of this test: the host may run others whose folder nobody can read.
+  const ps = `shift; exec '${execFileSync('sh', ['-c', 'command -v ps'], { encoding: 'utf8' }).trim()}' "$@" -p "$PPID,$KOVO_PIDS"`
+  const shims = { ...cleanupShims(t), ps }
+  const root = scratch(t)
+  const boot = BOOT_UUID.toLowerCase()
+  const gone = spawnSync('true').pid
+  const make = (id: string, owner: string | null, mtimeSec = Date.now() / 1000 - 9000) => {
+    const dir = join(root, `kovo-remote-${id}`)
+    mkdirSync(dir)
+    if (owner !== null) writeFileSync(join(dir, 'kovo-owner'), `${owner}\n`)
+    utimesSync(dir, mtimeSec, mtimeSec)
+    return dir
+  }
+  const reset = () => {
+    for (const id of ['aaaaaa', 'bbbbbb', 'cccccc', 'dddddd', 'eeeeee', 'ffffff'])
+      rmSync(join(root, `kovo-remote-${id}`), { recursive: true, force: true })
+    return {
+      deadOwner: make('aaaaaa', `${boot} ${gone}`),
+      priorBoot: make('bbbbbb', `00000000-1111-2222-3333-444444444444 ${process.pid}`),
+      beforeBoot: make('cccccc', null, 1766000000),
+      liveOwner: make('dddddd', `${boot} ${process.pid}`),
+      noBootRead: make('eeeeee', `none ${gone}`),
+      inUse: make('ffffff', `${boot} ${gone}`),
+    }
+  }
+  const gc = (over: Shims = {}, env: NodeJS.ProcessEnv = {}) =>
+    spawnSync(
+      process.execPath,
+      ['-r', darwinPreload(t), '-e', REMOTE_TMP_GC_JS, '--', root, '7200000', '-'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, ...pids, ...env, PATH: shimPath(t, { ...shims, ...over }) },
+      },
+    )
+  const kept = (dirs: Readonly<Record<string, string>>) =>
+    Object.keys(dirs).filter(k => existsSync(dirs[k]!))
+
+  const dirs = reset()
+  const worker = sleeper(t, dirs.inUse)
+  const pids = { KOVO_PIDS: `${process.pid},${worker.pid}` }
+  const all = Object.keys(dirs)
+  // One process of this user without a readable folder: nobody can say what it uses.
+  if (process.platform === 'linux') {
+    const blind = gc({}, { KOVO_HIDE_PID: String(worker.pid) })
+    assert.equal(blind.status, 0, blind.stderr)
+    assert.match(blind.stdout, new RegExp(`every dir kept: .* pid ${worker.pid}\\n`))
+    assert.deepEqual(kept(dirs), all)
+  }
+  for (const over of [{ lsof: 'exit 2' }, { sysctl: 'exit 1' }, { ps: 'exit 1' }]) {
+    assert.notEqual(gc(over).status, 0)
+    assert.deepEqual(kept(dirs), all, JSON.stringify(over))
+  }
+  const r = gc()
+  assert.equal(r.status, 0, r.stderr)
+  assert.deepEqual(kept(dirs), ['liveOwner', 'noBootRead', 'inUse'], r.stdout)
+})
+
+test('the boot id of a Mac is its boot session, `none` when unreadable', t => {
+  // This host has a /proc boot id, so the read of it is pointed at a missing file.
+  const sh = BOOT_ID_SH.replace('/proc/sys', '/nonexistent')
+  const read = (sysctl: string) =>
+    execFileSync('sh', ['-c', `echo "${sh}"`], {
+      encoding: 'utf8',
+      env: { PATH: shimPath(t, { sysctl }) },
+    }).trim()
+  assert.deepEqual([read(sysctlShim()), read('exit 1')], [BOOT_UUID.toLowerCase(), 'none'])
+})
+
+// --- priority and CPU -----------------------------------------------------------------------------------------
+
+test('the lane on a Mac sets an absolute nice level and says what is unavailable', t => {
+  const log = join(scratch(t), 'renice.log')
+  const shims = { ps: 'echo " 5"', renice: `echo "$*" >> '${log}'` }
+  const path = shimPath(t, shims)
+  const dir = path.slice(0, path.indexOf(':'))
+  // Only what a Mac has: no ionice, no systemd-run.
+  const run = `PATH='${dir}'; . '${join(ROOT, 'scripts/lib/gate-priority-lane.sh')}'
+    gate_priority_nice_of 77; gate_priority_apply advisory 77; echo "$GATE_PRIORITY_LINE"
+    unset NODE_TEST_CONTEXT; gate_priority_scope_probe advisory; echo "$GATE_PRIORITY_CGROUP_LINE"`
+  // The `env` of the renice call is all the lane needs besides the shims.
+  writeFileSync(join(dir, 'env'), '#!/bin/sh\nshift 2\nexec "$@"\n')
+  chmodSync(join(dir, 'env'), 0o755)
+  const r = spawnSync('bash', ['-c', run], {
+    encoding: 'utf8',
+    env: { ...process.env, OSTYPE: 'darwin24' },
+  })
+  assert.deepEqual(r.stdout.trim().split('\n'), [
+    '5',
+    'GATE_PRIORITY lane=advisory nice=10 ionice=unchanged(ionice unavailable)',
+    'GATE_PRIORITY_CGROUP_UNAVAILABLE lane=advisory reason=systemd-run-missing',
+  ])
+  assert.equal(readFileSync(log, 'utf8'), '10 -p 77\n')
+})
+
+test('CPU times of a Mac come from os.cpus(), in the ticks /proc counts in', () => {
+  const core = (user: number, idle: number) => ({
+    model: 'Apple M4',
+    speed: 2400,
+    times: { user, nice: 0, sys: 500, idle, irq: 0 },
+  })
+  assert.deepEqual(macCpuTimes([core(1500, 8000), core(500, 9000)]), { busy: 300, total: 2000 })
+  assert.throws(() => macCpuTimes([]), /no CPU times/)
+})
+
+/** Run `code` in a process on the macOS side with `shims` first on its PATH. */
+function onMac(t: TestContext, shims: Shims, code: string, env: NodeJS.ProcessEnv = {}) {
+  const args = ['-r', darwinPreload(t), '--input-type=module', '-e', code]
+  return spawnSync(process.execPath, args, {
+    encoding: 'utf8',
+    env: { ...process.env, ...env, PATH: shimPath(t, shims) },
+  })
+}
+
+test('process trees on a Mac add up across calls, and an odd ps answer throws', t => {
+  const answers = scratch(t)
+  const table = (rows: string) => `  PID  PPID  PGID      TIME\n    1     0     1 123:45.67\n${rows}`
+  // The runner (10) loses child 11 (9 s) and starts 12; 11 comes back as a new process that burnt less.
+  writeFileSync(join(answers, '1'), table('   10     1    10   0:01.00\n   11    10    11   0:09.00\n'))
+  writeFileSync(join(answers, '2'), table('   10     1    10   0:01.50\n   12    10    12   0:02.00\n'))
+  writeFileSync(join(answers, '3'), table('   10     1    10   0:01.50\n   11    12    11   1:00.25\n   12    10    12   0:02.00\n'))
+  const ps = `read n < '${answers}/n'; echo $((n + 1)) > '${answers}/n'; cat "${answers}/$n"; echo "$PPID 1 $PPID 0:00.10"`
+  writeFileSync(join(answers, 'n'), '1\n')
+  const code = `const { procTreeTicks } = await import('${lib('proc-tree-cpu.mts')}')
+    console.log([1, 2, 3].map(() => procTreeTicks(new Set([10])).get(10)).join(' '))`
+  const r = onMac(t, { ps }, code)
+  assert.equal(r.stdout.trim(), '1000 1250 7275', r.stderr)
+  const odd = (answer: string) => onMac(t, { ps: answer }, code).stderr
+  assert.match(odd('exit 1'), /Command failed: ps/)
+  assert.match(odd('echo " PID TT"'), /unexpected ps header/)
+  assert.match(odd(cat(table('   10     1    10   soon\n'))), /unparseable ps row/)
+  assert.match(odd(cat(table(''))), /did not list this process/)
+})
+
+test('the live slot count on a Mac is measured, not taken from the load average', t => {
+  const script = `process.argv[1] = ''
+    const { main } = await import('${lib('dynamic-test-slots.mts')}')
+    process.exitCode = await main(['--requested', '4'])`
+  const r = onMac(t, {}, script, { KOVO_CACHE_DIR: scratch(t) })
+  assert.equal(r.status, 0, r.stderr)
+  const { source, hostPool } = JSON.parse(r.stdout)
+  assert.deepEqual([source, hostPool.source], ['proc-stat', 'proc-stat'])
+})
+
+test('a file on a Mac gets the plain wall limit, and the log says the waits are not known', t => {
+  const code = `const { watchStuckFile } = await import('${lib('fast-test-stuck-watch.mts')}')
+    watchStuckFile(process.pid, 100, stop => console.log(stop.text))`
+  // Neither ps nor lsof is asked: the answer is known without them.
+  const r = onMac(t, { ps: 'echo asked >&2; exit 1' }, code)
+  assert.equal(r.stdout, '0.1s wall cap\n')
+  assert.equal(
+    r.stderr,
+    'fast-test-stuck-watch: waits for a core not known here (macOS keeps none); counting plain wall time\n',
+  )
+})
