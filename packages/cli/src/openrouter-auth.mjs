@@ -15,6 +15,7 @@
 // the dashboard's own `saveModel` server function (authenticated `rpc.mjs` path). `openrouter-signin.mjs` keeps it until then.
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
+import { AGENT_GOES_ON } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
@@ -36,6 +37,8 @@ export const OPENROUTER_DEFAULT_PROFILE = Object.freeze({
 export const MIN_CREDIT_USD = 0.5
 /** Lifetime of the background sign-in listener (`openrouter-signin.mjs`). */
 export const SIGN_IN_TIMEOUT_MS = 15 * 60_000
+/** Why a sign-in is over that nobody used. */
+export const LINK_ENDED = 'The OpenRouter sign-in link ended before it was used.'
 const CALLBACK_PATH = '/callback'
 const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
 
@@ -54,7 +57,8 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  *   OPENROUTER_API_KEY was rejected: the next step is a new key typed into `command` by the user in their own terminal
  *   (never a localhost browser sign-in)
  * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked | ConnectRemote} ConnectResult
- * @typedef {{ kind: 'connected' } | { kind: 'failed', reason: string }} PageOutcome
+ * @typedef {{ kind: 'connected', agentWaits: boolean } | { kind: 'failed', reason: string }} PageOutcome `agentWaits`: a `kovo wait`
+ *   of the coding agent is there, which sees the key by itself
  * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
  *   (idempotent; a no-op for a piped or env key)
  * @typedef {{ kind: 'key', key: string, source: KeySource, answer: AnswerPage } | ConnectNeedsHuman | ConnectBlocked} KeyResult
@@ -129,7 +133,10 @@ const PAGE = (title, body) => `<!doctype html><meta charset="utf-8"><title>${tit
 /** Plain wording for the tab the user is looking at; `reason` is already redacted. @param {PageOutcome} outcome */
 export function callbackPage(outcome) {
   return outcome.kind === 'connected'
-    ? { title: 'Connected', body: 'Kovo is connected to OpenRouter. You can close this tab.' }
+    ? {
+        title: 'Connected',
+        body: `Kovo is connected to OpenRouter. You can close this tab.${outcome.agentWaits ? ` ${AGENT_GOES_ON}` : ''}`,
+      }
     : {
         title: 'Sign-in failed',
         body: `Kovo could not finish the OpenRouter sign-in: ${escapeHtml(outcome.reason)} `
@@ -193,9 +200,7 @@ export function waitForOAuthCode({ publishUrl, timeoutMs, authOrigin }) {
       authUrl.searchParams.set('code_challenge_method', 'S256')
       authUrl.searchParams.set('state', state)
       authUrl.searchParams.set('key_label', 'Kovo')
-      timer = setTimeout(() => finish(needsHuman('link_ended',
-        'The OpenRouter sign-in link ended before it was used.', RETRY_OAUTH,
-      )), timeoutMs)
+      timer = setTimeout(() => finish(needsHuman('link_ended', LINK_ENDED, RETRY_OAUTH)), timeoutMs)
       // The auth URL carries only public PKCE values, so it is safe to show.
       try {
         publishUrl(authUrl.href)
@@ -496,6 +501,7 @@ export async function connectOpenRouter(ctx, conn, options) {
   const result = await prepareOpenRouter(ctx, options)
   if (result.kind !== 'prepared') return result
   const saved = await saveOpenRouter(ctx, conn, result)
-  result.answer(saved.kind === 'ready' ? { kind: 'connected' } : { kind: 'failed', reason: saved.reason })
+  // No browser tab is open: only the background listener has one.
+  result.answer(saved.kind === 'ready' ? { kind: 'connected', agentWaits: false } : { kind: 'failed', reason: saved.reason })
   return saved
 }

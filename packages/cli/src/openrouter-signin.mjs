@@ -11,9 +11,12 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { agentWaits, WAIT_COMMAND } from './agent-wait.mjs'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
-import { isRemoteSession, keyPromptCommand, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
+import {
+  isRemoteSession, keyPromptCommand, LINK_ENDED, prepareOpenRouter, remoteKeySteps, saveOpenRouter, SIGN_IN_TIMEOUT_MS,
+} from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
@@ -110,12 +113,29 @@ export function listenerFailure(state) {
 }
 
 /**
+ * The background sign-in as it stands now: `waiting` only while its link can still be used. A listener writes how it ended and then
+ * exits, so what a gone one left is read once more. One that is gone without a word (the computer slept or restarted) left a link
+ * that has ended.
+ * @param {string} home @param {number} nowMs @returns {ListenerState | null}
+ */
+export function signInNow(home, nowMs) {
+  const open = state => state.kind === 'waiting' && nowMs < state.expiresAt && isPidAlive(state.pid)
+  const first = readSignInState(home)
+  if (first?.kind !== 'waiting' || open(first)) return first
+  const last = readSignInState(home)
+  if (last?.kind !== 'waiting' || open(last)) return last
+  const { pid, sink, expiresAt } = last
+  const at = new Date(expiresAt).toISOString()
+  return { kind: 'needs_human', pid, sink, stage: 'link_ended', at, reason: LINK_ENDED, action: '', url: null }
+}
+
+/**
  * `kovo status --json`: record a failure the listener published, without starting or stopping a listener.
  * @param {string} home @param {number} nowMs @returns {import('./setup-state.mjs').SetupState | null} the updated
  *   state, or null when there is no failure to report
  */
 export function recordListenerFailure(home, nowMs) {
-  const state = readSignInState(home)
+  const state = signInNow(home, nowMs)
   const failure = state && listenerFailure(state)
   return failure ? recordSignInFailure(home, failure, nowMs) : null
 }
@@ -206,6 +226,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     )
   /** The browser tab that delivered the code; it waits until the key is saved (or staged) or fails. */
   let answer = null
+  const connected = () => ({ kind: /** @type {const} */ ('connected'), agentWaits: agentWaits(home, 'model_key') })
   try {
     const prepared = await prepareOpenRouter(ctx, {
       openRouterOrigin: config.openRouterOrigin,
@@ -216,14 +237,14 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
     answer = prepared.answer
     if (sink === 'stage') {
       await stageModel(ctx, home, prepared)
-      answer({ kind: 'connected' })
+      answer(connected())
       return publish({ kind: 'staged' })
     }
     if (config.conn === null) throw new CliError('No Kovo server to save the OpenRouter key to.')
     const session = resolveConnection({ ...ctx, env: {} }, { home, url: config.conn.url })
     const saved = await saveOpenRouter(ctx, { ...session, origin: config.conn.origin }, prepared)
     if (saved.kind === 'ready') {
-      answer({ kind: 'connected' })
+      answer(connected())
       const { source, profileId, profileName, model, credit } = saved
       return publish({
         kind: 'saved',
@@ -261,7 +282,7 @@ export const waitingResult = (url, fresh) => ({
     ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later).`
     : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (sign up there if you ` +
       `have no account, or skip this now and add a key later). ${WHY}`,
-  action: `Sign in to OpenRouter and approve Kovo: ${url} Then run kovo setup --json again.`,
+  action: `Sign in to OpenRouter and approve Kovo: ${url} Then run ${WAIT_COMMAND}.`,
   url,
 })
 
@@ -336,7 +357,7 @@ export async function browserSignIn(ctx, home, options) {
         return {
           kind: 'retry',
           failure: prior,
-          action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run kovo setup --json.`,
+          action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run ${WAIT_COMMAND}.`,
           url: now.url,
         }
       return waiting
