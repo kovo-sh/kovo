@@ -12,7 +12,7 @@ export interface JudgingPrices {
   /** The request of a judging without a case: the instructions every one of them carries. */
   readonly emptyRequestBytes: number
   readonly callUsd: (requestBytes: number, listed: LlmCallRates | null) => number
-  /** The separate check of a conviction's claims, over no more input than the case itself. */
+  /** The separate check of a conviction's claims, over no more input than the case itself, sent twice: to read, then to report. */
   readonly checkUsd: (requestBytes: number, listed: LlmCallRates | null) => number
 }
 

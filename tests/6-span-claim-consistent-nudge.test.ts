@@ -21,6 +21,7 @@ import {
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
 import { close, CONVICTS, liveBinder, modelServer } from './helpers/post-loop-close.ts'
+import { NOTHING_READ } from './helpers/review-offer.ts'
 
 type Report = Readonly<Record<string, unknown>>
 
@@ -65,6 +66,7 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
   const finding = await liveSpanClaimCheckOf(
     () => llm,
     (user: string) => ({ system: 's', user, quotable: () => ['  return rows'] }),
+    NOTHING_READ,
   ).verify('claims', new AbortController().signal, (prompt, run) => {
     prompts.push(prompt)
     return run()

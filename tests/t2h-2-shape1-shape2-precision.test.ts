@@ -59,13 +59,13 @@ describe('2. a cited restriction has to run where the claim says', () => {
     has(review, ['DATA SCOPE. A restriction inside one database schema'])
   })
 
-  test('CLEAN: the check reports what the cited lines refute, and leaves the policy question to the reviewer', () => {
+  test('CLEAN: the check reports both as contradictions', () =>
     has(check, [
       'shows that it does not inherit, carry or invoke it',
       'an option labelled "All" whose branch adds no condition is unfiltered, whoever may select it',
-    ])
-    assert.ok(!check.includes('role-gated list or filter option an access restriction'))
-  })
+      'or it calls a role-gated list or filter option an access restriction, and the cited lines offer that same role an ' +
+        'unfiltered "All" or default option over a query that is itself unscoped.',
+    ]))
 
   test('TP: a sibling restriction the executed handler lacks is no contradiction', () =>
     has(check, [

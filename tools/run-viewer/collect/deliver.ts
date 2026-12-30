@@ -18,7 +18,6 @@ import {
 import { join } from 'node:path'
 import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
-import { verifyCopy } from './collect-run.ts'
 import {
   isOlderFormatEntry,
   type Manifest,
@@ -29,7 +28,7 @@ import {
   recordRun,
   withCollectionLock,
 } from './manifest.ts'
-import { isMarkedCleaned } from './redact-copy.ts'
+import { isMarkedCleaned, verifyCopy } from './run-copy.ts'
 
 const INBOX = '.incoming'
 
@@ -48,9 +47,6 @@ export function parseRemoteDest(text: string): RemoteDest | null {
   const [, login, host, path] = match
   return { login: login!, host: host!, path: path!.replace(/\/+$/, '') }
 }
-
-/** Whether `name` can name a machine's inbox folder. */
-export const isMachineName = (name: string): boolean => /^\w[\w.-]*$/.test(name)
 
 function rsync(args: readonly string[], input = ''): void {
   // Asking for a password would hang a timer's run.

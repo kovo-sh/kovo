@@ -1,8 +1,13 @@
 /**
- * The live binder's fresh-context span-claim check (`span-claim-check.ts`): ONE one-shot model call per would-be
- * Tier 2 `judged` or Tier 3 `source_evidenced` verdict, on the reviewer's own model pool (the run's configured scan
- * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the single
+ * The live binder's fresh-context span-claim check (`span-claim-check.ts`): one short model conversation per would-be
+ * Tier 2 `judged` verdict, on the reviewer's own model pool (the run's configured scan
+ * model; Flash-only policy enforced by `attorneyPoolOf`), with a system prompt + one user message and the
  * `report_span_check` tool. It sees none of the reviewer's conversation, case file or label.
+ *
+ * Most checks report in their first reply. One whose claim turns on an omitted body or an adjacent line may read it first
+ * (`fact-check-tools.ts`): the conversation only grows, and no count of reads is set. It ends on the report, on a limit of
+ * the pass, or when the same read is asked twice: the check is then told to report, and a reply that does not is
+ * `decode_failed`. A `consistent` filed beside a read did not see its result, so it is not taken.
  *
  * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
@@ -15,18 +20,32 @@
  * aborted or unsettled one releases its hold, so a later retry is served.
  */
 import { assertNever } from '../../shared/run-status.ts'
+import { createHash } from 'node:crypto'
+import { SPAN_CLAIM_REQUEST_MAX_BYTES } from '../core/budgets/run-safety-budgets-llm.ts'
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../core/budgets/run-safety-budgets-swarm.ts'
-import type { FactCheckWatch } from '../observability/post-loop-verdict-records.ts'
 import type {
+  FactCheckReadRecord,
+  FactCheckWatch,
+} from '../observability/post-loop-verdict-records.ts'
+import type {
+  SwarmLlmMessage,
   SwarmLlmPort,
   SwarmLlmResponse,
+  SwarmLlmToolCall,
   SwarmLlmToolDef,
 } from '../engine/coding-swarm/swarm-llm-types.ts'
 import {
+  decodeFactCheckRead,
+  executeFactCheckTool,
+  factCheckReadText,
+  isFactCheckRead,
+  type FactCheckToolContext,
+} from '../verify/policy-corroboration/fact-check-tools.ts'
+import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
-  SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
+  SPAN_CLAIM_TOOLS,
   spanClaimPromptOf,
   type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
@@ -36,22 +55,23 @@ import {
   QUOTE_SOURCE_RULE,
   quotableTextsOf,
 } from '../verify/policy-corroboration/span-claim-quotes.ts'
-import type { ProbeProjection } from '../verify/policy-corroboration/span-claim-probe-fit.ts'
+import {
+  requestBytesOf,
+  type ProbeProjection,
+} from '../verify/policy-corroboration/span-claim-probe-fit.ts'
 import { orLimitEnd } from './review-failure.ts'
 
-/** The pi-ai `Tool` shape the turn driver declares (`{ name, description, parameters }`). */
-type SpanClaimPiTool = typeof SPAN_CLAIM_TOOL
+/** The pi-ai `Tool` shapes the turn driver declares (`{ name, description, parameters }`). */
+type SpanClaimPiTools = (typeof SPAN_CLAIM_TOOLS)[number][]
 
-const SPAN_CLAIM_TOOL_DEF: SwarmLlmToolDef = {
-  type: 'function',
-  function: {
-    name: SPAN_CLAIM_TOOL.name,
-    description: SPAN_CLAIM_TOOL.description,
-    parameters: SPAN_CLAIM_TOOL.parameters,
-  },
-}
+const SPAN_CLAIM_TOOL_DEFS: readonly SwarmLlmToolDef[] = SPAN_CLAIM_TOOLS.map(
+  ({ name, description, parameters }) => ({
+    type: 'function',
+    function: { name, description, parameters },
+  }),
+)
 
-/** One check call's whole input: a system prompt and one user message (fresh context, no conversation). */
+/** What one check starts from: a system prompt and one user message (fresh context). */
 export interface SpanClaimMessages {
   readonly system: string
   readonly user: string
@@ -145,13 +165,95 @@ function findingOf(
   )
 }
 
+/** Whether a finding names evidence or an open claim: it stands, whatever was still to be read. */
+const withholds = ({ kind }: SpanClaimFinding): boolean =>
+  kind === 'contradicted' || kind === 'not_established'
+
+/** One conversation's id: its opening, so that no other claim shares its provider session or frozen prefix. */
+const conversationIdOf = ({ system, user }: SpanClaimMessages): string =>
+  `span-check.${createHash('sha256')
+    .update(JSON.stringify([system, user]))
+    .digest('hex')}`
+
+const bytesOf = (value: unknown): number => Buffer.byteLength(JSON.stringify(value))
+
+const REPORT_NOW = `call ${SPAN_CLAIM_TOOL_NAME} now with the evidence you have.`
+const REPEATED_READ = `You already made this exact read, and its result stands above: ${REPORT_NOW}`
+const EARLY_REPORT = `Not taken: this reply also asked to read. Read the results, then call ${SPAN_CLAIM_TOOL_NAME} again.`
+
+/** The reads of one conversation, which already takes `openingBytes`. */
+function openReads(context: FactCheckToolContext, openingBytes: number) {
+  const seen = new Set<string>()
+  const records: FactCheckReadRecord[] = []
+  const texts: string[] = []
+  let bytes = openingBytes
+  let mustReport = false
+  /** One read's result. One the request has no room for is refused with its size, never cut. */
+  const read = ({ name, arguments: raw }: SwarmLlmToolCall['function']): string => {
+    const decoded = decodeFactCheckRead(name, raw)
+    const key = decoded.kind === 'read' ? JSON.stringify(decoded.call) : `${name} ${raw}`
+    const record = (ok: boolean, result: string): string => {
+      records.push({ name, arguments: raw, ok, result })
+      return result
+    }
+    if (seen.has(key)) {
+      mustReport = true
+      return record(false, REPEATED_READ)
+    }
+    seen.add(key)
+    if (decoded.kind === 'malformed') return record(false, `${name} read nothing: ${decoded.error}`)
+    const served = executeFactCheckTool(decoded.call, context)
+    const shown = factCheckReadText(decoded.call, served)
+    const left = SPAN_CLAIM_REQUEST_MAX_BYTES - bytes
+    if (requestBytesOf(shown) > left)
+      return record(
+        false,
+        `${name} read nothing: the result takes ${requestBytesOf(shown)} bytes and ${Math.max(0, left)} are left. ` +
+          `Read less, or ${REPORT_NOW}`,
+      )
+    if (served.ok) texts.push(served.text)
+    return record(served.ok, shown)
+  }
+  const resultOf = ({ function: called }: SwarmLlmToolCall): string => {
+    if (called.name === SPAN_CLAIM_TOOL_NAME) return EARLY_REPORT
+    return isFactCheckRead(called.name) ? read(called) : `unknown tool ${called.name}`
+  }
+  return {
+    records: records as readonly FactCheckReadRecord[],
+    /** What the reads returned: a contradiction may quote it. */
+    texts: texts as readonly string[],
+    /** The next reply is the last one: a read was repeated. */
+    get mustReport(): boolean {
+      return mustReport
+    },
+    /** What a reply that asked to read adds to the conversation: the reply itself and one result per call. */
+    answered: (res: SwarmLlmResponse): readonly SwarmLlmMessage[] => {
+      const reply: SwarmLlmMessage = {
+        role: 'assistant',
+        content: res.text,
+        tool_calls: res.toolCalls,
+        ...(res.reasoning ? { reasoning: res.reasoning } : {}),
+      }
+      bytes += bytesOf(reply)
+      const results = res.toolCalls.map((call): SwarmLlmMessage => {
+        const content = resultOf(call)
+        bytes += requestBytesOf(content)
+        return { role: 'tool', tool_call_id: call.id, content }
+      })
+      return [reply, ...results]
+    },
+  }
+}
+
 /**
  * The live check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
- * exactly `[SPAN_CLAIM_TOOL]`, cancelled by the call's signal). `messagesOf` states the claims.
+ * exactly `SPAN_CLAIM_TOOLS`, cancelled by the call's signal). `messagesOf` states the claims, and `contextOf` names what the
+ * check's reads are served from.
  */
 export function liveSpanClaimCheckOf<Input>(
-  llmOf: (tool: SpanClaimPiTool, signal: AbortSignal) => SwarmLlmPort,
+  llmOf: (tools: SpanClaimPiTools, signal: AbortSignal) => SwarmLlmPort,
   messagesOf: SpanClaimMessagesOf<Input>,
+  contextOf: (input: Input) => FactCheckToolContext,
 ): {
   readonly verify: (
     input: Input,
@@ -161,30 +263,47 @@ export function liveSpanClaimCheckOf<Input>(
 } {
   const live = new Set<string>()
   const ask = async (
-    { system, user, quotable }: SpanClaimMessages,
+    opening: SpanClaimMessages,
+    context: FactCheckToolContext,
     signal: AbortSignal,
     watch: FactCheckWatch,
   ): Promise<Reply> => {
-    const res = await watch({ system, user }, () =>
-      llmOf(SPAN_CLAIM_TOOL, signal).complete({
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        tools: [SPAN_CLAIM_TOOL_DEF],
-        toolChoice: 'required',
-        signal,
-      }),
-    )
-    const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-    const finding = findingOf(reports, res.finishReason, quotable)
-    return res.finishReason === 'length' ? cutReplyOf(finding) : finding
+    const { system, user } = opening
+    const llm = llmOf([...SPAN_CLAIM_TOOLS], signal)
+    const id = conversationIdOf(opening)
+    const messages: SwarmLlmMessage[] = [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ]
+    const reads = openReads(context, bytesOf([messages, SPAN_CLAIM_TOOL_DEFS]))
+    const quotable = (): readonly string[] => [...opening.quotable(), ...reads.texts]
+    for (let turn = 0; ; turn += 1) {
+      const [first, ...later] = reads.records
+      const res = await watch(
+        { system, user, ...(first === undefined ? {} : { reads: [first, ...later] }) },
+        () =>
+          llm.complete({
+            messages: [...messages],
+            tools: SPAN_CLAIM_TOOL_DEFS,
+            toolChoice: 'required',
+            conversation: { id, turn },
+            signal,
+          }),
+      )
+      const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
+      const finding = findingOf(reports, res.finishReason, quotable)
+      if (res.finishReason === 'length') return cutReplyOf(finding)
+      const isReading = res.toolCalls.some(c => isFactCheckRead(c.function.name))
+      if (!isReading || reads.mustReport || withholds(finding)) return finding
+      messages.push(...reads.answered(res))
+    }
   }
   const check = async (
     input: Input,
     signal: AbortSignal,
     watch: FactCheckWatch,
   ): Promise<SpanClaimFinding> => {
+    const context = contextOf(input)
     let messages = messagesOf(input, 'standard')
     let projection: ProbeProjection = 'standard'
     const claim = JSON.stringify([messages.system, messages.user])
@@ -192,7 +311,7 @@ export function liveSpanClaimCheckOf<Input>(
       return { kind: 'decode_failed', detail: 'an identical span claim is already being checked' }
     live.add(claim)
     try {
-      let reply = await ask(messages, signal, watch)
+      let reply = await ask(messages, context, signal, watch)
       for (let retry = 0; retry < SWARM_EMPTY_RESPONSE_RETRIES; retry += 1) {
         switch (reply.kind) {
           case 'consistent':
@@ -201,13 +320,13 @@ export function liveSpanClaimCheckOf<Input>(
             return reply
           case 'decode_failed':
             if (signal.aborted) return reply
-            reply = await ask(remindedOf(messages), signal, watch)
+            reply = await ask(remindedOf(messages), context, signal, watch)
             break
           case 'output_exhausted':
             if (signal.aborted || projection === 'compact') return settledOf(reply)
             projection = 'compact'
             messages = shortenedOf(messagesOf(input, projection))
-            reply = await ask(messages, signal, watch)
+            reply = await ask(messages, context, signal, watch)
             break
           default:
             return assertNever(reply, 'Reply')

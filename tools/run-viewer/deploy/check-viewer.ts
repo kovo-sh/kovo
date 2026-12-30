@@ -8,7 +8,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { resolveKovoTmpDir } from '../../../scripts/lib/kovo-tmpdir.mjs'
 import { COMMIT_HEADER } from '../server/release.ts'
 import type { RunPage, RunsList } from '../shared.ts'
-import { childEnv, VIEWER } from './build-release.ts'
+import { childEnv, VIEWER } from './commands.ts'
 
 /** `unix:<path>` or `http://<host>:<port>`, as `tailscale serve` takes it. */
 export interface Viewer {

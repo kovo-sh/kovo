@@ -12,7 +12,6 @@ import {
   chmodSync,
   copyFileSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -20,9 +19,9 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
-import { renameDurable, writeFileAtomic } from '../../../scripts/lib/atomic-write.mts'
+import { renameDurable } from '../../../scripts/lib/atomic-write.mts'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { type NamedSecret, redact, redactExactValues } from '../../../src/server/redact.ts'
 import { verifyStoreSchema } from '../../../src/server/storage/store-facade-schema.ts'
@@ -48,18 +47,31 @@ import {
   type RunLabels,
   withCollectionLock,
 } from './manifest.ts'
+import { isInside, realTarget } from './destination.ts'
 import {
-  CLEANED_MARKER,
   type Cleaner,
   cleanFileText,
   cleanSqlite,
   cleanText,
   decodeText,
-  readRegularFile,
   snapshotSqlite,
-  writeCleanedMarker,
 } from './redact-copy.ts'
-import { findReportNaming, REPORT_FILE } from './run-report.ts'
+import {
+  CLEANED_MARKER,
+  DENIED_DIRS,
+  isLockFile,
+  isPlain,
+  isSqliteSideFile,
+  lateReportPath,
+  mkdirsUnder,
+  placeReport,
+  readRegularFile,
+  REPORT_FILE,
+  RUN_DB,
+  verifyCopy,
+  writeCleanedMarker,
+} from './run-copy.ts'
+import { findReportNaming } from './run-report.ts'
 
 export interface CollectRequest {
   readonly source: string
@@ -92,7 +104,6 @@ export type CollectResult =
   /** Nothing copied and nothing listed: the run is not finished, or the request does not name one run. */
   | { readonly status: 'refused'; readonly runId: string | null; readonly reason: string }
 
-const RUN_DB = 'kovo.sqlite'
 const RESULT_FILES: ReadonlySet<string> = new Set([
   'summary.json',
   'leads.json',
@@ -106,23 +117,6 @@ const REPORT_SUFFIXES = ['.md', '.json'] as const
 /** Written by the benchmark runner once the run has returned. */
 const RUN_ENDED_FILE = 'summary.json'
 
-const DENIED_DIRS: ReadonlySet<string> = new Set([
-  'credentials',
-  'repos',
-  'repo',
-  'lab',
-  'labs',
-  'lab-data',
-  'node_modules',
-  '.git',
-])
-const LOCK_SUFFIXES = ['.lock', '.pid', '.sock'] as const
-/** Merged into the copied database, never copied beside it. */
-const SQLITE_SIDE_SUFFIXES = ['-wal', '-shm', '-journal'] as const
-const isLockFile = (name: string): boolean =>
-  name === 'process-lock.sqlite' || LOCK_SUFFIXES.some(suffix => name.endsWith(suffix))
-const isSqliteSideFile = (name: string): boolean =>
-  SQLITE_SIDE_SUFFIXES.some(suffix => name.endsWith(suffix))
 const SQLITE_MAGIC = Buffer.from('SQLite format 3\0')
 
 const messageOf = (error: unknown): string =>
@@ -151,24 +145,6 @@ function attemptOr<T>(reason: string, fn: () => T): T {
     if (error instanceof NotCopied || error instanceof Refusal) throw error
     throw new NotCopied(reason, error)
   }
-}
-
-export function isInside(parent: string, path: string): boolean {
-  const rel = relative(parent, path)
-  return rel === '' || (!isAbsolute(rel) && rel !== '..' && !rel.startsWith(`..${sep}`))
-}
-
-/** `path` with its existing part resolved through symlinks. */
-export function realTarget(path: string): string {
-  const full = resolve(path)
-  return existsSync(full) || dirname(full) === full
-    ? realpathSync(full)
-    : join(realTarget(dirname(full)), basename(full))
-}
-
-const isPlain = (path: string, kind: 'file' | 'dir'): boolean => {
-  const stat = lstatSync(path, { throwIfNoEntry: false })
-  return stat !== undefined && (kind === 'file' ? stat.isFile() : stat.isDirectory())
 }
 
 function dataDirOf(source: string): string {
@@ -318,15 +294,6 @@ function writeOwnerOnly(path: string, bytes: Uint8Array | string): void {
   chmodSync(path, 0o600)
 }
 
-function mkdirsUnder(root: string, relativeDir: string): void {
-  let dir = root
-  for (const part of relativeDir.split(sep)) {
-    if (part === '' || part === '.') continue
-    dir = join(dir, part)
-    ownerOnlyDir(dir)
-  }
-}
-
 /** Clean one source file into `staging`; false when it holds something that cannot be cleaned. */
 function stageFile(file: SourceFile, staging: string, work: string, cleaner: Cleaner): boolean {
   if (redactExactValues(file.to, cleaner.secrets) !== file.to) return false
@@ -347,34 +314,6 @@ function stageFile(file: SourceFile, staging: string, work: string, cleaner: Cle
   mkdirsUnder(staging, dirname(file.to))
   writeOwnerOnly(target, cleanFileText(text, cleaner))
   return true
-}
-
-function* walk(dir: string): Generator<{ path: string; name: string; kind: 'dir' | 'file' }> {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) {
-      yield { path, name: entry.name, kind: 'dir' }
-      yield* walk(path)
-    } else if (entry.isFile()) yield { path, name: entry.name, kind: 'file' }
-    else throw new Error('the copy holds something other than files and folders')
-  }
-}
-
-export function verifyCopy(dir: string, runId: string): void {
-  if (!isPlain(join(dir, CLEANED_MARKER), 'file')) throw new Error('the copy is not marked cleaned')
-  for (const { path, name, kind } of walk(dir)) {
-    const denied =
-      kind === 'dir' ? DENIED_DIRS.has(name) : isLockFile(name) || isSqliteSideFile(name)
-    if (denied) throw new Error('the copy holds a file or folder that must stay behind')
-    if ((lstatSync(path).mode & 0o077) !== 0) throw new Error('the copy is not owner-only')
-  }
-  const db = openReadOnlySqlite(join(dir, RUN_DB))
-  try {
-    const rows = db.prepare('SELECT id FROM runs').all()
-    if (rows.length !== 1 || rows[0]!.id !== runId) throw new Error('the copy lacks its run')
-  } finally {
-    db.close()
-  }
 }
 
 interface Places {
@@ -582,9 +521,6 @@ export function collectRun(request: CollectRequest): CollectResult {
   }
 }
 
-/** Where a report found late waits when the copy itself has already gone to the shared machine. */
-export const lateReportPath = (runId: string): string => join('reports', `${runId}.json`)
-
 /**
  * Add the report of a run that was collected without one, cleaned like the rest: to its copy, or when that is no longer
  * here, at {@link lateReportPath}. The copy is not made again. Returns whether there was a report to add.
@@ -616,15 +552,6 @@ export function addLateReport({
   } finally {
     rmSync(work, { recursive: true, force: true })
   }
-}
-
-/** Call with the collection lock held. `text` is clean already. */
-export function placeReport(dest: string, runId: string, to: string, text: string): void {
-  mkdirsUnder(dest, dirname(to))
-  writeFileAtomic(join(dest, to), text, 0o600)
-  updateRuns(dest, entry =>
-    entry.runId === runId && entry.status === 'collected' ? { ...entry, hasReport: true } : entry,
-  )
 }
 
 export interface ReindexReport {

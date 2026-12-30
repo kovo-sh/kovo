@@ -6,7 +6,7 @@
 import { lstatSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readRegularFile } from '../collect/redact-copy.ts'
+import { readRegularFile } from '../collect/run-copy.ts'
 import { type RunRow, splitCaseVariant } from '../shared.ts'
 
 const text = z.string().min(1)

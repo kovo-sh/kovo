@@ -2,73 +2,19 @@
  * Collect every finished run under the benchmark folders someone named, one after the other. A run that cannot be copied
  * is reported and never stops the ones after it.
  */
-import { existsSync, lstatSync, readdirSync, statfsSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { parseRunId } from '../../../src/server/core/ids/custody-ids.ts'
 import { redact } from '../../../src/server/redact.ts'
 import { assertNever } from '../../../src/shared/run-status.ts'
 import type { DiskReserve } from '../shared.ts'
 import { openUntouched } from '../server/open-untouched.ts'
-import { columnsOf, dataDirOf, runDbOf } from '../server/run-index.ts'
-import {
-  addLateReport,
-  collectRun,
-  hasEnded,
-  isInside,
-  isOlderFormat,
-  realTarget,
-} from './collect-run.ts'
+import { columnsOf } from '../server/run-index.ts'
+import { addLateReport, collectRun, hasEnded, isOlderFormat } from './collect-run.ts'
+import { realTarget, reserveReached, setting } from './destination.ts'
 import { findRunFolders, labelsFromPath } from './find-run-folders.ts'
-import { REPORT_FILE } from './run-report.ts'
-import {
-  type Manifest,
-  OLDER_FORMAT,
-  ownerOnlyDir,
-  readManifest,
-  recordDiskReserve,
-} from './manifest.ts'
-
-const DAY_MS = 86_400_000
-export const GIB_BYTES = 1024 ** 3
-
-export const DEFAULT_DEST = '~/.local/share/kovo-run-viewer/runs'
-export const DEFAULT_MIN_FREE_GB = '50'
-
-/** The shell expands `~` only at the start of a word, so not after a comma. */
-export const folder = (path: string): string =>
-  resolve(path.trim().replace(/^~(?=\/|$)/, homedir()))
-/** An empty variable, as a service file may set, counts as unset. */
-export const setting = (flag: string | undefined, variable: string): string | undefined =>
-  flag ?? (process.env[variable]?.trim() || undefined)
-/** Null when `text` is not a number of GiB, zero or more. */
-export const parseMinFreeGb = (text: string): number | null =>
-  /^\d+(\.\d+)?$/.test(text) ? Number(text) : null
-
-export type StatfsFn = (path: string) => { readonly bavail: number; readonly bsize: number }
-
-/** How the free space on the disk holding `dest`, which must exist, compares with the floor. */
-export function checkDiskReserve(
-  dest: string,
-  minFreeGb: number,
-  nowMs: number,
-  statfsFn: StatfsFn = path => statfsSync(path),
-): DiskReserve {
-  const { bavail, bsize } = statfsFn(dest)
-  const freeBytes = bavail * bsize
-  const minFreeBytes = minFreeGb * GIB_BYTES
-  return {
-    ...{ diskReserveReached: freeBytes <= minFreeBytes, freeBytes, minFreeBytes },
-    checkedAt: new Date(nowMs).toISOString(),
-  }
-}
-
-/** Check the floor and keep the answer in the list. Returns it when nothing more may be copied, else null. */
-export function reserveReached(dest: string, check: () => DiskReserve): DiskReserve | null {
-  const reserve = check()
-  recordDiskReserve(dest, reserve)
-  return reserve.diskReserveReached ? reserve : null
-}
+import { OLDER_FORMAT, ownerOnlyDir, readManifest } from './manifest.ts'
+import { REPORT_FILE, runDbOf } from './run-copy.ts'
 
 export interface SweepRequest {
   readonly roots: readonly string[]
@@ -101,24 +47,6 @@ export type SweepOutcome =
 
 const messageOf = (error: unknown): string =>
   redact(error instanceof Error ? error.message : String(error))
-
-/**
- * Why cleaned copies must not go to `dest`, or null. `keepOut` are the folders scans and sandboxes use; the benchmark
- * roots count too. A checkout or a Kovo data folder is recognised by what it holds, wherever it is.
- */
-export function destProblem(dest: string, keepOut: readonly string[]): string | null {
-  const target = realTarget(dest)
-  for (const place of keepOut) {
-    const real = realTarget(place)
-    if (isInside(real, target) || isInside(target, real))
-      return `the destination overlaps ${place}, which scans or sandboxes use`
-  }
-  for (let dir = target; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, '.git'))) return `the destination is inside the checkout ${dir}`
-    if (dataDirOf(dir) !== null) return `the destination is inside the run folder ${dir}`
-    if (dirname(dir) === dir) return null
-  }
-}
 
 interface ListedRun {
   readonly id: string | null
@@ -253,26 +181,4 @@ function* sweepFolder(
       yield { status: 'refused', runId: run.id, reason: 'unexpected failure', detail }
     }
   }
-}
-
-export interface StorageReport {
-  readonly totalRuns: number
-  readonly totalBytes: number
-  /** Over the time since the first copy, counted as one day at least. */
-  readonly bytesPerDay: number
-}
-
-function bytesUnder(dir: string): number {
-  return readdirSync(dir, { recursive: true, encoding: 'utf8' })
-    .map(name => lstatSync(join(dir, name)))
-    .reduce((sum, stat) => sum + (stat.isFile() ? stat.size : 0), 0)
-}
-
-export function storageReport(dest: string, manifest: Manifest, now: number): StorageReport {
-  const collected = Object.values(manifest.runs).filter(entry => entry.status === 'collected')
-  const copies = join(dest, 'runs')
-  const totalBytes = existsSync(copies) ? bytesUnder(copies) : 0
-  const first = Math.min(now, ...collected.map(entry => Date.parse(entry.collectedAt)))
-  const days = Math.max(1, (now - first) / DAY_MS)
-  return { totalRuns: collected.length, totalBytes, bytesPerDay: Math.round(totalBytes / days) }
 }

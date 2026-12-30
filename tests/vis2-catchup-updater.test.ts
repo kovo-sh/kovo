@@ -1,6 +1,7 @@
 /**
  * The devbox viewer's updater, run as the real program against a git repository, a runs folder and a live socket of its
- * own. Only the package download (`npm`) and the service manager (`systemctl`) are stand-ins on PATH.
+ * own. Only the package download (`npm`), the service manager (`systemctl`) and `ssh` are stand-ins on PATH: a worker is a
+ * home folder here, and the one place with an `npm`. The checkout the updater runs from has no packages.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -16,6 +17,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
@@ -30,6 +32,7 @@ import { spawnDisposable } from './helpers/disposable.ts'
 const REPO = resolve(import.meta.dirname, '..')
 const DEPLOY = 'tools/run-viewer/deploy'
 const HOST = 'viewer.tailnet.example'
+const WORKER = 'builder-1'
 
 /**
  * A viewer in one file. `MODE`: `ok`; `500` fails to list runs; `bad_run` fails to open one; `other_pages` has pages of another commit; `down` works on the updater's
@@ -78,7 +81,7 @@ function command(file: string, args: readonly string[], cwd: string): string {
 
 type Files = Readonly<Record<string, string | null>>
 
-/** A repository with a main branch, a checkout of it that holds the real updater, and stand-ins for npm and systemctl. */
+/** A repository with a main branch, a checkout of it that holds the real updater, a worker, and the stand-ins. */
 function devbox(t: TestContext, { npm }: { npm: string }) {
   const home = mkdtempSync(join(tmpdir(), 'kvu-'))
   const [origin, checkout, app, runs, bin] = ['origin', 'checkout', 'app', 'runs', 'bin'].map(
@@ -97,7 +100,18 @@ function devbox(t: TestContext, { npm }: { npm: string }) {
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nset -eu\n${body}\n`)
     chmodSync(join(bin, name), 0o755)
   }
-  script('npm', npm)
+  script('npm', 'echo "npm must not run on the devbox" >&2; exit 1')
+  const worker = join(home, WORKER)
+  mkdirSync(join(worker, 'bin'), { recursive: true })
+  writeFileSync(join(worker, 'bin/npm'), `#!/usr/bin/env bash\nset -eu\n${npm}\n`, { mode: 0o755 })
+  script(
+    'ssh',
+    `while [[ "$1" == -o ]]; do shift 2; done
+[[ -d "${home}/$1/bin" ]] || { echo "no route to $1" >&2; exit 255; }
+export HOME="${home}/$1" PATH="${home}/$1/bin:$PATH"
+shift
+cd "$HOME" && exec sh -c "$*"`,
+  )
   script(
     'systemctl',
     `echo "$*" >>"${restarts}"
@@ -137,14 +151,13 @@ echo $! >"${pidFile}"`,
     return git('rev-parse', 'HEAD')
   }
   return {
-    ...{ home, origin, checkout, app, runs, commit },
+    ...{ home, origin, checkout, app, runs, worker, commit },
     /** The checkout the updater runs from; it stays at its commit, as the updater must not depend on it. */
     clone() {
       command('git', ['clone', '-q', origin, checkout], home)
-      for (const dir of [DEPLOY, 'tools/run-viewer/server', 'scripts/lib'])
-        cpSync(join(REPO, dir), join(checkout, dir), { recursive: true })
-      if (!existsSync(join(checkout, 'node_modules')))
-        symlinkSync(join(REPO, 'node_modules'), join(checkout, 'node_modules'))
+      for (const path of ['tools/run-viewer', 'scripts/lib', 'src/shared', 'src/step-status.ts'])
+        cpSync(join(REPO, path), join(checkout, path), { recursive: true })
+      assert.equal(existsSync(join(checkout, 'node_modules')), false)
     },
     /** Nobody is told, unless a test names its own stand-in for the room. */
     async update(notifyUrl = '', extra: readonly string[] = []) {
@@ -155,6 +168,7 @@ echo $! >"${pidFile}"`,
         [
           join(checkout, DEPLOY, 'update-devbox.mts'),
           ...[...args, '--live-host', HOST, '--live-wait-seconds', '4'],
+          ...['--build-workers', WORKER, '--remote-repo', REPO, '--build-dir', '~/build'],
           ...['--notify-url', notifyUrl, ...extra],
         ],
         { env, stdio: ['ignore', 'pipe', 'pipe'] },
@@ -305,6 +319,60 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     await releases({ 'src/shared/deep.ts': null, 'src/server/observability/used.ts': 'export {}' })
     assert.equal(readdirSync(join(box.app, 'packages')).length, 1)
     await noop({ 'src/shared/deep.ts': 'export {}' })
+  })
+
+  test('the first worker that can be reached builds, and its packages are fetched once for each lock file', async t => {
+    const { box, first } = await running(t)
+    const built = () => readdirSync(join(box.worker, 'build/releases'))
+    assert.deepEqual(built(), [first])
+    const [packages] = readdirSync(join(box.app, 'packages'))
+    const { ino } = statSync(join(box.app, 'packages', packages!))
+
+    const next = box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    const none = await box.update('', ['--build-workers', 'away-1,away-2'])
+    assert.equal(none.code, 1)
+    assert.match(none.output, /No worker could be reached[^]*away-1: no route[^]*away-2: no route/)
+    assert.deepEqual([box.status().stage, box.link('current')], ['build', first])
+
+    const { code, output } = await box.update('', ['--build-workers', `away-1,${WORKER}`])
+    assert.equal(code, 0, output)
+    await assertLive(box, next)
+    assert.deepEqual(built(), [next], 'the worker keeps its last build only')
+    assert.equal(statSync(join(box.app, 'packages', packages!)).ino, ino)
+    assert.deepEqual(
+      readdirSync(box.app).filter(name => name.startsWith('.')),
+      [],
+    )
+  })
+
+  test('a worker that does not say what it built, or names another commit, changes nothing', async t => {
+    const { box, first } = await running(t)
+    box.commit({ 'tools/run-viewer/ui/page.tsx': 'export {}' })
+    const repo = join(box.home, 'old')
+    mkdirSync(join(repo, DEPLOY), { recursive: true })
+    const packages = 'a'.repeat(64)
+    for (const [program, reason] of [
+      ['', /did not say what it made; its checkout may be too old/],
+      [`console.log('${JSON.stringify({ commit: first, packages })}')`, /it built [0-9a-f]+, not/],
+      [
+        `console.log(JSON.stringify({ commit: process.argv.at(-1), packages: '../../x' }))`,
+        /its answer\.packages is not of the form/,
+      ],
+    ] as const) {
+      writeFileSync(join(repo, DEPLOY, 'build-release.ts'), program)
+      const { code, output } = await box.update('', ['--worker-repo', `${WORKER}=${repo}`])
+      assert.equal(code, 1)
+      assert.match(output, reason)
+      assert.deepEqual([box.status().stage, box.link('current')], ['build', first])
+    }
+    for (const wrong of [
+      ['--build-workers', '-oProxyCommand=x'],
+      ['--build-workers='],
+      ['--build-dir', '$(id)'],
+      ['--remote-repo', 'a b'],
+      ['--worker-repo', 'w1'],
+    ])
+      assert.equal((await box.update('', wrong)).code, 2, wrong.join(' '))
   })
 
   test('each update writes who may open the known vulnerabilities, or takes the list away', async t => {
@@ -724,6 +792,7 @@ describe('the devbox viewer updater', { concurrency: 4 }, () => {
     const updater = units.get('kovo-run-viewer-update.service')!
     assert.ok(updater.includes(`--live "unix:/run/kovo-run-viewer/viewer.sock"`), updater)
     assert.ok(updater.includes(`--live-host "${HOST}:4180"`), updater)
+    assert.match(updater, /--build-workers "kovo-worker-0,.*" --remote-repo "~\/guardian"$/m)
     const rule = units.get('49-kovo-run-viewer-update.rules')!
     assert.match(rule, /action\.lookup\('verb'\) === 'restart'/)
     assert.match(rule, /action\.lookup\('unit'\) === 'kovo-run-viewer-devbox\.service'/)
