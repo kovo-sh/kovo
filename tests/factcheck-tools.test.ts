@@ -377,6 +377,38 @@ describe('3. the conversation of a check that reads', () => {
     assert.deepEqual([held.finding.kind, held.requests.length], ['contradicted', 1])
   })
 
+  test('CLEAN: after a repeated read, a consistent report beside a new read settles nothing', async t => {
+    const unread = filed(lines('src/keys.js', 1, 1))
+    for (const last of [
+      [unread, report(CONSISTENT)],
+      [report(CONSISTENT), unread],
+    ]) {
+      const cycle = [[TAIL], [TAIL], last]
+      const { finding, requests } = await checked(t, [...cycle, ...cycle, ...cycle])
+      assert.deepEqual(finding, {
+        kind: 'decode_failed',
+        detail: 'consistent report filed beside unread tool call after mustReport',
+      })
+      assert.equal(requests.length, 9, 'asked again from the start, like any undecodable reply')
+    }
+    // The re-asked check may still settle the claim with a report that stands alone.
+    const retried = await checked(t, [
+      ...[[TAIL], [TAIL], [unread, report(CONSISTENT)]],
+      [report(CONSISTENT)],
+    ])
+    assert.deepEqual([retried.finding, retried.requests.length], [CONSISTENT_FINDING, 4])
+  })
+
+  test('TP: after a repeated read, a report that withholds stands beside a new read', async t => {
+    const unread = filed(lines('src/keys.js', 1, 1))
+    const claim = { claim: 'the reply holds a salary', evidence: 'the cut body' }
+    const open = { verdict: 'not_established', unestablished: [claim] }
+    for (const args of [refutedBy(SALARY), open]) {
+      const { finding, requests } = await checked(t, [[TAIL], [TAIL], [unread, report(args)]])
+      assert.deepEqual([finding.kind, requests.length], [args.verdict, 3])
+    }
+  })
+
   test('a read the request has no room for is refused with its size, never cut', async t => {
     const text = 'z'.repeat(SPAN_CLAIM_REQUEST_MAX_BYTES)
     const { finding, requests } = await checked(
