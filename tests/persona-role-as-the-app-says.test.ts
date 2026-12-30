@@ -444,7 +444,7 @@ test('the sign-in name shows as the handle, and only what stays the same and nob
 })
 
 /** What Kovo reads of olga, the owner, in a JSON answer: each fact as `name=text`, and whether the page only lists others. */
-function readOf(json: object) {
+function readOf(json: object, signedOut: object = {}) {
   const persona = {
     ...{ id: 'p-1', handle: 'olga', roleLabel: 'owner', authKind: 'login', headerName: null },
     ...{ originAllowlist: [], canaryMarkers: [], secret: 'pass', privilege: 'owner' },
@@ -454,7 +454,7 @@ function readOf(json: object) {
     ...{ status: 200, redirectPath: null, throttled: null },
     body: { kind: 'complete', text: JSON.stringify(body) } as const,
   })
-  const seen = { account: [answer(json)], nobody: [answer({})] } as const
+  const seen = { account: [answer(json)], nobody: [answer(signedOut)] } as const
   const { facts, listsOthers } = appSays(seen, persona, 'application/json')
   return { facts: facts.map(({ name, text }) => `${name}=${text}`), listsOthers }
 }
@@ -519,4 +519,51 @@ test("a page that lists people without the account is said to, with nobody's rol
   )
   assert.doesNotMatch(message, /manager|cook|The app says of/)
   assert.match(fixes[0].message, /Name a path that shows who is signed in/)
+})
+
+test('roles and memberships stay in a record that has only the id of the account', async t => {
+  // The id of a role may be the same number as that of the user.
+  const as = (id: number, role: string) => ({
+    ...{ id, roles: [{ id, name: role }] },
+    memberships: [{ role, team: { name: 'Bright Bakery' } }],
+  })
+  const added = (privilege: Privilege, answer: object) => ({ tenant: 'org-a', privilege, answer })
+  for (const wrap of [(me: object) => me, (me: object) => ({ data: me })]) {
+    const { lines, message, fixes } = await personaTest(t, {
+      ada: added('admin', wrap(as(1, 'chief'))),
+      bob: added('member', wrap(as(2, 'cook'))),
+    })
+    assert.match(lines[0]!, /roles\.name: chief/)
+    assert.match(lines[1]!, /roles\.name: cook/)
+    assert.doesNotMatch(message, SAME)
+    assert.deepEqual(fixes, [])
+  }
+  // An account called like its role is not known by its name, and a display name tells nothing of the role.
+  const three = await personaTest(t, {
+    admin: added('admin', { ...as(1, 'chief'), name: 'Grace Hopper' }),
+    member: added('member', { ...as(2, 'cook'), name: 'Alan Turing' }),
+    cy: added('member', { ...as(3, 'waiter'), name: 'Edsger D' }),
+  })
+  assert.doesNotMatch(three.message, SAME)
+  // The same roles are still warned about.
+  const same = await personaTest(t, {
+    ada: added('admin', as(1, 'cook')),
+    bob: added('member', { ...as(2, 'cook'), roles: [{ id: 1, name: 'cook' }] }),
+  })
+  assert.match(same.message, SAME)
+})
+
+test('colleagues beside the id of the account are left out, and an id that everybody gets is nobody', () => {
+  const me = { id: 'u-1', title: 'Baker', role: 'owner' }
+  const colleagues = [
+    { title: 'Cook', role: 'manager' },
+    { ...MAX, title: 'Waiter' },
+  ]
+  const roles = [{ name: 'Administrator' }]
+  assert.deepEqual(readOf({ ...me, roles, colleagues }).facts, [
+    ...['id=u-1', 'title=Baker', 'role=owner', 'roles.name=Administrator'],
+  ])
+  const plans = [{ name: 'Basic' }, { name: 'Plus' }]
+  const page = { id: 'app-a', plans }
+  assert.deepEqual(readOf(page, { id: 'app-a' }), { facts: [], listsOthers: true })
 })
