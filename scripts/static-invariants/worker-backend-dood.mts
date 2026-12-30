@@ -3,8 +3,10 @@
  * backend behaviour stays a runtime test there): the image runs as `10001:10001` with a loopback health check and
  * provenance label; `.dockerignore` keeps secrets, VCS and lab trees out; compose fronts the Docker socket with a
  * least-privilege proxy that refuses `docker exec` (and the sandbox never builds an exec command); the publish and
- * release workflows keep attested multi-arch builds behind the gated release environment.
+ * release workflows keep attested multi-arch builds behind a gated release environment (`release-candidate` for a
+ * prerelease, `release` for everything else).
  */
+import { load } from 'js-yaml'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
 const DOCKERFILE = 'Dockerfile'
@@ -26,6 +28,9 @@ const IGNORED = [
   '*.sqlite*',
   '.env*',
 ]
+/** The only accepted `environment` of the approval job: an unknown `is_prerelease` ends in the stricter `release`. */
+const APPROVAL_ENVIRONMENT =
+  "${{ needs.prepare.outputs.is_prerelease == 'true' && 'release-candidate' || 'release' }}"
 const DOCKER_EXEC = /\[\s*(?:'container',\s*)?'exec'/
 
 const MUST: ReadonlyArray<readonly [string, readonly RegExp[]]> = [
@@ -70,7 +75,6 @@ const MUST: ReadonlyArray<readonly [string, readonly RegExp[]]> = [
     RELEASE,
     [
       /workflow_dispatch:/,
-      /environment:\s*release/,
       /actions\/create-github-app-token@v2/,
       /RELEASE_APP_ID/,
       /RELEASE_APP_PRIVATE_KEY/,
@@ -121,16 +125,32 @@ permissions:
 jobs: { a: { platform: linux/amd64 }, b: { platform: linux/arm64 } }
 steps: [actions/attest-build-provenance@v2, scripts/docker-smoke.sh]
 `,
-  [RELEASE]: `on: workflow_dispatch:
-environment: release
-uses: actions/create-github-app-token@v2 # RELEASE_APP_ID RELEASE_APP_PRIVATE_KEY permission-contents: write
-run: resolved="$(bash scripts/release-resolve-candidate.sh --ref main)"
-uses: ./.github/workflows/docker-publish.yml
-needs: [prepare, approve-and-tag]
-needs: [prepare, approve-and-tag, publish-containers, promote-containers]
+  [RELEASE]: `on:
+  workflow_dispatch:
+jobs:
+  prepare:
+    steps:
+      - run: resolved="$(bash scripts/release-resolve-candidate.sh --ref main)"
+  approve-and-tag:
+    environment: ${APPROVAL_ENVIRONMENT}
+    steps:
+      - uses: actions/create-github-app-token@v2 # RELEASE_APP_ID RELEASE_APP_PRIVATE_KEY permission-contents: write
+  publish-containers:
+    needs: [prepare, approve-and-tag]
+    uses: ./.github/workflows/docker-publish.yml
+  publish-release:
+    needs: [prepare, approve-and-tag, publish-containers, promote-containers]
 `,
   [RESOLVE]: 'gh api verify.yml/runs && git merge-base --is-ancestor\n',
   ...Object.fromEntries(SANDBOX_FILES.map(f => [f, "const args = ['container', 'run', image]\n"])),
+}
+
+/** The approval job's own `environment`, parsed: a comment or another job never stands in for it. */
+function approvalEnvironment(workflow: string): unknown {
+  const parsed = load(workflow) as {
+    jobs?: Record<string, { environment?: unknown } | null>
+  } | null
+  return parsed?.jobs?.['approve-and-tag']?.environment
 }
 
 export const invariant: RepoInvariant = {
@@ -147,6 +167,11 @@ export const invariant: RepoInvariant = {
       const text = ctx.read(file)
       for (const re of patterns) if (re.test(text)) out.push(`${file} must not match ${re}`)
     }
+    const environment = approvalEnvironment(ctx.read(RELEASE))
+    if (environment !== APPROVAL_ENVIRONMENT)
+      out.push(
+        `${RELEASE}: approve-and-tag must have environment ${APPROVAL_ENVIRONMENT}, not ${JSON.stringify(environment)}`,
+      )
     // Whole-line match: a longer entry (`.github`, `build-cache`) or a comment never stands in for a required one.
     const ignore = new Set(
       ctx
@@ -173,6 +198,7 @@ export const invariant: RepoInvariant = {
       ...CLEAN,
       [DOCKERIGNORE]: CLEAN[DOCKERIGNORE].replace('.git\n', '.github\n'),
       [COMPOSE]: CLEAN[COMPOSE].replace('EXEC: "0"', 'EXEC: "1"'),
+      [RELEASE]: CLEAN[RELEASE].replace(APPROVAL_ENVIRONMENT, 'release-candidate'),
       [SANDBOX_FILES[1]!]: "const args = ['exec', name, 'sh']\n",
     },
   },

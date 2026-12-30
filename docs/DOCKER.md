@@ -134,7 +134,7 @@ newgrp docker -c 'bash scripts/docker-prod-smoke.sh --kovo-image kovo:local --wo
 
 ## Releasing a versioned tag (human-approved)
 
-Versioned releases are triggered via [`.github/workflows/release.yml`](../.github/workflows/release.yml) and gated by the GitHub **`release`** Protected Environment (`RELEASE_APP_ID` + `RELEASE_APP_PRIVATE_KEY` environment secrets) plus a `v*` Tag Ruleset (`Restrict creations`, `Restrict updates`, `Restrict deletions`, bypassed only by the release GitHub App). Direct `git push origin v*` tag pushes are blocked and cannot publish versioned container images.
+Versioned releases are triggered via [`.github/workflows/release.yml`](../.github/workflows/release.yml) and gated by a protected GitHub Environment (**`release-candidate`** or **`release`**, see [Set up the approval environments](#set-up-the-approval-environments)) plus a `v*` Tag Ruleset (`Restrict creations`, `Restrict updates`, `Restrict deletions`, bypassed only by the release GitHub App). Direct `git push origin v*` tag pushes are blocked and cannot publish versioned container images.
 
 1. Kick off the release workflow from the GitHub Actions UI (**Release Kovo → Run workflow**) or via CLI:
 
@@ -145,8 +145,28 @@ Versioned releases are triggered via [`.github/workflows/release.yml`](../.githu
    ```
 
 2. The **`prepare`** job validates the semver string, confirms the commit is on `main` or on a `release/v*` branch, checks that `Verify Kovo` passed on that exact SHA, ensures the tag does not already exist, and posts a release preview in the workflow summary.
-3. The **`approve-and-tag`** job pauses on the `release` environment until a required reviewer clicks **Review deployments → Approve and deploy**, then mints a short-lived `contents: write` token from the release GitHub App and pushes the annotated `vX.Y.Z` tag.
+3. The **`approve-and-tag`** job pauses until a required reviewer of its environment (`release-candidate` for a prerelease such as `v0.8.0-rc.1`, `release` for everything else) clicks **Review deployments → Approve and deploy**, then mints a short-lived `contents: write` token from the release GitHub App and pushes the annotated `vX.Y.Z` tag.
 4. Once tagged, **`publish-containers`** builds and publishes multi-arch `kovo` and `kovo-worker` images with SBOMs and provenance attestations, and **`publish-release`** creates the GitHub Release with the published manifest digests.
+
+### Set up the approval environments
+
+| Release | Waits in |
+| --- | --- |
+| Prerelease, for example `v0.8.0-rc.1` | `release-candidate` |
+| Final version, for example `v0.8.0` | `release` |
+| Final version promoted from a prerelease (`promote_from`) | `release` |
+| Prerelease status empty or unknown | `release` |
+
+Do this once for each of the two environments, before the first release that uses it, under **Settings → Environments**:
+
+1. Create the environment with the exact name `release-candidate` or `release`. If a run names an environment that does not exist, GitHub creates it without any protection.
+2. Turn on **Required reviewers** and add that environment's own reviewers. The two lists are independent.
+3. Under **Deployment branches and tags**, choose **Selected branches and tags** and allow only `main`, the branch the release workflow is started from.
+4. Only then add the environment secrets `RELEASE_APP_ID` and `RELEASE_APP_PRIVATE_KEY` of the release GitHub App. Both environments need the same two secrets with the same values. Do not store them as repository secrets, where any workflow could read them without approval.
+
+Neither environment inherits reviewers, rules or secrets from the other. If a secret is missing, **`approve-and-tag`** fails before it creates the tag and names the environment to fix.
+
+### Release from a branch, and rehearse
 
 To ship fixes without everything else on `main`, push a `release/v*` branch (for example `release/v0.8`), wait for `Verify Kovo` to pass on its tip, and run the same workflow from `main` with `-f ref=release/v0.8`. Add `-f publish_latest=false` when a newer version is already out, so `:latest` does not move back. Before asking for approval, check the open review findings that affect that commit: `node scripts/check-post-merge-review.mts --fail-on-open --commit <sha>`.
 
