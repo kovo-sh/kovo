@@ -6,8 +6,10 @@
  * registry); the Windows launcher is compared with the one in install/install.ps1.
  *
  * The real npx costs far more than Kovo, so it runs once to fill one npm cache, then only where a case is about npx itself
- * ({@link realNpx}). The other cases start Kovo as that npx did, from their own copy of the cache ({@link npx}), and the ones
- * that begin with an installed Kovo get a copy of one installed home ({@link homeWith}).
+ * ({@link realNpx}). The other cases run Kovo as that npx did: started from their own copy of the cache ({@link npx}), or, as
+ * loading Kovo costs far more than what it does here, in one process that has it loaded ({@link npxAgain}). The Kovo that is
+ * installed always runs in a process of its own. The cases that begin with one get a copy of one installed home
+ * ({@link homeWith}).
  *
  * No setup step ever runs: each call either has two options that exclude each other (exit 8, which also proves that the options
  * arrived), or finds the setup lock held by this test (`needs_human`). Never touches Docker, the network or the real home.
@@ -42,6 +44,7 @@ import { addToPath, windowsLauncher } from '../packages/cli/src/install-layout.m
 import { acquireSetupLock } from '../packages/cli/src/setup-lock.mjs'
 import { compareReleaseTags } from '../packages/cli/src/stack-release.mjs'
 import { fullPathKovo } from '../packages/cli/src/user-command.mjs'
+import { cliRunner } from './helpers/cheap-starts-cli.mjs'
 import { addGuide, GUIDE_SOURCE } from './helpers/cli-guide.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { userPathRegistry } from './helpers/windows-user-path.ts'
@@ -123,8 +126,16 @@ async function pack() {
   const out = join(dir, 'pack')
   mkdirSync(out)
   const args = [join(npmBin, 'npm-cli.js'), 'pack', '--ignore-scripts', '--pack-destination', out]
-  await run(NODE, args, { cwd: from, env: env(join(dir, 'pack-home')) })
+  await run(NODE, args, { cwd: from, env: env(join(dir, 'pack-home'), OFFLINE) })
   packed = join(out, readdirSync(out)[0])
+}
+
+/** npm without a network, and without what it would ask the registry after its work. */
+const OFFLINE = {
+  npm_config_offline: 'true',
+  npm_config_audit: 'false',
+  npm_config_fund: 'false',
+  npm_config_update_notifier: 'false',
 }
 
 /** This computer's environment without what npm and Kovo read from it. */
@@ -156,7 +167,7 @@ function newHome() {
 const realNpx = (t, home, args) =>
   spawnAsync(t, NODE, [join(npmBin, 'npx-cli.js'), '--yes', `file:${packed}`, ...args], {
     cwd: home,
-    env: env(home, { npm_config_offline: 'true' }),
+    env: env(home, OFFLINE),
     signal: t.signal,
   })
 
@@ -170,7 +181,7 @@ async function warmCache(versions) {
   const show = ['--package', `file:${packed}`, '--', 'node', '-p', 'JSON.stringify(process.env)']
   const { stdout } = await run(NODE, [join(npmBin, 'npx-cli.js'), '--yes', ...show], {
     cwd: home,
-    env: env(home, { npm_config_offline: 'true' }),
+    env: env(home, OFFLINE),
   })
   const cache = join(home, '.npm', '_npx')
   const [folder, ...others] = readdirSync(cache)
@@ -194,24 +205,41 @@ function cachedCli(home, version) {
   return join(to, 'node_modules', '@kovo-sh', 'cli')
 }
 
-/** What {@link realNpx} starts, started directly: the command in npm's cache, with all that npx adds to the environment. */
-function npx(t, home, version, args, extra = {}) {
-  cachedCli(home, version)
+/** What npx gives to the command it runs in `home`: the folder, and the environment with all that npx adds. */
+function npxOptions(home, version, extra) {
   const mine = env(home, extra)
   const here = text =>
     text.replaceAll(join('_npx', warm.folder), join('_npx', version)).replaceAll(warm.home, home)
   const before = env(warm.home)
   const added = Object.entries(warm.env).filter(([name, value]) => before[name] !== value)
   const npxPath = here(warm.env.PATH.slice(0, -before.PATH.length))
-  return spawnAsync(t, join(npxFolder(home, version), 'node_modules', '.bin', 'kovo'), args, {
+  return {
     cwd: home,
     env: {
       ...mine,
       ...Object.fromEntries(added.map(([name, value]) => [name, here(value)])),
       PATH: npxPath + mine.PATH,
     },
-    signal: t.signal,
+  }
+}
+
+/** What {@link realNpx} starts, started directly: the command in npm's cache. */
+function npx(t, home, version, args, extra = {}) {
+  cachedCli(home, version)
+  const command = join(npxFolder(home, version), 'node_modules', '.bin', 'kovo')
+  return spawnAsync(t, command, args, { ...npxOptions(home, version, extra), signal: t.signal })
+}
+
+/** The process of {@link npxAgain}. @type {ReturnType<typeof cliRunner> | undefined} */
+let runner
+/** The same as {@link npx}, in one process that keeps each version loaded, from the cache that every home shares. */
+function npxAgain(t, home, version, args, extra = {}) {
+  runner ??= cliRunner(join(dir, 'bin', 'node'), {
+    cwd: dir,
+    env: env(warm.home),
+    stderrFile: join(dir, 'stderr'),
   })
+  return runner.run(t, cachedCli(warm.home, version), args, npxOptions(home, version, extra))
 }
 
 const kovo = (t, home, args, extra = {}) =>
@@ -235,10 +263,11 @@ function refused(res, says = 'Choose one restart option.') {
   assert.equal(answer.data.message, says)
   return answer
 }
+const SETUP = ['setup', '--json', ...REFUSED]
 const refusedSetup = async (t, home, version, extra, says) =>
-  refused(await npx(t, home, version, ['setup', '--json', ...REFUSED], extra), says)
+  refused(await npxAgain(t, home, version, SETUP, extra), says)
 
-/** An empty home after one {@link refusedSetup} of each version: it is installed there. */
+/** An empty home after one refused setup of each version, without npm's cache: it is installed there. */
 const installedHomes = new Map()
 /** A home of its own in which `version` is installed: a copy, with its own path in the files that hold it. */
 function homeWith(version) {
@@ -247,7 +276,7 @@ function homeWith(version) {
   cpSync(from, home, { recursive: true, verbatimSymlinks: true })
   for (const entry of readdirSync(from, { recursive: true, withFileTypes: true })) {
     const path = join(entry.parentPath, entry.name)
-    if (!entry.isFile() || path.startsWith(join(from, '.npm')) || path.startsWith(cli)) continue
+    if (!entry.isFile() || path.startsWith(cli)) continue
     const text = readFileSync(path, 'utf8')
     if (text.includes(from))
       writeFileSync(join(home, relative(from, path)), text.replaceAll(from, home))
@@ -320,9 +349,13 @@ describe('npx @kovo-sh/cli setup', { skip, concurrency: 4 }, () => {
     await warmCache(versions)
     const setupTest = { after: stop => void stops.push(stop), signal: undefined }
     await Promise.all(
-      [RELEASE, NEWER].map(async version => {
+      [
+        [RELEASE, npx],
+        [NEWER, npxAgain],
+      ].map(async ([version, start]) => {
         const home = newHome()
-        await refusedSetup(setupTest, home, version)
+        refused(await start(setupTest, home, version, SETUP))
+        rmSync(join(home, '.npm'), { recursive: true, force: true })
         installedHomes.set(version, home)
       }),
     )
@@ -360,12 +393,19 @@ real "$@" && cp -Rp "$project/node_modules" "$made.new" && mv "$made.new" "$made
     )
     writeFileSync(
       join(tools, 'node'),
-      `#!/bin/sh\n[ "$*" = '-p process.execPath' ] && { echo ${sh(join(tools, 'node'))}; exit; }\nexec ${sh(NODE)} "$@"\n`,
+      `#!/bin/sh
+case "$*" in
+  '-p process.execPath') echo ${sh(join(tools, 'node'))} ;;
+  '-p process.versions.node') echo ${process.versions.node} ;;
+  *) exec ${sh(NODE)} "$@" ;;
+esac
+`,
     )
     for (const tool of ['npm', 'node']) chmodSync(join(tools, tool), 0o755)
   })
   after(async () => {
     for (const stop of stops) await stop()
+    await runner?.stop()
     server.closeAllConnections()
     await new Promise(ok => server.close(ok))
     rmSync(dir, { recursive: true, force: true })
@@ -434,8 +474,8 @@ real "$@" && cp -Rp "$project/node_modules" "$made.new" && mv "$made.new" "$made
     const lock = acquireSetupLock(kovoDir, Date.now())
     assert.equal(lock.kind, 'acquired')
     const known = { PATH: `${join(kovoDir, 'bin')}${delimiter}${env(home).PATH}` }
-    const busy = envelope(await npx(t, home, RELEASE, ['setup', '--json']))
-    const busyOnPath = envelope(await npx(t, home, RELEASE, ['setup', '--json'], known))
+    const busy = envelope(await npxAgain(t, home, RELEASE, ['setup', '--json']))
+    const busyOnPath = envelope(await npxAgain(t, home, RELEASE, ['setup', '--json'], known))
     lock.release()
     assert.deepEqual([busy.status, busy.exitCode], ['needs_human', 0])
     assert.equal(busy.remediation[0].command, `${FULL} status --json`)
@@ -745,15 +785,15 @@ real "$@" && cp -Rp "$project/node_modules" "$made.new" && mv "$made.new" "$made
 
   test('every other command works as before and installs nothing', async t => {
     const home = newHome()
-    for (const args of [
-      ['status', '--json'],
-      ['setup', '--help'],
-      ['up', '--help'],
-      ['scan', '--help'],
-      ['doctor', '--help'],
-      ['mcp'],
+    for (const [start, args] of [
+      [npxAgain, ['status', '--json']],
+      [npxAgain, ['setup', '--help']],
+      [npxAgain, ['up', '--help']],
+      [npxAgain, ['scan', '--help']],
+      [npxAgain, ['doctor', '--help']],
+      [npx, ['mcp']],
     ]) {
-      const res = await npx(t, home, RELEASE, args)
+      const res = await start(t, home, RELEASE, args)
       assert.equal(res.status, 0, `${args}: ${res.stderr}`)
       assert.ok(!existsSync(join(home, '.kovo', 'cli')), `${args}`)
       assert.ok(!existsSync(join(home, '.profile')), `${args}`)
