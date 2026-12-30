@@ -245,7 +245,6 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     assert.ok(
       appended(rootTurns, 1).includes(
         'active_children=0 ' +
-          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
           'get_only_paths=1 ' +
           'idle_worker_slots=0 max_children=0 proves_run=0 (authz=0 non_authz=0) ' +
           'confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ' +
@@ -358,12 +357,12 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       `open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1) route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
-    // After a session's first footer only the runway, the open counts, the coverage file
-    // pointer and changed facts ride the line (delta footer).
+    // After a session's first footer only the runway, the coverage file pointer and
+    // changed facts ride the line (delta footer).
     const delta = appended(rootTurns, 2)
     assert.match(
       delta,
-      / · left=\S+ \(\d+%\) \/ \S+ unproved_single_persona_2xx=1 \([^)]*\) route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1\) route_coverage=\S+\/route-coverage\.json$/,
+      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 route_coverage=\S+\/route-coverage\.json$/,
     )
     assertRootKvPrefix(seen)
   })

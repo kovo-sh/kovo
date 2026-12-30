@@ -14,6 +14,7 @@ import {
   type RootOrchestrationHost,
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { accessOpenOps } from './helpers/open-rows.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { pushedFrontier } from './helpers/worker-events.ts'
@@ -93,7 +94,7 @@ function spelledAs(arrange: (s: ReturnType<typeof surface>) => void, mount = '/a
   const c = s.adapter.coverage()
   const unsent = c.unsent_mutating_ops.map(r => r.op)
   assert.deepEqual(
-    c.unproved_source_routes.map(r => r.op),
+    accessOpenOps(c.open_operations).filter(op => op.startsWith('DELETE ')),
     unsent,
   )
   return unsent

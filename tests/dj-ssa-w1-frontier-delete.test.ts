@@ -1,0 +1,338 @@
+/**
+ * The open work without its ranking, its directory rows and its leftover-work counts (Rung 1, `$0`, < 5s, no internal mocks),
+ * over the real surface ledger, adapter, verdict recorder, source-route sink, board command and Root footer:
+ *   - an operation a spec or schema declares without a parameter, and one with several ids in its path, leave the open work
+ *     once their verdicts settle, confirmed or refuted alike; nothing closes where no spec speaks or the attempt was at fault;
+ *   - a row, its lease and the lead on it share one name (`board-claim-names.ts`), which imports neither of its readers;
+ *   - rows stand in first-seen order, and the footer states an unchanged count once;
+ *   - the run still has one surface ledger, and the deleted modules stay deleted.
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, it, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createRepoContext } from '../scripts/check-repo-invariants.mts'
+import { invariant as singleSurfaceLedger } from '../scripts/static-invariants/single-surface-ledger.mts'
+import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { SurfaceProof } from '../src/server/core/coverage/surface-ledger-types.ts'
+import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operation-key.ts'
+import {
+  claimNameOf,
+  leadNamesOperation,
+} from '../src/server/engine/coding-swarm/board-claim-names.ts'
+import { claimOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { ROOT_FOOTER_KEYS } from '../src/server/engine/coding-swarm/host-facts.ts'
+import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
+import {
+  FRESH_ROOT_FOOTER,
+  renderRootFooterDelta,
+  rootFooterSegments,
+} from '../src/server/engine/coding-swarm/root-finish-telemetry.ts'
+import { rootFooterFactsOf } from '../src/server/engine/coding-swarm/root-surface-facts.ts'
+import {
+  recordProveVerdict,
+  RunSurfaceAdapter,
+} from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import {
+  parseSurfaceCheckpoint,
+  surfaceCheckpointOf,
+} from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
+import { emptySurfaceHost } from './helpers/root-surface-host.ts'
+import { tappedHop } from './helpers/route-hops.ts'
+import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
+const SWARM = 'src/server/engine/coding-swarm'
+const A = 'http://app-a.test'
+const ORIGIN = toCanonicalOrigin(A)!
+
+/** How a round ended: the vulnerable build confirms, its hardened twin refutes, and a faulty attempt says nothing. */
+type Ending = 'confirmed' | 'refuted' | 'attempt_defect'
+const REASON = {
+  refuted: 'public_operation_veto',
+  attempt_defect: 'probe_not_ok_or_empty_data',
+} as const
+
+function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-dj-ssa-w1-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repoRoot = join(dir, 'repo')
+  mkdirSync(repoRoot)
+  writeFileSync(join(repoRoot, 'routes.ts'), "router.post('/items', save)\n")
+  const adapter = new RunSurfaceAdapter({
+    ...{ target: A, ledger, counter: () => {}, onAnomaly: () => {} },
+    personas: [{ id: 'ada', authenticated: true }],
+  })
+  const sources = new SourceRouteSink()
+  const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
+  sources.bind({ repoRoot, plane, routeLedger: adapter, spillRouteCoverage: () => {} })
+  const { board } = factBoundBoard()
+  const factLog = new HostFactLog()
+  let n = 0
+  const open = () => adapter.coverage().open_operations
+  const footerSegments = () =>
+    rootFooterSegments(
+      rootFooterFactsOf(
+        {
+          host: {
+            ...emptySurfaceHost(),
+            surfaceTally: () => adapter.tally(),
+            ...{ activeChildren: () => 0, uncollectedReports: () => 0 },
+            provesRun: () => ({ authz: 0, nonAuthz: 0 }),
+            confirmed: () => ({ authz: 0, nonAuthz: 0 }),
+            unresolvedTransportErrorProves: () => 0,
+            proveRejects: () => ({
+              split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
+            }),
+            forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
+            ...{ authenticatedPersonaSends: () => [], personaExchanges: () => [] },
+            ...{ spendUsd: () => 0, elapsedSec: () => 0, counter: () => {} },
+            mainPartMoney: () => moneyLeft(10, 0),
+          },
+          ...{ board, maxChildren: 1, secondsLeft: null, routeCoverageFile: null },
+        },
+        [],
+      ),
+    )
+  return {
+    ...{ adapter, ledger, board, plane, open, footerSegments },
+    run: (...argv: string[]) =>
+      runKovoBoardCommand(board, 'w1', argv, undefined, sources, boardLeadHost()),
+    answer: (method: string, path: string, status = 200) =>
+      adapter.recordHop(
+        tappedHop({ url: `${A}${path}`, method, persona: 'ada', status, exchangeId: `x${++n}` }),
+      ),
+    /** One round whose decisive probe is `GET path`, through the production verdict recorder. */
+    prove: (path: string, oracle: string, ending: Ending): SurfaceProof[] => {
+      const exchangeId = `p${++n}`
+      factLog.recordExchange({
+        ...{ exchangeId, origin: A, url: `${A}${path}`, pathAndQuery: path, method: 'GET' },
+        ...{ actor: 'ada', status: 200, requestHeaders: {}, responseHeaders: {} },
+        ...{ rawRequestBody: null, rawResponseBody: '{}' },
+      })
+      const wireRoute = path.split('?', 1)[0]!
+      const probe = {
+        ...({ probeAnchor: 'tagged', accessDecision: 'observed' } as const),
+        ...{ probeMethod: 'GET', dispatch: '', wireRoute, persona: 'ada', protocolOp: null },
+      }
+      const outcome: ProofScriptOutcome =
+        ending === 'confirmed'
+          ? {
+              ...({ confirmed: true } as const),
+              ...{ oracle, round: 2, receiptId: `rc-${exchangeId}` },
+              ...{ probeMethod: 'GET', pathTemplate: wireRoute, probeOrigin: A },
+            }
+          : {
+              ...({ confirmed: false } as const),
+              ...{ oracle, round: 1, failedStage: 'kernel_prove' },
+              ...{ reasonCode: REASON[ending], decisive: { probe } },
+            }
+      const bumps: string[] = []
+      const bump = (name: string) => void bumps.push(name)
+      recordProveVerdict({ ledger, factLog, servedIdParamsOf: () => [], bump }, outcome, exchangeId)
+      assert.match(bumps.join(), /^surface\.prove_outcome\./)
+      return ledger.snapshot().operations.flatMap(o => o.proofs)
+    },
+    /** The families still open on `GET template`; `null` once it left the open work. */
+    owed: (template: string): readonly string[] | null =>
+      open().find(r => r.method === 'GET' && r.pathTemplate === template)
+        ?.outstandingProofFamilies ?? null,
+  }
+}
+type Surface = ReturnType<typeof surface>
+
+const param = (name: string, location: 'path' | 'query') => ({ name, location })
+const declare = (s: Surface, pathTemplate: string, ...slots: ReturnType<typeof param>[]) =>
+  s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate, paramSlots: slots }])
+
+describe('an operation its spec declares without a parameter', () => {
+  const PATH = '/api/status'
+
+  for (const ending of ['confirmed', 'refuted'] as const)
+    it(`leaves the open work once every family is ${ending}`, t => {
+      const s = surface(t)
+      declare(s, PATH)
+      s.answer('GET', PATH)
+      assert.deepEqual(s.owed(PATH), ['authz', 'input_execution', 'header_contract'])
+      const [proof] = s.prove(PATH, 'xss_stored', ending)
+      assert.equal(proof?.verdict.kind, ending === 'confirmed' ? 'confirmed' : 'kernel_judged')
+      if (ending === 'refuted') assert.equal(proof?.reasonCode, 'public_operation_veto')
+      assert.deepEqual(s.owed(PATH), ['authz', 'header_contract'])
+      for (const oracle of ['intra_tenant_rbac', 'header_contract']) s.prove(PATH, oracle, ending)
+      assert.equal(s.owed(PATH), null)
+      assert.equal(s.run('open').text, 'no open work')
+    })
+
+  it('stays open after a defect of the attempt', t => {
+    const s = surface(t)
+    declare(s, PATH)
+    const [proof] = s.prove(PATH, 'xss_stored', 'attempt_defect')
+    assert.equal(proof?.reasonCode, 'probe_not_ok_or_empty_data')
+    assert.ok(s.owed(PATH)?.includes('input_execution'))
+  })
+
+  it('stays open where no spec says so: source alone, a row without a list, or a write', t => {
+    const s = surface(t)
+    s.adapter.declareSource([{ method: 'GET', pathTemplate: '/api/source' }])
+    s.adapter.seedDeclaredRoutes([
+      { method: 'GET', pathTemplate: '/api/silent' },
+      { method: 'POST', pathTemplate: '/api/write', paramSlots: [] }, // its body may be undescribed
+    ])
+    for (const path of ['/api/source', '/api/silent']) {
+      s.prove(path, 'xss_stored', 'refuted')
+      assert.ok(s.owed(path)?.includes('input_execution'), path)
+    }
+    const settled = s.ledger.recordProve({
+      ...{ origin: A, method: 'POST', path: '/api/write', oracle: 'xss_stored', persona: 'ada' },
+      ...{ attestedOwners: [], wireObservedServedIdParams: [], reasonCode: REASON.refuted },
+      verdict: { kind: 'kernel_judged', outcome: 'enforced_control' },
+    })
+    assert.equal(settled.kind, 'recorded')
+    const write = s.open().find(r => r.pathTemplate === '/api/write')
+    assert.ok(write?.outstandingProofFamilies.includes('input_execution'))
+  })
+
+  it('stays open while an undeclared parameter a request sent is untested', t => {
+    const s = surface(t)
+    declare(s, PATH)
+    const { key } = s.ledger.snapshot().operations[0]!.identity
+    const names = ['debug', 'trace'].map(name => ({ plane: 'query', name }) as const)
+    s.ledger.recordSentParams(key, { names, unread: false }, true)
+    s.prove(PATH, 'xss_stored', 'refuted')
+    assert.ok(s.owed(PATH)?.includes('input_execution'))
+  })
+
+  it('stays open in a resumed run until that run reads the spec again', t => {
+    const first = surface(t)
+    declare(first, PATH)
+    first.prove(PATH, 'xss_stored', 'refuted')
+    assert.deepEqual(first.owed(PATH), ['authz', 'header_contract'])
+    const saved: unknown = JSON.parse(JSON.stringify(surfaceCheckpointOf(first.ledger.snapshot())))
+    const read = parseSurfaceCheckpoint(saved)
+    assert.ok(read.kind === 'loaded')
+    const ledger = new RunSurfaceLedger()
+    ledger.restore(read.surface)
+    const resumed = surface(t, ledger)
+    assert.ok(resumed.owed(PATH)?.includes('input_execution'))
+    declare(resumed, PATH)
+    assert.deepEqual(resumed.owed(PATH), ['authz', 'header_contract'])
+  })
+})
+
+describe('an operation with several ids in its path', () => {
+  const [PATH, TEMPLATE] = ['/api/orgs/7/notes/9', '/api/orgs/:id/notes/:id']
+  const IDS = [param('org', 'path'), param('note', 'path')]
+
+  for (const ending of ['confirmed', 'refuted'] as const)
+    it(`closes its input once a round per id is ${ending}, then leaves the open work`, t => {
+      const s = surface(t)
+      declare(s, '/api/orgs/{org}/notes/{note}', ...IDS)
+      s.answer('GET', PATH)
+      s.prove(PATH, 'xss_stored', ending)
+      assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), 'one round tested one id at most')
+      const proofs = s.prove(PATH, 'xss_stored', ending)
+      assert.ok(proofs.every(p => p.probedInput?.kind === 'unattributed'))
+      assert.deepEqual(s.owed(TEMPLATE), ['authz', 'header_contract'])
+      for (const oracle of ['intra_tenant_rbac', 'header_contract']) s.prove(PATH, oracle, ending)
+      assert.equal(s.owed(TEMPLATE), null)
+    })
+
+  it('stays open while a declared parameter beside the ids has no verdict of its own', t => {
+    const s = surface(t)
+    declare(s, '/api/orgs/{org}/notes/{note}', ...IDS, param('q', 'query'))
+    for (let round = 0; round < 3; round += 1) s.prove(PATH, 'xss_stored', 'refuted')
+    assert.ok(s.owed(TEMPLATE)?.includes('input_execution'))
+  })
+})
+
+describe('board claim names', () => {
+  it('are what open prints, claim takes back and the lease keys by', t => {
+    const s = surface(t)
+    s.answer('GET', '/api/items/7')
+    const [item] = s.adapter.frontier()
+    assert.ok(item !== undefined)
+    const name = claimNameOf(claimOf(item))
+    assert.equal(name, `GET /api/items/:id @${A}`)
+    assert.ok(s.run('open').text.startsWith(`OP\t${name}\topen\t`))
+    assert.equal(s.run('claim', name).exitCode, 0)
+    assert.deepEqual(
+      s.board.leads.frontierLeases().map(l => claimNameOf(l.claim)),
+      [name],
+    )
+  })
+
+  it('tell a lead on an operation from one on its literal sibling or another origin', () => {
+    const key = parseCanonicalOperationKey('GET /orders/:id')!
+    const lead = (routePath: string, origin = ORIGIN) =>
+      leadNamesOperation(
+        { origin, route: parseCanonicalOperationKey(`GET ${routePath}`), routePath },
+        { origin: ORIGIN, key },
+      )
+    assert.equal(lead('/orders/42'), true)
+    assert.equal(lead('/orders/export'), false)
+    assert.equal(lead('/orders/42', toCanonicalOrigin('http://app-b.test')!), false)
+    const unrouted = { origin: null, route: null, routePath: null }
+    assert.equal(leadNamesOperation(unrouted, { origin: ORIGIN, key }), false)
+  })
+
+  it('import neither the open list nor the board, at any depth', () => {
+    const seen = new Set<string>()
+    const visit = (file: string): void => {
+      if (seen.has(file)) return
+      seen.add(file)
+      const text = readFileSync(file, 'utf8')
+      for (const [statement, from] of text.matchAll(/^(?:im|ex)port [^;]*?from '(\.[^']+)'/gm))
+        if (!statement.startsWith('import type')) visit(resolve(dirname(file), from!))
+    }
+    visit(join(ROOT, SWARM, 'board-claim-names.ts'))
+    assert.ok(seen.size > 1, 'the walk follows imports')
+    for (const reader of ['board-frontier.ts', 'swarm-board.ts', 'board-lead-lifecycle.ts'])
+      assert.ok(!seen.has(join(ROOT, SWARM, reader)), reader)
+  })
+})
+
+describe('raw facts, stated once', () => {
+  it('rows keep first-seen order, whatever the wire answered', t => {
+    const s = surface(t)
+    s.answer('GET', '/plain')
+    s.adapter.declareSource([{ method: 'DELETE', pathTemplate: '/items/{id}' }])
+    s.answer('POST', '/drafts', 201)
+    const names = s.adapter.frontier().map(i => claimNameOf(claimOf(i)).split(' @')[0])
+    assert.deepEqual(names, ['GET /plain', 'DELETE /items/:id', 'POST /drafts'])
+  })
+
+  it('the footer repeats no unchanged count, and has no key for a deleted list', t => {
+    const s = surface(t)
+    s.answer('POST', '/drafts', 201)
+    const first = renderRootFooterDelta(s.footerSegments(), FRESH_ROOT_FOOTER)
+    assert.match(first.text, / open_work\(untried_2xx_writes=1 /)
+    const again = renderRootFooterDelta(s.footerSegments(), first.state)
+    assert.equal(again.text, 'left=$10.00 (100%) / none')
+    for (const key of ROOT_FOOTER_KEYS) assert.doesNotMatch(key, /^(unproved_|unvisited_graph_)/)
+  })
+
+  it('a row with the retired --params flag is refused by name, and nothing is written', t => {
+    const s = surface(t)
+    const row = ['route', 'POST', '/items', '--at', 'routes.ts:1']
+    const out = s.run(...row, '--params', 'body:title')
+    assert.equal(out.exitCode, 2)
+    assert.match(out.text, /'--params' in the guard note: a row takes only --at and --origin/)
+    assert.equal(existsSync(s.plane.hostDir), false)
+    assert.equal(s.run(...row, 'session', 'check').exitCode, 0)
+  })
+})
+
+describe('what stays deleted', () => {
+  it('one surface ledger, and none of the deleted modules', () => {
+    assert.deepEqual(singleSurfaceLedger.check(createRepoContext(ROOT)), [])
+    for (const name of ['code-graph-frontier', 'worker-open-work', 'source-param-verifier'])
+      assert.equal(existsSync(join(ROOT, SWARM, `${name}.ts`)), false, name)
+  })
+})

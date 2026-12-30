@@ -69,8 +69,8 @@ function surface(ledger = new RunSurfaceLedger()) {
       })
       assert.equal(out.kind, 'recorded')
     },
-    open: () => adapter.tally().unproved.rows.open,
-    ops: () => adapter.tally().unproved.rows.open.map(r => `${r.method} ${r.pathTemplate}`),
+    open: () => adapter.tally().open,
+    ops: () => adapter.tally().open.map(r => `${r.method} ${r.pathTemplate}`),
     work: () => adapter.tally().openWork,
     untriedServedWrites: () => rootFrontierOf(adapter.tally()).untriedServedWrites,
   }

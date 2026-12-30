@@ -26,7 +26,7 @@ import type {
   SurfaceAnswer,
   SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
 import {
   requireCanonicalOrigin,
@@ -40,11 +40,7 @@ import type {
 import { appendLineShared, mkdirShared } from '../../core/scratch/shared-plane-files.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import {
-  type ParamDeclarationSource,
-  type ParamName,
-  paramNamesOf,
-} from '../../protocol/param-name.ts'
+import { type ParamDeclarationSource, paramNamesOf } from '../../protocol/param-name.ts'
 import type { SentParams } from '../../protocol/sent-params.ts'
 import { verticalCanaryHitsOf } from '../../verify/coding-prove/prove-explore-foreign-canary.ts'
 import type { SinkLanding } from '../../verify/coding-prove/prove-markup-trace.ts'
@@ -55,7 +51,6 @@ import {
 } from '../../discovery/declared-spec-operation.ts'
 import type { GraphqlRootField } from '../../discovery/route-ir/graphql-introspection.ts'
 import { frontierItemsOf, type FrontierItem, type TracedSink } from './board-frontier.ts'
-import { CodeGraphFrontier, type GraphAvailability } from './code-graph-frontier.ts'
 import {
   DeclaredGraphqlSurface,
   placedOn,
@@ -98,7 +93,6 @@ import type {
   RouteLedgerFold,
   RouteLedgerTally,
   SurfaceCoverage,
-  SurfaceWorkCounts,
 } from './surface-rows.ts'
 import {
   hopSpellingOf,
@@ -113,10 +107,9 @@ import {
   type NamedRoute,
 } from './surface-spelling.ts'
 import { tracedSinksOf, type SightedExchange } from './traced-sinks.ts'
-import { unprovedOperationsOf } from './unproved-operations.ts'
+import { openOperationsOf } from './unproved-operations.ts'
 import { unplacedGraphqlRowsOf } from './unplaced-graphql-frontier.ts'
 import { isMissingFile, readFrom, wireIndexFrameOf } from './wire-index-tail.ts'
-import { workerWorkCountsOf, type WorkerScope } from './worker-open-work.ts'
 
 export { recordProveVerdict } from './prove-verdict-record.ts'
 export type {
@@ -126,14 +119,10 @@ export type {
   RouteLedgerTally,
   SurfaceCoverage,
   SurfaceOperationRow,
-  UnvisitedGraphTally,
 } from './surface-rows.ts'
 
-/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row declares none). */
+/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row says nothing of its parameters). */
 type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
-
-/** A route a worker read in the source, with the verified parameters it named there (left out: it named none). */
-type SourceRoute = NamedRoute & Partial<{ readonly params: readonly ParamName[] }>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -172,7 +161,6 @@ export class RunSurfaceAdapter {
   private readonly sighted = new Map<string, SightedExchange>()
   /** The run's marker landings as the last explore round read them (append-only: `MarkupTrace.landings`). */
   private landings: readonly SinkLanding[] = []
-  private readonly codeGraph: CodeGraphFrontier
   private readonly siblings = new MethodSiblingFrontier()
   private readonly personas: readonly string[]
   /** Declared rank per persona id (`null`: none declared, so it orders no pair). */
@@ -203,7 +191,6 @@ export class RunSurfaceAdapter {
     this.probe = createGraphqlIntrospectionProbe({
       ...{ binding: { kind: 'unavailable' }, fold: () => 0, counter: o.counter },
     })
-    this.codeGraph = new CodeGraphFrontier(o.counter)
     this.settlement = new RouteLedgerSettlement(target, o.counter)
     this.personas = o.personas.map(p => p.id)
     this.ranks = new Map(
@@ -258,10 +245,23 @@ export class RunSurfaceAdapter {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
       if (key === null) continue
-      this.ledger.recordParamSlots(key, r.paramSlots ?? [])
+      if (r.paramSlots !== undefined) this.recordSpecSlots(key, r.method, r.paramSlots)
       this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
+  }
+
+  /**
+   * Record what a spec row declares. An empty list on a read says that it takes no parameter; on a write it may also stand
+   * for a body the spec does not describe, so nothing is known there.
+   */
+  private recordSpecSlots(
+    key: ScopedOperationKey,
+    method: string,
+    slots: OpenapiRouteRow['paramSlots'],
+  ): void {
+    this.ledger.recordParamSlots(key, slots)
+    if (slots.length === 0 && !isStateChangingMethod(method)) this.ledger.recordNoInput(key)
   }
 
   /**
@@ -302,7 +302,9 @@ export class RunSurfaceAdapter {
     for (const { operation, args } of operations) {
       const path = declaredTemplateOf(operation, origin)
       const key = this.discover({ origin, method: 'POST', path }, source)
-      if (key !== null) this.params.declare(key, paramNamesOf('graphql_arg', args), declaredBy)
+      if (key === null) continue
+      this.params.declare(key, paramNamesOf('graphql_arg', args), declaredBy)
+      if (args.length === 0) this.ledger.recordNoInput(key)
     }
   }
 
@@ -349,11 +351,10 @@ export class RunSurfaceAdapter {
   }
 
   /**
-   * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix), each
-   * with the parameters it named there. A row on an origin out of scope is counted, never recorded. Returns the rows the
-   * ledger took.
+   * Record routes a worker read in the source, as the source spells them (a mount is its own fact, never a prefix).
+   * A row on an origin out of scope is counted, never recorded. Returns the rows the ledger took.
    */
-  declareSource(rows: readonly SourceRoute[]): ReadonlySet<NamedRoute> {
+  declareSource(rows: readonly NamedRoute[]): ReadonlySet<NamedRoute> {
     const taken = new Set<NamedRoute>()
     for (const r of rows) {
       const read = this.readOperation(r, null)
@@ -363,12 +364,7 @@ export class RunSurfaceAdapter {
       }
       const origin = read.kind === 'scoped' ? read.origin : this.target
       const { method, path } = read
-      const key = this.discover({ origin, method, path }, 'source_attested')
-      if (key === null) continue
-      taken.add(r)
-      const params = r.params ?? []
-      this.params.declare(key, params, ['source_anchored'])
-      if (params.length > 0) this.counter('route_ledger.source_params_declared', params.length)
+      if (this.discover({ origin, method, path }, 'source_attested') !== null) taken.add(r)
     }
     this.counter('route_ledger.source_routes_registered', rows.length)
     return taken
@@ -394,21 +390,6 @@ export class RunSurfaceAdapter {
     }
   }
 
-  /** Record the line a followed lead's verified anchor names. */
-  recordLeadAnchor(file: string, line: number): void {
-    this.ledger.recordLeadAnchor(file, line)
-  }
-
-  /** Keep the repo-relative paths a successful shell command of a session named (`source_dirs[].readFiles`). */
-  noteNamedSource(paths: readonly string[]): void {
-    this.codeGraph.noteNamed(paths)
-  }
-
-  /** Bind the reader of the plane's code graph, whose indexed files the unvisited lists start from. */
-  bindCodeGraph(read: () => GraphAvailability): void {
-    this.codeGraph.bind(read)
-  }
-
   /**
    * Live wire OpenAPI feedback: every `2xx` exchange whose full archived body (JSON or YAML) is an OpenAPI 3.x / Swagger 2.x
    * document records its operations (`servers[0].url` pathname / `basePath` mounted) as `served_spec` and appends their
@@ -421,7 +402,7 @@ export class RunSurfaceAdapter {
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs, b => this.foldIntrospection(b))) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
-      this.ledger.recordParamSlots(key, row.paramSlots)
+      this.recordSpecSlots(key, row.method, row.paramSlots)
       const published = publishedSpecKeyOf(key, row)
       if (this.publishedSpecOps.has(published)) continue
       this.publishedSpecOps.add(published)
@@ -551,12 +532,9 @@ export class RunSurfaceAdapter {
   /** Raw operation and per-method send counts: `0` / `0` is an empty ledger, never a covered one. */
   tally(): RouteLedgerTally {
     const snapshot = this.ledger.snapshot()
-    const anchored = this.ledger.anchoredFiles()
     return surfaceTallyOf({
       snapshot,
       params: this.params,
-      graph: this.codeGraph.unvisited(anchored),
-      unread: this.codeGraph.unread(this.ledger.anchoredLines(), snapshot.unanchoredSiblingFiles),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
@@ -565,27 +543,15 @@ export class RunSurfaceAdapter {
     })
   }
 
-  /** What one sub-worker leaves open of its own (`workerWorkCountsOf`). */
-  openWorkOf(worker: WorkerScope): SurfaceWorkCounts {
-    const { operations, mounts } = this.ledger.snapshot()
-    const anchored = this.ledger.anchoredFiles()
-    const dirs = this.codeGraph.dirRows(anchored) ?? []
-    return workerWorkCountsOf({ tally: this.tally(), operations, mounts, dirs }, worker)
-  }
-
   /** Every raw operation row, mount sighting and spec / file fact in one read (the `route-coverage.json` spill). */
   coverage(): SurfaceCoverage {
     const snapshot = this.ledger.snapshot()
-    const anchored = this.ledger.anchoredFiles()
     return surfaceCoverageOf({
       snapshot,
       params: this.params,
-      graph: this.codeGraph.unvisited(anchored),
       siblings: this.siblings.read(snapshot.operations, snapshot.mounts),
       personas: this.personas,
       unplaced: this.graphql.unplaced(),
-      sourceDirs: this.codeGraph.dirRows(anchored),
-      unreadHandlers: this.codeGraph.unread(this.ledger.anchoredLines(), [])?.handlers ?? null,
     })
   }
 
@@ -594,10 +560,9 @@ export class RunSurfaceAdapter {
     const { operations, mounts } = this.ledger.snapshot()
     return frontierItemsOf({
       ...this.siblings.read(operations, mounts),
-      open: unprovedOperationsOf(operations, mounts, this.params, this.personas).open,
+      open: openOperationsOf(operations, mounts, this.params, this.personas),
       unsentParamsOf: ({ origin, route }) => this.params.coverageOn([], origin, route, []).unsent,
       unplacedGraphql: unplacedGraphqlRowsOf(this.graphql.unplaced(), operations),
-      dirs: this.codeGraph.dirRows(this.ledger.anchoredFiles()),
       sibling2xxOf: this.siblings.sibling2xxOf(operations),
       tracedSinks: this.tracedSinks(),
       personas: this.personas,

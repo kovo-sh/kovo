@@ -44,7 +44,7 @@ function surface() {
     const [method = '', path = ''] = op.split(' ')
     return { origin: ORIGIN, method, path }
   }
-  const open = () => adapter.tally().unproved.rows.open
+  const open = () => adapter.tally().open
   /** The operation rows no other worker holds, as `kovo-board open` lists them to `w1`. */
   const queue = () =>
     adapter
@@ -92,11 +92,6 @@ function surface() {
     },
   }
 }
-/** `rows` in the order `ops` names them: the same rows whole, whatever order the board lists them in. */
-const inOrder = <R extends { method: string; pathTemplate: string }>(
-  rows: readonly R[],
-  ops: readonly string[],
-) => ops.map(op => rows.find(r => `${r.method} ${r.pathTemplate}` === op))
 const names = (rows: readonly { method: string; pathTemplate: string }[]): string[] =>
   rows.map(r => `${r.method} ${r.pathTemplate}`)
 
@@ -146,7 +141,7 @@ describe('the open work keeps one row per operation', () => {
   const APPROVE = 'POST /orders/:id?command=approve'
   const CANCEL = 'POST /orders/:id?command=cancel'
 
-  it('states the bare path and each variant as the ledger holds them, by wire state', () => {
+  it('states the bare path and each variant as the ledger holds them', () => {
     const s = surface()
     s.source(APPROVE, 'GET /other', CANCEL, 'POST /orders/{id}')
     s.answer('POST /orders/7?command=approve', 'mia', 200)
@@ -157,8 +152,8 @@ describe('the open work keeps one row per operation', () => {
     s.judge(CANCEL, 'max', 'intra_tenant_rbac')
     const rows = s.queue()
     assert.equal(s.open().length, 4)
-    // The bare path is an unsent write, in turns with the rest; the variants keep their own wire state, proved or not.
-    assert.deepEqual(rows, inOrder(s.open(), [APPROVE, 'POST /orders/:id', CANCEL, 'GET /other']))
+    assert.deepEqual(rows, s.open())
+    assert.deepEqual(names(rows), [APPROVE, 'GET /other', CANCEL, 'POST /orders/:id'])
     const byOp = new Map(rows.map(r => [`${r.method} ${r.pathTemplate}`, r]))
     assert.deepEqual([...byOp.keys()].sort(), ['GET /other', 'POST /orders/:id', APPROVE, CANCEL])
     assert.deepEqual(byOp.get(APPROVE)?.answeringPersonas, { mia: [200] })
@@ -177,7 +172,6 @@ describe('the open work keeps one row per operation', () => {
       assert.deepEqual(names(s.queue()), [stated])
       s.source(CANCEL)
       const rows = s.queue()
-      // The unsent write takes its turn right after the write one persona was served.
       assert.deepEqual(names(rows), [stated, CANCEL])
       assert.deepEqual(rows[1]?.answeringPersonas, {}, 'no request reached it')
     })
@@ -210,14 +204,12 @@ describe('the open work keeps one row per operation', () => {
     s.answer('POST /graphql#gql:query:orders', 'mia', 200)
     s.answer('POST /graphql#gql:mutation:approve', 'mia', 200)
     assert.equal(s.open().length, 6)
-    const first = 'POST /index.php?action=list'
-    const served = [
-      'POST /index.php?action=edit',
-      'POST /graphql#gql:query:orders',
-      'POST /graphql#gql:mutation:approve',
-    ]
-    const inTurns = [first, APPROVE, ...served, 'GET /orders/:id']
-    assert.deepEqual(s.queue(), inOrder(s.open(), inTurns))
+    assert.deepEqual(s.queue(), s.open())
+    assert.deepEqual(names(s.queue()), [
+      ...[APPROVE, 'GET /orders/:id'],
+      ...['POST /index.php?action=list', 'POST /index.php?action=edit'],
+      ...['POST /graphql#gql:query:orders', 'POST /graphql#gql:mutation:approve'],
+    ])
   })
 })
 
