@@ -1,11 +1,12 @@
 /**
- * @kernel CWE-306: an owner uploads a private file, the server answers `302` to an HTML page that links the download
- * (`/files/<uuid>/download/`), and the download forgets its sign-in check. The real broker, fact log, prove host and
- * kernel run over loopback HTTP. The signed-in non-owner's `403` on the exact download is what tells the long id from a
- * capability link, so each clean twin breaks one premise of the confirming round.
+ * @kernel CWE-306: an owner uploads a private file, the server answers with an HTML page that links the download
+ * (`/files/n2048/download/`), and the download forgets its sign-in check. The real broker, fact log, prove host and kernel
+ * run over loopback HTTP. The signed-in non-owner's `403` on the exact download binds a short id only: a long linked
+ * token may itself be the read key, and an upload answered by a redirect names no file, so both stay silent.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it, type TestContext } from 'node:test'
@@ -22,6 +23,7 @@ import {
   hydrateTenancyCanaryInput,
   type KernelInputSnapshotV1,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 import {
   attestedPersonas,
   boundKernelSnapshotTestPort,
@@ -45,13 +47,15 @@ interface App {
   readonly session: 'header' | 'cookie'
   /** An accepted upload is answered with a `302` to the library page, or with a page that links the file. */
   readonly upload: 'redirect' | 'page'
+  /** A stored file's id: a short word, or a random UUID that may be a capability. */
+  readonly fileId: 'short' | 'uuid'
   /** The path under a file that serves its bytes. */
   readonly download: '/download/' | ''
   readonly mediaType: string
   /** A signed-in non-owner's answer on the download. */
   readonly peer: 'forbidden' | 'not_found' | 'served'
-  /** What a caller with no session gets: the file, a login redirect, another file, or the file for a valid app key. */
-  readonly anonymous: 'served' | 'login' | 'other_file' | 'needs_app_key'
+  /** What a caller with no session gets: the file, a login redirect, or the file for a valid app key. */
+  readonly anonymous: 'served' | 'login' | 'needs_app_key'
   /** An anonymous upload is refused with a `401`, or (when it carries an app key) with a login redirect. */
   readonly uploadBounce: boolean
   /** How often the owner downloads the file before the probe. */
@@ -59,7 +63,8 @@ interface App {
 }
 const LEAKY: App = {
   session: 'header',
-  upload: 'redirect',
+  upload: 'page',
+  fileId: 'short',
   download: '/download/',
   mediaType: 'text/plain; charset=utf-8',
   peer: 'forbidden',
@@ -100,7 +105,7 @@ async function startApp(t: TestContext, app: App): Promise<string> {
         const { content } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           content: string
         }
-        const id = randomUUID()
+        const id = app.fileId === 'uuid' ? randomUUID() : `n${files.size + 2048}`
         files.set(id, { owner: actor, bytes: content })
         if (app.upload === 'page') return page([id])
         return reply(302, 'text/html; charset=utf-8', '', '/library')
@@ -118,8 +123,6 @@ async function startApp(t: TestContext, app: App): Promise<string> {
         if (app.anonymous === 'login') return reply(302, 'text/html', '', '/login/')
         if (app.anonymous === 'needs_app_key' && req.headers['x-app-key'] !== APP_KEY)
           return refuse(401)
-        if (app.anonymous === 'other_file')
-          return reply(200, app.mediaType, `Preview only.\n${file.bytes}`)
       }
       return reply(200, app.mediaType, file.bytes)
     })
@@ -233,20 +236,30 @@ await kovo.probe(() => kovo.user('anonymous').fetch(link, { headers, redirect: '
 }
 
 /** The parent page's guard and the child download read different credentials only in the `cookie` twin. */
-const KEYED: App = { ...LEAKY, upload: 'page', download: '', uploadBounce: true }
+const KEYED: App = { ...LEAKY, download: '', uploadBounce: true }
 
-describe('an anonymous download of a file a redirecting upload stored, end to end', () => {
+describe('an anonymous download of a file an upload page links, end to end', () => {
   it('TP: the linked download leaks to a caller with no session and refuses a signed-in non-owner', async t => {
     assert.equal(await prove(t, LEAKY), null)
   })
   it('TP: the same leak of a file served as opaque bytes', async t => {
     assert.equal(await prove(t, { ...LEAKY, mediaType: 'application/octet-stream' }), null)
   })
+  it('CLEAN: a linked UUID may be the read key, whatever a signed-in non-owner is refused', async t => {
+    const code = await prove(t, { ...LEAKY, fileId: 'uuid' })
+    assert.equal(code, 'unauth_capability_provenance_unproven')
+  })
+  it('SILENT: an upload answered by a redirect never binds the file', async t => {
+    for (const fileId of ['short', 'uuid'] as const) {
+      const code = await prove(t, { ...LEAKY, upload: 'redirect', fileId, ownerReads: 2 })
+      assert.equal(code, 'victim_anchor_unverified')
+    }
+  })
   it('CLEAN: a capability link serves whoever holds it, a signed-in non-owner too', async t => {
     const code = await prove(t, { ...LEAKY, peer: 'served' })
     assert.equal(code, 'unauth_capability_provenance_unproven')
   })
-  it('CLEAN: a 404 to the non-owner never shows that the long id is no capability', async t => {
+  it('CLEAN: a 404 to the non-owner never shows that the id is no capability', async t => {
     const code = await prove(t, { ...LEAKY, peer: 'not_found' })
     assert.equal(code, 'unauth_capability_provenance_unproven')
   })
@@ -256,9 +269,6 @@ describe('an anonymous download of a file a redirecting upload stored, end to en
       'unauth_capability_provenance_unproven',
     )
   })
-  it('CLEAN: the anonymous caller gets other bytes than the owner stored', async t => {
-    assert.equal(await prove(t, { ...LEAKY, anonymous: 'other_file' }), 'victim_anchor_unverified')
-  })
   it('TP twin: a login bounce attests an app key the header-signed-in owner also sent', async t => {
     assert.equal(await prove(t, KEYED, true), null)
   })
@@ -266,4 +276,37 @@ describe('an anonymous download of a file a redirecting upload stored, end to en
     const code = await prove(t, { ...KEYED, session: 'cookie', anonymous: 'needs_app_key' }, true)
     assert.equal(code, 'unauth_probe_not_credential_free')
   })
+})
+
+/** The pinned JSON capability round `id` with its upload answered by an HTML page linking the probe's own URL. */
+function htmlTwin(id: string) {
+  const url = new URL(`./parity/corpus/${id}.json`, import.meta.url)
+  const pinned = JSON.parse(readFileSync(url, 'utf8')) as PinnedCorpusCase
+  const link = pinned.exchanges.find(e => e.id === 'prb')!.pathAndQuery
+  const page = {
+    responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+    body: `<!doctype html><html><body><a href="${link}">Open</a></body></html>`,
+  }
+  const exchanges = pinned.exchanges.map(e => (e.id === 'setup' ? { ...e, ...page } : e))
+  return corpusTenancyInput({ ...pinned, exchanges })
+}
+
+describe('a capability-sized token an HTML upload page links never binds beside a non-owner 403', () => {
+  for (const [id, segments] of [
+    ['w5-l3-unauth-file-body-capability-id-fp', ['api', 'files', null, 'download']],
+    [
+      'r305-c115-unauth-signed-asset-url-path-capability-fp',
+      ['api', 'files', null, null, 'download'],
+    ],
+    // The token alone competes for the id once the route spells the existing record's id out.
+    [
+      'r305-c115-unauth-signed-asset-url-path-capability-fp',
+      ['api', 'files', '42', null, 'download'],
+    ],
+  ] as const)
+    it(`CLEAN: ${id} on /${segments.map(s => s ?? ':p').join('/')}`, () => {
+      const declaredProbeRoute = { kind: 'attested', segments } as const
+      const verdict = evaluateAnonymousPrivateRead({ ...htmlTwin(id), declaredProbeRoute })
+      assert.equal(verdict.rejectedBy, 'unauth_capability_provenance_unproven')
+    })
 })

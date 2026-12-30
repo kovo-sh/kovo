@@ -97,7 +97,9 @@ import {
   isAnonReplayRefused,
   isCredentialFreeAnon,
 } from '../support/anon-replay-refusal.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
+import { decodeHtmlAttrPlane } from '../support/html-attr-planes.ts'
 import {
   exchangeAuthHeaderPredicate,
   isVolatileTransportHeader,
@@ -128,7 +130,6 @@ import {
 import {
   assessOwnerWriteAnchor,
   fullerOwnerView,
-  ownerPageLinksProbe,
   ownerRecordOf,
   ownerViewOpens,
   writeBetweenProbeAndOwnerView,
@@ -338,9 +339,9 @@ function anchorOwnId(anchorFact: FactExchange): string | null {
   return ids.size === 1 && id ? id : null
 }
 
-/** The id spelled as exactly one non-root probe path segment (else `null`). */
+/** The sub-floor id spelled as exactly one non-root probe path segment (else `null`). */
 const singleProbeSegment = (probeFact: FactExchange, id: string | null): string | null => {
-  if (!id) return null
+  if (!id || id.length >= CAPABILITY_FLOOR_CHARS) return null
   const segs = pathSegs(probeFact.pathAndQuery)
   return segs.filter(s => s === id).length === 1 && segs[0] !== id ? id : null
 }
@@ -354,7 +355,6 @@ interface UnauthAnchorBinding {
   readonly input: TenancyCanaryInput
   readonly round: readonly Ex[]
   readonly principals: readonly Ex[]
-  readonly write: OwnerWriteAnchor
 }
 
 /**
@@ -373,21 +373,18 @@ function fileBodyAnchorId(b: UnauthAnchorBinding): string | null {
     !requestContainsLiteral(b.anchorFact, canary)
   )
     return null
-  const own = anchorOwnId(b.anchorFact)
-  const id =
-    own && own.length < CAPABILITY_FLOOR_CHARS ? singleProbeSegment(b.probeFact, own) : null
+  const id = singleProbeSegment(b.probeFact, anchorOwnId(b.anchorFact))
   return id && peerCapabilityWitness(b.anchor, b.probe, b.probeFact, id, b.round, b.principals)
     ? id
     : null
 }
 
 /**
- * DJ-K1 HTML href binding: a non-JSON owner page (a server-rendered create page, or the page a redirected create led
- * to) binds the object (else `null`) only when: (1) the anchor request carried the canary and the anonymous probe
- * response serves it; (2) that page links the probe's own origin and path ({@link ownerPageLinksProbe}); (3) exactly ONE
- * probe path segment is neither in the anchor's own request nor a word of the declared route (the id the create minted),
- * spelled once, non-root; (4) {@link peerCapabilityWitness}. An id of any length binds here: (4) shows the URL refuses a
- * signed-in non-owner who holds it, so it is no capability link.
+ * DJ-K1 HTML href binding: a non-JSON anchor response (a server-rendered create page) binds the object (else `null`)
+ * only when: (1) the anchor request carried the canary and the anonymous probe response serves it; (2) the sealed anchor
+ * body decodes to one HTML attribute plane holding an `href` (no character reference) that resolves onto the probe's own
+ * origin and path; (3) exactly ONE probe path segment is neither in the anchor's own request nor a word of the declared
+ * route (the id the create minted), sub-floor and spelled once, non-root; (4) {@link peerCapabilityWitness}.
  */
 function htmlHrefAnchorId(b: UnauthAnchorBinding): string | null {
   const canary = b.input.victimCanary,
@@ -400,7 +397,21 @@ function htmlHrefAnchorId(b: UnauthAnchorBinding): string | null {
     !requestContainsLiteral(af, canary)
   )
     return null
-  if (!ownerPageLinksProbe(b.write, af, pf)) return null
+  const text = sealFactCustodyView([af])?.responseText(af) ?? null
+  const plane = text ? decodeHtmlAttrPlane(text) : null
+  const base = URL.parse(af.pathAndQuery, normStr(af.origin)),
+    target = URL.parse(pf.pathAndQuery, normStr(pf.origin))
+  if (plane?.kind !== 'decoded' || !base || !target) return null
+  const linked = plane.attrs.some(a => {
+    if (a.name !== 'href' || a.value.includes('&')) return false
+    const u = URL.parse(a.value.trim(), base)
+    return (
+      !!u &&
+      u.origin === target.origin &&
+      u.pathname.replace(/\/+$/, '') === target.pathname.replace(/\/+$/, '')
+    )
+  })
+  if (!linked) return null
   // A word the declared route spells out was never minted, so only the other segments compete for the id.
   const toks = probeTokens(pf, { text: '' }, null)
   if (!toks) return null
@@ -461,7 +472,7 @@ export function assessUnauthClaim(
     stripErrorSubtrees(responseLeaf(ownerRecordOf(write, anchorFact))),
     input.victimCanary,
   )
-  const binding = { anchor, anchorFact, probe, probeFact, input, round, principals, write }
+  const binding = { anchor, anchorFact, probe, probeFact, input, round, principals }
   const boundId = fileBodyAnchorId(binding) ?? htmlHrefAnchorId(binding)
   const prov = unauthHeaderProvenance(probe, probeFact, body.text, anchorFact, id ?? boundId, round)
   if (prov.kind !== 'attested') return rejectUnauth('unauth_probe_not_credential_free')

@@ -8,15 +8,11 @@
  *   - it is no one-shot flash replay of the rejected form input: either its canary record's own id is the server-minted
  *     id the write's `Location` names (`extractServerMintedLocationId`; a flash replays only submitted input), or an
  *     earlier such readback, itself surely after the write, already showed the canary;
- *     earlier such readback, itself surely after the write, already showed the canary, or it is the owner's own download
- *     of the file the anonymous probe got (same request, same bytes: a flash never reaches a caller with no session);
- *   - the anonymous probe is a read answered in a format the readback can be compared with ({@link isSameFormat}), or in
- *     the very bytes of such a download.
+ *   - the anonymous probe is a read answered in a format the readback can be compared with ({@link isSameFormat}).
  */
 import { readFlightStream } from '../../core/http/flight-framing.ts'
-import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import { isFlightMediaType } from '../../core/http/next-flight.ts'
-import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isPlainOkStatus } from '../../protocol/wire-outcome.ts'
 import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
@@ -30,12 +26,11 @@ import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { sealedRequestOf, sealedResponseJsonReadings } from './principal-planes.ts'
 import { sanitizedSubsetVeto } from './canary-sanitized-subset.ts'
 import { extractServerMintedLocationId } from './created-location-id.ts'
-import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { authorityOf, factOf, isStale, rawHdr } from './missing-authentication-request-authority.ts'
 import { stripErrorSubtrees } from './tenancy-response-leaf-primitives.ts'
 import { ownerAnchorCarriesCanary, seqOrder } from './tenancy-secondary-fk-primitives.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
-import { isMethodOverridden, sameBodyReading } from './tenancy-visibility-helpers.ts'
+import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
 import { mutationMayHaveCommitted } from './tenancy-window-soundness.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 import { exchangeIsPostRedirectGet } from './typed-outcome.ts'
@@ -44,17 +39,11 @@ type Ex = TenancyCanaryExchange
 
 /**
  * `served`: the write's own response is the owner's record. `redirected`: a proven PRG write, whose record is the
- * owner's `readback`; `landings` are the owner's own views of the write's `Location`. `unverified`: no anchor; `detail`
- * names the failed premise.
+ * owner's `readback`. `unverified`: no anchor; `detail` names the failed premise.
  */
 export type OwnerWriteAnchor =
   | { readonly kind: 'served' }
-  | {
-      readonly kind: 'redirected'
-      readonly readback: Ex
-      readonly readbackFact: FactExchange
-      readonly landings: readonly FactExchange[]
-    }
+  | { readonly kind: 'redirected'; readonly readback: Ex; readonly readbackFact: FactExchange }
   | { readonly kind: 'unverified'; readonly detail: string }
 
 const unverified = (detail: string): OwnerWriteAnchor => ({ kind: 'unverified', detail })
@@ -69,16 +58,17 @@ const sameOwnerSession = (a: Ex, b: Ex): boolean =>
   normStr(a.actorTenant) === normStr(b.actorTenant) &&
   normStr(a.credentialFingerprint) === normStr(b.credentialFingerprint)
 
-/** The fact of `read` when it is the owner's own served read after `anchor` whose request never sent `canary`. */
-function ownerReadAfter(
+/** `read` is the owner's own served read after `anchor` whose data shows `canary` its request never sent. */
+function showsStoredCanary(
   graph: EvidenceFactGraph,
   anchor: Ex,
   anchorFact: FactExchange,
   read: Ex,
   canary: string,
-): FactExchange | null {
+): boolean {
   const f = factOf(graph, read)
-  return !!f &&
+  return (
+    !!f &&
     !isStale(read) &&
     f.isReadOperation &&
     !isMethodOverridden(f) &&
@@ -89,78 +79,18 @@ function ownerReadAfter(
     sameOwnerSession(read, anchor) &&
     authorityOf(f, rawHdr(read, 'host')) === authorityOf(anchorFact, rawHdr(anchor, 'host')) &&
     surelyBefore(anchor, read) &&
-    !requestSends(f, canary)
-    ? f
-    : null
-}
-
-const mediaEssence = (f: FactExchange): string =>
-  (headerCI(f.responseHeaders, 'content-type').split(';')[0] ?? '').trim().toLowerCase()
-
-/** The whole body as one comparable value, or `null` when it is empty, cut or decoded with a loss. */
-function wholeBytes(f: FactExchange): string | null {
-  if (carriesBrokerCutMark(f.responseHeaders)) return null
-  if (f.responseBinary)
-    return f.responseBinary.truncated ? null : `b:${f.responseBinary.bodyBase64}`
-  const text = sealFactCustodyView([f])?.responseText(f) ?? ''
-  return text === '' || text.includes('\uFFFD') ? null : `t:${text}`
-}
-
-/** Both responses are the same file: one declared media type no veto decodes (never a page), and the same bytes. */
-function isSameFile(a: FactExchange, b: FactExchange): boolean {
-  const type = mediaEssence(a)
-  if (type === '' || type === 'text/html' || type !== mediaEssence(b)) return false
-  if (responseLeaf(a) !== undefined || responseLeaf(b) !== undefined) return false
-  const bytes = wholeBytes(a)
-  return bytes !== null && bytes === wholeBytes(b)
+    !requestSends(f, canary) &&
+    ownerAnchorCarriesCanary(read, f, canary)
+  )
 }
 
 /**
- * Both responses decode to a data leaf (JSON, Flight), both are HTML pages, which no veto decodes, or both are the same
- * file ({@link isSameFile}). Across formats neither an audience the undecoded side names nor a private field the
- * anonymous side left out can be seen.
+ * Both responses decode to a data leaf (JSON, Flight), or both are HTML pages, which no veto decodes. Across
+ * formats neither an audience the undecoded side names nor a private field the anonymous side left out can be seen.
  */
 function isSameFormat(a: FactExchange, b: FactExchange): boolean {
   const [da, db] = [a, b].map(f => responseLeaf(f) !== undefined)
-  if (da || db) return da === db
-  return [a, b].every(f => hasMediaType(f.responseHeaders, 'text/html')) || isSameFile(a, b)
-}
-
-/** `read` answers the write's `Location`: the page a browser shows after the redirect. */
-function isLandingOf(anchorFact: FactExchange, read: FactExchange): boolean {
-  const base = URL.parse(anchorFact.pathAndQuery, normStr(anchorFact.origin))
-  const target = base && URL.parse(headerCI(anchorFact.responseHeaders, 'location'), base)
-  const seen = URL.parse(read.pathAndQuery, normStr(read.origin))
-  if (!target || !seen) return false
-  target.hash = ''
-  seen.hash = ''
-  return target.href === seen.href
-}
-
-/** Some owner page of `write` holds an `href` (no character reference) onto the probe's own origin and path. */
-export function ownerPageLinksProbe(
-  write: OwnerWriteAnchor,
-  anchorFact: FactExchange,
-  probeFact: FactExchange,
-): boolean {
-  const target = URL.parse(probeFact.pathAndQuery, normStr(probeFact.origin))
-  const pages = [
-    anchorFact,
-    ...(write.kind === 'redirected' ? [write.readbackFact, ...write.landings] : []),
-  ]
-  const trimmed = (u: URL): string => u.pathname.replace(/\/+$/, '')
-  return pages.some(page => {
-    if (responseLeaf(page) !== undefined) return false
-    const text = sealFactCustodyView([page])?.responseText(page) ?? null
-    const plane = text ? decodeHtmlAttrPlane(text) : null
-    const base = URL.parse(page.pathAndQuery, normStr(page.origin))
-    if (plane?.kind !== 'decoded' || !base || !target) return false
-    return plane.attrs.some(a => {
-      if (a.name !== 'href' || a.value.includes('&')) return false
-      const u = URL.parse(a.value.trim(), base)
-      return !!u && u.origin === target.origin && trimmed(u) === trimmed(target)
-    })
-  })
+  return da || db ? da === db : [a, b].every(f => hasMediaType(f.responseHeaders, 'text/html'))
 }
 
 /** Judge the owner write `anchor` (see module doc); `graph` holds the whole round. */
@@ -179,11 +109,7 @@ export function assessOwnerWriteAnchor(
     return unverified('the owner write was answered neither 2xx nor a same-origin 302 / 303')
   if (!requestSends(anchorFact, canary))
     return unverified('the redirected owner write never sent the canary')
-  const readOf = (x: Ex) => ownerReadAfter(graph, anchor, anchorFact, x, canary)
-  const shows = (x: Ex): boolean => {
-    const f = readOf(x)
-    return f !== null && ownerAnchorCarriesCanary(x, f, canary)
-  }
+  const shows = (x: Ex): boolean => showsStoredCanary(graph, anchor, anchorFact, x, canary)
   const readbackFact = readback && factOf(graph, readback)
   if (!readback || !readbackFact || !shows(readback))
     return unverified('no later owner readback shows the redirected write stored the canary')
@@ -196,32 +122,14 @@ export function assessOwnerWriteAnchor(
   const probeFact = factOf(graph, input.probeExchange)
   if (!probeFact?.isReadOperation)
     return unverified('a redirected owner write anchors only a read probe')
-  // The owner's own download of what the anonymous caller got: the probe's request, answered with the same file.
-  const isDownloaded =
-    isHttp2xx(probeFact.status) &&
-    compared.some(x => {
-      const f = readOf(x)
-      return (
-        f !== null &&
-        f.method === probeFact.method &&
-        f.pathAndQuery === probeFact.pathAndQuery &&
-        sameBodyReading(f, probeFact) &&
-        isSameFile(f, probeFact) &&
-        shows(x)
-      )
-    })
-  if (isHttp2xx(probeFact.status) && !isDownloaded && !isSameFormat(readbackFact, probeFact))
+  if (isHttp2xx(probeFact.status) && !isSameFormat(readbackFact, probeFact))
     return unverified('the owner readback and the anonymous read are in formats nothing compares')
   const recordId = innermostCanaryObjectId(stripErrorSubtrees(responseLeaf(readbackFact)), canary)
   const mintedRecord =
     recordId !== null && extractServerMintedLocationId(anchorFact, graph.exchanges) === recordId
   const isShownBefore = (input.transcript ?? []).some(x => surelyBefore(x, readback) && shows(x))
-  const landings = compared.flatMap(x => {
-    const f = readOf(x)
-    return f && isLandingOf(anchorFact, f) ? [f] : []
-  })
-  return mintedRecord || isShownBefore || isDownloaded
-    ? { kind: 'redirected', readback, readbackFact, landings }
+  return mintedRecord || isShownBefore
+    ? { kind: 'redirected', readback, readbackFact }
     : unverified('the only owner readback may be a one-shot flash of the submitted form')
 }
 
