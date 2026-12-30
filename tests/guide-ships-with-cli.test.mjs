@@ -64,11 +64,16 @@ function kovo(...args) {
   return { code: done.status, stdout: done.stdout, stderr: done.stderr }
 }
 
-/** What `kovo guide [page]` prints. */
+const prints = new Map()
+/** What `kovo guide [page]` prints. Each page is printed once, by a process of its own, and read by every case. */
 function printed(...page) {
-  const { code, stdout, stderr } = kovo('guide', ...page)
-  assert.deepEqual([code, stderr], [0, ''])
-  return stdout
+  const key = page.join(' ')
+  if (!prints.has(key)) {
+    const { code, stdout, stderr } = kovo('guide', ...page)
+    assert.deepEqual([code, stderr], [0, ''])
+    prints.set(key, stdout)
+  }
+  return prints.get(key)
 }
 
 /** The sentences, items, table rows and commands of a page, however its lines are broken. */
@@ -90,7 +95,10 @@ function sentences(text) {
 }
 /** `kovo guide` puts this line before every page. */
 const notTheHint = sentence => !sentence.startsWith('(if your tool cuts this text short')
-const inBoth = (a, b) => [...sentences(a)].filter(sentence => sentences(b).has(sentence))
+const inBoth = (a, b) => {
+  const others = sentences(b)
+  return [...sentences(a)].filter(sentence => others.has(sentence))
+}
 
 test('no sentence of the start page is in the guide or one of its pages', () => {
   // The comparison sees through line breaks, list marks and bold.
