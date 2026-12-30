@@ -543,22 +543,23 @@ interface JobCarriers {
     | { readonly kind: 'text'; readonly text: string }
 }
 
-const ID_TAILS = ['uuid', 'guid', 'id'] as const
 const isUpper = (c: number): boolean => c >= 65 && c <= 90
-const squash = (name: string): string => runsOf(name).join('').toLowerCase()
 /** The resource a key's name speaks of: `jobId`, `job_id` and `job` are all `job`; a bare `id` is `''`. */
 function keyNoun(key: string): string {
-  const name = squash(key)
-  const tail = ID_TAILS.find(t => name.endsWith(t))
-  return tail === undefined ? name : name.slice(0, -tail.length)
+  const name = runsOf(key).join('').toLowerCase()
+  return name.endsWith('id') ? name.slice(0, -2) : name
 }
-/** The key's last word is `id` (`id`, `taskId`, `task_id`, `taskID`), never the end of a longer word (`paid`, `PAID`). */
-function isIdKey(key: string): boolean {
-  const tail = ID_TAILS.find(t => key.toLowerCase().endsWith(t))
-  if (tail === undefined) return false
-  const at = key.length - tail.length
+/**
+ * The key names an identifier: it ends in `id` (`id`, `taskId`, `uuid`). A decimal value needs `id` as the key's own last
+ * word (`task_id`, `taskID`), since a number also sits under a longer word (`paid`, `PAID`).
+ */
+function isIdKey(key: string, decimal: boolean): boolean {
+  if (!key.toLowerCase().endsWith('id')) return false
+  const at = key.length - 2
   const before = key.charCodeAt(at - 1)
-  return at === 0 || !asciiAlnum(before) || (isUpper(key.charCodeAt(at)) && !isUpper(before))
+  return (
+    !decimal || at === 0 || !asciiAlnum(before) || (isUpper(key.charCodeAt(at)) && !isUpper(before))
+  )
 }
 /** The singular names of a collection segment: `export-jobs` holds an `exportjob`, or a `job` (never the count `jobs`). */
 function collectionNouns(segment: string | undefined): string[] {
@@ -648,31 +649,20 @@ function locationNames(c: JobCarriers, slot: JobSlot): boolean {
     t => t === slot.id || (!slot.decimal && slotIds(t).includes(slot.id)),
   )
 }
-/** A body link addresses the slot: the poll's exact target, or (an opaque id) the same path down to that id. */
+/** A body link addresses the slot: the poll's exact target, or (an opaque path id) the same path down to that id. */
 function linkNames(c: JobCarriers, slot: JobSlot, value: string): boolean {
   if (!value.includes('/')) return false
   const link = URL.parse(value, c.from)
   if (link === null || link.origin !== c.target.origin) return false
-  if (slot.decimal) return slot.at.kind === 'path' && link.href === c.target.href
-  switch (slot.at.kind) {
-    case 'query':
-      return (
-        link.pathname === c.target.pathname &&
-        link.searchParams.getAll(slot.at.key).includes(slot.id)
-      )
-    case 'path': {
-      const { index } = slot.at
-      const named = requestPathSegments(link.pathname)
-      const polled = requestPathSegments(c.target.pathname)
-      const held = named?.[index]
-      if (named === null || polled === null || held === undefined) return false
-      return (
-        slotIds(held).includes(slot.id) && polled.slice(0, index).every((s, i) => s === named[i])
-      )
-    }
-    default:
-      return assertNever(slot.at)
-  }
+  // A sequential query number may be a page (`?page=1`), even in the poll's own link.
+  if (link.href === c.target.href) return slot.at.kind === 'path' || !slot.decimal
+  if (slot.decimal || slot.at.kind === 'query') return false
+  const { index } = slot.at
+  const named = requestPathSegments(link.pathname)
+  const polled = requestPathSegments(c.target.pathname)
+  const held = named?.[index]
+  if (named === null || polled === null || held === undefined) return false
+  return slotIds(held).includes(slot.id) && polled.slice(0, index).every((s, i) => s === named[i])
 }
 const namesNoun = (slot: JobSlot, key: string): boolean => slot.nouns.has(keyNoun(key))
 /** A carrier names the slot's id AS the polled resource: a `Location`, a link, or a key of the slot's own noun. */
@@ -703,7 +693,7 @@ function namesBareId(c: JobCarriers, slot: JobSlot): boolean {
   const { scalars } = c.body
   if (scalars.some(s => namesNoun(slot, s.key))) return false
   return scalars.some(
-    s => s.value === slot.id && (isIdKey(s.key) || (s.key === '' && !slot.decimal)),
+    s => s.value === slot.id && (isIdKey(s.key, slot.decimal) || (s.key === '' && !slot.decimal)),
   )
 }
 

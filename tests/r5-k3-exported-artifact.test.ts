@@ -391,6 +391,7 @@ describe('a queued export names its job only on a job-id carrier', () => {
       { job_id: JOB },
       { data: { job: { id: JOB } } },
       { taskId: JOB },
+      { job: { uuid: JOB } },
     ])
       confirms(queued(body(named), POLL), JSON.stringify(named))
     confirms(queued(body({ job: POLL }), `${POLL}.json`))
