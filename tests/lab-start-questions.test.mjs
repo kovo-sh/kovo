@@ -658,41 +658,45 @@ const UNREAD = {
   },
 }
 for (const [why, { skip, hide }] of Object.entries(UNREAD))
-  test(`an old lab whose path cannot be checked, because ${why}, is alone in that: every other lab goes on, and Kovo does not start it`, { skip }, async t => {
-    const pc = await labComputer(t, SYSTEMS.macOS.make)
-    withJobs(pc)
-    const show = hide(pc)
-    try {
-      const told = ({ envelope, said }) => {
-        assert.equal(envelope.status, 'ok', said)
-        const about = envelope.warnings.filter(({ message }) => message.includes(pc.desk))
-        for (const { message } of about)
-          assert.ok(message.includes(`its path could not be checked, because ${why}`), message)
-        return about.map(({ code }) => code)
-      }
-      assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_to_stop'])
-      assert.equal(pc.labs.runs(pc.deskProject), true)
-      const boot = await pc.cli('lab', 'boot', '--repo', pc.shop, '--force', '--json')
-      assert.equal(boot.envelope.status, 'ok', boot.said)
-      // Nobody can say whose app it ran with.
-      assert.equal(pc.labs.runs(pc.deskProject), false)
+  test(
+    `an old lab whose path cannot be checked, because ${why}, is alone in that: every other lab goes on, and Kovo does not start it`,
+    { skip },
+    async t => {
+      const pc = await labComputer(t, SYSTEMS.macOS.make)
+      withJobs(pc)
+      const show = hide(pc)
+      try {
+        const told = ({ envelope, said }) => {
+          assert.equal(envelope.status, 'ok', said)
+          const about = envelope.warnings.filter(({ message }) => message.includes(pc.desk))
+          for (const { message } of about)
+            assert.ok(message.includes(`its path could not be checked, because ${why}`), message)
+          return about.map(({ code }) => code)
+        }
+        assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_to_stop'])
+        assert.equal(pc.labs.runs(pc.deskProject), true)
+        const boot = await pc.cli('lab', 'boot', '--repo', pc.shop, '--force', '--json')
+        assert.equal(boot.envelope.status, 'ok', boot.said)
+        // Nobody can say whose app it ran with.
+        assert.equal(pc.labs.runs(pc.deskProject), false)
 
-      pc.labs.shutdown()
-      markStoppedByDown(pc.home, pc.shopProject, pc.shop)
-      const up = await pc.cli('up', '--no-wait', '--json')
-      assert.deepEqual([told(up), up.envelope.data.labs], [['lab_stays_off'], [pc.shop]])
-      assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_stays_off'])
-      assert.deepEqual(
-        [pc.shopProject, pc.deskProject].map(project => pc.labs.runs(project)),
-        [true, false],
-      )
-      // The user's yes does not say either what is there.
-      const start = await placeToStart(
-        ...[contextOf(pc), pc.labs.engine, pc.home, pc.desk, yesTo(pc.desk)],
-      )
-      assert.equal(start.kind, 'refused')
-      assert.match(start.reason, /its path could not be checked/)
-    } finally {
-      show()
-    }
-  })
+        pc.labs.shutdown()
+        markStoppedByDown(pc.home, pc.shopProject, pc.shop)
+        const up = await pc.cli('up', '--no-wait', '--json')
+        assert.deepEqual([told(up), up.envelope.data.labs], [['lab_stays_off'], [pc.shop]])
+        assert.deepEqual(told(await pc.cli('status', '--json')), ['lab_stays_off'])
+        assert.deepEqual(
+          [pc.shopProject, pc.deskProject].map(project => pc.labs.runs(project)),
+          [true, false],
+        )
+        // The user's yes does not say either what is there.
+        const start = await placeToStart(
+          ...[contextOf(pc), pc.labs.engine, pc.home, pc.desk, yesTo(pc.desk)],
+        )
+        assert.equal(start.kind, 'refused')
+        assert.match(start.reason, /its path could not be checked/)
+      } finally {
+        show()
+      }
+    },
+  )
