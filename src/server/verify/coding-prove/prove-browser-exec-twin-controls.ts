@@ -264,8 +264,9 @@ function cleanTwinMissingHint(vulnClass: BrowserExecVulnClass, round: TwinHintRo
         "No clean render of the viewer's page backs the probe. Before the planting write, visit the viewer's clean URL: " +
         `${control}; or await ${viewer}.fetch(${url}) before the planting ` +
         'write, and the host renders the clean twin itself. When each write creates its own page, the control visits a ' +
-        'benign one: const id = await kovo.setup(() => save(<plain text>)); await kovo.control(async () => { const page = ' +
-        `await ${viewer}.newPage(); await page.goto(<page of id>) }), save being the same write without the nonce.`
+        `benign one: const viewer = ${viewer}; const id = await kovo.setup(() => save(<plain text>)); ` +
+        'await kovo.control(async () => { const page = await viewer.newPage(); await page.goto(<page of id>) }), save ' +
+        'being the same write without the nonce.'
       )
     }
     default:

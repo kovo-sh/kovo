@@ -277,8 +277,12 @@ describe('4. browser and stored recipes', () => {
   })
 
   it('a stored round is given the benign write + visit control, and the probe placement', () => {
-    const round = { probe: {} as BrowserAttestationRecord, blocker: { kind: 'none' } } as const
+    const probe = {
+      ...{ persona: 'bob', committedUrls: ['http://app.test/feed'], attestationNonce: 'armed-nonce' },
+    } as unknown as BrowserAttestationRecord
+    const round = { probe, blocker: { kind: 'none' } } as const
     const twin = unarmedBrowserExecHint('clean_twin_missing', 'xss_stored', round)
+    assert.ok(twin.includes("const viewer = kovo.user('bob'); const id = "), twin)
     assert.match(twin, /const id = await kovo\.setup\(\(\) => save\(<plain text>\)\)/)
     assert.match(
       twin,
