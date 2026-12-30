@@ -124,7 +124,8 @@ import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
 } from './lab-supabase.mjs'
-import { probeLabSupabase, SUPABASE_DB } from './lab-supabase-checks.mjs'
+import { probeLabSupabase } from './lab-supabase-checks.mjs'
+import { SUPABASE_DB } from './lab-supabase-names.mjs'
 import { lostStandInData, withStandInData } from './lab-stand-in-data.mjs'
 import {
   bringLabUp, diagnoseFailedUp, diagnoseStoppedFake, leftRunning, readServiceStates, serviceStates,

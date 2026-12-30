@@ -64,7 +64,8 @@ function lab(t, { labels = ONCE, State = FINISHED } = {}) {
   }
   const engine = withEgressFakes({
     kovoProject: 'kovo',
-    compose: async () => ok(JSON.stringify(model)),
+    compose: async args =>
+      ok(JSON.stringify(args.includes('ps') ? { Service: 'web', State: 'running' } : model)),
     docker: async args => {
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok('kovo0000f00d\n')

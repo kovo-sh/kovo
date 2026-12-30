@@ -240,7 +240,10 @@ the message says so.
 
 After a restart, Kovo's sandbox engine, server and the app's lab are stopped even though earlier steps are done.
 `kovo status --json` checks that they actually answer. If Kovo does not, `data.live.kind` is `down`. If Kovo answers
-but the lab app does not, `data.live.kind` is `lab_down`. In both cases `next.command` is `kovo setup --json`. Run it:
+but the lab app does not, `data.live.kind` is `lab_down`. If the app runs, but something that Kovo runs beside it in the
+lab is off (its network gate, a stand-in for another service, or the lab's Supabase), it is `lab_part_off`, and
+`data.live.off` names what is off. A scan would then test a broken app. Setup starts those parts, and the app keeps running.
+In all three cases `next.command` is `kovo setup --json`. Run it:
 setup starts the engine and Kovo again and restarts the recorded lab, checking that the app answers from Kovo's
 network before it reports ready. The restart runs in the background, so you may get "work in progress" answers first.
 If the lab cannot be restored, setup returns `lab_boot_failed`: run `kovo lab boot --json`. `kovo up` also starts

@@ -169,6 +169,41 @@ test('after the restart Docker has the same containers running as without the or
   assert.deepEqual(pc.boot(), ['db'])
 })
 
+test('what Kovo added to a lab comes back with its app, and before it', async t => {
+  const pc = computer(t)
+  await engine.startEngine(pc.ctx, IDENT)
+  const service = (name, project, restart, more = {}) => ({
+    ...container(`${project === LAB ? 'shop' : 'blog'}-${name}`, project, restart),
+    ...{ service: name, ...more },
+  })
+  // As Docker lists them: the newest first.
+  pc.save([
+    service('web', LAB, 'unless-stopped'),
+    service('emulate', LAB, 'no', { standIn: true }),
+    service('supabase-kong', LAB, 'no'),
+    service('supabase-buckets', LAB, 'no'),
+    service('supabase-db', LAB, 'no'),
+    service('kovo-ext', LAB, 'no'),
+    service('kovo-egress', LAB, 'no'),
+    service('db', LAB, 'no'),
+    // Docker does not start anything of this lab, so it stays off as a whole until setup starts it.
+    service('web', OTHER_LAB, 'no'),
+    service('kovo-egress', OTHER_LAB, 'no'),
+  ])
+  pc.shutdown()
+  const back = ['kovo-egress', 'kovo-ext', 'supabase-db', 'supabase-kong', 'emulate', 'web']
+  assert.deepEqual(
+    readFileSync(pc.p.labsToStart, 'utf8').trim().split('\n'),
+    back.map(name => `shop-${name}`),
+  )
+  assert.deepEqual(pc.boot().sort(), back.map(name => `shop-${name}`).sort())
+
+  // Docker itself starts an app with the policy `always`, and not its helpers.
+  pc.save([service('web', LAB, 'always'), service('kovo-egress', LAB, 'no')])
+  pc.shutdown()
+  assert.deepEqual(pc.boot(), ['shop-web', 'shop-kovo-egress'])
+})
+
 test('an engine that no longer answers is left to systemd', async t => {
   const pc = computer(t)
   await engine.startEngine(pc.ctx, IDENT)

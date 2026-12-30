@@ -125,7 +125,7 @@ export async function labLiveness(ctx, home, state, deps, deadline) {
   if (repo === null) return { kind: 'live' }
   if (leadsAway(home, repo, ctx.now())) return { kind: 'stopped', repo }
   const live = await probeLab(ctx, home, repo, deps, deadline)
-  const isDown = live.kind === 'down' || live.kind === 'unrecorded'
+  const isDown = live.kind === 'down' || live.kind === 'part_off' || live.kind === 'unrecorded'
   // What runs of a lab whose folder is unclear goes on; only a new start has to be asked for.
   return isDown && (isStoppedByUser(home, labProjectName(repo)) || placeOf(home, repo) === 'unclear') ? { kind: 'stopped', repo } : live
 }
@@ -153,7 +153,7 @@ async function probeLab(ctx, home, repo, deps, deadline) {
 async function labLivenessDroppingReady(ctx, home, state, deps, deadline) {
   const live = await labLiveness(ctx, home, state, deps, deadline)
   const repo = labRecorded(state)
-  if (repo !== null && ['down', 'unrecorded', 'stopped'].includes(live.kind)) dropOutdatedReady(home, labJobName(repo), ctx.now())
+  if (repo !== null && ['down', 'part_off', 'unrecorded', 'stopped'].includes(live.kind)) dropOutdatedReady(home, labJobName(repo), ctx.now())
   return live
 }
 
@@ -267,7 +267,8 @@ export async function setupLabTask(ctx, home, state, repo, deps) {
 }
 
 /**
- * What brings the lab setup booted back: nothing when it still answers, the restore of the recorded lab, or, when Kovo has
+ * What brings the lab setup booted back: nothing when all of it still runs, the restore of the recorded lab (which starts what is off
+ * and leaves the rest running), or, when Kovo has
  * no record of it (`kovo lab down`, a lost write), what {@link labWay} says: a new boot, unless its files changed. The one decision
  * the start job and `kovo setup` share. A "ready" the lab's job left unread before the lab went down is dropped.
  * @param {JobCtx} ctx @param {string} home @param {SetupState} state @param {JobDeps} deps @param {number} deadline
@@ -285,6 +286,7 @@ export async function labRecovery(ctx, home, state, deps, deadline) {
       return live
     case 'job_running':
     case 'down':
+    case 'part_off':
       return { kind: 'job', task: { kind: 'lab_restore', repo } }
     case 'unrecorded': {
       const way = labWay(home, state, repo, ctx.now())

@@ -39,9 +39,11 @@ async function finished(t) {
   const answer = (args, { timeoutMs = 0 } = {}) => {
     const line = args.join(' ')
     if (args[0] === 'ps' && line.includes('.service=kovo')) return ok('kovo1\n')
-    if (args[0] === 'ps' && line.includes('.service=web')) {
+    const asksWhatRuns = args.at(-1) === '{{.ID}} {{.Label "com.docker.compose.service"}}'
+    if (args[0] === 'ps' && (asksWhatRuns || line.includes('.service=web'))) {
       if (docker.web === 'nobody knows') return bad('Cannot connect to the Docker daemon')
-      return ok(docker.web === 'runs' ? 'web1\n' : '')
+      if (docker.web !== 'runs') return ok()
+      return ok(asksWhatRuns ? 'web1 web\n' : 'web1\n')
     }
     if (args[0] === 'inspect' && line.includes('.NetworkSettings.Networks'))
       return ok(JSON.stringify({ kovo_default: {}, [restore.network]: {} }))

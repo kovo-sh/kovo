@@ -109,11 +109,15 @@ export async function cmdSetupStatus(ctx, flags, overrides = {}) {
       if (live?.kind === 'stopped') rests = labStoppedAnswer(ctx, home, live.repo)
       else if (live !== null && live.kind !== 'live') {
         const command = STEP_COMMAND_RESUME
-        const why = downBecause('lab_boot', 'The lab app is not running (for example after a restart). Run setup to restore it.')
+        const [down, message] = live.kind === 'part_off'
+          ? [{ kind: 'lab_part_off', off: live.off }, `The lab app runs, but a part of its lab that Kovo runs is off: ${live.off.join(', ')} ` +
+            '(for example after a restart). A scan would test a broken app. Run setup to start it; the app keeps running.']
+          : [{ kind: 'lab_down' }, 'The lab app is not running (for example after a restart). Run setup to restore it.']
+        const why = downBecause('lab_boot', message)
         return emit(
           'ok',
           why.message,
-          { ...data, ...why.job, complete: false, live: { kind: 'lab_down' }, next: { kind: 'run', step: 'lab_boot', command } },
+          { ...data, ...why.job, complete: false, live: down, next: { kind: 'run', step: 'lab_boot', command } },
           [remediation('Restore the lab and continue setup', command)],
           labSays,
         )

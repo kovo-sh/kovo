@@ -1,12 +1,13 @@
 // The names the lab's Supabase stack (`lab-supabase.mjs`) and the modules beside it share: its services, in start order, and
 // its variables in `.kovo/.env`, which the override names but never holds.
-import { SUPABASE_DB } from './lab-supabase-checks.mjs'
 import { TEMPLATES_SERVICE } from './lab-supabase-mail.mjs'
 import { signingVariables } from './lab-supabase-signing.mjs'
 
 /** What the gateway's lab-unique name ends in (`labAlias`), and the names a lab file may not use. */
 export const SUPABASE_NAME = 'supabase'
 
+/** The lab's Postgres. */
+export const SUPABASE_DB = 'supabase-db'
 export const ROLES = 'supabase-roles'
 export const AUTH = 'supabase-auth'
 export const STORAGE = 'supabase-storage'

@@ -11,7 +11,9 @@
 // `TimeoutStopSec=` of `user@.service`, 120 s in systemd, less on some distributions. What still runs then is killed.
 //
 // The guest of Kovo's own VM stops and starts its labs with the same script (`linux-vm-shutdown.mjs`).
-import { LAB_PROJECT_PREFIX, PROJECT_LABEL } from '../lab-network.mjs'
+import { SEED_HASH_LABEL } from '../lab-emulate.mjs'
+import { helperNames } from '../lab-helpers.mjs'
+import { LAB_PROJECT_PREFIX, PROJECT_LABEL, SERVICE_LABEL } from '../lab-network.mjs'
 import { COMMAND_LINE, shQuote } from './linux-host.mjs'
 
 export const LAB_SLICE_UNIT = `[Unit]
@@ -23,7 +25,8 @@ DefaultDependencies=no
 /**
  * What the engine's unit runs as `ExecStop=<script> stop` and `ExecStartPost=<script> start`. A stopped container with the restart
  * policy `unless-stopped` stays stopped when the engine starts again, and one that a shutdown ended does not: so those are written
- * down and started again. (`always` and `on-failure` do not tell the two apart.) Without systemd Kovo runs it itself, at the same
+ * down and started again. (`always` and `on-failure` do not tell the two apart.) What Kovo adds to a lab has no policy, so Docker never
+ * starts it: it is written down too, before the app, when Docker or this script starts another part of its lab again. Without systemd Kovo runs it itself, at the same
  * two moments (`linux-engine-stop.mjs`, `startLabs`).
  * @param {ReturnType<typeof import('./linux-host.mjs').linuxPaths>} p
  */
@@ -38,6 +41,14 @@ export const guestLabsScript = (labsToStart, stopTimes) => stopAndStart({ docker
 
 /** `docker inspect` of what stops: a line per container for `readStopTimes` (`stop-wait.mjs`). */
 export const STOP_TIME_FORMAT = '{{json .Config.StopTimeout}}'
+
+/**
+ * A line per container for the stop: its restart policy, its lab, whether Kovo runs it for the lab (`helper`), and its id.
+ */
+const describeFormat = () =>
+  `{{or .HostConfig.RestartPolicy.Name "no"}} {{index .Config.Labels "${PROJECT_LABEL}"}} ` +
+  `{{if or (eq (index .Config.Labels "${SERVICE_LABEL}") ${helperNames().map(name => `"${name}"`).join(' ')}) ` +
+  `(index .Config.Labels "${SEED_HASH_LABEL}")}}helper{{else}}app{{end}} {{.Id}}`
 
 /** The lines that come in are the new list. Whatever cuts this off, the old or the new one is whole. Only for the holder of `turn`. */
 const SAVE = 'save() { cat >"$again.new" && mv "$again.new" "$again" && sync "$again"; }'
@@ -181,9 +192,13 @@ case $1 in
     turn
     left=$(cat "$again" 2>/dev/null)
     # shellcheck disable=SC2086
+    said=$([ -z "$ids" ] || "$docker" inspect --format '${describeFormat()}' $ids)
     {
-      [ -z "$ids" ] ||
-        "$docker" inspect --format '{{if eq .HostConfig.RestartPolicy.Name "unless-stopped"}}{{.Id}}{{end}}' $ids | grep .
+      # Docker lists the newest container first, and Compose makes one after those it needs.
+      for lab in $(echo "$said" | grep -v '^no ' | cut -d ' ' -f 2 | sort -u); do
+        echo "$said" | grep " $lab helper " | cut -d ' ' -f 4 | sed '1!G;h;$!d'
+      done
+      echo "$said" | grep '^unless-stopped .* app ' | cut -d ' ' -f 4
       [ -z "$left" ] || echo "$left"
     } | save
     [ -s "$again" ] || rm -f "$again"

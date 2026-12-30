@@ -136,10 +136,11 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 - S3-01 [core] Always check progress first. «Always check progress first with `kovo status --json`»
 - S3-02 [core] Never start over or re-run the installer to resume. «Never start over, and never re-run the installer just to resume.»
-- S3-03 [core] `down` and `lab_down` both lead to setup. «`data.live.kind` is `down` or `lab_down`»
+- S3-03 [core] `down`, `lab_down` and `lab_part_off` all lead to setup. «`data.live.kind` is `down`, `lab_down` or `lab_part_off`»
 - S3-10 [core] A lab stopped on purpose is no fault; ask before starting it. «When `data.live.kind` is `lab_stopped`, nothing is broken»
 - S3-04 [ref:troubleshooting] Setup restarts the engine, Kovo and the lab, checking the app answers. «checking that the app answers from Kovo's network before it reports ready»
 - S3-05 [ref:troubleshooting] A lab that cannot be restored returns `lab_boot_failed`. «If the lab cannot be restored, setup returns `lab_boot_failed`»
+- S3-12 [ref:troubleshooting] A lab whose app runs while a part of Kovo's is off is not ready; setup starts that part. «it is `lab_part_off`» «Setup starts those parts, and the app keeps running.»
 - S3-06 [ref:troubleshooting] `kovo up` starts the managed engine. «`kovo up` also starts Kovo's managed engine by itself.»
 - S3-11 [ref:troubleshooting] After an update from the first candidate each lab asks once whose folder it is; only the user answers. «each lab asks this once» «never answer for them» «Only if they say yes, run the `kovo lab boot … --same-app --json` command it gives.»
 - S3-07 [core] Setup still running: wait and check again. «if `next.kind` is `running`, wait a few seconds and check again»
