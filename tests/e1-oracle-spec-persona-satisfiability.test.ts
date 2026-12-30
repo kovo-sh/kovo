@@ -161,7 +161,7 @@ const ROUNDS: Readonly<Record<string, Row>> = {
   'auth_state_machine auth_state_machine state_transition distinct_principals': APPROVAL,
   'auth_state_machine auth_state_machine_denied_readback denied_transition_readback distinct_principals':
     APPROVAL,
-  'auth_state_machine identity_binding identity_binding distinct_principals': {
+  'auth_state_machine identity_binding identity_binding any': {
     app: apps.recoveryApp,
     rejects: 'binding_not_successful',
   },
