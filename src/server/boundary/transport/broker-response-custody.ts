@@ -175,6 +175,16 @@ export function responseEvidenceInvalidOf(res: {
   return res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}
 }
 
+/**
+ * The ONE projection of the broker's session doubt onto engine / prove responses: spreads `sessionDoubt` only when a fork
+ * refused the persona after a redirected write and nothing shows it was signed in there; absent = no doubt.
+ */
+export function responseSessionDoubtOf(res: { readonly sessionDoubt?: true | undefined }): {
+  readonly sessionDoubt?: true
+} {
+  return res.sessionDoubt ? { sessionDoubt: true } : {}
+}
+
 /** The single token standing in for every broker-added persona-vault header name (never the configured name). */
 const PERSONA_VAULT_HEADER_LABEL = 'persona-vault'
 

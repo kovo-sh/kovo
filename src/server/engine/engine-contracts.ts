@@ -129,6 +129,8 @@ export interface EngineHttpResponse {
   readonly egressIp?: string
   /** The broker's stale-generation tag (`responseEvidenceInvalidOf`); absent = no tag. */
   readonly evidenceInvalid?: 'stale_generation'
+  /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
+  readonly sessionDoubt?: true
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

@@ -34,6 +34,7 @@ import {
   responseEgressAttestationOf,
   responseEvidenceInvalidOf,
   responseHeaderCustodyOf,
+  responseSessionDoubtOf,
   responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
@@ -275,6 +276,7 @@ function recordBrokerProveHop(hop: BrokerProveHop): {
     ...responseWireRequestAttestationOf(hop.scriptRequest.headers, hop.brokerRequest, res),
     ...responseEgressAttestationOf(res),
     ...responseEvidenceInvalidOf(res),
+    ...responseSessionDoubtOf(res),
   }
   return { fact, view: scriptView }
 }
