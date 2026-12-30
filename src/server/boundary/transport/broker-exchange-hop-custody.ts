@@ -12,7 +12,7 @@ import type { BrokerLocalDenialCode } from './broker-http.ts'
 import type { AdmittedHop, EgressForwardJudge, EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf, egressRefusalReasonCode, type RunEgressSeal } from './live-egress-judge.ts'
 import { type GlobalKillSwitch } from '../../kill-switch.ts'
-import { DERIVED_JWT_HANDLE_ADMITTED_EVENT } from './wire-auth-atoms.ts'
+import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, type WireBindingHmac } from './wire-auth-atoms.ts'
 import { observed } from './broker-helpers.ts'
 import { sessionShareRefusal } from '../identity/cookie-ablation.ts'
 import { headerCI } from '../../core/http/header-read.ts'
@@ -123,6 +123,8 @@ export interface ExchangeHopState {
     readonly binding: HopCookieBinding
     readonly eligibleJarEntries: ReadonlyMap<string, readonly JarCookieEntry[]>
   } | null
+  /** The one credential the host left out of the hop (`broker-omit-atom.ts`); `null`: none, or several. */
+  livenessAblatedAtomHmac: WireBindingHmac | null
   /** The jar entries a single-hop persona read presented (`captureJarSnapshot`; `null`: none, or a followed redirect). */
   jarSnapshot: RuntimeJarSnapshotHandle | null
   /** Why the cookies of some hop so far are not its fork's own (`forkCookieGapOf`; a live exchange never reads it). */
@@ -446,9 +448,11 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         ? {
             jarId: hmac(JSON.stringify(['jar_id', s.jar.jarKey])),
             cell: s.jar.lineage,
-            // A host-swapped stand-in or a pinned snapshot rides no entry of this jar: its cookie plane is foreign to it.
+            // A swapped, pinned or partly withheld cookie plane is not the one this jar would have sent.
             sent:
-              req.hostCookieSlotSwap !== undefined || req.pinnedJarSnapshot !== undefined
+              req.hostCookieSlotSwap !== undefined ||
+              req.pinnedJarSnapshot !== undefined ||
+              req.hostOmitCredentialAtoms !== undefined
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({
                     wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),

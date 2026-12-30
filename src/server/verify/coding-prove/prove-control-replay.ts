@@ -260,6 +260,7 @@ export async function dispatchOnHostJar(
   const prepared = await prepareExchange(core, state, persona, req, false)
   return dispatchPreparedExchange(core, state, {
     ...prepared,
+    disableAutoReauth: prepared.disableAutoReauth || hop.cookieCustody.kind === 'omit_atoms',
     sessionKey: hop.sessionKey,
     hostCookieCustody: hop.cookieCustody,
   })
