@@ -1,13 +1,13 @@
 /**
  * Which kernel edits of a commit range change behaviour, and which of those a branch imports: the parser half of
  * kernel-review-staleness.mts, read from git objects only. Run through pool-op.mts from landed code, never the
- * judged branch's copy. The formatter pin is read from this repository's `main` (kernel-format-equivalence.ts): a pool
+ * judged branch's copy. The formatter pin is read from this repository's `main` (kernel-format-judge.ts): a pool
  * node whose `main` pins another version proves nothing equivalent, which is the full review.
  */
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
 import { loadCodeTreeAtRef, partitionEmitEquivalentKernelFiles } from './kernel-emit-equivalence.ts'
-import { partitionFormatEquivalentKernelFiles } from './kernel-format-equivalence.ts'
+import { partitionFormatEquivalentHere } from './kernel-format-judge.ts'
 import { poolOpMain } from './pool-op-main.mts'
 
 export type KernelBehaviourQuestion =
@@ -62,7 +62,7 @@ function behaviouralFiles(
   files: readonly string[],
 ): readonly string[] {
   if (files.length === 0) return []
-  const { behavioral } = partitionFormatEquivalentKernelFiles({ ...range, kernelFiles: files })
+  const { behavioral } = partitionFormatEquivalentHere({ ...range, kernelFiles: files })
   return partitionEmitEquivalentKernelFiles({ ...range, kernelFiles: behavioral }).behavioral
 }
 

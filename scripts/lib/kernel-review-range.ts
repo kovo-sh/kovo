@@ -17,10 +17,8 @@ import {
   type KernelEmitEquivalenceResult,
   partitionEmitEquivalentKernelFiles,
 } from './kernel-emit-equivalence.ts'
-import {
-  type KernelFormatEquivalenceResult,
-  partitionFormatEquivalentKernelFiles,
-} from './kernel-format-equivalence.ts'
+import { partitionFormatEquivalentKernelFiles } from './kernel-format-equivalence.ts'
+import type { KernelFormatEquivalenceResult } from './kernel-format-judge.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 

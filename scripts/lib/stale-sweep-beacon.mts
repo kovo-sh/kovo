@@ -6,7 +6,6 @@
  */
 import { spawnSync } from 'node:child_process'
 import { dirname, posix } from 'node:path'
-import ts from 'typescript-v6'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
 
 export const BEACON_TAG = '[stale-watch]'
@@ -87,13 +86,16 @@ function pythonPreambleEnd(text: string): number | null {
   return r.status === 0 ? Number(r.stdout) : null
 }
 
-const isEsm = (path: string, text: string, sf: ts.SourceFile): boolean =>
-  /\.m[jt]s$/.test(path) ||
-  (ts.isExternalModule(sf) && !/\bmodule\.exports\b/.test(text)) ||
-  /\bimport\.meta\b/.test(text)
-
-/** `text` with its beacon line, or null when the file has no safe place for one (CommonJS, unparsable Python). */
-export function withBeacon(repo: string, path: string, text: string): string | null {
+/**
+ * `text` with its beacon line, or null when the file has no safe place for one (CommonJS, unparsable Python). `jsLine`:
+ * where a JS/TS file takes it (stale-sweep-syntax-op.mts), null = nowhere.
+ */
+export function withBeacon(
+  repo: string,
+  path: string,
+  text: string,
+  jsLine: number | null,
+): string | null {
   const lines = text.split('\n')
   if (path.endsWith('.sh'))
     return lines.toSpliced(hashHeaderLines(lines), 0, shellBeacon(repo, path)).join('\n')
@@ -102,17 +104,8 @@ export function withBeacon(repo: string, path: string, text: string): string | n
     if (end === null) return null
     return lines.toSpliced(end || hashHeaderLines(lines), 0, pythonBeacon(repo, path)).join('\n')
   }
-  const sf = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, false)
-  if (!isEsm(path, text, sf)) return null
-  const lineOf = (pos: number): number => sf.getLineAndCharacterOfPosition(pos).line
-  const lastImport = sf.statements.findLast(ts.isImportDeclaration)
-  const first = sf.statements[0]
-  const at = lastImport
-    ? lineOf(lastImport.end) + 1
-    : first
-      ? lineOf(first.getStart(sf))
-      : lines.length
-  return lines.toSpliced(at, 0, jsBeacon(path)).join('\n')
+  if (jsLine === null) return null
+  return lines.toSpliced(jsLine, 0, jsBeacon(path)).join('\n')
 }
 
 /** A planted shell beacon, byte for byte (`check-state-dir-reads` exempts exactly these lines). */

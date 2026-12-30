@@ -35,7 +35,14 @@ const ports = {
           : { action: 'place', node: 'n1', host: 'n1' },
       )
     if (args[0] !== 'remote-exec') return answer({})
-    const at = spawnSync('git', ['-C', node, 'rev-parse', 'HEAD'], { encoding: 'utf8' })
+    const git = (...a: string[]) => spawnSync('git', ['-C', node, ...a], { encoding: 'utf8' })
+    // The clones read the host's objects; a commit of any other repository has to be shipped.
+    for (const [i, ref] of args.entries())
+      if (args[i - 1] === '--extra-ref' && git('cat-file', '-e', ref).status !== 0) {
+        const shipped = git('fetch', '-q', flag(args, '--repo'), ref)
+        if (shipped.status !== 0) return answer({}, 1, shipped.stderr)
+      }
+    const at = git('rev-parse', 'HEAD')
     if (at.stdout.trim() !== flag(args, '--base-ref')) return answer({}, 1, 'the node is elsewhere')
     const r = spawnSync('sh', ['-c', flag(args, '--cmd')], {
       cwd: node,
@@ -148,17 +155,25 @@ await op('signoff-digest', async () => {
   )
   return m.askSignoffFacts(host, { base, head }, ports)
 })
-await op('oxfmt-fix', async () => {
+await op('file-kinds', async () => {
   const m =
-    await load<typeof import('../../scripts/lib/oxfmt-drift-fix.mts')>('lib/oxfmt-drift-fix.mts')
-  const git = (cwd: string, args: string[]) => {
-    const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
-    return { code: r.status ?? 1, stdout: r.stdout }
-  }
-  const deps = { spawnSync, env: process.env, git }
-  const r = m.fixOxfmt(host, base, 'code-and-markdown', deps, ports)
-  const written = git(host, ['diff']).stdout
-  git(host, ['checkout', '-q', '--', '.'])
-  return { r, written }
+    await load<typeof import('../../scripts/lib/file-kinds-ask.mts')>('lib/file-kinds-ask.mts')
+  const r = m.askFileKinds(host, ['src/table.ts', lease[0]!], ports)
+  return r.kind === 'answered' ? r.value : r
+})
+await op('stale-sweep', async () => {
+  const { readRepo } = await load<typeof import('../../scripts/lib/stale-sweep-sources.mts')>(
+    'lib/stale-sweep-sources.mts',
+  )
+  const { findCallers } = await load<typeof import('../../scripts/lib/stale-sweep-callers.mts')>(
+    'lib/stale-sweep-callers.mts',
+  )
+  const { readSyntax } = await load<typeof import('../../scripts/lib/stale-sweep-syntax.mts')>(
+    'lib/stale-sweep-syntax.mts',
+  )
+  const repo = readRepo(join(host, '../swept'))
+  const syntax = readSyntax([repo], ports)
+  const facts = findCallers([repo], [], syntax).get(repo.name)!
+  return [...facts].map(([path, f]) => ({ path, ...f, at: syntax(repo, path).beaconLine }))
 })
 process.stdout.write(JSON.stringify(answers))

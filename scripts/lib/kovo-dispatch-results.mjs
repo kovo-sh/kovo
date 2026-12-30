@@ -55,11 +55,7 @@ import {
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
-import {
-  formattedHead,
-  parsePreGateOxfmtSha,
-  preGateOxfmtBinding,
-} from './pre-gate-oxfmt-sha.mts'
+import { formattedHead, parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import { hostParked } from './host-parked.mts'
 import { preGateOxfmtOnPool } from './pool-oxfmt.mts'
 import {
@@ -280,54 +276,55 @@ export function runPreGateOxfmtAll(job, deps = {}) {
   }
   const repoRoot = deps.repoRoot ?? job.localWorktree
   // Host-wide concurrency 1 (job-done-offload.mts): a DAG burst never stacks local oxfmt subprocesses.
-  const here = () => withPreGateOxfmtLock(() => {
-    const exists = deps.exists ?? existsSync
-    const wt = job.localWorktree
-    let files = []
-    let legacy = 0
-    const done = (fixed, reason) => ({ fixed, reason, files, legacy })
-    if (job.mode !== 'implement' || !job.branch || !wt || !exists(wt))
-      return done(false, 'no-worktree')
-    if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
-      return done(false, 'not-on-branch')
-    const head = git(wt, ['rev-parse', 'HEAD'])
-    if (head.code !== 0 || !head.stdout) return done(false, 'no-head')
-    if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
-    const base = oxfmtBase(job, deps.base)
-    // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
-    const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
-    if (plan.kind === 'error') return done(false, 'check-error')
-    legacy = plan.legacy
-    const md = planMarkdownFix(wt, base, { git, spawnSync, env })
-    if (!md.ok) return done(false, `markdown-${md.error}`)
-    if (plan.drifted.length === 0 && md.drifted.length === 0)
-      return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
-    // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
-    const restore = reason => {
-      git(wt, ['reset', '-q', '--hard', head.stdout])
-      const back =
-        git(wt, ['rev-parse', 'HEAD']).stdout === head.stdout &&
-        git(wt, ['diff', '--quiet', 'HEAD']).code === 0
-      return done(false, back ? reason : `${reason}+rollback-failed`)
-    }
-    const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
-    const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
-    const diff = git(wt, ['diff', '--name-only'])
-    if (diff.code !== 0) return restore('diff-failed')
-    const changed = diff.stdout.split('\n').filter(Boolean)
-    if (changed.length === 0) return done(false, 'write-noop')
-    const allowed = new Set([...plan.drifted, ...md.drifted])
-    if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
-    if (!mdOk || fmtFailure !== null) return restore('still-failing')
-    const ident = git(wt, ['config', 'user.email']).stdout
-      ? []
-      : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
-    if (git(wt, ['add', '--', ...changed]).code !== 0) return restore('add-failed')
-    if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', PRE_GATE_OXFMT_MSG]).code !== 0)
-      return restore('commit-failed')
-    files = changed
-    return done(true, null)
-  }, env)
+  const here = () =>
+    withPreGateOxfmtLock(() => {
+      const exists = deps.exists ?? existsSync
+      const wt = job.localWorktree
+      let files = []
+      let legacy = 0
+      const done = (fixed, reason) => ({ fixed, reason, files, legacy })
+      if (job.mode !== 'implement' || !job.branch || !wt || !exists(wt))
+        return done(false, 'no-worktree')
+      if (git(wt, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout !== job.branch)
+        return done(false, 'not-on-branch')
+      const head = git(wt, ['rev-parse', 'HEAD'])
+      if (head.code !== 0 || !head.stdout) return done(false, 'no-head')
+      if (git(wt, ['diff', '--quiet', 'HEAD']).code !== 0) return done(false, 'dirty')
+      const base = oxfmtBase(job, deps.base)
+      // Drift detection, the write + re-check and the kernel-file policy: the ONE shared primitive.
+      const plan = detectOxfmtDrift(wt, base, { spawnSync, env })
+      if (plan.kind === 'error') return done(false, 'check-error')
+      legacy = plan.legacy
+      const md = planMarkdownFix(wt, base, { git, spawnSync, env })
+      if (!md.ok) return done(false, `markdown-${md.error}`)
+      if (plan.drifted.length === 0 && md.drifted.length === 0)
+        return done(false, plan.clean ? 'clean' : 'legacy-lines-only')
+      // Single rollback path: hard-reset index + tracked files to the starting HEAD, then verify it held.
+      const restore = reason => {
+        git(wt, ['reset', '-q', '--hard', head.stdout])
+        const back =
+          git(wt, ['rev-parse', 'HEAD']).stdout === head.stdout &&
+          git(wt, ['diff', '--quiet', 'HEAD']).code === 0
+        return done(false, back ? reason : `${reason}+rollback-failed`)
+      }
+      const fmtFailure = writeOxfmtDrift(wt, base, plan.drifted, { spawnSync, env })
+      const mdOk = md.drifted.length === 0 || writeMarkdownFix(wt, md.drifted, { spawnSync, env })
+      const diff = git(wt, ['diff', '--name-only'])
+      if (diff.code !== 0) return restore('diff-failed')
+      const changed = diff.stdout.split('\n').filter(Boolean)
+      if (changed.length === 0) return done(false, 'write-noop')
+      const allowed = new Set([...plan.drifted, ...md.drifted])
+      if (changed.some(p => !allowed.has(p))) return restore('touched-non-drifted')
+      if (!mdOk || fmtFailure !== null) return restore('still-failing')
+      const ident = git(wt, ['config', 'user.email']).stdout
+        ? []
+        : ['-c', 'user.name=kovo-dispatch', '-c', 'user.email=kovo-dispatch@localhost']
+      if (git(wt, ['add', '--', ...changed]).code !== 0) return restore('add-failed')
+      if (git(wt, [...ident, 'commit', '--no-verify', '-q', '-m', PRE_GATE_OXFMT_MSG]).code !== 0)
+        return restore('commit-failed')
+      files = changed
+      return done(true, null)
+    }, env)
   if (job.mode !== 'implement' || !job.branch || !repoRoot || hostParked(env).kind === 'open')
     return report(here())
   const { branch } = job

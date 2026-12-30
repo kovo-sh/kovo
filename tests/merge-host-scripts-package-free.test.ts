@@ -68,9 +68,12 @@ const ENTRY_POINTS: Readonly<Record<string, 'clean' | 'open'>> = {
   'scripts/sync-host-control-plane.mts': 'clean',
   'scripts/sync-priorities.mjs': 'clean',
   'scripts/durable-blob-sync.mts': 'clean',
+  'scripts/single-read-diet-gate.mjs': 'clean',
+  'scripts/stale-script-sweep.mts': 'clean',
   'scripts/run-babysitter.mjs': 'open',
-  'tools/run-viewer/collect/pull-sweep.mts': 'open',
-  'tools/run-viewer/deploy/update-devbox.mts': 'open',
+  'scripts/velocity-watchdog.mjs': 'open', // only through run-babysitter.mjs, which another change cuts
+  'tools/run-viewer/collect/pull-sweep.mts': 'clean',
+  'tools/run-viewer/deploy/update-devbox.mts': 'clean',
 }
 
 const reach = JSON.parse(
