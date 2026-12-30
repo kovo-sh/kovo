@@ -6,7 +6,7 @@
 import { commandLineOrNull } from './linux-host.mjs'
 
 /** Docker's documented stop time of a container that sets none of its own (`docker stop --time`). */
-const DOCKER_DEFAULT_SECONDS = 10
+export const DOCKER_DEFAULT_SECONDS = 10
 
 /**
  * @typedef {{ kind: 'unknown' } | { kind: 'known', seconds: number, unlimited: boolean }} StopTimes the stop times of the containers
