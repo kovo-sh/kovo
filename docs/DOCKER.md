@@ -150,12 +150,12 @@ Versioned releases are triggered via [`.github/workflows/release.yml`](../.githu
 
 ### Set up the approval environments
 
-| Release | Waits in |
-| --- | --- |
-| Prerelease, for example `v0.8.0-rc.1` | `release-candidate` |
-| Final version, for example `v0.8.0` | `release` |
-| Final version promoted from a prerelease (`promote_from`) | `release` |
-| Prerelease status empty or unknown | `release` |
+| Release                                                   | Waits in            |
+| --------------------------------------------------------- | ------------------- |
+| Prerelease, for example `v0.8.0-rc.1`                     | `release-candidate` |
+| Final version, for example `v0.8.0`                       | `release`           |
+| Final version promoted from a prerelease (`promote_from`) | `release`           |
+| Prerelease status empty or unknown                        | `release`           |
 
 Do this once for each of the two environments, before the first release that uses it, under **Settings → Environments**:
 
