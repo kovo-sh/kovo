@@ -528,7 +528,7 @@ async function liveMountRefusal(
   }
   const unproven = shareRefusal(rewritten)
   if (unproven !== null) return unproven
-  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, signal })
+  const drift = await primaryMountDrift(io.live.exec, { primary, mounts: held, mountCache, signal })
   return drift.kind === 'held' ? null : unsettled(drift.fault, drift.detail)
 }
 
