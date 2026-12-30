@@ -48,6 +48,7 @@ import {
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
 import { fieldScopeShieldsOf, withDistinctRedactions } from './kis-field-scope-capsule.ts'
+import { declaredParametersOf } from './kis-declared-route-codec.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { isCredentialNumber, sanitizeBodyText, sealCredentialFields } from './kis-body-seal.ts'
 import {
@@ -641,6 +642,7 @@ function capsuleShieldOf(
       ...kisArmsOf(s).flatMap(({ arm }) => targetsOf(arm)),
       ...(core?.ledger ?? []).map(x => x.request.target),
     ]),
+    parameters: declaredParametersOf(s),
     opId: s.opId,
     texts,
   })

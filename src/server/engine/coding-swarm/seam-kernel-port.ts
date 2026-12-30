@@ -212,6 +212,11 @@ export function createSeamKernelPort(
   onOutcome?: CodingProveHostOptions['onOutcome'],
   /** Names the function in the scanned source that answered a confirmed finding's request. */
   placeOf: FindingPlaceReader = NO_FINDING_PLACES,
+  /** The declared routes the run holds. */
+  declaredRoutes: CodingProveHostOptions['declaredRoutes'] = {
+    kind: 'unavailable',
+    reason: 'seam_no_surface_ledger',
+  },
 ): SeamKernelPort {
   // The run fact log the broker transport records every prove hop into; only ids it holds become terminal evidence.
   const factLog = st.seam.swarmRuntime?.factLog ?? null
@@ -293,6 +298,7 @@ export function createSeamKernelPort(
     sourceRepo: st.seam.v9RepoDir
       ? { kind: 'mounted', repoRoot: st.seam.v9RepoDir }
       : { kind: 'unavailable', reason: 'seam_black_box_no_repo' },
+    declaredRoutes,
     kernelSnapshots: kis.port,
     onCounter: (name, delta) => st.bump(name, delta),
     // `kovo.ws` hops of a proof round re-enter the round's quiesce lease on the run broker (as `send` above).

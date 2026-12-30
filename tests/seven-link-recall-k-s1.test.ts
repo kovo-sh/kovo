@@ -468,7 +468,11 @@ function gap(probe: string, others: readonly Hop[]): boolean {
   )
   const probeFact = buildOracleFactGraph([probeEx]).exchangesById.get(oracleFactId(probeEx))
   assert.ok(probeFact)
-  return unissuedCapabilityGap(probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a')
+  const found = unissuedCapabilityGap(
+    ...([probeFact, { text: '' }, others.map(exOf), '42', 'tenant-a'] as const),
+    { kind: 'unattested' },
+  )
+  return found !== null
 }
 
 describe('K10: a pre-id path prefix the owner wrote under and an outsider was served on is route vocabulary (@kernel)', () => {
