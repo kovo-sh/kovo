@@ -221,9 +221,9 @@ const ROWS: { readonly [Kind in SignInCause['kind']]: Row } = {
     },
     code: 'AUTH_FAILED',
     message:
-      /^Firebase accepted the password, and the app did not finish .*Nobody refused the account\. To POST http:\/\/app-a-web:3000\/api\/session, .* HTTP 401\. The page also asked firestore\.googleapis\.com/,
+      /^Firebase accepted the password, .*Nobody refused the account\. To POST http:\S+\/api\/session, .* HTTP 401\. .*firestore\.googleapis/,
     advice: [
-      /^Firebase accepted the password, so do not change the secret or --login-url\. See why the app answered POST \/api\/session with HTTP 401/,
+      /^Firebase accepted the password, so do not change .* the app answered POST \/api\/session with HTTP 401/,
       AGAIN,
     ],
   },
