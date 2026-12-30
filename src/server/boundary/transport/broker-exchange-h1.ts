@@ -116,6 +116,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const req = withoutOmittedQuery(asked)
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
+      discardResponseCookies: req.discardResponseCookies === true,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,

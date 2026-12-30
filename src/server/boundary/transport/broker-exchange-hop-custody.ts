@@ -89,6 +89,8 @@ export interface ExchangeHopState {
   personaHeaders: PreparedHttp['resolvedPersonaHeaders']
   url: URL
   jar: SessionJar | undefined
+  /** `BrokerHttpRequest.discardResponseCookies`: the jar absorbs nothing of the exchange's responses. */
+  discardResponseCookies: boolean
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders

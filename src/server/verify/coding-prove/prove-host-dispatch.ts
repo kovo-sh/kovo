@@ -60,11 +60,10 @@ import { jarBearerHeaders, NO_JAR_BEARER, readJarBearerAnswer } from './prove-au
 import { httpMisuse, refuseCredentialPlaceholders } from './prove-hop-placeholder-guard.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
-import type { ProveWireBody } from './prove-http-body.ts'
+import { hopCarriersOf, wirePlanesOf } from './prove-hop-carriers.ts'
 import {
   proveWireBodyHandleCarrier,
   proveWireBodyOf,
-  proveWireBodyScanText,
   proveWireBodyTranscript,
 } from './prove-recorded-wire-body.ts'
 import {
@@ -409,27 +408,6 @@ const STEP_UP_FACTOR_DISPATCHED_COUNTER = 'coding_prove.step_up.factor_dispatche
 /** A recorded hop sealed the structured byte body it sent (`wireRequestBody`). */
 const WIRE_BODY_SEALED_COUNTER = 'coding_prove.wire_body.sealed'
 
-/** Every text a hop's secret placeholders could ride in. */
-const hopCarriersOf = (
-  url: string,
-  headers: Readonly<Record<string, string>>,
-  body: string | undefined,
-  wireBody: ProveWireBody | undefined,
-): readonly string[] => [
-  url,
-  ...Object.values(headers),
-  ...(body === undefined ? [] : [body]),
-  ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
-]
-
-/** Every text of the resolved request, byte bodies included. */
-const wirePlanesOf = (p: PreparedExchange): readonly string[] => [
-  p.resolvedHref,
-  ...Object.values(p.resolvedHeaders),
-  ...(p.resolvedBody === undefined ? [] : [p.resolvedBody]),
-  ...(p.resolvedWireBody ? [proveWireBodyScanText(p.resolvedWireBody)] : []),
-]
-
 /** The hop's surfaceable route; a decoy, fork replay or host cookie-custody readback is host-internal (no stamp). */
 function routeStampOf(
   state: RoundState,
@@ -511,6 +489,8 @@ async function sendAdmittedExchange(
           ...(p.rawReq.csrf !== undefined ? { csrf: p.rawReq.csrf } : {}),
           ...(p.followRedirects ? { followRedirects: true } : {}),
           ...(p.disableAutoReauth ? { disableAutoReauth: true } : {}),
+          // The real hop must start from the cookies its decoy started from: what the decoy's answer sets is dropped.
+          ...(p.wireArm === 'chain_ablation_decoy' ? { discardResponseCookies: true } : {}),
           ...forkDialWireOf(p.dial),
           ...retryAfterWireOf(hopRetryAfterPolicyOf(state, p)),
           session: p.sessionKey,
