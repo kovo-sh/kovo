@@ -3,6 +3,7 @@
  *   - the git repo holding the cwd beats the setup-selected app when it has a `.kovo/` lab
  *   - an explicit `--repo` wins over both
  *   - with no `.kovo/` lab in the cwd repo, the setup-selected app is used, and the envelope says so
+ *   - the setup-selected app taken from inside another git repo is said first, with the command for the current folder
  *   - every `kovo lab …` remediation keeps `--repo` when the call resolved to a repo other than the setup app
  */
 import assert from 'node:assert/strict'
@@ -92,4 +93,83 @@ test('lab down: a cwd lab is the one removed, and the retry remediation keeps --
   assert.equal(removed.length, 1)
   assert.deepEqual(out.data.labRepo, { source: 'cwd', path: h.repo })
   assert.deepEqual(labCommands(out.envelope), [`kovo lab down --repo ${h.repo} --json`])
+})
+
+const plan = ['lab', 'boot', '--plan', '--service', 'web', '--port', '3000']
+
+test('lab boot --plan: in another repo without a lab it says first whose address it is, and its command answers for this one', async t => {
+  const { h, first } = world(t, false)
+  const below = join(h.repo, 'src')
+  mkdirSync(below)
+  for (const [cwd, named] of [
+    [h.repo, '.'],
+    [below, h.repo],
+  ]) {
+    const out = await h.cli([...plan, '--json'], { cwd })
+    assert.deepEqual(out.data.labRepo, { source: 'setup_app', path: first })
+    const command = `kovo lab boot --plan --service web --port 3000 --repo ${named} --json`
+    const says =
+      `This is about ${first}, the app chosen in setup, and not about the current folder, which is in another git ` +
+      `repository (${h.repo}). For that one, run \`${command}\`. Kovo will open the lab at ${out.data.origin}.`
+    assert.ok(out.data.message.startsWith(says), out.data.message)
+    const here = await h.cli(command.split(' ').slice(1), { cwd })
+    assert.equal(here.data.labRepo.path, h.repo)
+    assert.notEqual(here.data.origin, out.data.origin)
+    assert.ok(here.data.message.startsWith('Kovo will open the lab at '), here.data.message)
+  }
+})
+
+test('lab boot --plan: nothing is put first in the chosen app, in another repo with a lab, outside any repo, or in the repo around the app', async t => {
+  const { h, first } = world(t, true)
+  const outside = join(h.repo, '..', 'plain')
+  const inFirst = join(first, 'src')
+  for (const dir of [outside, inFirst]) mkdirSync(dir)
+  const check = async (cwd: string, path: string) => {
+    const out = await h.cli([...plan, '--json'], { cwd })
+    assert.equal(out.data.labRepo.path, path)
+    assert.ok(out.data.message.startsWith('Kovo will open the lab at '), out.data.message)
+  }
+  await check(first, first)
+  await check(inFirst, first)
+  await check(h.repo, h.repo)
+  await check(outside, first)
+  // The chosen app is one folder of a bigger repo, and the caller stands beside it.
+  const big = join(h.repo, '..', 'big')
+  const web = join(big, 'web')
+  for (const dir of [join(big, '.git'), web, join(big, 'api')]) mkdirSync(dir, { recursive: true })
+  const s = state.initialSetupState(0)
+  s.app = { kind: 'repo', path: web }
+  state.saveSetupState(h.home, s)
+  await check(join(big, 'api'), web)
+  await check(big, web)
+})
+
+test('lab boot, stop, down and vendor in another repo say first which app they changed', async t => {
+  const { h, first, labBoot } = world(t, false)
+  const labDown = async () => ({ kind: 'done', removed: ['web'] })
+  const ran = async () => ({ code: 0, stdout: '', stderr: '' })
+  const sandbox = {
+    homedir: h.home,
+    env: {},
+    now: () => 0,
+    sleep: async () => {},
+    err: () => {},
+    runner: ran,
+  }
+  const labEngine = () => ({ docker: ran, compose: ran, sandbox })
+  const calls = [
+    { args: ['boot'], here: 'boot --repo . --json' },
+    { args: ['stop'], here: 'stop --app-folder . --json' },
+    { args: ['down', '--purge'], here: 'down --purge --repo . --json' },
+    { args: ['vendor', 'resend', '--use', 'off'], here: 'vendor resend --use off --repo . --json' },
+  ]
+  for (const { args, here } of calls) {
+    const out = await h.cli(['lab', ...args, '--json'], { setup: { labBoot, labDown, labEngine } })
+    assert.equal(out.data.labRepo?.path, first, out.stdout)
+    assert.ok(out.data.message.startsWith(`This is about ${first}, `), out.data.message)
+    assert.ok(
+      out.data.message.includes(`For that one, run \`kovo lab ${here}\`. `),
+      out.data.message,
+    )
+  }
 })

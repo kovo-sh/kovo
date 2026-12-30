@@ -18,7 +18,7 @@ import { entryNetwork } from './lab-entry.mjs'
 import { diagnoseReach, kovoContainer, lastLine, probeOrigin } from './lab-network.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose } from './lab-repo-config.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { isPlainName, sharedNameOf, sharedNameReason } from './lab-shared-names.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { offAnswer, resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
@@ -264,7 +264,7 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     const home = resolveHome(ctx)
     const labRepo = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const { repo } = labRepo
-    const emit = labScopedEmit(plainEmit, labRepo)
+    const emit = labCommandEmit(plainEmit, labRepo, { command: 'address', flags, positionals: positionals, folderFlag: '--repo' })
     const project = labProjectName(repo)
     const record = readLabRecord(home, project)
     const boot = [remediation('Boot the lab', 'kovo lab boot --json')]

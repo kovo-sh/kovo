@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
-import { failed } from './lab-boot-result.mjs'
+import { failed, notCoveredNote } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
@@ -17,7 +17,7 @@ import { otherPlace, settleBefore } from './nested-labs.mjs'
 import { planLab } from './lab-plan.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
-import { labScopedEmit, resolveLabRepo } from './lab-repo.mjs'
+import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -106,7 +106,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
     /** What else the user has to know: they said that the lab belongs to this app, or a flag was not taken. */
     let accepted = ''
     const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      labScopedEmit(plainEmit, { ...lab, labFile })(status, `${message}${accepted}`, data, fixes, [
+      labCommandEmit(plainEmit, { ...lab, labFile }, { command: 'boot', flags, positionals: [], folderFlag: '--repo' })(status, `${message}${accepted}`, data, fixes, [
         ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
       ])
     // Before anything of the lab is read, changed or started: it is the lab of another app.
@@ -224,7 +224,7 @@ export async function cmdLabBoot(ctx, flags, overrides = {}) {
           for (const line of entry.lines) ctx.err(`  ${entry.name}: ${line}`)
       return emit('lab_boot_failed', outcome.reason, data, outcome.remediation)
     }
-    const vendors = result.vendors.map(v => ` ${v.note}.`).join('')
+    const vendors = result.vendors.filter(v => v.untested.length === 0).map(v => ` ${v.note}.`).join('') + notCoveredNote(result.vendors)
     const routes = result.vendors.flatMap(v => v.routes)
     const routed = routes.length ? ` Routed inside the lab: ${routes.join(', ')}.` : ''
     const still = standing === null
@@ -244,7 +244,7 @@ export async function cmdLabStop(ctx, flags, overrides = {}) {
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, { repo: flags['app-folder'] }, deps, loadSetupState(home, ctx.now()))
     const { repo } = lab
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'stop', flags, positionals: [], folderFlag: '--app-folder' })
     const project = labProjectName(repo)
     const { result, machine } = await leavingMachineAsFound(ctx, home, async () => {
       if (wasStarted(home, project)) markStoppedByUser(home, project)
@@ -276,7 +276,7 @@ export async function cmdLabDown(ctx, flags, overrides = {}) {
     const home = resolveHome(ctx)
     const lab = await resolveLabRepo(ctx, home, flags, deps, loadSetupState(home, ctx.now()))
     const { repo } = lab
-    const emit = labScopedEmit(plainEmit, lab)
+    const emit = labCommandEmit(plainEmit, lab, { command: 'down', flags, positionals: [], folderFlag: '--repo' })
     const project = labProjectName(repo)
     const retry = [remediation('Retry removing the lab', flags.purge ? 'kovo lab down --purge --json' : 'kovo lab down --json')]
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
