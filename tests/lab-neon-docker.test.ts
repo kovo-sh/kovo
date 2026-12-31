@@ -6,7 +6,9 @@
  * - each account signs in through the app and sees the notes of its own organization; a member is refused the administrator's page;
  * - the check of the boot leaves no account and no organization, and no secret is in the log;
  * - the lab stops and starts, and the sessions go on;
- * - a wrong password of the database fails the boot, and the message names `neon.database`.
+ * - a wrong password of the database fails the boot, and the message names `neon.database`;
+ * - without `auth` in the block the lab boots with Neon's database driver alone, and the app's container reaches the lab's database at
+ *   Neon's two addresses (`lab-neon-driver.test.mjs` has the driver itself).
  *
  * The browser is not Kovo's: these are plain requests. The app's cookies start with `__Secure-`, which a browser takes only from an
  * address it treats as secure, and a lab has none yet.
@@ -44,6 +46,19 @@ const account = (name: string, tenant: string, privilege: string) => ({
 const ADA = account('ada', 'org-a', 'admin')
 const CLEO = account('cleo', 'org-a', 'member')
 const BOB = account('bob', 'org-b', 'member')
+/** In the app's container: a query as the driver sends it, over the lab's own way to a vendor's host, and its WebSocket. */
+const AS_DRIVER = `const address = new URL(process.env.DATABASE_URL)
+const { pathname, username, password } = address
+const headers = {
+  'neon-connection-string': 'postgresql://' + username + ':' + password + '@ep-kovo-lab.us-east-1.aws.neon.tech' + pathname,
+  'neon-raw-text-output': 'true', 'neon-array-mode': 'true',
+}
+const body = JSON.stringify({ query: 'select text from notes order by text', params: [] })
+const answer = await fetch('https://api.us-east-1.aws.neon.tech/sql', { method: 'POST', headers, body })
+const socket = new WebSocket('wss://ep-kovo-lab.us-east-1.aws.neon.tech/v2')
+const opened = await new Promise(done => { socket.onopen = () => done(true); socket.onerror = () => done(false) })
+socket.close()
+console.log(JSON.stringify({ status: answer.status, rows: (await answer.json()).rows, opened }))`
 const block = (password: string) => ({
   neon: {
     database: `postgres://app:${password}@db:5432/app`,
@@ -203,9 +218,9 @@ async function startLab(t: TestContext) {
     },
   }
   writeFileSync(join(repo, LAB_COMPOSE_FILE), JSON.stringify({ services, volumes: { data: {} } }))
-  const write = (password: string) =>
-    writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify(block(password)))
-  write(DB_PASSWORD)
+  const write = (manifest: object) =>
+    writeFileSync(join(repo, '.kovo/lab.json'), JSON.stringify(manifest))
+  write(block(DB_PASSWORD))
 
   const sleep = (ms: number) => new Promise(done => setTimeout(done, ms))
   const compose = (args: string[], options = {}) => docker(['compose', ...args], options)
@@ -285,11 +300,11 @@ test(
     const lab = await startLab(t)
     const ready = await lab.boot()
     assert.equal(ready.kind, 'ready', JSON.stringify(ready, null, 1))
-    assert.equal(ready.credentialChecks.length, 8)
+    assert.equal(ready.credentialChecks.length, 10)
     assert.ok(
-      ready.credentialChecks.every((c: any) => c.service === 'Neon Auth' && c.result === 'refused'),
+      ready.credentialChecks.every((c: any) => c.service === 'Neon' && c.result === 'refused'),
     )
-    assert.ok(lab.stages.includes("checking the packages of the lab's Neon Auth"))
+    assert.ok(lab.stages.includes("checking the packages of the lab's Neon"))
 
     const port = async () =>
       Number(/127\.0\.0\.1:(\d+)/.exec(await did('port', lab.container('kovo-egress')))?.[1])
@@ -344,22 +359,33 @@ test(
     assert.notEqual(wasStopped?.kind, 'failed', JSON.stringify(wasStopped))
     const again = await lab.restore()
     assert.equal(again.kind, 'ready', JSON.stringify(again, null, 1))
-    assert.equal(again.credentialChecks.length, 8)
+    assert.equal(again.credentialChecks.length, 10)
     // Without its own copy the app has to ask who that is.
     for (const { jar } of [ada, cleo, bob])
       assert.ok(jar.delete('__Secure-neon-auth.local.session_data'))
     await seesItsOwn()
     await left()
 
-    lab.write('another-password')
+    lab.write(block('another-password'))
     const wrong = await lab.boot()
     assert.equal(wrong.kind, 'failed')
     assert.match(
       wrong.hint,
-      /Neon Auth did not start: the lab's database refused it: password authentication failed.*`neon\.database`/,
+      /Neon did not start: the lab's database refused it: password authentication failed.*`neon\.database`/,
     )
     assert.equal(wrong.fixBy, 'compose_file')
     assert.ok(!JSON.stringify(wrong).includes('another-password'))
+
+    lab.write({ neon: { database: block(DB_PASSWORD).neon.database } })
+    const driver = await lab.boot()
+    assert.equal(driver.kind, 'ready', JSON.stringify(driver, null, 1))
+    assert.equal(driver.credentialChecks.length, 2)
+    const asDriver = ['exec', lab.container('web'), 'node', '--input-type=module', '-e', AS_DRIVER]
+    assert.deepEqual(JSON.parse(await did(...asDriver)), {
+      status: 200,
+      rows: [['note of org-a'], ['note of org-b']],
+      opened: true,
+    })
 
     await lab.down()
     const filter = `label=${PROJECT_LABEL}=${lab.project}`

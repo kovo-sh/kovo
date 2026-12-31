@@ -86,8 +86,9 @@ the verification email, but nobody opens its link.
 
 ## Add every account of the lab file in one command
 
-When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail`, `supabase.accounts` or `firebase.accounts`), give
-each one a `persona` with what Kovo should know of it, then add them all at once. The passwords come from that file, so pass none:
+When `.kovo/lab.json` lists the accounts (`signIn.accounts`, `signIn.mail`, `supabase.accounts`, `firebase.accounts`,
+`neon.auth.accounts` or `workos.accounts`), give each one a `persona` with what Kovo should know of it, then add them all at once. The
+passwords come from that file, so pass none:
 
 ```json
 {
