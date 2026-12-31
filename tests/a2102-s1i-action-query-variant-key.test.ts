@@ -325,6 +325,7 @@ describe('an undeclared action over the life of a run', () => {
         ...{ ...sent, ...ids, status: 200, authenticated: true, locationTemplate: null },
         ...{ liveExemplar: null, exchangeId: 'f1', workerId: 'w1', roundId: 'r1' },
         universe: { kind: 'canonical' },
+        credentialBearing: { kind: 'none' },
       },
       form,
     )
