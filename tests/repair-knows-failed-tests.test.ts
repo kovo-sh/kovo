@@ -21,7 +21,10 @@ import {
   recordPreEnqueueVerdict,
 } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { resolveSentGateFailures } from '../scripts/lib/pre-enqueue-gate-failures.mts'
-import { workerGateFailuresEnv, jobGateFailureLines } from '../scripts/lib/worker-gate-failures-env.mts'
+import {
+  workerGateFailuresEnv,
+  jobGateFailureLines,
+} from '../scripts/lib/worker-gate-failures-env.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')

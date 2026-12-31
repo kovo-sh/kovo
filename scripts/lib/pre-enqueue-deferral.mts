@@ -32,12 +32,11 @@ import { dirname, join } from 'node:path'
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { redact } from './log-redact.mts'
-import { readRedLock } from './main-red-lock-ownership.mts'
 import type { InfraFault } from './merge-infra-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import { clearOpenCheckFailure, writeOpenCheckFailure } from './pre-enqueue-open-failures.mts'
+import { ownFailedTests } from './pre-enqueue-own-failures.mts'
 
 const INCONCLUSIVE_SKIP = 'infra-inconclusive:'
 
@@ -343,28 +342,6 @@ function ledgerVerdict(
       return
   }
   writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict })
-}
-
-/**
- * The failing test files of a `fast-test` FAIL that are the branch's own: all of them while main is green, else those the
- * held main-red.lock does not name. A lock that names no test (or cannot be read) may own every one of them, the rule
- * the auto-repair hold applies too (kovo-dispatch-red-main.mts `attributeLockedBounce`).
- */
-function ownFailedTests(queueDir: string, verdict: PreEnqueueFailedVerdict): readonly string[] {
-  if (verdict.reason !== 'fast-test') return []
-  const file = join(queueDir, 'main-red.lock')
-  let onMain: readonly string[]
-  try {
-    const lock = readRedLock(file)
-    if (lock === null) return verdict.failedFiles
-    onMain = namedReds(parseRedLock(lock.text)).tests
-  } catch (err) {
-    process.stderr.write(
-      `merge-train-queue: RED_LOCK_UNREADABLE lock=${file} error=${(err as Error).message} (held, naming no test)\n`,
-    )
-    onMain = []
-  }
-  return onMain.length > 0 ? verdict.failedFiles.filter(f => !onMain.includes(f)) : []
 }
 
 /** Move the branch's open failure record along with a check's verdict (pre-enqueue-open-failures.mts module doc). */
