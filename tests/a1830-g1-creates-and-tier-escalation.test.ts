@@ -59,7 +59,7 @@ describe('1. what the reviewer and the claim check are told', () => {
 
   test('CLEAN: an ordinary own create is open, and a guard on existing records still restricts none', () => {
     assert.ok(
-      creates.includes("Creating an ordinary record of the actor's own past no such rule is open."),
+      creates.includes("Creating an ordinary record of the actor's own is open when the request gets past no such rule."),
     )
     assert.ok(creates.includes('is NOT a contradicting sibling for the create'))
     assert.ok(CHECK.includes('delete or decision guard cited against a create'))

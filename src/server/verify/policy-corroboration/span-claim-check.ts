@@ -439,7 +439,8 @@ write or create
 rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never \
 has to run on the
 executed handler itself. An allowlist, or a validation, role or entitlement rule on what a create may set, is a create rule
-for that entity, and one on the executed path that the recorded request gets past establishes the restriction too. Report contradicted when the cited restriction spans refute that restriction, or guard only a
+for that entity, and one on the executed path that the recorded request gets past establishes the restriction too. \
+Report contradicted when the cited restriction spans refute that restriction, or guard only a
 different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
 When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
 that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the

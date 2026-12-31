@@ -177,7 +177,7 @@ contradicting sibling for the create when no create path for that entity scopes 
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared create policy for that entity restricts which containers
 the caller may create in. That settles the container alone: when a create rule for that entity (an allowlist, or a validation,
 role or entitlement rule) withholds a type, field or value from this actor and this request gets past it, (a) or (c) decides.
-Creating an ordinary record of the actor's own past no such rule is open.
+Creating an ordinary record of the actor's own is open when the request gets past no such rule.
 OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
 actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted), unless (d)
 holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
