@@ -116,5 +116,7 @@ test('a cache differential needs a cache buster of its own on each path', () => 
   })
   const [a, b] = ['?_gcb=0123456789abcdef0123456789abcdef', '?_gcb=fedcba9876543210fedcba9876543210']
   assert.deepEqual(complaints(declarativeReplaySpecSchema, spec(a, b)), [])
-  assert.notDeepEqual(complaints(declarativeReplaySpecSchema, spec('', '')), [])
+  assert.deepEqual(complaints(declarativeReplaySpecSchema, spec('', b)), ['controlPath'])
+  assert.deepEqual(complaints(declarativeReplaySpecSchema, spec(a, '')), ['probePath'])
+  assert.notDeepEqual(complaints(declarativeReplaySpecSchema, spec(a, a)), [], 'not its own')
 })

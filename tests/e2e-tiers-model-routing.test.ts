@@ -105,16 +105,12 @@ test('a disabled profile and one that is cooling down are not asked', async t =>
 
 test('a real scan asks the tactical profile, and neither the reasoning nor the fast one', async t => {
   const asked = Promise.withResolvers<void>()
-  const model = (onCall: () => void) =>
+  const model = () =>
     startMockLlmServer(t, () => {
-      onCall()
+      asked.resolve()
       return { type: 'text', text: 'done' }
     })
-  const [tactical, reasoning, fast] = await Promise.all([
-    model(() => asked.resolve()),
-    model(() => undefined),
-    model(() => undefined),
-  ])
+  const [tactical, reasoning, fast] = await Promise.all([model(), model(), model()])
   const { origin } = await startHttpFixture(t, (_req, _body, res) => {
     res.statusCode = 404
     res.end('not found')

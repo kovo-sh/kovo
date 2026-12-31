@@ -43,7 +43,7 @@ async function target(
     )
   return {
     requests: fixture.requests,
-    read: () => send({}),
+    read: (pathAndQuery = '/page') => send({ pathAndQuery }),
     write: (ask: Partial<BrokerHttpRequest>) =>
       send({ method: 'POST', pathAndQuery: '/submit', csrfBind: true, ...ask }),
   }
@@ -114,14 +114,14 @@ test('a session that never saw a token sends the write without one', async t => 
   assert.equal(app.requests[0]?.headers['x-xsrf-token'], undefined)
 })
 
-test('after two reads the newer of two rotated tokens is sent', async t => {
+test('after reads of two pages the newer of two rotated tokens is sent', async t => {
   let reads = 0
   const app = await target(
     t,
     res => cookie('XSRF-TOKEN', `rot_${(reads += 1)}`)(res),
     req => headerToken(req) === 'rot_2',
   )
-  await app.read()
-  await app.read()
+  await app.read('/t1')
+  await app.read('/t2')
   assert.equal((await app.write(JSON_WRITE)).status, 200)
 })
