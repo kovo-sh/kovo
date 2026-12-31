@@ -16,7 +16,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-jar-principal-binding.ts'
 import { projectDefenseCaseFile } from '../src/server/verify/policy-corroboration/case-file.ts'
 import { defenseCaseDocOf } from '../src/server/verify/policy-corroboration/case-doc.ts'
-import { credentialTakeoverEffectOf } from '../src/server/verify/policy-corroboration/credential-takeover-effect.ts'
+import {
+  credentialTakeoverEffectOf,
+  isTakeoverOpen,
+  OPEN_TAKEOVER_MOVE,
+} from '../src/server/verify/policy-corroboration/credential-takeover-effect.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -30,6 +34,13 @@ import {
 } from './helpers/authz-core-loopback.ts'
 
 const idOf = (who: Who): string => `usr_${who}_41c7`
+/** What a user may sign in by. The host attests the `sub` of a session token alone, which is the `id`. */
+const NAMES = {
+  id: idOf,
+  email: (who: Who): string => `${who}@users.example`,
+  username: (who: Who): string => `${who}.w`,
+} as const
+type NameKind = keyof typeof NAMES
 const OLD = { olga: 'Old-pass-olga-1!', mia: 'Old-pass-mia-1!' }
 
 interface AppShape {
@@ -55,7 +66,7 @@ async function serveApp(shape: AppShape): Promise<AppCopy> {
   const sessions = new Map<string, Who>()
   const tokens = new Map<string, Who>()
   const whoIs = (id: unknown): Who | undefined =>
-    (['olga', 'mia'] as const).find(w => idOf(w) === id)
+    (['olga', 'mia'] as const).find(w => Object.values(NAMES).some(nameOf => nameOf(w) === id))
   const server = createServer((req, res) => {
     let raw = ''
     req.on('data', c => (raw += String(c)))
@@ -104,9 +115,13 @@ async function serveApp(shape: AppShape): Promise<AppCopy> {
         tokens.set(token, whoIs(sent.user)!)
         return send(201, { token })
       }
-      if (req.url === '/api/workspace') return send(200, { owner: { id: idOf('olga') } })
+      if (req.url === '/api/workspace')
+        return send(200, { owner: { id: idOf('olga') }, contact: NAMES.email('mia') })
       if (req.url === '/profile') {
-        if (shape.page === 'json') return send(200, { user: { id: idOf(who) } })
+        if (shape.page === 'json') {
+          const [email, username] = [NAMES.email(who), NAMES.username(who)]
+          return send(200, { user: { id: idOf(who), email, username, workspace: 'acme' } })
+        }
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         return res.end(
           `<!doctype html><html><body><h1>Profile</h1><input name="login" value="${idOf(who)}">` +
@@ -141,11 +156,16 @@ interface ScriptShape {
   readonly account?: Who
   /** The read taken for Olga's account: her profile unless given. */
   readonly accountUrl?: '/api/workspace'
+  /** What the sign-in sends as the user's name: its id unless given. */
+  readonly signInBy?: NameKind
+  /** The sign-in also carries Olga's id, in a field the app ignores. */
+  readonly carriesTarget?: true
 }
 
 const scriptOf = (shape: ScriptShape): string => {
   const { omit, tokenFor = 'mia', signedIn, issued, loginWith } = shape
-  const { account = 'olga', accountUrl = '/profile' } = shape
+  const { account = 'olga', accountUrl = '/profile', signInBy = 'id' } = shape
+  const also = shape.carriesTarget ? `, invitedBy: '${idOf('olga')}'` : ''
   const step = (name: ScriptShape['omit'], line: string): string => (omit === name ? '' : line)
   const password = issued ? '{}' : '{ password: pw.value }'
   const probe = signedIn
@@ -153,7 +173,7 @@ const scriptOf = (shape: ScriptShape): string => {
     : 'reset({ token })'
   return `
 const target = '${idOf(account)}'
-const login = password => kovo.jar().fetch('/api/login', { method: 'POST', json: { user: target, password } })
+const login = password => kovo.jar().fetch('/api/login', { method: 'POST', json: { user: '${NAMES[signInBy](account)}', password${also} } })
 await kovo.user('olga').fetch('${accountUrl}')
 ${issued ? '' : "const pw = kovo.mint('passwordCanary', { persona: 'olga' })"}
 const reset = more => kovo.user('anonymous').fetch('/api/reset', { method: 'POST', json: { ...${password}, ...more } })
@@ -315,6 +335,67 @@ describe('a reset nobody signed in sent', () => {
       ['{"user":', json],
     ] as const)
       assert.equal(signedInWith(body, type), null, body)
+  })
+
+  const takeoverCapsuleOf = (proved: Proved): KernelInputSnapshotV1 => {
+    const snapshot = proved.rows.map(r => r.snapshot).find(s => s.jarTakeovers !== undefined)
+    assert.ok(snapshot, `the round ran every step: ${countersOf(proved).join()} ${proved.why}`)
+    return snapshot
+  }
+  /** `s` where the host attests no identity for Mia: her entry is missing. */
+  const withoutMia = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
+    const custody = s.runGrantCustody!
+    const personaIdentities = custody.personaIdentities!.filter(p => p.persona !== 'mia')
+    assert.equal(personaIdentities.length, custody.personaIdentities!.length - 1)
+    return { ...s, runGrantCustody: { ...custody, personaIdentities } }
+  }
+  /** `s` where every identity the host attests for Olga is all digits. */
+  const withSerialOlga = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 =>
+    JSON.parse(JSON.stringify(s).replaceAll(idOf('olga'), '417')) as KernelInputSnapshotV1
+  /** `s` without the account reads the host sent as Olga's fellow users. */
+  const withoutPeerReads = (s: KernelInputSnapshotV1): KernelInputSnapshotV1 => {
+    const { path } = s.facts.find(f => f.exchangeId === s.jarTakeovers![0]!.ownerMeExchangeId)!
+    const facts = s.facts.filter(f => f.actorPersona !== 'mia' || f.path !== path)
+    assert.ok(facts.length < s.facts.length, 'the host read the account as Mia')
+    return { ...s, facts }
+  }
+
+  for (const page of ['json', undefined] as const)
+    for (const signInBy of ['email', 'username'] as const)
+      it(`vulnerable twin: sign-in by ${signInBy}, only the id attested, ${page ?? 'html'} account`, async () => {
+        const app = page === undefined ? {} : { page }
+        const { snapshot } = sealedOf(await prove(app, { signInBy }), 'unauthenticated')
+        for (const capsule of [withSerialOlga(snapshot), withoutMia(snapshot)])
+          assert.equal(effectOf(capsule)?.kind, 'credential_takeover')
+        assert.equal(effectOf(withoutPeerReads(snapshot)), null, 'no control, no guess')
+        assert.equal(isTakeoverOpen(withoutPeerReads(snapshot)), true)
+      })
+
+  for (const carriesTarget of [undefined, true] as const)
+    it(`clean twin: a member's own reset, its sign-in ${carriesTarget ? 'also carries' : 'never sends'} the target's id`, async () => {
+      const proved = await prove(
+        {},
+        {
+          ...{ account: 'mia', accountUrl: '/api/workspace', signInBy: 'email' },
+          ...(carriesTarget ? { carriesTarget } : {}),
+        },
+      )
+      const snapshot = takeoverCapsuleOf(proved)
+      for (const capsule of [snapshot, withoutMia(snapshot), withSerialOlga(snapshot)])
+        for (const read of [capsule, withoutPeerReads(capsule)]) {
+          assert.equal(effectOf(read), null)
+          assert.equal(isTakeoverOpen(read), true)
+        }
+      const { hint = '' } = proved.out
+      assert.ok(hint.includes(OPEN_TAKEOVER_MOVE), proved.why)
+      assert.doesNotMatch(hint, /opened olga's account/)
+    })
+
+  it('a user of another tenant is no control: its own workspace shows another owner', async () => {
+    const proved = await prove({ page: 'json' }, { signInBy: 'email' }, 'cross_tenant')
+    const snapshot = takeoverCapsuleOf(proved)
+    assert.equal(effectOf(snapshot), null)
+    assert.equal(isTakeoverOpen(snapshot), true)
   })
 
   it('clean twin: the effect stands on every control its capsule holds', async () => {

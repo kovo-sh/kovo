@@ -19,8 +19,8 @@
  * A probe nobody signed in sent is a boundary of its own: a reset token stands where the prober's session did. The script
  * records its controls before the probe (`prove-takeover-secrets.ts`): the write without the token and with another one,
  * and the target's account read under that token, each refused. They replace the prober's read and the write without
- * credentials above. A password the server issues in the probe's answer needs no mint: the login refused before the probe
- * is then the same request with any other password.
+ * credentials above, and the host reads the account address as the target's fellow users. A password the server issues in
+ * the probe's answer needs no mint: the login refused before the probe is then the same request with any other password.
  */
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
@@ -282,16 +282,40 @@ function scriptArmsOf(
   return { login, loginBefore, ownerMe, oldLogin: oldLogin ?? null, token }
 }
 
+/**
+ * The account address read by every other user of the target's tenant. A sender nobody signed in has no read of its own to
+ * hold against the fresh session's, and a page that shows the target to every member is no account of the target.
+ */
+async function sendPeerReads(
+  { core, state }: RouteSettlementContext,
+  { target }: PasswordProbe,
+  { ownerMe }: ScriptArms,
+): Promise<void> {
+  const tenantOf = (persona: string): string =>
+    personaInfoOf(core, persona).tenant?.trim().toLowerCase() ?? ''
+  for (const persona of core.personaMap.keys()) {
+    if (persona === target || !personaInfoOf(core, persona).authenticated) continue
+    if (tenantOf(persona) === '' || tenantOf(persona) !== tenantOf(target)) continue
+    await replayExchange(core, state, { ...ownerMe, actorPersona: persona }, [])
+  }
+}
+
 /** The prober's read of the account address and its write without credentials, or the first thing they lack. */
 async function senderControlsOf(
-  { core, state, input }: RouteSettlementContext,
-  { probe, handle }: PasswordProbe,
-  { ownerMe, token }: ScriptArms,
+  ctx: RouteSettlementContext,
+  claim: PasswordProbe,
+  arms: ScriptArms,
 ): Promise<
   | { readonly actorMe: RecordedProveExchange; readonly refusedWrite: RecordedProveExchange }
   | TakeoverGap
 > {
-  if (token !== null) return { actorMe: token.accountRead, refusedWrite: token.withoutToken }
+  const { core, state, input } = ctx
+  const { probe, handle } = claim
+  const { ownerMe, token } = arms
+  if (token !== null) {
+    await sendPeerReads(ctx, claim, arms)
+    return { actorMe: token.accountRead, refusedWrite: token.withoutToken }
+  }
   const asProber = { ...ownerMe, actorPersona: probe.actorPersona }
   const actorMe = await replayExchange(core, state, asProber, [])
   const password = state.mints.get(handle)?.plaintext
@@ -465,7 +489,7 @@ export async function settleBesideJarTakeover(
       inferPathTemplate(input, state),
       EFFECT_POLICY_OPEN,
       `${EFFECT_POLICY_OPEN}: ${claim.probe.actorPersona} set ${claim.target}'s password, and a fresh sign-in with it ` +
-        `opened ${claim.target}'s account; the source decides who may do this.`,
+        `was shown ${claim.target}'s identity at the account address; the source decides who may do this.`,
     ),
   )
 }
