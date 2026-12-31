@@ -48,7 +48,7 @@ import {
 } from './lab-firebase-service.ts'
 import type { FirestoreListening } from './lab-firestore-listening.ts'
 import { asksFirestore, LabFirestoreCustody, type FirestoreCall } from './lab-firestore-service.ts'
-import { searchSecrets, type SentBody, type SoughtSecret } from './secret-search.ts'
+import { searchSecrets, type SentBody } from './secret-search.ts'
 import { readWireBody } from './wire-body-reader.ts'
 
 /** The registered routes of a project's lab (the `gate` variant). */
@@ -96,6 +96,15 @@ export function matchLabVendorHost(routes: LabVendorRoutes, url: URL): LabVendor
       return assertNever(routes, 'LabVendorRoutes')
   }
 }
+
+/**
+ * What no vendor host may be sent: a text wherever it stands, or a one-time code as a whole value. A code `isFor` the app, which made it
+ * or shares its seed, or for a sign-in provider, whose published test code it is. The lab may stand in for that provider, so
+ * such a code is refused only at the lab's own Firebase services.
+ */
+export type VendorSecret =
+  | string
+  | { readonly wholeValue: string; readonly isFor: 'app' | 'provider' }
 
 export interface LabVendorRequest {
   readonly method: string
@@ -200,7 +209,7 @@ export class LabVendorSession {
   async exchange(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly SoughtSecret[],
+    secrets: readonly VendorSecret[],
     signal: AbortSignal,
   ): Promise<LabVendorOutcome> {
     const judged = this.#judge(match, req, secrets, 'first')
@@ -226,7 +235,7 @@ export class LabVendorSession {
   #toOwnService(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly SoughtSecret[],
+    secrets: readonly VendorSecret[],
     asking: Asking,
   ): { readonly own: OwnCall; readonly leaving: Leaving } | Refused | null {
     if (!asksLabFirebase(match, req.url)) return null
@@ -244,7 +253,7 @@ export class LabVendorSession {
   #judge(
     match: VendorMatch,
     req: LabVendorRequest,
-    secrets: readonly SoughtSecret[],
+    secrets: readonly VendorSecret[],
     asking: Asking,
   ): LetGo | Refused {
     const asked = this.#toOwnService(match, req, secrets, asking)
@@ -263,7 +272,10 @@ export class LabVendorSession {
         : body === null
           ? { kind: 'none' }
           : { kind: 'bytes', bytes: body }
-    const hidden = [...secrets, ...this.#firebase.issued()]
+    const hidden = [
+      ...secrets.filter(one => typeof one === 'string' || one.isFor === 'app' || own !== null),
+      ...this.#firebase.issued(),
+    ]
     const scan = searchSecrets(leaving?.searched.address ?? req.url.href, headers, sent, hidden)
     if (scan === 'secret')
       return own !== null
@@ -542,7 +554,7 @@ export async function answerLabVendorHop(
   session: LabVendorSession,
   match: VendorMatch,
   req: LabVendorRequest,
-  secrets: readonly SoughtSecret[],
+  secrets: readonly VendorSecret[],
   signal: AbortSignal,
 ): Promise<LabVendorOutcome> {
   const outcome = await session.exchange(match, req, secrets, signal)

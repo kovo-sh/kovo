@@ -7,7 +7,7 @@
 import type { LabMail } from '../../core/ports/lab-mail.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { SoughtSecret } from '../egress/secret-search.ts'
+import type { VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { SignInEmailCode } from '../custody/lab-sign-in-providers.ts'
 import { comparableAddress } from './account-address.ts'
 import { bearerCredentialValue, isTokenLike } from './credential-values.ts'
@@ -39,18 +39,14 @@ export function linkTokens(link: string): string[] {
 export const mailedSecrets = (mailed: MailedSecret): string[] =>
   mailed.kind === 'code' ? [mailed.code] : [mailed.url, ...linkTokens(mailed.url)]
 
-/**
- * What no stand-in of the lab may be sent of the one-time secrets of a sign-in: the `codes` Kovo typed, and what the app mailed. A code
- * is short, so only a whole value is one.
- */
+/** The one-time secrets of a sign-in: the codes Kovo `typed`, all for the same receiver, and what the app mailed, as no vendor host gets them. */
 export const oneTimeSecrets = (
-  codes: readonly string[],
+  typed: { readonly codes: readonly string[]; readonly areFor: 'app' | 'provider' },
   mailed: MailedSecret | null,
-): SoughtSecret[] => [
+): VendorSecret[] => [
   ...(mailed?.kind === 'link' ? mailedSecrets(mailed) : []),
-  ...[...codes, ...(mailed?.kind === 'code' ? [mailed.code] : [])].map(wholeValue => ({
-    wholeValue,
-  })),
+  ...(mailed?.kind === 'code' ? [{ wholeValue: mailed.code, isFor: 'app' } as const] : []),
+  ...typed.codes.map(wholeValue => ({ wholeValue, isFor: typed.areFor })),
 ]
 
 export const NO_LAB_MAIL =

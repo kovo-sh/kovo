@@ -272,13 +272,9 @@ export async function browserLoginStrategy(
 
   // Never sent to a faked vendor page; the lab's own Firebase sign-in service gets the password (`lab-firebase-service.ts`).
   const ownSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
-  const vendorSecrets = () => [
-    ...ownSecrets,
-    ...oneTimeSecrets(
-      typedSecrets().filter(value => value !== password),
-      mailed,
-    ),
-  ]
+  const areFor = !totpSeed && labSignIn.emailCode.kind === 'vendor_test_code' ? 'provider' : 'app'
+  const codes = () => typedSecrets().filter(value => value !== password)
+  const vendorSecrets = () => [...ownSecrets, ...oneTimeSecrets({ codes: codes(), areFor }, mailed)]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
   const receivesCredentials = whenCanonicalOrigin(origin =>

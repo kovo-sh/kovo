@@ -340,6 +340,7 @@ test('point 2: a one-time code that Kovo typed does not arrive at Firestore', as
   const lab = await withPrograms(t, inner, {
     [FIRESTORE]: (_visit, res) => res.writeHead(200, readable).end('[]'),
   })
+  let asksShop = false
   const app = await startApp(t, {
     'GET /login': () => ({ body: FORM }),
     'POST /login': () => ({
@@ -349,7 +350,7 @@ test('point 2: a one-time code that Kovo typed does not arrive at Firestore', as
             const code = new FormData(event.target).get('code')
             await fetch(host + '/v1/${DATABASE}/documents:runQuery', { method: 'POST', body: JSON.stringify({ note: code }) })
               .catch(() => null)
-            for (const body of [JSON.stringify({ note: code }), '{"at":1798' + code + '}'])
+            for (const body of ${asksShop} ? [JSON.stringify({ note: code }), '{"at":1798' + code + '}'] : [])
               await fetch('https://${SHOP}/', { method: 'POST', mode: 'no-cors', body }).catch(() => null)
             await fetch('/code', { method: 'POST', body: new URLSearchParams({ code }) })
             event.target.remove()
@@ -357,14 +358,18 @@ test('point 2: a one-time code that Kovo typed does not arrive at Firestore', as
     }),
     'POST /code': () => ({ headers: SESSION }),
   })
-  const signedIn = await signInAt(app.origin, { vendorRoutes: lab.routes })
-  assert.ok(!(signedIn instanceof Error), String(signedIn))
-  const code = /code=(\d+)/.exec(app.writes.at(-1) ?? '')?.[1] ?? assert.fail('no code typed')
-  const holding = lab.came.filter(({ path, body }) => (path + body).includes(code))
-  assert.equal(holding.length, 0, `arrived with the code: ${holding.length}`)
-  // A stand-in for an outside company had the same gap. A longer number with the same digits in it is no code.
-  const atShop = inner.arrived.filter(({ host }) => host === SHOP).map(({ body }) => body)
-  assert.deepEqual(atShop, [`{"at":1798${code}}`])
+  // The test code that a sign-in provider publishes, and one from the account's own seed.
+  for (const own of [{}, { totpSeed: 'JBSWY3DPEHPK3PXP' }]) {
+    asksShop = 'totpSeed' in own
+    const signedIn = await signInAt(app.origin, { vendorRoutes: lab.routes, ...own })
+    assert.ok(!(signedIn instanceof Error), String(signedIn))
+    const code = /code=(\d+)/.exec(app.writes.at(-1) ?? '')?.[1] ?? assert.fail('no code typed')
+    const holding = lab.came.filter(({ path, body }) => (path + body).includes(code))
+    assert.equal(holding.length, 0, `arrived with the code: ${holding.length}`)
+    // A stand-in for an outside company had the same gap. A longer number with the same digits in it is no code.
+    const atShop = inner.arrived.filter(({ host }) => host === SHOP).map(({ body }) => body)
+    assert.deepEqual(atShop, asksShop ? [`{"at":1798${code}}`] : [])
+  }
 })
 
 /** The stores of the browser that a saved session keeps, of a page of the app that made one of each name. */

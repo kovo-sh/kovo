@@ -4,8 +4,7 @@
  * that needs a clean page (`provider-control.ts` tries each control from one) opens another browser and carries nothing over.
  */
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
-import { LabVendorSession } from '../egress/lab-vendor-route.ts'
-import type { SoughtSecret } from '../egress/secret-search.ts'
+import { LabVendorSession, type VendorSecret } from '../egress/lab-vendor-route.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import { openAuthBrowserSession } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
@@ -39,7 +38,7 @@ export interface SignInBrowserRequest {
   readonly loginUrl: URL
   readonly declaredHeaders: DeclaredSignInHeaders
   /** What no faked vendor page may be sent, as of now; the lab's Firebase sign-in service gets the password in its one place. */
-  readonly vendorSecrets: () => readonly SoughtSecret[]
+  readonly vendorSecrets: () => readonly VendorSecret[]
   readonly blocks: SignInBlockRecorder
   /** What no log may show of an address, as of now (`HiddenValues.everywhere`). */
   readonly hidden: () => readonly string[]

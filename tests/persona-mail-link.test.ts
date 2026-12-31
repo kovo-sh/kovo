@@ -132,12 +132,15 @@ describe('Kovo refuses', () => {
 test('what no stand-in of the lab is sent: the mailed link with its token, and every code as a whole value', () => {
   const token = 'Zk4nQ8xV2bT7mP1c'
   const url = `https://app-a.example/verify?token=${token}&next=/home`
-  assert.deepEqual(oneTimeSecrets([], { kind: 'link', url }), [url, token])
-  assert.deepEqual(oneTimeSecrets(['482913'], { kind: 'code', code: '7Q2X' }), [
-    { wholeValue: '482913' },
-    { wholeValue: '7Q2X' },
+  assert.deepEqual(oneTimeSecrets({ codes: [], areFor: 'app' }, { kind: 'link', url }), [
+    url,
+    token,
   ])
-  assert.deepEqual(oneTimeSecrets([], null), [])
+  const typed = { codes: ['7Q2X'], areFor: 'app' } as const
+  const code = { wholeValue: '7Q2X', isFor: 'app' }
+  // Before it is typed, too.
+  assert.deepEqual(oneTimeSecrets({ ...typed, codes: [] }, { kind: 'code', code: '7Q2X' }), [code])
+  assert.deepEqual(oneTimeSecrets(typed, null), [code])
 })
 
 describe('the write gate and a mailed link', () => {

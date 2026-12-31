@@ -40,8 +40,8 @@ import type {
   LabGateRoutes,
   LabVendorRefusal,
   LabVendorSession,
+  VendorSecret,
 } from '../egress/lab-vendor-route.ts'
-import type { SoughtSecret } from '../egress/secret-search.ts'
 import { certificatePem, mintEphemeralCa, mintEphemeralLeaf } from './cross-site-proxy.ts'
 import type { MintedCa } from './cross-site-proxy.ts'
 import type { LabVendorRelaySpkiPin } from './launch.ts'
@@ -49,7 +49,7 @@ import type { LabVendorRelaySpkiPin } from './launch.ts'
 /** One browser context's vendor custody: its vendor cookie session and the persona secrets no vendor hop may carry. */
 export interface LabVendorCustody {
   readonly session: LabVendorSession
-  readonly secrets: () => readonly SoughtSecret[]
+  readonly secrets: () => readonly VendorSecret[]
 }
 
 export interface LabVendorRelayOptions {
