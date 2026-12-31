@@ -16,6 +16,7 @@ import {
   flakyLedgerPath,
   readFlakyRows,
 } from '../scripts/lib/flaky-test-ledger.mts'
+import { owedFullSweeps } from '../scripts/lib/post-merge-full-sweep.mts'
 import {
   appendConclusiveSweepRow,
   appendSweepRow,
@@ -148,7 +149,7 @@ for (const ledger of LEDGERS) {
   })
 }
 
-test('a conclusive sweep row lands and compacts over a cut row', t => {
+test('a cut sweep row leaves the landing owed, and a conclusive row still settles it', t => {
   const dir = tempDir(t)
   const git = (...args: string[]): string => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
@@ -163,11 +164,14 @@ test('a conclusive sweep row lands and compacts over a cut row', t => {
   const sha = git('rev-parse', 'HEAD')
   appendSweepRow(dir, sha, { event: 'scheduled', base: 'main' })
   appendFileSync(sweepLedgerPath(dir), '{"at":"2026-')
+  const owed = () => owedFullSweeps(dir, dir).map(s => s.sha)
+  assert.deepEqual(owed(), [sha])
   appendConclusiveSweepRow(dir, dir, sha, { event: 'passed', logPath: 'log' })
   assert.deepEqual(
     readSweepLedger(dir, dir).map(r => [r.event, r.sha]),
     [['passed', sha]],
   )
+  assert.deepEqual(owed(), [])
 })
 
 test('warm-farm-sniper.mts enqueues after a cut request (real process)', t => {
