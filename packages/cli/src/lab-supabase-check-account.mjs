@@ -9,6 +9,7 @@
 //
 // What else of the app could see the sign-in cannot be kept out: a trigger on another table of Auth, one for whole statements, or an
 // Auth hook that may write. Kovo looks for those first, and then signs in with a listed account instead, or asks for one.
+// An app's hook may also refuse this account, as the app has no row for it: the listed ones are tried then too.
 //
 // A check that is cut short leaves the account behind, so each one first removes what is there.
 import { randomBytes, randomUUID } from 'node:crypto'

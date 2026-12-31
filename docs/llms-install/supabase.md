@@ -28,7 +28,9 @@ at the user's hosted Supabase project.
 
 Kovo creates each of `accounts` with its email confirmed, on every boot, before the seed runs. When the app's own seed makes all its
 accounts, set `"accounts": []`. Kovo checks the lab's Supabase with an account of its own, which it removes, and nothing in the
-app shows it afterwards. If the app would keep a trace of it, Kovo uses the first account here, and asks for one when there is none.
+app shows it afterwards. If the app would keep a trace of it, or refuses its sign-in (an Auth hook that lets in only accounts with a
+row in a table of the app), Kovo tries the accounts here in their order: the first that signs in is enough. So list one that the app
+lets in.
 The passwords are made up and committed, like any seeded lab password. Give an account a fixed `id` when `seed.sql` has
 rows that belong to it. `appMetadata` is for an app that keeps roles in `app_metadata`; one that keeps them in its own
 tables gets them from its seed.

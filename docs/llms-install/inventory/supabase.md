@@ -2,6 +2,7 @@
 
 - Kovo runs the stack; never write its services, run the Supabase CLI or use the hosted project. «never write Supabase services in the lab file» «never point the lab at the user's hosted Supabase project»
 - Turn it on with its accounts, or none when the app's own seed makes them; fixed ids for seeded rows. «set `"accounts": []`» «Give an account a fixed `id` when `seed.sql` has rows that belong to it»
+- Which account Kovo's own checks sign in with, and what to list for an app that refuses it. «the first that signs in is enough» «list one that the app lets in»
 - Copy the app's `config.toml` settings; the rest are defaults, and the ready result says whose. «Read `supabase/config.toml` and copy what it sets» «`from` (`lab.json`,» «`cli-default` or `hosted-default`)»
 - Look in the app's documents for what production sets, above all a confirmed address, which the lab asks for unless they say otherwise. «**Check in the app's documents what production sets.**» «do not copy it»
 - How a new sign-up is confirmed: its mail is in the mail catcher. «open the link of that mail in the lab»
