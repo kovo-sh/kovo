@@ -6,8 +6,17 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { scanBlock, scanLines, scanOverview, shownScans } from '../packages/cli/src/scan-overview.mjs'
-import { applyOutcome, initialSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
+import {
+  scanBlock,
+  scanLines,
+  scanOverview,
+  shownScans,
+} from '../packages/cli/src/scan-overview.mjs'
+import {
+  applyOutcome,
+  initialSetupState,
+  saveSetupState,
+} from '../packages/cli/src/setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS } from '../packages/cli/src/terminal-progress.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { readRunProgress } from '../src/server/app/rpc/run-progress.ts'
@@ -128,7 +137,10 @@ test('a scan in each of its parts: the time each took, and the limit of the one 
   ])
 
   record(27 * MINUTE, 'policy.tier2_judged.settled')
-  assert.equal(lines(dataAt(27 * MINUTE + SECOND, RUNNING))[3], ' > Report                  1 s so far')
+  assert.equal(
+    lines(dataAt(27 * MINUTE + SECOND, RUNNING))[3],
+    ' > Report                  1 s so far',
+  )
   record(27 * MINUTE + 3 * SECOND, 'report.complete')
   const over = lines(dataAt(90 * MINUTE, { status: 'complete', phase: 'complete' }))
   assert.deepEqual(over.slice(1, 4), [
@@ -207,7 +219,13 @@ test('what an older server does not say is left out', t => {
 test('no line is wider than a chat or than the terminal', async t => {
   const scan = await recordedRun(t)
   begun(scan)
-  const row = { ...RUNNING, spentUsd: 432.1, budgetUsd: 500, budgetRequests: 9e6, spentRequests: 8e6 }
+  const row = {
+    ...RUNNING,
+    spentUsd: 432.1,
+    budgetUsd: 500,
+    budgetRequests: 9e6,
+    spentRequests: 8e6,
+  }
   const data = scan.dataAt(22 * MINUTE + 59 * SECOND, row, { findings: [FINDING] })
   for (const marks of [CHAT_MARKS, PLAIN_MARKS])
     for (const columns of [16, 24, 40, 61, 73, 80, 200, Infinity])
@@ -228,11 +246,18 @@ test('an agent shows it at the start, when a part ended, at the first finding, a
   assert.equal(isNew(9 * MINUTE, { spentUsd: 9 }), false, 'time and money alone are nothing new')
   assert.equal(isNew(9 * MINUTE, undefined, { findings: [FINDING] }), true)
   assert.equal(isNew(9 * MINUTE, undefined, { findings: [FINDING, FINDING] }), false)
-  const approval = id => ({ findings: [FINDING], approvals: [{ id, status: 'pending', rationale: 'secret' }] })
+  const approval = id => ({
+    findings: [FINDING],
+    approvals: [{ id, status: 'pending', rationale: 'secret' }],
+  })
   assert.equal(isNew(9 * MINUTE, undefined, approval('a')), true)
   assert.equal(isNew(9 * MINUTE, undefined, approval('a')), false)
   assert.equal(isNew(9 * MINUTE, undefined, approval('b')), true)
-  assert.equal(isNew(9 * MINUTE, undefined, { findings: [FINDING] }), false, 'the user has answered')
+  assert.equal(
+    isNew(9 * MINUTE, undefined, { findings: [FINDING] }),
+    false,
+    'the user has answered',
+  )
   record(10 * MINUTE, 'v9.option7.completed')
   assert.equal(isNew(11 * MINUTE, undefined, { findings: [FINDING] }), true)
   assert.equal(isNew(12 * MINUTE, { status: 'stopped' }, { findings: [FINDING] }), true)
@@ -244,12 +269,21 @@ test('an agent shows it at the start, when a part ended, at the first finding, a
 
 const RUN = '22222222-2222-4222-8222-222222222222'
 const PARTS = {
-  ...{ discovery: { kind: 'ended', tookMs: 4_000 }, judging: { kind: 'ahead' }, report: { kind: 'ahead' } },
+  ...{
+    discovery: { kind: 'ended', tookMs: 4_000 },
+    judging: { kind: 'ahead' },
+    report: { kind: 'ahead' },
+  },
   main: { kind: 'at_work', tookMs: 60_000, limitMs: 1_500_000 },
 }
 const runOf = (status, main = PARTS.main) => ({
   run: { id: RUN, status, phase: 'investigation', budgetUsd: 25, spentUsd: 3 },
-  ...{ progress: { parts: { ...PARTS, main }, toJudge: null }, approvals: [], findings: [], reports: [] },
+  ...{
+    progress: { parts: { ...PARTS, main }, toJudge: null },
+    approvals: [],
+    findings: [],
+    reports: [],
+  },
 })
 
 /** A finished setup, and Kovo's server with one run. */
@@ -268,7 +302,10 @@ function withScan(t) {
     workspaceData: () => ({ openRuns: [{ id: RUN, status: world.data.run.status }] }),
     runData: () => world.data,
     exportSarifAction: () => ({ filename: 'a.sarif', content: '{"version":"2.1.0","runs":[]}' }),
-    listVerificationLeadsAction: () => ({ judgedAssessments: [], tierCounts: { tier3SourceEvidenced: 0 } }),
+    listVerificationLeadsAction: () => ({
+      judgedAssessments: [],
+      tierCounts: { tier3SourceEvidenced: 0 },
+    }),
     findingReproductionsAction: () => [],
   }
   const request = async (url, { method, body }) => {
@@ -289,7 +326,10 @@ test('`kovo status` and `kovo runs inspect` show the scan at work, an agent and 
   const { world, cli } = withScan(t)
   const status = await cli(['status', '--json'])
   assert.equal(status.data.complete, true, status.stdout)
-  assert.match(status.data.overview, /^Kovo scan 22222222 {2}at work\n\n ✓ Discovery +4 s\n > Mapping/)
+  assert.match(
+    status.data.overview,
+    /^Kovo scan 22222222 {2}at work\n\n ✓ Discovery +4 s\n > Mapping/,
+  )
   assert.equal(status.data.overviewChanged, true)
   const inspect = await cli(['runs', 'inspect', RUN, '--json'])
   assert.equal(inspect.data.overview, status.data.overview)
@@ -319,12 +359,17 @@ test('`kovo wait` and `kovo status --watch` redraw it on a terminal until the sc
         if (looks === 2) world.data = runOf('complete', { kind: 'ended', tookMs: 90_000 })
       },
     })
-    const frames = out[end].split('\x1b[J').map(frame => frame.replace(/\x1b\[[\d?]*[A-Za-z]|\r/g, ''))
+    const frames = out[end]
+      .split('\x1b[J')
+      .map(frame => frame.replace(/\x1b\[[\d?]*[A-Za-z]|\r/g, ''))
     assert.equal(out.code, 0, out.stderr)
     assert.match(frames[0], AT_WORK, args.join(' '))
     assert.match(out[end], /scan 22222222 {2}complete[^]* ok Mapping and testing +1 min 30 s/)
     assert.doesNotMatch(out[end], /investigation\/running/)
     assert.ok(out[end].lastIndexOf('\x1b[?25h') > out[end].lastIndexOf('\x1b[?25l'), 'the cursor')
   }
-  assert.match((await h.cli(['status', '--watch'], { setup: { watchScreen: screen } })).stdout, /7 of 7 steps done/)
+  assert.match(
+    (await h.cli(['status', '--watch'], { setup: { watchScreen: screen } })).stdout,
+    /7 of 7 steps done/,
+  )
 })

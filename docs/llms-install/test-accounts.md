@@ -470,7 +470,7 @@ is saved, so later tests of the account need no flags. Kovo sends one only to an
 ## Scan signed in
 
 ```sh
-kovo scan --persona ada --persona alice --persona bob --json
+kovo scan --persona ada --persona alice --persona bob --json --no-wait
 ```
 
 `kovo scan` in the repo uses the lab's project. Its envelope lists the project's accounts in

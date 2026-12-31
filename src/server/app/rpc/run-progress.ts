@@ -4,7 +4,7 @@
  */
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { Phase, RunStatus } from '../../../domain.ts'
-import { isTerminalRunStatus } from '../../../shared/run-status.ts'
+import { assertNever, isTerminalRunStatus } from '../../../shared/run-status.ts'
 import { TIER2_JUDGED_EVENT } from '../../orchestration/run-session-judged.ts'
 import * as tables from '../../storage/schema.ts'
 import type { Store } from '../../store.ts'
@@ -28,25 +28,41 @@ export interface RunProgress {
   readonly toJudge: number | null
 }
 
+const EVENT_KINDS = [
+  'discovery.consented',
+  'discovery.complete',
+  'discovery.subdomains_started',
+  'discovery.subdomains_discovered',
+  'scope.approved',
+  'run.wall_clock_budget',
+  'v9.option7.provider_stall_credit',
+  'v9.option7.completed',
+  'v9.option7.failed',
+  'run.session.superseded',
+  'run.paused',
+  'run.budget_paused',
+  'run.kill_switch_paused',
+  'persona.auth_failed',
+  'lab.address_refused',
+  'run.resumed',
+  'budget.raised',
+  TIER2_JUDGED_EVENT.started,
+  TIER2_JUDGED_EVENT.settled,
+  TIER2_JUDGED_EVENT.failed,
+  TIER2_JUDGED_EVENT.skipped,
+  'report.partial',
+  'report.complete',
+] as const
+
 interface ProgressEvent {
   readonly id: number
-  readonly kind: string
+  readonly kind: (typeof EVENT_KINDS)[number]
   readonly detail: Readonly<Record<string, unknown>>
   readonly createdAt: number
 }
 
-const MAIN_ENDED = ['v9.option7.completed', 'v9.option7.failed']
-const PAUSED = ['run.paused', 'run.budget_paused', 'run.kill_switch_paused', 'persona.auth_failed', 'lab.address_refused']
-const REPORTED = ['report.partial', 'report.complete']
-const JUDGING_ENDED = [TIER2_JUDGED_EVENT.settled, TIER2_JUDGED_EVENT.failed, TIER2_JUDGED_EVENT.skipped]
-const EVENT_KINDS = [
-  ...['discovery.consented', 'discovery.complete', 'discovery.subdomains_started', 'discovery.subdomains_discovered'],
-  ...['scope.approved', 'run.wall_clock_budget', 'v9.option7.provider_stall_credit', 'run.session.superseded'],
-  ...['run.resumed', 'budget.raised', TIER2_JUDGED_EVENT.started],
-  ...[...MAIN_ENDED, ...PAUSED, ...REPORTED, ...JUDGING_ENDED],
-]
-
-const numberOf = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null)
+const numberOf = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isFinite(value) ? value : null
 
 /** Reads the run's events in order: which part it is at, and how long each was at work. */
 class PartClock {
@@ -55,25 +71,29 @@ class PartClock {
   /** The part the run is at, at work or not. */
   standing: RunPart = 'discovery'
   /** The time of each part that has begun; null: a pause of unknown length lies in it. */
-  readonly took = new Map<RunPart, number | null>()
+  readonly took: Partial<Record<RunPart, number | null>> = {}
   mainFailed = false
   judgingSkipped = false
   reported = false
   mainLimitMs: number | null = null
   creditedMs = 0
-  judging: { readonly eventId: number; readonly leads: number | null; readonly deadlineMs: number | null } | null = null
+  judging: {
+    readonly eventId: number
+    readonly leads: number | null
+    readonly deadlineMs: number | null
+  } | null = null
 
   private halt(now: number): void {
     if (this.at === null) return
     const { part, since } = this.at
-    const before = this.took.get(part)
-    if (typeof before === 'number') this.took.set(part, before + Math.max(0, now - since))
+    const before = this.took[part]
+    if (typeof before === 'number') this.took[part] = before + Math.max(0, now - since)
     this.at = null
   }
 
   private begin(part: RunPart, now: number): void {
     this.halt(now)
-    if (!this.took.has(part)) this.took.set(part, 0)
+    if (this.took[part] === undefined) this.took[part] = 0
     this.at = { part, since: now }
     this.standing = part
   }
@@ -86,9 +106,9 @@ class PartClock {
   }
 
   private resume(now: number): void {
-    if (!this.took.has('main')) return
+    if (this.took.main === undefined) return
     // Still at work by the record: nothing says when the pause began.
-    if (this.at !== null) this.took.set(this.at.part, null)
+    if (this.at !== null) this.took[this.at.part] = null
     this.beginMain(now)
   }
 
@@ -100,30 +120,69 @@ class PartClock {
 
   read({ id, kind, detail, createdAt: now }: ProgressEvent): void {
     const at = this.at?.part
-    if (kind === 'discovery.consented' || kind === 'discovery.subdomains_started') {
-      if (!this.took.has('main')) this.begin('discovery', now)
-    } else if (kind === 'discovery.complete' || kind === 'discovery.subdomains_discovered') {
-      if (at !== 'discovery') return
-      this.halt(now)
-      this.standing = 'main'
-    } else if (kind === 'scope.approved' || kind === 'run.session.superseded') {
-      // A change of the scope ends a review; the main part goes on with it, and a paused run stays paused.
-      if (at === 'judging' || at === 'discovery' || !this.took.has('main')) this.beginMain(now)
-    } else if (kind === 'run.wall_clock_budget') this.mainLimitMs = numberOf(detail['maxDurationMs'])
-    else if (kind === 'v9.option7.provider_stall_credit') this.creditedMs = numberOf(detail['totalCreditedMs']) ?? this.creditedMs
-    else if (kind === 'run.resumed' || (kind === 'budget.raised' && detail['resumed'] === true)) this.resume(now)
-    else if (MAIN_ENDED.includes(kind) && at === 'main') {
-      this.mainFailed = kind === 'v9.option7.failed'
-      this.begin('judging', now)
-    } else if (kind === TIER2_JUDGED_EVENT.started && at === 'judging') {
-      this.judging = { eventId: id, leads: numberOf(detail['leads']), deadlineMs: numberOf(detail['deadlineMs']) }
-    } else if (JUDGING_ENDED.some(ended => ended === kind) && at === 'judging') {
-      this.judgingSkipped = kind === TIER2_JUDGED_EVENT.skipped && this.judging === null
-      this.begin('report', now)
-    } else if (PAUSED.includes(kind)) this.stopHere(now)
-    else if (REPORTED.includes(kind)) {
-      this.reported = true
-      this.stopHere(now)
+    switch (kind) {
+      case 'discovery.consented':
+      case 'discovery.subdomains_started':
+        if (this.took.main === undefined) this.begin('discovery', now)
+        return
+      case 'discovery.complete':
+      case 'discovery.subdomains_discovered':
+        if (at !== 'discovery') return
+        this.halt(now)
+        this.standing = 'main'
+        return
+      case 'scope.approved':
+        // A change of the scope during the main part goes on with it, and a paused run stays paused.
+        if (at === 'judging' || at === 'discovery' || this.took.main === undefined) this.beginMain(now)
+        return
+      case 'run.session.superseded':
+        if (at !== undefined) this.beginMain(now)
+        return
+      case 'run.wall_clock_budget':
+        this.mainLimitMs = numberOf(detail['maxDurationMs'])
+        return
+      case 'v9.option7.provider_stall_credit':
+        this.creditedMs = numberOf(detail['totalCreditedMs']) ?? this.creditedMs
+        return
+      case 'v9.option7.completed':
+      case 'v9.option7.failed':
+        // A session that unwinds after a pause ends nothing.
+        if (at !== 'main') return
+        this.mainFailed = kind === 'v9.option7.failed'
+        this.begin('judging', now)
+        return
+      case 'run.resumed':
+        return this.resume(now)
+      case 'budget.raised':
+        if (detail['resumed'] === true) this.resume(now)
+        return
+      case TIER2_JUDGED_EVENT.started:
+        if (at !== 'judging') return
+        this.judging = {
+          eventId: id,
+          leads: numberOf(detail['leads']),
+          deadlineMs: numberOf(detail['deadlineMs']),
+        }
+        return
+      case TIER2_JUDGED_EVENT.settled:
+      case TIER2_JUDGED_EVENT.failed:
+      case TIER2_JUDGED_EVENT.skipped:
+        if (at !== 'judging') return
+        this.judgingSkipped = kind === TIER2_JUDGED_EVENT.skipped && this.judging === null
+        this.begin('report', now)
+        return
+      case 'run.paused':
+      case 'run.budget_paused':
+      case 'run.kill_switch_paused':
+      case 'persona.auth_failed':
+      case 'lab.address_refused':
+        return this.stopHere(now)
+      case 'report.partial':
+      case 'report.complete':
+        this.reported = true
+        return this.stopHere(now)
+      default:
+        return assertNever(kind, 'event of a run')
     }
   }
 }
@@ -132,7 +191,7 @@ class PartClock {
 function limitOf(clock: PartClock, sessionStartedAt: number | null): number | null {
   if (clock.at === null) return null
   const { part, since } = clock.at
-  const before = clock.took.get(part) ?? null
+  const before = clock.took[part] ?? null
   const endsBy =
     part === 'judging'
       ? (clock.judging?.deadlineMs ?? null)
@@ -150,14 +209,17 @@ function partProgress(
   now: number,
 ): RunPartProgress {
   const isOver = isTerminalRunStatus(status)
-  const took = clock.took.get(part)
+  const took = clock.took[part]
   const isAtWork = clock.at?.part === part
   // An end that was not recorded leaves the time of the part unknown.
-  const tookMs = took === undefined || (isAtWork && status !== 'running' && status !== 'waiting') ? null : took
-  if (part === 'judging' && clock.judgingSkipped && clock.standing === 'report') return { kind: 'skipped' }
+  const tookMs =
+    took === undefined || (isAtWork && status !== 'running' && status !== 'waiting') ? null : took
+  if (part === 'judging' && clock.judgingSkipped && clock.standing === 'report')
+    return { kind: 'skipped' }
   if (part === 'main' && clock.mainFailed && status === 'failed') return { kind: 'halted', tookMs }
   if (part === 'report' && isOver && clock.reported) return { kind: 'ended', tookMs }
-  if (status === 'complete') return took === undefined ? { kind: 'skipped' } : { kind: 'ended', tookMs }
+  if (status === 'complete')
+    return took === undefined ? { kind: 'skipped' } : { kind: 'ended', tookMs }
   const distance = PARTS.indexOf(part) - PARTS.indexOf(clock.standing)
   if (distance > 0 || (distance === 0 && took === undefined)) return { kind: 'ahead' }
   if (distance < 0) return took === undefined ? { kind: 'skipped' } : { kind: 'ended', tookMs }
@@ -169,7 +231,8 @@ function partProgress(
 
 /** How many leads of the review that is at work have no verdict and no abstention yet. */
 function toJudgeOf(db: Store, runId: string, clock: PartClock): number | null {
-  if (clock.at?.part !== 'judging' || clock.judging === null || clock.judging.leads === null) return null
+  if (clock.at?.part !== 'judging' || clock.judging === null || clock.judging.leads === null)
+    return null
   const { events } = tables
   const row = db.db
     .select({ judged: sql<number>`count(DISTINCT json_extract(${events.detail}, '$.leadId'))` })
@@ -198,12 +261,18 @@ export function readRunProgress(
   const { events } = tables
   const clock = new PartClock()
   const recorded = db.db
-    .select({ id: events.id, kind: events.kind, detail: events.detail, createdAt: events.createdAt })
+    .select({
+      id: events.id,
+      kind: events.kind,
+      detail: events.detail,
+      createdAt: events.createdAt,
+    })
     .from(events)
-    .where(and(eq(events.runId, run.id), inArray(events.kind, EVENT_KINDS)))
+    .where(and(eq(events.runId, run.id), inArray(events.kind, [...EVENT_KINDS])))
     .orderBy(asc(events.id))
     .all()
-  for (const event of recorded) clock.read(event)
+  // The query asks for these kinds only.
+  for (const { kind, ...event } of recorded) clock.read({ ...event, kind: kind as ProgressEvent['kind'] })
   const { at } = clock
   // The session's own worker is the first one of the main part; the others are written at its close.
   const opened = assignments.flatMap(({ phase, createdAt }) =>

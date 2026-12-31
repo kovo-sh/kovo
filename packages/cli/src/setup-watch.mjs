@@ -12,6 +12,7 @@ import { activeSetupRun } from './setup-lock.mjs'
 import { overviewLines, standingOf } from './setup-overview.mjs'
 import { loadSetupState, statusData } from './setup-state.mjs'
 import { liveBlock, screenOf } from './terminal-progress.mjs'
+import { kovoCommand } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /** How often it looks. */
@@ -79,8 +80,9 @@ async function watchScans(ctx, flags, home, screen) {
       for (const data of runs) {
         const { id } = data.run
         const turn = runTurn(data).kind
-        if (turn === 'over') return `The scan ${id} is over. \`kovo runs inspect ${id}\` shows what it found.`
-        if (turn === 'needs_user') return `The scan ${id} waits for you. \`kovo runs inspect ${id}\` says what to do.`
+        const inspect = `\`${kovoCommand(['runs', 'inspect', id])}\``
+        if (turn === 'over') return `The scan ${id} is over. ${inspect} shows what it found.`
+        if (turn === 'needs_user') return `The scan ${id} waits for you. ${inspect} says what to do.`
       }
       await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
       runs = await Promise.all(runs.map(data => rpcCall(ctx, conn, 'runData', { runId: data.run.id })))
