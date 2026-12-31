@@ -160,7 +160,13 @@ describe('a REST write that dispatches on an undeclared query', () => {
     assert.deepEqual(s.rows(), [BARE, APPROVE])
     s.ledger.recordExchange({
       ...{ origin, method: 'GET', path: '/orders?sort=name', persona: NORA.handle, status: 200 },
-      ...{ authenticated: true, locationTemplate: null, liveExemplar: null, exchangeId: 'r1' },
+      ...{
+        authenticated: true,
+        locationTemplate: null,
+        credentialBearing: { kind: 'none' } as const,
+        liveExemplar: null,
+        exchangeId: 'r1',
+      },
       ...{ workerId: 'w1', roundId: 'r1', universe: { kind: 'canonical' } },
       ...{ wireObservedServedIdParams: [], attestedOwners: [] },
     })
@@ -212,7 +218,12 @@ describe('a REST write that dispatches on an undeclared query', () => {
     for (const [i, [action, params]] of sent.entries())
       ledger.recordExchange({
         ...{ origin, ...partsOf(`${ORDER}?command=${action}`), persona: NORA.handle, status: 200 },
-        ...{ authenticated: true, locationTemplate: null, liveExemplar: null },
+        ...{
+          authenticated: true,
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          liveExemplar: null,
+        },
         ...{ exchangeId: `x${i}`, workerId: 'w1', roundId: 'r1', attestedOwners: [] },
         ...{ universe: { kind: 'canonical' }, wireObservedServedIdParams: params },
       })
@@ -267,7 +278,13 @@ describe('an undeclared action over the life of a run', () => {
       if (mount !== '')
         s.ledger.recordExchange({
           ...{ origin, ...partsOf(`${ORDER}?command=approve`), persona: NORA.handle, status: 404 },
-          ...{ authenticated: true, locationTemplate: null, liveExemplar: null, exchangeId: 'm1' },
+          ...{
+            authenticated: true,
+            locationTemplate: null,
+            credentialBearing: { kind: 'none' } as const,
+            liveExemplar: null,
+            exchangeId: 'm1',
+          },
           ...{ workerId: 'w1', roundId: 'r1', universe: { kind: 'canonical' } },
           ...{ wireObservedServedIdParams: [], attestedOwners: [] },
         })

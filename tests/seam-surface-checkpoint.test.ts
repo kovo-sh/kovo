@@ -35,6 +35,7 @@ function recorded(): RunSurfaceLedger {
     authenticated: true,
     status: 403,
     locationTemplate: null,
+    credentialBearing: { kind: 'none' } as const,
     wireObservedServedIdParams: [],
     attestedOwners: [],
     workerId: 'w1',

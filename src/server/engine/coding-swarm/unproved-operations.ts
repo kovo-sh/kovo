@@ -426,50 +426,36 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   }
 }
 
-/** Whether the answer's redirect stored a cookie, whatever it says of a sign-in. */
-function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
-  const effect = redirectTarget?.effect
-  switch (effect) {
-    case 'session_cookie_issued':
-      return true
-    case 'sign_in_bounce':
-    case 'none':
-    case undefined:
-      return false
-    default:
-      return assertNever(effect, 'RedirectEffect')
-  }
-}
-
 /**
- * What an answer that issued a credential asks of its operation. Any such answer asks whether the credential's own rules
- * hold (`protocol_state`). A cookie stored by a redirect or a write also asks whether another site's page can bring that
- * about (`cross_site`): a browser follows the one and submits the other with no script of the app. A refusal, and a
- * signed-out bounce that stored a visitor cookie, issued nothing.
+ * What an answer that bears on a credential asks of its operation. One that issued it, or whose write set a value a later
+ * sign-in used, asks whether the credential's own rules hold (`protocol_state`). A cookie stored by a redirect or a write
+ * also asks whether another site's page can bring that about (`cross_site`): a browser follows the one and submits the
+ * other with no script of the app. A refusal, and a signed-out bounce that stored a visitor cookie, issued nothing.
  */
-function issuanceFamiliesOf(
+function credentialFamiliesOf(
   a: SurfaceAnswer,
   { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
 ): readonly AnswerFamily[] {
   if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
-  const issued = a.credentialIssued ?? (redirectStoredCookie(a) ? 'cookie' : undefined)
-  switch (issued) {
-    case undefined:
+  const { credentialBearing: bearing } = a
+  switch (bearing.kind) {
+    case 'none':
       return []
-    case 'non_cookie':
+    case 'issuing_exchange':
       return ['protocol_state']
-    case 'cookie':
-    case 'both':
-      return isRedirect(a.status) || isStateChangingMethod(method)
+    case 'issued': {
+      const isStored = bearing.carrier !== 'non_cookie'
+      return isStored && (isRedirect(a.status) || isStateChangingMethod(method))
         ? ['cross_site', 'protocol_state']
         : ['protocol_state']
+    }
     default:
-      return assertNever(issued, 'RecordedCredentialIssuance')
+      return assertNever(bearing, 'CredentialBearing')
   }
 }
 
 /**
- * What one answer asks beside the families every operation is asked: what its credential does ({@link issuanceFamiliesOf}),
+ * What one answer asks beside the families every operation is asked: what its credential does ({@link credentialFamiliesOf}),
  * and `cross_site` where the app acted on a write that a cookie alone signed in, whatever it answered with: a browser
  * attaches that cookie to another site's request too.
  */
@@ -481,7 +467,7 @@ function answerFamiliesOf(
     a.requestAuth === 'cookie_only' &&
     isStateChangingMethod(operation.method) &&
     hasActed(a, operation)
-  return [...issuanceFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
+  return [...credentialFamiliesOf(a, operation), ...(isCookieWrite ? ['cross_site' as const] : [])]
 }
 
 /** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
@@ -509,7 +495,7 @@ export function actedBasisOf(
   if (isStateChangingMethod(method) && isSeeOther(a.status) && !isSignInBounce(a))
     return { kind: 'prg_write_3xx' }
   const landing: AuthSinkPathKind | null = authSinkPathKind(a.locationTemplate ?? '')
-  return redirectStoredCookie(a) && landing !== 'login_challenge'
+  return a.redirectTarget?.effect === 'session_cookie_issued' && landing !== 'login_challenge'
     ? { kind: 'credential_issuing_3xx' }
     : { kind: 'not_acted' }
 }

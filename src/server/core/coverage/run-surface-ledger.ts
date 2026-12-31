@@ -29,6 +29,7 @@ import {
 } from './operation-identity.ts'
 import {
   surfaceOutcomeOf,
+  type CredentialBearing,
   type DeclaredParamSlot,
   type MountObservation,
   type MountRecordResult,
@@ -48,6 +49,7 @@ import {
   type SurfaceProve,
   type SurfaceRecordResult,
   type SurfaceRejection,
+  type CredentialLink,
 } from './surface-ledger-types.ts'
 
 interface OperationEntry {
@@ -55,7 +57,7 @@ interface OperationEntry {
   readonly sources: Set<SurfaceDiscoverySource>
   spelledInSource: boolean
   readonly handlers: Set<string>
-  /** First answer per `answerSlot`, with the credentials any answer of that slot issued (`addAnswer`). */
+  /** First answer per `answerSlot`, with what any answer of that slot has to do with a credential (`addAnswer`). */
   readonly answers: Map<string, SurfaceAnswer>
   /** One row per `proofSlot`. */
   readonly proofs: Map<string, SurfaceProof>
@@ -152,23 +154,30 @@ const answerSlot = (a: SurfaceAnswer, slotOf: (u: SightingUniverse) => string): 
     a.attestedOwners.toSorted(),
   ])
 
-/** Keep `answer` unless its slot has one, which then also names how `answer` issued a credential. `true`: it was kept. */
+/** What two answers of one row have to do with a credential: one it issued outranks one it set a value of. */
+function mergedBearing(first: CredentialBearing, next: CredentialBearing): CredentialBearing {
+  if (first.kind === 'issued' && next.kind === 'issued')
+    return first.carrier === next.carrier ? first : { kind: 'issued', carrier: 'both' }
+  if (first.kind === 'none' || next.kind === 'issued') return next
+  return first
+}
+
+/** Keep `answer` unless its slot has one, which then also takes `answer`'s {@link CredentialBearing}. `fresh`: it was kept. */
 function addAnswer(
   answers: Map<string, SurfaceAnswer>,
   answer: SurfaceAnswer,
   slotOf: (u: SightingUniverse) => string = universeSlot,
-): boolean {
+): { readonly slot: string; readonly fresh: boolean } {
   const slot = answerSlot(answer, slotOf)
   const first = answers.get(slot)
   if (first === undefined) {
     answers.set(slot, answer)
-    return true
+    return { slot, fresh: true }
   }
-  const { credentialIssued: issued } = answer
-  if (issued === undefined || issued === first.credentialIssued) return false
-  const credentialIssued = first.credentialIssued === undefined ? issued : 'both'
-  answers.set(slot, { ...first, credentialIssued })
-  return false
+  const credentialBearing = mergedBearing(first.credentialBearing, answer.credentialBearing)
+  if (credentialBearing !== first.credentialBearing)
+    answers.set(slot, { ...first, credentialBearing })
+  return { slot, fresh: false }
 }
 
 const proofSlot = (p: SurfaceProof): string =>
@@ -236,6 +245,13 @@ export class RunSurfaceLedger {
   private readonly params = new Map<ScopedOperationKey, ParamEntry>()
   /** Id-shaped literal templates per origin, which a concrete request is read against (`identityOf`). */
   private readonly templates = new Map<CanonicalOrigin, OperationTemplateIndex>()
+  /** The row each exchange of this session stands on, the ones that showed nothing new included. */
+  private readonly rowOf = new Map<
+    string,
+    { readonly key: ScopedOperationKey; readonly slot: string }
+  >()
+  /** The issuing exchange per linked write, which may be told before the write's own round is recorded. */
+  private readonly issuers = new Map<string, string>()
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** The operations a spec or schema read this session declares no parameter on. */
   private readonly inputless = new Set<ScopedOperationKey>()
@@ -370,12 +386,29 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
+    const { key, operation } = result.identity
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
-    const fresh = addAnswer(
-      entry.answers,
-      withSentAction(answer, exchange, result.identity.operation),
-    )
-    return { kind: 'recorded', key: result.identity.key, fresh }
+    const { slot, fresh } = addAnswer(entry.answers, withSentAction(answer, exchange, operation))
+    this.rowOf.set(sighting.exchangeId, { key, slot })
+    this.applyLink(sighting.exchangeId)
+    return { kind: 'recorded', key, fresh }
+  }
+
+  /** A write set the value a later exchange was issued a credential for: its row says so, now or once it is recorded. */
+  recordCredentialLink({ writeExchangeId, issuingExchangeId }: CredentialLink): void {
+    if (!this.issuers.has(writeExchangeId)) this.issuers.set(writeExchangeId, issuingExchangeId)
+    this.applyLink(writeExchangeId)
+  }
+
+  private applyLink(writeExchangeId: string): void {
+    const exchangeId = this.issuers.get(writeExchangeId)
+    const row = this.rowOf.get(writeExchangeId)
+    const answers = row && this.operations.get(row.key)?.answers
+    const answer = row && answers?.get(row.slot)
+    if (exchangeId === undefined || !answers || !answer) return
+    const link: CredentialBearing = { kind: 'issuing_exchange', exchangeId }
+    const credentialBearing = mergedBearing(answer.credentialBearing, link)
+    answers.set(row.slot, { ...answer, credentialBearing })
   }
 
   /** One settled kernel round. A `confirmed` verdict naming a blank host receipt is a caller bug. */
@@ -468,6 +501,8 @@ export class RunSurfaceLedger {
     this.operations.clear()
     this.params.clear()
     this.templates.clear()
+    this.rowOf.clear()
+    this.issuers.clear()
     this.mounts.clear()
     this.routeFiles.clear()
     this.inputless.clear()
@@ -555,7 +590,7 @@ export class RunSurfaceLedger {
       const moved = new Map<ScopedOperationKey, OperationIdentity>()
       const move = <F extends SurfaceAnswer | SurfaceProof>(
         facts: Map<string, F>,
-        add: (to: OperationEntry, fact: F) => void,
+        add: (to: OperationEntry, fact: F, slot: string) => void,
       ): void => {
         for (const [slot, fact] of [...facts]) {
           if (fact.undeclaredAction === undefined) continue
@@ -565,11 +600,16 @@ export class RunSurfaceLedger {
           if (!keepsDispatch(held, now.identity.operation.dispatch)) continue
           // `entryOf` may itself move what is left here, when the action is served under a mount.
           if (!facts.delete(slot)) continue
-          add(this.entryOf(now.identity), withSentAction(fact, sent, now.identity.operation))
+          add(this.entryOf(now.identity), withSentAction(fact, sent, now.identity.operation), slot)
           moved.set(now.identity.key, now.identity)
         }
       }
-      move(from.answers, (to, a) => addAnswer(to.answers, a))
+      move(from.answers, (to, a, movedSlot) => {
+        const { slot } = addAnswer(to.answers, a)
+        for (const [id, row] of this.rowOf)
+          if (row.key === from.identity.key && row.slot === movedSlot)
+            this.rowOf.set(id, { key: to.identity.key, slot })
+      })
       move(from.proofs, (to, p) => addProof(to.proofs, p))
       // Which action sent which name is not kept: each may still owe a verdict there, and none counts as explored.
       const { sentParams, unreadRequests } = this.paramsAt(from.identity.key)

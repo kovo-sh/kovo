@@ -132,7 +132,7 @@ describe('(a) pre-ledger scrub and host-probe filter', () => {
       ...{ opId: 'GET /api/notes/:id', persona: 'alice', status: 200, exchangeId: 'x1' },
       redirectTarget: null,
       requestAuth: 'unattested',
-      credentialIssued: 'none',
+      credentialBearing: { kind: 'none' },
       allowedMethods: [],
       formActions: [],
       wireObservedServedIdParams: [],

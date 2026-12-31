@@ -38,6 +38,7 @@ function seededLedger(): RunSurfaceLedger {
     persona: 'alice',
     status: 200,
     locationTemplate: null,
+    credentialBearing: { kind: 'none' } as const,
     wireObservedServedIdParams: [],
     attestedOwners: [],
     workerId: 'w1',

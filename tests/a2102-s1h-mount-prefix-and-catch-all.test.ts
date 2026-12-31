@@ -42,7 +42,12 @@ function app() {
       const { method, path } = splitOp(op)
       const out = ledger.recordExchange({
         ...{ origin: APP, method, path, persona: 'mia', status, authenticated: true },
-        ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+        ...{
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners: [],
+        },
         ...{ exchangeId: id, workerId: 'w1', roundId: id },
         liveExemplar: status >= 200 && status < 300 ? path : null,
         universe: { kind: 'canonical' },

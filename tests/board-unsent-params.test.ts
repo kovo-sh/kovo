@@ -255,7 +255,12 @@ describe('an operation a spec declares', () => {
     const answer = (path: string, status: number) =>
       s.ledger.recordExchange({
         ...{ origin, method: 'GET', path, persona: 'anonymous', status, authenticated: false },
-        ...{ locationTemplate: null, wireObservedServedIdParams: [], attestedOwners: [] },
+        ...{
+          locationTemplate: null,
+          credentialBearing: { kind: 'none' } as const,
+          wireObservedServedIdParams: [],
+          attestedOwners: [],
+        },
         ...{ exchangeId: path, workerId: 'w1', roundId: 'r1', liveExemplar: null },
         universe: { kind: 'canonical' },
       })

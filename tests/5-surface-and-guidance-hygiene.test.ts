@@ -35,6 +35,7 @@ function surface() {
     const by = { exchangeId: `ex-${++n}`, persona, authenticated: true, status }
     const at = {
       locationTemplate: null,
+      credentialBearing: { kind: 'none' } as const,
       wireObservedServedIdParams: [],
       attestedOwners: [],
       workerId: 'w1',
