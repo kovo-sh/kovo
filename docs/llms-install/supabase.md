@@ -76,14 +76,14 @@ transformations, bucket files (`objects_path`) and HTTP Auth hooks.
 
 ## Point the app at it
 
-Ask for the addresses before the first boot (see "The app's own public URL" in the lab-file page):
+Tell Kovo which service and port the app is before the first boot (see "The app's own public URL" in the lab-file page):
 
 ```sh
 kovo lab boot --plan --service web --port 3000 --json
 ```
 
-`data.supabase.url` is the one Supabase URL, for the browser and the server alike. Put it directly in the lab file; the
-keys come from `.kovo/.env`, where Kovo writes them on the first boot. Use the app's own variable names:
+`${KOVO_SUPABASE_URL}` is the one Supabase URL, for the browser and the server alike (`data.supabase.url` shows it). Kovo fills it in
+for each folder, so never write the address itself; the keys come from `.kovo/.env`, where Kovo writes them on the first boot. Use the app's own variable names:
 
 ```yaml
 services:
@@ -91,10 +91,10 @@ services:
     build:
       context: ..
       args:
-        NEXT_PUBLIC_SUPABASE_URL: http://app-a-0123abcd-supabase:8000 # data.supabase.url
+        NEXT_PUBLIC_SUPABASE_URL: ${KOVO_SUPABASE_URL}
         NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}
     environment:
-      NEXT_PUBLIC_SUPABASE_URL: http://app-a-0123abcd-supabase:8000
+      NEXT_PUBLIC_SUPABASE_URL: ${KOVO_SUPABASE_URL}
       NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}
       SUPABASE_SERVICE_ROLE_KEY: ${KOVO_SUPABASE_SERVICE_ROLE_KEY}
     expose: ['3000']
@@ -104,7 +104,7 @@ services:
 - `KOVO_SUPABASE_DB_URL` is the Postgres address, for an app that also connects directly.
 - `KOVO_SUPABASE_JWT_SECRET` is the "Legacy JWT secret" of the Supabase dashboard, for an app that reads it (often as
   `SUPABASE_JWT_SECRET`): see the next section.
-- An app that reaches Supabase Storage over S3 uses the endpoint `<data.supabase.url>/storage/v1/s3`, region `local`, path-style
+- An app that reaches Supabase Storage over S3 uses the endpoint `${KOVO_SUPABASE_URL}/storage/v1/s3`, region `local`, path-style
   addresses, and the keys `KOVO_SUPABASE_S3_ACCESS_KEY_ID` and `KOVO_SUPABASE_S3_SECRET_ACCESS_KEY`. The `aws` fake is for
   Amazon S3 itself and has no part in this.
 - Set every Supabase variable the app reads: a committed `.env` may name the hosted project, which the lab blocks.
@@ -214,7 +214,7 @@ Supabase's name for Microsoft is `azure`; its `signIn` name is `microsoft`.
 For GitHub sign-in through Supabase, set `"external": ["github"]` and use Kovo's GitHub fake, not `signIn`: add
 `"vendors": { "github": { "uses": ["oauth", "users"] } }`, the `emulate` service, and in `.kovo/emulate.config.json` one
 `github.oauth_apps` entry whose `redirect_uris` has `<data.supabase.url>/auth/v1/callback`
-(`kovo guide external-services` has the layout). Kovo gives that entry's
+(`kovo guide external-services` has the layout). That file takes no variables, so a clone in another folder needs its own address there. Kovo gives that entry's
 made-up client id and secret to Supabase Auth. The fake's sign-in page has one button per user in `github.users`, and no
 password.
 

@@ -7,18 +7,18 @@ The facts are from the source of Better Auth 1.7.31; an app's own settings in `b
 
 ```yaml
 environment:
-  BETTER_AUTH_URL: http://app-a-0123abcd-web:3000 # data.origin
+  BETTER_AUTH_URL: ${KOVO_APP_URL}
   BETTER_AUTH_SECRET: made-up-for-this-lab-7Qx2mV9tKd4Lw8Rz
 ```
 
-- **`BETTER_AUTH_URL` is the lab's address of the app**: `data.origin` of `kovo lab boot --plan --service web --port 3000 --json`.
+- **`BETTER_AUTH_URL` is the lab's address of the app**: write `${KOVO_APP_URL}`, which Kovo fills in for each folder (lab-file page).
   Without it a production build gives its cookies the `Secure` flag. The lab is plain HTTP, so the browser drops them: the sign-in
   answers 200 and the next page is signed out. A `baseURL` in the code wins over the variable, so set what the code reads there.
   With `advanced.useSecureCookies: true` in the code the cookies stay `Secure` whatever the address: look for a setting of
   the app that turns it off, and tell the user when there is none.
-- When the app's pages read an address of their own, such as `NEXT_PUBLIC_BETTER_AUTH_URL`, pass the same one in `build.args`.
+- When the app's pages read an address of their own, such as `NEXT_PUBLIC_BETTER_AUTH_URL`, pass `${KOVO_APP_URL}` in `build.args` too.
 - **`trustedOrigins`** holds the origin of `BETTER_AUTH_URL` already. When pages at another address of the lab call Better Auth, add
-  that origin with `BETTER_AUTH_TRUSTED_ORIGINS` (separated by commas, no spaces). A 403 with `Invalid origin` means one is missing.
+  that origin with `BETTER_AUTH_TRUSTED_ORIGINS` (`http://${KOVO_HOST_ADMIN}:3001` for service `admin`; separated by commas, no spaces). A 403 with `Invalid origin` means one is missing.
 - **`BETTER_AUTH_SECRET` is made up**, at least 32 characters, and goes directly in the lab file. Never take the real one. Keep it
   the same on later boots: a new one ends every session. Without one a production build refuses to run ("You are using the default
   secret"); when the image build stops with that, pass it in `build.args` too.

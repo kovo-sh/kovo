@@ -31,7 +31,7 @@ import {
   type SignInBlockRecorder,
 } from './sign-in-blocked-requests.ts'
 import { acceptedSecret } from './sign-in-accepted.ts'
-import { NoSessionError } from './sign-in-proof.ts'
+import { NoSessionError, otherFolderNote } from './sign-in-proof.ts'
 import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
 import { signInCause, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
@@ -298,7 +298,9 @@ export function describeCause(
     case 'write_refused':
     case 'refused_by_kovo': {
       if (cause.lost === 'page_control') return { code, message: inFull(own) }
-      const said = blockedRequestMessage(cause.refused, cause.requests)
+      const led = cause.kind === 'origin_not_allowed' || cause.kind === 'redirect_not_allowed'
+      const elsewhere = led && beside.inLab ? otherFolderNote(loginUrl, cause.refused.url) : ''
+      const said = blockedRequestMessage(cause.refused, cause.requests) + elsewhere
       // The page stayed on its form, or on the code Kovo had typed, because Kovo stopped the sign-in: what a refused form or
       // a code step may mean is no second cause.
       const stayed = code === 'INVALID_CREDENTIALS' || (code === 'MFA_REQUIRED' && facts.codeTyped)

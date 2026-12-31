@@ -245,7 +245,7 @@ kovo persona add --handle ada --tenant org-a --privilege admin --kind login --em
 Each time Kovo signs the account in, it types the email into that page, waits for the message the app sends to that address
 after that, and opens its link or types its code. This works only in a lab: Kovo reads the mail from the lab's own catcher
 (`kovo lab mail`), never from a real mailbox, and it opens only a link to one of the account's lab origins. So set the app's own public
-URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `data.origin`. Create the user in the seed, unless the app signs up
+URL (such as `AUTH_URL` or `NEXT_PUBLIC_APP_URL`) to `${KOVO_APP_URL}` in the lab file. Create the user in the seed, unless the app signs up
 whoever asks for a link.
 
 The page may have a form for a password too: Kovo sends the one that takes the address alone. When every form it shows also asks for a
@@ -431,7 +431,8 @@ new lab boot or `--fresh` makes it sign in again. If the app's API does not read
 in Kovo: do not change `--login-url` or the secret. Follow `remediation`: when Kovo's rule for what a sign-in page may send refused
 it (`refusedBy` `write_gate` in `data.check.signIn.blockedRequests`), an update may not help, so add the account another way: remove
 it, then add it again with `--storage-state <file>` or `--kind cookie` (see "Add each missing account" above). When it says Kovo did not let the page send the credentials to an origin, the account
-was added without that origin: remove it and add it again without `--origin`. When it says Kovo did not follow a redirect of the
+was added without that origin: remove it and add it again without `--origin`. When `remediation` says that the address is that of a lab in
+another folder, the lab file is the cause, not the account: write `${KOVO_APP_URL}` there. When it says Kovo did not follow a redirect of the
 sign-in (`refusedBy` `redirect_address`), the app led to an address this account may not go to: follow `remediation`. When it says the account signed in but the page refused the session,
 follow `remediation`: when Clerk has organizations on, the account may belong to none, and otherwise the API may read only a token (see
 "Token accounts for an API that ignores cookies" above). `error` with `data.check.outcome` `refused` means Kovo would not send the secret

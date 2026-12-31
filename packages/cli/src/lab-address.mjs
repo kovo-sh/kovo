@@ -16,6 +16,7 @@ import { emulateServices } from './lab-emulate.mjs'
 import { labAlias, labEngine, labProjectName } from './lab-engine.mjs'
 import { entryNetwork } from './lab-entry.mjs'
 import { diagnoseReach, kovoContainer, lastLine, probeOrigin } from './lab-network.mjs'
+import { recordedLab } from './lab-own-names.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose } from './lab-repo-config.mjs'
 import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
@@ -279,7 +280,7 @@ export function cmdLabAddress(ctx, flags, overrides = {}, positionals = []) {
     // Before the lab file, which the same engine reads: an engine that is down is no fault of that file.
     const kovo = await kovoContainer(engine)
     if (kovo.kind === 'failed') return emit('error', kovo.reason, {}, kovo.fixes)
-    const config = await labCompose(engine, { repo, project, args: restore.args, env: {} })(['config', '--format', 'json'])
+    const config = await labCompose(engine, recordedLab(repo, { origin: record.origin, restore }))(['config', '--format', 'json'])
     if (config.code !== 0) return emit('error', `Kovo could not read the lab file: ${lastLine(config)}.`, {}, boot)
     /** @type {Lab} */
     const lab = { model: JSON.parse(config.stdout), root: restore.root, project, entry: { ...restore, origin: record.origin } }
