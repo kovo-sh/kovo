@@ -513,7 +513,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «Do not ask about a scan or a budget yourself» «show the user the question in `data.question`, also when they have named a budget before» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «Do not ask about a scan or a budget yourself» «ask the user the question in `data.question`, also when they have named a budget before» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
 - S5-25 [cli:run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «also when they have named a budget before» «start nothing without a yes»
 - S5-26 [core] The user says stop: `kovo runs stop` at once. «When the user says stop, run `kovo runs stop <run-id> --json` at once» «ending the wait does not end the scan»
 - S5-27 [cli:run-stop.mjs] The start of a scan, and a wait that is cut off, say the same. «When the user says stop, run » «ending the wait does not end the scan, which goes on spending.»

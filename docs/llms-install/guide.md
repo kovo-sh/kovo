@@ -252,7 +252,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    then run `remediation[].command`.
 3. Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums.
    Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. It starts nothing
-   yet: show the user the question in `data.question`, also when they have named a budget before, wait for the answer, and start nothing
+   yet: ask the user the question in `data.question`, also when they have named a budget before, wait for the answer, and start nothing
    without a yes. Then run
    the command in `remediation` that fits it: they pass the answer as `--budget quick|standard|deep` (a custom amount is
    `--budget-usd <n>`, never with `--budget`). Only a first scan asks. A user who starts a later scan in the dashboard
