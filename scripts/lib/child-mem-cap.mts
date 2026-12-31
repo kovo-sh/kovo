@@ -1,7 +1,7 @@
 /**
- * Memory cap for the children of a kernel review: the agy session (dispatch-agy-spawn.mts), the host repro gate
- * (kernel-review-repro-gate-cli.mts) and each repro it runs (kernel-review-dispatch-process.mts). One reviewer's
- * inline script once took 53 GB of RAM and 23 GB of swap.
+ * Memory cap for the agy and codex sessions (dispatch-agy-spawn.mts, dispatch-codex.mjs), and for a kernel review's
+ * host repro gate (kernel-review-repro-gate-cli.mts) and each repro it runs (kernel-review-dispatch-process.mts). One
+ * reviewer's inline script once took 53 GB of RAM and 23 GB of swap.
  *
  * The caps are dispatch-worker's own: a transient `systemd-run --user --scope` with MemoryMax (host-sized default,
  * `KOVO_WORKER_MEM_MAX` overrides, `KOVO_WORKER_MEM_CAP=0` turns it off, off under `node --test`) and no swap, plus

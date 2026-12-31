@@ -9,7 +9,7 @@ import { test } from 'node:test'
 import type { AgyNodeRecord } from '../scripts/lib/agy-node-registry.mts'
 import {
   KERNEL_REVIEWER_SETTING,
-  neonSessionFallback,
+  sessionRerun,
   settingReviewer,
 } from '../scripts/lib/kernel-review-spillover-fallback.mts'
 import {
@@ -167,9 +167,9 @@ test('one reviewer setting: Neon High, with Opus only when Neon is unavailable',
 
   // A full pool is a wait, never a reason for Opus: post-job-release-wake and kernel-review-chain-modules.
   const opus = 'claude-opus-5-6'
-  assert.equal(neonSessionFallback('s', neon, { status: 1 }, opus)?.reviewer.model, opus)
+  assert.equal(sessionRerun('s', neon, { status: 1 }, opus)?.reviewer.model, opus)
   // A Neon session that finished is the one review: Opus never runs beside it.
-  assert.equal(neonSessionFallback('s', neon, { status: 0 }, opus), null)
+  assert.equal(sessionRerun('s', neon, { status: 0 }, opus), null)
 })
 
 test('the reviewer brief states the three blocking criteria and the default repair', () => {
