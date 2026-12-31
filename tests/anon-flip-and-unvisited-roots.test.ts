@@ -190,6 +190,137 @@ describe('(a) an anonymous 401 lifted across a served write', () => {
     assert.equal(flip?.reach, 'exact_target')
   })
 
+  describe('a REST write is the same request only with the same body', () => {
+    const NOTES = '/api/notes'
+    const JSON_TYPE = { 'content-type': 'application/json' }
+    const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' }
+    type Sent = Partial<Row>
+    const json = (requestBody: string): Sent => ({ requestHeaders: JSON_TYPE, requestBody })
+    const form = (requestBody: string): Sent => ({ requestHeaders: FORM_TYPE, requestBody })
+    const upload = (boundary: string, title: string): Sent => ({
+      requestHeaders: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+      requestBody:
+        `--${boundary}\r\nContent-Disposition: form-data; name="title"\r\n\r\n${title}\r\n` +
+        `--${boundary}--\r\n`,
+    })
+    const LOST: Sent = { requestHeaders: JSON_TYPE, requestBodyUnreadable: true }
+    const post = (id: string, status: number, sent: Sent, who: string | null = null): Row =>
+      row(id, who, 'POST', NOTES, status, sent)
+    const across = (before: Sent, after: Sent): readonly Row[] => [
+      post('r', 401, before),
+      OPENS,
+      post('p', 201, after),
+    ]
+    const probed = capsule('auth_bypass', { method: 'POST', path: NOTES, status: 201 })
+    const codeOf = (rows: readonly Row[]) => pollutionOf(rows, probed)?.code ?? null
+
+    test('CLEAN: the same body, however it was spelled, still shows the gate the write lifted', () => {
+      const PAIRS: readonly (readonly [string, Sent, Sent])[] = [
+        ['identical', json('{"title":"retro"}'), json('{"title":"retro"}')],
+        ['member order and whitespace', json('{"a":1,"b":2}'), json('{"b": 2, "a": 1}')],
+        ['nested members', json('{"n":{"a":1,"b":[2]}}'), json('{"n":{"b":[2],"a":1}}')],
+        ['form order', form('a=1&b=x+y'), form('b=x%20y&a=1')],
+        ['a fresh multipart boundary', upload('zq81', 'retro'), upload('kd02', 'retro')],
+        ['no body', {}, {}],
+        ['an empty body', {}, { requestBody: '' }],
+        ['opaque text', { requestBody: 'retro' }, { requestBody: 'retro' }],
+      ]
+      for (const [name, before, after] of PAIRS) {
+        const rows = across(before, after)
+        assert.deepEqual(
+          flipsOf(...rows).map(f => [f.refusedExchangeId, f.servedExchangeId, f.reach]),
+          [['r', 'p', 'exact_target']],
+          name,
+        )
+        assert.equal(codeOf(rows), PERSONA_AUTHORITY_CHANGED, name)
+      }
+    })
+
+    test('TP twin: another body opened the gate, not the unrelated write', () => {
+      const PAIRS: readonly (readonly [string, Sent, Sent])[] = [
+        ['another value', json('{"author":"guest"}'), json('{"author":"alice"}')],
+        ['another member', json('{"title":"x"}'), json('{"title":"x","author":"alice"}')],
+        ['another JSON type', json('{"admin":"true"}'), json('{"admin":true}')],
+        ['a numeral no double holds', json('9007199254740992'), json('9007199254740993')],
+        ['a repeated member', json('{"a":1}'), json('{"a":0,"a":1}')],
+        ['another form value', form('author=guest'), form('author=alice')],
+        ['repeated fields swapped', form('a=1&a=2'), form('a=2&a=1')],
+        ['another uploaded value', upload('zq81', 'x'), upload('zq81', 'y')],
+        ['a body where none was sent', {}, json('{"author":"alice"}')],
+      ]
+      for (const [name, before, after] of PAIRS) {
+        const rows = across(before, after)
+        assert.deepEqual(flipsOf(...rows), [], name)
+        assert.equal(codeOf(rows), null, name)
+      }
+    })
+
+    test('CLEAN: a body that cannot be read may be any body, whatever was answered beside it', () => {
+      const guest = json('{"author":"guest"}')
+      const alice = json('{"author":"alice"}')
+      const cut = json('{"author":"ali')
+      for (const [before, after] of [
+        [LOST, alice],
+        [alice, LOST],
+        [LOST, LOST],
+        [cut, alice],
+        [LOST, {}],
+      ] as const)
+        assert.equal(codeOf(across(before, after)), PERSONA_AUTHORITY_CHANGED)
+      // A later readable refusal does not hide the lost one, nor a readable answer the refusal a lost body may repeat.
+      const [lost, served] = [post('r', 401, LOST), post('p', 201, alice)]
+      assert.equal(codeOf([lost, post('g', 401, guest), OPENS, served]), PERSONA_AUTHORITY_CHANGED)
+      const rows = [post('r', 401, alice), post('g', 201, guest), OPENS, post('p', 201, LOST)]
+      assert.equal(codeOf(rows), PERSONA_AUTHORITY_CHANGED)
+    })
+
+    test('a fork opens with the bodies the live target answered, and shares none of its own', () => {
+      const live = { forkId: CANONICAL_UNIVERSE }
+      const body = json('{"title":"retro"}')
+      const refused = { ...post('r', 401, body), ...live }
+      const forked = (forkId: string, sent: Sent): Row => ({ ...post(forkId, 201, sent), forkId })
+      const rows = [refused, { ...OPENS, ...live }, forked('f1', body), forked('f2', body)]
+      assert.deepEqual(
+        flipsOf(...rows).map(f => f.forkId),
+        ['f1', 'f2'],
+      )
+      assert.deepEqual(flipsOf(refused, { ...OPENS, ...live }, forked('f1', json('{}'))), [])
+    })
+
+    test("a persona's write of another body is no flip of its authority; the same body is", () => {
+      const own = json('{"team":"b"}')
+      const asMember = (before: Sent): readonly Row[] => [
+        post('r', 403, before, 'member_a'),
+        OPENS,
+        post('p', 201, own, 'member_a'),
+      ]
+      assert.deepEqual(flipsOf(...asMember(json('{"team":"a"}'))), [])
+      assert.equal(flipsOf(...asMember(own))[0]?.persona, 'member_a')
+      assert.equal(flipsOf(...asMember(LOST))[0]?.persona, 'member_a')
+    })
+
+    test("only a write of the probe's own body is its own earlier try", () => {
+      const own = json('{"role":"admin"}')
+      const patch = (id: string, sent: Sent): Row =>
+        row(id, 'member_a', 'PATCH', '/api/me', 200, sent)
+      const kindAfter = (earlier: Sent): string => {
+        const rows = [
+          read('r', 'member_a', 403),
+          patch('w', earlier),
+          read('s', 'member_a', 200),
+          patch('p', own),
+        ]
+        const sent: Partial<KisFact> = { actorPersona: 'member_a', isAnonymous: false }
+        const probe = capsule('bfla', { ...sent, method: 'PATCH', path: '/api/me' }).facts
+        const seen = capsule('bfla', { ...sent, exchangeId: 's' }).facts
+        return authorityFlipReader(wireSummariesOf(rows))([...probe, ...seen]).kind
+      }
+      assert.equal(kindAfter(own), 'none')
+      assert.equal(kindAfter(json('{"role":"viewer"}')), 'flipped')
+      assert.equal(kindAfter(LOST), 'flipped')
+    })
+  })
+
   test('of a caller recorded under no handle, only the lifted 401 is read', () => {
     for (const [before, after] of [
       [404, 200],
