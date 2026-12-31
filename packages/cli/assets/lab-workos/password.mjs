@@ -57,7 +57,7 @@ export function createPassword({ settings, store, now, send, steps, codes }) {
     const { id } = account
     store.change(draft => {
       // The link was in the mailbox of the account, so its address is confirmed.
-      for (const own of draft.accounts) if (own.id === id) Object.assign(own, { password, emailVerified: true })
+      for (const own of draft.accounts) if (own.id === id) Object.assign(own, { password, emailVerified: true, updatedAt: now() })
       draft.passwordResets = draft.passwordResets.filter(({ userId }) => userId !== id)
       draft.sessions = draft.sessions.filter(({ userId }) => userId !== id)
       // Nor may a sign-in that began with the old password still end in a session.

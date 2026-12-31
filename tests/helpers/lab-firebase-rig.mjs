@@ -10,7 +10,7 @@ import https from 'node:https'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { certificateOf } from '../../packages/cli/assets/lab-firebase/certificate.mjs'
+import { certificateOf } from '../../packages/cli/assets/lab-sign-in/certificate.mjs'
 import { startLabFirebase } from '../../packages/cli/assets/lab-firebase/server.mjs'
 import { parseSettings } from '../../packages/cli/assets/lab-firebase/settings.mjs'
 
