@@ -335,6 +335,21 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
 - FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.» «when saving takes longer than the lab has to stop»
 
+## Neon (reference)
+
+- NE-01 [core] When the app uses Neon, as its database or for sign-in, read the Neon page. «or to sign people in (Neon Auth), also read `kovo guide neon`»
+- NE-02 [ref:external-services] The vendor page leads there. «is in `kovo guide neon`»
+- NE-03 [ref:neon] Never the user's real project; a plain Postgres is enough for an ordinary client, not for Neon's own driver. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «does not reach the container»
+- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
+- NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
+- NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»
+- NE-08 [ref:neon] What a boot refuses. «which may be the user's real one, or with a database outside the lab»
+- NE-09 [ref:neon] Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
+- NE-10 [ref:neon] What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- NE-11 [ref:lab-file] The reserved names. «a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`»
+- NE-12 [ref:test-accounts] Where the accounts are. «has its accounts in `neon.auth.accounts` there»
+
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
@@ -432,7 +447,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 - PA-37 [ref:test-accounts] An undecided check never signs in twice; `--fresh` does. «Kovo then reuses the session of its last sign-in instead of signing in again»
 - PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
-- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts` or `firebase.accounts`»
+- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`firebase.accounts` or `neon.auth.accounts`»
 - PA-40 [ref:test-accounts] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-46 [ref:test-accounts] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»

@@ -28,10 +28,11 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase and Auth0 are not either: read `kovo guide firebase` or `kovo guide auth0`. Better Auth is no service but a library in
+   `kovo guide supabase`. Firebase and Auth0 are not either: read `kovo guide firebase` or `kovo guide auth0`. Neon, its
+   database and Neon Auth, is in `kovo guide neon`. Better Auth is no service but a library in
    the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
-   storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
+   storage is not one of them: use the `aws` fake. For Upstash, see its section below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
    `kovo guide own-stand-ins` says when that is worth it and what it must do.
 4. **Last resort: the real service in test mode.** Use test-mode keys in `.kovo/.env` and list the host in
@@ -412,21 +413,6 @@ lab, `kovo-stand-in-data-<service>`, that only the sidecar's own user may read. 
 
 A restart checks again that every stand-in refuses made-up credentials (`data.credentialChecks`), on the data it kept. Do not
 rebuild or restart it while Kovo is scanning (`docker compose up --build app` recreates it too; add `--no-deps`).
-
-## Neon (Postgres)
-
-Kovo has no Neon fake. Run a plain `postgres` container in the lab file and set the app's `DATABASE_URL` to it. How the app connects
-decides whether that is enough; look at its database client. This is read from Neon's documents, and nobody has tried it in a lab yet:
-
-- **An ordinary Postgres client** (`pg`, `postgres`, Prisma or Drizzle on one of them): works, because Neon is Postgres. Drop `sslmode=require` from
-  the URL: the plain container has no TLS.
-- **Neon's own driver** (`@neondatabase/serverless`): does not reach the container. `neon()` sends each query over HTTPS to
-  `https://<host>/sql`, and `Pool` and `Client` use a WebSocket at `<host>/v2`; Postgres answers neither. Look for a switch the
-  app already has for local development that picks an ordinary client.
-- Neon's guide for [local development](https://neon.com/guides/local-development-with-neon) puts a community proxy
-  (`local-neon-http-proxy`) before Postgres. The driver must then be told its address in code (`neonConfig.fetchEndpoint`, `wsProxy`,
-  `useSecureWebSocket`), so it helps only an app that already does that. Never patch app code for it.
-- Neon Local (`neondatabase/neon_local`) is no stand-in: it is a proxy to a branch in Neon's cloud and needs the user's API key.
 
 ## Upstash (Redis)
 

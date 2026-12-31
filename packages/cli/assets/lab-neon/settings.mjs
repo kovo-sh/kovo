@@ -8,7 +8,8 @@
 //     "organizations": [{ "name": "North", "slug": "north", "members": [{ "email": "ada@app-a.test", "role": "owner" }] }] }
 // `origin`: the address the app calls, without its path, which is always `/neondb/auth`. `appOrigins`: where the lab opens the app;
 // `trustedOrigins`: the domains the app's owner added at Neon. Both may be empty, and so may the last two. An account and an
-// organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones.
+// organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones. An organization
+// needs no owner: at Neon too it stays when the owner's account goes.
 // The key that signs cookies is no setting: it comes from a variable (`server.mjs`).
 // This file needs no package, so the CLI can check settings before it has fetched any.
 import { createHash } from 'node:crypto'
@@ -125,8 +126,6 @@ export function parseSettings(given) {
     eachOnce(`in the organization ${JSON.stringify(slug)} the member`, emails)
     const stranger = emails.find(email => !each(accounts, 'email').includes(email))
     if (stranger !== undefined) throw new Error(`the organization ${JSON.stringify(slug)} has the member ${stranger}, who has no account`)
-    // Whoever makes an organization is its owner, so one without an owner cannot come about at Neon.
-    if (!each(members, 'role').includes('owner')) throw new Error(`the organization ${JSON.stringify(slug)} has no owner`)
   }
   return { ...settings, accounts, organizations }
 }

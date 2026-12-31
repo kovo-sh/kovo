@@ -104,7 +104,6 @@ test('an unknown name or a wrong value stops the start, and the message never ha
       { organizations: [{ ...north, members: [{ email: 'x@app-a.test', role: 'owner' }] }] },
       /has no account/,
     ],
-    [{ organizations: [{ ...north, members: [north.members[1]] }] }, /has no owner/],
   ]
   for (const [changes, message] of wrong)
     assert.throws(
@@ -379,7 +378,7 @@ test(
       const cases = [
         ['', 'complete.json', 'KOVO_NEON_AUTH_SECRET is not set'],
         [SECRET, 'unknown-name.json', 'the settings have no "google"'],
-        [SECRET, 'no-database.json', 'database "nowhere" does not exist'],
+        [SECRET, 'no-database.json', '3D000 database "nowhere" does not exist'],
       ]
       for (const [secret, name, why] of cases) {
         const server = '/srv/packages/cli/assets/lab-neon/server.mjs'

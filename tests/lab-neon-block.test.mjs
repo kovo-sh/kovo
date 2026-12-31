@@ -1,0 +1,566 @@
+/**
+ * The `neon` block of `.kovo/lab.json` (`packages/cli/src/lab-neon.mjs`): what it gives the lab's Neon Auth, what Kovo refuses, what
+ * compose gets and in which order it starts, how its packages come, and the check at every boot
+ * (`packages/cli/assets/lab-neon/check.mjs`) against a stand-in that gives the answers of the real one. No Docker, no network;
+ * `lab-neon-docker.test.ts` runs the real ones.
+ */
+import assert from 'node:assert/strict'
+import { generateKeyPairSync, sign } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { fetchPackages } from '../packages/cli/assets/lab-neon-install/fetch-packages.mjs'
+import { CHECK_ACCOUNTS, checkService } from '../packages/cli/assets/lab-neon/check.mjs'
+import { parseSettings } from '../packages/cli/assets/lab-neon/settings.mjs'
+import { composeErrorTeller } from '../packages/cli/src/compose-errors.mjs'
+import { planTransparentMode } from '../packages/cli/src/lab-ca.mjs'
+import { egressOverride, egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
+import { readLabNeon } from '../packages/cli/src/lab-neon.mjs'
+import {
+  checkServicesLab,
+  mintServiceSecrets,
+  readSignInServices,
+  serviceDownloads,
+  serviceReports,
+  signInContainers,
+  withServiceFiles,
+  withServiceRoutes,
+  withSignInServices,
+} from '../packages/cli/src/lab-sign-in-services.mjs'
+import { withMimic } from './helpers/lab-mimic-sign-in.mjs'
+
+const HOST = 'ep-kovo-lab.neonauth.us-east-1.aws.neon.tech'
+const BASE_URL = `https://${HOST}/neondb/auth`
+const DATABASE = 'postgres://app:lab-db-pw@db:5432/app'
+const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1' }
+const BOB = { email: 'bob@app-b.test', password: 'lab-bob-1' }
+const AUTH = {
+  organizations: true,
+  accounts: [
+    { ...ADA, persona: { tenant: 'Org A', privilege: 'admin' } },
+    { ...BOB, role: 'admin', persona: { tenant: 'org-b', privilege: 'editor' } },
+    {
+      email: 'Cleo@app-a.test',
+      password: 'lab-cleo-1',
+      name: 'Cleo',
+      persona: { tenant: 'Org A' },
+    },
+  ],
+}
+const NEON_BLOCK = { database: DATABASE, auth: AUTH }
+const SECRETS = ['lab-db-pw', ADA.password, BOB.password]
+const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
+
+function repoWith(t, manifest) {
+  const repo = mkdtempSync(join(tmpdir(), 'kovo-neon-block-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  mkdirSync(join(repo, '.kovo'))
+  writeFileSync(join(repo, '.kovo', 'lab.json'), JSON.stringify(manifest))
+  return repo
+}
+const read = (t, manifest) => readLabNeon(repoWith(t, manifest))
+
+test('the block gives the database, the accounts, and an organization with its roles for each tenant', t => {
+  assert.deepEqual(read(t, {}), { kind: 'off' })
+  const { kind, block } = read(t, { neon: NEON_BLOCK })
+  assert.equal(kind, 'on')
+  assert.deepEqual(block.database, {
+    ...{ host: 'db', port: 5432, database: 'app', user: 'app', password: 'lab-db-pw' },
+  })
+  assert.deepEqual(block.accounts, [
+    { name: 'ada', ...ADA },
+    { name: 'bob', ...BOB, role: 'admin' },
+    { name: 'Cleo', email: 'cleo@app-a.test', password: 'lab-cleo-1' },
+  ])
+  assert.deepEqual(block.organizations, [
+    {
+      ...{ name: 'Org A', slug: 'org-a' },
+      members: [
+        { email: ADA.email, role: 'admin' },
+        { email: 'cleo@app-a.test', role: 'member' },
+      ],
+    },
+    { name: 'org-b', slug: 'org-b', members: [{ email: BOB.email, role: 'member' }] },
+  ])
+  const without = read(t, { neon: { ...NEON_BLOCK, auth: { ...AUTH, organizations: false } } })
+  assert.deepEqual(without.block.organizations, [])
+  const escaped = read(t, { neon: { database: 'postgresql://a%40b:p%2Fw@db/app', auth: {} } })
+  assert.deepEqual(
+    [escaped.block.database.user, escaped.block.database.password, escaped.block.database.port],
+    ['a@b', 'p/w', 5432],
+  )
+})
+
+test('a wrong block is refused with words that say what is possible, and without a password', t => {
+  const auth = change => ({ auth: { ...AUTH, ...change } })
+  const account = change => auth({ accounts: [{ ...ADA, ...change }] })
+  for (const [change, says] of [
+    [{ url: 'x' }, /neon has "url"; it takes database, auth/],
+    [{ database: undefined }, /database must be the address of the Postgres in the lab file/],
+    [{ database: `${DATABASE}?sslmode=require` }, /and nothing after them/],
+    [{ database: 'postgres://db/app' }, /with user, password and database/],
+    [{ database: 'mysql://app:lab-db-pw@db/app' }, /such as postgres:\/\/app:lab@db:5432\/app/],
+    [{ auth: undefined }, /needs `auth`.*driver is not there yet.*needs no `neon` block/],
+    [
+      auth({ google: true }),
+      /auth has "google"; it takes accounts, organizations, signUp, confirm/,
+    ],
+    [auth({ organizations: ['a'] }), /organizations must be true or false/],
+    [auth({ signUp: false }), /signUp can only be true yet.*tell the user/],
+    [auth({ confirmAddress: true }), /confirmAddress can only be false yet/],
+    [auth({ trustedOrigins: ['https://app-a.test/x'] }), /"trustedOrigins\[0\]".*without a path/],
+    [auth({ accounts: {} }), /accounts must be a list/],
+    [
+      account({ claims: {} }),
+      /accounts\[0\] has "claims"; it takes email, password, id, name, role/,
+    ],
+    [account({ password: '' }), /accounts\[0\] needs an `email` and a made-up lab `password`/],
+    [account({ email: 'ada' }), /accounts\[0\]\.email is no address/],
+    [account({ email: CHECK_ACCOUNTS[1] }), /an account Kovo keeps for its own check/],
+    [account({ id: 'ada' }), /"accounts\[0\]\.id".*An `id` is a UUID in small letters/],
+    [account({ role: 'owner' }), /"accounts\[0\]\.role".*`role` is user or admin/],
+    [account({ persona: { boss: 1 } }), /accounts\[0\]\.persona has "boss"/],
+    [account({ persona: { tenant: '...' } }), /tenant cannot be the name of an organization/],
+    [account({ persona: { tenant: 'Kovo Lab Check' } }), /not be kovo-lab-check/],
+    [
+      auth({ accounts: [ADA, { ...ADA, email: 'ADA@app-a.test' }] }),
+      /account "ada@app-a.test" twice/,
+    ],
+  ]) {
+    const result = read(t, { neon: { ...NEON_BLOCK, ...change } })
+    assert.equal(result.kind, 'invalid', JSON.stringify(change))
+    assert.match(result.reason, says)
+    for (const secret of SECRETS) assert.ok(!result.reason.includes(secret), result.reason)
+  }
+  const externalServices = [{ name: 'Neon', host: HOST, mode: 'test' }]
+  const both = read(t, { neon: NEON_BLOCK, externalServices })
+  assert.match(both.reason, /answers for ep-kovo-lab.*which externalServices also lists/)
+})
+
+const healthcheck = { test: ['CMD', 'pg_isready'] }
+const onNetwork = { networks: { default: null } }
+const MODEL = {
+  services: {
+    app: { ...onNetwork, environment: { NEON_AUTH_BASE_URL: BASE_URL }, depends_on: { db: {} } },
+    // The database waits for `files`, and that for `keys`.
+    db: { ...onNetwork, healthcheck, depends_on: { files: {} } },
+    files: { ...onNetwork, depends_on: { keys: {} } },
+    keys: { ...onNetwork },
+    seed: { ...onNetwork, depends_on: { app: {} } },
+  },
+  networks: { default: { name: 'kovo-lab-app-a_default' } },
+}
+/** The model with one service changed. */
+const changed = (name, change) => ({
+  ...MODEL,
+  services: { ...MODEL.services, [name]: { ...MODEL.services[name], ...change } },
+})
+const servicesOf = (t, manifest = { neon: NEON_BLOCK }) => {
+  const standing = readSignInServices(repoWith(t, manifest))
+  assert.equal(standing.kind, 'read', standing.reason)
+  return standing.services
+}
+
+test('Kovo refuses an app that asks another Neon Auth, a database outside the lab, and two services for one host', t => {
+  const on = servicesOf(t)
+  assert.deepEqual(checkServicesLab(on, MODEL), { kind: 'fine' })
+  const real = 'https://ep-real-one.neonauth.us-east-2.aws.neon.tech/neondb/auth'
+  const block = change => servicesOf(t, { neon: { ...NEON_BLOCK, ...change } })
+  for (const [services, model, says, names] of [
+    [
+      on,
+      changed('app', { environment: { NEON_AUTH_BASE_URL: real } }),
+      /may be the user's real one/,
+      ['app'],
+    ],
+    [
+      on,
+      changed('seed', { build: { args: { NEON_AUTH_BASE_URL: real } } }),
+      /or a build argument/,
+      ['seed'],
+    ],
+    [
+      on,
+      changed('app', { environment: { NEON_AUTH_BASE_URL: `${BASE_URL}/` } }),
+      /Set it to https:\/\/ep-kovo-lab/,
+      ['app'],
+    ],
+    [
+      block({ database: 'postgres://app:lab-db-pw@ep-real-one.us-east-2.aws.neon.tech/app' }),
+      ...[MODEL, /no service of the lab file.*the lab file has app, db, files, keys, seed/, []],
+    ],
+    [on, changed('db', { healthcheck: undefined }), /db has no `healthcheck`/, ['db']],
+    [on, changed('db', { healthcheck: { disable: true } }), /db has no `healthcheck`/, ['db']],
+    [on, changed('db', { healthcheck: { test: ['NONE'] } }), /db has no `healthcheck`/, ['db']],
+  ]) {
+    const fit = checkServicesLab(services, model)
+    assert.equal(fit.kind, 'refused')
+    assert.match(fit.hint, says)
+    assert.deepEqual(
+      fit.services.map(({ name }) => name),
+      names,
+    )
+    for (const secret of [...SECRETS, 'ep-real-one'])
+      assert.ok(!fit.hint.includes(secret), fit.hint)
+  }
+  withMimic(t)
+  const two = readSignInServices(repoWith(t, { neon: NEON_BLOCK, mimic: { host: HOST } }))
+  assert.match(two.reason, /`neon` and `mimic`, which both answer for ep-kovo-lab/)
+})
+
+test('services that wait for each other are refused by Compose, and Kovo hands on their names', () => {
+  const file = '.kovo/lab.compose.yml'
+  const call = {
+    project: 'p',
+    file,
+    called: 'the lab file',
+    text: 'services:\n',
+    paths: [],
+    command: 'docker compose config',
+  }
+  const said = 'dependency cycle detected: db -> app -> db'
+  assert.equal(composeErrorTeller(call, [])(said), said)
+})
+
+/** What compose gets for these services. */
+function started(t, on) {
+  const home = mkdtempSync(join(tmpdir(), 'kovo-neon-home-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const routes = withServiceRoutes(on, [])
+  const plan = planTransparentMode(home, 'kovo-lab-app-a', routes, Date.now())
+  const lab = { appHosts: ['app-a'], appOrigins: ['http://app-a:3000'], signIn: { kind: 'off' } }
+  const transparent = withServiceFiles(plan, on, lab)
+  const aliases = withSignInServices('{"services":{}}', MODEL, on, transparent)
+  const subnet = {
+    subnet: '10.9.8.0/24',
+    ipRange: '10.9.8.0/25',
+    gateway: '10.9.8.1',
+    gate: '10.9.8.254',
+  }
+  const text = egressOverride(aliases, MODEL, [], { default: subnet }, transparent)
+  return { text, transparent, ...readOverride(text) }
+}
+
+test('the service starts after the database, everything else after it, and not what the database waits for', t => {
+  const { services, volumes, configs } = started(t, servicesOf(t))
+  const waits = name => Object.hasOwn(services[name].depends_on, 'kovo-neon')
+  assert.deepEqual(Object.keys(MODEL.services).filter(waits), ['app', 'seed'])
+  assert.deepEqual(services.app.depends_on['kovo-neon'], { condition: 'service_healthy' })
+  const own = services['kovo-neon']
+  assert.deepEqual(own.depends_on, {
+    db: { condition: 'service_healthy' },
+    'kovo-trust': { condition: 'service_completed_successfully' },
+  })
+  assert.deepEqual(
+    [own.user, own.read_only, own.cap_drop, own.security_opt, own.ports, own.cap_add],
+    ['node', true, ['ALL'], ['no-new-privileges:true'], undefined, undefined],
+  )
+  assert.deepEqual(
+    own.volumes.map(v => [v.source, v.target, v.read_only]),
+    [
+      ['kovo-neon-packages', '/node_modules', true],
+      ['kovo-trust-kovo-neon', '/etc/kovo', true],
+    ],
+  )
+  assert.match(own.volumes[0].volume.subpath, /^[0-9a-f]{64}\/node_modules$/)
+  assert.deepEqual(volumes['kovo-neon-packages'], { external: true, name: 'kovo-neon-packages' })
+  // The secret comes from `.kovo/.env`, the passwords in a file.
+  assert.equal(own.environment.KOVO_NEON_AUTH_SECRET, '${KOVO_NEON_AUTH_SECRET}')
+  const seen = JSON.stringify(
+    Object.values(services).map(s => [s.entrypoint, s.environment, s.labels]),
+  )
+  for (const secret of SECRETS) assert.ok(!seen.includes(secret))
+  const settings = parseSettings(
+    JSON.parse(configs['kovo-neon-neon-settings.json'].content.replaceAll('$$', '$')),
+  )
+  assert.equal(`${settings.origin}/neondb/auth`, BASE_URL)
+  assert.deepEqual(settings.appOrigins, ['http://app-a:3000'])
+  assert.deepEqual(settings.smtp, { host: 'kovo-ext', port: 2525 })
+  assert.equal(settings.accounts.length, 3)
+})
+
+test('a lab without the block gets nothing of it', t => {
+  const { services, volumes } = started(t, servicesOf(t, {}))
+  assert.ok(!JSON.stringify([Object.keys(services), volumes]).includes('neon'))
+  assert.deepEqual(serviceDownloads([]), [])
+  const repo = repoWith(t, {})
+  mintServiceSecrets(repo, [])
+  assert.deepEqual(readdirSync(join(repo, '.kovo')), ['lab.json'])
+})
+
+test('Kovo makes up its two secrets once', t => {
+  const repo = repoWith(t, { neon: NEON_BLOCK })
+  const file = join(repo, '.kovo', '.env')
+  mintServiceSecrets(repo, servicesOf(t))
+  const first = readFileSync(file, 'utf8')
+  assert.match(first, /^KOVO_NEON_COOKIE_SECRET=["']?[0-9a-f]{64}\b/m)
+  assert.match(first, /^KOVO_NEON_AUTH_SECRET=["']?[0-9a-f]{64}\b/m)
+  mintServiceSecrets(repo, servicesOf(t))
+  assert.equal(readFileSync(file, 'utf8'), first)
+})
+
+test("the names are Kovo's, and the ready message says whose answers the request ids mark", t => {
+  const model = {
+    services: { 'kovo-neon': {} },
+    volumes: { 'kovo-neon-packages': {} },
+    networks: {},
+  }
+  assert.deepEqual(
+    egressViolations(model, '').map(({ problem }) => problem),
+    [
+      'answers as kovo-neon, a name Kovo gives the Neon Auth service it runs',
+      "uses the volume name kovo-neon-packages, which Kovo gives the packages of the lab's Neon Auth",
+    ],
+  )
+  const [{ note, routes, untested }] = serviceReports(servicesOf(t), [])
+  assert.match(
+    note,
+    /Answers with `x-neon-ret-request-id: kovo-lab-\.\.\.` come from it and not from the app/,
+  )
+  assert.ok(note.includes(BASE_URL) && note.includes('${KOVO_NEON_COOKIE_SECRET}'))
+  assert.deepEqual(routes, [`${HOST} -> Kovo's Neon Auth`])
+  assert.ok(untested.includes("sign-in in Kovo's own browser"))
+})
+
+test('a start that ends over the address of the database blames `neon.database`, and only that', () => {
+  const { mistake } = signInContainers().find(({ name }) => name === 'kovo-neon')
+  const words = { again: '', retry: 'then retry' }
+  const says = (...log) => mistake(log, words)
+  assert.match(
+    says('lab-neon did not start: 28P01 password authentication failed for user "app"'),
+    /the lab's database refused it: password authentication failed for user "app"\. Compare `neon\.database`.*then retry\.$/,
+  )
+  assert.match(
+    says('x', 'lab-neon waits for the database at db:5433, which takes no connection'),
+    /it waited for the database at db:5433/,
+  )
+  assert.equal(says('lab-neon did not start: XX000 something else'), null)
+  assert.equal(
+    says(
+      'lab-neon waits for the database at db:5432, which takes no connection',
+      'lab-neon ready at x',
+    ),
+    null,
+  )
+})
+
+test('the packages appear under their name only whole, and a failure says only what npm calls it', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-neon-packages-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const packages = { name: 'abc', files: { 'package.json': '{}', 'package-lock.json': '{"a":1}' } }
+  let begun = 0
+  const fetch = npm => fetchPackages(packages, dir, () => begun++, npm)
+  for (const [code, why] of [
+    ['ENOTFOUND', 'connection'],
+    ['E403', 'refused'],
+    ['EINTEGRITY', 'other_file'],
+    ['ENOSPC', 'folder'],
+  ]) {
+    const said = `npm error code ${code}\nnpm error request to http://user:proxy-pw@proxy.test failed\n`
+    const failed = await fetch(async folder => {
+      writeFileSync(join(folder, 'half'), '')
+      return { code: 1, said }
+    })
+    assert.deepEqual(failed, { kind: 'failed', why, said: `npm stopped with ${code}` })
+    assert.ok(!existsSync(join(dir, 'abc')))
+  }
+  const whole = await fetch(async (folder, cache) => {
+    assert.deepEqual(readdirSync(folder).sort(), ['package-lock.json', 'package.json'])
+    mkdirSync(cache)
+    mkdirSync(join(folder, 'node_modules'))
+    return { code: 0, said: '' }
+  })
+  assert.deepEqual(whole, { kind: 'downloaded' })
+  assert.deepEqual(readdirSync(dir), ['abc'])
+  assert.deepEqual(readdirSync(join(dir, 'abc')).sort(), [
+    'node_modules',
+    'package-lock.json',
+    'package.json',
+  ])
+  assert.deepEqual(await fetch(() => assert.fail('asked npm again')), { kind: 'here' })
+  assert.equal(begun, 5)
+})
+
+test('a start gets the packages in a container without rights, and a lab of other packages needs a boot', async t => {
+  const { text, services } = started(t, servicesOf(t))
+  const [{ what, get }] = serviceDownloads(servicesOf(t))
+  assert.equal(what, "the packages of the lab's Neon Auth")
+  const calls = []
+  const said = []
+  const docker = async (args, options) => {
+    calls.push(args)
+    if (args[0] !== 'run') return ok()
+    assert.ok(options.input.toString().includes('better-auth'), 'the lockfile comes on stdin')
+    options.onLine('{"done":0}')
+    return ok('{"done":0}\n{"kind":"downloaded"}\n')
+  }
+  const engine = { docker, sandbox: { sleep: async () => {} } }
+  const onDownload = (label, amount) => said.push([label, amount])
+  assert.deepEqual(await get(engine, text, onDownload), { kind: 'ready' })
+  assert.deepEqual(said, [["downloading the packages of the lab's Neon Auth (22 MB)", null]])
+  assert.deepEqual(calls[0], [
+    'volume',
+    'create',
+    '--label',
+    'dev.kovo.shared=neon-packages',
+    'kovo-neon-packages',
+  ])
+  const run = calls[1]
+  for (const flag of ['--read-only', 'no-new-privileges', 'ALL', 'kovo-neon-packages:/home/node'])
+    assert.ok(run.includes(flag), flag)
+  assert.ok(!run.includes('--network'), "the engine's normal network")
+  assert.ok(!run.some(arg => arg.includes('better-auth')))
+
+  const { subpath } = services['kovo-neon'].volumes[0].volume
+  const older = await get(
+    engine,
+    text.replace(subpath, `${'0'.repeat(64)}/node_modules`),
+    onDownload,
+  )
+  assert.deepEqual([older.kind, older.fixBy], ['failed', 'kovo'])
+  assert.match(older.reason, /Another version of Kovo booted this lab.*`kovo lab boot --json`/)
+  assert.equal(calls.length, 2)
+})
+
+/** The lab's Neon Auth as far as the check asks it, with the answers that `lab-neon-auth.test.mjs` gets from the real one. */
+function standIn() {
+  const { privateKey, publicKey } = generateKeyPairSync('ed25519')
+  const users = new Map()
+  const sessions = new Map()
+  const organizations = new Map()
+  const reply = (status, body, headers = {}) => ({
+    status,
+    headers,
+    text: JSON.stringify(body),
+    body,
+  })
+  const no = (status, code) => reply(status, { code })
+  const cookieFor = email => {
+    const value = `token${sessions.size}.signature`
+    sessions.set(value, email)
+    return {
+      'set-cookie': [
+        'other=1; Path=/',
+        `__Secure-neon-auth.session_token=${value}; Path=/; HttpOnly`,
+      ],
+    }
+  }
+  const calls = {
+    '/sign-up/email': ({ email, password }) => {
+      users.set(email, password)
+      return reply(200, { user: { email } }, cookieFor(email))
+    },
+    '/sign-in/email': ({ email, password }, _, origin) => {
+      if (origin === undefined) return no(403, 'MISSING_OR_NULL_ORIGIN')
+      if (origin !== 'http://app-a:3000') return no(403, 'INVALID_ORIGIN')
+      if (users.get(email) !== password) return no(401, 'INVALID_EMAIL_OR_PASSWORD')
+      return reply(200, { user: { email } }, cookieFor(email))
+    },
+    '/get-session': (_, email) => reply(200, email === undefined ? null : { user: { email } }),
+    '/token': () => {
+      const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
+      const signed = `${part({ alg: 'EdDSA', kid: 'k1' })}.${part({ sub: 'ada' })}`
+      return reply(200, {
+        token: `${signed}.${sign(null, Buffer.from(signed), privateKey).toString('base64url')}`,
+      })
+    },
+    '/.well-known/jwks.json': () =>
+      reply(200, { keys: [{ ...publicKey.export({ format: 'jwk' }), kid: 'k1' }] }),
+    '/organization/create': ({ slug }, email) => {
+      organizations.set('o1', { slug, email })
+      return reply(200, { id: 'o1' })
+    },
+    '/organization/get-full-organization': (_, email, __, id) =>
+      organizations.get(id)?.email === email
+        ? reply(200, { id })
+        : no(403, 'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION'),
+    '/admin/list-users': () => no(403, 'YOU_ARE_NOT_ALLOWED_TO_LIST_USERS'),
+    '/sign-out': (_, __, ___, ____, value) => {
+      sessions.delete(value)
+      return reply(200, { success: true })
+    },
+  }
+  const ask = async ({ host, path, headers, body }) => {
+    assert.equal(host, HOST)
+    const url = new URL(path, 'https://x')
+    const value = headers.cookie?.split('=')[1]
+    const given = body === '' ? null : JSON.parse(body)
+    const id = url.searchParams.get('organizationId')
+    return calls[url.pathname.replace('/neondb/auth', '')](
+      given,
+      sessions.get(value),
+      headers.origin,
+      id,
+      value,
+    )
+  }
+  const remove = async () => {
+    for (const email of CHECK_ACCOUNTS) users.delete(email)
+    organizations.clear()
+  }
+  return { ask, remove, left: () => users.size + organizations.size }
+}
+const settings = { origin: `https://${HOST}`, appOrigins: ['http://app-a:3000'] }
+
+/** The check, with its question `n` answered by `answer`; `asked`: how many it put. */
+async function checked(n = -1, answer = undefined) {
+  const lab = standIn()
+  let asked = 0
+  const ask = async question => (asked++ === n ? answer : lab.ask(question))
+  const report = await checkService({ settings, ask, remove: lab.remove })
+  assert.equal(lab.left(), 0, 'no account and no organization stays')
+  return { report, asked }
+}
+
+test('the check passes on right answers, and each question answered wrongly once fails it', async () => {
+  const { report, asked } = await checked()
+  assert.equal(report.kind, 'asked', JSON.stringify(report))
+  assert.deepEqual(
+    report.checks.map(({ tried, result }) => [tried, result]),
+    [
+      ['an account with a wrong password', 'refused'],
+      ['a made-up session cookie', 'refused'],
+      ['an altered session cookie', 'refused'],
+      ["a sign-in from an address that is not the app's", 'refused'],
+      ['a sign-in that does not say from where', 'refused'],
+      ["an ordinary account's call as administrator", 'refused'],
+      ['an account reading an organization it is not in', 'refused'],
+      ['the session of an account that signed out', 'refused'],
+    ],
+  )
+  assert.equal(asked, 18)
+  const answers = {
+    taken: { status: 200, headers: {}, text: '{"ok":true}', body: { ok: true } },
+    page: { status: 200, headers: {}, text: '<html>', body: null },
+    'another refusal': { status: 400, headers: {}, text: '{"code":"NO"}', body: { code: 'NO' } },
+    nothing: { status: 0, headers: {}, text: '', body: null },
+  }
+  for (let n = 0; n < asked; n++)
+    for (const [what, answer] of Object.entries(answers)) {
+      const { report } = await checked(n, answer)
+      const passes =
+        report.kind === 'asked' && report.checks.every(({ result }) => result === 'refused')
+      assert.ok(!passes, `question ${n}, ${what}: ${JSON.stringify(report)}`)
+    }
+})
+
+test('accounts that cannot be removed fail the check', async () => {
+  const { ask, remove } = standIn()
+  const { NotWorking } = await import('../packages/cli/assets/lab-sign-in/boot-check.mjs')
+  let removals = 0
+  const failing = () =>
+    removals++ === 0 ? remove() : Promise.reject(new NotWorking('x', 'failed (57P01)', false))
+  assert.deepEqual(await checkService({ settings, ask, remove: failing }), {
+    kind: 'account_left',
+    said: 'x failed (57P01)',
+  })
+})
