@@ -85,16 +85,16 @@ describe('an operation that only refused', () => {
     s.source('DELETE /items/:id', 'GET /unsent')
     const cells = (op: string) =>
       cellsOf(s.rows().find(r => r.op === op)?.facts, 'refusedPersonas', 'untestedPersonas')
-    assert.deepEqual(cells('DELETE /items/:id'), [], 'nobody was refused yet')
+    assert.deepEqual(cells('DELETE /items/:id'), ['untestedPersonas=ada,bob,root'])
     s.hop('DELETE /items/7', 'bob', 403)
     s.hop('DELETE /items/8', 'bob', 404)
     const some = ['refusedPersonas=bob:403/404', 'untestedPersonas=ada,root']
     assert.deepEqual(cells('DELETE /items/:id'), some)
     s.hop('DELETE /items/7', 'ada', 403)
     s.hop('DELETE /items/7', 'root', 204)
-    const all = ['refusedPersonas=bob:403/404,ada:403', 'untestedPersonas=none']
+    const all = ['refusedPersonas=bob:403/404,ada:403']
     assert.deepEqual(cells('DELETE /items/:id'), all, 'a served persona is not refused')
-    assert.deepEqual(cells('GET /unsent'), [])
+    assert.deepEqual(cells('GET /unsent'), ['untestedPersonas=ada,bob,root'])
   })
 })
 

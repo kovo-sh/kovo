@@ -97,6 +97,7 @@ interface World {
   /** Runs inside every sandbox command. */
   readonly onShell?: (command: string) => Promise<void>
   readonly runScratchDir?: string
+  readonly sourceRead?: string
 }
 
 function start(w: World) {
@@ -170,6 +171,13 @@ function start(w: World) {
       elapsedSec: () => 1,
     },
     runScratchDir: w.runScratchDir ?? null,
+  }
+  if (w.sourceRead !== undefined) {
+    assert.equal(
+      rt.surfaceLedger.recordSourceSpelling({ origin: ORIGIN, method: 'GET', path: w.sourceRead })
+        .kind,
+      'recorded',
+    )
   }
   const result = codingSwarmEngine.run(rt, {
     target: `${ORIGIN}/`,
@@ -352,6 +360,7 @@ describe('event-driven Root', () => {
 
   it('(4b) a reactive checkpoint pushes the same unacknowledged batch again', async () => {
     const run = start({
+      sourceRead: '/pending',
       root: async n => {
         if (n === 0) return reply('', [spawn('src/a')])
         if (n === 1) {
@@ -371,6 +380,7 @@ describe('event-driven Root', () => {
     const [, , rejected, fresh, next] = run.roots()
     assert.equal(fresh!.id, `${ROOT}.r1`)
     assert.equal(pushesIn(rejected!).length, 1)
+    assert.match(pushesIn(rejected!)[0]!, /frontier_added.*GET \/pending/)
     assert.deepEqual(pushesIn(fresh!), pushesIn(rejected!), 'byte-identical')
     assert.equal(pushesIn(next!).length, 1, 'acknowledged: never pushed a third time')
     assert.equal(run.c('root.finish.inconclusive'), 1)
@@ -545,6 +555,7 @@ describe('event-driven Root', () => {
   it('(9) a wave, a $0 sleep, a push with the frontier, a second wave and a finish, with no wait tool', async () => {
     const exits = [gate(), gate()]
     const run = start({
+      sourceRead: '/pending',
       root: n => {
         if (n === 0) return reply('', [spawn('src/a')])
         if (n === 2) return reply('', [spawn('src/b')])
@@ -573,18 +584,15 @@ describe('event-driven Root', () => {
       const { content } = JSON.parse(push) as { content: string }
       const rows = content.split('\n')
       assert.ok(rows[1]!.startsWith(`report {"workerId":"${id}"`), content)
-      assert.deepEqual(JSON.parse(rows.at(-1)!.replace(/^frontier /, '')), {
-        untriedServedWrites: [],
-        untriedFamilyWrites: [],
-        unprovedServedReads: [],
-        unsentMutatingOps: [],
-        unsentSourceReads: [],
-        unsentForms: [],
-        unsentAllowed: [],
-        unprovedRedirectOps: [],
-        unplacedGraphqlOps: [],
-        unprovedNonAuthzOps: [],
-      })
+      const frontier = rows.filter(row => row.startsWith('frontier_'))
+      assert.deepEqual(
+        frontier,
+        turn === 2 ? ['frontier_added {"unsentSourceReads":["GET /pending"]}'] : [],
+      )
+      const coverage = rows.at(-1) ?? ''
+      assert.match(coverage, /^route_coverage=\S+\/route-coverage\.json$/)
+      const progress = run.roots()[turn]!.messages.findLast(m => m.includes('[host progress]'))
+      assert.ok(progress?.includes(coverage), progress ?? 'missing host progress')
     }
     assert.equal(run.c('root.finish.inconclusive'), 1)
     assert.equal(run.c('root.finish.refused_children_in_flight'), 0)

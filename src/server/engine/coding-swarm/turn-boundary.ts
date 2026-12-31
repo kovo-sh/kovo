@@ -13,6 +13,7 @@ import { parseVariantOperationKey } from '../../core/url/lead-operation-key.ts'
 import type { BoardLeadHost, BoardLeadRow } from './board-lead-lifecycle.ts'
 import type { LeadWireRow } from './lead-wire-answer.ts'
 import * as role from './root-session.ts'
+import type { RootFrontier } from './root-surface-facts.ts'
 import { anchoredRouteOf } from './scoped-operation-spelling.ts'
 import { renderSwarmBoardEvent, type SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmResponse } from './swarm-llm-types.ts'
@@ -69,6 +70,8 @@ export interface TurnBoundaryState {
   roleProgress: role.RoleProgressState
   /** The worker-event batch the current conversation holds and no turn has acted on. */
   pushedBatch: string | null
+  /** Frontier as of the last worker-event push in this conversation. */
+  pushedFrontier: RootFrontier | null
   readonly wire: WireFeedbackState
 }
 
@@ -76,6 +79,7 @@ export const freshTurnBoundary = (): TurnBoundaryState => ({
   seenResets: 0,
   roleProgress: role.FRESH_ROLE_PROGRESS,
   pushedBatch: null,
+  pushedFrontier: null,
   wire: { cursor: 0, head: 0, leadRevision: 0, pending: new Map(), shown: new Map() },
 })
 
@@ -221,6 +225,7 @@ async function appendResumeFacts(
   state.seenResets = session.checkpointResets
   state.roleProgress = role.FRESH_ROLE_PROGRESS
   state.pushedBatch = null
+  state.pushedFrontier = null
   const { pending, shown } = state.wire
   for (const [key, row] of shown) pending.set(key, row)
   shown.clear()
@@ -240,9 +245,10 @@ async function pushWorkerEvents(
   const batch = role.workerEventsOf(o.role)?.peekEvents() ?? null
   if (batch === null || batch.batchId === state.pushedBatch) return
   swarmCounter('root.events.pushed')
-  const content = role.renderWorkerEvents(batch)
+  const content = role.renderWorkerEvents(batch, state.pushedFrontier)
   await session.append({ role: 'user', content }, { metadata: { workerEvents: batch.batchId } })
   state.pushedBatch = batch.batchId
+  state.pushedFrontier = batch.frontier
 }
 
 /** The append-only host progress line. A conversation opens with its brief; an unbounded run has only role facts. */

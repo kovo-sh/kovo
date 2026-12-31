@@ -350,11 +350,13 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const { rt } = runtime(port)
     await run({ ...rt, surfaceLedger }, { concurrencyTopology: { explicitOverride: 1 } })
     const rootTurns = seen.filter(s => s.id === ROOT)
+    const openWork = (n: number) =>
+      `open_work(unsent_source_reads=${n} unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1)`
     const footer = (n: number) =>
       ` confirmed=0 (authz=0 non_authz=0) persona_exchanges=alice:1,bob:0 anchored_dirs=0/0 ` +
       `route_ledger=${n}d/1s unsent_operations=${n} live_routes=1 ` +
       `verbs_sent(GET=1 POST=0 PUT=0 PATCH=0 DELETE=0) declared_spec_ops=${n} ` +
-      `open_work(unproved_2xx_reads=1 unproved_input_execution=1 unproved_header_contract=1) route_coverage=`
+      `${openWork(n)} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
     assert.ok(appended(rootTurns, 1).endsWith('/route-coverage.json'))
     // After a session's first footer only the runway, the coverage file pointer and
@@ -362,8 +364,10 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
     const delta = appended(rootTurns, 2)
     assert.match(
       delta,
-      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 route_coverage=\S+\/route-coverage\.json$/,
+      / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
+    const coverage = delta.slice(delta.indexOf(`${openWork(4)} route_coverage=`))
+    assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
     assertRootKvPrefix(seen)
   })
 })
