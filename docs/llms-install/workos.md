@@ -10,8 +10,8 @@ for it: Kovo makes one for the lab.
 
 **An app with `authkit-react` or `authkit-js` needs `secureAddress`**, because it signs in from the browser alone. Set it in
 `.kovo/lab.json` (`kovo guide lab-file`, "When the app needs a secure address"), and go on as for any other app: Kovo's own browser signs
-the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet, and that Kovo may have
-to sign in anew after a reload of the page.
+the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet. The lab does not have
+WorkOS's cookies, so a page that is loaded anew may ask for the sign-in again.
 
 ## Turn it on in `.kovo/lab.json`
 
@@ -36,6 +36,10 @@ to sign in anew after a reload of the page.
   `http://${KOVO_HOST_API}:4000/callback` for service `api`. That fits every folder.
 - `signOutUris` are the addresses a sign-out may lead to (`returnTo` in the app's code), written the same way. The first one is for a
   sign-out that names none. Without `signOutUris` that is the app's front page.
+- `webOrigins` is WorkOS's list under "Configure CORS": whose pages may call it from the browser. Leave it out when only the app's own
+  pages do. Else list every address with scheme, host and port, and `/` for the app's own: `["/", "http://${KOVO_HOST_ADMIN}:4000"]`. When
+  a page is "blocked by CORS policy", `kovo lab logs kovo-workos --json` has a line with `origin_not_listed`: add the page's address if
+  production allows it, and boot again.
 - `clientId` only when the app has one in its code: copy it from there. It is public. Without it Kovo makes one.
 - `apiHostname` only when the app calls WorkOS by a name of its own (`WORKOS_API_HOSTNAME`), such as `auth.app-a.test`.
 - `accounts`, with made-up passwords. Kovo makes one organization for each `persona.tenant` and puts the account in it: `owner` and `admin`

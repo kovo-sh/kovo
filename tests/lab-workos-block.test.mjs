@@ -132,6 +132,8 @@ test('a tenant is an organization, owner and admin are its admins, and a path is
   ])
   // Without `signOutUris` the front page is the one address, in both its texts.
   assert.deepEqual(settings.signOutUris.slice(0, 2), [`${ORIGIN}/`, ORIGIN])
+  // Nor does it say whose pages may read the answers, so those of the app may.
+  assert.deepEqual(settings.webOrigins, [ORIGIN, 'http://app-a-api:4000'])
   assert.deepEqual(settings.organizations, [{ id: 'org_seeded', name: 'org-a' }, { name: 'org-b' }])
   assert.deepEqual(settings.roles, [...roles, { slug: 'member' }])
   assert.deepEqual(
@@ -170,6 +172,9 @@ test('a wrong block is refused with words that say what is possible, and without
       /setting redirectUris\[0\] must be a full address/,
     ],
     [{ signOutUris: ['bye'] }, /signOutUris\[0\] must have a path/],
+    ...[['/callback'], ['*'], ['https://*.app-a.test'], ['http://${KOVO_APP_URL}'], '/'].map(
+      webOrigins => [{ webOrigins }, /workos\.webOrigins must (be a )?list/],
+    ),
     [
       { clientId: 'app-a' },
       /clientId must be the client id in the app's code, which begins with client_/,
@@ -310,11 +315,13 @@ test('an address of a second app service has the name that the lab file has for 
     ...BLOCK,
     redirectUris: ['/callback', 'http://${KOVO_HOST_MY_API}:4000/callback'],
     signOutUris: ['http://${KOVO_HOST_MY_API}:4000/bye'],
+    webOrigins: ['/', 'http://${KOVO_HOST_MY_API}:4000'],
   }
   const { services } = servicesOf(t, block)
-  const { redirectUris, signOutUris } = settingsIn(started(t, services))
+  const { redirectUris, signOutUris, webOrigins } = settingsIn(started(t, services))
   assert.deepEqual(redirectUris, [`${ORIGIN}/callback`, 'http://app-a-my-api:4000/callback'])
   assert.deepEqual(signOutUris, ['http://app-a-my-api:4000/bye'])
+  assert.deepEqual(webOrigins, [ORIGIN, 'http://app-a-my-api:4000'])
   const fit = names =>
     checkServicesLab(services, { services: Object.fromEntries(names.map(name => [name, {}])) })
   assert.deepEqual(fit(['web', 'my-api']), { kind: 'fine' })
