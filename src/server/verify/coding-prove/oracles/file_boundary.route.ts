@@ -1,7 +1,7 @@
 /** The `file_boundary` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { egressExfilClaimOf, unwitnessed, minted } from '../prove-sealed-round-facts.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
+import { egressExfilClaimOf, minted } from '../prove-sealed-round-facts.ts'
 
 const FILE_ALIASES = { benignControl: ['control'], variant: ['probe'] }
 const fileWriteEx = `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
@@ -90,7 +90,6 @@ await kovo.probe(() => zip(a.id))`,
  * challenge round, nor one whose planted file is `egress_exfil`'s watched secret: `egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   minted(f, 'fsSentinel', 'archiveEntryCanary') &&
   !minted(f, 'blindExecChallenge') &&
   egressExfilClaimOf(f) === null
@@ -99,9 +98,15 @@ export const canSettle: RouteCanSettle = f =>
  * An archive-entry canary is judged per download; a directory snapshot names a write round, unless the round bound the
  * `baseline` arm only the read mode takes (a read that also listed the drop dir stays a read).
  */
-export const selectMode: RouteSelectMode = f =>
-  minted(f, 'archiveEntryCanary')
-    ? 'archive_entry_traversal'
-    : minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline')
-      ? 'out_of_root_write'
-      : null
+export const admitModes: RouteAdmitModes = f => [
+  ...(minted(f, 'archiveEntryCanary')
+    ? [{ mode: 'archive_entry_traversal', phase: 'mutates_target' } as const]
+    : []),
+  ...(minted(f, 'fsSentinel')
+    ? [
+        minted(f, 'fsSnapshot') && !f.boundSlots.has('baseline')
+          ? ({ mode: 'out_of_root_write', phase: 'mutates_target' } as const)
+          : ({ mode: null, phase: 'read_only_prep' } as const),
+      ]
+    : []),
+]

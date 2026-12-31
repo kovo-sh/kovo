@@ -1,6 +1,6 @@
 /** The `auth_state_machine` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import { witnessedOnly } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
@@ -66,5 +66,6 @@ await kovo.probe(() => a.fetch('/fixture-a/recovery/confirm', { method: 'POST', 
 export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'identity_binding')
 
 /** The witness names the identity-binding kernel, never the generic state machine. */
-export const selectMode: RouteSelectMode = f =>
-  witnessedOnly(f, 'identity_binding') ? 'identity_binding' : null
+export const admitModes: RouteAdmitModes = () => [
+  { mode: 'identity_binding', phase: 'mutates_target' },
+]

@@ -1,7 +1,7 @@
 /** The `field_scope_rls` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { witnessedOnly } from '../prove-sealed-round-facts.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
+import { minted, witnessedOnly } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'distinct_principals',
@@ -74,3 +74,8 @@ await kovo.probe(() => list('none'), { params: { objectIds: ids } })`,
  * witness only.
  */
 export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'field_scope')
+
+/** A host permutation decoy is what only the membership oracle reads. */
+export const admitModes: RouteAdmitModes = f => [
+  { mode: minted(f, 'membershipDecoy') ? 'membership' : null, phase: 'read_only_prep' },
+]

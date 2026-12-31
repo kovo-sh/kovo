@@ -87,10 +87,13 @@ import {
   fileBoundaryModeCapability,
   fileBoundaryOracleCapability,
 } from './projector/builders/file-boundary.ts'
-import { protocolOpOf, variantIdentityOf } from './prove-request-targets.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
-import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
-import { settledRoundTwo, settleRound, verdictOracleOf } from './prove-host-settlement.ts'
+import { settledProofRounds, settleRound } from './prove-host-settlement.ts'
+import {
+  confirmedClaimsOf,
+  confirmedOraclesOf,
+  type ConfirmedRound,
+} from './prove-confirmed-claims.ts'
 import {
   roundRecordOf,
   runRoundInQuietWindow,
@@ -339,24 +342,19 @@ async function runRoundScriptPhase(
   }
 }
 
-/** One confirmed round of a proof, and what the host recorded of it. */
-interface ConfirmedRound {
-  readonly result: RoundExecutionResult
-  readonly attempt: ProveRoundAttempt
-  readonly record: RejectedRoundRecord
-}
-
 /**
  * Whether a confirmed Round 1 is the verdict: its whole wire ran on one clean `S_0` fork, so no other traffic or stale
  * state could have made it confirm. On a template clone a predicted id or token still needs Round 2: the clone draws the
  * same ones as its siblings, whatever the target's own scheme. A verdict no route names is not known to be free of that
- * claim.
+ * claim, and every claim of the round has to be.
  */
 function roundOneDecides(oracle: string, { result, attempt }: ConfirmedRound): boolean {
   if (attempt.out.forkIsolation === null) return false
   if (attempt.out.served.every(isDecisiveEntropy)) return true
-  const settled = resolveOracleRoute(verdictOracleOf(oracle, result))
-  return settled !== null && settled.spec.predictsTargetIds !== true
+  return confirmedOraclesOf(oracle, result).every(name => {
+    const settled = resolveOracleRoute(name)
+    return settled !== null && settled.spec.predictsTargetIds !== true
+  })
 }
 
 export class CodingProveHost {
@@ -562,9 +560,10 @@ export class CodingProveHost {
     /** The caller's upstream run cancellation; `null`: the round timeout is the only bound. */
     cancel: AbortSignal | null = null,
   ): Promise<DecisiveProof> {
-    const decisive: DecisiveSlot = { probe: null, hostGap: null }
+    const decisive: DecisiveSlot = { probe: null, hostGap: null, additional: [] }
     const outcome = await this.settleProofScript(rawInput, decisive, cancel)
-    return { outcome, probeExchangeId: decisive.probe, hostGap: decisive.hostGap }
+    const { probe: probeExchangeId, hostGap, additional } = decisive
+    return { outcome, probeExchangeId, hostGap, additional }
   }
 
   private async settleProofScript(
@@ -574,6 +573,7 @@ export class CodingProveHost {
     rounds: ProveRoundRunner = this.rounds,
   ): Promise<ProofScriptOutcome> {
     decisive.hostGap = null // a fresh re-proof supersedes the rejection it retries
+    decisive.additional = []
     this.core.onCounter?.('coding_prove.calls')
     const preflight = await this.preflightProofScript(rawInput, false)
     if ('rejected' in preflight) {
@@ -673,7 +673,9 @@ export class CodingProveHost {
       timeoutMs,
       cancel,
     )
-    const r2 = settledRoundTwo(input.oracle, r1, attempt2.result)
+    const { r1: kept1, r2 } = settledProofRounds(input.oracle, { r1, r2: attempt2.result }, name =>
+      this.core.onCounter?.(name),
+    )
     const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
     if (!r2.confirmed) {
       return withCleanupWarnings(
@@ -683,7 +685,7 @@ export class CodingProveHost {
     }
     const second: ConfirmedRound = { result: r2, attempt: attempt2, record: round2 }
     return withCleanupWarnings(
-      this.confirmedOutcome(input, decisive, first, second),
+      this.confirmedOutcome(input, decisive, { ...first, result: kept1 }, second),
       cleanupRows(attempt1, attempt2),
     )
   }
@@ -697,35 +699,14 @@ export class CodingProveHost {
   ): ProofScriptOutcome {
     const { onCounter } = this.core
     onCounter?.('coding_prove.confirmed')
-    const { result, attempt, record } = second ?? first
     const rounds = second === null ? [first] : [first, second]
-    decisive.probe = receiptProbeExchangeIdOf(record, result.receipt)
-    const receiptProbe = attempt.exchanges.find(e => e.exchangeId === decisive.probe)
-    const resolvedPath = result.pathTemplate ?? first.result.pathTemplate
-    // The hop tap's identity of the same sent request: the route ledger settles the operation it sighted.
-    const identity = receiptProbe === undefined ? null : variantIdentityOf(receiptProbe)
+    const [own, ...additional] = confirmedClaimsOf(input.oracle, this.core.runId, first, second)
+    decisive.probe = own.probeExchangeId
+    decisive.additional = additional
     const candidateRejects = rounds.flatMap(r => candidateRejectsOf(r.result, r.record, onCounter))
-    const receiptExchangeIds = rounds.flatMap(r => [...receiptExchangeIdsOf(r.result.receipt)])
     return {
-      confirmed: rounds.every(r => r.result.confirmed),
-      oracle: verdictOracleOf(input.oracle, result),
-      round: second === null ? 1 : 2,
-      ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
-      probeMethod: identity?.method ?? null,
-      probeDispatch: identity?.dispatch ?? null,
-      probeProtocolOp: receiptProbe === undefined ? null : protocolOpOf(receiptProbe),
-      attestedOwners: attestedOwnersOf(
-        attempt.exchanges,
-        receiptProbe?.actorPersona,
-        attempt.out.victimHandles,
-      ),
-      reasonCode: result.reasonCode,
-      // Same id scheme as the adapter's exchange-evidence `prove` receipts: `<runId>:<exchangeIds>`.
-      receiptId: `${this.core.runId}:${[...new Set(receiptExchangeIds)].join('+')}`,
-      receipt: {
-        round1: first.result.receipt ?? null,
-        round2: second?.result.receipt ?? null,
-      },
+      ...own.outcome,
+      ...(additional.length > 0 ? { additionalConfirmations: additional.map(c => c.outcome) } : {}),
       ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     }
   }

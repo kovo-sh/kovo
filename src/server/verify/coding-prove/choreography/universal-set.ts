@@ -6,12 +6,14 @@
  * settleUniversalSet} over the candidates `GENERATED_ROUTE_CAN_SETTLE` admits.
  */
 import { isVerdictBearingReject } from '../../../core/coverage/prove-outcome-classifier.ts'
+import { assertNever } from '../../../run-status.ts'
 import type { UniversalRoleSlots } from '../oracle-module-contract.ts'
+import { GENERATED_ROUTE_CAN_SETTLE } from '../oracles/generated-oracle-specs.ts'
 import { resolveOracleRoute, routeSettlesNonAuthz } from '../prove-oracle-routing.ts'
 import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
   crossSiteClaimOf,
-  hasExclusiveNonAuthzMint,
+  type ConfirmedSibling,
   type OracleCitation,
   type SealedRoundFacts,
   type UniversalCandidateReject,
@@ -19,6 +21,7 @@ import {
 } from '../prove-sealed-round-facts.ts'
 import { isUnjudged } from '../unjudged-reason.ts'
 import { confirmedPairingOf } from '../oracle-spec-compile.ts'
+import { scopedVetoesOf } from '../scoped-candidate-veto.ts'
 import {
   type ConfirmedClaim,
   principalPremiseOf,
@@ -34,32 +37,35 @@ import { retagRecordedExchange } from '../prove-recorded-wire-body.ts'
  */
 export interface UniversalCandidate {
   readonly oracle: string
+  /** The claimed mode (`null`: the route's default); the verdict names it where one oracle claims several. */
+  readonly mode: string | null
   readonly settle: () => Promise<RoundExecutionResult>
 }
 
-/** The kernel identity key of an oracle id + claim mode (`mode` absent: the oracle id alone). */
-const kernelIdentityKey = (oracle: string, mode: string | undefined): string =>
-  mode === undefined ? oracle : `${oracle}:${mode}`
-
 /**
- * The underlying kernel identity a confirmation rests on: its receipt's kernel `oracle` id (+ claim `mode`), never the
- * wrapper candidate name. A receipt naming no kernel oracle keys on the wrapper (`candidate:<oracle>`), so it never
- * collapses into another candidate (fail closed).
+ * The probe a claim cites, named alike in both rounds of a proof (exchange ids are minted per round): the one the round's
+ * `kovo.probe` call marked, or another exchange the settlement stamped. A receipt that stamps none cites the marked one.
  */
-export function confirmedKernelIdentityOf(candidate: string, r: RoundExecutionResult): string {
-  const oracle = r.receipt?.['oracle']
-  const mode = r.receipt?.['mode']
-  if (typeof oracle !== 'string' || oracle === '') return `candidate:${candidate}`
-  return kernelIdentityKey(oracle, typeof mode === 'string' ? mode : undefined)
+const MARKED_PROBE = 'marked_probe'
+const OTHER_PROBE = 'other_probe'
+
+type Confirmation = ConfirmedSibling
+
+const markedProbeIdOf = ({ arms }: SealedRoundFacts): string | null =>
+  arms.kind === 'one' ? arms.probe.exchangeId : null
+
+/** The probe a receipt stamps as its own, when it is not the round's marked one (`null`: it is). */
+function otherProbeOf({ receipt }: RoundExecutionResult, markedProbeId: string | null) {
+  const stamped = receipt?.['probeExchangeId']
+  return typeof stamped === 'string' && stamped !== markedProbeId ? stamped : null
 }
 
-/** The one probe the round's `kovo.probe` call marked, for a claim whose receipt stamps no probe of its own. */
-const MARKED_PROBE = 'marked_probe'
-
-/** A settled candidate's confirmation of `citedProbeId`, as the set resolution compares it. */
+/**
+ * A confirmation as the set resolution compares it: the kernel identity its receipt rests on, never the candidate's name.
+ * A receipt naming no kernel oracle keys on the candidate (`candidate:<oracle>`), so it never collapses into another one.
+ */
 function confirmedClaimOf(
-  candidate: string,
-  { receipt }: RoundExecutionResult,
+  { oracle: candidate, result: { receipt } }: Confirmation,
   citedProbeId: string,
 ): ConfirmedClaim {
   const oracle = receipt?.['oracle']
@@ -74,12 +80,6 @@ function confirmedClaimOf(
   }
 }
 
-/** The probe exchange a receipt stamps as its own, else the round's marked one. */
-function citedProbeOf({ receipt }: RoundExecutionResult): string {
-  const stamped = receipt?.['probeExchangeId']
-  return typeof stamped === 'string' ? stamped : MARKED_PROBE
-}
-
 /** The candidates of a universal round left unjudged ({@link isUnjudged}), whether or not a sibling confirmed. */
 export function unsettledCandidatesOf(
   witness: RoundExecutionResult['witness'],
@@ -88,7 +88,8 @@ export function unsettledCandidatesOf(
   return witness?.kind === 'unconfirmed' ? witness.rejects.filter(isUnjudged) : []
 }
 
-const AMBIGUOUS_MULTI_ORACLE = 'ambiguous_multi_oracle'
+const PREMISE_CONFLICT = 'premise_conflict'
+const ROUND2_DIVERGENCE = 'round2_divergence'
 const UNIVERSAL_NO_CANDIDATE = 'universal_no_candidate'
 
 /** A round names its claim by a `kovo.prove` call or by an explicit `kovo.crossSite` recording; without either, none. */
@@ -96,11 +97,27 @@ const settlesUniversally = (facts: SealedRoundFacts): boolean =>
   facts.proveCalls > 0 || crossSiteClaimOf(facts) !== null
 
 /**
- * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
- * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone.
+ * The oracles whose `canSettle` holds only for the witness label the round declares (`[]`: none): no other sealed fact yet
+ * tells their round from another family's.
  */
-export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean =>
-  facts.proveCalls > 0 || judgesCrossSiteRecording(oracle)
+const labelHeldOraclesOf = (facts: SealedRoundFacts): readonly string[] =>
+  facts.witnesses.size === 0
+    ? []
+    : Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
+        canSettle(facts) && !canSettle({ ...facts, witnesses: new Set() }) ? [oracle] : [],
+      )
+
+/**
+ * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
+ * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone. A round one family
+ * claims by its label is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write
+ * a sibling's host arm replays there would void it.
+ */
+export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean => {
+  if (judgesCrossSiteRecording(oracle)) return true
+  const held = labelHeldOraclesOf(facts)
+  return facts.proveCalls > 0 && (held.length === 0 || held.includes(oracle))
+}
 
 /** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
 const judgesCrossSiteRecording = (oracle: string): boolean =>
@@ -113,35 +130,58 @@ function citedExchangeIdsOf(r: RoundExecutionResult): readonly string[] {
   return r.citations?.exchangeIds ?? []
 }
 
-function ambiguousResult(
-  confirming: readonly OracleCitation[],
+const citationOf = ({ oracle, result }: Confirmation): OracleCitation => ({
+  oracle,
+  citedExchangeIds: citedExchangeIdsOf(result),
+})
+
+/** Two confirmations of one probe that cannot both hold: the wire does not say which claim it shows. */
+function conflictResult(
+  claims: readonly [OracleCitation, OracleCitation],
   candidates: readonly string[],
 ): RoundExecutionResult {
   return {
     confirmed: false,
-    failedStage: AMBIGUOUS_MULTI_ORACLE,
-    reasonCode: AMBIGUOUS_MULTI_ORACLE,
+    failedStage: PREMISE_CONFLICT,
+    reasonCode: PREMISE_CONFLICT,
     hint: [
-      `${confirming.length} oracles confirmed the same transcript; a universal proof confirms only when exactly ONE`,
-      'does (re-run with --prove <oracle>, or narrow kovo.probe with a typed witness):',
-      ...confirming.map(c => JSON.stringify(c)),
+      'two oracles confirmed the same probe on contradicting premises (one across tenants, one inside a tenant), so',
+      'neither stands (re-run with --prove <oracle>, or probe as a persona whose tenant differs from the owner):',
+      ...claims.map(c => JSON.stringify(c)),
     ].join('\n'),
-    witness: { kind: 'ambiguous', confirming, candidates },
+    witness: { kind: 'conflict', claims, candidates },
+  }
+}
+
+/** Both rounds confirmed, but no claim twice: nothing was reproduced. */
+function divergenceResult(
+  round1: readonly OracleCitation[],
+  round2: readonly OracleCitation[],
+  candidates: readonly string[],
+): RoundExecutionResult {
+  return {
+    confirmed: false,
+    failedStage: ROUND2_DIVERGENCE,
+    reasonCode: ROUND2_DIVERGENCE,
+    hint: [
+      'round 2 confirmed none of the claims round 1 confirmed; a proof keeps only what both rounds confirm (send the',
+      'same requests in both rounds):',
+      ...[...round1, ...round2].map(c => JSON.stringify(c)),
+    ].join('\n'),
+    witness: { kind: 'round2_divergence', round1, round2, candidates },
   }
 }
 
 /**
- * The universal (`kovo-run --prove` without `<oracle>`) witness-gated, fail-closed set settlement: every candidate
- * settles in menu order through the untouched kernel (each with the ONE script-marked probe; never a role search).
+ * The universal (`kovo-run --prove` without `<oracle>`) set settlement: every candidate settles in the given order through
+ * the untouched kernel (each with the ONE script-marked probe; never a role search).
  * Confirmations dedupe by exact identity (`multi-oracle-resolution.ts` {@link resolveRound}): two wrappers confirming
- * through the same kernel oracle and mode are ONE confirmation, settled under the first in menu order.
- * Confirmed iff exactly one unique kernel identity confirms; `>= 2` rejects `ambiguous_multi_oracle` with each confirming
- * `{ oracle, citedExchangeIds }`; `0` returns the attributed candidate's raw rejection (its facts and `obligationUnsat`
- * verbatim; {@link attributedRejectOf}) with every candidate's reason prepended to the hint and every candidate's raw
- * facts on the `unconfirmed` witness (`rejects`: the attributed one first, then the rest in menu order; the verdict
- * renders the non-first ones too); a candidate a send failure or the deadline left unjudged never voids a sibling's confirmation (the
- * `settled` witness names it, `unsettled`); no candidate (or neither a `kovo.prove`
- * call nor a cross-site recording) rejects `universal_no_candidate` with the sealed facts.
+ * through the same kernel oracle and mode are ONE confirmation, settled under the first in menu order, and every distinct
+ * one stands under its own receipt. Two that contradict each other withhold the round (`premise_conflict`).
+ * With none, the first candidate the round really judged speaks for the set ({@link headlineOf}); every candidate's
+ * reason is prepended to the hint and its raw facts ride the `unconfirmed` witness. A candidate a send failure or the
+ * deadline left unjudged never voids a sibling's confirmation (the `settled` witness names it, `unsettled`); no candidate
+ * (or neither a `kovo.prove` call nor a cross-site recording) rejects `universal_no_candidate` with the sealed facts.
  */
 export async function settleUniversalSet(
   facts: SealedRoundFacts,
@@ -163,96 +203,97 @@ export async function settleUniversalSet(
       witness: { kind: 'no_candidate', facts },
     }
   }
-  const names = candidates.map(c => c.oracle)
-  const settled: {
-    readonly oracle: string
-    readonly kernel: string
-    readonly result: RoundExecutionResult
-  }[] = []
-  for (const c of candidates) {
-    const result = await c.settle()
-    const kernel = confirmedKernelIdentityOf(c.oracle, result)
-    settled.push({ oracle: c.oracle, kernel, result })
-  }
+  const names = [...new Set(candidates.map(c => c.oracle))]
+  const settled: Confirmation[] = []
+  for (const c of candidates) settled.push({ oracle: c.oracle, result: await c.settle() })
   const confirmed = settled.filter(s => s.result.confirmed)
-  const unique = new Set(confirmed.map(s => s.kernel))
-  const firstConfirmed = confirmed[0]
-  const resolution = resolveRound(
-    confirmed.map(s => confirmedClaimOf(s.oracle, s.result, citedProbeOf(s.result))),
+  const marked = markedProbeIdOf(facts)
+  const byClaim = new Map(
+    confirmed.map(s => [confirmedClaimOf(s, otherProbeOf(s.result, marked) ?? MARKED_PROBE), s]),
   )
-  if (unique.size === 1 && confirmed.length > 1)
-    onCounter('coding_prove.universal.same_kernel_deduped')
-  if (resolution.kind === 'conflict') onCounter('coding_prove.universal.premise_conflict')
-  // One verdict carries one receipt, so a second kernel's confirmation withholds the round, conflicting or not.
-  if (resolution.kind === 'conflict' || unique.size >= 2) {
-    onCounter(`coding_prove.universal.${AMBIGUOUS_MULTI_ORACLE}`)
-    const confirming = confirmed.map(s => ({
-      oracle: s.oracle,
-      citedExchangeIds: citedExchangeIdsOf(s.result),
-    }))
-    return ambiguousResult(confirming, names)
-  }
-  if (firstConfirmed !== undefined) {
-    onCounter(`coding_prove.universal.settled.${firstConfirmed.oracle}`)
-    return {
-      ...firstConfirmed.result,
-      witness: {
-        kind: 'settled',
-        oracle: firstConfirmed.oracle,
-        candidates: names,
-        unsettled: settled.map(candidateRejectOf).filter(isUnjudged),
-      },
+  const resolution = resolveRound([...byClaim.keys()])
+  switch (resolution.kind) {
+    case 'conflict': {
+      onCounter(`coding_prove.universal.${PREMISE_CONFLICT}`)
+      const [a, b] = resolution.claims
+      return conflictResult([citationOf(byClaim.get(a)!), citationOf(byClaim.get(b)!)], names)
     }
+    case 'confirmed': {
+      const { distinct } = resolution
+      if (distinct.length < confirmed.length)
+        onCounter('coding_prove.universal.same_kernel_deduped')
+      if (distinct.length > 1) onCounter('coding_prove.universal.multi_oracle_resolved')
+      for (const c of distinct) onCounter(`coding_prove.universal.settled.${c.candidate}`)
+      const unsettled = settled.map(candidateRejectOf).filter(isUnjudged)
+      const stands = distinct.map(c => byClaim.get(c)!)
+      return settledResult([stands[0]!, ...stands.slice(1)], names, unsettled, marked)
+    }
+    case 'unconfirmed':
+      break
+    default:
+      return assertNever(resolution, 'RoundResolution')
   }
   onCounter('coding_prove.universal.unconfirmed')
-  const primary = attributedRejectOf(facts, settled)
+  const primary = headlineOf(facts, settled)
   if (primary !== settled[0])
     onCounter(`coding_prove.universal.reject_attributed.${primary.oracle}`)
   const head = primary.result
-  const reasons = settled.map(s => `${s.oracle}: ${s.result.reasonCode}`).join('; ')
+  const labelOf = ({ oracle, mode }: UniversalCandidate): string =>
+    candidates.filter(c => c.oracle === oracle).length > 1
+      ? `${oracle} (${mode ?? 'default mode'})`
+      : oracle
+  const reasons = settled
+    .map((s, i) => `${labelOf(candidates[i]!)}: ${s.result.reasonCode}`)
+    .join('; ')
   const rejects = [primary, ...settled.filter(s => s !== primary)].map(candidateRejectOf)
   return {
     ...head,
     hint: [`universal candidates rejected (${reasons})`, ...(head.hint ? [head.hint] : [])].join(
       '\n',
     ),
-    witness: { kind: 'unconfirmed', candidates: names, rejects },
+    witness: {
+      kind: 'unconfirmed',
+      candidates: names,
+      rejects,
+      scopedVetoes: scopedVetoesOf(facts, rejects),
+    },
+  }
+}
+
+/** The verdict of a set that confirmed `stands`: the first one's own result, the rest beside it. */
+function settledResult(
+  [first, ...alsoConfirmed]: readonly [Confirmation, ...Confirmation[]],
+  candidates: readonly string[],
+  unsettled: readonly UniversalCandidateReject[],
+  markedProbeId: string | null,
+): RoundExecutionResult {
+  const { oracle, result } = first
+  return {
+    ...result,
+    witness: { kind: 'settled', oracle, alsoConfirmed, markedProbeId, candidates, unsettled },
   }
 }
 
 /**
- * The candidate an unconfirmed set's rejection is attributed to: the first one a send failure left unjudged (the round
- * stays inconclusive: a sibling's kernel reject never retires a claim no kernel judged), else the first whose reject is the kernel's verdict on the
- * round's own claim ({@link isVerdictBearingReject}), else the first in menu order. A cross-tenant round thus reports its
- * `tenancy_canary` kernel reject, never the open policy or premise gap of an inapplicable RBAC twin.
- *
- * A write candidate rejected for a `mutationCanary` the script never minted is no claim of the round: a disclosure over
- * `POST` whose policy stays open reports its open read, never the write nobody claimed.
- *
- * A round that marked a probe is attributed to the candidates that read it; one judging the round's cross-site recording is
- * named only when no other candidate settled.
- *
- * When the round's mints name a non-AuthZ claim alone, only its non-AuthZ candidates are read (all of them when it has
- * none): an anonymous template-evaluation probe reports `compute_expr`, never the owner canary `missing_authentication`
- * asks for.
+ * The candidate whose rejection words an unconfirmed set's verdict; every sibling's own stays on the witness, its open
+ * policy claim included. The first one a send failure left unjudged (a sibling's kernel reject never retires a claim no
+ * kernel judged), else the first the kernel gave a verdict on, else the first. A write candidate that lacks a
+ * `mutationCanary` the script never minted judged nothing, and a round whose mints name a non-AuthZ claim alone is worded by
+ * its non-AuthZ candidates.
  */
-function attributedRejectOf<
-  S extends { readonly oracle: string; readonly result: RoundExecutionResult },
->(facts: SealedRoundFacts, settled: readonly S[]): S {
+function headlineOf(facts: SealedRoundFacts, settled: readonly Confirmation[]): Confirmation {
   const unjudged = settled.find(s => isUnjudged(s.result))
   if (unjudged !== undefined) return unjudged
-  const readsProbe = settled.filter(s => !judgesCrossSiteRecording(s.oracle))
-  const own = facts.proveCalls > 0 && readsProbe.length > 0 ? readsProbe : settled
-  const specific = hasExclusiveNonAuthzMint(facts)
-    ? own.filter(s => {
+  const claimed = facts.exclusiveNonAuthzMint
+    ? settled.filter(s => {
         const route = resolveOracleRoute(s.oracle)
         return route !== null && routeSettlesNonAuthz(route)
       })
-    : []
-  const pool = specific.length > 0 ? specific : own
-  const judged = (s: S) =>
-    isVerdictBearingReject(s.result) && s.result.reasonCode !== 'missing_mutation_canary'
-  return pool.find(judged) ?? pool[0]!
+    : settled
+  const pool = claimed.length > 0 ? claimed : settled
+  const isJudged = ({ result }: Confirmation) =>
+    isVerdictBearingReject(result) && result.reasonCode !== 'missing_mutation_canary'
+  return pool.find(isJudged) ?? pool[0]!
 }
 
 /** A rejected candidate's raw settlement facts (verbatim; the rejection boundary scrubs, redacts and clips them). */
@@ -273,33 +314,69 @@ function candidateRejectOf(s: {
   }
 }
 
+/** The two rounds of a proof as its verdict reads them. */
+export interface ProofRounds {
+  readonly r1: RoundExecutionResult
+  readonly r2: RoundExecutionResult
+}
+
+/** A settled round's confirmations, each under the probe name both rounds share. */
+function confirmationsOf(r: RoundExecutionResult): ReadonlyMap<ConfirmedClaim, Confirmation> {
+  if (r.witness?.kind !== 'settled') return new Map()
+  const { oracle, alsoConfirmed, markedProbeId } = r.witness
+  return new Map(
+    [{ oracle, result: r }, ...alsoConfirmed].map(c => {
+      const isMarked = otherProbeOf(c.result, markedProbeId) === null
+      return [confirmedClaimOf(c, isMarked ? MARKED_PROBE : OTHER_PROBE), c]
+    }),
+  )
+}
+
 /**
- * A confirmed universal round 2 as the verdict reads it: a universal proof's two rounds are two fresh set settlements
- * that must confirm the SAME oracle id; a round 2 whose wrapper differs but whose confirmation rests on the SAME
- * underlying kernel identity is that one confirmation (reported under round 1's oracle); a round 2 confirming another
- * kernel rejects `ambiguous_multi_oracle`.
+ * A universal proof's two confirmed rounds as the verdict reads them: two fresh set settlements, of which only the claims
+ * BOTH confirmed stand (`K1 ∩ K2`, {@link resolveConfirmedSet}), each round narrowed to them in round 1's order. A round 2
+ * that reproduces a claim under another wrapper is that one confirmation, reported under round 1's oracle. None in common
+ * rejects `round2_divergence`; a contradiction in either round `premise_conflict`.
  */
 export function universalRoundTwo(
-  r1: RoundExecutionResult,
-  r2: RoundExecutionResult,
-): RoundExecutionResult {
-  const a = r1.witness
-  const b = r2.witness
-  if (a?.kind === 'settled' && b?.kind === 'settled') {
-    if (a.oracle === b.oracle) return r2
-    // Exchange ids are minted per round: the id both rounds share is the probe each one's `kovo.probe` call marked.
-    const reproduced = resolveConfirmedSet(
-      [confirmedClaimOf(a.oracle, r1, MARKED_PROBE)],
-      [confirmedClaimOf(b.oracle, r2, MARKED_PROBE)],
-    )
-    if (reproduced.kind === 'confirmed') return { ...r2, witness: { ...b, oracle: a.oracle } }
+  { r1, r2 }: ProofRounds,
+  onCounter: (name: string) => void,
+): ProofRounds {
+  const [k1, k2] = [confirmationsOf(r1), confirmationsOf(r2)]
+  const candidates = r2.witness?.kind === 'settled' ? r2.witness.candidates : []
+  const held = (c: ConfirmedClaim): Confirmation => (k1.get(c) ?? k2.get(c))!
+  const resolution = resolveConfirmedSet([...k1.keys()], [...k2.keys()])
+  switch (resolution.kind) {
+    case 'confirmed': {
+      const kept = resolution.reproduced
+      const narrowed = (
+        r: RoundExecutionResult,
+        side: 'round1' | 'round2',
+      ): RoundExecutionResult => {
+        const stands = kept.map(c => ({ oracle: c.round1.candidate, result: held(c[side]).result }))
+        if (r.witness?.kind !== 'settled') return r
+        const { markedProbeId, candidates: names, unsettled } = r.witness
+        return settledResult([stands[0]!, ...stands.slice(1)], names, unsettled, markedProbeId)
+      }
+      if (kept.length < Math.max(k1.size, k2.size))
+        onCounter('coding_prove.universal.unreproduced_claim_dropped')
+      return { r1: narrowed(r1, 'round1'), r2: narrowed(r2, 'round2') }
+    }
+    case 'conflict': {
+      onCounter(`coding_prove.universal.${PREMISE_CONFLICT}`)
+      const [a, b] = resolution.claims
+      return { r1, r2: conflictResult([citationOf(held(a)), citationOf(held(b))], candidates) }
+    }
+    case 'round2_divergence':
+    case 'unconfirmed': {
+      onCounter(`coding_prove.universal.${ROUND2_DIVERGENCE}`)
+      const cited = (k: ReadonlyMap<ConfirmedClaim, Confirmation>) =>
+        [...k.values()].map(citationOf)
+      return { r1, r2: divergenceResult(cited(k1), cited(k2), candidates) }
+    }
+    default:
+      return assertNever(resolution, 'ConfirmedSetResolution')
   }
-  const confirming = [r1, r2].flatMap(r =>
-    r.witness?.kind === 'settled'
-      ? [{ oracle: r.witness.oracle, citedExchangeIds: citedExchangeIdsOf(r) }]
-      : [],
-  )
-  return ambiguousResult(confirming, b?.kind === 'settled' ? b.candidates : [])
 }
 
 /*

@@ -1,13 +1,12 @@
 /** The `missing_authentication` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   crossSiteClaimOf,
   probeOperationOf,
   singleProbe,
   soleArm,
-  unwitnessed,
   wasServed,
 } from '../prove-sealed-round-facts.ts'
 
@@ -54,10 +53,12 @@ await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
  * credential-free redemption of a leaked artifact is `browser_sso`'s).
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) && crossSiteClaimOf(f) === null && singleProbe(f)?.authenticated === false
+  crossSiteClaimOf(f) === null && singleProbe(f)?.authenticated === false
 
 /** A served read claims a `read`; a refused one disclosed nothing, so its default mode names the denial. */
-export const selectMode: RouteSelectMode = f => {
+export const admitModes: RouteAdmitModes = f => {
   const probe = soleArm(f, 'probe')
-  return probeOperationOf(f) === 'read' && probe !== null && wasServed(probe) ? 'read' : null
+  return probeOperationOf(f) === 'read' && probe !== null && wasServed(probe)
+    ? [{ mode: 'read', phase: 'read_only_prep' }]
+    : [{ mode: null, phase: 'mutates_target' }]
 }

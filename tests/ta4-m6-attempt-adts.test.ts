@@ -46,7 +46,8 @@ const CASES: Readonly<Record<AttemptDisposition, readonly ProveOutcomeEvidence[]
     premiseGap('self_role_grant.premise_unbound'),
   ],
   causal_ambiguity: [
-    reject({ reasonCode: 'ambiguous_multi_oracle' }),
+    reject({ reasonCode: 'premise_conflict' }),
+    reject({ reasonCode: 'round2_divergence' }),
     reject({ reasonCode: AMBIGUOUS_PROBE_TAG_CODE, failedStage: AMBIGUOUS_PROBE_TAG_CODE }),
     reject({ reasonCode: 'selector_undecodable' }),
   ],

@@ -18,7 +18,7 @@ import { isWordIdentifierChain } from '../../../core/text/word-chain.ts'
 import { isOrdinalSegment } from '../../../core/url/id-segment-shape.ts'
 import type { RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
+import { soleArm } from '../prove-sealed-round-facts.ts'
 
 /** Marked arm -> the family's kernel role field (`oracle-spec-v8-rows.ts` `CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS`). */
 export const roleSlots: UniversalRoleSlots = {
@@ -88,12 +88,12 @@ function replaysIssuedCarrier(
 }
 
 /**
- * Candidate only on an unwitnessed round whose one `kovo.probe` marked an issued-carrier replay. A `setup` thunk that
+ * Candidate only on a round whose one `kovo.probe` marked an issued-carrier replay. A `setup` thunk that
  * planted no owner canary marks no setup exchange and a tampered twin may be bound by its role, so an arm the call left
  * unmarked is the one exchange holding its kernel role field.
  */
 export const canSettle: RouteCanSettle = f => {
-  if (!unwitnessed(f) || f.arms.kind === 'none') return false
+  if (f.arms.kind === 'none') return false
   const setup = f.arms.setup ?? soleArm(f, roleSlots.setup)
   const control = f.arms.control ?? soleArm(f, roleSlots.control)
   return setup !== null && control !== null && replaysIssuedCarrier(setup, control, f.arms.probe)

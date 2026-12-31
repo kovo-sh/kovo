@@ -41,6 +41,8 @@ export function createConfirmedDuplicateTracker(
     const receiptId = outcome.receiptId
     if (!outcome.confirmed || receiptId === undefined || receiptId.length === 0) return outcome
     const n = count(receiptId)
+    for (const c of outcome.additionalConfirmations ?? [])
+      if (c.receiptId !== undefined) count(c.receiptId)
     if (n === 1) return outcome
     bump('kernel.confirmed_duplicate_of_confirmed')
     const route = outcome.pathTemplate ?? input.opId ?? input.targetPath ?? `receipt ${receiptId}`

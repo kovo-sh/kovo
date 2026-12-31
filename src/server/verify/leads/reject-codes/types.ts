@@ -27,6 +27,9 @@ export type NonRefutedRejectClass =
  */
 export type RefutedReading = 'target_safe' | 'actor_entitled' | 'attempt_defect'
 
+/** What a refuted literal shows about the probe itself, so also about another oracle's claim on that same probe. */
+export type SiblingVetoKind = 'own_object' | 'public_access' | 'bidirectional_shared_channel'
+
 /**
  * One oracle family's slice of the closed reject lattice. Each family owns its module under `reject-codes/`, so an
  * oracle stream adds its codes there and never edits `reject-lattice.ts` / `refuted-reject-codes.ts`. A code is

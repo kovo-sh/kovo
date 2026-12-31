@@ -6,8 +6,8 @@
  * Only host-owned facts: the kinds of the round's host mints, the typed witnesses its `kovo.probe(fn, { witness })` calls
  * declared, the slots its phase blocks bound (`prove-fork-blocks.ts`), and the single bound
  * probe's decoded read / write semantics and persona authentication. A candidate predicate never searches role bindings: every candidate
- * settles the ONE script-marked probe through the untouched kernel, and the set settlement fails closed unless exactly
- * one oracle id confirms.
+ * settles the ONE script-marked probe through the untouched kernel, and the set settlement keeps each distinct kernel
+ * confirmation.
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
@@ -24,6 +24,8 @@ import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
 import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
 import type { ProveWitnessKind } from './prove-block-option-shape.ts'
+import type { HostSensorDigest } from '../../core/ports/host-sensor-digest.ts'
+import type { ScopedCrossCandidateVeto } from './scoped-candidate-veto.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 export { isProveWitnessKind, PROVE_WITNESS_KINDS } from './prove-block-option-shape.ts'
@@ -185,7 +187,17 @@ export const NO_CLAIM_FACTS: RoundClaimFacts = Object.freeze({
   ownerCanaryServedIn: new Set<string>(),
 })
 
+/** The digest of a round no physical sensor watched. */
+export const SILENT_HOST_SENSORS: HostSensorDigest = Object.freeze<HostSensorDigest>({
+  oob: { kind: 'none' },
+  browserExec: { kind: 'none' },
+  fsSentinel: { kind: 'none' },
+  dbDiff: { kind: 'unavailable' },
+})
+
 export interface SealedRoundFacts extends RoundClaimFacts {
+  /** What the host's physical sensors saw of the round (`prove-host-sensor-digest.ts`). */
+  readonly sensors: HostSensorDigest
   /** Kinds of every host mint of the round (`victimCanary`, `mathChallenge`, `browserExecNonce`, ...). */
   readonly mintKinds: ReadonlySet<string>
   /** {@link exclusiveNonAuthzMintOf} of those kinds ({@link hasExclusiveNonAuthzMint} reads it). */
@@ -289,6 +301,7 @@ export function sealedRoundFactsOf(
   nonAuthzMints: ReadonlySet<string>,
   crossSite: CrossSiteSurfaceFact,
   claim: RoundClaimFacts,
+  sensors: HostSensorDigest,
 ): SealedRoundFacts {
   const mintKinds = roundMintKindsOf(state)
   const witnesses = new Set(
@@ -311,6 +324,7 @@ export function sealedRoundFactsOf(
           }
   return {
     ...claim,
+    sensors,
     exchanges: state.exchanges,
     mintKinds,
     exclusiveNonAuthzMint: exclusiveNonAuthzMintOf(mintKinds, nonAuthzMints),
@@ -401,7 +415,7 @@ function proveArmsOf(state: SealedRoundSource): SealedProveArms {
   return { kind: 'one', setup: byId(call.setup), control: byId(call.control), probe }
 }
 
-/** Whether the round declared no witness (the auto-inferable families' precondition). */
+/** Whether the round declared no witness (what the egress claim and `protocol_state` still read). */
 export const unwitnessed = (f: SealedRoundFacts): boolean => f.witnesses.size === 0
 
 /** Whether the round declared exactly this one witness kind (a witness-gated family's precondition). */
@@ -548,28 +562,48 @@ export interface OracleCitation {
   readonly citedExchangeIds: readonly string[]
 }
 
+/** A kernel confirmation of a universal set beside its first one: the candidate that settled it, and its own receipt. */
+export interface ConfirmedSibling {
+  readonly oracle: string
+  readonly result: RoundExecutionResult
+}
+
 /**
- * How a universal (`kovo-run --prove` without `<oracle>`) round settled: `candidates` are the route rows whose
- * `canSettle(facts)` held, in menu order. Confirmed iff exactly ONE oracle id confirmed (`settled`).
+ * How a universal (`kovo-run --prove` without `<oracle>`) round settled: `candidates` are the oracles whose modes the
+ * sealed facts admit, in menu order. Every distinct kernel confirmation stands (`settled`), unless two of them rest on
+ * contradicting premises (`conflict`) or the proof's two rounds confirmed none in common (`round2_divergence`).
  */
 export type UniversalSettlement =
   | {
       readonly kind: 'settled'
+      /** The first confirmation in menu order: the verdict's own receipt. */
       readonly oracle: string
+      /** Every other distinct confirmation, in menu order. */
+      readonly alsoConfirmed: readonly ConfirmedSibling[]
+      /** The probe the round's one `kovo.probe` call marked (`null`: none, or several calls). */
+      readonly markedProbeId: string | null
       readonly candidates: readonly string[]
       /** The candidates a brokered-send failure or the settlement deadline left unjudged, in menu order (their claims stay open). */
       readonly unsettled: readonly UniversalCandidateReject[]
     }
   | {
-      readonly kind: 'ambiguous'
-      readonly confirming: readonly OracleCitation[]
+      readonly kind: 'conflict'
+      readonly claims: readonly [OracleCitation, OracleCitation]
+      readonly candidates: readonly string[]
+    }
+  | {
+      readonly kind: 'round2_divergence'
+      readonly round1: readonly OracleCitation[]
+      readonly round2: readonly OracleCitation[]
       readonly candidates: readonly string[]
     }
   | {
       readonly kind: 'unconfirmed'
       readonly candidates: readonly string[]
-      /** Every candidate's own raw rejection, in menu order (the verdict renders the first as its own facts). */
+      /** Every candidate's own raw rejection: the verdict's own first, then the rest in menu order. */
       readonly rejects: readonly UniversalCandidateReject[]
+      /** What the wire shows against a claim a sibling left to policy review. */
+      readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
     }
   | { readonly kind: 'no_candidate'; readonly facts: SealedRoundFacts }
 

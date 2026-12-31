@@ -350,7 +350,7 @@ test('area workers run beside the Root: rows, system lines, links, stop causes, 
     assert.equal(JSON.stringify(value).includes(SECRET), false, where)
 
   const saved = JSON.stringify(run.store.eventsAfter(run.runId, 0, 10_000))
-  assert.ok(sent.includes('ambiguous_multi_oracle') && !saved.includes('ambiguous_multi_oracle'))
+  assert.ok(sent.includes('premise_conflict') && !saved.includes('premise_conflict'))
 
   const size = (some: typeof events) =>
     `${some.length} events, ${some.reduce((sum, { detail }) => sum + Buffer.byteLength(JSON.stringify(detail)), 0)} bytes`

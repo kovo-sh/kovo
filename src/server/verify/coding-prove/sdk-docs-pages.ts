@@ -125,8 +125,8 @@ const verdictAndSettlement = (): readonly string[] =>
     'the settlement slots (`probe`, `control`, or one named by `kovo.control`); `--dry-run` lists the roles needed.',
     '',
     'No oracle name? Mark the ONE probe with `kovo.probe` and run the script with plain `kovo-run`: the host settles it',
-    'through the one oracle its sealed facts (host mints, probe persona, `witness: { kind }`) admit, and rejects',
-    '`ambiguous_multi_oracle` when several confirm (then name one: `kovo-run --oracle <o>`).',
+    'through every oracle its sealed facts (host mints, named controls, `params`, probe persona) admit. Each one both',
+    'rounds confirm is its own finding with its own receipt; two that contradict each other reject `premise_conflict`.',
     '',
     ...fence(
       'await kovo.control(() => owner.fetch(url))',
