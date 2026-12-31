@@ -1,134 +1,41 @@
 /**
  * A pre-queue check that waits for its Linux worker starts on tests-only machines (scripts/lib/pre-enqueue-mac-first.mts).
- * The real check (`runPlacedPreEnqueueCheck`) in a process of its own: real placement wait, scheduler, lease ledger,
- * fan-out CLI, `remote-gate` and batch delivery over the scripted pool of helpers/tests-only-fanout-rig.ts.
- *
- * "No worker is free" is a lease in the ledger; the test drops it once the machines did what the case needs.
+ * The real check in a process of its own over a scripted pool (helpers/placed-check-rig.ts).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath } from 'node:url'
-import {
-  readLeaseSnapshot,
-  releasePlacementLease,
-  transactPlacement,
-} from '../scripts/lib/pool-leases.mjs'
-import { POOL_REPO_GENESIS } from '../scripts/lib/post-job-placement.mts'
-import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
-import { PRE_ENQUEUE_SHARD_THRESHOLD } from '../scripts/lib/gate-batch-dispatch.mts'
 import type { SentGateFailures } from '../scripts/lib/gate-failure-history.mts'
+import { readLeaseSnapshot } from '../scripts/lib/pool-leases.mjs'
 import { planRefusal } from '../scripts/lib/pre-enqueue-mac-first.mts'
 import { formatPlanLine } from '../scripts/lib/pre-enqueue-plan-overlap.mts'
-import { spawnAsync, startForTest } from './helpers/spawn-async.ts'
 import {
-  fanoutRig,
+  allRan,
+  BRANCH,
+  kinds,
+  MAC2,
+  onMacs,
+  rigFor as checkRig,
+  TESTS,
+} from './helpers/placed-check-rig.ts'
+import { startForTest } from './helpers/spawn-async.ts'
+import {
+  KERNEL_FILE,
   LINUX,
   MAC,
-  type NodeScript,
   PRIMARY,
   ranOn,
   type RigRun,
 } from './helpers/tests-only-fanout-rig.ts'
 
-const REPO = fileURLToPath(new URL('..', import.meta.url))
-const MAC2 = 'rig-mac-2'
-const TESTS = Array.from({ length: PRE_ENQUEUE_SHARD_THRESHOLD }, (_, i) => `tests/f${i}.test.ts`)
-const BRANCH = 'agents/work'
 const planOf = (tests: readonly string[]) =>
   formatPlanLine({ plan: { tests: [...tests], selection: 'graph' }, planMs: 1 })
 
-type Script = Readonly<Record<string, NodeScript>>
-
-/** A checkout the pool serves, its branch, and a worker that is taken until `freeWorker()`. */
-function rigFor(t: TestContext, o: { readonly taken: boolean; readonly macs?: 0 }) {
-  // The second worker is offline; without tests-only machines it is there, and taken for the whole check.
-  const probes: Record<string, null> = o.macs === 0 ? {} : { [LINUX]: null }
-  const rig = fanoutRig(t, { probes, files: TESTS, moreMacs: [MAC2] })
-  const genesis = spawnSync('git', ['-C', REPO, 'cat-file', 'commit', POOL_REPO_GENESIS])
-  const written = spawnSync(
-    'git',
-    ['-C', rig.local, 'hash-object', '-t', 'commit', '-w', '--stdin', '--literally'],
-    { input: genesis.stdout, encoding: 'utf8' },
-  )
-  assert.equal(written.stdout.trim(), POOL_REPO_GENESIS, written.stderr)
-  rig.git('branch', BRANCH)
-  rig.git('checkout', '-q', '--detach')
-  rig.git('branch', '-f', 'main', rig.main)
-  if (o.macs === 0) {
-    const pool = JSON.parse(rig.env.KOVO_COMPUTE_POOL ?? '') as { nodes: { testsOnly?: true }[] }
-    rig.env.KOVO_COMPUTE_POOL = JSON.stringify({ nodes: pool.nodes.filter(n => !n.testsOnly) })
-  }
-  const take = (node: string) =>
-    transactPlacement({
-      env: rig.env,
-      jobKind: 'generic',
-      select: () => ({ action: 'place', node }),
-      lease: () => ({
-        ...{ jobKind: 'generic', caller: 'test', pid: process.pid, ttlMs: 600_000 },
-        ...{ cores: 64, ramGb: 250, containers: 0 },
-      }),
-    }).lease
-  const lease = o.taken ? take(PRIMARY) : null
-  if (o.macs === 0) take(LINUX)
-  assert.equal(lease !== null, o.taken)
-  const runs = () =>
-    readFileSync(rig.runsLog, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map(l => JSON.parse(l) as RigRun)
-  const out = join(rig.dir, 'result.json')
-  const program = `
-    const { runPlacedPreEnqueueCheck, formatPreEnqueueLine } = await import(${JSON.stringify(join(REPO, 'scripts/lib/pre-enqueue-check.mts'))})
-    const { writeFileSync } = await import('node:fs')
-    const say = line => process.stderr.write(line + '\\n')
-    const r = runPlacedPreEnqueueCheck(
-      { repoRoot: process.cwd(), branch: ${JSON.stringify(BRANCH)}, skip: false },
-      { stream: 'work', postJobPool: null, say })
-    say(formatPreEnqueueLine('job=work', r))
-    writeFileSync(${JSON.stringify(out)}, JSON.stringify(r))`
-  /** Run the check; `free` says when a worker becomes free (never: it does not). */
-  const check = async (script: Script, free?: (runs: readonly RigRun[]) => boolean) => {
-    writeFileSync(rig.scriptPath, JSON.stringify(script))
-    writeFileSync(rig.runsLog, '')
-    const child = spawnAsync(t, process.execPath, ['--input-type=module', '-e', program], {
-      cwd: rig.local,
-      env: rig.env,
-      signal: t.signal,
-    })
-    let over = false
-    void child.finally(() => void (over = true)).catch(() => undefined)
-    let before: RigRun[] = []
-    while (free && !over) {
-      before = runs()
-      if (free(before)) {
-        assert.ok(lease && releasePlacementLease(lease.id, { env: rig.env }))
-        break
-      }
-      await delay(50)
-    }
-    const { status, stderr } = await child
-    assert.equal(status, 0, stderr)
-    const result = JSON.parse(readFileSync(out, 'utf8')) as PreEnqueueResult
-    assert.deepEqual(
-      readLeaseSnapshot({ env: rig.env }).leases.filter(l => l.jobKind !== 'generic'),
-      [],
-      'every lease of the check is released',
-    )
-    const left = readdirSync(join(rig.dir, 'tmp')).filter(f => f.includes('mac-first'))
-    assert.deepEqual(left, [], 'nothing is left behind')
-    return { result, stderr, before, runs: runs() }
-  }
-  return { ...rig, check, program, runs }
-}
-
-const onMacs = (runs: readonly RigRun[]) => [...ranOn(runs, MAC), ...ranOn(runs, MAC2)]
-const allRan = (runs: readonly RigRun[]) => onMacs(runs).length === TESTS.length
-const kinds = (runs: readonly RigRun[], kind: RigRun['kind']) =>
-  runs.filter(r => r.kind === kind && r.phase === 'start').map(r => r.node)
+/** A branch of the kernel lane: its type check and static checks stay on the worker (tests/mac-checks.test.ts has them on the machines). */
+const rigFor = (t: TestContext, o: { readonly taken: boolean; readonly macs?: 0 }) =>
+  checkRig(t, { ...o, change: { [KERNEL_FILE]: '// k\n' } })
 
 describe('a check whose worker is taken', { concurrency: 3 }, () => {
   test('tests start and finish on the machines; the worker then runs no test', async t => {

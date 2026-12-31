@@ -3,11 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'nod
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import {
-  BATCH_POLL_MS,
-  deliverGateBatch,
-  PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
-} from './gate-batch-dispatch.mts'
+import { deliverGateBatch, PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
@@ -22,9 +18,9 @@ import { parseSentGateFailures } from './pre-enqueue-gate-failures.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { type RetryJob, retryShard } from './pre-enqueue-shard-retry.mts'
 import {
-  awaitPlanLine,
   fanoutPhases,
   formatPlanOverlapLine,
+  overlapPhases,
   type ShardPlan,
   treeCommand,
   type TreeRole,
@@ -41,6 +37,7 @@ import {
   type UnplacedRequest,
   watchForPrimary,
 } from './pre-enqueue-mac-first.mts'
+import { checksOnMacs, checksOnTheWorker, checksOnWorker } from './pre-enqueue-mac-checks.mts'
 import { joinShardLine, shardLineBoard } from './pre-enqueue-shard-line.mts'
 import {
   pickRetryNode,
@@ -56,10 +53,16 @@ import {
   type StreamShard,
   streamToken,
 } from './pre-enqueue-shard-run.mts'
-import { fanoutReply, readChecksPassed, shardVerdict } from './pre-enqueue-tree-result.mts'
+import {
+  attestedRan,
+  fanoutReply,
+  fromTestsOnly,
+  readChecksPassed,
+  shardVerdict,
+} from './pre-enqueue-tree-result.mts'
 import { filesKeptOff, type OpenFile, openFiles, recordSecondRun } from './tests-only-failures.mts'
 import { treeGateArgv, treeTestsCmd } from './tests-only-gate.mts'
-import { nodeTrust, quoteUntrusted, sshSession } from './tests-only-trust.mts'
+import { nodeTrust, sshSession } from './tests-only-trust.mts'
 import {
   drainsSiblings,
   failedFilesLine,
@@ -105,17 +108,6 @@ const ordinaryNodes = <N extends { readonly testsOnly?: boolean }>(nodes: readon
 
 const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(id, run, say)
 
-/** A tests-only machine's result: its text is quoted, and its timings steer nothing. */
-function fromTestsOnly(r: ShardResult): ShardResult {
-  if (r.kind === 'inconclusive') return inconclusive(r.fault, quoteUntrusted(r.detail))
-  const { slowTests: _slow, suites, ...rest } = r.value
-  const rows = suites?.map(s => ({ ...s, reason: quoteUntrusted(s.reason) }))
-  return conclusive({ ...rest, ...(rows ? { suites: rows } : {}) })
-}
-
-const attestedRan = (r: ShardResult): string[] | null =>
-  r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
-
 /**
  * The fanout over the shared shard engine (`pre-enqueue-shard-run.mts`): shard 1's checks (tsc + static) start on the
  * primary at once with the test-impact plan beside them in the same checkout (`pre-enqueue-plan-overlap.mts`); once
@@ -125,16 +117,17 @@ const attestedRan = (r: ShardResult): string[] | null =>
  * An inconclusive checks run gets the same cross-node retry (`tree --checks-only`, `pre-enqueue-shard-retry.mts`):
  * the test-only fallback cannot attest tsc + static, so only a second inconclusive defers to the merge gate.
  *
- * Tests-only machines (pool-registry `testsOnly`) take test-only shards, late joins and test shards' retries; never the
- * checks. Files one of them failed, skipped cases of or left without a result run again at once on another pool node
+ * Tests-only machines (pool-registry `testsOnly`) take test-only shards, late joins and test shards' retries; the checks
+ * only while the primary is awaited. Files one of them failed, skipped cases of or left without a result run again at once on another pool node
  * through that same retry path (tests-only-failures.mts), beside the running siblings, and only that run counts. When no
  * other node takes them, the primary runs them after its own shard. A file it fails fails the branch; one it skips cases
  * of too stays open. When the second run gives no verdict the whole check stays inconclusive. What such a
  * machine printed is quoted, never relayed (tests-only-trust.mts).
  *
- * An awaited primary (pre-enqueue-mac-first.mts): a tests-only machine plans and such machines start the stream. The
- * primary joins it when it comes: it plans beside its checks as ever, and runs the files no such machine may run, every
- * open file, and every file of its own plan that the first plan lacks.
+ * An awaited primary (pre-enqueue-mac-first.mts): a tests-only machine plans, such machines start the stream, and one runs
+ * the checks (pre-enqueue-mac-checks.mts). When they passed there and every file is proven, the check passes without a
+ * primary. Else the primary joins when it comes: it runs the files no such machine may run and every open file, and,
+ * only when no such machine passed the checks, the checks beside its own plan and every file the first plan lacks.
  */
 async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<FanoutResult> {
   const nodes = shardNodes(process.env)
@@ -162,6 +155,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   let attempt = 0
   let primaryTsc: string | null = null
   let primaryPhases: PreEnqueuePhaseMs | null = null
+  /** The node whose checks verdict counts. */
+  let checksNode: string | null = null
   /** Every conclusive shard failure, in arrival order (`pre-enqueue-shard-failures.mts` merges them). */
   const failures: ShardFailure[] = []
   /** The selected files a tests-only machine must not get (tests-only-failures.mts). */
@@ -181,10 +176,16 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   const settledWith = (outcome: FanoutResult): FanoutResult => {
     if (outcome.kind !== 'conclusive' || !outcome.value) return outcome
     const { plan, result } = outcome.value
-    const early = from.kind === 'awaited' ? { testsBeforePrimaryMs } : {}
+    const beforeMs = primary ? testsBeforePrimaryMs : earlyTests.elapsedMs()
+    const early = from.kind === 'awaited' ? { testsBeforePrimaryMs: beforeMs } : {}
+    const os = checksNode === null ? null : configured.get(checksNode)?.os
+    const at =
+      checksNode !== null && nodes.some(n => n.testsOnly === true)
+        ? { checksNodeOs: os ?? ('linux' as const) }
+        : {}
     return conclusive({
       plan,
-      result: { ...result, ...slowTestsField([...slow.values()]), ...early },
+      result: { ...result, ...slowTestsField([...slow.values()]), ...early, ...at },
     })
   }
   const cancel = () => {
@@ -193,6 +194,13 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     for (const handle of handles) handle.cancel()
   }
   const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
+  /** The fanout's wall on its primary; 0 while none came (the check's own `place_wait` holds that time). */
+  const fanMsSince = (start: number) => (primary ? Math.round(performance.now() - start) : 0)
+  /** Checks that ran on a tests-only machine overlap the wait for the primary, not the fanout. */
+  const phasesAt = (planMs: number, fanMs: number): PreEnqueuePhaseMs =>
+    primaryPhases && checksNode !== null && configured.get(checksNode)?.testsOnly === true
+      ? { ...primaryPhases, ...overlapPhases({ tsc: 0, static: 0 }, planMs, fanMs) }
+      : fanoutPhases(primaryPhases, planMs, fanMs)
   /**
    * Every conclusive shard failure merged (a closure read: retries may add one after an earlier check). Its receipt
    * carries the fanout's own phases (`fanoutPhases`, exactly as a pass does), never the failing shard's.
@@ -205,8 +213,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const failure = mergeShardFailures(failures)
     if (!failure) return null
     say(failedFilesLine(failure))
-    const fanMs = Math.round(performance.now() - clock.fanStart)
-    const phasesMs = fanoutPhases(primaryPhases, clock.planMs, fanMs)
+    const fanMs = fanMsSince(clock.fanStart)
+    const phasesMs = phasesAt(clock.planMs, fanMs)
     say(formatPlanOverlapLine('fail', clock.planMs, fanMs, phasesMs))
     return settledWith(conclusive({ plan, result: { ...failure, sharded, phasesMs } }))
   }
@@ -239,7 +247,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         baseRef: 'main',
         sha: req.merged,
         cmd: command,
-        testOnly: role.kind === 'tests' || role.kind === 'plan',
+        testOnly: role.kind === 'tests' || role.kind === 'plan' || testsOnly(node),
       }),
       log,
     )
@@ -279,6 +287,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     if (!testOnly) {
       const passed = result.kind === 'conclusive' && result.value.ok ? result.value : null
       primaryTsc = passed ? passed.tsc : readChecksPassed(readFileSync(tree.log, 'utf8'))
+      if (result.kind === 'conclusive') checksNode = tree.node.node
       // A failing checks receipt measured its tsc / static too: a failed verdict reports them like a pass.
       primaryPhases = result.kind === 'conclusive' ? (result.value.phasesMs ?? null) : null
     }
@@ -424,18 +433,66 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const { repo, merged: commit } = req
     const keptOffOf = (tests: readonly string[]) =>
       macs.length ? filesKeptOff({ repo, commit, env: process.env, say }, tests) : new Set<string>()
+    const pollMs = lib.placementTunables().pollSec * 1000
+    const pickMac = async (open: Readonly<typeof nodes>) => {
+      const pick = (await placePreEnqueuePeers(lib, open, [], 1, line, say)).picks[0]
+      if (pick) pendingLeases.add(pick.leaseId)
+      return pick ?? null
+    }
+    const releaseMac = async (pick: PeerPick) => {
+      pendingLeases.delete(pick.leaseId)
+      await onShardLease(pick.leaseId, async () => undefined)
+    }
+    /** The stream wants no more nodes: only the checks step may still wait in `line`. */
+    let queueOver = false
+    const leaveLine = () => {
+      queueOver = true
+      line.leave()
+    }
+    const early =
+      from.kind === 'placed'
+        ? checksOnWorker
+        : checksOnMacs({
+            nodes: macs,
+            req,
+            pick: async open => {
+              const pick = await pickMac(open)
+              if (pick && queueOver) line.leave()
+              return pick
+            },
+            release: releaseMac,
+            run: async pick => {
+              pendingLeases.delete(pick.leaseId)
+              const tree = await onShardLease(pick.leaseId, () => run(pick, 'checks'))
+              if (!tree || stopped.signal.aborted) return cancelled()
+              return shardVerdict(tree.status, readFileSync(tree.log, 'utf8'), pick.node, [], false)
+            },
+            primary: arrived,
+            pollMs,
+            say,
+          })
+    /** Settles when the checks need no worker; a red one ends everything else. */
+    const earlyChecks = early.done.then(step => {
+      if (queueOver) line.leave()
+      if (step.kind === 'worker') return step
+      checksNode = step.node
+      if (step.kind === 'passed') {
+        primaryTsc = step.tsc
+        primaryPhases = step.phases
+      } else {
+        const { suites: _suites, ...failure } = step.failure
+        primaryPhases = failure.phasesMs ?? null
+        failures.push(failure)
+        cancel()
+      }
+      return step
+    })
+    work.push(earlyChecks)
     if (from.kind === 'awaited')
       first = await planFirst({
         nodes: macs,
-        pick: async open => {
-          const pick = (await placePreEnqueuePeers(lib, open, [], 1, line, say)).picks[0]
-          if (pick) pendingLeases.add(pick.leaseId)
-          return pick ?? null
-        },
-        release: async pick => {
-          pendingLeases.delete(pick.leaseId)
-          await onShardLease(pick.leaseId, async () => undefined)
-        },
+        pick: pickMac,
+        release: releaseMac,
         run: pick => {
           const log = join(dir, `plan-${pick.node}.log`)
           const handle = spawnTree(pick, { kind: 'plan' }, log)
@@ -445,46 +502,36 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
           planRefusal(req, plan, process.env) ??
           (keptOffOf(plan.tests).size < plan.tests.length ? null : 'no file of it may run there'),
         primary: arrived,
-        pollMs: lib.placementTunables().pollSec * 1000,
+        pollMs,
         say,
       })
-    if (!first && !(await arrived)) return cancelled()
     // Shard 1's checks start before the plan resolves: the plan's wall overlaps tsc + static (critical path = max).
     const clock = { planMs: 0, fanStart: performance.now() }
-    const checksLog = join(dir, 'shard-1-checks.log')
-    let checksExited = false
-    const runChecks = (node: Node) =>
-      spawnTree(node, { kind: 'plan-checks' }, checksLog).done.then(status => {
-        checksExited = true
-        return settleTree({ node, files: [], testOnly: false, status, log: checksLog })
-      })
-    const checks = arrived.then(node => {
-      clock.fanStart = performance.now()
-      return node ? runChecks(node) : cancelled()
+    /** No plan, and the checks already failed on tests-only machines, else `otherwise`. */
+    const withoutPlan = (otherwise: FanoutResult): FanoutResult =>
+      failedWith({ tests: [], selection: 'red before the plan' }, 1, clock) ?? otherwise
+    if (!first && !(await arrived)) return withoutPlan(cancelled())
+    const worker1 = checksOnTheWorker({
+      worker: arrived,
+      early,
+      step: earlyChecks,
+      planned: first !== null,
+      clock,
+      dir,
+      signal: stopped.signal,
+      spawn: (node, role, log) => {
+        const { done } = spawnTree(node, role, log)
+        work.push(done)
+        return done
+      },
+      settle: (node, status, log) => settleTree({ node, files: [], testOnly: false, status, log }),
+      cancelled,
+      say,
     })
-    work.push(checks)
-    /** The primary's own plan; null: it gave none, and the check is no fanout. */
-    const primaryPlan = arrived.then(async (node): Promise<ShardPlan | null> => {
-      if (!node) return null
-      const arrival = await awaitPlanLine({
-        logPath: checksLog,
-        exited: () => checksExited,
-        signal: stopped.signal,
-        pollMs: BATCH_POLL_MS,
-      })
-      if (arrival.kind === 'planned') {
-        clock.planMs = arrival.planMs
-        return arrival.plan
-      }
-      say(
-        `[pre-enqueue] PRE_ENQUEUE_PLAN_REMOTE host=${node.host} ${arrival.detail}: ` +
-          'no fanout (the single-node remote check selects on its node)',
-      )
-      return null
-    })
-    work.push(primaryPlan)
+    const { checks, plan: primaryPlan } = worker1
+    work.push(checks, primaryPlan)
     const selected = first?.plan ?? (await primaryPlan)
-    if (!selected) return conclusive(null)
+    if (!selected) return withoutPlan(conclusive(null))
     // An inconclusive checks run (lost node, infra fault) gets the test shards' cross-node retry, checks role.
     const checked1 = checks.then(r =>
       r.kind === 'inconclusive' && !stopped.signal.aborted
@@ -495,7 +542,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const tests = selected.tests
     say(
       `PRE_ENQUEUE_PLAN_READY selected=${tests.length} plan_ms=${clock.planMs} ` +
-        `checks=${checksExited ? 'settled' : primary ? 'running' : 'unplaced'} ` +
+        `checks=${worker1.ended() ? 'settled' : primary ? 'running' : 'unplaced'} ` +
         `wall_ms=${Math.round(performance.now() - clock.fanStart)}`,
     )
     keptOff = keptOffOf(tests)
@@ -545,8 +592,10 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const late: LateJoin | null = slots
       ? {
           slots,
-          pollMs: lib.placementTunables().pollSec * 1000,
+          pollMs,
           probe: async held => {
+            // The checks step is the longest single piece of work: a machine that frees up is for it.
+            if (early.waiting()) return null
             const next = (await placePreEnqueuePeers(lib, peers(), held, 1, line, say)).picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
@@ -556,10 +605,10 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             pendingLeases.delete(id)
             work.push(onShardLease(id, async () => undefined))
           },
-          done: line.leave,
+          done: leaveLine,
         }
       : null
-    if (!late) line.leave()
+    if (!late) leaveLine()
     const stream = runStreamedShards({
       gate,
       shards,
@@ -634,8 +683,10 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       r => r.result.kind === 'inconclusive' && r.result.fault === 'stranded',
     )
     if (stranded?.result.kind === 'inconclusive') return stranded.result
-    // A tests-only machine's word counts for test files, never for which ones to run: the primary's plan decides that.
-    const decided = await primaryPlan
+    // A primary that ran the checks planned too, and its plan decides. Else the first plan stands (tests-only-trust.mts).
+    const decided = (await earlyChecks).kind === 'passed' ? selected : await primaryPlan
+    const checksRed = failedWith(selected, sharded, clock)
+    if (checksRed) return checksRed
     if (!decided) return stopped.signal.aborted ? cancelled() : conclusive(null)
     const missed = decided.tests.filter(f => !tests.includes(f))
     if (missed.length) say(`PRE_ENQUEUE_PLAN_MISSED files=${missed.length} of the primary's plan`)
@@ -643,6 +694,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const remaining = [...pending, ...missed, ...results.flatMap(r => (r.ran ? [] : r.files))]
     for (const r of results) if (r.ran) attested.push(r.ran)
     if (remaining.length) {
+      if (!(await arrived)) return cancelled()
       const faults = results.flatMap(r =>
         r.result.kind === 'inconclusive' ? [r.result.detail] : [],
       )
@@ -664,8 +716,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     // `plan` / `tests`: the plan's wall beyond shard 1's overlapped checks, then the fanout wall beyond both
     // (pre-enqueue-phase-ms.mts critical path). A closure write (settleTree): TS narrows the `let` here.
     const checked = primaryPhases as PreEnqueuePhaseMs | null
-    const fanMs = Math.round(performance.now() - clock.fanStart)
-    const passPhases = checked ? fanoutPhases(checked, clock.planMs, fanMs) : null
+    const fanMs = fanMsSince(clock.fanStart)
+    const passPhases = checked ? phasesAt(clock.planMs, fanMs) : null
     if (passPhases) say(formatPlanOverlapLine('pass', clock.planMs, fanMs, passPhases))
     const phases = passPhases ? { phasesMs: passPhases } : {}
     const cover = verifyExactCover(whole.tests, attested)
