@@ -42,8 +42,9 @@ export interface AuthorityFlip {
   /** What the flipped request named (an `exact_target` flip speaks for it alone). */
   readonly target: WireTarget
   /**
-   * `resource_family`: a refused / `2xx` flip of a safe read, a policy line that moved; `exact_target`: a `404 -> 2xx`, or
-   * any flip of an unsafe method, whose answer also turns on what it sent.
+   * `resource_family`: a refused / `2xx` flip of a safe REST read, a policy line that moved; `exact_target`: a `404 -> 2xx`,
+   * any flip of an unsafe method, whose answer also turns on what it sent, or one of a protocol call (`GET /graphql`),
+   * whose path is every other call's too.
    */
   readonly reach: 'resource_family' | 'exact_target'
   /** `granted`: refused, then served; `withdrawn`: served, then refused. */
@@ -86,7 +87,7 @@ export function inFlippedFamily(flipped: string, path: string): boolean {
  * caller's requests are the same only with the same `anonymousHeadersKey`: a forged header may have opened the gate, not
  * the write. A `404` may hide an object (RFC 9110 §15.5.5) or predate it, so `404 -> 2xx` across a write speaks only for
  * that persona on that target; `2xx -> 404` is an ordinary delete. A flip of an unsafe method speaks for its own target
- * alone too: one refused `POST` says nothing of the reads beside it.
+ * alone too: one refused `POST` says nothing of the reads beside it, nor one protocol call of the others on its endpoint.
  *
  * Each universe has its own timeline, so one lab fork's write never explains another's answer. A fork is a copy of the
  * live target, so its timeline opens with what the live target saw before the fork's first exchange; nothing the live
@@ -203,7 +204,8 @@ class AuthorityTimeline {
     const event =
       `${method.toUpperCase()} ${path} answered ${persona === null ? 'an anonymous caller' : 'one persona'} ${moved.shown}, then ${shown}, ` +
       'across a served write'
-    const reach = lineMoved && isSafeMethod(method) ? 'resource_family' : 'exact_target'
+    const isRestRead = isSafeMethod(method) && opId === ''
+    const reach = lineMoved && isRestRead ? 'resource_family' : 'exact_target'
     const { forkId } = this
     const { target } = row
     const writesBetween = this.writes.slice(moved.writes, writesBefore)
