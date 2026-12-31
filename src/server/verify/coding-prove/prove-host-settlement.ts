@@ -38,7 +38,7 @@ import {
 } from './choreography/spine.ts'
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
-  mayJudgeRound,
+  roundJudgeOf,
   type ProofRounds,
   RECORDED_ROLES,
   type RoleOverlay,
@@ -165,9 +165,10 @@ function admittedClaimsOf(
   called: ProofScriptInput,
 ): readonly AdmittedClaim[] {
   const { onlyClaims } = called
+  const mayJudge = roundJudgeOf(facts)
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
-    .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
+    .filter(([oracle, canSettle]) => mayJudge(oracle) && canSettle(facts))
     .flatMap(([oracle]) => {
       // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
       // has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim. Otherwise the
@@ -218,8 +219,8 @@ async function settleUniversal(
   called: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
   const { core, state, roundPlaintexts, onCounter } = round
-  const seal = (): SealedRoundFacts =>
-    sealedRoundFactsOf(
+  const seal = () => {
+    const facts = sealedRoundFactsOf(
       state,
       core.personaMap,
       burstReleasesOf(state),
@@ -228,6 +229,8 @@ async function settleUniversal(
       claimFactsOf(state),
       roundSensorDigestOf(core, state),
     )
+    return { facts, claims: admittedClaimsOf(facts, called) }
+  }
   // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
   const consume = (
     out: RoundExecutionResult,
@@ -240,11 +243,11 @@ async function settleUniversal(
   // One pass over the round's CURRENT transcript (sealed facts and claims re-derived on every pass) of the claims `isDue`
   // selects, beside what earlier claims were already judged (`held`).
   const pass = async (
+    { facts, claims }: ReturnType<typeof seal>,
     isDue: (c: AdmittedClaim) => boolean,
     held: Pick<UniversalPass, 'judged' | 'plaintexts'>,
   ): Promise<UniversalPass> => {
-    const facts = seal()
-    const due = admittedClaimsOf(facts, called).filter(isDue)
+    const due = claims.filter(isDue)
     const inMenuOrder = <E>(xs: readonly E[], claimOf: (x: E) => AdmittedClaim): readonly E[] =>
       xs.toSorted((a, b) => claimOf(a).menu - claimOf(b).menu)
     const all = inMenuOrder([...held.judged.map(j => j.claim), ...due], c => c)
@@ -308,13 +311,19 @@ async function settleUniversal(
       plaintexts,
     }
   }
-  const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[1]) =>
+  let firstSnapshot: ReturnType<typeof seal> | undefined = seal()
+  const opening = firstSnapshot.claims
+  const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[2]) =>
     runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
-      pass: () => pass(isDue, held),
+      pass: () => {
+        // Take the opening snapshot before the first pass can send. Every later pass reseals.
+        const snapshot = firstSnapshot ?? seal()
+        firstSnapshot = undefined
+        return pass(snapshot, isDue, held)
+      },
       onCounter,
     })
-  const opening = admittedClaimsOf(seal(), called)
   if (opening.length > 0) onCounter('coding_prove.universal.mode_claims_admitted', opening.length)
   const nothingHeld = { judged: [], plaintexts: new Map() }
   let standing: string | null = null
