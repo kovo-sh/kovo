@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import type { Page } from '@playwright/test'
@@ -240,6 +240,44 @@ test('a finished run in the browser: report, surface, endpoints, leads and workf
   assert.doesNotMatch(workflow, /150|Option 7/)
   await checkLayout(page, 'workflow')
   assert.deepEqual(pageErrors, [])
+})
+
+test('the server renders an endpoint of the surface with the name and place of each parameter', async t => {
+  ensureUiBuilt()
+  const dataDir = storeScratchDir('kovo-ui-surface-params-')
+  const store = openPrimedStore(dataDir)
+  const { run } = await setupApprovedRun(store, { seeds: [APP] })
+  const route = {
+    runId: run.id,
+    scopeRevision: run.scopeRevision,
+    origin: APP,
+    source: 'openapi' as const,
+  }
+  store.upsertEndpoint({ ...route, method: 'POST', pathTemplate: '/api/orders' })
+  const order = store.upsertEndpoint({
+    ...{ ...route, method: 'GET', pathTemplate: '/api/orders/{orderId}' },
+  })
+  const param = { runId: run.id, endpointId: order.id, source: 'openapi' as const }
+  store.upsertEndpointParam({ ...param, name: 'orderId', location: 'path', isObjectId: true })
+  store.upsertEndpointParam({ ...param, name: 'include', location: 'query' })
+  store.close()
+
+  const server = await spawnKovoServer({
+    dataDir,
+    cwd: resolve(import.meta.dirname, '../..'),
+    env: { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_PUBLIC_ORIGIN: '' },
+  })
+  t.after(() => server.stop())
+  const session = readFileSync(join(dataDir, 'local-session'), 'utf8').trim()
+  const response = await fetch(
+    `${server.origin}/runs/${run.id}?view=surface&sel=endpoint:${order.id}`,
+    { headers: { Cookie: `kovo_local=${session}` } },
+  )
+  assert.equal(response.status, 200)
+  const page = (await response.text()).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  assert.match(page, /\/api\/orders\/\{orderId\}/)
+  assert.match(page, /\borderId path · object id\b/)
+  assert.match(page, /\binclude query\b/)
 })
 
 /** Both sizes and themes, with a picture of each when asked for. */
