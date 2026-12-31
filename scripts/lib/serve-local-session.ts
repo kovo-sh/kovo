@@ -182,6 +182,10 @@ export function isBootstrapAuthorized(
   )
 }
 
+/**
+ * `SameSite=Lax`: the browser sends the session when someone clicks a link to Kovo in Slack or an email, and withholds it
+ * from cross-site POSTs, fetches, frames and subresources. `isAllowedRequestSite` rejects those on the server as well.
+ */
 export function sessionCookie(token: string, origin: string): string {
-  return `kovo_local=${token}; Path=/; HttpOnly; SameSite=Strict${origin.startsWith('https:') ? '; Secure' : ''}`
+  return `kovo_local=${token}; Path=/; HttpOnly; SameSite=Lax${origin.startsWith('https:') ? '; Secure' : ''}`
 }

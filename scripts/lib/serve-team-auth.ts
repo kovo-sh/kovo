@@ -7,7 +7,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { openTeamRequest } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { TeamAuthOptions, TeamRequest } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { Store } from '../../src/server/store.ts'
+import { sendSameOriginHop } from './serve-bootstrap-hop.ts'
 import {
+  isAllowedSecFetchSite,
   isBodyTooLargeError,
   readBoundedJsonBody,
   reject,
@@ -54,9 +56,12 @@ export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
   const status = request.actor.kind === 'anonymous' ? 401 : 403
   // TanStack Start turns a plain-text error response into the message the page shows.
   if (path.pathname.startsWith('/_serverFn/')) reject(res, status, request.denial)
-  else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname))
-    sendSignInPage(res)
-  else
+  else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname)) {
+    // On a link from another site the browser withholds the SameSite=Strict member cookie, so a signed-in member looks
+    // signed out. Reload from Kovo's own origin before asking anyone to sign in.
+    if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) sendSignInPage(res)
+    else sendSameOriginHop(res, path, origin)
+  } else
     sendJson(res, status, {
       error: request.denial,
       code: status === 401 ? 'SIGN_IN_REQUIRED' : 'ROLE_FORBIDDEN',

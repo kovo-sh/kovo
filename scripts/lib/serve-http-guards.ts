@@ -223,6 +223,33 @@ export function isAllowedSecFetchSite(
   return normalized === 'same-origin' || normalized === 'none'
 }
 
+/** Paths that answer with data or perform an operation, however the URL spells them; everything else is an HTML page. */
+function isPagePath(pathname: string): boolean {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return false
+  }
+  const normalized = decoded.replace(/[\\/]+/g, '/').toLowerCase()
+  return !['/api', '/_kovo', '/_serverfn'].some(
+    prefix => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  )
+}
+
+/**
+ * `isAllowedSecFetchSite`, plus one exception: a link on another site (Slack, email) may open a Kovo page. That is a
+ * GET or HEAD that loads a whole browser tab; its response is never readable by the site that linked to it.
+ */
+export function isAllowedRequestSite(
+  req: IncomingMessage,
+  readOnly: boolean,
+  pathname: string,
+): boolean {
+  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) return true
+  return readOnly && isTopLevelDocumentNavigation(req) && isPagePath(pathname)
+}
+
 export function parseOptionalTenantId(
   raw: unknown,
 ): { ok: true; value: string | null } | { ok: false; error: string } {
