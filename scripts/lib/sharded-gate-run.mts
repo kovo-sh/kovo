@@ -44,7 +44,7 @@
  *     (the rejoined check node included) must exactly cover the rest (`sharded-gate-check-lane.mts`
  *     checkLaneProblems); then `aggregateGateShards`
  *     checks every shard's verdict and that it ran exactly head + its batches' files;
- *   - tests-only machines (tests-only-gate.mts) take short batches off the tail beside the shards. They are no shards:
+ *   - tests-only machines (tests-only-gate.mts) take the longest work that pays off the queue beside the shards. They are no shards:
  *     nothing they do fails, cancels or widens the gate. What one leaves open goes back into the queue, or, once no
  *     shard pulls any more, into a new shard on a node of the retries (`rerun`), which decides like any shard. The gate
  *     stays open until then; the files they proved join the exact cover (`ledgerProblems`);
@@ -385,7 +385,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   const running = () => exited < handles.length || retrying > 0
   const live = () => first < 0 && running() && dispatch.pending().length > 0
   // Only tail-pulling shards drain the queue (the 0/K check shard runs no test).
-  const pullerCount = () => handles.filter((_, i) => !ended[i] && shards[i].token !== null).length
+  const pullers = () => shards.filter((s, i) => i < handles.length && !ended[i] && s.token !== null)
   /**
    * A joiner takes the next queued batch as its head (predicted `next` ms). Without it the running shards drain the
    * queue in about queued/running; with it the gate ends no later than that only while next < queued/running (the
@@ -396,9 +396,9 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     const ms = dispatch.pending().map(batchMs)
     const queued = ms.reduce((a, b) => a + b, 0)
     const next = ms[0] ?? 0
-    const pullers = pullerCount()
-    if (ms.length > 0 && queued > pullers * next) return null
-    const at = `queued_ms=${Math.round(queued)} next_ms=${Math.round(next)} running=${pullers}`
+    const n = pullers().length
+    if (ms.length > 0 && queued > n * next) return null
+    const at = `queued_ms=${Math.round(queued)} next_ms=${Math.round(next)} running=${n}`
     return `SHARD_GATE_WIDEN_STOP joined=${joins.length}/${slotCount} ${at}`
   }
   const logLine = (line: string) => {
@@ -463,10 +463,8 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
     logPath: req.logPath,
     live,
     over,
-    pays: files => {
-      const queued = dispatch.pending().reduce((ms, b) => ms + batchMs(b), 0)
-      return pullerCount() > 0 && queued > pullerCount() * batchMs(files)
-    },
+    pullers: () => pullers().map(s => s.node.capacity),
+    msOf,
     stillPulls,
     rerun,
     spawn: run.testsOnly.spawn,
