@@ -21,7 +21,13 @@ function row(id: string, reasonCode: string, path: string): SealedKisRow {
     ...{ requestBody: null, responseBody: '{"id":"1"}', responseJson: { id: '1' } },
   })
   const snapshot = {
-    ...{ schemaVersion: 1, oracle: 'serial_twin_race', opId: null, outcome: 'rejected', reasonCode },
+    ...{
+      schemaVersion: 1,
+      oracle: 'serial_twin_race',
+      opId: null,
+      outcome: 'rejected',
+      reasonCode,
+    },
     ...{ failedStage: null, personas: [], canaries: [], policyPremise: null },
     facts: [fact(`${id}-prb`, 1, 'member_a', 200), fact(`${id}-anon`, 2, null, 401)],
     claims: { probe: `${id}-prb`, anonControls: [`${id}-anon`], controls: [], transcript: null },

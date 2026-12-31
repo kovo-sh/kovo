@@ -259,7 +259,8 @@ describe('codec-less kernel evaluations over the production seam', () => {
       assert.equal(clean.out.receiptId, undefined)
       assert.equal(clean.out.reasonCode, c.cleanReason, JSON.stringify(clean.out))
       // The seal counts the kernel family that judged it: every sub-oracle of a settlement shares its family.
-      const family = resolveOracleRoute(c.oracle)?.settlement === 'protocol_state' ? 'protocol_state' : c.oracle
+      const family =
+        resolveOracleRoute(c.oracle)?.settlement === 'protocol_state' ? 'protocol_state' : c.oracle
       assert.ok((clean.counters[`kis.direct.${family}_evaluated`] ?? 0) > 0)
       assert.equal(clean.counters['kis.kernel_direct.captured'], 1)
       assert.equal(clean.directs.length, 1)

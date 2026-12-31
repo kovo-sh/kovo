@@ -18,8 +18,7 @@ export const spec: RouteRow = {
   route: ['jwt_oauth_bypass', 'protocol_state', 'jwt_forgery'],
   defaultMode: 'jwt_oauth_bypass',
   summary: 'A forged or tampered token is accepted where the anonymous caller is refused.',
-  note:
-    'Arms are the role tags of the mode spec; params.tamperKind names the forgery.',
+  note: 'Arms are the role tags of the mode spec; params.tamperKind names the forgery.',
   modes: [
     {
       spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control unauthControl probe',

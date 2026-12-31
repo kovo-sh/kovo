@@ -21,10 +21,7 @@ import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-pers
 import { assertNever } from '../../run-status.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
-import {
-  captureHostGapSnapshot,
-  type RejectedRoundGap,
-} from '../replay/kis-host-gap-capsule.ts'
+import { captureHostGapSnapshot, type RejectedRoundGap } from '../replay/kis-host-gap-capsule.ts'
 import { MISSING_AUTHENTICATION_PIVOT_CODE } from '../leads/reject-codes/missing-authentication.ts'
 import { RBAC_PIVOT_CODES } from '../leads/reject-codes/rbac.ts'
 import { TENANCY_PIVOT_CODES } from '../leads/reject-codes/tenancy.ts'

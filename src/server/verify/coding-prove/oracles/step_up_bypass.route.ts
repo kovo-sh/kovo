@@ -19,8 +19,7 @@ export const spec: RouteRow = {
   route: ['step_up_bypass', 'protocol_state', 'auth_bypass'],
   defaultMode: 'step_up_bypass',
   summary: 'A guarded action succeeds although its step-up factor was skipped.',
-  note:
-    'Arms are the role tags of the mode spec; params.effect names the guarded effect and params.statePath its readback leaf.',
+  note: 'Arms are the role tags of the mode spec; params.effect names the guarded effect and params.statePath its readback leaf.',
   modes: [
     {
       // The shaper contract is `prove-protocol-step-up-settlement.ts` STEP_UP_IN_SESSION_ARMS (the 5 roles) and

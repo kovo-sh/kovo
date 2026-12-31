@@ -18,8 +18,7 @@ export const spec: RouteRow = {
   route: ['csrf_bypass', 'protocol_state', 'csrf'],
   defaultMode: 'csrf_bypass',
   summary: 'A write without its anti-forgery token, sent from a foreign Origin, persists.',
-  note:
-    "Arms are the role tags of the mode spec; the probe carries kovo.mint('mutationCanary').",
+  note: "Arms are the role tags of the mode spec; the probe carries kovo.mint('mutationCanary').",
   modes: [
     {
       spec: 'protocol_state_csrf_bypass csrf_bypass | mutationCanary +anon | control unauthControl > beforeRead > probe > afterRead',

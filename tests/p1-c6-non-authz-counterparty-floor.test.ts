@@ -102,7 +102,10 @@ describe('P1-C6: counterparty-witness floor on a non-authz session-invalidation 
   })
 
   test('clean twin: the old session answered 401 is refused', () => {
-    assert.equal(settle(hostGap('forced_session_invalidation', roundFacts(401))), 'probe_not_served')
+    assert.equal(
+      settle(hostGap('forced_session_invalidation', roundFacts(401))),
+      'probe_not_served',
+    )
   })
 
   test('authz arm: the same own-profile read under a tenancy capsule stays refused', () => {

@@ -14,7 +14,8 @@ export const spec: RouteRow = {
   personas: 'any',
   route: ['authority_twin_mass_assign', 'protocol_state', 'mass_assignment'],
   defaultMode: 'authority_twin_mass_assign',
-  summary: 'A write accepts a privileged field its caller may not set (mass assignment, prototype pollution).',
+  summary:
+    'A write accepts a privileged field its caller may not set (mass assignment, prototype pollution).',
   note:
     'Arms are the role tags of the mode spec. Optional params.vulnClass = mass_assignment | prototype_pollution (omitted: a ' +
     '__proto__ / constructor / prototype segment in restrictedWritePath means prototype_pollution); the write paths name ' +

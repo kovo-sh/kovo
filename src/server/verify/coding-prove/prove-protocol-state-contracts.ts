@@ -24,11 +24,7 @@ import { protocolArmWireOf, targetResponseHeadersOf } from './prove-exchange-vie
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import {
-  describeOracles,
-  firstRoleArm,
-  resolveOracleRoute,
-} from './prove-oracle-routing.ts'
+import { describeOracles, firstRoleArm, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { liveFactArmIdentityOf } from '../replay/kis-arm-identity.ts'
 import type { RaceShape } from './prove-protocol-race-settlement.ts'
 import type { ProtocolParamSubGap } from './prove-protocol-state-witness.ts'

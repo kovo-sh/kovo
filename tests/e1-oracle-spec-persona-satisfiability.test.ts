@@ -233,15 +233,16 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     app: apps.couponsApp,
     rejects: 'serial_twin_race_parallel_within_limit',
   },
-  'authority_twin_mass_assign protocol_state_authority_twin_mass_assign authority_twin_mass_assign any': {
-    app: apps.tierApp,
-    args: {
-      ...{ restrictedWritePath: '/tier', restrictedReadPath: '/tier' },
-      ...{ benignFieldPath: '/bio', benignReadPath: '/bio' },
+  'authority_twin_mass_assign protocol_state_authority_twin_mass_assign authority_twin_mass_assign any':
+    {
+      app: apps.tierApp,
+      args: {
+        ...{ restrictedWritePath: '/tier', restrictedReadPath: '/tier' },
+        ...{ benignFieldPath: '/bio', benignReadPath: '/bio' },
+      },
+      script: first("await a.fetch('/fixture-a/openapi.json')"),
+      rejects: 'authority_twin_mass_assign_restricted_not_persisted',
     },
-    script: first("await a.fetch('/fixture-a/openapi.json')"),
-    rejects: 'authority_twin_mass_assign_restricted_not_persisted',
-  },
   'step_up_bypass protocol_state_step_up_bypass step_up_bypass any': {
     app: apps.factorApp,
     args: { effect: 'factor_removal', statePath: ['user', 'twoFactorEnabled'] },
