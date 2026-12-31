@@ -138,6 +138,8 @@ export interface RoundReauthFacts {
   readonly forkedIds: ReadonlySet<string>
   /** The personas `user.freshSession()` signed in this round. */
   readonly freshSessions: ReadonlySet<string>
+  /** The host restarted the round's fork, or tried to (`kovo.coldRestart()`). */
+  readonly coldRestarted: boolean
 }
 
 /**
@@ -267,13 +269,16 @@ export type RoundSessionPlan =
 
 /**
  * Auto re-auth of the next hop of any round, whatever its {@link RoundSessionPlan}. A `user.freshSession()` persona is never
- * re-logged in under either plan: a silent re-mint would hide that its one login had already ended before the probe.
+ * re-logged in under either plan: a silent re-mint would hide that its one login had already ended before the probe. After
+ * a cold restart nobody is: the round asks which of the credentials it already holds the restarted app still accepts.
  */
 export function roundPlanHopAutoReauth(
   plan: RoundSessionPlan,
   hop: { readonly persona: string; readonly onFork: boolean },
   round: RoundReauthFacts,
 ): HopAutoReauth {
+  if (round.coldRestarted)
+    return { kind: 'disabled', counter: 'coding_prove.cold_restart.auto_reauth_disabled' }
   if (round.freshSessions.has(hop.persona))
     return { kind: 'disabled', counter: 'coding_prove.fresh_session.auto_reauth_disabled' }
   switch (plan.kind) {

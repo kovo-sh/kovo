@@ -21,6 +21,7 @@ import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
+import type { ColdRestartAttestation } from '../../kernel/index.ts'
 import type { ForkCheckout } from './prove-fork-checkout.ts'
 import { newForkSentinelLedger, type ForkSentinelLedger } from './prove-fork-sentinel.ts'
 import type {
@@ -214,6 +215,15 @@ export type RaceTwinReplay =
     }
 
 /**
+ * What `kovo.coldRestart()` did to the round's fork (`prove-cold-restart.ts`). `unfinished`: the host asked for a restart
+ * and cannot attest that it completed, so nothing the fork answers after it may settle.
+ */
+export type RoundColdRestart =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unfinished'; readonly detail: string }
+  | { readonly kind: 'restarted'; readonly attestation: ColdRestartAttestation }
+
+/**
  * The round's fork ledger (`RoundState.fork`): the universe its wire is committed to, and which recorded exchanges
  * dialed a fork. A round that enters a fork runs its WHOLE wire on forks: the entry must precede the round's first
  * exchange, and once used, no hop of the round (a later script hop, a host settlement replay or cleanup) dials the live
@@ -232,8 +242,13 @@ export interface RoundForkLedger {
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
   canonicalDemanded: boolean
-  /** `independent_only`: the round read a host-bound sensor, or replays one whose sensor could not reach its clone. */
-  boot: 'by_need' | 'independent_only'
+  /**
+   * `independent_only`: the round read a host-bound sensor, or replays one whose sensor could not reach its clone.
+   * `restartable_container`: the round restarts its fork, or replays one whose fork had no container to restart.
+   */
+  boot: 'by_need' | 'independent_only' | 'restartable_container'
+  /** The one cold restart of the round's fork ({@link RoundColdRestart}). */
+  coldRestart: RoundColdRestart
   /** The entropy of every fork the lab served this round, in checkout order. */
   readonly served: CheckedOutForkEntropy[]
   /** The round's whole-round race replay ({@link RaceTwinReplay}). */
@@ -250,6 +265,7 @@ export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger =
   explore,
   canonicalDemanded: false,
   boot: 'by_need',
+  coldRestart: { kind: 'none' },
   served: [],
   raceTwins: { kind: 'none' },
   sentinels: newForkSentinelLedger(),

@@ -146,6 +146,8 @@ import { chainPlaneBindPortsOf } from './prove-chain-plane-capture.ts'
 import { autoForkPlanOf, runExploreCustodyOf, runInFork } from './prove-fork-universe.ts'
 import { newRoundForkLedger } from './prove-fork-round-ledger.ts'
 import { roundSessionPlan } from './prove-round-session-plan.ts'
+import { coldRestartRound } from './prove-cold-restart.ts'
+import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { openRoundAuthHandshake } from './prove-auth-handshake-round.ts'
 import { openRoundAuthJars } from './prove-auth-jar-transition.ts'
 
@@ -175,7 +177,8 @@ function scopeSessionEndingLogins(
   const underReauthPolicy = (persona: string, req: SendReq): SendReq => {
     const hop = { persona, onFork: req.forkDial !== undefined }
     const forkedIds = new Set(state.fork.scopes.map(s => s.exchangeId))
-    const round = { exchanges: state.exchanges, forkedIds, freshSessions }
+    const coldRestarted = state.fork.coldRestart.kind !== 'none'
+    const round = { exchanges: state.exchanges, forkedIds, freshSessions, coldRestarted }
     const reauth = roundPlanHopAutoReauth(plan, hop, round)
     if (reauth.kind === 'broker') return req
     core.onCounter?.(reauth.counter)
@@ -708,6 +711,11 @@ export function openRoundSandbox(
       }),
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
+    coldRestart: () => {
+      const { oracle } = input
+      const settles = oracle !== undefined && settlesTemporalSameSurface({ ...input, oracle })
+      return callGate(() => coldRestartRound(core, state, settles))
+    },
     settle: roundSettleApi({
       core,
       state,

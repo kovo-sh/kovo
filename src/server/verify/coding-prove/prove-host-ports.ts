@@ -21,6 +21,7 @@ import type { LiveRoleDenialWitness } from '../inline/role-denial-witness.ts'
 import type {
   CheckedOutForkEntropy,
   ForkCheckoutOutcome,
+  ForkColdRestartPort,
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
 import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
@@ -447,6 +448,8 @@ export interface ProveForkUniverse {
   readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
   readonly heap: AttestedCleanS0Heap
+  /** Stops and starts THIS fork's app in place, its databases kept (`kovo.coldRestart()`). */
+  readonly coldRestart: ForkColdRestartPort
   /** Tears the fork down (idempotent; rejects with every teardown failure). */
   dispose(): Promise<void>
 }

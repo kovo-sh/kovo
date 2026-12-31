@@ -185,6 +185,8 @@ await kovo.control('secondarySuccess', () => a.fetch('/fixture-d/me'))`,
       'loginRepeat',
       'freshLoginGranted',
       'freshLoginDenied',
+      'unrevokedBefore',
+      'unrevokedAfter',
     ]),
     params: [
       {
@@ -193,7 +195,10 @@ await kovo.control('secondarySuccess', () => a.fetch('/fixture-d/me'))`,
         summary:
           `${REVOCATION_KINDS.join(' | ')}. effectAfter: 401 on effectBefore's read (cookie: anonControl's 3xx target); ` +
           'account_disable/grant_revoke/share_revoke: other principal (grants: preGrantControl, grantEvent). ' +
-          'password_reset/account_disable: freshLoginGranted (pre-revoke), freshLoginDenied.',
+          'password_reset/account_disable: freshLoginGranted (pre-revoke), freshLoginDenied. ' +
+          'Revocation kept only in app memory: after effectAfter send the replay read (401) and unrevokedBefore ' +
+          "(another user, anonControl's request), then await kovo.coldRestart(), then unrevokedAfter, anonControl, " +
+          'postRevokeReplay.',
       },
     ],
     ex: `// kovo-run --args '{"revocationKind":"logout"}'

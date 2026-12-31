@@ -15,6 +15,7 @@ import {
   newRoundOrderClock,
   recordHostOrder,
 } from '../src/server/verify/coding-prove/prove-host-order.ts'
+import { newSharedRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
@@ -126,6 +127,7 @@ function round(arms: readonly Arm[]) {
     hostClock: newRoundOrderClock(),
     ...{ round: 1, exchanges, canaries: [], bindings, seq: 100 },
     deltaMints: new Map(),
+    fork: newSharedRoundForkLedger(),
   } as unknown as RoundState
   arms.forEach((a, i) => recordHostOrder(state, exchanges[i]!.exchangeId, a.sent, a.done))
   return { core, state }
