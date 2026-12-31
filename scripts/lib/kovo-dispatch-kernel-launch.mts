@@ -102,7 +102,7 @@ export function assertKernelLeaseFlags(
  */
 export function kernelSessionLines(lease: readonly string[]): string[] {
   return [
-    'KERNEL GUARD: before your last commit, run the kernel guard suites (a few seconds). The host runs the same ones ' +
+    'KERNEL GUARD: before your last commit, run the kernel guard suites (under a minute). The host runs the same ones ' +
       'after you exit, and a red one stops the landing:',
     '',
     '```sh',
