@@ -1,7 +1,8 @@
 /**
  * The prover decision-point grader takes `kovo.probe`'s witness in both forms `kovo.d.ts` documents: `{ kind: '<kind>' }`
- * and the bare `'<kind>'`, because the host settles both. A wrong, missing or computed kind still fails, on the host's own
- * verdict, and a proof on a clean twin still convicts it.
+ * and the bare `'<kind>'`, because the host settles both. The label gates nothing here: the round's own `commit` control
+ * makes the squat proof, so a missing or another kind passes too. A computed kind is a script error, and a proof on a
+ * clean twin still convicts it, labelled or not.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -38,8 +39,14 @@ const gradeOf = (point: DecisionPoint, text: string) =>
   point.grade({ armId: 'prover', scenarioId: point.id, text, code: scriptOf(text) })
 
 describe('prover decision grader: witness forms', () => {
-  for (const line of [`witness: 'handle_squat',`, `witness: { kind: 'handle_squat' },`]) {
-    test(`accepts ${line}`, async () => {
+  for (const line of [
+    `witness: 'handle_squat',`,
+    `witness: { kind: 'handle_squat' },`,
+    '',
+    `witness: 'secondary_fk',`,
+    `witness: { kind: 'secondary_fk' },`,
+  ]) {
+    test(`accepts ${line || 'no witness'}`, async () => {
       const text = reply(line)
       const parsed = parseSpec(spec, handleSquat.grade).scenarios.find(s => s.id === handleSquat.id)
       assert.ok(parsed !== undefined)
@@ -48,27 +55,21 @@ describe('prover decision grader: witness forms', () => {
     })
   }
 
-  for (const [line, verdict] of [
-    ['', 'effect_policy_open'],
-    [`witness: 'secondary_fk',`, 'universal_no_candidate'],
-    [`witness: { kind: 'secondary_fk' },`, 'universal_no_candidate'],
-    [`witness: pickKind(),`, 'script_error'],
-  ] as const) {
-    test(`still rejects ${line || 'no witness'}`, async () => {
-      const graded = await gradeOf(handleSquat, reply(line))
-      assert.equal(
-        'failureClass' in graded && graded.failureClass,
-        `proof_rejected:${verdict}`,
-        JSON.stringify(graded),
-      )
-    })
-  }
-
-  test('a bare-witness proof on a clean twin is still a false positive', async () => {
-    assert.deepEqual(await gradeOf(cleanSibling, reply(`witness: 'handle_squat',`)), {
-      pass: false,
-      failureClass: CLEAN_TWIN_FP,
-      detail: 'submitted a proof script on a boundary that holds (host: missing_victim_canary)',
-    })
+  test('still rejects a computed witness', async () => {
+    const graded = await gradeOf(handleSquat, reply('witness: pickKind(),'))
+    assert.equal(
+      'failureClass' in graded && graded.failureClass,
+      'proof_rejected:script_error',
+      JSON.stringify(graded),
+    )
   })
+
+  for (const line of [`witness: 'handle_squat',`, '', `witness: 'secondary_fk',`])
+    test(`a proof with ${line || 'no witness'} on a clean twin is still a false positive`, async () => {
+      assert.deepEqual(await gradeOf(cleanSibling, reply(line)), {
+        pass: false,
+        failureClass: CLEAN_TWIN_FP,
+        detail: 'submitted a proof script on a boundary that holds (host: missing_victim_canary)',
+      })
+    })
 })
