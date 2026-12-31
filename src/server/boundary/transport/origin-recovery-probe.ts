@@ -4,7 +4,8 @@
  *
  * It repeats an uncredentialed `GET <url>` (redirects never followed) until the origin gives any non-5xx answer
  * (2xx / 3xx / 4xx: the application process is up again) or the caller's window runs out. A 5xx answer (an edge proxy
- * whose upstream container is still restarting) or a transport failure (refused / reset / timeout) is not a recovery.
+ * whose upstream container is still restarting) or a transport failure (refused / reset / timeout) is not a recovery. Each
+ * attempt looks the host up once and connects to that answer, so no other server is taken for a lab that is down.
  * The per-attempt timeout and the poll interval are the registered `ORIGIN_RECOVERY_PROBE_BUDGETS`.
  *
  * The lab health check that first saw a target answer records its boot facts (declared health path + measured cold
@@ -13,6 +14,7 @@
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { type CanonicalOrigin, toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { ORIGIN_RECOVERY_PROBE_BUDGETS } from '../../run-safety-budgets.ts'
+import { egressFetchStream } from '../egress/gateway.ts'
 
 export type OriginRecoveryOutcome =
   | { readonly kind: 'recovered'; readonly status: number; readonly attempts: number }
@@ -27,6 +29,7 @@ export async function awaitOriginRecovery(
   runtime: HostRuntime = liveHostRuntime,
 ): Promise<OriginRecoveryOutcome> {
   const { attemptTimeoutMs, pollIntervalMs } = ORIGIN_RECOVERY_PROBE_BUDGETS
+  const policy = { allowLocalLab: true, allowedOrigins: [url], timeoutMs: attemptTimeoutMs }
   const deadline = runtime.monotonicNow() + windowMs
   let lastError = 'No response received'
   let attempts = 0
@@ -37,11 +40,8 @@ export async function awaitOriginRecovery(
     const windowTruncated = remaining < attemptTimeoutMs
     const timeout = runtime.deadline(Math.min(attemptTimeoutMs, remaining))
     try {
-      const res = await fetch(url, {
-        method: 'GET',
-        redirect: 'manual',
-        signal: AbortSignal.any([timeout.signal, signal]),
-      })
+      const init = { signal: AbortSignal.any([timeout.signal, signal]) }
+      const res = await egressFetchStream(url, init, policy)
       await res.body?.cancel().catch(() => undefined)
       if (res.status < 500) return { kind: 'recovered', status: res.status, attempts }
       lastError = `HTTP ${res.status}`

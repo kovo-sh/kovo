@@ -72,6 +72,7 @@ const judgeWith = (
     keptRequests: new Map(),
     universes: new Map(),
     canaries,
+    mintedReach: [],
     ledger: withOwner(hops).map(seat),
     controls: ['ctl'],
     probes: ['prb'],

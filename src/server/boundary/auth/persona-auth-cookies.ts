@@ -16,7 +16,7 @@ import type {
 } from '../custody/vault.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { normalizeHostname, registrableDomain } from '../../public-suffix.ts'
+import { normalizeHostname, registrableApex } from '../../public-suffix.ts'
 import { bearerOf, cookieCodec, promoteFlatSessionBundle } from './auth-credential-codec.ts'
 import { recordedCookieAdmitsHost, recordedCookieDomain } from '../../core/http/cookie-scope.ts'
 
@@ -46,8 +46,8 @@ export function allowlistOrigins(allowlist: readonly string[]): string[] {
 
 /**
  * True when `host` is an explicitly allowlisted host or shares the registrable domain
- * of one. Shared/private suffixes (and single-label hosts) never widen scope: an
- * allowlist entry that is itself a suffix matches only that exact host.
+ * of one. Shared/private suffixes, single-label hosts and lab names never widen scope: such
+ * an allowlist entry matches only that exact host.
  */
 export function isHostInScope(host: string, allowlist: readonly string[]): boolean {
   const normalized = normalizeHostname(host)
@@ -55,7 +55,7 @@ export function isHostInScope(host: string, allowlist: readonly string[]): boole
   for (const allowed of allowedHostnames(allowlist)) {
     if (!allowed) continue
     if (normalized === allowed) return true
-    const registrable = registrableDomain(allowed)
+    const registrable = registrableApex(allowed)
     if (!registrable) continue
     if (normalized === registrable) return true
     if (normalized.endsWith(`.${registrable}`)) return true

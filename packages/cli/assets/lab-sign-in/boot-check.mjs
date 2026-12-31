@@ -106,7 +106,7 @@ export function throughGate({ gate, caFile, timeoutMs }) {
           const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
           const asked = http.request({ ...options, timeout: timeoutMs }, async answer => {
             try {
-              const json = jsonOrNull((await readMessageBody(answer)).toString('utf8'))
+              const json = jsonOrNull((await readMessageBody(answer, null)).toString('utf8'))
               resolve({ status: answer.statusCode ?? 0, body: json, location: answer.headers.location ?? null })
             } catch {
               none() // cut short: no answer

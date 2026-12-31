@@ -110,7 +110,8 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
     const name = String(req.headers.host).toLowerCase().replace(/:\d+$/, '')
     const target = `https://${settings.host}${req.url}`
     const url = URL.canParse(target) ? new URL(target) : null
-    const body = (await readMessageBody(req)).toString('utf8')
+    // Without an end: https://workos.com/docs/reference/rate-limits names no size of a request.
+    const body = (await readMessageBody(req, null)).toString('utf8')
     const [, folder, last] = /^(.*\/)([^/]*)$/.exec(url?.pathname ?? '/') ?? ['', '/', '']
     const route =
       name === settings.host

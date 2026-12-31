@@ -1,6 +1,7 @@
 /**
  * Persona origin-allowlist scope admission: every persona origin must fall within the project's scope anchors
- * (seeds, defaultScope, non-third-party project assets, or a first-party same-apex sibling). Re-exported by `vault.ts`.
+ * (seeds, defaultScope, non-third-party project assets, or a first-party same-apex sibling). The services of a lab are no
+ * siblings (`registrableApex`): an account gets the address of each only where the project lists it. Re-exported by `vault.ts`.
  */
 import {
   isIpLiteralHost,

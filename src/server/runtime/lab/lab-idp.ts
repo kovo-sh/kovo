@@ -9,8 +9,8 @@
  * sealed copy of the request, and only a valid {@link labIdpProof} mints the one-time consent ticket the provider
  * redeems for a code. The app's own `login_hint` is dropped, so a crafted link never picks the account.
  *
- * Each sealed request is its own, and good for one code, which the seal key derives from it. The issuance ledger, which
- * outlives a restart, says whether that code was given out.
+ * Each sealed request is its own, and good for one answer: a code, which the seal key derives from it, or an ID token. The
+ * issuance ledger, which outlives a restart, says whether that was given out.
  */
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
@@ -24,6 +24,7 @@ import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budget
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
+import { errorAtApp } from './ext-oidc-response.ts'
 import { auth0Refusal, auth0SignOut, auth0TokenRequest } from './lab-idp-auth0.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
@@ -105,9 +106,6 @@ const page = (status: number, body: string): ExtHttpReply =>
 
 const authorizeQuery = (req: ExtHttpRequest, url: URL): URLSearchParams =>
   req.method === 'POST' ? new URLSearchParams(req.body.toString('utf8')) : url.searchParams
-
-const locationOf = (answer: ExtHttpReply): string | null =>
-  answer.headers.find(([name]) => name === 'location')?.[1] ?? null
 
 /**
  * Google's userinfo also takes the access token as `?access_token=`. It becomes the bearer header the provider checks,
@@ -341,7 +339,8 @@ export class LabIdp {
     const query = new URLSearchParams(asked)
     query.delete('login_hint')
     const mode = query.get('response_mode')
-    if (mode !== null && mode !== 'query')
+    const takesMode = mode === 'query' || (mode === 'form_post' && served.provider.takesForms)
+    if (mode !== null && !takesMode)
       return json(400, {
         error: 'invalid_request',
         error_description: `response_mode ${mode} is not supported by Kovo's fake sign-in provider`,
@@ -352,9 +351,7 @@ export class LabIdp {
       query.set('scope', ['openid', ...scopes].join(' ').trim())
     // With no hint and no auto-consent subject, a request the provider would accept answers `login_required`.
     const answer = this.#providerAuthorize(served, query)
-    const location = locationOf(answer)
-    const error = location === null ? null : new URL(location).searchParams.get('error')
-    if (error !== 'login_required' || query.get('prompt') === 'none') return answer
+    if (errorAtApp(answer) !== 'login_required' || query.get('prompt') === 'none') return answer
     const request = this.#seal({
       provider: served.kind,
       query: query.toString(),
@@ -385,7 +382,12 @@ export class LabIdp {
     const asked = this.#open(request)
     const served = [this.#primary, ...this.#vendors].find(s => s.kind === asked?.provider)
     const code = this.#mac(`code\n${request}`)
-    if (asked === null || served === undefined || served.provider.mayHaveIssued(code, asked.since))
+    const query = new URLSearchParams(asked?.query)
+    if (
+      asked === null ||
+      served === undefined ||
+      served.provider.mayHaveAnswered(query, code, asked.since)
+    )
       return page(400, '<p>This sign-in link is not valid any more. Start again from the app.</p>')
     if (req.method !== 'POST')
       return page(
@@ -406,7 +408,6 @@ export class LabIdp {
     const own = this.#config.providers.find(p => p.kind === served.kind)
     if (own === undefined) return page(400, '<p>This lab does not sign in with this provider.</p>')
     const { sub } = labIdpSubject(own, account, this.#config.claimNames)
-    const query = new URLSearchParams(asked.query)
     query.set('login_hint', served.provider.issueConsentTicket(account.email, sub))
     return served.provider.authorizeWithCode(query, code)
   }

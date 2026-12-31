@@ -55,6 +55,17 @@ test('whenCanonicalOrigin refuses userinfo instead of dropping it, and keeps the
   assert.equal(inScope('https://other.invalid'), false)
 })
 
+test('an account of one service of a lab has no scope at another, under either form of its name', () => {
+  const web = 'http://web.shop-0123abcd.localhost:3000'
+  const api = 'http://api.shop-0123abcd.localhost:3000'
+  const at = (...listed: string[]) => whenCanonicalOrigin(origin => isOriginInScope(origin, listed))
+  assert.deepEqual([web, api].map(at(web)), [true, false])
+  assert.deepEqual([web, api].map(at(web, api)), [true, true])
+  const containers = ['http://shop-0123abcd-web:3000', 'http://shop-0123abcd-api:3000']
+  assert.deepEqual(containers.map(at(containers[0]!)), [true, false])
+  assert.equal(at(APP)('https://api.example.test'), true)
+})
+
 test('a redirect hop to a URL without an http(s) origin is denied, an in-scope hop is admitted', () => {
   const engine = new RequestAdmissionEngine()
   const grant = { tier: 2 as const, canRead: (origin: string) => origin === APP }

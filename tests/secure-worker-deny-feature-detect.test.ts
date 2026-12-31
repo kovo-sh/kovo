@@ -23,8 +23,10 @@ async function windowUnder(dial: BrowserWsDialCustody) {
       spawned.push(url)
     }
   }
-  const realm: Record<string, unknown> = { Worker, SharedWorker: class {}, DOMException }
+  const realm: Record<string, unknown> = { Worker, SharedWorker: class {}, DOMException, URL }
   realm.window = realm
+  realm.self = realm
+  realm.origin = 'http://app-a.example'
   for (const script of scripts) runInNewContext(script, realm)
   /** A page that feature-detects Workers and falls back to the main thread. */
   const pageRuns = (): string =>

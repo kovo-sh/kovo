@@ -144,15 +144,20 @@ test(
     await second.write('two')
     // The save after a boot, then an end without any signal: what came between is lost, and no more.
     assert.equal(save().status, 0)
-    assert.deepEqual(names().sort(), ['current', 'save-'])
+    assert.deepEqual(names().sort(), ['current', 'running', 'save-'])
     await second.write('three')
     await second.kill()
     const other = await start('app-b')
     assert.equal(started(), 'empty')
     await other.stop()
     const third = await start()
+    assert.match(started(), /^loaded-unsaved \d{10}$/, 'it says so')
     assert.equal(await third.read(), 'two')
     await third.stop()
+    assert.deepEqual(names().sort(), ['current', 'save-'], 'a clean end leaves no mark')
+    const fourth = await start()
+    assert.equal(started(), 'loaded', 'and is no crash')
+    await fourth.stop()
   },
 )
 
@@ -169,13 +174,14 @@ test('a save that fails or is cut off at any step leaves the last whole one', LI
   const refused = save()
   assert.notEqual(refused.status, 0)
   assert.match(refused.stderr, /could not write its data: it answered 500/)
-  assert.deepEqual(names().sort(), ['current', 'save-'], 'nothing of it is left')
+  assert.deepEqual(names().sort(), ['current', 'running', 'save-'], 'nothing of it is left')
   assert.equal(await lab.stop(), 0, 'the lab stops all the same')
   assert.match(lab.log(), /could not save the data: the save before this one stays/)
   works()
 
   // Docker kills everything while the emulator still writes.
   lab = await start()
+  assert.match(started(), /^loaded-unsaved /, 'the stop before could not save')
   assert.equal(await lab.read(), 'good')
   await lab.write('newer')
   fail('hang')
@@ -195,10 +201,11 @@ test('a save that fails or is cut off at any step leaves the last whole one', LI
   // The time that is told is that of the save, not that of the start.
   utimesSync(join(dir, good), 1_767_225_600, 1_767_225_600)
   const older = 'loaded-older 1767225600'
+  const unsaved = 'loaded-unsaved 1767225600'
   const empty = name => mkdirSync(join(dir, name))
   for (const [what, cut, says, holds] of [
     ['the one of the kill', () => {}, older, 'good'],
-    ['none', () => {}, 'loaded', 'good'],
+    ['none', () => {}, unsaved, 'good'],
     ['two', () => ['save-one', 'save-two'].forEach(empty), older, 'good'],
     ['before its name was written', whole, older, 'good'],
     [
@@ -210,12 +217,12 @@ test('a save that fails or is cut off at any step leaves the last whole one', LI
     [
       'after that',
       () => (whole(), writeFileSync(join(dir, 'current'), 'save-whole')),
-      ...['loaded', 'newer'],
+      ...['loaded-unsaved ', 'newer'],
     ],
   ]) {
     cut()
     lab = await start()
-    assert.equal(started(), says, what)
+    assert.ok(started().startsWith(says), `${what}: ${started()}`)
     assert.equal(await lab.read(), holds, what)
     assert.equal(names().filter(name => name === 'save-').length, 1, `${what}: the rest is removed`)
     await lab.kill()
@@ -228,7 +235,7 @@ test('a save that fails or is cut off at any step leaves the last whole one', LI
   rmSync(join(dir, 'current'))
   lab = await start()
   assert.equal(started(), 'empty-cut')
-  assert.deepEqual(names(), [])
+  assert.deepEqual(names(), ['running'])
   await lab.stop()
 })
 

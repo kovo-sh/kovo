@@ -25,6 +25,7 @@ function judge(hops: readonly Hop[]): string {
     keptRequests: new Map(),
     universes: new Map(hops.map(hop => [hop.exchangeId, { kind: 'canonical' }])),
     canaries: [],
+    mintedReach: [],
     controls: ['ctl'],
     probes: ['prb'],
     ledger: hops.map((hop, i) => ({

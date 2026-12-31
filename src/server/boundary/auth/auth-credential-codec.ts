@@ -332,8 +332,8 @@ function parseSetCookie(line: string, requestUrl: URL, now = Date.now()): Parsed
   const [secure, httpOnly] = [attributes.has('secure'), attributes.has('httponly')]
   const host = requestUrl.hostname.toLowerCase()
   let hostOnly = domainAttr === undefined
-  // `localhost` is not a registry suffix: `Domain=localhost` keeps sharing across `*.localhost` authorized labs.
-  if (domainAttr !== undefined && domainAttr !== 'localhost' && isPublicSuffixHost(domainAttr)) {
+  // A public suffix or a single label (`localhost`, a container's name) is shared with nobody: the host itself or nothing.
+  if (domainAttr !== undefined && isPublicSuffixHost(domainAttr)) {
     if (domainAttr !== host) return null
     hostOnly = true
   }

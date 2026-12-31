@@ -87,6 +87,7 @@ function nonIdentityClaimsOf(token: string): Readonly<Record<string, unknown>> |
 /** The bearer a jar holds, and the one place it may ride. */
 interface HeldBearer {
   readonly token: string
+  readonly valueHmac: WireBindingHmac
   readonly origin: string
   readonly forkScope: RedeemedForkScope
 }
@@ -205,6 +206,17 @@ export class JarBearerCustody {
   heldHeaders(): ReadonlyMap<string, string> {
     const held = this.#held
     return new Map(held === null ? [] : [['authorization', `Bearer ${held.token}`]])
+  }
+
+  /**
+   * Whether any of `others` (exchanges outside this jar) shows the held token, whenever it was sent: a value the target
+   * also serves elsewhere is a shared key. `true` once the jar no longer holds the token bound as `valueHmac`.
+   */
+  isSeenOn(others: readonly HostExchangeFact[], valueHmac: WireBindingHmac): boolean {
+    const held = this.#held
+    if (held === null || held.valueHmac !== valueHmac) return true
+    const needles = forms(held.token)
+    return others.some(f => factCarries(f, needles, valueHmac))
   }
 
   /** The mint a `from` jar is bound to (`none`: no {@link adopt} held a token). */
@@ -339,7 +351,7 @@ export class JarBearerCustody {
       return refused('minted_bearer_not_fresh')
     if (others.some(f => carriesBrokerCutMark(f.responseHeaders)))
       return refused('minted_bearer_prefix_unread')
-    this.#held = { token, origin, forkScope }
+    this.#held = { token, valueHmac, origin, forkScope }
     return { kind: 'minted', valueHmac }
   }
 }

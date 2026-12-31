@@ -210,6 +210,12 @@ function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
   }
 }
 
+/** What a provider's document says whose rules take forms (`OidcRules.takesForms`). */
+const WITH_FORMS = {
+  response_types_supported: ['code', 'id_token'],
+  response_modes_supported: ['query', 'form_post'],
+}
+
 /** What each vendor's discovery document says differently; claims: the vendor's published ones the fake's tokens carry. */
 function vendorCapabilities(provider: LabIdpVendorConfig) {
   const claims = ['iss', 'sub', 'aud', 'exp', 'iat', 'name', 'email']
@@ -227,12 +233,14 @@ function vendorCapabilities(provider: LabIdpVendorConfig) {
     case 'microsoft':
       // Microsoft accepts PKCE and refresh tokens but its document names neither; libraries that ask it see none.
       return {
+        ...WITH_FORMS,
         subject_types_supported: ['pairwise'],
         scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
         claims_supported: [...claims, 'auth_time', 'nonce', 'preferred_username', 'tid', 'ver'],
       }
     case 'auth0':
       return {
+        ...WITH_FORMS,
         subject_types_supported: ['public'],
         scopes_supported: OPENID_SCOPES,
         claims_supported: [...claims, 'auth_time', 'email_verified', 'nickname', 'picture'],
@@ -371,22 +379,31 @@ export function labIdpRules(provider: LabIdpProviderConfig, ownUserinfo: string)
   switch (provider.kind) {
     case 'google':
       // An app may ask for the email and the profile by their full names, the ones Google reports.
-      return plainOidcRules({
-        audience: [endpointUrls(provider, '').userinfo_endpoint],
-        scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
-      })
+      return plainOidcRules(
+        {
+          audience: [endpointUrls(provider, '').userinfo_endpoint],
+          scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
+        },
+        false,
+      )
     case 'microsoft':
-      return plainOidcRules({
-        audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
-        scopes: OPENID_SCOPES,
-      })
+      return plainOidcRules(
+        {
+          audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
+          scopes: OPENID_SCOPES,
+        },
+        true,
+      )
     case 'oidc': {
       const { client, audience = [], scopes = [] } = provider
       const named = audience.map(name => (name === AUDIENCE_CLIENT ? client.clientId : name))
-      return plainOidcRules({
-        audience: [...new Set([...named, ownUserinfo])],
-        scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
-      })
+      return plainOidcRules(
+        {
+          audience: [...new Set([...named, ownUserinfo])],
+          scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
+        },
+        false,
+      )
     }
     case 'auth0':
       return auth0Rules(provider)

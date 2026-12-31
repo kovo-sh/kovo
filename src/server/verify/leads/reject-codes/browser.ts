@@ -78,6 +78,9 @@ export const BROWSER_REJECT_CODES: OracleRejectCodes = {
     // A callback from another origin than the frame load's (e.g. a Mode-2 canary page invoking the binding itself):
     // the executing origin was never observed, so the lead stays open (never refuted).
     witness_origin_mismatch: 'inconclusive',
+    // The page's document load carried a bearer token or API key, which no browser attaches to a navigation: the lead
+    // stays open for a visit whose document loads on cookies alone.
+    browser_doc_non_cookie_auth_header: 'inconclusive',
     // DJ-CBR-1a `messageGate` / `browser_sink` message custody gaps (host-sealed receipts malformed or unbound).
     message_delivery_malformed: 'script_defect',
     message_sender_not_canary: 'script_defect',

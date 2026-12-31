@@ -119,11 +119,16 @@ taken on the lab app's origin (`data.origin`), so the app must build its callbac
 The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`.
 Google's userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. Google accounts
 carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served inside the lab), `locale` and, with
-`hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those
+`hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post` at Google, or other Google and Graph APIs (those
 paths answer 404). The boot fails if the fake accepts a forged token, code or client, and stops the lab. If a sign-in comes back to the
 app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
 `kovo guide test-accounts`.
+
+At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. The lab is
+plain HTTP, so **a `SameSite=None` cookie of the app does not come with that form**: unless its code says otherwise, ASP.NET Core
+keeps its sign-in in such cookies alone, fails with "Correlation failed", and cannot be signed in to yet. Do not change the app for it;
+tell the user.
 
 ## Emulate
 
@@ -501,7 +506,7 @@ An app may answer at more than one address of its lab: the pages in one containe
 only the addresses the project has. `kovo lab boot` adds a second one by itself when a setting in the lab file (`environment` or
 `build.args`) names its URL and the container is built from the app's folder, with a Dockerfile of the app or the one its main container
 uses. It adds the container under a name that only this lab has (`http://shop-0123abcd-api:4000` for `http://api:4000`).
-`data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
+`warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
 browser, write the added address in the lab file instead, or that call fails in a scan. Add the address of any other container of the
 lab, such as a ready-made sign-in service, yourself:
 
@@ -809,5 +814,5 @@ using a build arg whose value comes from `.kovo/.env` is refused. If buildx cann
 with Docker's own error lines instead of building with open network access. When a build fails after the gate
 blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
 `.kovo/lab.json`. When an allowed host answers a plain HTTP download with a redirect to another public host, the build may
-follow that redirect chain (reported in `data.warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
+follow that redirect chain (reported in `warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
 HTTPS, so list the host it leads to in `buildHosts`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.

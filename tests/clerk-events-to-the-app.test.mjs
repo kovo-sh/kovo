@@ -19,7 +19,7 @@ import {
   LAB_COMPOSE_FILE,
   labProjectName,
 } from '../packages/cli/src/lab-boot.mjs'
-import { forgottenClerkUsers, forgottenUsersNote } from '../packages/cli/src/lab-clerk-events.mjs'
+import { forgottenClerkUsers } from '../packages/cli/src/lab-clerk-events.mjs'
 import { recordStart } from '../packages/cli/src/lab-folders.mjs'
 import { settleLabVendors } from '../packages/cli/src/lab-vendors.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
@@ -341,7 +341,8 @@ async function lab(t, { clerk = WEBHOOKS, kovoApp = false } = {}) {
 async function bootNote(made, onNewData) {
   const result = await boot(made, onNewData, 'ready')
   assert.equal(result.kind, 'ready', JSON.stringify(result))
-  return forgottenUsersNote(result)
+  const said = result.warnings.filter(({ code }) => code === 'clerk_users_not_in_app')
+  return said.map(({ message }) => ` ${message}`).join('')
 }
 
 /**

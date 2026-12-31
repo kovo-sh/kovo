@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import tls from 'node:tls'
 import { pathToFileURL } from 'node:url'
+import { parseHTML } from 'linkedom'
 import type { LabVendorRoutes } from '../../src/domain.ts'
 import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
 import {
@@ -270,6 +271,27 @@ export async function signInAt(
     account: account.email,
     proof: labIdpProof(account.password, { origin: page.origin, request }, account.email),
   })
+}
+
+/** The one form of a page that posts itself: where it goes and what it holds. Nothing else is on the page beside its script. */
+export function selfPostedForm({ status, body }: { status: number; body: string }) {
+  assert.equal(status, 200, body)
+  const { document } = parseHTML(body)
+  const [form, ...others] = document.querySelectorAll('form')
+  assert.ok(form !== undefined && others.length === 0, 'one form')
+  assert.equal(form.getAttribute('method'), 'post')
+  const inputs = [...form.querySelectorAll('input')]
+  const tags = [...document.querySelectorAll('*')].map(({ localName }) => localName)
+  const expected = ['title', 'form', ...inputs.map(() => 'input'), 'script']
+  assert.deepEqual(
+    tags.filter(tag => !['html', 'head', 'body'].includes(tag)),
+    expected,
+  )
+  const fields = inputs.map(input => {
+    assert.deepEqual([...input.getAttributeNames()], ['type', 'name', 'value'])
+    return [input.getAttribute('name') ?? '', input.getAttribute('value') ?? ''] as const
+  })
+  return { action: form.getAttribute('action'), fields: Object.fromEntries(fields) }
 }
 
 const segment = (token: string, i: number): Record<string, unknown> =>

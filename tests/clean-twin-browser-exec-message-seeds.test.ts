@@ -18,7 +18,10 @@ import {
   PARAMETERIZED_MUTATOR_VARIANTS,
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { R305_PM_EXEC_VARIANTS } from '../scripts/lib/clean-twin-mutators-r305-u-pm-exec.mts'
-import { BROWSER_EXEC_BODY_SKIP } from '../scripts/lib/clean-twin-subject.mts'
+import {
+  BROWSER_EXEC_BODY_SKIP,
+  BROWSER_EXEC_SIGNED_OUT_SKIP,
+} from '../scripts/lib/clean-twin-subject.mts'
 
 const PM_PIN = 'tests/parity/corpus/r305-pm-exec-message-delivery-fp.json#message-delivery-tp'
 
@@ -67,6 +70,19 @@ describe('clean-twin Mode-2 browser_exec message seeds', () => {
     for (const m of bodyOnly)
       for (const seed of seeds)
         assert.deepEqual(m.mutate(seed.subject), { applied: false, reason: BROWSER_EXEC_BODY_SKIP })
+  })
+
+  it('dropping the page load cookie is no clean twin: a signed-out load confirms on its own pin', () => {
+    const cookieless = PARAMETERIZED_MUTATOR_VARIANTS.filter(v => v.variant === 'cookieless_burst')
+    assert.equal(cookieless.length, 1)
+    for (const seed of seeds)
+      assert.deepEqual(cookieless[0]!.mutate(seed.subject), {
+        applied: false,
+        reason: BROWSER_EXEC_SIGNED_OUT_SKIP,
+      })
+    const pin = seeds.find(s => s.fixture === PM_PIN)!
+    assert.doesNotMatch(JSON.stringify(pin.subject), /"cookie"/i)
+    assert.equal(evaluateFuzzSubject(pin.subject).confirmed, true)
   })
 
   it('the whole registry fuzzes the lane with zero FP', () => {
