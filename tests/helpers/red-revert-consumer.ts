@@ -1,6 +1,7 @@
 /**
  * One wake of the merge-train consumer in a process of its own, so that a test can kill it for real (SIGKILL) at a named
- * moment: `node red-revert-consumer.ts <json WakeSpec>`. It does what the daemon's loop does with a red main: pays what
+ * moment: `node red-revert-consumer.ts <json WakeSpec>`. A wake that ends by itself may run in the caller (`wake`), as the
+ * daemon's wakes share its process. It does what the daemon's loop does with a red main: pays what
  * the last attempt owes, then runs the red-revert lane when the lock is there. Real repo, origin, queue, lock and ledger;
  * the gate and the test re-runs read the tree (a test is red wherever its file says `broken`).
  */
@@ -35,7 +36,8 @@ export interface WakeSpec {
 
 const die = () => process.kill(process.pid, 'SIGKILL')
 
-async function wake(s: WakeSpec): Promise<void> {
+/** `out` gets every log line. */
+export async function wake(s: WakeSpec, out: (line: string) => void): Promise<void> {
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: s.repo, encoding: 'utf8' }).trim()
   const failing = (rev: string, files: readonly string[]) =>
@@ -44,7 +46,7 @@ async function wake(s: WakeSpec): Promise<void> {
     if (moment === s.killAt) die()
   }
   const log = (line: string) => {
-    process.stdout.write(`${line}\n`)
+    out(line)
     if (s.killAt !== null && line.startsWith(s.killAt)) die()
   }
   const now = () => new Date(s.nowMs).toISOString()
@@ -96,4 +98,7 @@ async function wake(s: WakeSpec): Promise<void> {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url))
-  await wake(JSON.parse(process.argv[2] ?? '') as WakeSpec)
+  await wake(
+    JSON.parse(process.argv[2] ?? '') as WakeSpec,
+    line => void process.stdout.write(`${line}\n`),
+  )
