@@ -15,10 +15,10 @@
  */
 import type { WireCredentialAtom } from '../../../core/ports/kernel-host-ports.ts'
 import { need } from '../../primitives/obligation-core.ts'
-import { strictlyBeforeByHostOrder } from '../../support/host-order.ts'
-import { hostOrderOf } from '../../support/host-window.ts'
+import { hostSpanOf, strictlyBeforeByHostOrder } from '../../support/host-order.ts'
 import {
   foldSealedOutcome,
+  foldStatus,
   outcomeAdmits,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -163,10 +163,8 @@ const miss = (reason: ColdRestartReject): CausalAdapterFail =>
 
 /** A plain `401` / `403` on the wire, never a redirect to a sign-in page. */
 const refusedByStatus = (p: FactEvidenceProjection, arm: CustodyArm): boolean => {
-  const o = foldSealedOutcome(p.view, arm.ref)
-  if (o.kind !== 'denied' || !deniedOnWire(p, arm)) return false
-  const status = p.view.read(p.view.status(arm.ref))
-  return status === 401 || status === 403
+  const wire = foldStatus(p.view.read(p.view.status(arm.ref)))
+  return deniedOnWire(p, arm) && (wire.kind === 'unauthenticated' || wire.kind === 'forbidden')
 }
 
 /** The cold-restart gate (module doc; veto only). */
@@ -179,9 +177,15 @@ export function coldRestartGate(
   const { revoke, postRestartReplay: replay, anonControl: anon } = round
   if (round.scope !== 'credential_revoke') return miss('cold_restart_not_credential_revoke')
 
-  const span = hostOrderOf(restart.sentOrder, restart.doneOrder)
+  const span = hostSpanOf(restart.sentOrder, restart.doneOrder)
   const [pre, post] = [restart.preBootEpoch, restart.postBootEpoch]
-  if (restart.kind !== 'host_cold_restart' || !pre || !post || pre === post || span === null)
+  if (
+    restart.kind !== 'host_cold_restart' ||
+    !pre ||
+    !post ||
+    pre === post ||
+    typeof span === 'string'
+  )
     return miss('cold_restart_unattested')
 
   // An unstamped arm has no place on the restart's clock: `seq` never stands in for one.
