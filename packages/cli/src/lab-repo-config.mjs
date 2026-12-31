@@ -389,8 +389,8 @@ export function wrongVariable(addresses, services) {
 
 /**
  * The addresses that a sign-in service of the lab takes, from a list of `.kovo/lab.json`: a path is one on each address of the app, any
- * other text stays as it is, but for the names of services ({@link withHosts}). The front page has two texts, with its last slash and without: apps send both, and a provider compares them
- * to the letter.
+ * other text stays as it is, but for the names of services ({@link withHosts}). The front page has two texts, with its last slash and
+ * without: apps send both, and a provider compares them to the letter.
  * @param {string[]} uris @param {string[]} origins the app's own @param {(variable: string) => string} hostOf @returns {string[]}
  */
 export const atOrigins = (uris, origins, hostOf) => [
