@@ -99,11 +99,7 @@ export function admissionFloor(jobKind: string | JobProfile): number {
  * too: the node's own reserve, so a critical job never waits where a normal one enters. Merge gates, static checks,
  * merge-train checks and callers with their own `minHeadroom`: the free share of their floor.
  */
-function cpuMarginOf(
-  jobKind: string,
-  profile: JobProfile,
-  ownFloor: boolean,
-): 'reserve' | 'ratio' {
+function cpuMarginOf(jobKind: string, profile: JobProfile, ownFloor: boolean): 'reserve' | 'ratio' {
   const worker = (profile.workloadClass ?? 'worker') === 'worker'
   const standard = worker && !isGatePriorityKind(jobKind) && !ownFloor
   return standard ? 'reserve' : 'ratio'
