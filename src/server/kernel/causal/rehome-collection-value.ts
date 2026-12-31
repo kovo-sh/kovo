@@ -30,7 +30,7 @@
  *    (`before === reRead`, `after === before + child`, shaped like a member) in a write-quiet, broker-quiesced window;
  *    the probe names the owner's parent at its JSON FK, its unissued-FK twin is refused, every listing read addresses
  *    the parent at its item path slot (no unrelated aggregate stands in for it), the prober's listing read is denied
- *    and no pre-probe prober exchange served at that slot may show the collection's members,
+ *    and no pre-probe prober exchange served that may address it (`mayAddress`) may show the collection's members,
  *    and the third tenant is neither the prober nor the owner (else `2t_shared_workspace_ambiguous`).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
  * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
@@ -43,6 +43,11 @@ import type {
   SameAxis,
 } from '../primitives/obligation-types.ts'
 import { boundedContains } from '../support/bounded-contains.ts'
+import { planesWitnessAbsence } from '../support/plane-decode.ts'
+import {
+  exchangeAuthHeaderPredicate,
+  isVolatileTransportHeader,
+} from '../support/request-credentials.ts'
 import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
   foldSealedOutcome,
@@ -797,8 +802,8 @@ export function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birt
 /**
  * 2T-1 contradicted on the wire: a prober exchange not surely after the probe and not wire-denied `addresses` the
  * collection and may show it (a pre-existing member; any such exchange when it starts empty). A denied owner-only view
- * never refutes a listing the prober is served. A birth addresses the parent at its item path slot; a removal the
- * listing's own path (`onListingPath`).
+ * never refutes a listing the prober is served. A birth may address the parent (`mayAddress`); a removal the listing's
+ * own path (`onListingPath`).
  */
 function proberSeesCollection(
   p: FactEvidenceProjection,
@@ -829,6 +834,37 @@ function onListingPath(arm: CustodyArm, listing: CustodyArm): boolean {
   return own.includes('%') || own === path(listing)
 }
 
+/** Whether `text` may spell the lower-cased `token` (a decimal token at id boundaries only). */
+const spells = (text: string, token: string): boolean =>
+  allDigits(token) ? boundedContains(text, token) : text.toLowerCase().includes(token)
+
+/**
+ * Veto polarity of `bindsServerMintedHandleAtSlot` (R3-05 `c60-e301af462a`): `arm` may address the parent `h`. Only a
+ * decided other address (`slot_unbound`) rules it out; a refusal that leaves the address undetermined (a repeated key, a
+ * second position, an undecoded plane) still addresses `h`, unless its raw target, body and address headers witness that
+ * they never spell `h`.
+ */
+function mayAddress(
+  p: FactEvidenceProjection,
+  create: CustodyArm,
+  arm: CustodyArm,
+  h: EntityHandle,
+): boolean {
+  const slot = bindsServerMintedHandleAtSlot(p, create, arm, h)
+  if (slot.ok) return true
+  if (slot.reason === 'slot_unbound') return false
+  const body = sealedRequestBody(p, arm)
+  if (body.kind === 'unread') return true
+  const isCredential = exchangeAuthHeaderPredicate(arm.fact)
+  const headers = Object.entries(arm.fact.requestHeaders).flatMap(([name, value]) => {
+    const lower = name.trim().toLowerCase()
+    return isCredential(lower) || isVolatileTransportHeader(lower) ? [] : [value]
+  })
+  const planes = [arm.fact.pathAndQuery, ...(body.kind === 'text' ? [body.text] : []), ...headers]
+  const token = String(h.value).toLowerCase()
+  return !planesWitnessAbsence(planes, view => spells(view, token))
+}
+
 function judgeBirth(
   p: FactEvidenceProjection,
   probe: CustodyArm,
@@ -852,9 +888,8 @@ function judgeBirth(
   const reRead = memberHandles(ownerRead(p, m.listingReRead), m)
   const after = memberHandles(ownerRead(p, m.listingAfter), m)
   if (before === null || reRead === null || after === null) return no('birth_members_unread')
-  const atParent = (arm: CustodyArm) =>
-    bindsServerMintedHandleAtSlot(p, e.create, arm, parent.handle).ok
-  if (proberSeesCollection(p, probe, atParent, before)) return no('collection_shared_with_prober')
+  if (proberSeesCollection(p, probe, arm => mayAddress(p, e.create, arm, parent.handle), before))
+    return no('collection_shared_with_prober')
   if (reRead.size !== before.size || [...reRead.keys()].some(x => !before.has(x)))
     return no('stability_drift')
   if (before.has(child)) return no('birth_member_preexisting')
