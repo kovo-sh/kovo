@@ -1,6 +1,7 @@
 // A strict stand-in for WorkOS's sign-in (AuthKit) in a Kovo lab: it answers the calls that `@workos-inc/node` and the
 // `authkit-*` libraries make to sign a user in, keep the session and end it, so an app that uses them runs unchanged and without
 // an account at WorkOS. What each call answers, and where that is written down, is in `tests/helpers/lab-workos-questions.mjs`.
+// Of the other calls of an app's server it has two, which make and remove an account (`users.mjs`).
 // The app keeps calling WorkOS's host name; the lab leads it here, with a certificate the app trusts. Nobody signs in without the
 // proof of an account (`page.mjs`). Any other address answers 404.
 // Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and answers, never a key, a password, a code, a
@@ -10,14 +11,16 @@ import https from 'node:https'
 import { fileURLToPath } from 'node:url'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { SIGN_IN_PATH } from './page.mjs'
-import { createSessions, Refusal } from './sessions.mjs'
+import { createSessions, Refusal, userOf } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { createSignIn } from './sign-in.mjs'
 import { openStore } from './store.mjs'
+import { createUsers } from './users.mjs'
 
 /**
  * @typedef {import('./page.mjs').Answer} Answer
- * @typedef {{ query: URLSearchParams, contentType: string, body: string }} Asked
+ * @typedef {{ query: URLSearchParams, authorization: string, contentType: string, body: string, last: string }} Asked `last`: the last
+ *   part of the path
  * @typedef {{ call: string, answer: (asked: Asked) => Answer }} Route `call`: its name in the log
  */
 
@@ -38,11 +41,15 @@ const pathForLog = path =>
     .map(part => (/^[a-z._-]*\d?$/.test(part) ? part : '*'))
     .join('/')
 
-/** Every call this service answers, by method and path. @param {{ settings: import('./settings.mjs').Settings, now: () => number }} lab */
+/**
+ * Every call this service answers, by method and path; `*` stands for any last part.
+ * @param {{ settings: import('./settings.mjs').Settings, now: () => number }} lab
+ */
 function createRoutes({ settings, now }) {
   const store = openStore(settings, now())
   const signIn = createSignIn({ settings, store, now })
   const sessions = createSessions({ settings, store, now })
+  const users = createUsers({ settings, store, now })
   /** @type {Map<string, Route>} */
   return new Map([
     ['GET /user_management/authorize', { call: 'authorize', answer: ({ query }) => signIn.authorize(query) }],
@@ -57,6 +64,24 @@ function createRoutes({ settings, now }) {
     [
       `GET /user_management/${settings.clientId}/.well-known/openid-configuration`,
       { call: 'token issuer', answer: () => json(sessions.aboutIssuer()) },
+    ],
+    [
+      'POST /user_management/users',
+      {
+        call: 'create user',
+        answer: ({ authorization, body, contentType }) =>
+          json(userOf(users.create(authorization, body, contentType)), 201),
+      },
+    ],
+    [
+      'DELETE /user_management/users/*',
+      {
+        call: 'delete user',
+        answer({ authorization, last }) {
+          users.remove(authorization, last)
+          return { status: 200, code: 'OK', headers: {}, body: '' }
+        },
+      },
     ],
   ])
 }
@@ -87,13 +112,18 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
     const url = URL.canParse(target) ? new URL(target) : null
     // Without an end: https://workos.com/docs/reference/rate-limits names no size of a request.
     const body = (await readMessageBody(req, null)).toString('utf8')
-    const route = url === null || name !== settings.host ? undefined : routes.get(`${req.method} ${url.pathname}`)
+    const [, folder, last] = /^(.*\/)([^/]*)$/.exec(url?.pathname ?? '/') ?? ['', '/', '']
+    const route =
+      name === settings.host
+        ? (routes.get(`${req.method} ${folder}${last}`) ?? routes.get(`${req.method} ${folder}*`))
+        : undefined
     if (url === null || route === undefined) {
       const path = JSON.stringify(pathForLog(url?.pathname ?? '*'))
       log(`lab-workos call="unknown" method=${req.method} path=${path} status=404`)
       return json({ message: 'Not Found', code: 'not_found' }, 404, 'not_found')
     }
-    const answer = orRefusal(route, { query: url.searchParams, contentType: req.headers['content-type'] ?? '', body })
+    const { authorization = '', 'content-type': contentType = '' } = req.headers
+    const answer = orRefusal(route, { query: url.searchParams, authorization, contentType, body, last })
     log(`lab-workos call=${JSON.stringify(route.call)} status=${answer.status} code=${JSON.stringify(answer.code)}`)
     return answer
   }

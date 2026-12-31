@@ -26,8 +26,8 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import {
-  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0ForeignSignOuts, auth0Note, auth0Spec, losesRoles, parseAuth0,
-  parseAuth0Account, planAuth0,
+  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0ForeignSignOuts, auth0ManagementChecks, auth0Note, auth0Spec,
+  losesRoles, parseAuth0, parseAuth0Account, planAuth0,
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
@@ -57,16 +57,20 @@ import { saveLabSecret } from './lab-vendors.mjs'
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google', client: SignInClient } | { kind: 'oidc', client: SignInClient } & ApiAccess
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string } | IdpAuth0} IdpProvider
- * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[] }} IdpAuth0Client
- *   `logoutUris`: absent when the lab file lists none
+ * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[], management?: string[] }}
+ *   IdpAuth0Client `logoutUris`, `management`: absent when the lab file lists none
  * @typedef {ReturnType<typeof planAuth0<IdpAuth0Client>>} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
  * @typedef {{ code: 'google_sends_no_roles' | 'auth0_sends_no_roles', message: string }} SignInWarning accounts whose
  *   roles or groups the app never sees
  * @typedef {{ name: string, scheme: 'http' | 'https', host: string, port: number, method: 'GET' | 'POST', path: string,
- *   headers: Record<string, string>, body: string | null, leadsTo?: 'sign_in_page' | 'app_error' }} IdpCheck one request the fake must
- *   refuse, with an error status or, when `leadsTo` says so, by a redirect to its own sign-in page or to the app with an error
+ *   headers: Record<string, string>, body: string | null, leadsTo?: 'sign_in_page' | 'app_error',
+ *   token?: { method: 'POST', path: string, headers: Record<string, string>, body: string, alter: boolean },
+ *   expects?: 200 | 401 | 403 }} IdpCheck one request the fake must
+ *   refuse, with an error status or, when `leadsTo` says so, by a redirect to its own sign-in page or to the app with an error;
+ *   `token`: the request that first gets it a bearer token at the same host, whose signature the check spoils when `alter`; `expects`:
+ *   the one status that is right, 200 for a request the fake must take
  */
 
 /** The fake's sign-in page (`LAB_IDP_SIGN_IN_PATH` in `src/server/core/auth/lab-idp-challenge.ts`). */
@@ -240,7 +244,8 @@ export function readLabSignIn(repo) {
     const takenHosts = ONE_CLIENT_KINDS.flatMap(kind => SIGN_IN_PROVIDERS[kind].hosts)
     const listed = Array.isArray(signIn.accounts) ? signIn.accounts : []
     const tenants = [...new Set(listed.map(a => a?.persona?.tenant).filter(isText))]
-    const tenant = parseAuth0(signIn.auth0, signIn.claimNames, { isRedirect, isScope, takenHosts, tenants })
+    const roles = [...new Set(listed.flatMap(a => a?.roles ?? []).filter(isText))]
+    const tenant = parseAuth0(signIn.auth0, signIn.claimNames, { isRedirect, isScope, takenHosts, tenants, roles })
     if (tenant.kind === 'wrong') return invalid(tenant.why)
     auth0 = tenant.provider
     providers.push(auth0)
@@ -335,11 +340,12 @@ export function planLabIdp(repo, signIn, origins) {
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
       const accounts = signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 }))
-      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris }) => ({
+      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris, management }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
         redirectUris: atOrigins(redirectUris),
         ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
+        ...(management !== null && { management }),
       }))
     }
     const { kind, redirectUris, access } = provider
@@ -473,8 +479,9 @@ export function idpChecks(provider) {
   const spec = specOf(provider)
   const isAuth0 = provider.kind === 'auth0'
   const at = url => new URL(provider.kind === 'microsoft' ? url.replaceAll(TENANT, provider.tenantId) : url)
-  // Of a tenant's clients one that has a secret to get wrong, if there is one.
-  const client = isAuth0 ? provider.clients.find(c => c.clientSecret !== null) ?? provider.clients[0] : provider.client
+  // Of a tenant's clients that sign somebody in one that has a secret to get wrong, if there is one.
+  const signsIn = isAuth0 ? provider.clients.filter(c => c.redirectUris.length > 0) : []
+  const client = isAuth0 ? signsIn.find(c => c.clientSecret !== null) ?? signsIn[0] : provider.client
   const { clientId, clientSecret, redirectUris } = client
   const [redirectUri] = redirectUris
   const bogus = `kovo-bogus-${randomBytes(18).toString('hex')}`
@@ -515,6 +522,14 @@ export function idpChecks(provider) {
       ask('an unregistered redirect URI', u, { client_id: clientId, redirect_uri: `https://${bogus}.test/callback` }),
     ]),
     ...(isAuth0 ? auth0Checks({ ask, get, spec, clientId, redirectUri, bogus }) : []),
+    ...(isAuth0 ? auth0ManagementChecks(provider) : []).map(({ name, url, token, alter, expects }) => ({
+      ...get(name, url, {}),
+      expects,
+      token: {
+        method: /** @type {const} */ ('POST'), path: at(spec.token[0]).pathname, alter,
+        headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(token).toString(),
+      },
+    })),
   ]
 }
 
@@ -542,7 +557,8 @@ function auth0Checks({ ask, get, spec, clientId, redirectUri, bogus }) {
 /**
  * `node -e` probe run inside the Kovo server container: reads `{ proxy, ca, checks }` on stdin (so no secret is on a
  * command line), sends each check through the lab gate as Kovo's browsers do, and prints each status, or 0 for no answer. For a check
- * with `leadsTo` it prints the status with where the answer led: `[302, '/kovo/sign-in?...']`.
+ * with `leadsTo` it prints the status with where the answer led: `[302, '/kovo/sign-in?...']`. A check with `token` gets that first and
+ * never prints it; without one it counts as not answered.
  */
 export const IDP_PROBE_SCRIPT = [
   "const http=process.getBuiltinModule('node:http'),tls=process.getBuiltinModule('node:tls');",
@@ -558,11 +574,18 @@ export const IDP_PROBE_SCRIPT = [
   "const headers={host:c.scheme==='https'?c.host:c.host+':'+c.port,connection:'close',...c.headers};",
   "if(c.body!==null)headers['content-length']=Buffer.byteLength(c.body);",
   'const req=http.request({createConnection:()=>stream,method:c.method,path:c.path,headers,timeout:timeoutMs},r=>{',
+  "if(c.reads){let text='';r.on('data',d=>text+=d).on('end',()=>done(text));return}",
   "r.resume();done(c.leadsTo?[r.statusCode,r.headers.location||'']:r.statusCode)});",
   "req.on('error',fail).on('timeout',()=>req.destroy(new Error('timeout')));req.end(c.body??undefined)};",
   "if(c.scheme==='http')return send(socket.on('error',fail));",
   "const secure=tls.connect({socket,servername:c.host,ca:[ca]},()=>send(secure));secure.on('error',fail)});tunnel.end()});",
-  'const statuses=[];for(const c of checks)statuses.push(await ask(c));',
+  'const signed=async c=>{let token;',
+  'try{token=JSON.parse(await ask({...c,...c.token,reads:true})).access_token}catch{return 0}',
+  "if(typeof token!=='string')return 0;",
+  // The first character of the signature: the last one may hold bits that count for nothing.
+  "if(c.token.alter)token=token.replace(/[^.]*$/,s=>(s[0]==='A'?'B':'A')+s.slice(1));",
+  "return ask({...c,headers:{...c.headers,authorization:'Bearer '+token}})};",
+  'const statuses=[];for(const c of checks)statuses.push(await(c.token?signed(c):ask(c)));',
   'process.stdout.write(JSON.stringify(statuses),()=>process.exit(0))})',
 ].join('')
 
@@ -583,6 +606,7 @@ const resultOf = (check, answer) => {
   // Any other answer to a check that has to lead somewhere: the app could not sign anybody in.
   if (check.leadsTo !== undefined) return 'unproven'
   const status = Number(answer)
+  if (check.expects !== undefined && REFUSALS.includes(status)) return status === check.expects ? 'refused' : 'unproven'
   if (REFUSALS.includes(status)) return 'refused'
   return status >= 200 && status < 400 ? 'accepted' : 'unproven'
 }
@@ -613,11 +637,12 @@ export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, 
     const port = check.scheme === 'https' ? '' : `:${check.port}`
     return `${check.method} ${check.scheme}://${check.host}${port}${check.path.split('?')[0]}`
   }
-  const results = asked.map(({ service, check }, i) =>
-    ({ service, tried: `${check.name}: ${shown(check)}`, result: resultOf(check, statuses[i]) }))
-  for (const [i, check] of checks.entries()) {
+  const refusable = asked.map((a, i) => ({ ...a, answer: statuses[i] })).filter(({ check }) => check.expects !== 200)
+  const results = refusable.map(({ service, check, answer }) =>
+    ({ service, tried: `${check.name}: ${shown(check)}`, result: resultOf(check, answer) }))
+  for (const [i, { check, answer: got }] of refusable.entries()) {
     if (results[i].result === 'refused') continue
-    const [status] = [statuses[i]].flat()
+    const [status] = [got].flat()
     const answer = status === 0 ? 'gave no answer' : `answered ${status}`
     const how = check.leadsTo === undefined ? '' : REDIRECTS[check.leadsTo]
     return {
@@ -625,6 +650,19 @@ export async function probeLabIdp(engine, { kovoId, config, gateAddress, caPem, 
       checks: results,
       reason: `Kovo's fake sign-in provider did not refuse ${check.name}${how}: ${shown(check)} ${answer}. Kovo stops here, because ` +
         'findings against a provider that accepts forged credentials would be fabricated. This is a Kovo problem, not your lab file.',
+    }
+  }
+  // A provider that takes nothing refuses everything too, so what has to work must.
+  const broken = asked.findIndex(({ check }, i) => check.expects === 200 && statuses[i] !== 200)
+  if (broken >= 0) {
+    const { service, check } = asked[broken]
+    const tried = `${check.name}: ${shown(check)}`
+    const answer = statuses[broken] === 0 ? 'gave no answer' : `answered ${statuses[broken]}`
+    return {
+      kind: 'failed',
+      checks: [...results, { service, tried, result: 'unproven' }],
+      reason: `Kovo's fake sign-in provider does not work, so its refusals would prove nothing: ${tried} ${answer}. ` +
+        'This is a Kovo problem, not your lab file.',
     }
   }
   return { kind: 'refuses_bogus', checks: results }

@@ -243,22 +243,21 @@ describe('KOVO_BOARD_USAGE is the single kovo-board usage copy', () => {
     assert.deepEqual(r, { exitCode: 2, text: `usage: ${KOVO_BOARD_USAGE}` })
   })
 
-  it('names exactly the verbs the board command accepts, note included', () => {
+  it('names exactly the verbs the board command accepts, the retired note left out', () => {
     const verbs = [...KOVO_BOARD_USAGE.matchAll(/kovo-board (\w+)/g)].map(m => m[1])
     assert.deepEqual(verbs, [
-      'note',
       'fact',
       'lead',
       'leads',
       'open',
       'claim',
+      'release',
       'attach',
       'acquit',
       'route',
     ])
     const { board } = factBoundBoard()
     for (const argv of [
-      ['note', 'a'],
       ['fact', 'b'],
       ['lead', 'orders', '--route', 'GET /orders', 'c'],
     ])

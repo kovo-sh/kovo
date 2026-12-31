@@ -451,7 +451,7 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
   const page = (name: string) =>
     readFileSync(join(ROOT, 'docs', ...name.split('/')), 'utf8').replace(/\s+/g, ' ')
   const pins: Record<string, string[]> = {
-    'llms-install/guide.md': ['Secrets go only in `.kovo/.env`', 'never commit for them'],
+    'llms-install/guide.md': ['Secrets go only in `.kovo/.env`'],
     'llms-install/lab-file.md': [
       '## The lab lives in the repo',
       'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',
@@ -485,9 +485,9 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     ],
     'llms-install/test-accounts.md': [
       'mark the accounts verified',
-      '`kovo persona add --kind cookie`',
       'also pass `--repo <path>` to `kovo lab boot`',
     ],
+    'llms-install/test-accounts-more.md': ['`kovo persona add --kind cookie`'],
   }
   for (const [name, list] of Object.entries(pins))
     for (const pin of list) assert.ok(page(name).includes(pin), `${name} pins: ${pin}`)

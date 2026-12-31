@@ -1,7 +1,7 @@
 /** The `exported_artifact_download` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { minted, ownedSettleSeries, singleProbe, unwitnessed } from '../prove-sealed-round-facts.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
+import { minted, ownedSettleSeries, singleProbe } from '../prove-sealed-round-facts.ts'
 
 /** The owner arms a round names (`kovo.control('<slot>', fn)`), beside its probe. */
 const EXPORT_ARMS = ['plant', 'sourceReadBefore', 'exportTrigger', 'sourceReadAfter'] as const
@@ -58,17 +58,18 @@ await kovo.probe(async () => anon.fetch((await index.json()).files[0]))`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: an unwitnessed round with one read probe and an owner canary whose role tags
+ * Universal `kovo-run --prove` candidate: a round with one read probe and an owner canary whose role tags
  * name every export arm, or whose `kovo.setup` / `kovo.probe` bracket a queued export's job polls (an owned
  * `kovo.settle` series, or a ledger that pins every owner arm around plain repeated polls: the variant derives the
  * owner arms from the host ledger). The kernel judges the rest.
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   minted(f, 'mutationCanary', 'victimCanary') &&
   singleProbe(f)?.read === true &&
   (EXPORT_ARMS.every(r => f.boundSlots.has(r)) ||
     (f.arms.kind === 'one' && f.arms.setup !== null && (ownedSettleSeries(f) || f.queuedExport)))
 
 /** A bound anonymous `index` listing is where the round found the file. */
-export const selectMode: RouteSelectMode = f => (f.boundSlots.has('index') ? 'anon_index' : null)
+export const admitModes: RouteAdmitModes = f => [
+  { mode: f.boundSlots.has('index') ? 'anon_index' : null, phase: 'read_only_prep' },
+]

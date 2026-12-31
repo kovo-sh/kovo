@@ -4,11 +4,17 @@
  * the run's fact log rides beside them on the run-wide host order ({@link runLedgerOf}) and can only refuse the proof (a
  * key an earlier round was issued or sent, a grant a sibling round landed between the arms on the arms' own universe).
  */
+import { isStateChangingMethod } from '../../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
 import type { AuthBypassMintedReachWitness } from '../../../kernel/causal/adapters/auth-bypass-minted-reach.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
-import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../../protocol/wire-outcome.ts'
+import {
+  foldStatus,
+  outcomeIsAuthDenial,
+  outcomeIsOk,
+  outcomeIsRedirect,
+} from '../../../protocol/wire-outcome.ts'
 import { assertNever } from '../../../run-status.ts'
 import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { ArmedAuthContract } from '../prove-auth-contract-arms.ts'
@@ -165,6 +171,59 @@ function mintedReachOf(
   })
 }
 
+/**
+ * The hops a confirmed minted reach rests on beside its four-hop differential, so an over-long receipt keeps them. Reads
+ * recorded facts only and judges nothing: the kernel has already confirmed the round.
+ *  - `anchors`: the persona `403`s to the gated read nearest it on either side (a farther one has every write between it and
+ *    the read that the nearer one has, and maybe more), the hop that planted the newest canary the read shows, and each
+ *    persona's newest served read of that route;
+ *  - `ownerWrites`: the accepted writes those personas sent before that read, one of which authored the value it shows.
+ */
+function reachSupportOf(
+  factLog: HostFactLog,
+  { factExchanges, mintedCanaries }: ProofRoundEnvelope,
+  recorded: readonly RecordedProveExchange[],
+  { issuerExchangeId, protectedReadExchangeId }: AuthBypassMintedReachWitness,
+): { readonly anchors: readonly string[]; readonly ownerWrites: ReadonlySet<string> } {
+  const read = recorded.find(e => e.exchangeId === protectedReadExchangeId)
+  const issuer = recorded.find(e => e.exchangeId === issuerExchangeId)
+  if (read === undefined || issuer === undefined) return { anchors: [], ownerWrites: new Set() }
+  const ofPersona = recorded.filter(
+    e =>
+      factLog.getExchange(e.exchangeId)?.wireAuthCustody?.hostPersonaBinding.kind === 'persona' &&
+      e.origin === read.origin,
+  )
+  const onRoute = ofPersona.filter(e => e.method === read.method && e.path === read.path)
+  const refusals = onRoute.filter(
+    e =>
+      foldStatus(e.status).kind === 'forbidden' &&
+      e.pathAndQuery === read.pathAndQuery &&
+      e.seq > issuer.seq,
+  )
+  const served = factExchanges.find(f => f.exchangeId === read.exchangeId)?.responseBody ?? ''
+  const plant = mintedCanaries.findLast(c => served.includes(c.value))
+  const newestReads = new Map(
+    onRoute.filter(e => outcomeIsOk(foldStatus(e.status))).map(e => [e.actorPersona, e]),
+  )
+  const isAccepted = (e: RecordedProveExchange): boolean => {
+    const outcome = foldStatus(e.status)
+    return outcomeIsOk(outcome) || outcomeIsRedirect(outcome)
+  }
+  const ownerWrites = ofPersona.filter(
+    e =>
+      isStateChangingMethod(e.method) &&
+      isAccepted(e) &&
+      e.seq < (newestReads.get(e.actorPersona)?.seq ?? 0),
+  )
+  const anchors = [
+    refusals.findLast(e => e.seq < read.seq)?.exchangeId,
+    refusals.find(e => e.seq > read.seq)?.exchangeId,
+    plant?.mintExchangeId,
+    ...[...newestReads.values()].map(e => e.exchangeId),
+  ].filter(id => id !== undefined)
+  return { anchors, ownerWrites: new Set(ownerWrites.map(e => e.exchangeId)) }
+}
+
 /** Settle one `auth_bypass` round, its host causal arms sent, on the causal kernel's verdict, relayed as is. */
 export function settleAuthBypassRound(
   core: ProveHostCore,
@@ -276,22 +335,24 @@ export function settleAuthBypassRound(
   const { controlExchangeId, probeExchangeId } = verdict
   if (verdict.mintedReach !== null)
     core.onCounter?.('coding_prove.auth_bypass.minted_reach_confirmed')
-  // Each is a hop of the differential, so an over-long round still cites them all.
+  const reach = verdict.mintedReach
+  const support = reach === null ? null : reachSupportOf(factLog, envelope, recorded, reach)
+  // Each is a hop the verdict rests on, so an over-long round still cites them all.
   const anchors = new Set([
     controlExchangeId,
     probeExchangeId,
-    ...(verdict.mintedReach === null
-      ? []
-      : [
-          verdict.mintedReach.protectedReadExchangeId,
-          verdict.mintedReach.postIssuanceAnonControlId,
-        ]),
+    ...(reach === null ? [] : [reach.protectedReadExchangeId, reach.postIssuanceAnonControlId]),
+    ...(support?.anchors ?? []),
   ])
   const cited = boundTerminalReceiptCitations(
     AUTH_BYPASS_ORACLE,
     recorded.map(({ exchangeId, roleTag }) => ({
       exchangeId,
-      rank: anchors.has(exchangeId) ? 'anchor' : roleTag !== undefined ? 'tagged' : 'exploration',
+      rank: anchors.has(exchangeId)
+        ? 'anchor'
+        : roleTag !== undefined || support?.ownerWrites.has(exchangeId)
+          ? 'tagged'
+          : 'exploration',
     })),
   )
   const exchangeIds = cited.kind === 'over_cap' ? [...anchors] : [...cited.exchangeIds]

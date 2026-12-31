@@ -144,8 +144,9 @@ const feedbackTupleOf = (
 }
 
 /**
- * The recorded answers of other workers on exactly the routes of the leads this session follows (its own; every lead for
- * the Root), each distinct one once per conversation. An answer nobody's lead names waits for a lead that does.
+ * The recorded answers of other workers on exactly the routes of the leads this session follows (those it holds, whoever
+ * posted them, and those it posted; every lead for the Root), each distinct one once per conversation. An answer nobody's
+ * lead names waits for a lead that does.
  */
 function unseenWireAnswers(
   { o: { board, role: session, workerId }, readWire }: Pick<TurnBoundaryDeps, 'o' | 'readWire'>,
@@ -164,7 +165,12 @@ function unseenWireAnswers(
   wire.head = board.head
   const followed = board.leads
     .rows()
-    .filter(({ lead }) => session.kind === 'root' || lead.workerId === workerId)
+    .filter(
+      ({ lead, state }) =>
+        session.kind === 'root' ||
+        lead.workerId === workerId ||
+        (state.kind === 'claimed' && state.workerId === workerId),
+    )
   return followed.flatMap(row =>
     board.leads.rowsOnRoute([...wire.pending.values()], row.lead).map(answer => {
       const key = answerKeyOf(answer)

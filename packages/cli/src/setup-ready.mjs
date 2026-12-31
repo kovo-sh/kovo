@@ -135,7 +135,7 @@ export function readyReport(ctx, ready, reader, user) {
             'on this server. Only if the user asks for the dashboard, give them the port-forward command in ' +
             `data.forwardCommand to run on their own computer, then a fresh \`${LOGIN}\` link.`
           : 'Kovo is ready. Next, set up the test accounts and run the first scan in this chat ' +
-            `(start with \`${FIRST_SCAN}\`). No browser opened: the dashboard (${ready.dashboardUrl}) is optional. ` +
+            `(start with \`${FIRST_SCAN}\`). No browser opened. The dashboard is optional. ` +
             `Only if the user asks for it, run \`${LOGIN}\` and give them its one-time sign-in link.`,
         data,
         fixes: firstScan,

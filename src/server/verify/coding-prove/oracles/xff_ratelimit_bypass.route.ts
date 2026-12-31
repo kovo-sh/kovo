@@ -1,7 +1,6 @@
 /** The `xff_ratelimit_bypass` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
@@ -30,4 +29,4 @@ await kovo.control('postSpoofControl', search('203.0.113.7'))`,
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a bound `spoofed` arm (the broker-attested egress differential). */
-export const canSettle: RouteCanSettle = f => unwitnessed(f) && f.boundSlots.has('spoofed')
+export const canSettle: RouteCanSettle = f => f.boundSlots.has('spoofed')

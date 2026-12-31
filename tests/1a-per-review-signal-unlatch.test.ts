@@ -178,6 +178,7 @@ describe('one bound reviewer', () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           restrictionBasis: 'same_entity_read_restricted',
           requirementBasis: 'executable_production_code',
+          effectDataClass: 'metadata',
           citedSpans: [],
         },
         pass.signal,

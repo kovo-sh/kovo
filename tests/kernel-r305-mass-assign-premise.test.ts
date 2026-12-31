@@ -109,6 +109,23 @@ describe('r3-05 mass-assign premise corpus pins (@kernel)', () => {
   })
 })
 
+describe('own primary id corpus pins (@kernel)', () => {
+  const load = (id: string): R305Case =>
+    JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as R305Case
+
+  it('every own-id variant rejects and every foreign-id or non-identity twin confirms', () => {
+    const fp = load('r305-mass-assign-own-id-fp')
+    const tp = load('r305-mass-assign-own-id-cross-tenant-tp')
+    assert.ok(fp.r305Pins.some(p => p.side === 'fp') && tp.r305Pins.length > 0)
+    assert.ok(tp.r305Pins.every(p => p.side === 'tp'))
+    for (const p of [...fp.r305Pins, ...tp.r305Pins]) {
+      const v = evaluateProtocolStateOracle(p as never)
+      assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+    }
+  })
+})
+
 describe('templateMatches (@kernel)', () => {
   it('matches one non-empty segment per template parameter, nothing else', () => {
     assert.equal(templateMatches('/api/pages/{id}', '/api/pages/7'), true)

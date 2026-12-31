@@ -44,6 +44,8 @@ export type OidcOrganizationAsk =
 export type OidcAdmission =
   | { readonly kind: 'admitted'; readonly organization: string | null }
   | { readonly kind: 'no_member' }
+  /** An administrator of the tenant shut the account out. */
+  | { readonly kind: 'blocked' }
 
 /**
  * What an app was given. `audience`: the API its sign-in request named; null when it named none. `organization`: the number of the one
@@ -83,12 +85,35 @@ export interface OidcTokenPlan {
   readonly refreshToken: 'always' | 'once' | 'never'
 }
 
-/** How one provider differs from the others: pure functions of the lab's settings. */
+/** What a client gets for itself, without a user (`grant_type=client_credentials`): a signed access token, or an error. */
+export type OidcServerGrant =
+  | {
+      readonly kind: 'issues'
+      /** Stands for the client itself, so it is no account's. */
+      readonly sub: string
+      readonly scope: string
+      readonly lifetimeSec: number
+      readonly claims: Claims
+    }
+  | {
+      readonly kind: 'refused'
+      readonly status: number
+      readonly error: string
+      readonly description: string
+    }
+
+/** How one provider differs from the others: functions of the lab's settings, and of the accounts where an app may change them. */
 export interface OidcRules {
   /** What its discovery document lists as `scopes_supported`. */
   readonly scopes: readonly string[]
-  /** Reads a sign-in request whose client and return address are known already. */
-  checkRequest(asked: URLSearchParams, isPublic: boolean): OidcRequestCheck
+  /** Whether it answers in a form that posts itself to the app, and so gives an ID token without a code (`ext-oidc-response.ts`). */
+  readonly takesForms: boolean
+  /** Reads a sign-in request whose client and return address are known already. `needsPkce`: nothing else would prove who redeems the code. */
+  checkRequest(asked: URLSearchParams, needsPkce: boolean): OidcRequestCheck
+  /** What the account says of itself now; null: there is none. `registered`: its claims in the provider's own list, or null. */
+  account(sub: string, registered: Claims | null): Claims | null
+  /** Asked for a client that has proved itself; one without a secret is asked for too. */
+  serverGrant(clientId: string, form: URLSearchParams): OidcServerGrant
   /** Asked once the account has proved itself, and again at every token it gets: a code or a renewal ends with the membership. */
   admission(sub: string, asked: OidcOrganizationAsk): OidcAdmission
   /** The rights a renewal asks for, never more than `given`; null when it asks for another API. */
@@ -111,15 +136,23 @@ export interface OidcRules {
 }
 
 /** The rules of the plain issuer, Google and Microsoft: one audience and one list of rights for every sign-in. */
-export function plainOidcRules(access: OidcAccess): OidcRules {
+export function plainOidcRules(access: OidcAccess, takesForms: boolean): OidcRules {
   const { audience, scopes } = access
   return {
     scopes,
+    takesForms,
     checkRequest: asked => ({
       kind: 'asks',
       audience: null,
       organization: { kind: 'none' },
       scope: asked.get('scope') ?? 'openid',
+    }),
+    account: (_sub, registered) => registered,
+    serverGrant: () => ({
+      kind: 'refused',
+      status: 400,
+      error: 'unsupported_grant_type',
+      description: 'grant_type client_credentials is not supported',
     }),
     admission: () => ({ kind: 'admitted', organization: null }),
     renewedScope: given => given.scope,

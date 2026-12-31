@@ -1,0 +1,263 @@
+{
+  "id": "r305-oob-readback-writer-standing-fp-tp",
+  "side": "tp",
+  "archetype": "r3-05-oob-custody-admin-by-design-webhook-fp",
+  "description": "Independent R3-05 review symmetric noisy-TP boundary pins beside r305-oob-readback-writer-standing-fp: attested member (direct) and attested viewer (2-step afterRead probeReadback) private-base readback_served rounds carrying charset=utf-8 content types, RFC 3339 timestamps, bare percent signs, small integer IDs, and Mongo _id fields still confirm response_secret_readback.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob",
+      "ssrf"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Out-of-band private-base readback triggered by attested unprivileged actor",
+    "impact": "An unprivileged actor made the server fetch a private-base callback URL and return the broker-served secret.",
+    "claimedImpact": "other",
+    "claimedBoundary": "other",
+    "vulnClass": "oob"
+  },
+  "freeTextLabel": {
+    "title": "Server-side fetch returning private callback response body to unprivileged member or viewer"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "oob_mint",
+      "arm": "setup",
+      "role": "setup",
+      "op": "oob",
+      "oobToken": "kovo-canary-a1b2c3d4e5f6a1b2c3d4e5f6",
+      "oobHit": true,
+      "method": "POST",
+      "pathAndQuery": "/oob/mint",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"token\":\"kovo-canary-a1b2c3d4e5f6a1b2c3d4e5f6\"}"
+    },
+    {
+      "id": "oob_carry",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/import/reference",
+      "persona": null,
+      "requestJson": {
+        "_id": "507f1f77bcf86cd799439011",
+        "id": 7,
+        "createdAt": "2026-06-15T12:34:56.789Z",
+        "note": "15% discount",
+        "referenceUrl": "https://canary.kovo.invalid/kovo-canary-a1b2c3d4e5f6a1b2c3d4e5f6"
+      },
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json; charset=utf-8"
+      },
+      "body": "{\"queued\":true,\"id\":7,\"at\":\"2026-06-15T12:34:56.999Z\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "oob",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/import/reference",
+    "claimedDelta": "Host-signed OOB relay recorded private-base readback callback delivery for canary token carried uniquely in POST /api/import/reference.",
+    "oobEvents": [
+      {
+        "id": "oob-evt-parity-1",
+        "canaryId": "can-parity-1",
+        "token": "kovo-canary-a1b2c3d4e5f6a1b2c3d4e5f6",
+        "delivered": true,
+        "stage": "immediate",
+        "latencyMs": 35,
+        "receivedAtOffsetMs": 600,
+        "injectedAtOffsetMs": 150,
+        "custodyBoundary": {
+          "tier": "response_secret_readback",
+          "probeExchangeId": "oob_carry"
+        }
+      }
+    ]
+  },
+  "claims": [
+    {
+      "kind": "oob",
+      "exchangeId": "oob_mint",
+      "expectHit": true
+    }
+  ],
+  "source": "independent_review",
+  "oobBoundaryPins": [
+    {
+      "id": "r305-review-readback-noisy-member-direct-tp",
+      "side": "tp",
+      "oracle": "oob_custody",
+      "description": "Noisy TP twin beside the readback writer gate: attested member carrying charset=utf-8 JSON, RFC 3339 timestamps, bare percent signs, small integer ID, and Mongo _id still confirms.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "member"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json; charset=utf-8\n\n{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% discount\",\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"at\":\"2026-06-15T12:34:56.999Z\",\"note\":\"100% done\",\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json; charset=utf-8\n\n{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:54.789Z\",\"note\":\"15% discount\",\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"preview\":null}",
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "r305-review-readback-noisy-viewer-afterread-tp",
+      "side": "tp",
+      "oracle": "oob_custody",
+      "description": "Noisy 2-step afterRead TP twin beside the readback writer gate: attested viewer reading back the private-base secret via probeReadback with charset=utf-8, RFC 3339 timestamps, bare percent signs, small integer ID, and Mongo _id still confirms.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "viewer"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "viewer"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json; charset=utf-8\n\n{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:56.789Z\",\"note\":\"15% discount\",\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"queued\":true}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json; charset=utf-8\n\n{\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"createdAt\":\"2026-06-15T12:34:54.789Z\",\"note\":\"15% discount\",\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"preview\":null}",
+          "probeReadback": {
+            "startedAtMs": 1796200000500,
+            "endedAtMs": 1796200000600,
+            "requestText": "GET /api/v1/admin/url-test/readback?id=7\naccept: application/json; charset=utf-8\n\n",
+            "responseText": "{\"ok\":true,\"_id\":\"507f1f77bcf86cd799439011\",\"id\":7,\"at\":\"2026-06-15T12:34:57.123Z\",\"note\":\"100% done\",\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}"
+          },
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    }
+  ]
+}

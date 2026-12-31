@@ -67,7 +67,15 @@ const proofRequestsSchema = z.discriminatedUnion('kind', [
 export type ProofRequests = z.infer<typeof proofRequestsSchema>
 
 const leadMoveSchema = z.strictObject({
-  kind: z.enum(['posted', 'claimed', 'reopened', 'acquitted', 'routed', 'confirmed']),
+  kind: z.enum([
+    'posted',
+    'claimed',
+    'reopened',
+    'acquitted',
+    'routed',
+    'confirmed',
+    'policy_sealed',
+  ]),
   seq: count,
   route: z.string().nullable(),
 })

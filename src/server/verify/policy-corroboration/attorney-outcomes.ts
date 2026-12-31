@@ -32,6 +32,7 @@ const replyDetailOf = (reply: DefenseAttorneyReply | null): Record<string, unkno
   addressedDenials: reply?.addressedDenials ?? null,
   acquittalGrant: reply?.acquittalGrant ?? null,
   primaryEntity: reply?.primaryEntity ?? null,
+  effectDataClass: reply?.effectDataClass ?? null,
   steelmanDefense: reply?.steelmanDefense ?? null,
   missingFact: reply?.missingFact ?? null,
   citations: reply?.citations ?? null,

@@ -38,6 +38,16 @@ export function blockLines(head, rows, marks, width) {
   return [...wrapWords(head, width), ...(lines.length === 0 ? [] : ['']), ...lines]
 }
 
+/**
+ * The overview in an answer. That the agent has to show it now stands beside it, and not in the message, which is for the user.
+ * @param {string} overview @param {boolean} isNew
+ */
+export const overviewData = (overview, isNew) => ({
+  overview,
+  overviewChanged: isNew,
+  ...(isNew ? { overviewNote: 'Agent: copy data.overview into your reply now.' } : {}),
+})
+
 /** What the last answer with an overview said, in `file`; null: none, or it cannot be read. @param {string} file @returns {any} */
 export function lastShown(file) {
   try {

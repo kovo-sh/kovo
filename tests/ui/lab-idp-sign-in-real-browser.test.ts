@@ -27,7 +27,7 @@ import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts
 import { Store } from '../../src/server/store.ts'
 import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
 import { ACCOUNT, LANDED, signInAt } from '../helpers/form-login-driver.ts'
-import { postForm, startIdpLab, verifiedClaims } from '../helpers/lab-idp-lab.ts'
+import { postForm, selfPostedForm, startIdpLab, verifiedClaims } from '../helpers/lab-idp-lab.ts'
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
 import { formPostIdp, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
 import { withEnv } from '../helpers/with-env.ts'
@@ -383,6 +383,140 @@ test('a browser that signs out at Auth0 is back at the app, and is asked again a
     app.signedIn,
     [ADA, MALLORY, ADA].map(({ email }) => `auth0 ${email}`),
   )
+})
+
+const FORM_POST_AT = {
+  auth0: {
+    ...{ authorize: PROVIDERS.auth0.authorize, token: PROVIDERS.auth0.token, keys: AUTH0_KEYS },
+    asks: { response_type: 'id_token' },
+  },
+  microsoft: {
+    ...{ authorize: PROVIDERS.microsoft.authorize, token: PROVIDERS.microsoft.token },
+    keys: 'https://login.microsoftonline.com/common/discovery/v2.0/keys',
+    asks: { response_type: 'code' },
+  },
+} as const
+
+/**
+ * An app on a lab name that signs in as express-openid-connect does (`lib/transientHandler.js`, `lib/context.js` of 3.4.1): it keeps the
+ * nonce and the state in a `SameSite=None; Secure` cookie and in a second one without either, and takes the answer as a form.
+ * Once somebody is signed in, its page posts the same form again.
+ */
+async function formPostApp(t: TestContext, provider: keyof typeof FORM_POST_AT) {
+  const { authorize, token, keys, asks } = FORM_POST_AT[provider]
+  const got = { cookies: [] as string[], posted: [] as string[], signedIn: [] as string[] }
+  const state = `s-1 "><form action='//elsewhere.test'>&amp;é`
+  const nonce = 'n-1'
+  let lab: IdpLab | null = null
+  const clientOf = (): { clientId: string; clientSecret: string | null } =>
+    provider === 'auth0'
+      ? lab!.auth0!.clients[0]!
+      : lab!.config.providers.find(p => p.kind === provider)!.client
+  const start = (over: Record<string, string> = {}): string =>
+    `${authorize}?${new URLSearchParams({
+      ...{ client_id: clientOf().clientId, redirect_uri: `${origin}/callback`, ...asks },
+      ...{ response_mode: 'form_post', scope: 'openid email', state, nonce, ...over },
+    })}`
+  const kept = Buffer.from(JSON.stringify({ state, nonce })).toString('base64url')
+  const app = await signInFlowApp(t, {
+    'GET /login': () => ({
+      status: 302,
+      headers: {
+        location: start(),
+        'set-cookie': [
+          `auth_verification=${kept}; Path=/; HttpOnly; Secure; SameSite=None`,
+          `_auth_verification=${kept}; Path=/; HttpOnly`,
+        ],
+      },
+    }),
+    'POST /callback': async (req, body) => {
+      const cookies = new Map(
+        (req.headers.cookie ?? '').split('; ').map(pair => pair.split('=', 2) as [string, string]),
+      )
+      got.cookies.push([...cookies.keys()].join(' '))
+      got.posted.push(body)
+      const held = cookies.get('auth_verification') ?? cookies.get('_auth_verification') ?? ''
+      if (held === '') return { status: 400, body: 'no cookie' }
+      const checks = JSON.parse(Buffer.from(held, 'base64url').toString('utf8'))
+      const form = Object.fromEntries(new URLSearchParams(body))
+      if (form['state'] !== checks.state) return { status: 400, body: 'state mismatch' }
+      const idToken =
+        form['id_token'] ??
+        JSON.parse(
+          (
+            await postForm(lab!, token, {
+              ...{ grant_type: 'authorization_code', code: form['code'] ?? '' },
+              ...{ redirect_uri: `${origin}/callback`, client_id: clientOf().clientId },
+              client_secret: clientOf().clientSecret ?? '',
+            })
+          ).body,
+        ).id_token
+      const claims = verifiedClaims(idToken, JSON.parse((await lab!.ask(keys)).body))
+      if (claims['nonce'] !== checks.nonce || claims['aud'] !== clientOf().clientId)
+        return { status: 400, body: 'nonce mismatch' }
+      got.signedIn.push(String(claims['email']))
+      return LANDED
+    },
+    'GET /home': {
+      body: `<form method="post" action="/callback"><input type="hidden" name="state" value="again"></form>
+        <script>fetch('/seen?home').then(() => document.forms[0].submit())</script>`,
+    },
+  })
+  const origin = app.origin.replace('127.0.0.1', 'app-a')
+  const signInTo = provider === 'auth0' ? { auth0: AUTH0_FORM } : { microsoft: ONE_CALLBACK }
+  lab = await startIdpLab(t, { ...signInTo, accounts: [ACCOUNT] }, [origin])
+  return { ...app, origin, got, lab, start, cookie: `_auth_verification=${kept}` }
+}
+const ONE_CALLBACK = { redirectUris: ['/callback'] }
+/** As in the library's own sample: the app has no secret. */
+const AUTH0_FORM = {
+  domain: AUTH0_DOMAIN,
+  clients: [{ name: 'web', ...ONE_CALLBACK, public: true, clientId: 'clientIdFromTheCode' }],
+}
+
+test("the answer of Auth0 and Microsoft comes as a form: it is the one hand-over, and the app's own checks hold", async t => {
+  if (chromiumGap !== null) return t.skip(chromiumGap)
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  const printed: string[] = []
+  t.mock.method(console, 'info', (line: unknown) => void printed.push(String(line)))
+  for (const provider of ['auth0', 'microsoft'] as const) {
+    printed.length = 0
+    const app = await formPostApp(t, provider)
+    const ended = await signInAt(app.origin, { vendorRoutes: app.lab.routes, timeoutMs: 8_000 })
+    assert.ok(!(ended instanceof Error), `${provider}: ${String(ended)}`)
+    assert.deepEqual(app.got.signedIn, [ACCOUNT.email], provider)
+    // The browser keeps the first cookie as `Lax` over plain HTTP, and sends such a one with no form of another site.
+    assert.deepEqual(app.got.cookies, ['_auth_verification'], provider)
+    assert.deepEqual(app.seen, ['home'], 'the page that posts once more was there')
+    assert.deepEqual(app.writes, ['POST /callback'], 'and its form never came')
+    assert.deepEqual(
+      printed.filter(line => line.includes('auth.sign_in_write.refused')),
+      [
+        JSON.stringify({
+          type: 'auth.sign_in_write.refused',
+          request: `POST ${app.origin}/callback`,
+        }),
+      ],
+      'because Kovo refused it',
+    )
+
+    const post = async (body: string) => {
+      const headers = { cookie: app.cookie, 'content-type': 'application/x-www-form-urlencoded' }
+      const at = app.origin.replace('app-a', '127.0.0.1')
+      return await (await fetch(`${at}/callback`, { method: 'POST', headers, body })).text()
+    }
+    const [posted = ''] = app.got.posted
+    const changed = new URLSearchParams(posted)
+    changed.set('state', 'another')
+    assert.match(await post(String(changed)), /state mismatch/)
+    const foreign = await app.lab.ask(app.start({ redirect_uri: 'https://elsewhere.test/cb' }))
+    assert.deepEqual([foreign.status, foreign.location], [400, null])
+    assert.doesNotMatch(foreign.body, /elsewhere/)
+    const bare = await app.lab.ask(app.start({ response_type: 'id_token', nonce: '' }))
+    assert.equal(selfPostedForm(bare).fields['error'], 'invalid_request', 'no nonce')
+    assert.deepEqual(app.got.signedIn, [ACCOUNT.email], 'nobody else was signed in')
+  }
 })
 
 /** The host of the page in {@link signInWithRoutes}, and another one. */

@@ -16,6 +16,7 @@ import {
   isProveWitnessKind,
   PROVE_WITNESS_KINDS,
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveWitnessKind,
@@ -97,6 +98,7 @@ function factsWitnessing(witness: ProveWitnessKind) {
     new Set(),
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
 }
 

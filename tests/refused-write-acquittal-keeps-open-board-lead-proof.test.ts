@@ -45,7 +45,7 @@ describe('a refused write and an open lead on the same operation', () => {
   it('the refused write is one open frontier row, never a post, whatever its worker does next', async t => {
     const s = await scenario(t, 'vulnerable')
     for (let i = 0; i < 2; i += 1) s.board.refuseWrite('w-a', 'PATCH', SHAPE)
-    s.ok('w-a', 'note', 'moving on')
+    s.ok('w-a', 'fact', 'moving on')
     assert.deepEqual(s.board.refusedWrites(), [ROW])
     assert.deepEqual(s.board.states(), [])
     assert.ok(!s.storedPosts().some(body => body.includes('[refused_write')))

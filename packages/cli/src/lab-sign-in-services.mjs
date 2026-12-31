@@ -18,14 +18,16 @@ import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress
 import { HARDENED, listensOn } from './lab-ext.mjs'
 import { FIREBASE } from './lab-firebase.mjs'
 import { programFiles } from './lab-program-files.mjs'
+import { WORKOS } from './lab-workos.mjs'
 
 /**
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {{ path: string, content: string }} ServiceFile
  * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
- * @typedef {{ appHosts: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app under, to which a
- *   mailed link may lead back; `signIn`: whether the lab has a sign-in provider of its own too
+ * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app
+ *   under, to which a mailed link may lead back; `appOrigins`: where it opens the app itself, one for each it may turn out to be;
+ *   `signIn`: whether the lab has a sign-in provider of its own too
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
  * @typedef {{ networks: string[], aliasOf: (name: string) => string }} LabNames `networks`: the keys of the lab's networks; `aliasOf`: a
@@ -54,6 +56,7 @@ import { programFiles } from './lab-program-files.mjs'
  *   product: string,
  *   read: (repo: string) => { kind: 'off' } | { kind: 'invalid', reason: string } | On,
  *   alsoReads: (on: On) => { what: string, text: string }[],
+ *   makeKeys: (on: On) => void,
  *   service: string,
  *   volume: string,
  *   program: string[],
@@ -72,6 +75,7 @@ import { programFiles } from './lab-program-files.mjs'
  *   `product`: "the app signs in with ...";
  *   `read`: the block, checked. `on.block` is what of it the service is started from;
  *   `alsoReads`: files of the repo that count as a part of the block;
+ *   `makeKeys`: puts what the app and the service share into `.kovo/.env`, once, before Compose reads that file;
  *   `program`: what the service runs and imports, from `assets/`;
  *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
  *   `appFolders`: folders of its volume that every service of the lab file finds read-only `at` a path;
@@ -86,7 +90,7 @@ import { programFiles } from './lab-program-files.mjs'
  * An entry's module leads back to this one, so whoever needs an entry by itself imports this module before it.
  * @type {SignInService<any>[]}
  */
-export const SIGN_IN_SERVICES = [FIREBASE]
+export const SIGN_IN_SERVICES = [FIREBASE, WORKOS]
 
 /**
  * Every container the services may run in a lab. A function, like {@link signInVolumes}: `lab-egress.mjs` and this module import each other.
@@ -148,6 +152,11 @@ export function readSignInServices(repo) {
     services.push({ entry, on })
   }
   return { kind: 'read', services }
+}
+
+/** Make what the services and the app share, before the lab file is read. @param {ServiceOn[]} services */
+export function makeServiceKeys(services) {
+  for (const { entry, on } of services) entry.makeKeys(on)
 }
 
 /**

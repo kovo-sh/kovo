@@ -185,6 +185,8 @@ export const FIREBASE = Object.freeze({
   product: 'Firebase',
   read: readLabFirebase,
   alsoReads: ({ firestore }) => (firestore.kind === 'on' ? [{ what: `its rules file ${firestore.rulesFile}`, text: firestore.rules }] : []),
+  // Its own are in its volume, and the web key is the app's.
+  makeKeys: () => {},
   service: FIREBASE_SERVICE,
   volume: FIREBASE_VOLUME,
   program: ['lab-firebase', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],

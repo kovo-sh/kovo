@@ -1,5 +1,5 @@
 /**
- * No static ratchet / kernel fast guard / pre-R3-05 check runs on a host whose compute-pool registry parks `local`
+ * No static ratchet / kernel fast guard check runs on a host whose compute-pool registry parks `local`
  * (pre-enqueue-static-ratchets `localHeavyDeferral`): each entry point defers (inconclusive / fault / exit 75) without
  * spawning anything, and the pool-off override (`KOVO_POOL_OFF=1`) never re-opens it. A placed pool node
  * (`KOVO_POOL_REMOTE=1`) still runs.
@@ -11,7 +11,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 
-import { runPreR305StaticGate } from '../scripts/lib/kovo-dispatch-pre-r305-static-gate.mts'
 import { conclusive } from '../scripts/lib/merge-infra-verdict.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import {
@@ -107,19 +106,6 @@ test('runKernelFastGuard on a parked host: spawns nothing, fault', t => {
     return { status: 0, stdout: '', stderr: '', pid: 0, output: [], signal: null }
   }) as unknown as Parameters<typeof runKernelFastGuard>[3]
   const v = runKernelFastGuard(wt, 'main', hostEnv(), spawn)
-  assert.equal(spawned, 0)
-  assert.equal(v.kind, 'fault')
-  assert.match(v.kind === 'fault' ? v.detail : '', TAG)
-})
-
-test('runPreR305StaticGate on a parked host: spawns nothing, fault', async t => {
-  const wt = gateTree(t)
-  let spawned = 0
-  const spawn = ((...args: unknown[]) => {
-    spawned++
-    throw new Error(`unexpected spawn ${JSON.stringify(args[1])}`)
-  }) as unknown as Parameters<typeof runPreR305StaticGate>[3]
-  const v = await runPreR305StaticGate(wt, 'main', hostEnv(), spawn)
   assert.equal(spawned, 0)
   assert.equal(v.kind, 'fault')
   assert.match(v.kind === 'fault' ? v.detail : '', TAG)

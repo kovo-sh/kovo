@@ -254,6 +254,7 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
           headers: { authorization: 'Bearer alice-oob-token' },
           tenant: 't-a',
           role: 'member',
+          privilege: 'member',
         },
       },
       canaryBroker: broker,
@@ -294,11 +295,10 @@ describe('2-round seam threads the round receipts OOB ids into the persisted rec
       cited,
       'persisted oobEventIds == kernel-cited round ids',
     )
-    // Host-resolved actor of the decisive probe: the in-process cell declares alice's role label but no grant
-    // `privilege`, so the bearer-authenticated probe is `unattested` (ambiguity fails closed to PR:L), never the
-    // anonymous PR:N tier. The attested-privilege projection (`requiredRole`) is pinned over a real fact log above.
-    assert.equal(row.receipt.actorTier, 'unattested', JSON.stringify(row.receipt))
-    assert.equal(row.receipt.requiredRole, undefined)
+    // Host-resolved actor of the decisive probe: the cell grants alice an attested member `privilege` (an unattested
+    // writer's readback never confirms), so the probe is `low_privilege` at PR:L, never the anonymous PR:N tier.
+    assert.equal(row.receipt.actorTier, 'low_privilege', JSON.stringify(row.receipt))
+    assert.equal(row.receipt.requiredRole, 'member')
     const cvss = confirmedCvssOf({
       kind: 'single_hop',
       vulnClass: String(round['vulnClass']),

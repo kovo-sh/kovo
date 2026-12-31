@@ -22,6 +22,18 @@ export function hopPersonaHeaders<H extends Record<string, string> | undefined>(
 }
 
 /**
+ * The held persona headers a document load left out when it carries no persona credential at all; empty on any other hop.
+ * Its answer then says nothing about the persona's session, whatever cookies the jar added.
+ */
+export function withheldPersonaHeaders(
+  req: Pick<BrokerHttpRequest, 'egress'>,
+  held: Record<string, string> | undefined,
+): readonly string[] {
+  if (Object.keys(hopPersonaHeaders(req, held) ?? {}).length > 0) return []
+  return Object.keys(held ?? {}).map(name => name.toLowerCase())
+}
+
+/**
  * Whether the hop speaks for its persona. A document that lost its only persona header still does when the persona's
  * session jar holds a cookie, so the vetoes on that account's own writes keep judging it. With neither it is a
  * signed-out load, and its refusal never asks for a new sign-in.

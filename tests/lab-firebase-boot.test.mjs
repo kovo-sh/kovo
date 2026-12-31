@@ -129,7 +129,9 @@ function firebaseLab(t, block = BLOCK) {
         return ok(JSON.stringify(typeof report === 'function' ? await report() : report))
       }
       if (cmd.startsWith('ps -q --filter'))
-        return ok(/=kovo-(firebase|firestore|mimic)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n')
+        return ok(
+          /=kovo-(firebase|firestore|mimic|workos)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n',
+        )
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
@@ -164,7 +166,7 @@ function firebaseLab(t, block = BLOCK) {
     return labRestore(clock, input)
   }
   const writeRules = text => writeFileSync(join(repo, 'firestore.rules'), text)
-  return { state, web, write, writeLab, writeRules, boot, restore }
+  return { repo, state, web, write, writeLab, writeRules, boot, restore }
 }
 
 test("a boot and a restart check the service, and Kovo's browsers get its hosts", async t => {
@@ -323,6 +325,44 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   }
   write(BLOCK)
   assert.equal((await boot()).kind, 'ready')
+})
+
+test("a lab with WorkOS makes its key, sends the app's paths to the service, and never runs with another key", async t => {
+  const { repo, state, web, writeLab, boot, restore } = firebaseLab(t)
+  const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }]
+  writeLab({ workos: { redirectUris: ['/callback'], accounts } })
+  const booted = await boot()
+  const key = /^KOVO_WORKOS_API_KEY="?([^"\n]+)/m.exec(
+    readFileSync(join(repo, '.kovo', '.env'), 'utf8'),
+  )[1]
+  web.environment = { WORKOS_API_KEY: key }
+  for (const ready of [booted, await restore()]) {
+    assert.equal(ready.kind, 'ready', JSON.stringify(ready))
+    assert.equal(ready.vendors.at(-1).vendor, 'workos')
+    assert.equal(ready.credentialChecks.at(-1).service, 'WorkOS sign-in')
+    assert.ok(![key, 'lab-ada'].some(secret => JSON.stringify(ready).includes(secret)))
+  }
+  const { configs } = readOverride(state.overrides[0])
+  const settings = JSON.parse(configs['kovo-workos-workos-settings.json'].content)
+  assert.equal(settings.apiKey, key)
+  assert.deepEqual(settings.redirectUris, [`${booted.origin}/callback`])
+  const hosts = state.rpc.registerLabVendorRoutes.routes.hosts
+  assert.deepEqual(
+    hosts.map(({ host, vendor }) => [host, vendor]),
+    [['api.workos.com', 'workos']],
+  )
+
+  web.environment = { WORKOS_API_KEY: 'sk_test_of_the_user' }
+  for (const start of [boot, restore]) {
+    const refused = await start()
+    assert.deepEqual(
+      [refused.kind, refused.stage, refused.fixBy],
+      ['failed', 'validate', 'compose_file'],
+    )
+    assert.match(refused.hint, /web sets WORKOS_API_KEY to another key/)
+    assert.ok(!JSON.stringify(refused).includes('sk_test_of_the_user'))
+    assert.ok(!state.verbs.includes('up'))
+  }
 })
 
 test('a second sign-in service boots and restarts beside Firebase or alone, unless both answer for one host', async t => {

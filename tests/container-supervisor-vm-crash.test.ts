@@ -351,14 +351,15 @@ describe('recovery signals only a verified carrier of the token', () => {
   })
 })
 
+/** Ends once its parent is gone, so a test killed at its time limit leaves none behind. */
+const STAND_IN_VM =
+  "const p = process.ppid; setInterval(() => process.ppid === p || process.exit(), 500); console.log('up')"
+
 /** A detached stand-in VM whose command line carries `marker`. */
 async function spawnVm(teardown: AsyncDisposableStack, marker: string) {
-  const { child } = spawnDisposable(
-    teardown,
-    process.execPath,
-    ['-e', "console.log('up'); setInterval(() => {}, 1000)", marker],
-    { stdio: ['ignore', 'pipe', 'ignore'] },
-  )
+  const { child } = spawnDisposable(teardown, process.execPath, ['-e', STAND_IN_VM, marker], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
   assert.ok(child.stdout)
   const closed = once(child, 'close')
   await once(child.stdout, 'data')

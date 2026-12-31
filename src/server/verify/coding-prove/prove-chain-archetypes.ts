@@ -92,19 +92,14 @@ export function chainCallerClassesOf(
       ? ({ kind: 'unresolved', why: 'the universal round named no candidate oracle' } as const)
       : ({ kind: 'universal', callers: [...byClass.values()], candidates } as const)
   }
-  switch (witness?.kind) {
-    case 'settled':
-      return universal([witness.oracle], witness.candidates)
-    case 'unconfirmed':
-      return universal(witness.candidates, witness.candidates)
-    case 'ambiguous':
-      return { kind: 'unresolved', why: 'the universal single-hop settlement was ambiguous' }
-    case 'no_candidate':
-    case undefined:
-      return { kind: 'unresolved', why: 'the universal round named no candidate oracle' }
-    default:
-      return assertNever(witness, 'universal settlement witness')
-  }
+  if (witness?.kind === 'settled')
+    return universal(
+      [witness.oracle, ...witness.alsoConfirmed.map(c => c.oracle)],
+      witness.candidates,
+    )
+  if (witness?.kind === 'unconfirmed') return universal(witness.candidates, witness.candidates)
+  // No candidate, or confirmations the settlement withheld: the round stands on no oracle's class.
+  return { kind: 'unresolved', why: 'the universal round settled under no one oracle' }
 }
 
 /**

@@ -39,6 +39,7 @@ import {
   settleChainReceipt,
 } from '../src/server/verify/coding-prove/prove-chain-settlement.ts'
 import type { BuildableChainEdge } from '../src/server/verify/coding-prove/prove-chain-types.ts'
+import { confirmedOraclesOf } from '../src/server/verify/coding-prove/prove-confirmed-claims.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
@@ -47,6 +48,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import { settledProofRounds } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundExecutionResult } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -221,7 +223,7 @@ describe('P8A universal terminal class', () => {
     await runChain(h, 'alice')
     const single: RoundExecutionResult = {
       ...REJECTED,
-      witness: { kind: 'unconfirmed', candidates: ['bfla'], rejects: [] },
+      witness: { kind: 'unconfirmed', candidates: ['bfla'], rejects: [], scopedVetoes: [] },
     }
     const out = settleChainReceipt(h.core, h.state, single, 'universal')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
@@ -233,9 +235,60 @@ describe('P8A universal terminal class', () => {
     assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'bfla',
+      alsoConfirmed: [],
+      markedProbeId: null,
       candidates: ['bfla'],
       unsettled: [],
     })
+  })
+
+  /** A universal single-hop set that confirmed `query_differential` first and `bfla` second. */
+  const confirmedSet = (round: number): RoundExecutionResult => {
+    const confirmed = (oracle: string, path: string): RoundExecutionResult => ({
+      confirmed: true,
+      reasonCode: 'kernel_confirmed',
+      pathTemplate: path,
+      receipt: { oracle, exchangeIds: [`${oracle}:r${round}`] },
+    })
+    return {
+      ...confirmed('query_differential', '/search'),
+      witness: {
+        kind: 'settled',
+        oracle: 'query_differential',
+        alsoConfirmed: [{ oracle: 'bfla', result: confirmed('bfla', '/act') }],
+        markedProbeId: null,
+        candidates: ['query_differential', 'bfla'],
+        unsettled: [],
+      },
+    }
+  }
+
+  it('TP twin: a composite of a later confirmation keeps every single-hop one in both rounds', async () => {
+    const settleRound = async (round: number) => {
+      const h = harness('denied')
+      await runChain(h, 'alice')
+      const out = settleChainReceipt(h.core, h.state, confirmedSet(round), 'universal')
+      assert.ok(confirmedChainCompositeOf(out.receipt ?? null), h.counters.join(','))
+      assert.equal(out.pathTemplate, '/act', "the composite names its own oracle's path")
+      return out
+    }
+    const rounds = { r1: await settleRound(1), r2: await settleRound(2) }
+    const { r1, r2 } = settledProofRounds('universal', rounds, () => undefined)
+    for (const [i, r] of [r1, r2].entries()) {
+      assert.deepEqual(confirmedOraclesOf('universal', r), ['bfla', 'query_differential', 'bfla'])
+      assert.ok(confirmedChainCompositeOf(r.receipt ?? null))
+      assert.ok(r.witness?.kind === 'settled')
+      const [first] = r.witness.alsoConfirmed
+      assert.equal(first?.result.pathTemplate, '/search')
+      assert.deepEqual(first?.result.receipt?.['exchangeIds'], [`query_differential:r${i + 1}`])
+    }
+  })
+
+  it('clean twin: a chain the kernel rejects adds nothing to the confirmed set (0 FP)', async () => {
+    const h = harness('served')
+    await runChain(h, 'alice')
+    const single = confirmedSet(1)
+    assert.equal(settleChainReceipt(h.core, h.state, single, 'universal'), single)
   })
 
   it('a universal round naming no candidate oracle refuses before the kernel', async () => {

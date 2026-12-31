@@ -15,7 +15,7 @@ import { ECON_CONSERVATION_ROWS } from '../oracle-spec-v8-rows.ts'
 import type { ECON_CONTROL_READBACK_ROLES, ECON_READBACK_ROLES } from '../prove-econ-slot-roles.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
-import { minted, unwitnessed, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
+import { minted, type SealedRoundFacts } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'origin_bound' },
@@ -94,4 +94,4 @@ function readbackWindow(f: SealedRoundFacts): boolean {
 }
 
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) && (raceTwins(f) || (f.twinKind === 'none' && readbackWindow(f)))
+  raceTwins(f) || (f.twinKind === 'none' && readbackWindow(f))

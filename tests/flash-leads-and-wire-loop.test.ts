@@ -91,7 +91,7 @@ describe('D1–D7 lead pipeline', () => {
       ledger: { sourceRoutes: new SourceRouteSink() },
     })
     emitter.finalReply('orders handler skips the owner check')
-    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 0)
+    assert.equal(emitter.runBoardCommand(['note', 'later'], undefined).exitCode, 2)
     assert.deepEqual(
       durable.map(l => [l.source, l.mode]),
       [['final_reply', 'child']],

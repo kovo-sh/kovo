@@ -2,6 +2,7 @@
  * Pure request / response readers of the `self_role_grant` oracle over the sealed custody view: decoded bodies, operation
  * and target identity, parameter planes and served objects. Every reader fails closed on a cut, lossy or ambiguous wire.
  */
+import { multipartBoundaryOf } from '../../../protocol/multipart-envelope.ts'
 import {
   boundedCanonicalEqual,
   boundedCanonicalJson,
@@ -19,7 +20,12 @@ import {
 } from '../../support/evidence-binding.ts'
 import { repeatsJsonKey } from '../../support/json-leaves.ts'
 import { sealedResponseJsonReadings } from '../../support/principal-planes.ts'
-import { credentialHeaderEntries, nonCredHeadersMatch } from '../../support/request-credentials.ts'
+import {
+  credentialHeaderEntries,
+  isMaskedWireValue,
+  nonCredHeadersMatch,
+} from '../../support/request-credentials.ts'
+import { textMultipartOf } from '../../support/request-plane-diffs.ts'
 import { isMethodOverridden } from '../../support/tenancy-visibility-helpers.ts'
 import type { Fx, ParamPlaneRejectCode, Path, V } from './types.ts'
 
@@ -52,6 +58,54 @@ export const requestJsonOf = (v: V, f: Fx): unknown => {
   const b = v.requestPayload(f)
   return b.kind === 'wire' ? b.json : undefined
 }
+/** The form type `x` declares, with the header value as sent (`null`: another type, none, or a repeated header). */
+function formTypeOf(
+  x: Fx,
+): { readonly kind: 'urlencoded' | 'multipart'; readonly type: string } | null {
+  const types = Object.entries(x.requestHeaders).filter(
+    ([k]) => k.trim().toLowerCase() === 'content-type',
+  )
+  const type = types.length === 1 && typeof types[0]![1] === 'string' ? types[0]![1] : ''
+  const essence = (type.split(';', 1)[0] ?? '').trim().toLowerCase()
+  if (essence === 'application/x-www-form-urlencoded') return { kind: 'urlencoded', type }
+  return essence === 'multipart/form-data' ? { kind: 'multipart', type } : null
+}
+/** A strict text-only multipart body as one param plane (`null`: a file part, or framing servers read differently). */
+function multipartPlane(type: string, text: string): UrlencodedPlaneReading | null {
+  const close = `--${multipartBoundaryOf(type, undefined) ?? ''}--`
+  // The shared reader refuses an envelope of zero parts, which is how a client sends a form without fields.
+  if (close.length > 4 && (text === close || text === `${close}\r\n`))
+    return { kind: 'pairs', pairs: [] }
+  const form = textMultipartOf(type, text)
+  return form && { kind: 'pairs', pairs: form.parts.map(p => [p.name, p.value] as const) }
+}
+/**
+ * The fields `x`'s body writes: its JSON document, or the flat record of a urlencoded / multipart form (values are the
+ * decoded text). `undefined` when the body has no single reading: a repeated field name (in any case), a malformed
+ * escape, a masked value, a file part or an unobservable body.
+ */
+export function requestFieldsOf(v: V, x: Fx): unknown {
+  const form = formTypeOf(x)
+  if (form === null) return requestJsonOf(v, x)
+  const b = v.requestPayload(x)
+  if (b.kind === 'lossy' || b.kind === 'unobserved') return undefined
+  const text = b.kind === 'wire' ? b.text : ''
+  const plane =
+    form.kind === 'urlencoded'
+      ? decodeUrlencodedPlane(text, 'form')
+      : multipartPlane(form.type, text)
+  if (plane?.kind !== 'pairs' || plane.pairs.some(([, value]) => isMaskedWireValue(value)))
+    return undefined
+  const names = new Set(plane.pairs.map(([k]) => k.toLowerCase()))
+  // `fromEntries` defines own properties, so a `__proto__` field stays data.
+  return names.size === plane.pairs.length ? Object.fromEntries(plane.pairs) : undefined
+}
+/** `written` is how `x`'s body spells the JSON scalar `value`: the same JSON, or in a form its text. */
+export const spells = (x: Fx, written: unknown, value: unknown): boolean =>
+  sameJson(written, value) ||
+  (formTypeOf(x) !== null &&
+    (typeof value === 'boolean' || Number.isSafeInteger(value)) &&
+    written === canon(value))
 /** Bounded canonical JSON (`null` when absent or past a walk ceiling: QA-4C9322568 n6, never a `'jnull'` key). */
 export const canon = (v: unknown, tag = ''): string | null => {
   const c = v === undefined ? null : boundedCanonicalJson(v)
@@ -79,6 +133,16 @@ export const sameSkeleton = (v: V, a: Fx, b: Fx): boolean =>
 /** Decoded operations provably differ (an opaque / unobserved decode never counts as distinct). */
 export const distinctOperation = (v: V, a: Fx, b: Fx): boolean =>
   operationGap(v, a, b) === 'operation_unbound'
+/**
+ * `x`'s decoded operation provably differs from `m`'s even when a server overrides `x`'s verb with `m`'s: `x` is decoded as
+ * if sent with `m`'s method. An opaque / unobserved decode never counts as distinct.
+ */
+export const distinctUnderVerbOf = (v: V, m: Fx, x: Fx): boolean => {
+  const [rm, rx] = [v.recordedRequest(m), v.recordedRequest(x)]
+  if (rm === null || rx === null) return false
+  const overridden = operationRequirement(rm, { ...rx, method: rm.method })
+  return operationBindingSuffix(bindEvidence([overridden])) === 'operation_unbound'
+}
 /** `f`'s response JSON through the one sealed reader: the wire text's value, else the only record kept (`undefined`: none). */
 const sealedJson = (f: Fx): unknown => {
   const sealed = sealedResponseJsonReadings(f)
@@ -115,7 +179,8 @@ function paramPlanes(
   x: Fx,
 ): {
   readonly query: readonly UrlencodedPlaneReading[]
-  readonly bodyPlanes: readonly UrlencodedPlaneReading[]
+  /** `null`: a multipart body with no single reading. */
+  readonly bodyPlanes: readonly UrlencodedPlaneReading[] | null
 } {
   const b = v.requestPayload(x),
     pq = x.pathAndQuery.split('#', 1)[0]!,
@@ -134,6 +199,11 @@ function paramPlanes(
     ])
   }
   const query = allReadings(qi === -1 ? '' : pq.slice(qi + 1))
+  const form = formTypeOf(x)
+  if (form?.kind === 'multipart' && b.kind === 'wire') {
+    const plane = multipartPlane(form.type, b.text)
+    return { query, bodyPlanes: plane && [plane] }
+  }
   const isFormHeader = Object.entries(x.requestHeaders).some(
     ([k, val]) =>
       k.trim().toLowerCase() === 'content-type' &&
@@ -173,6 +243,7 @@ export function paramPlaneError(v: V, x: Fx): ParamPlaneRejectCode | null {
     }
     return keys
   }
+  if (bodyPlanes === null) return 'premise_param_plane_body_unobserved'
   const qKeys = collectKeys(query)
   if (typeof qKeys === 'string') return qKeys
   const bKeys = collectKeys(bodyPlanes)
@@ -216,6 +287,7 @@ export function verbUnknowable(v: V, x: Fx): boolean {
   const b = v.requestPayload(x)
   if (b.kind === 'lossy' || b.kind === 'unobserved' || isMethodOverridden(x)) return true
   const { query, bodyPlanes } = paramPlanes(v, x)
+  if (bodyPlanes === null) return true
   const carries = (r: UrlencodedPlaneReading): boolean =>
     r.kind !== 'pairs' || r.pairs.some(([k]) => k.trim().toLowerCase() === '_method')
   const json = requestJsonOf(v, x)

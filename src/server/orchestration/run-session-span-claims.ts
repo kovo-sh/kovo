@@ -45,11 +45,12 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
   SPAN_CLAIM_TOOL_NAME,
-  SPAN_CLAIM_TOOLS,
   spanClaimPromptOf,
+  spanClaimToolsOf,
   type SpanClaimCheckEnd,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
+  type SpanClaimTools,
 } from '../verify/policy-corroboration/span-claim-check.ts'
 import {
   QUOTE_SOURCE_RULE,
@@ -62,19 +63,20 @@ import {
 import { orLimitEnd } from './review-failure.ts'
 
 /** The pi-ai `Tool` shapes the turn driver declares (`{ name, description, parameters }`). */
-type SpanClaimPiTools = (typeof SPAN_CLAIM_TOOLS)[number][]
+type SpanClaimPiTools = SpanClaimTools[number][]
 
-const SPAN_CLAIM_TOOL_DEFS: readonly SwarmLlmToolDef[] = SPAN_CLAIM_TOOLS.map(
-  ({ name, description, parameters }) => ({
+const toolDefsOf = (tools: SpanClaimTools): readonly SwarmLlmToolDef[] =>
+  tools.map(({ name, description, parameters }) => ({
     type: 'function',
     function: { name, description, parameters },
-  }),
-)
+  }))
 
 /** What one check starts from: a system prompt and one user message (fresh context). */
 export interface SpanClaimMessages {
   readonly system: string
   readonly user: string
+  /** What the check may call (`spanClaimToolsOf`). */
+  readonly tools: SpanClaimTools
   /** The evidence texts a reported contradiction must quote (`quotableTextsOf`): read by the host, never sent. */
   readonly quotable: () => readonly string[]
 }
@@ -94,6 +96,7 @@ export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
   return {
     system: SPAN_CLAIM_SYSTEM_PROMPT,
     user,
+    tools: spanClaimToolsOf(input.effectDataClass),
     quotable: () => quotableTextsOf(input.citedSpans, probeJson),
   }
 }
@@ -253,7 +256,7 @@ function openReads(context: FactCheckToolContext, openingBytes: number) {
 
 /**
  * The live check over a per-call LLM port factory (`llmOf` builds the port with the turn driver declaring
- * exactly `SPAN_CLAIM_TOOLS`, cancelled by the call's signal). `messagesOf` states the claims, and `contextOf` names what the
+ * exactly the tools of the messages, cancelled by the call's signal). `messagesOf` states the claims, and `contextOf` names what the
  * check's reads are served from.
  */
 export function liveSpanClaimCheckOf<Input>(
@@ -275,13 +278,14 @@ export function liveSpanClaimCheckOf<Input>(
     watch: FactCheckWatch,
   ): Promise<Reply> => {
     const { system, user } = opening
-    const llm = llmOf([...SPAN_CLAIM_TOOLS], signal)
+    const llm = llmOf([...opening.tools], signal)
+    const tools = toolDefsOf(opening.tools)
     const id = conversationIdOf(opening)
     const messages: SwarmLlmMessage[] = [
       { role: 'system', content: system },
       { role: 'user', content: user },
     ]
-    const reads = openReads(context, bytesOf([messages, SPAN_CLAIM_TOOL_DEFS]))
+    const reads = openReads(context, bytesOf([messages, tools]))
     const quotable = (): readonly string[] => [...opening.quotable(), ...reads.texts]
     for (let turn = 0; ; turn += 1) {
       const [first, ...later] = reads.records
@@ -290,7 +294,7 @@ export function liveSpanClaimCheckOf<Input>(
         () =>
           llm.complete({
             messages: [...messages],
-            tools: SPAN_CLAIM_TOOL_DEFS,
+            tools,
             toolChoice: 'required',
             conversation: { id, turn },
             signal,

@@ -109,7 +109,12 @@ async function route(
 }
 
 const PERSONAS = {
-  member: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer member-token-1' } },
+  member: {
+    tenant: 't1',
+    role: 'member',
+    privilege: 'member',
+    headers: { authorization: 'Bearer member-token-1' },
+  },
 } as const
 
 let broker: CanaryBroker

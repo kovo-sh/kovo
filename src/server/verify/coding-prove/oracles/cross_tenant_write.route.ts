@@ -1,7 +1,7 @@
 /** The `cross_tenant_write` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   egressExfilClaimOf,
   hasExclusiveNonAuthzMint,
@@ -11,8 +11,6 @@ import {
   singleTenantRound,
   soleArm,
   type SealedRoundFacts,
-  unwitnessed,
-  witnessedOnly,
 } from '../prove-sealed-round-facts.ts'
 
 const FK_LEAF_PATH = p(
@@ -75,15 +73,20 @@ await kovo.users.anon.fetch(item)`,
   sealedAs: 'tenancy_canary',
 }
 
+/** The round names the probe body leaf that carries the other tenant's foreign key. */
+const namesForeignKey = (f: SealedRoundFacts): boolean => f.paramNames.has('fkLeafPath')
+
+/** The probe's own operation is judged: a foreign or equal-rank owner acted, and the round claims no egress. */
+const claimsOperation = (f: SealedRoundFacts): boolean =>
+  !singleTenantRound(f) && egressExfilClaimOf(f) === null
+
 /**
  * Universal `kovo-run --prove` candidate (auto): a state-changing probe (a `DELETE` settles in mode `delete`) in a round
- * with a foreign-tenant actor or an equal-rank same-tenant object owner; `witness: { kind: 'secondary_fk' }` opts in a
- * shared-FK write. A round whose mints name a non-AuthZ claim alone is never one, nor is an unwitnessed one making an
- * `egress_exfil` claim (`egressExfilClaimOf`).
+ * with a foreign-tenant actor or an equal-rank same-tenant object owner, or one naming its `fkLeafPath`. A round whose
+ * mints name a non-AuthZ claim alone is never one.
  */
 export const canSettle: RouteCanSettle = f =>
-  ((unwitnessed(f) && !singleTenantRound(f) && egressExfilClaimOf(f) === null) ||
-    witnessedOnly(f, 'secondary_fk')) &&
+  (claimsOperation(f) || namesForeignKey(f)) &&
   !hasExclusiveNonAuthzMint(f) &&
   singleProbe(f)?.read === false
 
@@ -103,9 +106,16 @@ function readsOwnCopy(f: SealedRoundFacts): boolean {
   )
 }
 
-/** The declared shared-FK witness, then the probe's own operation: an HTTP `DELETE`, or a copy the prober read back. */
-export const selectMode: RouteSelectMode = f => {
-  if (witnessedOnly(f, 'secondary_fk')) return 'secondary_fk_write'
-  if (probeOperationOf(f) === 'delete') return 'delete'
-  return readsOwnCopy(f) ? 'derived_copy' : null
+/** The probe's own operation (an HTTP `DELETE`, a copy the prober read back, else a write), and its named foreign key. */
+export const admitModes: RouteAdmitModes = f => {
+  const operation =
+    probeOperationOf(f) === 'delete' ? 'delete' : readsOwnCopy(f) ? 'derived_copy' : null
+  return [
+    ...(claimsOperation(f) || !namesForeignKey(f)
+      ? [{ mode: operation, phase: 'mutates_target' } as const]
+      : []),
+    ...(namesForeignKey(f)
+      ? [{ mode: 'secondary_fk_write', phase: 'mutates_target' } as const]
+      : []),
+  ]
 }

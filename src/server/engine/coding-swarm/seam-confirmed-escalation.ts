@@ -143,6 +143,8 @@ export function createConfirmedEscalation(deps: ConfirmedEscalationDeps): Confir
     const receiptId = outcome.receiptId
     if (!outcome.confirmed || receiptId === undefined || receiptId.length === 0) return outcome
     confirmed.add(receiptId)
+    for (const c of outcome.additionalConfirmations ?? [])
+      if (c.receiptId !== undefined) confirmed.add(c.receiptId)
     if ((input.parentReceiptIds ?? []).length > 0) deps.bump('finding.chain_promoted')
     deps.bump('coding_prove.confirm_escalation_attached')
     return { ...outcome, escalation: escalationOf(outcome, receiptId) }

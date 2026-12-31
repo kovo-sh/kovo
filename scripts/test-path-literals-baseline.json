@@ -14,7 +14,6 @@
     "scripts/lib/kernel-review-prompts.mts": 4,
     "scripts/lib/kovo-dispatch-dag-lease.mjs": 3,
     "scripts/lib/kovo-dispatch-gate-repair.mts": 1,
-    "scripts/lib/kovo-dispatch-pre-r305-static-gate.mts": 1,
     "scripts/lib/merge-train-regen-registry.mts": 3,
     "scripts/lib/post-merge-full-sweep.mts": 2,
     "scripts/lib/pre-enqueue-guard-suites.mts": 5,

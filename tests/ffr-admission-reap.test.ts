@@ -48,6 +48,7 @@ import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
 import { wholeInspect } from './helpers/whole-inspect.ts'
 import { bareRefusal } from './helpers/bare-refusal.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 import { FRESH_STATE } from './helpers/fork-db-ports.ts'
 
 const RUN = 'run-ffr'
@@ -448,16 +449,17 @@ test('a run disposed after an abort in mid-launch leaves 0 containers, volumes a
 })
 
 test('fork health waits never touch the boot facts: the target keeps its row past any number of forks', async t => {
-  t.mock.method(globalThis, 'fetch', async () => new Response('ok'))
-  const target = 'http://target.app-a.example'
+  // Real servers on this computer: a health request connects to the address it looked up, past the global `fetch`.
+  const servers = await Promise.all(
+    Array.from({ length: ORIGIN_RECOVERY_PROBE_BUDGETS.bootFactsMaxEntries + 2 }, () =>
+      listenDisposable(t, (_req, res) => void res.end('ok')),
+    ),
+  )
+  const [target = '', ...origins] = servers.map(server => server.origin)
   await waitForHealthCheck(target, '/readyz', 1_000, { kind: 'target', startedAtMs: Date.now() })
   const facts = originBootFactsOf(target)
   assert.equal(facts?.healthPath, '/readyz')
   const docker: DockerRunner = async () => assert.fail('the fork answered before its first poll')
-  const origins = Array.from(
-    { length: ORIGIN_RECOVERY_PROBE_BUDGETS.bootFactsMaxEntries + 1 },
-    (_, at) => `http://127.0.0.1:${20_000 + at}`,
-  )
   for (const origin of origins) {
     const wait = { origin, healthPath: '/', timeoutMs: 1_000, containerName: 'kovo-lab-fork-a' }
     await waitForForkHealthOrExit(docker, wait, signal())

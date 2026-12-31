@@ -393,7 +393,7 @@ describe('non-authz 10-class twins: timing / oob / browser (@kernel)', () => {
           endedAtMs,
           observedUntilMs: Date.now(),
           oobHits,
-          carrierWriterPrivilege: null,
+          carrierWriterPrivilege: 'member',
         }
       }
       // The causal kernel credits a control-first twin only (TWIN_FIRST): the inert control runs before the probe and

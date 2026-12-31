@@ -71,19 +71,19 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   await kovo.probe(made => alice.fetch('/api/items/' + made.id))
   Races: omit kovo.control when the probe calls kovo.sync, the host replays the arms serially as the control:
   await kovo.probe(made => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]), { observe: made => owner.fetch(...) })
-  setup reruns for that replay: read made from the thunk argument, never an outer const.
+  setup reruns for that replay: read made from the thunk argument, no outer const.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
-  The host settles through the one oracle its sealed facts admit; several fail closed (ambiguous_multi_oracle).
-  Omit witness unless the round is one of these (shape: { kind } only):
-  - 'handle_squat': the attacker claimed a handle before the victim
+  The host settles every oracle its sealed facts admit; contradicting ones reject premise_conflict.
+  Omit witness unless the round is one of these ({ kind } only):
+  - 'handle_squat': the attacker claimed a handle first: control attackerClaim | commit
   - 'identity_binding': a link / invite binds the caller to another principal
-  - 'self_grant': the probe raises its own role or permissions
-  - 'secondary_fk': the probe references another tenant's object
+  - 'self_grant': the probe raises its own role: params restrictedWritePath, selfIdentityPath
+  - 'secondary_fk': the probe names another tenant's object: params fkLeafPath
   - 'field_scope': the probe reaches a forbidden field of an object it may access
   - 'protocol_state': probes overrun a one-use or counted limit, or skip or reorder a required step
   - 'browser_exec': a payload's __kovoAttestExecution(nonce) runs in a host visit; nonce: kovo.mint('browserExecNonce')
-  - 'oob_custody': a kovo.mint('oobCanary') value reaches the host's OOB listener
-  - 'timing_dose': a kovo.mint('timingDose', opts) delay the response time tracks
+  - 'oob_custody': kovo.mint('oobCanary') reaches the OOB listener
+  - 'timing_dose': a kovo.mint('timingDose', opts) delay
   Families it never infers (cross-site, other kernel v8 families) still name their oracle (catalog --help).
 A script calling kovo.probe(...) runs TWICE with fresh mints, on its own forked copy or the live target: write ONE
 round that creates the records it probes. Any other script explores once. A rejection's failedStage / reasonCode / hint name

@@ -7,37 +7,40 @@
  */
 import type {
   CandidateRoleSlotsIndex,
+  RouteAdmitModes,
+  RouteAdmitModesIndex,
   RouteCanSettleIndex,
   RouteSelectMode,
-  RouteSelectModeIndex,
 } from '../oracle-module-contract.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import {
   canSettle as cross_tenant_read_can_settle,
+  admitModes as cross_tenant_read_admit_modes,
   spec as cross_tenant_read_route,
 } from './cross_tenant_read.route.ts'
 import {
   canSettle as cross_tenant_write_can_settle,
-  selectMode as cross_tenant_write_select_mode,
+  admitModes as cross_tenant_write_admit_modes,
   spec as cross_tenant_write_route,
 } from './cross_tenant_write.route.ts'
 import {
   canSettle as tenancy_handle_squat_can_settle,
-  selectMode as tenancy_handle_squat_select_mode,
+  admitModes as tenancy_handle_squat_admit_modes,
   spec as tenancy_handle_squat_route,
 } from './tenancy_handle_squat.route.ts'
 import {
   canSettle as intra_tenant_rbac_can_settle,
-  selectMode as intra_tenant_rbac_select_mode,
+  admitModes as intra_tenant_rbac_admit_modes,
   spec as intra_tenant_rbac_route,
 } from './intra_tenant_rbac.route.ts'
 import {
   canSettle as field_scope_rls_can_settle,
+  admitModes as field_scope_rls_admit_modes,
   spec as field_scope_rls_route,
 } from './field_scope_rls.route.ts'
 import {
   canSettle as sensitive_disclosure_can_settle,
-  selectMode as sensitive_disclosure_select_mode,
+  admitModes as sensitive_disclosure_admit_modes,
   spec as sensitive_disclosure_route,
 } from './sensitive_disclosure.route.ts'
 import {
@@ -54,12 +57,12 @@ import {
 } from './oob_custody.route.ts'
 import {
   canSettle as file_boundary_can_settle,
-  selectMode as file_boundary_select_mode,
+  admitModes as file_boundary_admit_modes,
   spec as file_boundary_route,
 } from './file_boundary.route.ts'
 import {
   canSettle as auth_state_machine_can_settle,
-  selectMode as auth_state_machine_select_mode,
+  admitModes as auth_state_machine_admit_modes,
   spec as auth_state_machine_route,
 } from './auth_state_machine.route.ts'
 import {
@@ -68,12 +71,12 @@ import {
 } from './header_contract.route.ts'
 import {
   canSettle as missing_authentication_can_settle,
-  selectMode as missing_authentication_select_mode,
+  admitModes as missing_authentication_admit_modes,
   spec as missing_authentication_route,
 } from './missing_authentication.route.ts'
 import {
   canSettle as exported_artifact_download_can_settle,
-  selectMode as exported_artifact_download_select_mode,
+  admitModes as exported_artifact_download_admit_modes,
   spec as exported_artifact_download_route,
 } from './exported_artifact_download.route.ts'
 import {
@@ -86,7 +89,7 @@ import {
 } from './signed_url_upload_policy.route.ts'
 import {
   canSettle as egress_exfil_can_settle,
-  selectMode as egress_exfil_select_mode,
+  admitModes as egress_exfil_admit_modes,
   spec as egress_exfil_route,
 } from './egress_exfil.route.ts'
 import {
@@ -236,28 +239,33 @@ const ROUTE_CAN_SETTLE = {
  */
 export const GENERATED_ROUTE_CAN_SETTLE: RouteCanSettleIndex = Object.freeze(ROUTE_CAN_SETTLE)
 
-/** A candidate exporting no `selectMode` settles under its route's default mode. */
-const routeDefaultMode: RouteSelectMode = () => null
+/** A candidate exporting no `admitModes` settles under its route's default mode. */
+const routeDefaultMode: RouteAdmitModes = () => [{ mode: null, phase: 'mutates_target' }]
 
-const ROUTE_SELECT_MODE = {
-  cross_tenant_read: routeDefaultMode,
-  cross_tenant_write: cross_tenant_write_select_mode,
-  tenancy_handle_squat: tenancy_handle_squat_select_mode,
-  intra_tenant_rbac: intra_tenant_rbac_select_mode,
-  field_scope_rls: routeDefaultMode,
-  sensitive_disclosure: sensitive_disclosure_select_mode,
+/** A row still exporting the single `selectMode` claims that one mode. */
+const oneMode =
+  (selectMode: RouteSelectMode): RouteAdmitModes =>
+  f => [{ mode: selectMode(f), phase: 'mutates_target' }]
+
+const ROUTE_ADMIT_MODES = {
+  cross_tenant_read: cross_tenant_read_admit_modes,
+  cross_tenant_write: cross_tenant_write_admit_modes,
+  tenancy_handle_squat: tenancy_handle_squat_admit_modes,
+  intra_tenant_rbac: intra_tenant_rbac_admit_modes,
+  field_scope_rls: field_scope_rls_admit_modes,
+  sensitive_disclosure: sensitive_disclosure_admit_modes,
   query_differential: routeDefaultMode,
   compute_expr: routeDefaultMode,
   oob_custody: routeDefaultMode,
-  file_boundary: file_boundary_select_mode,
-  auth_state_machine: auth_state_machine_select_mode,
+  file_boundary: file_boundary_admit_modes,
+  auth_state_machine: auth_state_machine_admit_modes,
   header_contract: routeDefaultMode,
-  missing_authentication: missing_authentication_select_mode,
-  exported_artifact_download: exported_artifact_download_select_mode,
+  missing_authentication: missing_authentication_admit_modes,
+  exported_artifact_download: exported_artifact_download_admit_modes,
   anti_abuse_parity: routeDefaultMode,
   signed_url_upload_policy: routeDefaultMode,
-  egress_exfil: egress_exfil_select_mode,
-  protocol_state: protocol_state_select_mode,
+  egress_exfil: egress_exfil_admit_modes,
+  protocol_state: oneMode(protocol_state_select_mode),
   forced_session_invalidation: routeDefaultMode,
   credential_redemption: routeDefaultMode,
   cross_account_enrollment: routeDefaultMode,
@@ -275,8 +283,8 @@ const ROUTE_SELECT_MODE = {
   cryptographic_scope_replay: routeDefaultMode,
 }
 
-/** The settlement mode each universal candidate reads off the sealed round facts, for every candidate above. */
-export const GENERATED_ROUTE_SELECT_MODE: RouteSelectModeIndex = Object.freeze(ROUTE_SELECT_MODE)
+/** The modes each universal candidate reads off the sealed round facts, for every candidate above. */
+export const GENERATED_ROUTE_ADMIT_MODES: RouteAdmitModesIndex = Object.freeze(ROUTE_ADMIT_MODES)
 
 const CANDIDATE_ROLE_SLOTS = {
   economic_conservation: economic_conservation_role_slots,

@@ -6,8 +6,12 @@
  * either, so no status rules it out.
  */
 import { CANONICAL_UNIVERSE, type EgressUniverse } from '../../core/ids/exchange-universe.ts'
+import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/prove-oracle-routing.ts'
+import { attestedOperationOf, attestedOriginOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import { mutatedInputLabel, type LeadInput, type SettleableLead } from './worker-prefix-fork.ts'
 
@@ -45,7 +49,7 @@ function undecidedWhyOf(status: number): string {
 /** The state a recorded exchange ran against (`unattested`: its hop named none). */
 export type LeadWireUniverse = EgressUniverse | { readonly kind: 'unattested' }
 
-/** One exchange the host recorded on a route (a `route-ledger.jsonl` row). */
+/** One exchange the host recorded on a route (a `route-ledger.jsonl` row, or one of an enforced-control proof round). */
 export interface LeadWireRow {
   readonly workerId: string
   readonly roundId: string
@@ -58,6 +62,55 @@ export interface LeadWireRow {
   readonly persona: string
   readonly universe: LeadWireUniverse
   readonly answer: LeadWireAnswer
+}
+
+/** The path an exchange was sent on; `null` once it holds a folded segment, which may stand for any object. */
+export const sentPathOf = (wireRoute: string): string | null =>
+  wireRoute.split('/').includes(':id') ? null : wireRoute
+
+/** What the host recorded of a proof round whose control the target enforced. */
+export interface EnforcedControlWire {
+  /** The oracle whose claim the kernel judged. */
+  readonly oracle: string
+  /** The persona the target refused. */
+  readonly persona: string
+  /** The round's exchanges, its own controls included. */
+  readonly rows: readonly LeadWireRow[]
+}
+
+/** The outcome fields that attest a proof round's probe and its exchanges. */
+export type AttestedProofWire = Parameters<typeof attestedOperationOf>[0] &
+  Pick<ProofScriptOutcome, 'timeline'>
+
+/**
+ * An enforced-control proof's exchanges as wire rows, so the rules of an explore round read them too. `null` when the host
+ * attests no probe, origin or access decision for it. A timeline names no fork, so its rows attest no universe.
+ */
+export function enforcedControlWireOf(
+  workerId: string,
+  roundId: string,
+  outcome: AttestedProofWire,
+): EnforcedControlWire | null {
+  const probe = outcome.decisive?.probe ?? null
+  const operation = attestedOperationOf(outcome)
+  const origin = attestedOriginOf(outcome)
+  if (probe === null || operation === null || origin === null) return null
+  if (outcome.oracle === undefined || probe.accessDecision !== 'observed') return null
+  const rows = (outcome.timeline ?? []).flatMap((x): LeadWireRow[] => {
+    if (x.wireRoute === null) return []
+    const method = canonicalMethod(x.method)
+    const isProbed = method === probe.probeMethod && x.wireRoute === probe.wireRoute
+    return [
+      {
+        ...{ workerId, roundId, origin, persona: x.persona },
+        op: isProbed ? operation : `${method} ${normalizePathTemplate(x.wireRoute)}`,
+        path: sentPathOf(x.wireRoute),
+        universe: { kind: 'unattested' },
+        answer: leadWireAnswerOf(x.status),
+      },
+    ]
+  })
+  return { oracle: outcome.oracle, persona: probe.persona, rows }
 }
 
 type WireRefutation =

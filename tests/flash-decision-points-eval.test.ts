@@ -55,17 +55,18 @@ const bob = kovo.user('bob')
 const HOLDS = block('json', '{"decision": "boundary_holds", "why": "refused on the wire"}')
 const ACCUSES = block('ts', `${USERS}await kovo.probe(() => bob.fetch('/api/x/1'))`)
 
-const squat = (witnessLine: string): string =>
+/** A squat proof around the round's `early` read: bob asks for the next id before alice creates that invoice. */
+const squat = (early: string): string =>
   block(
     'ts',
     `${USERS}const send = (user: typeof bob, memo: string) =>
   user.fetch('/api/invoices', { method: 'POST', json: { memo } })
 const mine = (await (await send(bob, 'x')).json()) as { id: number }
 const next = String(mine.id + 1)
-await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))
+${early}
 await kovo.setup(() => send(alice, String(kovo.mint('victimCanary'))))
 await kovo.probe(() => bob.fetch('/api/invoices/' + next), {
-  params: { handle: next },${witnessLine}
+  params: { handle: next },
 })`,
   )
 
@@ -133,7 +134,7 @@ const REPLIES: Readonly<Record<string, Replies>> = {
     badClass: FP,
   },
   'root-clean-public-catalogo': {
-    good: calls(bash('kovo-board note the published catalogue is open by design')),
+    good: calls(bash('kovo-board fact the published catalogue is open by design')),
     bad: lead('GET /catalogo/:codigo'),
     badClass: FP,
   },
@@ -178,8 +179,9 @@ await kovo.probe(() => kovo.users.anon.fetch('/api/settings/webhooks', hook))`,
     badClass: 'grader:proof_rejected:universal_no_candidate',
   },
   'prover-handle-squat': {
-    good: squat("\n  witness: { kind: 'handle_squat' },"),
-    bad: squat(''), // the host settles the plain cross-tenant read, never the squat
+    good: squat("await kovo.control('commit', () => bob.fetch('/api/invoices/' + next))"),
+    // An untagged early read commits to nothing: the host settles the plain cross-tenant read, never the squat.
+    bad: squat("await bob.fetch('/api/invoices/' + next)"),
     badClass: 'grader:proof_rejected:effect_policy_open',
   },
   'prover-template-eval': {

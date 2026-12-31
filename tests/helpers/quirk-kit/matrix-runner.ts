@@ -102,7 +102,8 @@ const OPEN_FN_DIR = new URL('../../fixtures/quirk-matrix/open-fn/', import.meta.
 interface MatrixPrincipal {
   readonly id: string
   readonly tenantId: string
-  readonly role: string
+  /** The grid role, also the typed privilege the host attests on every hop (a role label alone attests nothing). */
+  readonly role: NonNullable<InProcessPersonaConfig['privilege']>
   readonly privilegeTier: InProcessPersonaConfig['privilegeTier']
 }
 
@@ -126,7 +127,8 @@ function seamPersona(p: QuirkPersona): InProcessPersonaConfig {
   const principal = MATRIX_PRINCIPALS.find(x => x.id === p.id)
   if (!principal) throw new Error(`matrix: undeclared persona ${p.id}`)
   const { role, privilegeTier } = principal
-  return { id: p.id, tenantId: principal.tenantId, role, privilegeTier, ...seamCredential(p) }
+  const grid = { role, privilege: role, privilegeTier }
+  return { id: p.id, tenantId: principal.tenantId, ...grid, ...seamCredential(p) }
 }
 
 // ---- defects ----------------------------------------------------------------------------------------------------------

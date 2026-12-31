@@ -116,6 +116,7 @@ describe('1. the check reads the case by the names the reviewer cited', () => {
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
+        effectDataClass: 'metadata',
         citedSpans: [],
       },
       'standard',
