@@ -8,8 +8,15 @@ import { createHmac } from 'node:crypto'
 import { LAB_OIDC_ISSUER } from '../../../domain/lab-vendor-routes.ts'
 import type { LabIdpKind } from '../../../domain/persona.ts'
 
-/** Vendor id `kovo lab boot` registers the provider's hosts under (`packages/cli/src/lab-idp.mjs`). */
-export const LAB_IDP_VENDOR = 'mock-idp'
+/**
+ * Kovo's own services that show this sign-in page; the page of any other vendor gets no proof. `vendor`: the id that
+ * `kovo lab boot` registers the service's hosts under (`packages/cli/src/lab-idp.mjs`); `block`: the part of
+ * `.kovo/lab.json` whose `accounts` it knows.
+ */
+export const LAB_IDP_VENDORS = Object.freeze([
+  { vendor: 'mock-idp', block: 'signIn' },
+  { vendor: 'workos', block: 'workos' },
+] as const)
 /** Where each provider's sign-in starts: the origin of its authorization endpoint. */
 export const LAB_IDP_ORIGINS: Readonly<Record<LabIdpKind, string>> = Object.freeze({
   google: 'https://accounts.google.com',

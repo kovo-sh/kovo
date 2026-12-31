@@ -14,7 +14,12 @@ import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabVendorRoutes } from '../src/domain.ts'
-import { signInThrough } from '../src/server/boundary/auth/lab-idp-sign-in.ts'
+import {
+  hasLabIdp,
+  labIdpRequest,
+  signInProviderOrigin,
+  signInThrough,
+} from '../src/server/boundary/auth/lab-idp-sign-in.ts'
 import {
   reachSignInProvider,
   type SignInTab,
@@ -199,6 +204,48 @@ test('an account whose provider is not on the page or not in the lab never goes 
     /the project's lab does not run it/,
   )
   assert.deepEqual(other.clicked, [])
+})
+
+test("only the sign-in page of a listed vendor, on that vendor's own host, is Kovo's", () => {
+  const [AT, OTHER] = ['auth.app-a.test', 'login.app-b.test']
+  const page = `https://${AT}/kovo/sign-in?request=r-1`
+  const routed = (hosts: Record<string, string>): LabVendorRoutes => ({
+    ...{ kind: 'gate', proxy: { host: '127.0.0.1', port: 1 }, caPem: null },
+    hosts: Object.entries(hosts).map(([host, vendor]) => ({ host, vendor, label: vendor })),
+  })
+  const none = signInWith([])
+  const isProviders = (vendorRoutes: LabVendorRoutes, url: string) =>
+    signInProviderOrigin({ ...none, vendorRoutes }, url) !== null
+
+  for (const vendor of ['mock-idp', 'workos']) {
+    const own = routed({ [AT]: vendor, [OTHER]: 'stripe' })
+    assert.ok(hasLabIdp(own))
+    assert.equal(labIdpRequest(own, page), 'r-1', vendor)
+    for (const url of [
+      `https://${AT}/kovo/sign-in/?request=r-1`,
+      `https://${AT}/Kovo/sign-in?request=r-1`,
+      `https://${AT}/login?request=r-1`,
+      `https://${AT}/kovo/sign-in`,
+      `http://${AT}/kovo/sign-in?request=r-1`,
+      `https://${AT}:8443/kovo/sign-in?request=r-1`,
+      `https://${vendor}@${AT}/kovo/sign-in?request=r-1`,
+      `https://x.${AT}/kovo/sign-in?request=r-1`,
+      `https://${OTHER}/kovo/sign-in?request=r-1`,
+    ])
+      assert.equal(labIdpRequest(own, url), null, url)
+    // The lab runs a listed vendor, but not on the host of the page.
+    for (const elsewhere of [{ [OTHER]: vendor }, { [OTHER]: vendor, [AT]: 'stripe' }]) {
+      assert.equal(labIdpRequest(routed(elsewhere), page), null)
+      assert.equal(isProviders(routed(elsewhere), page), false)
+    }
+  }
+  for (const vendor of ['stripe', 'firebase', 'WorkOS', 'workos-2', 'my-workos', '0', 'at', '']) {
+    const other = routed({ [AT]: vendor })
+    assert.equal(hasLabIdp(other), false, vendor)
+    assert.equal(labIdpRequest(other, page), null, vendor)
+    assert.equal(isProviders(other, page), false, vendor)
+  }
+  assert.equal(labIdpRequest({ kind: 'none' }, page), null)
 })
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada', roles: ['admin'] }

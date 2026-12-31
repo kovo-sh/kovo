@@ -24,8 +24,11 @@ import {
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
+import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
+import { ACCOUNT, LANDED, signInAt } from '../helpers/form-login-driver.ts'
 import { postForm, startIdpLab } from '../helpers/lab-idp-lab.ts'
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
+import { formPostIdp, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
 import { withEnv } from '../helpers/with-env.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'real-idp-pass-ada-7c1' }
@@ -216,11 +219,72 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
 
   await assert.rejects(
     signIn('impostor', '/start/google', { email: ADA.email, password: MALLORY.password }),
-    /no account ada@app-a\.test with this password/,
+    /no account ada@app-a\.test with this password.* under `signIn\.accounts`/,
   )
   await assert.rejects(
     signIn('impostor-oidc', '/start/oidc', { email: ADA.email, password: MALLORY.password }),
     /no account ada@app-a\.test with this password/,
   )
   assert.equal(app.signedIn.length, 3, 'nobody else was signed in')
+})
+
+/** The host of the page in {@link signInWithRoutes}, and another one. */
+const [PAGE_HOST, OTHER_HOST] = ['idp.example.test', 'auth.example.test']
+
+/**
+ * One sign-in to an app that sends the browser to the same page and fields each time, on `PAGE_HOST`, in a lab whose routes
+ * give each host of `vendors` to that vendor. `accepts`: the page takes the account.
+ */
+async function signInWithRoutes(t: TestContext, vendors: Record<string, string>, accepts = true) {
+  const idp = await formPostIdp(t, origin =>
+    accepts
+      ? { status: 302, headers: { location: `${origin}/callback?code=c-1` } }
+      : { status: 401, body: '<p>No account</p>' },
+  )
+  assert.equal(new URL(idp.signInUrl).hostname, PAGE_HOST)
+  const app = await signInFlowApp(t, {
+    'GET /login': { status: 302, headers: { location: idp.signInUrl } },
+    'GET /callback': LANDED,
+  })
+  idp.returnTo(app.origin)
+  assert.ok(idp.routes.kind === 'gate')
+  const hosts = Object.entries(vendors).map(([host, vendor]) => ({ host, vendor, label: vendor }))
+  const vendorRoutes = { ...idp.routes, hosts }
+  const ended = await signInAt(app.origin, { vendorRoutes, timeoutMs: 2_000 })
+  const requests = [...idp.arrived, ...app.arrived].map(text => Buffer.from(text))
+  const holding = (text: string) => requests.filter(bytes => bytes.includes(text)).length
+  const written = Buffer.from(ACCOUNT.password)
+  const forms = (['utf8', 'base64', 'base64url', 'hex'] as const).map(e => written.toString(e))
+  return {
+    ended,
+    reached: idp.arrived.length,
+    proofs: holding(labIdpProof(ACCOUNT.password, 'r-1', ACCOUNT.email)),
+    passwords: forms.reduce((sum, form) => sum + holding(form), 0),
+  }
+}
+
+test("a proof goes only to a listed vendor's page on its own host, and the password to none", async t => {
+  if (chromiumGap !== null) return t.skip(chromiumGap)
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  for (const vendor of ['mock-idp', 'workos']) {
+    const { ended, proofs, passwords } = await signInWithRoutes(t, { [PAGE_HOST]: vendor })
+    assert.ok(!(ended instanceof Error), `${vendor}: ${String(ended)}`)
+    assert.deepEqual({ proofs, passwords }, { proofs: 1, passwords: 0 }, vendor)
+  }
+  for (const [what, vendors, isServed] of [
+    ['a vendor that is not listed', { [PAGE_HOST]: 'vendor-a' }, true],
+    ['beside a listed one', { [PAGE_HOST]: 'vendor-a', [OTHER_HOST]: 'workos' }, true],
+    ['a host that is no route', { [OTHER_HOST]: 'workos' }, false],
+  ] as const) {
+    const { ended, reached, proofs, passwords } = await signInWithRoutes(t, vendors)
+    assert.ok(ended instanceof Error, what)
+    assert.equal(reached > 0, isServed, `${what}: the page was shown`)
+    assert.deepEqual({ proofs, passwords }, { proofs: 0, passwords: 0 }, what)
+  }
+  const { ended } = await signInWithRoutes(t, { [PAGE_HOST]: 'workos' }, false)
+  assert.match(
+    String(ended),
+    /no account alice@lab\.test .* under `workos\.accounts` in \.kovo\/lab\.json/,
+  )
 })
