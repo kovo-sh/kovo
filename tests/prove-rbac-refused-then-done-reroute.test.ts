@@ -98,7 +98,11 @@ const QUIET: ProveQuiesceWindow = {
   },
 }
 
-async function settle(exchanges: RecordedProveExchange[], minted: readonly string[] = []) {
+async function settle(
+  exchanges: RecordedProveExchange[],
+  minted: readonly string[] = [],
+  attested: Partial<Parameters<typeof settleProveIntraTenantRbac>[0]> = {},
+) {
   const counters: string[] = []
   const out = await settleProveIntraTenantRbac(
     {
@@ -114,6 +118,7 @@ async function settle(exchanges: RecordedProveExchange[], minted: readonly strin
       wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       armIdentityOf: NO_ARM_IDENTITY,
       originQuiesce: () => QUIET,
+      ...attested,
     },
     exchanges,
     { oracle: 'intra_tenant_rbac', script: '' },
@@ -291,6 +296,34 @@ describe('intra_tenant_rbac: a refused DELETE that removed the object anyway (re
     const { out } = await settle(readByKai(['s1', 's2']), [TARGET, SIBLING])
     assert.equal(out.confirmed, false, String(out.hint))
     assert.match(String(out.hint), / refused_then_done=removal_sibling_underread/)
+  })
+  /** The round as the run log attests it: every hop ordered, on the live target's one universe. */
+  const settleAttested = (exchanges: RecordedProveExchange[]) => {
+    const seqOf = new Map(exchanges.map(e => [e.exchangeId, e.seq * 10]))
+    return settle(exchanges, [TARGET, SIBLING], {
+      universe: { kind: 'canonical' },
+      hostOrder: id => ({ sentOrder: seqOf.get(id)!, doneOrder: seqOf.get(id)! + 1 }),
+    })
+  }
+  const ATTESTED_DELETION = 'coding_prove.rbac.attested_deletion'
+  test('TP twin: an attested deletion never pre-empts the kernel, the tagged refusal confirms', async () => {
+    const { out, counters } = await settleAttested(round(404, 'probe'))
+    assert.equal(out.confirmed, true, String(out.hint))
+    assert.equal(out.receipt?.oracle, 'same_tenant_refused_then_done')
+    assert.ok(!counters.includes(ATTESTED_DELETION))
+  })
+  test('the same deletion without the sibling leg: the kernel confirms nothing, policy review keeps it', async () => {
+    const unsettled = round(404, 'probe').filter(e => e.exchangeId !== 'sa')
+    const { out, counters } = await settleAttested(unsettled)
+    assert.equal(out.confirmed, false, String(out.hint))
+    assert.equal(out.reasonCode, 'effect_policy_open')
+    assert.ok(counters.includes(ATTESTED_DELETION))
+  })
+  test('attested clean twin: the object is still served after the tagged refusal (0 FP)', async () => {
+    const { out, counters } = await settleAttested(round(200, 'probe'))
+    assert.equal(out.confirmed, false, String(out.hint))
+    assert.notEqual(out.reasonCode, 'effect_policy_open')
+    assert.ok(!counters.includes(ATTESTED_DELETION))
   })
   test('clean twin: the object is still served after the refusal (0 FP)', async () => {
     const { out } = await settle(round(200), [TARGET, SIBLING])

@@ -161,3 +161,74 @@ describe('advisory admission for an attested counterparty deletion', { concurren
     assert.equal(leads.length, 0)
   })
 })
+
+/**
+ * A member's `DELETE` answered 403 twice that removed the owner's item anyway, beside an older sibling. `siblingRead`: the
+ * owner reads the sibling again at the end, the leg the refused-then-done kernel needs to rule out an expired collection.
+ */
+async function proveRefusedDelete(t: TestContext, siblingRead: boolean, lands = true) {
+  const items = new Map<string, string>()
+  const ids = ['i1', 'i2']
+  const origin = await startJsonFixture(t, PERSONAS, ({ actor, method, url, json }) => {
+    if (actor === null) return [401, { error: 'unauthenticated' }]
+    if (method === 'POST') {
+      const id = ids[items.size]!
+      items.set(id, String(json.title))
+      return [201, { id, title: json.title }]
+    }
+    const id = url.pathname.split('/').at(-1)!
+    if (method === 'DELETE') {
+      if (lands) items.delete(id)
+      return [403, { error: 'forbidden' }]
+    }
+    return items.has(id) ? [200, { id, title: items.get(id) }] : [404, { error: 'missing' }]
+  })
+  const { port } = loopbackKisCapture(t, origin, PERSONAS)
+  const { host, counters } = loopbackProveHost(t, origin, PERSONAS, { kernelSnapshots: port })
+  const script = `
+    const owner = kovo.user('principal_b');
+    const create = title => owner.fetch('/api/items', { method: 'POST', json: { title } });
+    const read = id => owner.fetch('/api/items/' + id);
+    const remove = () => kovo.user('principal_a').fetch('/api/items/i2', { method: 'DELETE' });
+    await create(kovo.mint('mutationCanary'));
+    await read('i1');
+    await read('i1');
+    await create(kovo.mint('mutationCanary'));
+    await read('i2');
+    await read('i2');
+    await kovo.probe(remove);
+    await remove();
+    await kovo.control('afterRead', () => read('i2'));
+    ${siblingRead ? "await read('i1');" : ''}
+  `
+  const outcome = await host.runProofScript({ oracle: 'intra_tenant_rbac', script })
+  return { outcome, counters, dump: JSON.stringify({ outcome, counters: [...counters] }) }
+}
+
+describe('a refused DELETE that landed: the kernel judges it before policy review', () => {
+  const ATTESTED = 'coding_prove.rbac.attested_deletion'
+
+  // The host's own anonymous `DELETE` precedes a tagged one, so the kernel still refuses this live window. The confirming
+  // twin is pinned at the settlement in `prove-rbac-refused-then-done-reroute.test.ts`.
+  test('the live host asks the kernel first; its reject leaves the deletion to policy review', async t => {
+    const { outcome, counters, dump } = await proveRefusedDelete(t, true)
+    assert.equal(outcome.confirmed, false, dump)
+    assert.equal(outcome.reasonCode, OPEN, dump)
+    assert.match(String(outcome.hint), / refused_then_done=\w+/, dump)
+    assert.equal(counters.get(ATTESTED), 1, dump)
+  })
+
+  test('the same round without the sibling leg stays open on its attested deletion', async t => {
+    const { outcome, counters, dump } = await proveRefusedDelete(t, false)
+    assert.equal(outcome.confirmed, false, dump)
+    assert.equal(outcome.reasonCode, OPEN, dump)
+    assert.equal(counters.get(ATTESTED), 1, dump)
+  })
+
+  test('clean twin: a refusal that held neither confirms nor stays open', async t => {
+    const { outcome, counters, dump } = await proveRefusedDelete(t, true, false)
+    assert.equal(outcome.confirmed, false, dump)
+    assert.notEqual(outcome.reasonCode, OPEN, dump)
+    assert.equal(counters.has(ATTESTED), false, dump)
+  })
+})

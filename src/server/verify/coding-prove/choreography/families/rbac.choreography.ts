@@ -345,6 +345,14 @@ export async function settleProveIntraTenantRbac(
   // A refused write routes to the refused-then-done kernel first, which judges its own refusal / replay / readback. A
   // premise-less refusal that kernel does not confirm settles as the target's denial (`isTenantWideDenial`), never as a
   // premise gap; every other refusal keeps the RBAC kernel's own reject.
+  const refused = refusalFactOf(probe) !== null
+  const probeRtd = refused
+    ? buffer.judge(port =>
+        settleRefusedThenDone(depsOn(deps, port), [...exchanges], probe, mutationMarker, minted),
+      )
+    : null
+  if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
+  // Only what no kernel confirmed is left to policy review: an attested deletion never pre-empts the kernel above.
   const served = probeServedFactOf(probe)
   const deletion = served.served
     ? null
@@ -353,14 +361,6 @@ export async function settleProveIntraTenantRbac(
         probe,
         'intra_tenant_rbac',
       )
-  const refused = refusalFactOf(probe) !== null
-  const probeRtd =
-    refused && deletion === null
-      ? buffer.judge(port =>
-          settleRefusedThenDone(depsOn(deps, port), [...exchanges], probe, mutationMarker, minted),
-        )
-      : null
-  if (probeRtd?.kind === 'confirmed') return () => refusedThenDoneConfirmed(probeRtd)
 
   await deps.ensureAnonControl(probe)
 
@@ -434,7 +434,7 @@ export async function settleProveIntraTenantRbac(
           probe,
           template,
           served,
-        ),
+        ) + note,
       )
     }
     // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot.

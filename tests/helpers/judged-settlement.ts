@@ -2,6 +2,7 @@
  * One production settlement step judged and committed on its own, as an arm's preparation (`projector/judge-buffer.ts`)
  * and custody builder run it: the same sends and evaluations, then their effects on the caller's own KIS tap and counters.
  */
+import type { HostUniverseStamp } from '../../src/server/kernel/support/shared-authz-bedrock.ts'
 import {
   judgeDisclosure,
   sealDisclosure,
@@ -70,11 +71,14 @@ export const settleHandleSquat = (
 export async function settleProveIntraTenantRbac(
   ...[stubs, exchanges, ...rest]: RbacStubArgs
 ): Promise<ProveRbacSettlementResult> {
-  const { hostOrder, wireAuthCustodyOf, armIdentityOf, kernelSnapshots, ...ports } = stubs
+  const { hostOrder, wireAuthCustodyOf, armIdentityOf, kernelSnapshots, universe, ...ports } = stubs
   const planes = { hostOrder, wireAuthCustodyOf, armIdentityOf }
   const deps: ProveRbacSettlementDeps = {
     ...ports,
-    sealEnvelope: () => stubRoundEnvelope(exchanges, planes),
+    sealEnvelope: () => ({
+      ...stubRoundEnvelope(exchanges, planes),
+      stateUniverses: new Map(universe ? exchanges.map(e => [e.exchangeId, universe]) : []),
+    }),
   }
   const buffer = openJudgeBuffer({ ...deps, kernelSnapshots })
   const result = buffer.judge(await sealProveIntraTenantRbac(buffer, deps, exchanges, ...rest))
@@ -84,7 +88,10 @@ export async function settleProveIntraTenantRbac(
 
 type RbacStubs = Omit<ProveRbacSettlementDeps, 'sealEnvelope'> &
   Pick<JudgePort, 'kernelSnapshots'> &
-  EnvelopeStubs
+  EnvelopeStubs & {
+    /** The state universe the run log attests every hop on (absent: unattested, so no deletion is ever credited). */
+    readonly universe?: HostUniverseStamp['stateUniverse']
+  }
 type RbacStubArgs =
   AfterBuffer<typeof sealProveIntraTenantRbac> extends [unknown, infer E, ...infer Rest]
     ? [stubs: RbacStubs, exchanges: E, ...rest: Rest]
