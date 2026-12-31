@@ -310,7 +310,7 @@ test('a remote session is capped by its own command when the checkout has no cap
     )
 })
 
-test('a remote session starts with a prompt longer than one command-line argument may be', LINUX, t => {
+test('a remote session starts with a prompt too long for one argument', LINUX, t => {
   const h = host(t, 'usable')
   const says = `import { readFileSync } from 'node:fs'
 console.log(readFileSync(process.argv.at(-1), 'utf8').length)`
