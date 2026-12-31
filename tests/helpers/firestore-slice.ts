@@ -1,4 +1,4 @@
-/** The recorded questions that the lab's Firestore answers so far: plain calls and channels. The rest needs gRPC or indexes. */
+/** The recorded questions that the lab's Firestore answers so far. The rest needs indexes. */
 import {
   askFirestore,
   differences,
@@ -41,6 +41,11 @@ export const PLAIN_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(id
   if (group in ONLY) return ONLY[group]?.includes(id.slice(1)) ?? false
   return 'ABCDEFGHPS'.includes(group) && !NOT_YET.has(id)
 })
+
+/** What only an app's server does: transactions that hold a document, the libraries' own form (gRPC) and the tokens they make. */
+export const SERVER_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(id =>
+  /^(W\d\d|L(11|13|14|15|16|18|21)|N(08|09|1\d))$/.test(id),
+)
 
 /** Group V, what a message says beside its address. V44, V45: Google's emulator stores minus zero as 0. */
 export const MESSAGE_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(

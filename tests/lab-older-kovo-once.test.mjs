@@ -2,6 +2,7 @@
  * Which labs Kovo knows nothing about, and in which Docker. An older Kovo wrote no start record, so the first command of this one marks
  * the labs that it can have begun, once: no lab that comes later is one of them. What Kovo notes of its labs is about the Docker it runs
  * in, so when it leaves that one for another, every lab there loses its restart policies first, and gets them back with its next start.
+ * Kovo's own machine is not started for that when it is off: there the labs lose them when Kovo starts that machine again.
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
@@ -30,7 +31,7 @@ import { dockerIn, PROJECT, put, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
 import { NONE, POLICIES } from './helpers/lab-docker.mjs'
 import { leftByOlderKovo } from './helpers/older-kovo.mjs'
-import { contextOf, twoDockers, withDesktop } from './helpers/two-dockers.mjs'
+import { backInMachine, contextOf, twoDockers, withDesktop } from './helpers/two-dockers.mjs'
 
 const linux = { skip: SYSTEMS.Linux.skip }
 const up = pc => pc.cli('up', '--no-wait', '--json')
@@ -85,7 +86,7 @@ test(
 )
 
 test(
-  'Kovo leaves its VM: it holds the labs there before the VM stops, also when the VM was off since a restart',
+  'Kovo leaves its VM: it holds the labs there before the VM stops, and those of a VM that was off since a restart when it starts again',
   linux,
   async t => {
     for (const isOff of [false, true]) {
@@ -99,6 +100,13 @@ test(
       await pc.change('native')
       await pc.world.settled()
       assert.equal(pc.world.on, false)
+      if (isOff) {
+        assert.deepEqual(pc.world.did, [])
+        await pc.change('vm')
+        await up(pc)
+        assert.equal(pc.world.on, true)
+        assert.ok(!pc.projects.some(one => pc.labs.runs(one)))
+      }
       assert.deepEqual(
         pc.projects.map(one => pc.labs.policies(one)),
         [NONE, NONE],
@@ -153,17 +161,27 @@ for (const [what, before] of Object.entries({
   'is off since a restart': pc => pc.offByRestart(),
   'is off since kovo down': pc => pc.off(),
 }))
-  test(`a reset that moves Kovo to a Docker of the user leaves Kovo's own machine off, with its labs held: the machine ${what}`, async t => {
+  test(`a reset that moves Kovo to a Docker of the user leaves Kovo's own machine off, and its labs start by themselves no more: the machine ${what}`, async t => {
     const pc = await withDesktop(t)
     await before(pc)
+    const comeBack = backInMachine(pc)
     const { said } = await pc.cli('setup', '--reset', '--json')
     assert.equal(pc.world.on, false, said)
     assert.match(said, /virtual machine stay there with their data/)
-    for (const project of [pc.deskProject, pc.shopProject])
-      assert.deepEqual(pc.labs.policies(project), NONE)
+    const areHeld = () => {
+      for (const project of [pc.deskProject, pc.shopProject])
+        assert.deepEqual([pc.labs.runs(project), pc.labs.policies(project)], [false, NONE])
+    }
+    if (what === 'is on') return areHeld()
+    assert.ok(!pc.world.did.includes('the machine started'), pc.world.did.join('\n'))
+    const back = await comeBack()
+    assert.equal(pc.world.on, true, back.said)
+    areHeld()
     // What Docker ran for that moment, the user reads.
-    const ran = /Docker started the lab of \S+desk together with itself.*Kovo stopped it/
-    if (what !== 'is on') assert.match(said, ran)
+    assert.match(
+      back.said,
+      /Docker started the lab of \S+desk together with itself.*Kovo stopped it/,
+    )
   })
 
 test('a reset does not go on when the machine that Kovo leaves does not stop', async t => {
@@ -182,7 +200,7 @@ test('a reset does not go on when the machine that Kovo leaves does not stop', a
 })
 
 test(
-  'Kovo leaves its VM after kovo down: a lab that rested by then with its policies is held too',
+  'Kovo leaves its VM after kovo down: a lab that rested by then with its policies is held too, once the VM starts again',
   linux,
   async t => {
     const pc = await twoDockers(t)
@@ -191,12 +209,19 @@ test(
     for (const project of pc.projects) pc.labs.up(project)
     pc.labs.stop(pc.shopProject)
     assert.equal((await pc.cli('down')).code, 0)
-    await pc.change('native')
     await pc.world.settled()
-    assert.equal(pc.world.on, false)
+    pc.world.did.length = 0
+    await pc.change('native')
+    assert.deepEqual([pc.world.on, pc.world.did], [false, []])
+    await pc.change('vm')
+    await up(pc)
+    assert.equal(pc.world.on, true)
     assert.deepEqual(
-      pc.projects.map(one => pc.labs.policies(one)),
-      [NONE, NONE],
+      pc.projects.map(one => [pc.labs.runs(one), pc.labs.policies(one)]),
+      [
+        [false, NONE],
+        [false, NONE],
+      ],
     )
   },
 )

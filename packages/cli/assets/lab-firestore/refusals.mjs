@@ -1,7 +1,7 @@
 // How the lab's Firestore says no. The words are those of the real service, as recorded in `tests/fixtures/firestore-expected.json`.
 // Where Google's words were not recorded, the comment says so.
 
-/** Google's number of each code this server speaks of, as a channel says it (`google.rpc.Code`), and the HTTP status that goes with it. */
+/** Google's number of each code this server speaks of, as channels and gRPC say it (`google.rpc.Code`), and its HTTP status. */
 const NUMBERS = /** @type {const} */ ({
   INVALID_ARGUMENT: [3, 400], NOT_FOUND: [5, 404], ALREADY_EXISTS: [6, 409], PERMISSION_DENIED: [7, 403], FAILED_PRECONDITION: [9, 400],
   ABORTED: [10, 409], UNIMPLEMENTED: [12, 501], INTERNAL: [13, 500], UNAUTHENTICATED: [16, 401],
@@ -21,7 +21,7 @@ export class Refusal extends Error {
     this.code = code
   }
 
-  /** Why one target of a channel ends. */
+  /** The refusal as channels and gRPC say it. */
   cause() {
     return { code: NUMBERS[this.code][0], message: this.message }
   }

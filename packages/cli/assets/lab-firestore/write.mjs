@@ -18,7 +18,7 @@ export function openWrite({ who, database, page, emulator, reader, note }) {
       }
       if (who.kind === 'refused') throw who.refusal
       const body = { writes: read.writes ?? [] }
-      const answer = await emulator.ask({ name: 'commit', call: CALLS.commit, ids: [], query: {}, body }, who)
+      const answer = await emulator.ask({ name: 'commit', call: CALLS.commit, ids: [], query: {}, body }, who, () => !page.isOver())
       note(200, 'OK')
       page.tell({ streamToken: streamToken(), ...answer })
     },

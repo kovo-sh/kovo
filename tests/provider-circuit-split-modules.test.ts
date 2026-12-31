@@ -35,6 +35,7 @@ const FAULT_KINDS: Readonly<Record<ProviderCircuitFailureKind, string | null>> =
   context_overflow: null,
   request_rejected: null,
   request_size_limit: null,
+  no_allowed_host: null,
   other: null,
 }
 const KINDS = Object.keys(FAULT_KINDS) as ProviderCircuitFailureKind[]
@@ -112,6 +113,7 @@ test('classifyFailure: request faults are neutral, a long enough stall is a stal
     context_overflow: 'neutral',
     request_rejected: 'neutral',
     request_size_limit: 'neutral',
+    no_allowed_host: 'neutral',
     other: 'retryable',
   })
   assert.equal(classifyFailure({ kind: 'stall', stallDurationMs: 999 }, 1_000), 'retryable')

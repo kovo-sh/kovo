@@ -15,6 +15,7 @@ import type { IsolatedBrowserHost } from '../src/server/boundary/browser/scoped-
 import { bindDocumentNavigation } from '../src/server/boundary/browser/browser-session-hydration.ts'
 import { LiveExecAttestation } from '../src/server/boundary/browser/scoped-browser-live-attest.ts'
 import { openIsolatedLivePage } from '../src/server/boundary/browser/scoped-browser-live-page.ts'
+import { JarAccountCustody } from '../src/server/verify/coding-prove/prove-auth-jar-account.ts'
 import {
   LiveFailureLatch,
   liveWaitForRequest,
@@ -332,7 +333,8 @@ describe('releases into requests', () => {
     const req = { method: 'POST', url: `${ORIGIN}/posts`, body: r.mint.handle }
     const write = await dispatchExchange(r.core, r.state, 'anonymous', req)
     assert.equal(r.egress(write).kind, 'sealed')
-    const jar = await prepareJarExchange(r.core, r.state, r.state, 'jar-1', req)
+    const account = new JarAccountCustody(r.core, r.state, 'jar-1', () => new Map())
+    const jar = await prepareJarExchange(r.core, r.state, r.state, 'jar-1', account, req)
     const own = await dispatchPreparedExchange(r.core, r.state, jar)
     assert.equal(own.actorPersona, write.actorPersona, 'the ledger names both anonymous')
     assert.deepEqual(r.egress(write), unsealed('released_to_other_principal'))

@@ -23,9 +23,10 @@ import { fromBase64Url, isSignedBy, readJwt } from './jwt.mjs'
  * @typedef {{ project: string, projectNumber: string, webKey: string, accountEmail: string, issuer: string, idTokens: SigningKey,
  *   cookies: SigningKey, account: SigningKey, seal: (purpose: SealPurpose, value: unknown) => string,
  *   unseal: (purpose: SealPurpose, text: string) => any, readIdToken: (token: string) => IdToken,
+ *   readAccountToken: (token: string) => Record<string, any> | null, scopesOpen: (scopes: string[], what: Opened) => boolean,
  *   accessToken: (scopes: string[], exp: number) => string | null,
  *   readAccessToken: (token: string, what: Opened, now: number) => Access }} LabKeys `unseal` gives null for anything `seal` did not
- *   make; `accessToken` for scopes that open nothing in the lab; `exp` in seconds, `now` in ms
+ *   make; `readAccountToken` gives what stands in a token that the service account signed itself; `accessToken` for scopes that open nothing in the lab; `exp` in seconds, `now` in ms
  */
 
 /** What the issuer of every ID token of Firebase begins with, before the project's id. */
@@ -40,6 +41,9 @@ const OPENED_BY = new Map(
     identitytoolkit: ['accounts'],
   }).map(([name, opens]) => [`https://www.googleapis.com/auth/${name}`, /** @type {Opened[]} */ (opens)]),
 )
+
+/** @param {string[]} scopes */
+const openedBy = scopes => [...new Set(scopes.flatMap(scope => OPENED_BY.get(scope) ?? []))]
 
 const newRsaKey = () =>
   generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
@@ -115,17 +119,19 @@ function labKeys(secrets, webKey) {
   const { project } = secrets
   const issuer = ISSUERS + project
   const idTokens = signingKey(secrets.idTokenKey)
+  const account = signingKey(secrets.accountKey)
+  const accountEmail = accountEmailOf(project)
   const sealKey = Buffer.from(secrets.sealKey, 'base64url')
   /** @type {LabKeys} */
   const keys = {
     project,
     projectNumber: secrets.projectNumber,
     webKey,
-    accountEmail: accountEmailOf(project),
+    accountEmail,
     issuer,
     idTokens,
     cookies: signingKey(secrets.cookieKey),
-    account: signingKey(secrets.accountKey),
+    account,
     seal(purpose, value) {
       const iv = randomBytes(12)
       const cipher = createCipheriv('aes-256-gcm', sealKey, iv, { authTagLength: 16 }).setAAD(Buffer.from(purpose))
@@ -150,8 +156,18 @@ function labKeys(secrets, webKey) {
       const isOurs = header.kid === idTokens.id && isSignedBy(jwt, idTokens.publicKey) && claims.iss === issuer && claims.aud === project
       return isOurs ? { kind: 'genuine', claims } : { kind: 'forged' }
     },
+    readAccountToken(token) {
+      const jwt = readJwt(token)
+      if (jwt === null) return null
+      const { header, claims } = jwt
+      // `firebase-admin` hands only the key on to the library that signs, not its name, when it got the account by `cert()`.
+      const namesOurs = header.kid === undefined || header.kid === account.id
+      const isOurs = namesOurs && isSignedBy(jwt, account.publicKey) && claims.iss === accountEmail && claims.sub === accountEmail
+      return isOurs ? claims : null
+    },
+    scopesOpen: (scopes, what) => openedBy(scopes).includes(what),
     accessToken(scopes, exp) {
-      const opens = [...new Set(scopes.flatMap(scope => OPENED_BY.get(scope) ?? []))]
+      const opens = openedBy(scopes)
       return opens.length === 0 ? null : keys.seal('access', { exp, opens })
     },
     readAccessToken(token, what, now) {

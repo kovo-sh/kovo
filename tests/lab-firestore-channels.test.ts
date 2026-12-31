@@ -457,3 +457,41 @@ test('a batch of changes is judged like a plain call, and a wrong one ends the c
     assert.equal(emulator.received().length - before, last === 'written' ? 1 : 0)
   }
 })
+
+test('a page over HTTP/2, as browsers come, hears of a change, and a change waits for a transaction to end', async t => {
+  const { place, open, put, emulator, user } = await startLab(t)
+  const session = place.connect()
+  t.after(() => session.destroy())
+  const base = `/google.firestore.v1.Firestore/Listen/channel?${new URLSearchParams({ VER: '8', database: DATABASE })}`
+  const request = (path: string, headers: object = {}, body?: string) => {
+    const stream = session.request({ ':path': base + path, ...headers }).setEncoding('utf8')
+    stream.end(body)
+    return stream
+  }
+  const post = async (headers: object) => {
+    const body = String(new URLSearchParams(formOf(0, [target('kc_signed/a', 2)]) as any))
+    let text = ''
+    for await (const chunk of request('&RID=1', { ':method': 'POST', ...headers }, body))
+      text += chunk
+    return text
+  }
+  await put('kc_signed/a', { t: { stringValue: 'first' } })
+  const opened = await post({ authorization: user })
+  const sid = JSON.parse(opened.slice(opened.indexOf('\n')))[0][1][1]
+  let heard = ''
+  const lasting = request(`&RID=rpc&AID=0&CI=0&TYPE=xmlhttp&SID=${sid}`)
+  lasting.on('data', chunk => (heard += chunk))
+  await happens('it listens', () => heard.includes('CURRENT'))
+  await put('kc_signed/a', { t: { stringValue: 'second' } })
+  await happens('it hears of the change', () => heard.includes('"second"'))
+
+  const page = await open('Write', [{ database: DATABASE }], { lines: [`Authorization:${user}`] })
+  await page.until(/^ready$/)
+  const before = emulator.received().length
+  emulator.refuseNext(409, 'ABORTED', 'Transaction lock timeout.', 2)
+  const write = { update: { name: nameOf('kc_open/held'), fields: {} } }
+  await page.send(1, { streamToken: 'MA==', writes: [write] })
+  assert.deepEqual(await page.until(/^(written|error)/), ['ready', 'written'])
+  const commits = emulator.received().slice(before)
+  assert.equal(commits.filter(({ path }) => path.endsWith(':commit')).length, 3)
+})

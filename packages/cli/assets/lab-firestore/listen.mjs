@@ -156,7 +156,7 @@ export function openListen({ who, database, page, emulator, reader, note, log })
     try {
       while (target.askAgain && open.get(target.number) === target) {
         target.askAgain = false
-        await emulator.ask(target.asked, /** @type {import('./who.mjs').Asker} */ (who))
+        await emulator.ask(target.asked, /** @type {import('./who.mjs').Asker} */ (who), () => open.get(target.number) === target)
       }
     } catch (error) {
       if (!(error instanceof Refusal)) log(`lab-firestore call="Listen" failed: ${error instanceof Error ? error.name : 'unknown'}`)

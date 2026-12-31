@@ -13,7 +13,7 @@ import type { OperatorSeverityOverride, OperatorTriageStatus } from '../../../ac
 import { indexFindingFixStates, normalizeFindingSeverity, normalizeFindingSeverityOverride } from '../../../findings-view.ts'
 import type { FindingFixInfo, FindingFixState } from '../../../findings-view.ts'
 import { useRun, useRunModel } from '../data.tsx'
-import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, Section, Tag } from '../display.tsx'
+import { Disclosure, EmptyState, FindingTitle, HostLabel, LinkRow, Props, ProseWithCode, Section, Tag } from '../display.tsx'
 import { cap, fmtDate, host, plural } from '../format.ts'
 import { FIX_STATE_LABEL, SevGlyph, StatusGlyph } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
@@ -59,14 +59,6 @@ function ObservedValue({ value }: { value: unknown }) {
   return <pre data-slot="observed-receipt" className={cn(RW.pre, 'm-0 max-h-40 rounded-none border-0 bg-transparent p-0 text-fg')}>
     {redactSecretText(pretty)}
   </pre>
-}
-
-/** Prose with paired backticks rendered as inline code spans (plain React text nodes, no HTML injection). */
-function ProseWithCode({ children }: { children: string }) {
-  const parts = children.split(/`([^`]+)`/)
-  return <>{parts.map((part, i) => i % 2 === 1
-    ? <code key={i} className="rounded-[4px] bg-sunk px-1 font-mono text-[11.5px] text-fg">{part}</code>
-    : part)}</>
 }
 
 const SEVERITY_OVERRIDE_OPTIONS: readonly { value: OperatorSeverityOverride; label: string }[] = [

@@ -15,9 +15,9 @@ import { isQuestion } from './util.mjs'
  * @typedef {(status: string, ...rest: any[]) => any} Emit
  * @typedef {{ kind: 'reported', ctx: JobCtx, answers: (run: (emit: Emit) => Promise<any>) => (emit: Emit) => Promise<any> }
  *   | { kind: 'watched', ctx: JobCtx, answers: (run: (emit: Emit) => Promise<any>) => (emit: Emit) => Promise<any>,
- *       begin: () => void, end: (how: StepEnd) => void, pausedFor: <T>(question: () => Promise<T>) => Promise<T> }} LabWatch
+ *       begin: (command: string) => void, end: (how: StepEnd) => void, pausedFor: <T>(question: () => Promise<T>) => Promise<T> }} LabWatch
  *   `reported`: an agent calls, and calls again. `watched`: a person waits. `answers` wraps what runs, so that the shown step is over
- *   before an answer or an error is printed; `ctx`: for that run
+ *   before an answer or an error is printed; `ctx`: for that run; `begin`: with the command that shows this very lab again
  */
 
 /** Whether a person can read and answer here. @param {{ interactive?: boolean }} overrides */
@@ -59,7 +59,6 @@ export function watchLab(ctx, flags, overrides) {
     margin: '',
     now: ctx.now,
     every: overrides.every,
-    goesOn: goesOnText('kovo lab boot'),
   })
   const steps = shownSteps({
     lines,
@@ -83,7 +82,10 @@ export function watchLab(ctx, flags, overrides) {
         throw error
       }
     },
-    begin: () => void steps.show('lab_boot'),
+    begin: command => {
+      lines.goesOnWith(goesOnText(command))
+      steps.show('lab_boot')
+    },
     end: steps.end,
     pausedFor: lines.pausedFor,
   }

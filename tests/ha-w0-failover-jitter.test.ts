@@ -52,6 +52,8 @@ function profile(thinkingLevel: ResolvedModelProfile['thinkingLevel']): Resolved
     inputCostPerMtok: 0,
     cachedInputCostPerMtok: 0,
     outputCostPerMtok: 0,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,

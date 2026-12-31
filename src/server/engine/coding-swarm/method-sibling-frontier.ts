@@ -13,9 +13,10 @@ import type {
   OperationIdentityResult,
   OperationSpelling,
 } from '../../core/coverage/operation-identity.ts'
-import type {
-  ObservedMountFact,
-  SurfaceOperationRecord,
+import {
+  isServedAnswer,
+  type ObservedMountFact,
+  type SurfaceOperationRecord,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -170,9 +171,9 @@ export class MethodSiblingFrontier {
   sibling2xxOf(operations: readonly SurfaceOperationRecord[]): Sibling2xxReader {
     const served = new Map<string, { readonly key: string; readonly persona: string }[]>()
     for (const { identity, answers } of operations)
-      for (const { persona, status, phase } of answers) {
-        if (phase === 'prior_run' || status < 200 || status >= 300) continue
-        const sighting = { key: identity.operation.key, persona }
+      for (const answer of answers) {
+        if (answer.phase === 'prior_run' || !isServedAnswer(answer)) continue
+        const sighting = { key: identity.operation.key, persona: answer.persona }
         const known = served.get(placeOf(identity))
         if (known === undefined) served.set(placeOf(identity), [sighting])
         else known.push(sighting)

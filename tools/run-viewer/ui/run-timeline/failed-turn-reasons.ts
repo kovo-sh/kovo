@@ -58,6 +58,10 @@ export function failedTurnLine({ failures }: Pick<FailedTurn, 'failures'>): Fail
   }
 }
 
+/** What a mark on an agent's bar says: the line without its codes. */
+export const markTitle = (name: string, { count, causes }: FailedTurnLine): string =>
+  [name, ...(count === null ? [] : [count]), causes.map(({ text }) => text).join(', ')].join(': ')
+
 export const lineText = ({ count, causes }: FailedTurnLine): string =>
   [
     ...(count === null ? [] : [count]),

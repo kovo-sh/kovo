@@ -215,6 +215,11 @@ export const KOVO_CONFIG_KEYS = Object.freeze({
     kind: 'operational',
     summary: 'Version label of a packaged Kovo build (the image build arg); "dev" means unknown.',
   },
+  licenseKey: {
+    env: 'KOVO_LICENSE_KEY',
+    kind: 'operational',
+    summary: 'Kovo Pro license key; Settings → License can store one instead.',
+  },
 } as const satisfies Record<string, ConfigKeyDescriptor>)
 
 export interface SafetyConfig {
@@ -453,6 +458,11 @@ export function buildTier2AttorneyConfig(env: ConfigEnv): Readonly<Tier2Attorney
 /** Parse only the build's own version label (`KOVO_VERSION`); `null` when unknown. */
 export function buildKovoVersion(env: ConfigEnv): string | null {
   return parseKovoVersion(env[KOVO_CONFIG_KEYS.kovoVersion.env])
+}
+
+/** The Kovo Pro license key text (`KOVO_LICENSE_KEY`); `null` when unset or blank. `license.ts` verifies it. */
+export function buildLicenseKey(env: ConfigEnv): string | null {
+  return env[KOVO_CONFIG_KEYS.licenseKey.env]?.trim() || null
 }
 
 /** Pure: env snapshot → deeply frozen, typed `KovoConfig`. Never reads `process.env` itself. */

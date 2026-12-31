@@ -204,6 +204,14 @@ export function Seg<T extends string>({ value, options, onChange, label, title, 
   </div>
 }
 
+/** Prose with paired backticks rendered as inline code spans (plain React text nodes, no HTML injection). */
+export function ProseWithCode({ children }: { children: string }) {
+  const parts = children.split(/`([^`]+)`/)
+  return <>{parts.map((part, i) => i % 2 === 1
+    ? <code key={i} className="rounded-[4px] bg-sunk px-1 font-mono text-[11.5px] text-fg">{part}</code>
+    : part)}</>
+}
+
 /** Section block inside an inspector: title row + content. */
 export function Section({ title, right, children, className }: {
   title: ReactNode

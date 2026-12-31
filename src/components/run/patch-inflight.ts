@@ -5,7 +5,7 @@ type PatchAnswer = Awaited<ReturnType<typeof generatePatchAction>>
 type PatchOverBudget = Extract<PatchAnswer, { kind: 'over_budget' }>
 
 /**
- * Per-run registry of findings with a "Generate verified patch" request in flight. Lives at
+ * Per-run registry of findings with a "Generate patch proposal" request in flight. Lives at
  * module scope so the Report view and the Findings inspector share one source of truth: leaving
  * one view mid-request and opening the other keeps the button disabled until the request settles.
  * Entries are removed in `finally`, and empty run buckets are deleted, so the map only ever holds
@@ -67,8 +67,8 @@ export function patchOverBudgetReason(run: { id: string; budgetUsd: number }): s
 export function patchButtonLabel(isPatching: boolean, overBudgetReason: string | null): string {
   if (isPatching) return 'Generating patch…'
   return overBudgetReason === null
-    ? 'Generate verified patch'
-    : 'Generate verified patch (budget used up)'
+    ? 'Generate patch proposal'
+    : 'Generate patch proposal (budget used up)'
 }
 
 function subscribe(listener: () => void): () => void {

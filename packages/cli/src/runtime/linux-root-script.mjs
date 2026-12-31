@@ -23,6 +23,15 @@ const SCRIPT_RESTART = 'Kovo: one step is left. Restart the computer, then run s
 /** The last line of the script that undoes it. */
 const UNDO_DONE = 'Kovo: done. The system changes of Kovo setup are removed, and so is this script.'
 
+/**
+ * Lines that make the script leave its exit code in `file` when it ends, for `kovo wait`: also when a step of it failed.
+ * @param {string} file the user's own; root never makes it
+ */
+const leavesItsEnd = file => [
+  `kovo_ended() { kovo_code=$?; if [ -f ${shQuote(file)} ]; then echo "$kovo_code" >> ${shQuote(file)}; fi; }`,
+  'trap kovo_ended EXIT',
+]
+
 /** "(1) a; (2) b" @param {string[]} items */
 export const numbered = items => items.map((item, i) => `(${i + 1}) ${item}`).join('; ')
 
@@ -44,12 +53,13 @@ async function writeScript(ctx, path, text) {
  */
 export async function writeRootScript(ctx, reasons, steps) {
   const p = linuxPaths(ctx.homedir)
-  const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu',
+  const text = ['#!/bin/sh', '# One-time root setup so Kovo can run its sandbox without sudo.', 'set -eu', ...leavesItsEnd(p.enableEnded),
     ...steps.flatMap(step => [`# ${step.change}`, ...step.lines]),
     `if [ -n "\${kovo_restart:-}" ]; then echo ${shQuote(SCRIPT_RESTART)}`, `else echo ${shQuote(SCRIPT_DONE)}; fi`, ''].join('\n')
   const again = (await readOrNull(ctx, p.enableScript)) === text ? ' If the script printed an error, show it to your agent.' : ''
   await ctx.fs.mkdir(p.run, { recursive: true, mode: 0o700 })
   await writeScript(ctx, p.enableScript, text)
+  await ctx.fs.writeFile(p.enableEnded, '')
   // Made here, so it stays the user's file when the root script appends to it.
   if (steps.some(step => step.ledger !== undefined) && !(await exists(ctx, p.rootLedger))) await ctx.fs.writeFile(p.rootLedger, '')
   ctx.log(`linux runtime: wrote ${p.enableScript} (${reasons.join('; ')})`)
@@ -86,8 +96,8 @@ export async function needsHuman(ctx, reasons, steps) {
 
 /** The sandbox works: the root script did its job, so a later need is a new one. @param {import('./linux.mjs').RuntimeCtx} ctx */
 export async function dropOfferedScript(ctx) {
-  const { enableScript } = linuxPaths(ctx.homedir)
-  if (await exists(ctx, enableScript)) await ctx.fs.rm(enableScript, { recursive: true, force: true })
+  const { enableScript, enableEnded } = linuxPaths(ctx.homedir)
+  for (const file of [enableScript, enableEnded]) if (await exists(ctx, file)) await ctx.fs.rm(file, { recursive: true, force: true })
 }
 
 /**

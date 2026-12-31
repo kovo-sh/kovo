@@ -22,7 +22,7 @@ export function createPageChannel({ now, onMessage, onOver, onGone }) {
   let told = []
   let last = 0
   /**
-   * The answer the page listens to. @type {{ res: import('node:http').ServerResponse, sent: number, lasts: boolean, since: number } | null}
+   * The answer the page listens to. @type {{ res: import('./server.mjs').Res, sent: number, lasts: boolean, since: number } | null}
    */
   let answer = null
   let seenAt = now()
@@ -99,7 +99,7 @@ export function createPageChannel({ now, onMessage, onOver, onGone }) {
       const text = JSON.stringify([answer === null ? 0 : 1, last, told.reduce((sum, one) => sum + one.text.length, 0)])
       return `${text.length}\n${text}`
     },
-    /** The page listens. @param {import('node:http').ServerResponse} res its head is written @param {number} from @param {boolean} lasts */
+    /** The page listens. @param {import('./server.mjs').Res} res its head is written @param {number} from @param {boolean} lasts */
     listen(res, from, lasts) {
       endAnswer()
       answer = { res, sent: from, lasts, since: now() }

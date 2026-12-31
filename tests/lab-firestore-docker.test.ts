@@ -2,8 +2,9 @@
  * A lab with `firebase.firestore` on a real engine: the real boot, Google's emulator behind Kovo's server, and an app with the unchanged
  * `firebase` library. One lab goes through all of it, in this order:
  *
- * - the 239 plain questions and those of group V get the real service's answers, words included, over the lab's own names, gate and
- *   certificates;
+ * - unchanged servers with `firebase-admin` 13 and 14 and with Python's `google-cloud-firestore` read, query, count and change its data;
+ * - the 239 plain questions, the 25 of an app's server (gRPC, self-made tokens, transactions that hold a document) and those of group V
+ *   get the real service's answers, words included, over the lab's own names, gate and certificates;
  * - the 41 questions a page asks through its two channels do too, but for the messages that may differ;
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
  * - in Chromium a page of `firebase/firestore`, of today and of version 8, signs Ada in, shows her note, hears of a change by somebody
@@ -15,7 +16,8 @@
  * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves only the download, which all labs share.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It downloads two pinned images,
- * Google's emulator (140 MB, kept in a volume) and two pinned versions of one npm package. A container stands in for Kovo's server.
+ * Google's emulator (140 MB, kept in a volume), a Python image and five pinned packages of npm and PyPI. A container stands in for
+ * Kovo's server.
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -26,18 +28,20 @@ import { join, resolve } from 'node:path'
 import test, { type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
-import { fetchTo, FIRESTORE } from './helpers/firestore-lab.ts'
+import { connectHttp2, fetchTo, FIRESTORE } from './helpers/firestore-lab.ts'
 import { LIBRARIES, startPages, type LibraryFiles } from './helpers/firestore-pages.ts'
 import {
   askFirestore,
   differences,
   type FirestorePlace,
 } from './helpers/firestore-questions/index.ts'
+import { NODE_APPS, PYTHON_APP, SEEN } from './helpers/firestore-server-apps.ts'
 import {
   askMessages,
   CHANNEL_QUESTIONS,
   messageDifferences,
   PLAIN_QUESTIONS,
+  SERVER_QUESTIONS,
   withLooks,
 } from './helpers/firestore-slice.ts'
 import { strangerOwned } from './helpers/owner-labels.ts'
@@ -127,6 +131,8 @@ async function startLab(t: TestContext) {
   const home = join(base, 'home')
   const project: string = labProjectName(repo)
   const [server, app] = [`${project}-server`, `${project}-app`]
+  const serverApps = [...NODE_APPS, PYTHON_APP]
+  const imageOf = (name: string) => `${project}-${name}`
   t.after(async () => {
     const mine = async (...list: string[]) =>
       (await docker([...list, '--filter', `label=${PROJECT_LABEL}=${project}`])).stdout
@@ -136,14 +142,19 @@ async function startLab(t: TestContext) {
     for (const kind of ['volume', 'network'])
       for (const name of await mine(kind, 'ls', '-q')) await docker([kind, 'rm', name])
     await docker(['volume', 'rm', server])
-    await docker(['rmi', '-f', server, app])
+    await docker(['rmi', '-f', server, app, ...serverApps.map(({ name }) => imageOf(name))])
     rmSync(base, { recursive: true, force: true })
   })
-  const build = async (tag: string, lines: string[], files: Record<string, string> = {}) => {
+  const build = async (
+    tag: string,
+    lines: string[],
+    files: Record<string, string> = {},
+    from: string = GATE_IMAGE,
+  ) => {
     const dir = join(base, tag)
     mkdirSync(dir)
     for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text)
-    writeFileSync(join(dir, 'Dockerfile'), [`FROM ${GATE_IMAGE}`, ...lines].join('\n'))
+    writeFileSync(join(dir, 'Dockerfile'), [`FROM ${from}`, ...lines].join('\n'))
     await did('build', '-q', '-t', tag, dir)
   }
   const versions = `firebase@${LIBRARIES.new} old@npm:firebase@${LIBRARIES.old}`
@@ -151,6 +162,12 @@ async function startLab(t: TestContext) {
   await build(app, ['WORKDIR /app', `RUN ${install}`, 'COPY --chmod=644 app.mjs .', 'USER node'], {
     'app.mjs': APP,
   })
+  await Promise.all(
+    serverApps.map(({ name, from, install, file, source }) => {
+      const lines = ['WORKDIR /app', `RUN ${install}`, `COPY --chmod=644 ${file} .`, 'USER 1000']
+      return build(imageOf(name), lines, { [file]: source }, from)
+    }),
+  )
   const ext = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule("node:net").createServer(s => s.destroy()).listen(port)`
   await build(server, [`RUN mkdir -p /app/scripts && echo '${ext}' > /app/scripts/lab-ext.ts`])
   await did(
@@ -169,6 +186,16 @@ async function startLab(t: TestContext) {
       expose: ['3000'],
     },
     other: node(['sleep', '1800']),
+    ...Object.fromEntries(
+      serverApps.map(({ name }) => {
+        const image = imageOf(name)
+        const environment = {
+          GOOGLE_APPLICATION_CREDENTIALS: '/etc/kovo-firebase/service-account.json',
+          ...(name === PYTHON_APP.name ? { GOOGLE_CLOUD_PROJECT: PROJECT } : {}),
+        }
+        return [name, { image, init: true, command: ['sleep', '1800'], environment }]
+      }),
+    ),
     relay: { ...node(['node', '-e', RELAY]), ports: ['127.0.0.1::4430'] },
   }
   writeFileSync(join(repo, LAB_COMPOSE_FILE), JSON.stringify({ services }))
@@ -264,8 +291,11 @@ async function placeOf(lab: Lab): Promise<FirestorePlace> {
   let access = { token: '', until: 0 }
   return {
     ...{ project: PROJECT, webKey: WEB_KEY, now, fetch },
-    connect: () => assert.fail('this lab has no calls over HTTP/2'),
-    serviceAccount: { email: account.client_email, key: account.private_key },
+    connect: () => connectHttp2(port, { ca }),
+    serviceAccount: {
+      ...{ email: account.client_email, key: account.private_key },
+      keyId: account.private_key_id,
+    },
     administrator: async () => {
       if (access.until > now() + 60) return access.token
       const iat = now()
@@ -471,15 +501,27 @@ test(
       )
     assert.deepEqual(await app('ada'), { exists: true, data: { owner: 'ada' } })
     assert.deepEqual(await app('bob'), { code: 'permission-denied' })
+    let ran = Date.now()
+    for (const [{ name, command }, how] of [
+      ...NODE_APPS.flatMap(one => ['file', 'cert', 'rest'].map(way => [one, [way]] as const)),
+      [PYTHON_APP, []] as const,
+    ]) {
+      const args = [...command, ...how, `kc_${[name, ...how].join('_')}`]
+      const said = await did('exec', lab.container(name), ...args)
+      assert.deepEqual(JSON.parse(said), SEEN, args.join(' '))
+      t.diagnostic(`${args.at(-1)}: ${((Date.now() - ran) / 1000).toFixed(1)} s`)
+      ran = Date.now()
+    }
     assert.equal(await tryPorts(lab, [9443, 8080, 8081]), '["open","ECONNREFUSED","ECONNREFUSED"]')
 
     await inChromium(t, lab, place, memory)
 
     assert.equal(PLAIN_QUESTIONS.length, 239)
+    assert.equal(SERVER_QUESTIONS.length, 7 + 8 + 10)
     const asked = Date.now()
-    const rows = await askFirestore(place, PLAIN_QUESTIONS)
+    const rows = await askFirestore(place, [...PLAIN_QUESTIONS, ...SERVER_QUESTIONS])
     t.diagnostic(`${rows.length} questions in ${((Date.now() - asked) / 1000).toFixed(1)} s`)
-    assert.equal(rows.length, 239)
+    assert.equal(rows.length, 239 + 25)
     assert.deepEqual(differences(rows), [])
     const messages = await askMessages(place)
     assert.equal(messages.length, 35)

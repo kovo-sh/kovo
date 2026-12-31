@@ -137,7 +137,17 @@ function timelineReaders(page: Page) {
       probe.remove()
       return color
     }, className)
-  /** Only the label of a row that merely contains a failure is coloured, and as a warning. */
+  /** The computed background of a design token's class. */
+  const tokenBackground = (className: string) =>
+    page.evaluate(name => {
+      const probe = document.body.appendChild(document.createElement('i'))
+      probe.className = name
+      const { backgroundColor } = getComputedStyle(probe)
+      probe.remove()
+      return backgroundColor
+    }, className)
+  const backgroundOf = (el: Locator) => el.evaluate(node => getComputedStyle(node).backgroundColor)
+  /** Only the label of a row that merely contains a failure is coloured, and as a warning; its bar is as for "ok". */
   const assertOnlyLabelWarns = async (container: Locator, label: string) => {
     const [warn, normal] = [await tokenColor('text-warn-text'), await tokenColor('text-fg')]
     assert.notEqual(warn, normal)
@@ -148,8 +158,7 @@ function timelineReaders(page: Page) {
       assert.equal(await colorOf(container.getByRole('gridcell').nth(cell)), normal)
     const bar = container.locator('[data-bar]')
     assert.equal(await bar.count(), 1)
-    const barColor = await bar.evaluate(el => getComputedStyle(el).backgroundColor)
-    assert.equal(barColor, await tokenColor('text-fg-subtle'))
+    assert.equal(await backgroundOf(bar), await tokenBackground('bg-ok'))
   }
   const checkLayout = async (name: string) => {
     for (const [width, height] of [
@@ -170,7 +179,7 @@ function timelineReaders(page: Page) {
   }
   return {
     ...{ step, closeStep, backToChat, row, focused },
-    ...{ colorOf, tokenColor, assertOnlyLabelWarns, checkLayout },
+    ...{ backgroundOf, tokenBackground, colorOf, tokenColor, assertOnlyLabelWarns, checkLayout },
   }
 }
 

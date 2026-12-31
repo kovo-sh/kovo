@@ -355,7 +355,6 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
     const pinned = lanePin != null
     const fs = model.workerFindings.get(a.id) ?? []
     const nfa = (model.factsByWorker.get(a.id) ?? []).length
-    const turns = fmtTurns(a.turnsUsed, a.maxTurns)
     const cur = nav.sel?.kind === 'worker' && nav.sel.id === a.id
     const pick = () => nav.select({ kind: 'worker', id: a.id })
     const origin = host(a.sourceOrigins[0] ?? '')
@@ -377,7 +376,7 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
       role="button"
       tabIndex={0}
       aria-pressed={cur}
-      aria-label={[a.title, stLabel(a.status), sid && `worker ${sid}`, turns.over && turns.text].filter(Boolean).join(' · ')}
+      aria-label={[a.title, stLabel(a.status), sid && `worker ${sid}`].filter(Boolean).join(' · ')}
       onClick={pick}
       onKeyDown={e => {
         // Nested controls (e.g. "Review approval") handle their own keys.
@@ -405,11 +404,8 @@ function WorkerList({ matches, terminal }: { matches: (a: Assignment) => boolean
           : a.status === 'failed' && a.outcome
             ? <span className="min-w-0 max-w-[260px] shrink truncate text-[12px] text-danger" title={a.outcome} data-wf-reason="">{a.outcome}</span>
             : <span className="w-[120px] flex-none truncate text-right font-mono text-[12px] text-fg-subtle @max-[720px]/wfl:hidden">{host(a.sourceOrigins[0] ?? '')}</span>}
-        <span className={cn('flex min-w-[84px] flex-none items-center justify-end gap-1.5 whitespace-nowrap tabular-nums', turns.over ? 'text-warn' : 'text-fg-subtle')}
-          title={'Turns used · ' + turns.text} data-wf-turns="" data-over={turns.over ? '' : undefined}>
-          <span className="relative h-[3px] w-8 flex-none overflow-hidden rounded bg-line-2 @max-[480px]/wfl:hidden"><i className={cn('absolute inset-y-0 left-0', turns.over ? 'bg-warn' : live ? 'bg-accent' : 'bg-fg-subtle')} style={{ width: turns.pct + '%' }} /></span>
-          <Num value={a.turnsUsed} kind="turns" max={a.maxTurns} />/<Num value={a.maxTurns} kind="turns" />
-          {turns.over && <span className="font-medium" aria-hidden="true">+{fmtN(turns.overBy)}</span>}
+        <span className="min-w-[84px] flex-none whitespace-nowrap text-right text-fg-subtle tabular-nums" title="Turns used" data-wf-turns="">
+          {fmtTurns(a.turnsUsed)}
         </span>
       </>}
       {a.status === 'running' && !terminal && <LastActivity

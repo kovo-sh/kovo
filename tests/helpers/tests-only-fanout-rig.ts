@@ -57,26 +57,48 @@ export interface NodeScript {
   readonly holdEnd?: readonly string[]
   /** Its first test run kills this process. */
   readonly kill?: number
+  /** Its plan run prints this instead of the plan; '' prints none (it died). */
+  readonly plan?: string
+  /** Its plan run ends only after `<node>:<kind>` has started. */
+  readonly holdPlanFor?: string
+  /** Its type check, beside its plan, is red. */
+  readonly checks?: 'fail'
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
 }
 export interface RigRun {
-  /** `gate`: a merge-gate shard (mac-gate-rig.ts); `queue`: the moment one was told END. */
-  readonly kind: 'checks' | 'stream' | 'retry' | 'gate' | 'queue'
+  /** `plan`: a plan alone; the plan beside the checks is `checks`. `gate`: a merge-gate shard (mac-gate-rig.ts);
+   *  `queue`: the moment one was told END. */
+  readonly kind: 'checks' | 'stream' | 'retry' | 'plan' | 'gate' | 'queue'
   readonly node: string
   readonly files: readonly string[]
   /** `end`: it reached its own end (a cancelled run has none). */
   readonly phase: 'start' | 'end'
 }
 
-const PLAN_STUB = (runs: string, plan: string, lost: boolean) => `
-import { appendFileSync } from 'node:fs'
-const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind: 'checks', node: process.env.KOVO_POOL_NODE, files: [], phase }) + '\\n')
+const PLAN_STUB = (runs: string, script: string, plan: string, lost: boolean) => `
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+const node = process.env.KOVO_POOL_NODE
+const kind = process.argv.includes('--checks') ? 'checks' : 'plan'
+const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files: [], phase }) + '\\n')
 row('start')
-console.log(${JSON.stringify(plan)})
+const me = existsSync(${JSON.stringify(script)}) ? (JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))[node] ?? {}) : {}
+if (me.plan === '') process.exit(255)
+const started = () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+  .map(l => JSON.parse(l)).some(r => r.node + ':' + r.kind === me.holdPlanFor)
+if (kind === 'plan' && me.holdPlanFor)
+  for (const t0 = Date.now(); !started() && Date.now() - t0 < 30000; )
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
+console.log(me.plan ?? ${JSON.stringify(plan)})
+if (kind === 'plan') { row('end'); process.exit(0) }
 if (${lost}) process.exit(75)
 row('end')
 const phasesMs = { plan: 0, setup: 0, tsc: 1, static: 1, tests: 0 }
+if (me.checks === 'fail') {
+  const bad = { ok: false, reason: 'tsc', detail: 'TS2322', failedFiles: [], firstError: 'TS2322' }
+  console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ...bad, elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
+  process.exit(1)
+}
 console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ok: true, tsc: 'ok', ran: [], elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs }))
 `
 
@@ -154,10 +176,15 @@ export function fanoutRig(
     readonly loseChecks?: boolean
     /** Body of the tests-only machine's `ci-busy` (default: no CI job runs); null: it has no such command. */
     readonly ciBusy?: string | null
+    /** The files of the plan (default: `FILES`). */
+    readonly files?: readonly string[]
+    /** More tests-only machines, by name. */
+    readonly moreMacs?: readonly string[]
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-tests-only-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  // A cancelled run's stand-in may still write its last file.
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }))
   const git = (cwd: string, ...args: string[]) => {
     const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
       cwd,
@@ -180,12 +207,13 @@ export function fanoutRig(
   mkdirSync(join(dir, 'tmp'))
   git(local, 'init', '-q', '-b', 'main')
   const main = commit({ 'README.md': 'base\n' })
-  const plan = formatPlanLine({ plan: { tests: FILES, selection: 'graph' }, planMs: 1 })
+  const files = o.files ?? FILES
+  const plan = formatPlanLine({ plan: { tests: [...files], selection: 'graph' }, planMs: 1 })
   let tip = commit({
     'scripts/lib/gate-priority-lane.sh': 'shift\nexec "$@"\n',
-    [PLAN_SCRIPT]: PLAN_STUB(runsLog, plan, o.loseChecks === true),
+    [PLAN_SCRIPT]: PLAN_STUB(runsLog, scriptPath, plan, o.loseChecks === true),
     'scripts/lib/pre-enqueue-check.mts': TREE_STUB(runsLog, scriptPath),
-    ...Object.fromEntries(FILES.map(f => [f, `// ${f}\n`])),
+    ...Object.fromEntries(files.map(f => [f, `// ${f}\n`])),
   })
   const remote = (entry: { readonly name: string }) => {
     const repoDir = join(dir, `remote-${entry.name}`)
@@ -193,7 +221,8 @@ export function fanoutRig(
     git(repoDir, 'reset', '-q', '--hard', main)
     return { ...entry, repoDir }
   }
-  const nodes = [{ name: PRIMARY }, { name: LINUX }, MAC_ENTRY].map(remote)
+  const moreMacs = (o.moreMacs ?? []).map(name => ({ ...MAC_ENTRY, name }))
+  const nodes = [{ name: PRIMARY }, { name: LINUX }, MAC_ENTRY, ...moreMacs].map(remote)
   const shim = (name: string, body: string) => {
     writeFileSync(join(dir, name), `#!/bin/sh\n${body}\n`)
     chmodSync(join(dir, name), 0o755)
@@ -230,6 +259,7 @@ export function fanoutRig(
       [PRIMARY]: IDLE_PROBE,
       [LINUX]: IDLE_PROBE,
       [MAC]: MAC_PROBE,
+      ...Object.fromEntries(moreMacs.map(m => [m.name, MAC_PROBE])),
       ...o.probes,
     }),
     KOVO_SSH_BIN: shim('ssh', `${logged('ssh')}; ${past}; shift 2\nexec sh -c "$*"`),
@@ -279,7 +309,11 @@ export function fanoutRig(
     dir,
     calls,
     env,
+    git: (...args: string[]) => git(local, ...args),
     local,
+    main,
+    runsLog,
+    scriptPath,
     fanout,
     record,
     tip: () => tip,

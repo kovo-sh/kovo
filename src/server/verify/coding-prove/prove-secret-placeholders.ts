@@ -198,6 +198,18 @@ export function carriesFactorLabel(
   )
 }
 
+/** Whether any of `texts` carries a placeholder of a persona's own secret: a vault value or factor code, never a lease's. */
+export const carriesPersonaSecret = (
+  custodies: readonly SecretPlaceholderCustody[],
+  texts: readonly string[],
+): boolean =>
+  custodies.some(custody =>
+    [...custody.placeholders].some(
+      ([placeholder, entry]) =>
+        entry.kind !== 'ephemeral' && texts.some(text => text.includes(placeholder)),
+    ),
+  )
+
 /** Bind `custody` to its round, so a raw `kovo.http` hop of that round can refuse its placeholders. */
 export function bindRoundSecretCustody(
   round: SecretCustodyRound,

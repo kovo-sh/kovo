@@ -39,6 +39,7 @@ export async function startFakeEmulator(t: TestContext) {
   const received: Received[] = []
   let rules: Said = { status: 200, body: {} }
   let next: Said | null = null
+  let times = 0
   const time = () => new Date().toISOString().replace('Z', '000Z')
 
   /** The user's id, `null` for a visitor, `owner` for the administrator. */
@@ -107,7 +108,7 @@ export async function startFakeEmulator(t: TestContext) {
     if (path.endsWith(':securityRules')) return rules
     if (next !== null) {
       const said = next
-      next = null
+      if (--times <= 0) next = null
       return said
     }
     const uid = uidOf(authorization)
@@ -187,8 +188,11 @@ export async function startFakeEmulator(t: TestContext) {
     onRules: (said: Said) => void (rules = said),
     /** What the next call gets, whatever it asks. */
     answerNext: (status: number, body: unknown) => void (next = { status, body }),
-    refuseNext: (status: number, code: string, message: string) =>
-      void (next = error(status, code, message)),
+    /** `count`: so many calls in a row. */
+    refuseNext(status: number, code: string, message: string, count = 1): void {
+      next = error(status, code, message)
+      times = count
+    },
     stop,
   }
 }

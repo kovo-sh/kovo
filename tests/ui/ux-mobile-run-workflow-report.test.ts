@@ -1,4 +1,4 @@
-// UX Stream B: mobile run shell, hydration-safe local times, over-budget turns,
+// UX Stream B: mobile run shell, hydration-safe local times, turn counts,
 // accessible workflow rows, sanitized auth banner and report coverage matrix.
 //
 // Fast behavioral units run everywhere; the Playwright leg drives the production
@@ -30,20 +30,13 @@ const CI_MULT = process.env.CI ? 2 : 1
 const HOOK_TIMEOUT_MS = 90_000 * CI_MULT
 const SHOTS_DIR = process.env.UX_B_SCREENSHOT_DIR
 
-describe('fmtTurns: over-budget workers are never hidden', () => {
-  it('formats within-budget, over-budget and uncapped workers', () => {
-    assert.deepEqual(fmtTurns(12, 150), { text: '12 / 150 turns', over: false, overBy: 0, pct: 8, tone: 'normal' })
-    assert.deepEqual(fmtTurns(150, 150), { text: '150 / 150 turns', over: false, overBy: 0, pct: 100, tone: 'normal' })
-    const over = fmtTurns(384, 150)
-    assert.equal(over.text, '384 turns · +234 over 150')
-    assert.equal(over.over, true)
-    assert.equal(over.overBy, 234)
-    assert.equal(over.tone, 'warn')
-    assert.equal(over.pct, 100)
-    assert.equal(fmtTurns(1, 0).text, '1 turn')
-    assert.equal(fmtTurns(7, null).over, false)
-    assert.equal(fmtTurns(Number.NaN, 10).text, '0 / 10 turns')
-    assert.equal(fmtTurns(2500, 1000).text, '2,500 turns · +1,500 over 1,000')
+describe('fmtTurns: a count, never a limit the engine does not read', () => {
+  it('formats the turns a worker used', () => {
+    assert.equal(fmtTurns(12), '12 turns')
+    assert.equal(fmtTurns(1), '1 turn')
+    assert.equal(fmtTurns(null), '0 turns')
+    assert.equal(fmtTurns(Number.NaN), '0 turns')
+    assert.equal(fmtTurns(2500), '2,500 turns')
   })
 })
 
@@ -162,6 +155,13 @@ function withDb<T>(dataDir: string, fn: (db: DatabaseSync) => T): T {
 }
 
 const ORIGINS = ['https://app.acme-cloud.example', 'https://api.acme-cloud.example', 'https://admin.acme-cloud.example']
+const COVERAGE_SUMMARY = {
+  schemaVersion: 2, strata: [{ label: 'routes', known: 3, observed: 2 }], complete: false,
+  settledByTier: { tier0: 0, tier1: 1, tier2: 0, unattributed: 0 },
+  outcomes: { confirmed: 0, enforced_control: 1, not_applicable: 0, blocked_missing_prereq: 0, transient_error: 0, open: 0 },
+  stopReason: 'finished', gtC: null,
+  surface: { kind: 'recorded', found: 3, requested: 2, proved: 1, notRequested: ['GET /billing/export'] },
+}
 const OVER_BUDGET_ID = 'w-over-budget'
 
 /** A completed run at 81-worker-ish scale: long shared-prefix titles, over-budget and canceled workers, an auth failure, coverage and a report. */
@@ -204,6 +204,7 @@ function seedRun(dataDir: string, runId: string): void {
     }))
     db.prepare('INSERT INTO reports (id, run_id, version, partial, body, created_at) VALUES (?, ?, 1, 0, ?, ?)').run(`rep-${runId.slice(0, 8)}`, runId, JSON.stringify({
       goal: 'Verify tenant isolation', capabilityTier: 2, scope: candidates, scopeRevision: 1, goalRevision: g, coverage: [], findings: [], gaps: [],
+      coverageSummary: COVERAGE_SUMMARY,
     }), base)
   })
 }
@@ -385,8 +386,7 @@ describe('UX-B run shell geometry + hydration (Playwright, America/Los_Angeles)'
             assert.equal(await first.getAttribute('tabindex'), '0')
             assert.ok(((await first.getAttribute('aria-label')) ?? '').trim().length > 0, 'row has an accessible name')
             const overRow = page.locator(`main [data-wf-row][data-id="${OVER_BUDGET_ID}"]`).first()
-            assert.match((await overRow.getAttribute('aria-label')) ?? '', /384 turns · \+234 over 150/, 'over-budget worker names its overrun')
-            assert.equal(await overRow.locator('[data-wf-turns][data-over]').count(), 1, 'over-budget turns cell carries the warning state')
+            assert.equal((await overRow.locator('[data-wf-turns]').innerText()).trim(), '384 turns', 'the count is shown without the stored limit of 150')
             // Canceled filter is offered (inline, or folded into "More · n" on narrower toolbars).
             if (!(await page.getByRole('tab', { name: /^Canceled/ }).count())) {
               await page.getByRole('button', { name: /^More · / }).click()
@@ -395,10 +395,14 @@ describe('UX-B run shell geometry + hydration (Playwright, America/Los_Angeles)'
             }
           }
           if (view === 'report') {
-            const cells = page.locator('main button[data-cov-cell], main [data-slot="coverage-matrix"] button')
-            const names = await page.locator('main table button').evaluateAll(els => els.map(e => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))
-            assert.ok(names.length >= 12 || (await cells.count()) >= 12, `coverage matrix buttons rendered (${names.length})`)
-            assert.ok(names.every(n => n.length > 0 && !/undefined|null/.test(n)), `coverage-matrix buttons have accessible names: ${JSON.stringify(names.slice(0, 4))}`)
+            const routes = page.locator('main [data-slot="requested-routes"]')
+            assert.match(await routes.innerText(), /Kovo found 3 routes and requested 2\. A proof attempt reached a result on 1\./)
+            await routes.getByRole('button', { name: /^Not requested/ }).click()
+            await routes.getByText('GET /billing/export').waitFor({ state: 'visible' })
+            const names = await page.locator('main button').evaluateAll(els =>
+              els.map(e => (e.getAttribute('aria-label') ?? e.textContent ?? '').trim()))
+            assert.ok(names.every(n => n.length > 0 && !/undefined|null/.test(n)), `report buttons have accessible names: ${JSON.stringify(names)}`)
+            assert.doesNotMatch(await page.locator('main').innerText(), /Coverage by category/)
           }
           if (view === 'findings') {
             assert.doesNotMatch(await page.locator('main').innerText(), /Every proposed finding was ruled out by replay/, 'no false "ruled out" copy when nothing was proposed')

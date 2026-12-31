@@ -120,12 +120,15 @@ function slotsOf(
   return [...slots.values()]
 }
 
-/** The slots of two spellings of one operation (`/a` and `/a?`), each slot once. */
-export function unionSlots(
-  held: readonly RouteIRParamSlot[],
-  more: readonly RouteIRParamSlot[],
-): RouteIRParamSlot[] {
-  return [...new Map([...held, ...more].map(s => [`${s.location}:${s.name}`, s])).values()]
+type DeclaredInputs = Pick<RouteGuardIRRecord, 'paramSlots' | 'paramRead'>
+
+/** What two spellings of one operation (`/a` and `/a?`) declare: each slot once, read whole only when both were. */
+export function unionInputs(held: DeclaredInputs, more: DeclaredInputs): DeclaredInputs {
+  const slots = [...held.paramSlots, ...more.paramSlots]
+  return {
+    paramSlots: [...new Map(slots.map(s => [`${s.location}:${s.name}`, s])).values()],
+    paramRead: held.paramRead === 'partial' ? 'partial' : more.paramRead,
+  }
 }
 
 function inputFiles(source: DeclaredSpecSource, signal: AbortSignal | null) {
@@ -187,10 +190,11 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
       const line = keyLine(file.content, op.rawPath)
       const key = `${opKey}@${file.path}:${line}`
       const paramSlots = slotsOf(pathTemplate, op.params, declaredBodyFieldPaths(op.bodies))
+      const { paramRead } = op
       const held = byKey.get(key)
       if (held !== undefined) {
         // Two keys spell one operation on one line: the first declaration stands, with the other's parameters added.
-        byKey.set(key, { ...held, paramSlots: unionSlots(held.paramSlots, paramSlots) })
+        byKey.set(key, { ...held, ...unionInputs(held, { paramSlots, paramRead }) })
         continue
       }
       if (byKey.size >= maxRecords) {
@@ -211,6 +215,7 @@ export function extractDeclaredRouteIR(options: ExtractDeclaredRouteIROptions): 
         mountChain: [],
         security: op.security,
         paramSlots,
+        paramRead,
         provenance: 'proven',
         confidence: PROVEN_CONFIDENCE,
       })

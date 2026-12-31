@@ -6,7 +6,7 @@ import { openListen } from './listen.mjs'
 import { createPageChannel } from './page-channel.mjs'
 import { badRequest, fault, Refusal } from './refusals.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
-import { whoAsks } from './who.mjs'
+import { authorizationsOf, whoAsks } from './who.mjs'
 import { openWrite } from './write.mjs'
 
 const PATH = /^\/google\.firestore\.v1\.Firestore\/(Listen|Write)\/channel$/
@@ -108,7 +108,7 @@ export function createChannels({ keys, now, project, database, emulator, reader,
   }
 
   /**
-   * Answers a request of a channel. @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res
+   * Answers a request of a channel. @param {import('./server.mjs').Req} req @param {import('./server.mjs').Res} res
    * @param {Record<string, string>} headers of every answer @returns {Promise<boolean>} false: it is none
    */
   async function answer(req, res, headers) {
@@ -132,7 +132,7 @@ export function createChannels({ keys, now, project, database, emulator, reader,
       if (messages === null) say(400, 'Bad request')
       else {
         const lines = authorizationIn([...form.getAll('headers'), ...query.getAll('$httpHeaders')])
-        const authorization = [...(req.headersDistinct.authorization ?? []), ...lines]
+        const authorization = [...authorizationsOf(req), ...lines]
         const opened = open(kind, query, { authorization, inAddress: hasToken(query) })
         opened.take(messages.first, messages.texts)
         say(200, opened.opening())

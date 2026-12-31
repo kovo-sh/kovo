@@ -62,7 +62,8 @@ const SEV_OR_CONFIRMED_GLYPH = ['crit', 'high', 'med']
   .map(c => `svg [fill="var(--${c})"], svg [stroke="var(--${c})"]`)
   .concat('[data-status-glyph="confirmed"]', '[data-slot="sev-override"]')
   .join(', ')
-const FORBIDDEN = /Verify Fix|Generate verified patch|Confirmed by replay|undefined|\bnull\b/
+const FORBIDDEN =
+  /Verify Fix|Generate patch proposal|Generate verified patch|Confirmed by replay|undefined|\bnull\b/
 const OPEN_CARDS = '[data-slot="lead-disclosure-card"][data-lead-state="open"]'
 const ACTIONS = '[data-slot="lead-reverify"], [data-slot="lead-dismiss"]'
 const DRAWER = '[data-slot="internal-leads-drawer"]'

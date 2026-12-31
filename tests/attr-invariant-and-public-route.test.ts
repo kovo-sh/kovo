@@ -47,8 +47,9 @@ const PUBLIC_FEWER =
   'A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an unscoped ' +
   'read that requires a sign-in'
 const LEAVE_TO_CALL =
-  'Leave to call the operation is no such concession when violationCase rests on a field or state that a cited ' +
-  'restriction line withholds from this actor; leave to set that field or state is.'
+  'Leave to call the operation is no such concession when violationCase rests on a field, state, or higher ' +
+  'privilege tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, ' +
+  'state, or tier is.'
 
 describe('the texts', () => {
   test('A: a withheld field is no part of leave to call; one accepted by design stays open', () => {

@@ -1,10 +1,9 @@
 // Surface → Endpoints: the discovered route inventory (normalised templates,
-// parameters, guards, risk / coverage), producer → consumer API dependencies.
+// parameters, guards, requested or not), producer → consumer API dependencies.
 // Virtualized with VList, sticky column header, and grouping.
 import { useMemo } from 'react'
 import type { ReactNode } from 'react'
 import { Dropdown, FilterBox, matchQ, VList } from '../controls.tsx'
-import { readRunCoverageSummary } from '../../../shared/coverage-summary.ts'
 import { useRun, useRunModel } from '../data.tsx'
 import { EmptyState, KbdGroup, Props, Section, Seg, Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
@@ -13,40 +12,12 @@ import { useShortcuts } from '../keyboard.tsx'
 import { useLinks, useListNav, useNav, useViewState } from '../nav.tsx'
 import { PaneBody, PaneHeader } from '../pane.tsx'
 import type { InspectorProps } from '../pane.tsx'
+import { readRoutes, wasRequested } from '../route-reading.ts'
+import type { RouteReading } from '../route-reading.ts'
 import { cn, RW } from '../tw.ts'
 
 type EpGroup = 'origin' | 'auth' | 'none'
 const EP_GROUPS: [EpGroup, string][] = [['origin', 'Origin'], ['auth', 'Auth'], ['none', 'None']]
-
-const CLASS_LABELS: Record<string, string> = {
-  sqli: 'SQL injection',
-  sql_injection: 'SQL injection',
-  nosqli: 'NoSQL injection',
-  xss: 'Cross-site scripting',
-  ssrf: 'SSRF',
-  csrf: 'CSRF',
-  idor: 'IDOR',
-  bola: 'Broken object-level access',
-  bfla: 'Broken function-level access',
-  rce: 'Remote code execution',
-  xxe: 'XXE',
-  ssti: 'Template injection',
-  lfi: 'Local file inclusion',
-  path_traversal: 'Path traversal',
-  open_redirect: 'Open redirect',
-  cors: 'CORS',
-  jwt: 'JWT',
-  graphql: 'GraphQL',
-  cmdi: 'Command injection',
-  command_injection: 'Command injection',
-  deserialization: 'Deserialization',
-  mass_assignment: 'Mass assignment',
-  rate_limit: 'Rate limiting',
-  race_condition: 'Race condition',
-  auth_bypass: 'Auth bypass',
-  broken_auth: 'Broken authentication',
-  file_upload: 'File upload',
-}
 
 const SINK_LABELS: Record<string, string> = {
   sql_query: 'SQL query',
@@ -71,9 +42,9 @@ const SINK_LABELS: Record<string, string> = {
   ldap_query: 'LDAP query',
 }
 
-function humanizeToken(raw: string, dict: Record<string, string>): string {
+function sinkLabel(raw: string): string {
   const key = raw.trim().toLowerCase()
-  if (dict[key]) return dict[key]
+  if (SINK_LABELS[key]) return SINK_LABELS[key]
   const spaced = raw.replace(/[_-]+/g, ' ').trim()
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : raw
 }
@@ -82,13 +53,10 @@ function humanizeToken(raw: string, dict: Record<string, string>): string {
  * What the run reached, from its latest report: this table leaves out the routes Kovo only read in the source, so its own
  * rows cannot say how much of the app was requested. Without a recorded list the label speaks of these rows only.
  */
-function reachedLabel(body: unknown, tested: number, listed: number): string {
-  const read = readRunCoverageSummary(body)
-  if (read.kind === 'valid' && read.summary.surface.kind === 'recorded') {
-    const { found, requested } = read.summary.surface
-    return `${fmtN(found)} routes found, ${fmtN(requested)} requested`
-  }
-  return `${fmtN(tested)} of the ${fmtN(listed)} listed here tested`
+function reachedLabel(routes: RouteReading): string {
+  return routes.kind === 'recorded'
+    ? `${fmtN(routes.found)} routes found, ${fmtN(routes.requested)} requested`
+    : `${fmtN(routes.requested)} of the ${fmtN(routes.listed)} listed here requested`
 }
 
 export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
@@ -153,7 +121,6 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
   const scrollIdx = useMemo(() => index < 0 ? -1 : vItems.findIndex(it => it.key === ids[index]), [index, vItems, ids])
   useShortcuts([{ key: 'G', run: () => setGroup(group === 'none' ? 'origin' : group === 'origin' ? 'auth' : 'none') }])
 
-  const tested = endpoints.filter(e => e.testedClasses.length > 0).length
   const selId = nav.sel?.kind === 'endpoint' ? nav.sel.id : null
   const active = (method ? 1 : 0) + (source ? 1 : 0)
   const height = (it: EpItem) => (it.type === 'head' ? 32 : 36)
@@ -162,7 +129,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
     <div className={RW.toolbar}>
       <span className="min-w-0 truncate whitespace-nowrap text-[12px] tabular-nums text-fg-subtle">
         <b className="font-medium text-fg">{fmtN(endpoints.length)}</b> endpoints · {fmtN(params.length)} params
-        {' · '}{reachedLabel(report?.body, tested, endpoints.length)}
+        {' · '}{reachedLabel(readRoutes(report?.body, endpoints))}
       </span>
       <span className="min-w-2 flex-1" />
       <FilterBox value={q} onChange={setQ} placeholder="Path, host or param" onEnter={() => ids[0] && nav.select({ kind: 'endpoint', id: ids[0] })} />
@@ -182,7 +149,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
       <span className="min-w-0 flex-1 truncate">Endpoint</span>
       {group !== 'auth' && <span className="inline-flex w-[120px] min-w-0 flex-none items-center overflow-hidden">Auth</span>}
       {group !== 'origin' && <span className="w-[160px] flex-none truncate">Host</span>}
-      <span className="w-[56px] flex-none text-right">Tested</span>
+      <span className="w-[64px] flex-none text-right">Requested</span>
     </div>}
     <VList
       items={vItems}
@@ -213,7 +180,7 @@ export function EndpointsList({ modeSeg }: { modeSeg: ReactNode }) {
           </span>
           {group !== 'auth' && <span className="inline-flex w-[120px] min-w-0 flex-none items-center overflow-hidden">{ep.authRequirement ? <Tag>{ep.authRequirement}</Tag> : <span className="text-fg-subtle">—</span>}</span>}
           {group !== 'origin' && <span className="w-[160px] flex-none truncate font-mono text-[12px] text-fg-subtle">{host(ep.origin)}</span>}
-          <span className="w-[56px] flex-none text-right tabular-nums text-fg-subtle" title="Classes tested">{ep.testedClasses.length || '—'}</span>
+          <span className="w-[64px] flex-none text-right text-fg-subtle" data-ep-requested="">{wasRequested(ep) ? 'Yes' : 'No'}</span>
         </div>
       }}
     />
@@ -239,8 +206,11 @@ export function EndpointInspector({ sel }: InspectorProps) {
       </div>
       <h2 className="m-0 mb-3 break-all font-mono text-[13px] font-semibold leading-[22px] text-fg"><span className="text-fg-subtle">{ep.origin}</span>{ep.pathTemplate}</h2>
       <Props rows={[
-        ['Tested', ep.testedClasses.length ? <span className="rw-wrap whitespace-normal break-words leading-[18px]">{ep.testedClasses.map(c => humanizeToken(c, CLASS_LABELS)).join(', ')}</span> : 'Nothing yet'],
-        ...(ep.sinkKinds.length ? [['Code sinks', <span className="rw-wrap whitespace-normal break-words leading-[18px]">{ep.sinkKinds.map(s => humanizeToken(s, SINK_LABELS)).join(', ')}</span>] as [ReactNode, ReactNode]] : []),
+        ['Requested', wasRequested(ep) ? 'Yes' : 'No'],
+        ...(ep.sinkKinds.length ? [[
+          'Code sinks',
+          <span className="rw-wrap whitespace-normal break-words leading-[18px]">{ep.sinkKinds.map(sinkLabel).join(', ')}</span>,
+        ] as [ReactNode, ReactNode]] : []),
         ...(loc ? [['Code', <span className="font-mono text-[12px]">{loc.file}:{loc.startLine}</span>] as [ReactNode, ReactNode]] : []),
         ['Origin', <span className="font-mono text-[12px]">{host(ep.origin)}</span>, () => links.host(ep.origin)],
       ]} />

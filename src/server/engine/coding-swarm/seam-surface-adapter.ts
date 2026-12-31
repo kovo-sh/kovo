@@ -22,9 +22,10 @@ import type {
   ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
-import type {
-  SurfaceAnswer,
-  SurfaceDiscoverySource,
+import {
+  isServedAnswer,
+  type SurfaceAnswer,
+  type SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
@@ -85,7 +86,13 @@ import {
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
-import { hopFactsOf, RoutePriorIndex, scrubWireRoute, type RouteHop } from './swarm-hop-tap.ts'
+import {
+  graphqlErrorsOf,
+  hopFactsOf,
+  RoutePriorIndex,
+  scrubWireRoute,
+  type RouteHop,
+} from './swarm-hop-tap.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
   RouteLedgerDelta,
@@ -95,11 +102,11 @@ import type {
   SurfaceCoverage,
 } from './surface-rows.ts'
 import {
+  answerFactsOf,
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
   publishedSpecKeyOf,
-  redirectFactsOf,
   servedPathOf,
   spelledOperation,
   spellingOf,
@@ -121,8 +128,11 @@ export type {
   SurfaceOperationRow,
 } from './surface-rows.ts'
 
-/** A declared-spec row as the ledger takes it (`paramSlots` left out: the row says nothing of its parameters). */
-type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots'>>
+/**
+ * A declared-spec row as the ledger takes it (`paramSlots` left out: the row says nothing of its parameters; `paramRead` left
+ * out: nobody attests the list is whole, so an empty one is no word that it takes none).
+ */
+type DeclaredRoute = NamedRoute & Partial<Pick<OpenapiRouteRow, 'paramSlots' | 'paramRead'>>
 
 /** `/kovo-shared/<file>`: one raw JSONL line per explored exchange of the whole run. */
 export const ROUTE_LEDGER_FILE = 'route-ledger.jsonl'
@@ -245,23 +255,24 @@ export class RunSurfaceAdapter {
     for (const r of rows) {
       const key = this.discover(spellingOf(r, this.target), 'declared_spec')
       if (key === null) continue
-      if (r.paramSlots !== undefined) this.recordSpecSlots(key, r.method, r.paramSlots)
+      this.recordSpecInputs(key, r)
       this.publishedSpecOps.add(publishedSpecKeyOf(key, r))
     }
     this.counter('route_ledger.declared_routes_seeded', rows.length)
   }
 
   /**
-   * Record what a spec row declares. An empty list on a read says that it takes no parameter; on a write it may also stand
-   * for a body the spec does not describe, so nothing is known there.
+   * Record what a spec row declares. An empty list read whole says that a read takes no parameter; on a write it may also
+   * stand for a body the spec does not describe, so nothing is known there. A list read in part bounds nothing.
    */
-  private recordSpecSlots(
+  private recordSpecInputs(
     key: ScopedOperationKey,
-    method: string,
-    slots: OpenapiRouteRow['paramSlots'],
+    { method, paramSlots, paramRead }: DeclaredRoute,
   ): void {
-    this.ledger.recordParamSlots(key, slots)
-    if (slots.length === 0 && !isStateChangingMethod(method)) this.ledger.recordNoInput(key)
+    if (paramSlots !== undefined) this.ledger.recordParamSlots(key, paramSlots)
+    if (paramRead === 'partial') this.ledger.recordUnreadParams(key)
+    else if (paramRead === 'whole' && paramSlots?.length === 0 && !isStateChangingMethod(method))
+      this.ledger.recordNoInput(key)
   }
 
   /**
@@ -272,7 +283,9 @@ export class RunSurfaceAdapter {
     if (rows.length === 0) return
     this.graphql.seed(rows)
     for (const { identity, answers } of this.ledger.snapshot().operations)
-      for (const { status } of answers) this.placeGraphql(identity, status, { kind: 'status_only' })
+      // An answer that served no field may have refused one its server never declared.
+      for (const { status } of answers.filter(isServedAnswer))
+        this.placeGraphql(identity, status, { kind: 'status_only' })
   }
 
   /** Record the declared GraphQL operations an answered request shows the path of. */
@@ -402,7 +415,7 @@ export class RunSurfaceAdapter {
     for (const { row } of servedSpecOpsOf(f, this.servedSpecs, b => this.foldIntrospection(b))) {
       const key = this.discover(spellingOf(row, this.target), 'served_spec')
       if (key === null) continue
-      this.recordSpecSlots(key, row.method, row.paramSlots)
+      this.recordSpecInputs(key, row)
       const published = publishedSpecKeyOf(key, row)
       if (this.publishedSpecOps.has(published)) continue
       this.publishedSpecOps.add(published)
@@ -633,7 +646,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
-        ...redirectFactsOf(hop),
+        ...answerFactsOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -683,14 +696,14 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
-      ...redirectFactsOf(hop),
+      ...answerFactsOf(hop),
     }
     this.sight(identified.identity, by, hop)
   }
 
   /**
    * The parameter names one tapped hop sent, whatever its lane. A GraphQL request sends each root field its own arguments,
-   * so every field counts as its own operation too; what the request sent beside them (a query name, a part the host could
+   * so every field counts as its own operation too, refused or served by itself; what the request sent beside them (a query name, a part the host could
    * not read) counts for each. One request is one observation per operation. A prove round's request, and one the target
    * refused, sent its names without exploring them.
    */
@@ -698,25 +711,29 @@ export class RunSurfaceAdapter {
     const spelling = hopSpellingOf(hop)
     const { path } = splitOperationSuffix(spelling.path)
     const beside = sent.filter(s => s.rootField === null)
+    const errors = graphqlErrorsOf(hop)
     const byKey = new Map<ScopedOperationKey, SentParams[]>()
-    const add = (at: string, entry: readonly SentParams[]): void => {
+    const refused = new Set<ScopedOperationKey>()
+    const add = (at: string, entry: readonly SentParams[], isRefused: boolean): void => {
       const named = this.ledger.identityOf({ ...spelling, path: at }, hop.formPairs)
       if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
       const { key } = named.identity
       byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
+      if (isRefused) refused.add(key)
     }
-    add(spelling.path, beside)
+    add(spelling.path, beside, errors?.kind === 'refused')
     for (const entry of sent)
       if (entry.rootField !== null) {
         const { opType, field } = entry.rootField
-        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside])
+        const isRefused = errors?.erroredFields.includes(field) === true
+        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside], isRefused)
       }
     const explored = !hop.isProveRound && hop.status >= 200 && hop.status < 400
     for (const [key, entries] of byKey)
       this.params.observe(
         key,
         { names: entries.flatMap(e => e.names), unread: entries.some(e => e.unread) },
-        explored,
+        explored && !refused.has(key),
       )
   }
 

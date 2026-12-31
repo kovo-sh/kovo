@@ -73,6 +73,9 @@ const SYSTEM_WORDS = {
 /** Whether a token stands in an address. @param {URLSearchParams} query */
 export const hasToken = query => [...query.keys()].some(word => SYSTEM_WORDS[word.replace(/^\$/, '')] === 'token')
 
+/** `alt`: the answer in JSON. The second is what Google's libraries send with `preferRest`: words as numbers, and no answer has a word. */
+const IN_JSON = ['json', 'json;enum-encoding=int']
+
 /** @param {Place} place @param {number} count of ids */
 function fits(place, count) {
   switch (place) {
@@ -150,7 +153,7 @@ function readQuery({ call, query }, reader) {
   for (const word of new Set(query.keys())) {
     const system = word.replace(/^\$/, '')
     if (Object.hasOwn(SYSTEM_WORDS, system)) {
-      const isPlain = SYSTEM_WORDS[system] === 'alt' && query.getAll(word).every(value => value === 'json')
+      const isPlain = SYSTEM_WORDS[system] === 'alt' && query.getAll(word).every(value => IN_JSON.includes(value))
       if (SYSTEM_WORDS[system] === 'later' || (SYSTEM_WORDS[system] === 'alt' && !isPlain)) throw notInLab(`"${system}" in an address`)
       continue
     }
@@ -194,9 +197,11 @@ export function readAsked(address, body, reader) {
   return { name, call, ids, query, body: reader.readMessage(json(body), message, at) }
 }
 
+/** @param {Asked} asked */
+export const isInTransaction = ({ query, body }) =>
+  OF_TRANSACTIONS.some(name => Object.hasOwn(query, name) || Object.hasOwn(body ?? {}, name))
 /** Whether only the administrator may ask this. @param {Asked} asked */
-export const isForAdministrator = ({ call, query, body }) =>
-  call.onlyAdministrator || OF_TRANSACTIONS.some(name => Object.hasOwn(query, name) || Object.hasOwn(body ?? {}, name))
+export const isForAdministrator = asked => asked.call.onlyAdministrator || isInTransaction(asked)
 
 /** The documents a request may change. @param {Asked} asked @param {string} database @returns {string[]} their full names */
 export function changedDocuments({ name, ids, query, body }, database) {
