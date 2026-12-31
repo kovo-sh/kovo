@@ -56,10 +56,11 @@ const web = (volumes = []) => ({ service: { build: { context: '' } }, volumes })
 const ready = (image, folder) => ({ service: { image }, volumes: [folder] })
 
 /** The ready message, the report of a scan and the record of a lab with these services, by name. */
-async function bootOf(t, services, { answer, sqlite = false } = {}) {
+async function bootOf(t, services, { answer, sqlite = false, files = {} } = {}) {
   const h = harness(t)
   mkdirSync(join(h.repo, '.kovo'), { recursive: true })
   writeFileSync(join(h.repo, LAB_COMPOSE_FILE), 'services: {}\n')
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(h.repo, name), text)
   const project = labProjectName(h.repo)
   const networks = { default: null }
   const model = {
@@ -187,7 +188,16 @@ test('a boot tells the server the places it names itself, for the facts of a sca
 })
 
 test('an app without a database gets no such sentence, also when it keeps other files', async t => {
-  const { said, report, data } = await bootOf(t, { web: web(['/uploads']) })
+  // The same start says that the app's own sign-in library is old, and is ready all the same.
+  const files = { 'yarn.lock': 'better-auth@^1.7.0:\n  version "1.7.12"\n' }
+  const { said, report, data } = await bootOf(t, { web: web(['/uploads']) }, { files })
+  assert.deepEqual(
+    data.warnings.filter(w => w.code === 'old_better_auth').map(w => w.message),
+    [
+      'This app has Better Auth 1.7.12. Security problems in it were repaired in 1.7.16. ' +
+        'A finding may come from the library: update it first.',
+    ],
+  )
   assert.deepEqual(data.database, { kind: 'none' })
   assert.doesNotMatch(said, /data is in|private copy/)
   assert.doesNotMatch(report, /Not tested|private copy/)

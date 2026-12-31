@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { it } from 'node:test'
 import { chromium } from '@playwright/test'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
+import { licensedServer } from '../helpers/license-keys.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 
 const executablePath = [
@@ -67,10 +68,14 @@ it(
 
     const dataDir = await mkdtemp(join(tmpdir(), 'kovo-schedule-ui-'))
     t.after(() => rm(dataDir, { recursive: true, force: true }))
+    // Scheduled scans and Slack alerts work only under a license that has them.
+    const licensed = licensedServer(['scheduler', 'slack_alerts'])
     const server = await spawnKovoServer({
       dataDir,
       cwd: process.cwd(),
+      nodeArgs: licensed.nodeArgs,
       env: {
+        ...licensed.env,
         KOVO_OFFLINE: '1',
         KOVO_PUBLIC_ORIGIN: '',
         KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: '1',

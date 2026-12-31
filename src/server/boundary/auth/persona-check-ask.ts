@@ -51,7 +51,7 @@ export interface CheckScope {
   readonly resolved: ReturnType<typeof resolveRunPersonas>
   readonly persona: ResolvedPersona
   readonly origin: CanonicalOrigin
-  /** Where else the check may look by itself (`checkOriginsOf`); the persona's first address comes first. */
+  /** Every address the check may use (`checkOriginsOf`); the persona's first address comes first. */
   readonly origins: readonly CanonicalOrigin[]
   readonly request: PersonaCheckRequest
   /** Who chose `request`: the caller or the one saved with the persona, or nobody (the app root). */

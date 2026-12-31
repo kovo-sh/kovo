@@ -12,10 +12,16 @@
  *
  * Event schema v1 (allowlisted keys only; anything else is dropped before write):
  *   { v: 1, ts, type: 'place'|'wait'|'release'|'probe', node?, jobKind?, leaseId?, leased?, cores?, queueWaitMs?,
- *     waitId?, psi?: { cpu?, mem?, io? }  (PSI `some` peak, percent), queues?: { running?, blocked? }  (/proc/stat R / D
+ *     waitId?, asks?: 'first'|'more', jobId?, psi?: { cpu?, mem?, io? }  (PSI `some` peak, percent), queues?: { running?, blocked? }  (/proc/stat R / D
  *     thread counts), containers?: { standing?, active? } }
  * `waitId` = the job's wait (pool-critical-waiter.mts `JobWait`): the same in each of its `wait` events and in the
  * `place` that ends it. `queueWaitMs` = first refusal to placement of that wait, whatever process picked; 0 = never refused.
+ * `asks` (`wait` / `place`) = what the job's wait asks for: `first`, the job has no machine yet; `more`, it has one and wants
+ * another beside it. Stated by the job's own wait, never read off the leases. Absent = the pick carried no wait, or the
+ * wait's maker cannot tell: it never means `first`. It speaks for the one wait: each suite of a landing asks for its
+ * `first`, also while another suite of the same `jobId` runs.
+ * `jobId` (`wait` / `place`) = one id for all picks of one job, each with a `waitId` of its own (the Docker suites of one
+ * landing check). Absent = whoever picked handed none on: the pick may still belong to a larger job.
  * `cores` = a probed node's nproc (probe events only): the online capacity scripts/lib/cluster-capacity.mts sums.
  * `containers` = standing warm-farm vs active ephemeral counts from the probe's cgroup classification
  * (scripts/lib/pool-disk-quota.mjs); probes carry no app names, so the journal stays per node.
@@ -42,6 +48,7 @@ const MAX_EVENTS_BYTES = 4 * 1024 * 1024
 const DEFAULT_TAIL_BYTES = 256 * 1024
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const LEASE_ID_RE = /^pl-[a-z0-9]+-[a-f0-9]{12}$/
+const ASKS = ['first', 'more']
 const PSI_KEYS = ['cpu', 'mem', 'io']
 const QUEUE_KEYS = ['running', 'blocked']
 const CONTAINER_KEYS = ['standing', 'active']
@@ -93,6 +100,8 @@ export function sanitizePoolEvent(raw, now = Date.now()) {
     cores: Number.isInteger(raw.cores) && raw.cores > 0 ? raw.cores : undefined,
     queueWaitMs: nonNeg(raw.queueWaitMs),
     waitId: name(raw.waitId),
+    asks: ASKS.includes(raw.asks) ? raw.asks : undefined,
+    jobId: name(raw.jobId),
     psi: sanitizePsi(raw.psi),
     queues: sanitizeCounts(raw.queues, QUEUE_KEYS),
     containers: sanitizeCounts(raw.containers, CONTAINER_KEYS),

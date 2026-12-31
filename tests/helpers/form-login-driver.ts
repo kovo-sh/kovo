@@ -129,6 +129,7 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
       ...{ tenantId: null, persist: keeps !== undefined, peerCredentials: () => new Set<string>() },
     },
     { kind: 'no_run' },
+    () => {},
   )
 }
 

@@ -1,6 +1,7 @@
 /** Kovo Pro license keys signed by a throwaway key pair; pass `licensePublicKeys` where the pinned keys go. */
 import { generateKeyPairSync, sign } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
+import { HARDENED_NODE_FLAGS } from './kovo-server.ts'
 
 const DAY_SEC = 86_400
 const signing = generateKeyPairSync('ed25519')
@@ -31,4 +32,17 @@ export function mintLicense(
   ).toString('base64url')
   const signature = sign(null, Buffer.from(`kovo_lic_v1.${body}`), key).toString('base64url')
   return `kovo_lic_v1.${body}.${signature}`
+}
+
+/**
+ * `spawnKovoServer` options for a server with an active license for `features`. Without `team_auth` the bootstrap link
+ * still signs the local owner in.
+ */
+export function licensedServer(features: readonly string[]) {
+  const preload = new URL('./license-signing-key-preload.ts', import.meta.url)
+  preload.searchParams.set('spki', licensePublicKeys.k1)
+  return {
+    nodeArgs: [...HARDENED_NODE_FLAGS, '--import', preload.href],
+    env: { KOVO_LICENSE_KEY: mintLicense(Math.floor(Date.now() / 1000), { features }) },
+  }
 }

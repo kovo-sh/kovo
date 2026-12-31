@@ -128,6 +128,16 @@ const convicts = (restrictionLine: number, over: Record<string, unknown> = {}) =
   })
 }
 const CONSISTENT = call(SPAN_CLAIM_TOOL_NAME, { verdict: 'consistent', contradictions: [] })
+const CONTRADICTED = call(SPAN_CLAIM_TOOL_NAME, {
+  verdict: 'contradicted',
+  contradictions: [
+    {
+      claim: 'View finds any record.',
+      opposingQuote: 'find(req.params.id)',
+      line: 'src/keys.js:1',
+    },
+  ],
+})
 const ITEM = { primaryEntity: 'Item' }
 const HELD = 'rejected (entity_unnamed)'
 
@@ -186,6 +196,25 @@ describe('2. a conviction is held to the entity it states', () => {
     const { end } = await reviewed(t, [convicts(2, ITEM), convicts(2), CONSISTENT])
     assert.deepEqual(end, { ...DROPPED, requests: 2 })
   })
+
+  test('TP: a corrected citation is judged on its own when the correction leaves the entity out', async t => {
+    const { bodies, end } = await reviewed(t, [convicts(2, ITEM), convicts(3), CONSISTENT])
+    assert.deepEqual(end, { ...JUDGED, requests: 3 })
+    assert.ok(bodies[1]!.includes(HELD))
+  })
+
+  for (const [name, line, settles, requests] of [
+    ['TP: a later conviction without the entity settles on its own citations', 3, JUDGED, 5],
+    ['CLEAN: a later conviction without the entity is still held to it', 2, DROPPED, 4],
+  ] as const)
+    test(name, async t => {
+      const last = convicts(line, { violationCase: 'View applies no team filter to the record.' })
+      const { bodies, end } = await reviewed(t, [
+        ...[convicts(2, ITEM), convicts(3, ITEM), CONTRADICTED, last, CONSISTENT],
+      ])
+      assert.deepEqual(end, { ...settles, requests })
+      assert.ok(bodies[1]!.includes(HELD))
+    })
 
   test('a second review that ends there leaves a first conviction standing', () => {
     const second = {

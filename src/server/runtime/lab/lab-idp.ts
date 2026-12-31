@@ -29,6 +29,7 @@ import type {
 import {
   googleTokenInfo,
   LAB_AVATAR_SVG,
+  labIdpAccess,
   labIdpDiscovery,
   labIdpEndpoint,
   labIdpIssuer,
@@ -139,6 +140,10 @@ export class LabIdp {
             )
       return [{ kind: config.kind, config, provider, base: basePath(issuer) }]
     })
+    for (const own of state.config.providers) {
+      const provider = this.#vendors.find(v => v.kind === own.kind)?.provider ?? primary
+      provider.serveAccess(labIdpAccess(own, provider.userinfoEndpoint))
+    }
   }
 
   static restore(raw: unknown, options: LabIdpOptions): LabIdp {

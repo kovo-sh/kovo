@@ -48,7 +48,7 @@ const opening = (budgetUsd: number, slots: number) =>
     budgetUsd,
     resolveSwarmAgentHostCeiling(
       { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
-      { containerized: 1, containerless: 0 },
+      { containerized: 1, containerless: 0, unopened: 0 },
     ),
     TABLES,
   )
@@ -67,7 +67,7 @@ function sharedPoolRoot(slots: number) {
     isRunning: () => true,
     stopWorker: () => 'not_running',
     activeChildren: () => running,
-    workerLeases: () => ({ containerless: running }),
+    workerLeases: () => ({ containerless: running, unopened: 0 }),
     uncollectedReports: () => 0,
     provesRun: () => ({ authz: 0, nonAuthz: 0 }),
     confirmed: () => ({ authz: 0, nonAuthz: 0 }),

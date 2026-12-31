@@ -90,7 +90,7 @@ import {
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
-import { type JobWait, newJobWait } from './pool-critical-waiter.mts'
+import { type JobWait, newJobWait, type WaitAsks } from './pool-critical-waiter.mts'
 import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { byPlacementTier, type TieredNode } from './pool-placement-tier.mts'
@@ -616,6 +616,9 @@ type Placed = Partial<Pick<PickDecision, 'node' | 'reason'>> & {
   readonly effectiveFreeRatio?: number
 }
 
+/** What a gate that runs, or is about to, on `own` nodes asks for with its next pick. */
+const asksBeside = (own: number): WaitAsks => (own === 0 ? 'first' : 'more')
+
 /** Fill `picked` (up to `limit`); true when the final pick waited with gate-demand tracking on (demand recorded). */
 function placeInto(
   lib: PoolLibs,
@@ -632,6 +635,7 @@ function placeInto(
   while (picked.length < Math.min(o.limit, headless.length)) {
     const now = Date.now()
     const tracked = o.track && o.held + picked.length < SHARD_MIN_NODES
+    if (o.wait) o.wait.asks = asksBeside(o.held + picked.length)
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
@@ -726,6 +730,7 @@ function placeFloorInto(
   while (picked.length < o.limit) {
     const now = Date.now()
     const holding = [...o.heldNames, ...picked.map(p => p.name)]
+    if (o.wait) o.wait.asks = asksBeside(holding.length)
     const cleanHeldShards = countCleanHeldShards(o.headless, holding, n =>
       lib.shardFloorStragglerCheck(n),
     )

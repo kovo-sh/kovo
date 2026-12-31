@@ -3,6 +3,7 @@
 // `exec` / `fetch` / `statfs` so tests run hermetically. Of a proxy only host and port are reported (its value may embed credentials).
 import { statfs } from 'node:fs/promises'
 import { arch, release, totalmem } from 'node:os'
+import { OPENROUTER_PLACE, providerAt } from './model-providers.mjs'
 import { outsideFetch, ProxyError, proxyUse } from './outside-request.mjs'
 import { sandboxOnDisk } from './sandbox-disk.mjs'
 import { assertNever } from './util.mjs'
@@ -21,15 +22,12 @@ export const REQUIRED_DISK_BYTES = 12 * 1024 ** 3
  */
 export const MIN_DISK_BYTES = 1024 ** 3
 export const REACHABILITY_TIMEOUT_MS = 5000
-export const REACHABILITY_TARGETS = Object.freeze([
+/** @param {string} endpoint the address of the model provider */
+const reachabilityTargets = endpoint => [
   { host: 'ghcr.io', url: 'https://ghcr.io/v2/', purpose: 'Kovo container images' },
   { host: 'nodejs.org', url: 'https://nodejs.org/dist/', purpose: 'the pinned Node runtime' },
-  {
-    host: 'openrouter.ai',
-    url: 'https://openrouter.ai/api/v1/models',
-    purpose: 'the model provider',
-  },
-])
+  { host: new URL(endpoint).host, url: `${endpoint}/models`, purpose: 'the model provider' },
+]
 const PROXY_VARS = [
   'HTTPS_PROXY',
   'https_proxy',
@@ -73,8 +71,9 @@ const TLS_TRUST_CODES = new Set([
  * @typedef {{platform:string, arch:string, osRelease:string, totalMemBytes:number, kovoHome:string,
  *   env:Record<string,string|undefined>, exec:Exec, fetch:(url:string, init:{method:string, signal:AbortSignal}) =>
  *   Promise<{status:number}>, statfs:(path:string) => Promise<{bavail:number|bigint, bsize:number|bigint}>,
- *   sandbox:() => Promise<import('./sandbox-disk.mjs').SandboxOnDisk>, timeoutMs?:number}} PreflightContext
- *   `sandbox`: what is already here of the sandbox; asked only when the disk has no room for a new install
+ *   sandbox:() => Promise<import('./sandbox-disk.mjs').SandboxOnDisk>, modelEndpoint?:string, timeoutMs?:number}} PreflightContext
+ *   `sandbox`: what is already here of the sandbox; asked only when the disk has no room for a new install; `modelEndpoint`: the
+ *   address of the AI model, absent for OpenRouter's
  */
 
 const ok = (id, summary) => ({ kind: 'ok', id, summary })
@@ -494,10 +493,10 @@ async function checkReachable(ctx, proxy, target) {
 
 /**
  * None of the download hosts can be reached.
- * @param {ProxyUse} proxy @param {PreflightCheck} first the check of the first host @returns {PreflightCheck}
+ * @param {ProxyUse} proxy @param {PreflightCheck} first the check of the first host @param {string} modelHost @returns {PreflightCheck}
  */
-function offline(proxy, first) {
-  const none = 'None of ghcr.io, nodejs.org or openrouter.ai is reachable, so Kovo cannot download its sandbox or call the model.'
+function offline(proxy, first, modelHost) {
+  const none = `None of ghcr.io, nodejs.org or ${modelHost} is reachable, so Kovo cannot download its sandbox or call the model.`
   if (proxy.kind === 'none' || first.kind === 'ok') {
     return blocked('network', 'Offline', none, [manual('Connect to the internet (or configure HTTPS_PROXY), then run setup again.')])
   }
@@ -511,11 +510,12 @@ function offline(proxy, first) {
  */
 export async function preflight(ctx) {
   const proxy = proxyUse(ctx.env)
+  const targets = reachabilityTargets(ctx.modelEndpoint ?? providerAt(OPENROUTER_PLACE).endpoint)
   const [osResult, disk, windows, reach] = await Promise.all([
     checkOs(ctx),
     checkDisk(ctx),
     ctx.platform === 'win32' ? checkWindowsVirtualization(ctx) : Promise.resolve(null),
-    Promise.all(REACHABILITY_TARGETS.map(t => checkReachable(ctx, proxy, t))),
+    Promise.all(targets.map(t => checkReachable(ctx, proxy, t))),
   ])
   const [proxyVars, caVars] = [setVars(ctx.env, PROXY_VARS), setVars(ctx.env, CA_VARS)]
   const checks = [
@@ -529,7 +529,7 @@ export async function preflight(ctx) {
     ...reach,
   ]
   if (reach.every(c => c.kind !== 'ok')) {
-    checks.push(offline(proxy, reach[0]))
+    checks.push(offline(proxy, reach[0], targets[2].host))
   }
   const facts = {
     platform: ctx.platform,

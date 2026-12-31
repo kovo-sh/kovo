@@ -58,6 +58,7 @@ import {
 import { fakeTool } from './helpers/fake-tool.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
+import { processAlive } from './helpers/process-alive.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const queue = {
@@ -230,22 +231,26 @@ test('a stopped landing check ends its suite on the node, with the pool run that
   await delay(50) // the pids are written whole
   assert.ok(existsSync(pids), lines.join('\n'))
   const started = readFileSync(pids, 'utf8').trim().split(' ').map(Number)
-  const alive = (pid: number) => existsSync(`/proc/${pid}`)
-  assert.deepEqual(started.map(alive), [true, true], lines.join('\n'))
+  assert.deepEqual(started.map(processAlive), [true, true], lines.join('\n'))
   // The suite runner reads the pool run's output; it dies on the same SIGTERM, often before the pool run looks at its own.
-  const [runner] = readdirSync('/proc').filter(pid => {
-    if (!/^\d+$/.test(pid) || !existsSync(`/proc/${pid}/cmdline`)) return false
-    const [exe, script, , root] = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')
-    return exe === call.argv[0] && script === call.argv[1] && root === call.cwd
+  // `ps` joins arguments with spaces, so the whole line is compared: executable, script, root and all that follows. The
+  // root is this case's own folder, and the landing shell's line starts with `bash`.
+  const ps = spawnSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' })
+  assert.equal(ps.status, 0, ps.stderr)
+  const runners = ps.stdout.split('\n').flatMap(line => {
+    const [, pid, args] = /^\s*(\d+)\s+(.*?)\s*$/.exec(line) ?? []
+    return args === call.argv.join(' ') ? [Number(pid)] : []
   })
-  process.kill(Number(runner), 'SIGKILL')
-  while (alive(Number(runner))) await delay(1)
+  assert.equal(runners.length, 1, `suite runners: ${runners.join()}`)
+  const runner = runners[0]!
+  process.kill(runner, 'SIGKILL')
+  while (processAlive(runner)) await delay(1)
   const at = Date.now()
   ctl.abort()
   await assert.rejects(run, { name: 'AbortError' })
   assert.ok(Date.now() - at < TRAIN_CHILD_KILL_AFTER_MS, 'ended by SIGTERM, before SIGKILL was due')
   assert.equal(readFileSync(ended, 'utf8'), 'yes\n')
-  assert.deepEqual(started.map(alive), [false, false])
+  assert.deepEqual(started.map(processAlive), [false, false])
   assert.ok(!lines.some(l => l.startsWith('merge-docker-suite: ')), lines.join('\n'))
 })
 
@@ -283,7 +288,7 @@ echo "rc=$rc failed=\${DOCKER_FAILED_SUITES[*]}"`
   assert.equal(readFileSync(ended, 'utf8'), 'yes\n', 'the suite was told to end on its node')
   const started = readFileSync(pids, 'utf8').trim().split(' ')
   assert.deepEqual(
-    started.map(pid => existsSync(`/proc/${pid}`)),
+    started.map(pid => processAlive(Number(pid))),
     [false, false],
   )
   assert.equal(r.stderr.match(/^POST_JOB_OFFLOAD host=kovo-test-/gm)?.length, 3, r.stderr)
@@ -330,7 +335,7 @@ process.stdout.write(JSON.stringify({ ...r, ms: Date.now() - from }) + '\\n')
   assert.match(log, /REMOTE_GATE_CEILING host=\S+ cancelled/)
   const started = readFileSync(pids, 'utf8').trim().split(' ')
   assert.deepEqual(
-    started.map(pid => existsSync(`/proc/${pid}`)),
+    started.map(pid => processAlive(Number(pid))),
     [false, false],
   )
   assert.doesNotMatch(run.stderr, /retrying .* on sibling/)

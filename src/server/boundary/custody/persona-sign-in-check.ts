@@ -22,16 +22,18 @@ export interface AddressedRequest {
 }
 
 /**
- * Where Kovo asks for a persona by itself: its first address, and each other one of its own that the project still lists.
+ * Which addresses a check of a persona may use: its first one, each other one of its own that the project still lists, and
+ * the one somebody asked the check at (`asked`; null for what Kovo asks by itself) when it is the persona's own.
  */
 export function checkOriginsOf(
   storage: Store,
   projectId: string,
   originAllowlist: readonly string[],
+  asked: CanonicalOrigin | null,
 ): CanonicalOrigin[] {
   const listed = collectProjectScopeAnchorOrigins(storage, projectId)
   return originAllowlist
-    .filter((origin, at) => at === 0 || listed.has(origin))
+    .filter((origin, at) => at === 0 || origin === asked || listed.has(origin))
     .map(origin => requireCanonicalOrigin(origin))
 }
 
@@ -78,7 +80,8 @@ export function checkTargetOf(
     return { origin: requireCanonicalOrigin(asked), request }
   }
   const usable =
-    saved !== null && checkOriginsOf(storage, projectId, row.originAllowlist).includes(saved.origin)
+    saved !== null &&
+    checkOriginsOf(storage, projectId, row.originAllowlist, null).includes(saved.origin)
   if (named === undefined && usable) return saved
   return { origin: requireCanonicalOrigin(first), request: named }
 }
@@ -119,7 +122,8 @@ export function saveCheckRequest(
   const row = storage.boundaryRows.findProjectPersona(projectId, personaId)
   if (!row) return
   const elsewhere = homeOf(row) !== origin
-  if (elsewhere && !checkOriginsOf(storage, projectId, row.originAllowlist).includes(origin)) return
+  if (elsewhere && !checkOriginsOf(storage, projectId, row.originAllowlist, null).includes(origin))
+    return
   const patch = elsewhere
     ? { verifyRequest: { ...request, origin } }
     : request.method === 'POST'
@@ -143,7 +147,7 @@ export const undecidedCheckKey = (
   JSON.stringify([
     ...[app.origin, chosenBy, request.method, request.path],
     ...(request.method === 'POST' ? [request.body] : []),
-    ...(chosenBy === 'default' ? origins.filter(origin => origin !== app.origin) : []),
+    ...(chosenBy === 'default' ? origins : []),
   ])
 
 /** A new lab boot may answer differently: the next check of each of the project's personas may sign in again. */
@@ -170,8 +174,7 @@ export function lastGoodCheckOf(
   const at = last?.origin ?? row?.originAllowlist[0]
   if (row === undefined || last?.outcome !== 'ok' || at === undefined) return null
   const origin = requireCanonicalOrigin(at)
-  const askable = [asking, ...checkOriginsOf(storage, projectId, row.originAllowlist)]
-  if (!askable.includes(origin)) return null
+  if (!checkOriginsOf(storage, projectId, row.originAllowlist, asking).includes(origin)) return null
   return { origin, request: last.request ?? { method: 'GET', path: last.path } }
 }
 

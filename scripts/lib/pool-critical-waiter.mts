@@ -129,6 +129,9 @@ function dropWaiter(board: WaiterBoard, job: string, ownerPid: number): void {
   }
 }
 
+const WAIT_ASKS = ['first', 'more'] as const
+export type WaitAsks = (typeof WAIT_ASKS)[number]
+
 /** One job's wait for a machine across its picks (module doc). */
 export interface JobWait {
   readonly id: string
@@ -136,35 +139,58 @@ export interface JobWait {
   readonly job: string
   /** The process that lives as long as the job waits (the pick's lease pid). */
   readonly pid: number
-  /** The job has no machine yet, so its file stands on the board; false: it runs, and asks for one more. */
+  /** The job's file stands on the board while it waits; false: it runs already, or its caller keeps the board itself. */
   readonly stands: boolean
+  /** What its events say it asks for: its `first` machine, or one `more` beside it; null: its maker cannot tell. */
+  asks: WaitAsks | null
   /** The first refusal; null: not refused since it was last placed. */
   since: number | null
 }
 
-export const newJobWait = (job: string, stands: boolean): JobWait => ({
+/** `asks` is named only where it does not follow from `stands`. */
+export const newJobWait = (
+  job: string,
+  stands: boolean,
+  asks: WaitAsks | null = stands ? 'first' : 'more',
+): JobWait => ({
   id: `w-${process.pid}-${randomBytes(6).toString('hex')}`,
   job,
   pid: process.pid,
   stands,
+  asks,
   since: null,
 })
 
+/** The id all picks of one job share, however many waits it has (`pick --job-id`, the events' `jobId`). */
+export const newPoolJobId = (): string => `j-${process.pid}-${randomBytes(6).toString('hex')}`
+
 const WAIT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
-/** A wait another process handed over (`--wait-id` / `--wait-since`, the pool daemon's request body). */
+/** A job id another process handed over; undefined: none was. */
+export function receivedPoolJobId(id: string | undefined): string | undefined {
+  if (id !== undefined && !WAIT_ID_RE.test(id))
+    throw new TypeError(`invalid job id ${JSON.stringify(id)}`)
+  return id
+}
+
+/** A wait another process handed over (`--wait-id` / `--wait-since` / `--wait-asks`, the pool daemon's request body). */
 export function receivedJobWait(o: {
   readonly id: unknown
   readonly since: unknown
+  /** Absent: the caller did not say. */
+  readonly asks?: unknown
   readonly job: string
   readonly pid: number
   readonly stands: boolean
 }): JobWait {
   const { id, since = null, job, pid, stands } = o
+  const asks = WAIT_ASKS.find(a => a === o.asks) ?? null
+  if (asks === null && (o.asks ?? null) !== null)
+    throw new TypeError(`wait asks must be ${WAIT_ASKS.join('|')} (got ${JSON.stringify(o.asks)})`)
   if (typeof id !== 'string' || !WAIT_ID_RE.test(id))
     throw new TypeError(`invalid wait id ${JSON.stringify(id)}`)
   if (since !== null && !(typeof since === 'number' && Number.isSafeInteger(since) && since > 0))
     throw new TypeError(`wait since must be epoch ms (got ${JSON.stringify(since)})`)
-  return { id, job, pid, stands, since }
+  return { id, job, pid, stands, asks, since }
 }
 
 /** The `pick` arguments that carry `wait` to the scheduler's process. */
@@ -172,6 +198,7 @@ export const waitArgs = (wait: JobWait): string[] => [
   '--wait-id',
   wait.id,
   ...(wait.since === null ? [] : ['--wait-since', String(wait.since)]),
+  ...(wait.asks === null ? [] : ['--wait-asks', wait.asks]),
 ]
 
 /** Keep what a pick of another process answered: placed ends the wait, anything else began it if nothing had. */

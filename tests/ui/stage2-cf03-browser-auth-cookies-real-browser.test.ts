@@ -128,6 +128,7 @@ async function signIn(next: SignInAnswer) {
       peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
+    () => {},
   )
   assert.ok(result.session)
   return result.session

@@ -142,7 +142,7 @@ test("a purge that cannot tell that Kovo's VM is off deletes nothing of it, says
     const { status, message, envelope } = await pc.uninstall('--purge')
     assert.equal(status, 'error', message)
     assert.match(message, why)
-    assert.match(message, /Kovo's database, the saved OpenRouter key and the sign-ins/)
+    assert.match(message, /Kovo's database, the saved key for the AI model and the sign-ins/)
     assert.match(message, /Restart this computer.*`kovo uninstall --purge` again, or `rm -rf /)
     for (const path of [
       pc.p.colimaLogDir,

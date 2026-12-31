@@ -80,6 +80,9 @@ You can ask your agent for all of this in your own words, or type the command.
 | Delete the lab's data                      | `kovo lab down`                                                     |
 | Find out what is wrong                     | `kovo doctor`                                                       |
 
+The link that your agent gives you at the end of a scan works once, for 24 hours. For a new one, ask your agent or run
+`kovo login --run <run-id>`.
+
 Type the `kovo lab` and `kovo scan` commands in the folder of your app.
 
 ### Test another app {#apps}

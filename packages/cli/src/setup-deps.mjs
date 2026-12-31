@@ -18,7 +18,8 @@ import {
 import { windowsUserKey } from './found-model-key.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
-import { listSavedModels } from './setup-kept-key.mjs'
+import { enableModel, listSavedModels, moveModel } from './model-in-use.mjs'
+import { providerAt, wantedPlace } from './model-providers.mjs'
 import { hostPreflightContext, preflight } from './preflight.mjs'
 import { resolveHome } from './rpc.mjs'
 import { allowWslUp, appDriveNote, runtimeCommandContext, wslNews } from './runtime/index.mjs'
@@ -118,7 +119,10 @@ export async function pickApp(ctx, flags, deps, interactive) {
 export const setupDeps = {
   ...jobDeps,
   ...runtimeChoiceDeps,
-  preflight: (ctx, home) => preflight(hostPreflightContext(ctx, home)),
+  preflight: (ctx, home) => {
+    const { endpoint: modelEndpoint } = providerAt(wantedPlace(loadSetupState(home, ctx.now())))
+    return preflight({ ...hostPreflightContext(ctx, home), modelEndpoint })
+  },
   pullStackImages,
   browserSignIn,
   windowsUserKey,
@@ -126,6 +130,8 @@ export const setupDeps = {
   saveOpenRouter,
   testModel: testModelProfile,
   listSavedModels,
+  enableModel,
+  moveModel,
   stageModel,
   readStagedModel,
   listCandidates,
@@ -141,7 +147,7 @@ export const setupDeps = {
   restartNow: ctx => windows.restartNow(runtimeCommandContext(ctx), { consent: true }),
   stopSignInListener,
   recordListenerFailure,
-  promptKey: () => promptOpenRouterKey({ input: process.stdin, output: process.stderr }),
+  promptKey: place => promptOpenRouterKey({ input: process.stdin, output: process.stderr, place }),
   allowWslUp,
   wslNews,
   appDriveNote,

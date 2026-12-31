@@ -69,7 +69,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - RM-01 [cli:openrouter-auth.mjs] Remote: create a key, run one line in their own terminal, tell the agent. «then run this in your own terminal (not through the agent):» «It asks for the key without showing it and saves it to Kovo. » «Tell the agent when it is done.»
 - RM-02 [ref:troubleshooting] General fallback key-prompt lines per OS. «`~/.kovo/bin/kovo setup --key-prompt`» «`& "$HOME\.kovo\bin\kovo.cmd" setup --key-prompt`»
 - RM-03 [core] Never run `--key-prompt`, never take the key in chat, never pipe a pasted key. «Never run `--key-prompt` yourself» «never pipe a key the user pasted»
-- RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «add export OPENROUTER_API_KEY=<key> to your shell profile»
+- RM-04 [cli:openrouter-auth.mjs] Fallback: the key in the shell profile, restart the agent. «=<key> to your shell profile»
 - RM-05 [cli:openrouter-signin.mjs] A user who forwards the sign-in port can force the browser sign-in. «To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.»
 - RM-06 [core] Recognise a remote session. «**Remote session (`data.remote` is `true`).**»
 - RM-07 [ref:troubleshooting] Why the browser sign-in cannot finish over SSH. «it returns to `localhost` on the Kovo machine»
@@ -115,7 +115,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-64 [core] Kovo asks about a key another tool saved: ask the user, never answer for them. «ask the user exactly that, and run the command in `remediation` that fits their answer; never answer for them»
 - S2-65 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
 - S2-66 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
-- S2-67 [cli:setup-kept-key.mjs] A refused key is named. «OpenRouter refused the key »
+- S2-67 [cli:setup-kept-key.mjs] A refused key is named. «refused the key »
+- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with DeepInfra, Fireworks or Together: tell your agent if you prefer one.»
+- S2-69 [core] Another provider: only when the user prefers one; the key is typed in their own terminal. «Do not ask about it yourself.» «`kovo setup --json --model-provider deepinfra`» «`--model-region us` keeps the model on computers in the United States» «The key never goes into the chat.»
+- S2-70 [ref:troubleshooting] A change of provider after setup, and the way back. «Until the new key is saved, Kovo goes on with the old one.» «needs no new key»
+- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other three, and when it asks. «when only one of these three providers has a key, it asks whether to use it»
+- S2-72 [ref:troubleshooting] No credit warning for them; the scan says what the provider said. «so setup gives no warning about credit»
+- S2-73 [cli:model-providers.mjs] A provider nobody tested with a real account: the answer that saves its key says so. «Nobody has tested Kovo with a real »
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
@@ -253,6 +259,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-39 [ref:external-services] Every vendor feature id, what it covers and whether the fake has it (`tests/llms-install-vendor-ids.test.mjs` compares the table with the code). «| Vendor | Feature id» «with the ids in the table below»
 - EX-40 [ref:external-services] Seed Slack; how the app reaches the fake. «"token": "xoxb-lab-bot"» «`http://emulate:4003/api/` works too» «`hooks.slack.com`, which Kovo does not route»
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
+- EX-66 [ref:external-services] The access token names the API's audience, never the client id by itself; rights must be listed; what to do when the API answers 401 after an update. «The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks.» «The word `"client"` stands for the app's client id» «Any other is left out»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
@@ -328,6 +335,19 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
+
+## Better Auth
+
+- BA-01 [core] When the app's own server runs Better Auth, read its page. «also read `kovo guide better-auth`»
+- BA-02 [ref:better-auth] `BETTER_AUTH_URL` is the lab's address; without it a production build's cookies are dropped. «**`BETTER_AUTH_URL` is the lab's address of the app**» «The lab is plain HTTP, so the browser drops them»
+- BA-03 [ref:better-auth] Which origins are trusted, and how to add one without a change of the code. «`BETTER_AUTH_TRUSTED_ORIGINS`»
+- BA-04 [ref:better-auth] The secret is made up and stays the same. «**`BETTER_AUTH_SECRET` is made up**» «a new one ends every session»
+- BA-05 [ref:better-auth] Mail goes to the catcher, Google through `signIn.google`. «Point the mailer they use at Kovo's mail catcher» «`/api/auth/callback/google`»
+- BA-06 [ref:better-auth] Three sign-ins in 10 seconds in production; a seed has to wait. «then answers 429 with `X-Retry-After`» «wait 10 seconds after every third one»
+- BA-07 [ref:better-auth] What a request without `Origin` says about a guard. «**A request without `Origin` that is refused proves no guard.**» «**One that passes is no flaw of the app.**»
+- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `data.warnings`»
+- BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
+- BA-10 [ref:test-accounts] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
 
 ## Lab boot
 
@@ -429,7 +449,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- S5-03 [core] Tell the spend cap and how to change it. «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-03 [core] Tell the spend cap and how to change it, with the provider that is paid. «name that one instead of OpenRouter» «"Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
 - S5-21 [core] Say how long a scan takes. «"The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take as long again."»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
@@ -441,13 +461,13 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
 - S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
-- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
+- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - S5-11 [core] The scan reports the budget. «`data.budget`»
 - S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
 - S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
 - S5-14 [core] When a scan stops: relay word for word, never decide for the user. «relay `data.message` to the user word for word and wait for their own answer» «never approve a step or raise a budget on your own»
 - S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
-- S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` makes the link again. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «Never say the dashboard is open» «never give the bare dashboard URL»
+- S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
 - S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
 - S5-18 [cli:setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »
 - S5-19 [dropped:expectation prose; S5-08 already says what the user gets] Step 5 "what the user will see".

@@ -718,6 +718,7 @@ export function seamWorkspaceFields(binding: SeamWorkspaceBinding): SeamWorkspac
           kind: 'provisioned',
           open: (workerId, signal) => sandbox.openWorkspace(workerId, signal),
           leaseModeOf: workerId => sandbox.leaseModeOf(workerId),
+          containerOpen: workerId => sandbox.containerOpen(workerId),
         },
       }
     }

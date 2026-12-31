@@ -76,7 +76,8 @@ describe('recall seam port optionality', () => {
       return workspace
     }
     const leaseModeOf = () => 'sticky_workspace' as const
-    const provider = { kind: 'provisioned', open, leaseModeOf } as const
+    const containerOpen = () => true
+    const provider = { kind: 'provisioned', open, leaseModeOf, containerOpen } as const
     assert.equal(await openSwarmWorkspace(provider, 'w1', signal), workspace)
     await assert.rejects(openSwarmWorkspace(provider, 'w2', signal), /pool exhausted/)
     assert.deepEqual(asked, ['w1', 'w2'])

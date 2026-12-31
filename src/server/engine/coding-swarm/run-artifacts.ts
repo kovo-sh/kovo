@@ -98,6 +98,8 @@ export type SwarmWorkspaceProvider =
       readonly open: (workerId: string, signal: AbortSignal) => Promise<SwarmWorkspace>
       /** The mode a worker's workspace is in now. */
       readonly leaseModeOf: (workerId: string) => WorkspaceLeaseMode
+      /** Whether a worker's own container is open now (a sticky one opens at its first command, not at the spawn). */
+      readonly containerOpen: (workerId: string) => boolean
     }
   | { readonly kind: 'host_only'; readonly reason: string }
 
@@ -117,23 +119,30 @@ export async function openSwarmWorkspace(
   }
 }
 
-/** How many running sub-workers own no container. */
+/** Container leases of the running agents. */
 export interface WorkerLeases {
+  /** Sub-workers that own no container. */
   readonly containerless: number
+  /** Agents, the Root included, charged a container that is not open yet. */
+  readonly unopened: number
 }
 
-/** Sub-worker leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge. */
+/** Leases of the run's provider. A host-only run keeps the conservative one-slot-per-agent charge: none ever opens. */
 export function workerLeasesOf(
   provider: SwarmWorkspaceProvider,
+  rootId: string,
   workerIds: readonly string[],
 ): WorkerLeases {
   switch (provider.kind) {
     case 'provisioned': {
-      const lazy = workerIds.filter(id => provider.leaseModeOf(id) === 'lazy_shared_pool')
-      return { containerless: lazy.length }
+      const isLazy = (id: string) => provider.leaseModeOf(id) === 'lazy_shared_pool'
+      const unopened = [rootId, ...workerIds].filter(
+        id => !isLazy(id) && !provider.containerOpen(id),
+      )
+      return { containerless: workerIds.filter(isLazy).length, unopened: unopened.length }
     }
     case 'host_only':
-      return { containerless: 0 }
+      return { containerless: 0, unopened: 1 + workerIds.length }
     default:
       return assertNever(provider, 'SwarmWorkspaceProvider')
   }

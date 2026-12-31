@@ -1,15 +1,16 @@
 /**
  * agy-session-start: the job-start half of agy placement (agy-node-registry plans at dispatch time, this runs at job
  * start). The plan reads agy-nodes.json, a cache up to KOVO_AGY_REGISTRY_STALE_MS old, so it can name a node that has
- * since gone down (power-cut G3). Before a session pin is written, every remote candidate is LIVE-probed (pool-scheduler
+ * since gone down (power-cut G3). Before the job waits for a node, every remote candidate is LIVE-probed (pool-scheduler
  * probePool + computeHeadroom):
  *
  *  - Any candidate offline -> AGY_NODE_OFFLINE, plus an immediate registry refresh (agy-node-registry-auto-refresh
  *    `refreshOfflineAgyNodes`: no staleness wait, no cooldown), so the next placement plans from the live pool.
- *  - Unpinned: the pin goes to the first node in machine order (pool-placement-tier) with room for a job (the scheduler's
- *    standard admission floor), then to the best live-headroom node, among the LIVE spend-tied candidates (rankAgyNodesBySpend
- *    order is never widened past its leaders). None live -> `nodes-offline` (kovo-dispatch: infra exit 75, which
- *    agy-node-lost-retry re-places once against the refreshed registry).
+ *  - Unpinned: no node is chosen here. The job's batch gets every candidate with its spend rank, and run-batch waits
+ *    for all of them: the first with room takes the job, in machine order, then spend order (pool-placement-tier). Only
+ *    then, before the worker starts, `take` writes the pin; a job that gives up while it waits leaves none. All offline
+ *    at job start -> `nodes-offline` (kovo-dispatch: infra exit 75, which agy-node-lost-retry re-places once against the
+ *    refreshed registry).
  *  - Pinned to an offline node: fails at once with AGY_PINNED_NODE_UNAVAILABLE (never moved silently, never a wait).
  *  - Local placements need no probe.
  */
@@ -23,8 +24,7 @@ import {
 } from './agy-node-registry.mts'
 import type { AgyCandidate, AgyNodeStore } from './agy-node-registry.mts'
 import { refreshOfflineAgyNodes } from './agy-node-registry-auto-refresh.mts'
-import { STANDARD_ADMISSION_RATIO } from './pool-headroom-limits.mts'
-import { byPlacementTier } from './pool-placement-tier.mts'
+import { byPlacementOrder } from './pool-placement-tier.mts'
 import type { TieredNode } from './pool-placement-tier.mts'
 
 type Env = Record<string, string | undefined>
@@ -56,38 +56,52 @@ export function poolHeadroomProbe<N extends { name: string }>(o: {
 /** Every live-probed candidate of an unpinned agy job is offline: an infra failure (startAgyBatch `nodes-offline`). */
 export class AgyNodesOfflineError extends Error {}
 
-type PoolEntry = TieredNode & { readonly name: string }
-type StartOpts = {
+type PoolEntry = TieredNode & { readonly name: string; readonly interactive?: boolean }
+type StartOpts<N extends PoolEntry> = {
   store: AgyNodeStore
   headroom: HeadroomProbe
   /** Immediate agy registry refresh once a live probe finds placed nodes offline (never throws). */
   refreshOffline: (nodes: readonly string[]) => Promise<unknown>
   say: (line: string) => void
-  /** The pool registry: its machine order ranks a new session's candidates. */
-  registry: () => readonly PoolEntry[]
+  /** The pool registry: the candidates' entries and their machine order. */
+  registry: () => readonly N[]
   now?: () => Date
 }
 
-/** Job start: live-probe the candidates, pick the node (pin, else machine order, then best live headroom) and record the pin. */
-export async function startAgySession(
+/** A started agy session. Remote: the nodes its batch may use, and `take`, called with the one that got the job. */
+export type AgySession<N> =
+  | Readonly<{ kind: 'local' }>
+  | Readonly<{ kind: 'remote'; nodes: N[]; take: (node: string) => void }>
+
+/** The candidates' pool entries with their spend rank; a desktop ranks after the headless nodes, as for any job. */
+function candidateEntries<N extends PoolEntry>(
+  registry: readonly N[],
+  candidates: readonly AgyCandidate[],
+): N[] {
+  return registry.flatMap(n => {
+    const c = candidates.find(x => x.node === n.name)
+    return c ? [{ ...n, spendRank: c.spendRank + (n.interactive ? candidates.length : 0) }] : []
+  })
+}
+
+/** Job start: pin a local session; live-probe a remote one's candidates and hand them over (the pin waits for `take`). */
+export async function startAgySession<N extends PoolEntry>(
   job: { stream: string; placement?: unknown },
-  o: StartOpts,
-): Promise<string> {
+  o: StartOpts<N>,
+): Promise<AgySession<N>> {
   const p = agyPlacementOf(job)
   if (!p) throw new Error(`agy-node-registry: ${job.stream} has no agy placement`)
-  const pinnedAt = (o.now?.() ?? new Date()).toISOString()
+  const pinnedAt = () => (o.now?.() ?? new Date()).toISOString()
+  const replace = Boolean(p.movedFrom)
   if (p.kind === 'local') {
     if (!p.pinned) {
       const account =
         o.store.nodes().find(n => n.node === LOCAL_NODE)?.account ?? defaultAgyAccount(LOCAL_NODE)
-      o.store.writePin(
-        { key: p.key, node: LOCAL_NODE, account, pinnedAt },
-        { replace: Boolean(p.movedFrom) },
-      )
+      o.store.writePin({ key: p.key, node: LOCAL_NODE, account, pinnedAt: pinnedAt() }, { replace })
     }
-    return LOCAL_NODE
+    return { kind: 'local' }
   }
-  const room = await o.headroom(p.candidates.map(c => c.node)) // live probe: never pin from the cached registry
+  const room = await o.headroom(p.candidates.map(c => c.node)) // live probe: never trust the cached registry
   const score = (c: AgyCandidate) => room.get(c.node) ?? -1
   const offline = p.candidates.filter(c => score(c) < 0).map(c => c.node)
   if (offline.length > 0) {
@@ -96,65 +110,72 @@ export async function startAgySession(
     )
     await o.refreshOffline(offline)
   }
-  const live = p.candidates.filter(c => score(c) >= 0)
-  if (p.pinned && live.length === 0) {
+  const allOffline = offline.length === p.candidates.length
+  if (p.pinned && allOffline) {
     const pin = p.candidates[0]
     throw new Error(
       `${AGY_PINNED_NODE_UNAVAILABLE}: ${p.key}: agy session pinned to node=${pin.node} is offline (live probe); ` +
         `bring ${pin.node} back, or pass ${AGY_MOVE_SESSION_FLAG} to re-place it`,
     )
   }
-  if (live.length === 0)
+  if (allOffline)
     throw new AgyNodesOfflineError(
       `${AGY_NODES_OFFLINE}: ${p.key}: every placed agy node is offline (${offline.join(',')}); registry refreshed`,
     )
-  if (p.candidates.length > 1 && !p.pinned) {
+  const nodes = candidateEntries(o.registry(), p.candidates)
+  if (p.pinned) return { kind: 'remote', nodes, take: () => {} } // its pin is on disk
+  const free = p.candidates.map(c => `${c.node}=${score(c) < 0 ? 'offline' : score(c)}`).join(' ')
+  o.say(`[kovo-dispatch] AGY_SESSION_CANDIDATES job=${job.stream} ${free}`)
+  const take = (node: string) => {
+    const pick = p.candidates.find(c => c.node === node)
+    const entry = nodes.find(n => n.name === node)
+    if (!pick || !entry)
+      throw new Error(`agy-node-registry: ${p.key}: node=${node} is no candidate of this session`)
+    const want = { key: p.key, node, account: pick.account, pinnedAt: pinnedAt() }
+    const got = o.store.writePin(want, { replace })
+    if (got.node !== node)
+      throw new Error(
+        `${AGY_PINNED_NODE_UNAVAILABLE}: ${p.key}: pinned concurrently to node=${got.node}, not ${node}`,
+      )
+    const before = nodes.filter(n => byPlacementOrder(n, entry) < 0).map(n => n.name)
+    const why = before.length
+      ? `no room on ${before.join(',')}`
+      : 'first in machine and spend order'
     o.say(
-      `[kovo-dispatch] AGY_HEADROOM_TIEBREAK job=${job.stream} ${p.candidates.map(c => `${c.node}=${score(c)}`).join(' ')}`,
+      `[kovo-dispatch] AGY_SESSION_PIN job=${job.stream} node=${node} account=${got.account} reason=${JSON.stringify(why)}`,
     )
   }
-  if (p.pinned) return live[0].node
-  const entries = new Map(o.registry().map(n => [n.name, n]))
-  // A node without room for a job has no place in the machine order: it ranks after the others, by headroom alone.
-  const order = (c: AgyCandidate): TieredNode =>
-    score(c) >= STANDARD_ADMISSION_RATIO ? (entries.get(c.node) ?? {}) : {}
-  const pick = [...live].sort(
-    (a, b) =>
-      byPlacementTier(order(a), order(b)) || score(b) - score(a) || a.node.localeCompare(b.node),
-  )[0]
-  const want = { key: p.key, node: pick.node, account: pick.account, pinnedAt }
-  const got = o.store.writePin(want, { replace: Boolean(p.movedFrom) })
-  if (got.node !== want.node) {
-    throw new Error(
-      `${AGY_PINNED_NODE_UNAVAILABLE}: ${p.key}: pinned concurrently to node=${got.node}, not ${want.node}`,
-    )
-  }
-  o.say(`[kovo-dispatch] AGY_SESSION_PIN job=${job.stream} node=${got.node} account=${got.account}`)
-  return got.node
+  return { kind: 'remote', nodes, take }
 }
 
+type AgyBatchNodes<N> = Readonly<{
+  poolNodes: N[] | undefined
+  /** run-batch `onNodeTaken`: pins a remote session to the node that got it (null: no remote agy job). */
+  onNodeTaken: ((node: string) => void) | null
+}>
+
 /**
- * executePlan hook: start every agy job's session (pins), and for a remote agy job (always its own batch, see
- * dispatch-agy splitLocalCliPlan) restrict run-batch to exactly its node. Returns the batch's poolNodes.
+ * executePlan hook: start every agy job's session. A remote agy job (always its own batch, see dispatch-agy
+ * splitLocalCliPlan) restricts run-batch to its candidates.
  */
 export async function prepareAgyBatch<N extends PoolEntry>(
   jobs: readonly { stream: string; placement?: unknown }[],
-  o: Omit<StartOpts, 'registry'> & { poolNodes: N[] | undefined; registry: () => N[] },
-): Promise<N[] | undefined> {
-  let remote: string | null = null
+  o: StartOpts<N> & { poolNodes: N[] | undefined },
+): Promise<AgyBatchNodes<N>> {
+  let batch: AgyBatchNodes<N> = { poolNodes: o.poolNodes, onNodeTaken: null }
   for (const j of jobs.filter(j => agyPlacementOf(j))) {
-    const node = await startAgySession(j, o)
-    if (agyPlacementOf(j)?.kind === 'remote') remote = node
+    const s = await startAgySession(j, o)
+    if (s.kind === 'local') continue
+    if (jobs.length !== 1)
+      throw new Error('agy-node-registry: a remote agy job must run as its own batch')
+    batch = { poolNodes: s.nodes, onNodeTaken: s.take } // no nodes -> run-batch POOL_UNAVAILABLE (fail closed)
   }
-  if (remote === null) return o.poolNodes
-  if (jobs.length !== 1)
-    throw new Error('agy-node-registry: a remote agy job must run as its own batch')
-  return (o.poolNodes ?? o.registry()).filter(n => n.name === remote) // [] -> run-batch POOL_UNAVAILABLE (fail closed)
+  return batch
 }
 
 /** startAgyBatch outcome: `nodes-offline` is an infra failure (kovo-dispatch exit 75, re-placed once). */
 export type AgyBatchStart<N> =
-  | Readonly<{ ok: true; poolNodes: N[] | undefined }>
+  | (Readonly<{ ok: true }> & AgyBatchNodes<N>)
   | Readonly<{ ok: false; kind: 'nodes-offline' | 'failed'; error: string }>
 
 /**
@@ -182,8 +203,8 @@ export async function startAgyBatch<N extends PoolEntry>(
     const store = openAgyNodeStore({ env: o.env })
     const refreshOffline = (nodes: readonly string[]) =>
       refreshOfflineAgyNodes({ env: o.env, nodes, say: o.say })
-    const poolNodes = await prepareAgyBatch(jobs, { ...o, store, headroom, refreshOffline })
-    return { ok: true, poolNodes }
+    const batch = await prepareAgyBatch(jobs, { ...o, store, headroom, refreshOffline })
+    return { ok: true, ...batch }
   } catch (err) {
     const error = (err as Error)?.message ?? String(err)
     o.say(`[kovo-dispatch] AGY_SESSION_START_FAILED ${error}`)

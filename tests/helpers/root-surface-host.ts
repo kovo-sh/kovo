@@ -61,7 +61,7 @@ export const emptySurfaceHost = (): Pick<
   | 'servedLeads'
   | 'routeCoverage'
 > => ({
-  workerLeases: () => ({ containerless: 0 }),
+  workerLeases: () => ({ containerless: 0, unopened: 0 }),
   labCopy: () => ({ kind: 'idle' }),
   refusedWrites: () => [],
   anchoredDirs: () => [],

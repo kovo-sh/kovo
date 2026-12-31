@@ -117,6 +117,7 @@ export async function runRootOverCorpus(
     workspaces: {
       kind: 'provisioned',
       leaseModeOf: sandbox.leaseModeOf,
+      containerOpen: sandbox.containerOpen,
       open: async (id, signal) => {
         const ws = await sandbox.openWorkspace(id, signal)
         planeDir = ws.shared.hostDir

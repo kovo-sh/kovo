@@ -85,6 +85,7 @@ import { askComposeVersion, labAlias, labProjectName } from './lab-engine.mjs'
 import { probeEmulateCredentials, withSeedHash } from './lab-emulate.mjs'
 import { aliasesOverride, entryTargets, settleEntry, withLabNames } from './lab-entry.mjs'
 import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
+import { oldBetterAuthWarnings } from './lab-installed-library.mjs'
 import { clearCopyDue, writeLabFiles } from './lab-files.mjs'
 import { readLabModel } from './lab-model.mjs'
 import { labMounts, recordLabMounts, startAgain, stopForNewStart, tellingStops } from './lab-mounted-files.mjs'
@@ -679,7 +680,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...clerkWarnings, ...forgotten.warnings,
+    ...unsaved, ...noCopies, ...clerkWarnings, ...forgotten.warnings, ...(await oldBetterAuthWarnings(repoDir, git)),
   ]
   return {
     kind: 'ready', origin, projectId: registered.projectId, services, externalServices, warnings, blockedHosts: [],

@@ -307,7 +307,7 @@ const schedulerAvoiding =
 
 /**
  * Run `argv` (env override applied) via post-job-remote-offload.mts on `host`'s terms; a capacity miss waits. `avoid`: a
- * pool node an earlier run of the same tool ended on.
+ * pool node an earlier run of the same tool ended on. `jobId`: the job the tool is part of, when its caller has an id for it.
  */
 function runOnRowHost(
   argv: readonly string[],
@@ -316,6 +316,7 @@ function runOnRowHost(
   env: Env,
   say: (line: string) => void,
   avoid: string | null = null,
+  jobId?: string,
 ): RowToolOutcome {
   // The remote route reads the caller's base (resolved here), never the snapshot the job script pins; a local run
   // reads `env` itself.
@@ -336,6 +337,7 @@ function runOnRowHost(
     return runOffloadedPostJobCommand({
       ...run,
       wait,
+      ...(jobId === undefined ? {} : { jobId }),
       argv: tool.argv,
       writes: host.writes,
       requiredCap: host.requiredCap,
@@ -413,7 +415,7 @@ const stderrSay = (line: string) => void process.stderr.write(`${line}\n`)
 
 /**
  * A registry row's regen / check tool on its post-job host: the typed outcome, never flattened to text. `avoid`: the pool
- * node a first run of it ended on; `say` gets the routing lines.
+ * node a first run of it ended on; `say` gets the routing lines; `jobId`: `runOnRowHost`.
  */
 export function runRowTool(
   tool: RowTool,
@@ -421,8 +423,9 @@ export function runRowTool(
   env: Env,
   avoid: string | null = null,
   say: (line: string) => void = stderrSay,
+  jobId?: string,
 ): RowToolOutcome {
-  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid)
+  return runOnRowHost(toolCmd(env, tool), tool.host, wt, env, say, avoid, jobId)
 }
 
 /**

@@ -37,15 +37,17 @@ import { saveLabSecret } from './lab-vendors.mjs'
  *   IdpAccount what the fake serves
  * @typedef {IdpAccount & { provider: SignInKind | null }} SignInAccount `provider`: the one it signs in through; null:
  *   whichever the sign-in page's first control leads to
- * @typedef {{ kind: SignInKind, redirectUris: string[] }} SignInProvider `redirectUris`: as the lab file gives them,
- *   absolute or a path on the lab app's origin
+ * @typedef {{ audience?: string[], scopes?: string[] }} ApiAccess whom the plain issuer's access tokens are for (`client`: the
+ *   app's own client id) and the rights they may hold beside OpenID's own; only what the lab file sets
+ * @typedef {{ kind: SignInKind, redirectUris: string[], access: ApiAccess }} SignInProvider `redirectUris`: as the lab file
+ *   gives them, absolute or a path on the lab app's origin
  * @typedef {{ email: string, via: 'mail-link' | 'mail-code', hint: string | null }} MailAccount `hint`: which link or code,
  *   when the mail offers several: a part of the link, or the words right before the code
  * @typedef {{ kind: 'off' } | { kind: 'invalid', reason: string }
  *   | { kind: 'on', providers: SignInProvider[], accounts: SignInAccount[], claimNames: { roles: string, groups: string } }}
  *   LabSignIn
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
- * @typedef {{ kind: 'google' | 'oidc', client: SignInClient }
+ * @typedef {{ kind: 'google', client: SignInClient } | { kind: 'oidc', client: SignInClient } & ApiAccess
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string }} IdpProvider
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
@@ -117,6 +119,8 @@ const ACCOUNT_KEYS = ['email', 'password', 'name', 'roles', 'groups', 'hd', 'pro
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isTextList = v => Array.isArray(v) && v.every(isText)
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
+/** One right of a `scope` value (RFC 6749 section 3.3): no space, quote or backslash. */
+const isScope = v => typeof v === 'string' && /^[\x21\x23-\x5B\x5D-\x7E]+$/.test(v)
 /** A path on the lab app, or an absolute http(s) URL. */
 const isRedirect = v =>
   isText(v) && ((v.startsWith('/') && !v.startsWith('//')) || (URL.canParse(v) && /^https?:$/.test(new URL(v).protocol)))
@@ -163,6 +167,26 @@ export function readLabMailAccounts(repo) {
 }
 
 /**
+ * `audience` and `scopes` of one provider in `signIn`. Google's and Microsoft's own access tokens name neither an app's API
+ * nor its rights, so only the plain issuer takes them.
+ * @param {SignInKind} kind @param {any} raw @returns {{ kind: 'access', access: ApiAccess } | { kind: 'wrong', why: string }}
+ */
+function parseApiAccess(kind, raw) {
+  const wrong = why => ({ kind: /** @type {const} */ ('wrong'), why: `.${kind}${why}` })
+  const { audience, scopes } = raw ?? {}
+  if (kind !== 'oidc') {
+    const set = ['audience', 'scopes'].find(key => raw?.[key] !== undefined)
+    return set === undefined ? { kind: 'access', access: {} } : wrong(` has "${set}"; only signIn.oidc takes it`)
+  }
+  const names = isText(audience) ? [audience] : audience
+  if (names !== undefined && !isTextList(names))
+    return wrong('.audience must be the audience the app\'s API checks, or a list of them ("client" is the app\'s client id)')
+  if (scopes !== undefined && !(Array.isArray(scopes) && scopes.every(isScope)))
+    return wrong('.scopes must list the rights the app\'s API checks, one name each (such as "orders:read")')
+  return { kind: 'access', access: { ...(names && { audience: names }), ...(scopes && { scopes }) } }
+}
+
+/**
  * `signIn` of `.kovo/lab.json`, checked. @param {string} repo @returns {LabSignIn}
  */
 export function readLabSignIn(repo) {
@@ -186,7 +210,9 @@ export function readLabSignIn(repo) {
     const { redirectUris = viaSupabase ? [] : null } = signIn[kind] ?? {}
     if (!Array.isArray(redirectUris) || (redirectUris.length === 0 && !viaSupabase) || !redirectUris.every(isRedirect))
       return invalid(`.${kind}.redirectUris must list the app's callback paths (such as /auth/${kind}/callback) or full URLs`)
-    providers.push({ kind, redirectUris })
+    const api = parseApiAccess(kind, signIn[kind])
+    if (api.kind === 'wrong') return invalid(api.why)
+    providers.push({ kind, redirectUris, access: api.access })
   }
   if (providers.length === 0) return invalid(` names no provider: add one of ${KINDS.join(', ')}`)
   const raw = signIn.accounts
@@ -254,7 +280,7 @@ export function mintSignInClients(repo, signIn) {
  */
 export function planLabIdp(repo, signIn, origins) {
   const env = new Map(readLabSecrets(repo).map(s => [s.name, s.value]))
-  const providers = signIn.providers.map(({ kind, redirectUris }) => {
+  const providers = signIn.providers.map(({ kind, redirectUris, access }) => {
     const names = envNames(kind)
     const read = name => {
       const value = env.get(name)
@@ -266,7 +292,14 @@ export function planLabIdp(repo, signIn, origins) {
       clientSecret: read(names.clientSecret),
       redirectUris: [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))],
     }
-    return kind === 'microsoft' ? { kind, client, tenantId: read(names.tenantId) } : { kind, client }
+    switch (kind) {
+      case 'microsoft':
+        return { kind, client, tenantId: read(names.tenantId) }
+      case 'oidc':
+        return { kind, client, ...access }
+      case 'google':
+        return { kind, client }
+    }
   })
   const accounts = signIn.accounts.map(({ provider: _browserOnly, ...account }) => account)
   return { providers, accounts, claimNames: signIn.claimNames }
@@ -338,11 +371,15 @@ export function signInWarnings(signIn) {
   return [{ code: 'google_sends_no_roles', message }]
 }
 
-/** A token shaped like the provider's own, signed by nobody. @param {string} issuer @param {string} clientId */
-function forgedToken(issuer, clientId) {
+/**
+ * A token shaped like the provider's own, signed by nobody. An access token names its app in `client_id`, so that only the
+ * signature can be why it is refused. @param {'id_token' | 'access_token'} kind @param {string} issuer @param {string} clientId
+ */
+function forgedToken(kind, issuer, clientId) {
   const part = value => Buffer.from(JSON.stringify(value)).toString('base64url')
   const now = Math.floor(Date.now() / 1000)
-  const claims = { iss: issuer, sub: 'kovo-bogus', aud: clientId, iat: now, exp: now + 3600 }
+  const app = kind === 'id_token' ? { aud: clientId } : { aud: issuer, client_id: clientId, scope: 'openid' }
+  const claims = { iss: issuer, sub: 'kovo-bogus', ...app, iat: now, exp: now + 3600 }
   return `${part({ alg: 'RS256', typ: 'JWT' })}.${part(claims)}.${randomBytes(256).toString('base64url')}`
 }
 
@@ -372,11 +409,11 @@ export function idpChecks(provider) {
       grant_type: 'authorization_code', code: bogus, redirect_uri: redirectUri, client_id: id, client_secret: secret,
     }).toString(),
   })
-  const token = forgedToken(at(spec.issuer).href.replace(/\/$/, ''), clientId)
+  const forged = kind => forgedToken(kind, at(spec.issuer).href.replace(/\/$/, ''), clientId)
   return [
-    ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${token}` })),
-    ...spec.tokeninfo.flatMap(u => ['id_token', 'access_token'].map(name =>
-      get(`a forged ${name}`, new URL(`?${new URLSearchParams({ [name]: token })}`, u), {}))),
+    ...spec.userinfo.map(u => get('a forged token', at(u), { authorization: `Bearer ${forged('access_token')}` })),
+    ...spec.tokeninfo.flatMap(u => /** @type {const} */ (['id_token', 'access_token']).map(name =>
+      get(`a forged ${name}`, new URL(`?${new URLSearchParams({ [name]: forged(name) })}`, u), {}))),
     ...spec.token.flatMap(u => [
       redeem('a forged code', u, clientId, clientSecret),
       redeem('a wrong client secret', u, clientId, bogus),

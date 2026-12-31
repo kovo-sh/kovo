@@ -47,6 +47,7 @@ import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts
 import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
 import { runSignInPair } from './sign-in-pair.ts'
+import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
@@ -262,6 +263,11 @@ export class PersonaAuthManager {
     return liveHostRuntime
   }
 
+  /** The line of form sign-ins at one provider: the whole server's, unless a subclass owns its clock. */
+  protected signInTurns(): SignInTurns {
+    return serverSignInTurns()
+  }
+
   /** Active kill switch enforcing immediate halt on credential & refresher egress. */
   getKillSwitch(): GlobalKillSwitch {
     return this.killSwitch
@@ -308,9 +314,12 @@ export class PersonaAuthManager {
     if (signal?.aborted) {
       throw (signal.reason instanceof Error ? signal.reason : new PersonaAuthError('AUTH_FAILED', 'Persona authentication aborted.'))
     }
-    const resolved = this.custody.resolvePersonas(storage, projectId, [personaId])
-    const persona = [...resolved.values()][0]
-    if (!persona) throw new PersonaAuthError('AUTH_FAILED', 'Persona not found.')
+    const resolve = (): ResolvedPersona => {
+      const [found] = this.custody.resolvePersonas(storage, projectId, [personaId]).values()
+      if (!found) throw new PersonaAuthError('AUTH_FAILED', 'Persona not found.')
+      return found
+    }
+    const persona = resolve()
     if (persona.authKind !== 'login') {
       throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Persona "${persona.handle}" uses static ${persona.authKind} auth, not email+password login.`)
     }
@@ -333,11 +342,11 @@ export class PersonaAuthManager {
     const plaintext: CredentialPlaintextGrant =
       project.environment === 'local-lab' && isLocalLabEnvEnabled() ? 'local_lab' : 'https_only'
     const secretPath = persona.secretPath
-    const credentialRequest = (): CredentialAuthRequest => {
-      const { email, password } = this.custody.readLoginCredentials(secretPath)
+    const credentialRequest = (current: ResolvedPersona): CredentialAuthRequest => {
+      const { email, password } = this.custody.readLoginCredentials(current.secretPath ?? secretPath)
       const signIn = this.signInOf(storage, projectId, config, email)
       return {
-        persona, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
+        persona: current, config, email, password, targetOrigin, plaintext, signIn, afterSignIn, signal, tenantId, persist,
         peerCredentials: () => peerHeaderCredentials(storage, projectId, persona.id),
       }
     }
@@ -350,10 +359,15 @@ export class PersonaAuthManager {
           )
         }
         const factorRun: SignInFactorRun = runId === undefined ? { kind: 'no_run' } : { kind: 'run', runId }
-        return await runSignInPair(deps, credentialRequest(), factorRun)
+        const { signIn } = credentialRequest(persona)
+        const turn = { providers: signIn.idpOrigins, signal, killSwitch: this.killSwitch, tenantId }
+        // Read anew: the password or the session may have changed while the account waited for its turn.
+        return await this.signInTurns().take(turn, endedWith =>
+          runSignInPair(deps, credentialRequest(resolve()), factorRun, endedWith),
+        )
       }
       case 'json': {
-        const { email, password } = credentialRequest()
+        const { email, password } = credentialRequest(persona)
         return await jsonLoginStrategy(
           deps, persona, config, email, password, targetOrigin, plaintext, signal, tenantId, persist, runId,
         )

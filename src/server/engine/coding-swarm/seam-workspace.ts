@@ -115,6 +115,8 @@ export interface SeamSandbox {
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
   /** The mode `workerId`'s workspace is in now: what the swarm's memory accounting charges a container for. */
   leaseModeOf(workerId: string): WorkspaceLeaseMode
+  /** Whether `workerId`'s own container is open now: until then its memory has not left the host's `MemAvailable`. */
+  containerOpen(workerId: string): boolean
   dispose(): Promise<void>
 }
 
@@ -320,6 +322,8 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   const open = new Set<SwarmWorkspace>()
   // Workers whose open workspace was promoted to its own container; an entry leaves with its workspace.
   const promoted = new Set<string>()
+  // Workers whose own container is open; an entry leaves when that container is dropped.
+  const containers = new Set<string>()
   // The run-shared plane: prepared once (first workspace), mounted read-only into every workspace, cleaned on dispose.
   let shared: { readonly plane: RunSharedPlane; readonly cleanup: () => void } | null = null
   // One preparation at a time: concurrent first `openWorkspace` calls share it; a failed one is retried by the next.
@@ -461,6 +465,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     // A (re)opened sticky container gets a fresh relay token before its first command runs.
     const openLease = async (): Promise<SeamSandboxLease> => {
       const [held, r] = await Promise.all([pool.acquire(laneSignal, mounts), relayOf()])
+      containers.add(workerId)
       try {
         r?.rotateToken()
       } catch {
@@ -477,8 +482,12 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
     const dropLease = async (broken: boolean): Promise<void> => {
       const held = lease
       lease = null
-      if (held)
-        await held.then(l => l.release(broken)).catch(() => bump('workspace.lease_open_failed'))
+      if (!held) return
+      const close = (l: SeamSandboxLease): Promise<void> => {
+        containers.delete(workerId)
+        return l.release(broken)
+      }
+      await held.then(close).catch(() => bump('workspace.lease_open_failed'))
     }
     // Non-root worker files (`mkdtemp` 0o700 TMPDIRs, spills) would otherwise stay unreadable / unsweepable by a
     // different-UID host: while the sticky container is still up, widen the scratch to the owner + shared group,
@@ -630,6 +639,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   return {
     port,
     openWorkspace,
+    containerOpen: workerId => containers.has(workerId),
     leaseModeOf: workerId => (promoted.has(workerId) ? 'sticky_workspace' : deps.leaseMode),
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))

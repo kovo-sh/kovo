@@ -14,6 +14,8 @@ import type { LabClaimNames } from '../../../domain/lab-idp-claims.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { LAB_IDP_ORIGINS } from '../../core/auth/lab-idp-challenge.ts'
 import type { OidcCheckedToken, OidcClaims } from './ext-mock-oidc.ts'
+import { OPENID_SCOPES } from './ext-oidc-tokens.ts'
+import type { OidcAccess } from './ext-oidc-tokens.ts'
 import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
 
 /** Google's token-check answers: the legacy v1 and v2 names, or the claim names of v3 and `oauth2.googleapis.com`. */
@@ -284,6 +286,39 @@ export function labIdpSubject(
   }
 }
 
+/** The word in `signIn.oidc.audience` that stands for the app's own client id. */
+const AUDIENCE_CLIENT = 'client'
+
+/**
+ * Whom the provider's access tokens are for, and the rights they may hold. Never the app's client id unless the lab file
+ * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's.
+ */
+export function labIdpAccess(provider: LabIdpProviderConfig, ownUserinfo: string): OidcAccess {
+  switch (provider.kind) {
+    case 'google':
+      // An app may ask for the email and the profile by their full names, the ones Google reports.
+      return {
+        audience: [endpointUrls(provider, '').userinfo_endpoint],
+        scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
+      }
+    case 'microsoft':
+      return {
+        audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
+        scopes: OPENID_SCOPES,
+      }
+    case 'oidc': {
+      const { client, audience = [], scopes = [] } = provider
+      const named = audience.map(name => (name === AUDIENCE_CLIENT ? client.clientId : name))
+      return {
+        audience: [...new Set([...named, ownUserinfo])],
+        scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
+      }
+    }
+    default:
+      return assertNever(provider, 'LabIdpProviderConfig')
+  }
+}
+
 /** The provider's userinfo answer in the shape of the endpoint the app called. */
 export function labIdpProfile(
   profile: UserinfoProfile,
@@ -337,6 +372,7 @@ export const LAB_AVATAR_SVG =
   '<circle cx="48" cy="37" r="17" fill="#8a94a3"/><path fill="#8a94a3" d="M14 96a34 34 0 0 1 68 0z"/></svg>'
 
 const EMAIL_SCOPE = 'https://www.googleapis.com/auth/userinfo.email'
+const PROFILE_SCOPE = 'https://www.googleapis.com/auth/userinfo.profile'
 
 /** Google reports the short OpenID scopes under their full names. */
 function googleScope(asked: string): string {
@@ -344,7 +380,7 @@ function googleScope(asked: string): string {
     case 'email':
       return EMAIL_SCOPE
     case 'profile':
-      return 'https://www.googleapis.com/auth/userinfo.profile'
+      return PROFILE_SCOPE
     default:
       return asked
   }
@@ -353,10 +389,10 @@ function googleScope(asked: string): string {
 /** Google's `tokeninfo` answer for a token the provider has checked: v3 writes every value as text, v1 and v2 do not. */
 export function googleTokenInfo(
   version: GoogleTokenInfoVersion,
-  { kind, header, payload, subject }: OidcCheckedToken,
+  { kind, clientId, header, payload, subject }: OidcCheckedToken,
   nowMs: number,
 ): Record<string, unknown> {
-  const { sub, aud, exp } = payload
+  const { sub, exp } = payload
   const expiresIn = exp - Math.floor(nowMs / 1000)
   const scopes = String(payload['scope'] ?? '')
     .split(' ')
@@ -369,7 +405,7 @@ export function googleTokenInfo(
         kind === 'id_token'
           ? { ...payload, alg: header['alg'], kid: header['kid'], typ: header['typ'] }
           : {
-              aud,
+              aud: clientId,
               sub,
               scope: scopes.join(' '),
               exp,
@@ -378,14 +414,14 @@ export function googleTokenInfo(
               access_type: 'online',
             }
       const text = Object.entries(says).map(([name, value]) => [name, String(value)])
-      return { azp: aud, ...Object.fromEntries(text) }
+      return { azp: clientId, ...Object.fromEntries(text) }
     }
     case 'v1':
     case 'v2': {
       const nonce = payload['nonce']
       return {
-        issued_to: aud,
-        audience: aud,
+        issued_to: clientId,
+        audience: clientId,
         user_id: sub,
         ...(kind === 'access_token' ? { scope: scopes.join(' ') } : {}),
         expires_in: expiresIn,

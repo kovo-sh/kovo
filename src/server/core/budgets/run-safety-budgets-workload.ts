@@ -81,12 +81,15 @@ export interface SwarmContainerCensus {
   readonly containerized: number
   /** Running agents on the shared session pool. */
   readonly containerless: number
+  /** Of `containerized`: agents whose container is not open yet, so its memory is still part of `MemAvailable`. */
+  readonly unopened: number
 }
 
 /**
  * Agents (Root included, >= 1) the host can run at once (`SWARM_AGENT_HOST_MEMORY_BOUNDS`): every running agent plus the
- * container slots still free in the live `MemAvailable - standbyReserve` headroom. What running agents hold already left
- * `MemAvailable`, so it is never subtracted again. With no slot free no agent is admitted, a containerless one included:
+ * container slots still free in the live `MemAvailable - standbyReserve` headroom. What an open container holds already left
+ * `MemAvailable`, so it is never subtracted again; a container still to open keeps one slot reserved, or a burst of
+ * spawns would hand the same free slot to every one of them. With no slot free no agent is admitted, a containerless one included:
  * it takes a container as soon as it needs private state. Pure.
  */
 export function resolveSwarmAgentHostCeiling(
@@ -99,7 +102,8 @@ export function resolveSwarmAgentHostCeiling(
       finiteNonNegative(hostMemory.standbyReserveBytes),
   )
   const freeSlots = Math.floor(freeBytes / SWARM_AGENT_HOST_MEMORY_BOUNDS.bytesPerAgent)
-  return Math.max(1, census.containerized + census.containerless + freeSlots)
+  const unreserved = Math.max(0, freeSlots - census.unopened)
+  return Math.max(1, census.containerized + census.containerless + unreserved)
 }
 
 /** Hard ceiling shared with `maxWorkerConcurrency` in `src/domain.ts`. */

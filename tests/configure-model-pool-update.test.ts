@@ -10,7 +10,17 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { isCoordCallableScript } from '../scripts/lib/coord-callable.mts'
-import type { PublicModelProfile } from '../src/domain.ts'
+import {
+  assertRegionOffered,
+  pricesSetByHand,
+  regionChoices,
+} from '../scripts/lib/model-profile-region.ts'
+import {
+  defaultModelAt,
+  knownProviders,
+  type HostRegion,
+  type PublicModelProfile,
+} from '../src/domain.ts'
 import { openProviderKeyReader } from '../src/server/runtime/llm/model-providers.ts'
 import { listModelProfiles, saveModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { Store } from '../src/server/store.ts'
@@ -222,6 +232,69 @@ test('--retention and --region reach the stored profile, and other updates keep 
   assert.deepEqual(await stored(), { retention: 'none', region: 'eu', priority: 7 })
 })
 
+/** Kovo's default model at a provider Kovo knows, saved at its list price except for `byHand`. */
+async function seedKnown(
+  storage: Store,
+  providerId: string,
+  byHand: { inputCostPerMtok?: number } = {},
+): Promise<string> {
+  const known = knownProviders.find(({ id }) => id === providerId)!
+  const { name, endpoint, protocol } = known
+  const model = { name, endpoint, protocol, model: defaultModelAt(known), key: KEY, ...byHand }
+  return (await saveModelProfile(model, storage, { skipConnectionCheck: true })).id
+}
+
+const placeAndPrices = (profile: PublicModelProfile) => [
+  profile.region,
+  profile.inputCostPerMtok,
+  profile.cachedInputCostPerMtok,
+  profile.outputCostPerMtok,
+]
+
+test('--region moves a Fireworks model to the United States and back, each at its list price', async t => {
+  const dir = tempDir(t)
+  const id = await withStore(dir, storage => seedKnown(storage, 'fireworks'))
+  const stored = async () => placeAndPrices(only((await snapshot(dir)).profiles, id))
+  assert.deepEqual(await stored(), ['any', 0.3, 0.006, 1.2])
+  const there = await run(t, dir, ['--profile-id', id, '--region', 'us'])
+  assert.equal(there.status, 0, there.stderr)
+  assert.deepEqual(await stored(), ['us', 0.45, 0.009, 1.8])
+  const back = await run(t, dir, ['--profile-id', id, '--region', 'any'])
+  assert.equal(back.status, 0, back.stderr)
+  assert.deepEqual(await stored(), ['any', 0.3, 0.006, 1.2])
+})
+
+test('a new region replaces list prices only, and each provider offers its own regions', async t => {
+  await withStore(tempDir(t), async storage => {
+    const move = async (id: string, region: HostRegion) => {
+      const profile = only(listModelProfiles(storage), id)
+      const { name, model, providerId } = profile
+      const input = { id, name, model, providerId, region, ...pricesSetByHand(profile) }
+      await saveModelProfile(input, storage, { skipConnectionCheck: true })
+      return placeAndPrices(only(listModelProfiles(storage), id))
+    }
+    const together = await seedKnown(storage, 'together')
+    assert.deepEqual(await move(together, 'us'), ['us', 0.375, 0.0075, 1.5])
+    assert.deepEqual(await move(together, 'us'), ['us', 0.375, 0.0075, 1.5])
+    assert.deepEqual(await move(together, 'any'), ['any', 0.3, 0.006, 1.2])
+    const byHand = await seedKnown(storage, 'fireworks', { inputCostPerMtok: 0.2 })
+    assert.deepEqual(await move(byHand, 'us'), ['us', 0.2, 0.009, 1.8])
+    assert.deepEqual(await move(byHand, 'any'), ['any', 0.2, 0.006, 1.2])
+  })
+
+  const at = (id: string) => knownProviders.find(known => known.id === id)!
+  assert.throws(
+    () => assertRegionOffered(at('deepinfra'), 'us'),
+    /^Error: DeepInfra at .* any, not us/,
+  )
+  assert.throws(
+    () => assertRegionOffered(at('together'), 'eu'),
+    /^Error: Together at .* any, us, not eu/,
+  )
+  assertRegionOffered(at('openrouter'), 'eu')
+  assert.equal(regionChoices(), 'OpenRouter: any, us, eu; Fireworks: any, us; Together: any, us')
+})
+
 test('--list reports pin validity per enabled profile and upserts nothing', async t => {
   const dir = tempDir(t)
   const [id, disabledId] = await seed(dir, ['Pool Model', 'Disabled Model'])
@@ -322,7 +395,8 @@ test('invalid values and flag mixes are refused before the protocol change commi
     [[...protocol, '--retention', 'some'], /--retention must be one of: none, allowed/],
     [[...protocol, '--region', 'ca'], /--region must be one of: any, us, eu/],
     // Another provider would ignore the setting, so it is refused instead of saved as a false promise.
-    [[...protocol, '--region', 'eu'], /apply to OpenRouter only/],
+    [[...protocol, '--retention', 'allowed'], /--retention applies to OpenRouter only/],
+    [[...protocol, '--region', 'eu'], /provider-a\.example\/v1 offers --region any, not eu/],
     [target, /nothing to update/],
     [[...target, '--name', 'Pool Model', '--priority', '1'], /mutually exclusive/],
     [[...target, '--priority', '1', '--vercel'], /--vercel cannot be combined/],

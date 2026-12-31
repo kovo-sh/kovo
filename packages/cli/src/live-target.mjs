@@ -171,15 +171,15 @@ export function gateScanTarget(home, scan) {
 
 /**
  * The one question the agent relays verbatim before the first scan of a live origin.
- * @param {string} origin @param {{maxRps:number, budgetUsd:number}} limits
+ * @param {string} origin @param {{maxRps:number, budgetUsd:number}} limits @param {string} provider the name of the one that is paid
  */
-export function confirmationQuestion(origin, limits) {
+export function confirmationQuestion(origin, limits, provider) {
   return [
     `Kovo is about to test the live app at ${origin}. Is it staging or production?`,
     'Do you own or have written permission to test this app?',
     `If yes, Kovo will send test requests to ${origin} (at most ${limits.maxRps} requests per second),`,
     'sign in only with test accounts made for this test (never your own real account),',
-    `and spend at most $${limits.budgetUsd} on OpenRouter.`,
+    `and spend at most $${limits.budgetUsd} on ${provider}.`,
     'On staging, Kovo may create and change test data in this app.',
     'On production, Kovo runs read-only (the server refuses requests that change data),',
     'and you need to tell me why staging is not available.',

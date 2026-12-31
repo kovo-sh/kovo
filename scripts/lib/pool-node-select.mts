@@ -34,6 +34,7 @@ export type PlacementNode = PoolNode & {
   readonly gateDisabled?: boolean
   readonly brokerNode?: boolean
   readonly placementTier?: number
+  readonly spendRank?: number
   readonly codexAttested?: boolean
   readonly load1?: number
 }

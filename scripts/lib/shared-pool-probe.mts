@@ -18,6 +18,8 @@ export type PlanNode = Pick<PoolNodeConfig, 'name'> & {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly brokerNode?: boolean
+  /** This batch's order among its nodes of one tier (pool-placement-tier); the planner keeps it out of the probes. */
+  readonly spendRank?: number
 }
 export type ProbedNode = { readonly name: string }
 export type PoolState = { readonly nodes: readonly ProbedNode[] }

@@ -641,12 +641,13 @@ export class RootOrchestrator {
    */
   private topologyNow(): ResolvedMaxSubWorkers {
     const { cfg, host, hostMemory } = this.o
-    const { containerless } = host.workerLeases()
+    const { containerless, unopened } = host.workerLeases()
     const money = host.mainPartMoney()
     const leftUsd = money.kind === 'limited' ? money.leftUsd : undefined
     const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory(), {
       containerized: 1 + host.activeChildren() - containerless,
       containerless,
+      unopened,
     })
     return resolveMaxSubWorkers(cfg.concurrencyTopology, leftUsd, hostCeiling, {
       RUN_WORKER_CONCURRENCY_DEFAULTS,

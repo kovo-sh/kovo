@@ -1136,7 +1136,7 @@ resolve_remote_gate_host() {
       picker="${SCRIPT_DIR}/lib/pool-headroom.mjs"
     fi
     local -a waiting=()
-    (( ${#pin[@]} )) || waiting=(--wait-id "$wait_id" ${wait_since:+--wait-since "$wait_since"})
+    (( ${#pin[@]} )) || waiting=(--wait-id "$wait_id" --wait-asks first ${wait_since:+--wait-since "$wait_since"})
     pick_json="$(node "$picker" pick --job merge-gate --lease-pid "$$" --json \
       "${pin[@]}" "${waiting[@]}" ${exclude:+--exclude-node "$exclude"} 2>/dev/null)" || true
     # One parse -> action, leaseId, remote host, wait reason, best=<node>:<pct> (\x1f keeps empty fields),
@@ -1332,6 +1332,8 @@ CONTAINER_POOL_PATHS_RE+="|src/server/engine/coding-swarm/seam-workspace\.ts|${C
 # merge-batch-landing.mts evals this text up to the first column-0 `}`: keep helpers nested (indented) in here.
 run_docker_fidelity() {
   local dir="$1" base_sha="$2" tip_sha="$3" lane="${4:-}" rc=0 files touched wf_touched pool_touched
+  # Shared by the pool picks of all suites of this check (lib/pool-events.mjs `jobId`).
+  local lane_job="j-$$-${RANDOM}${RANDOM}"
   DOCKER_FAILED_SUITES=()
   if ! files="$(git -C "$dir" diff --name-only "$base_sha" "$tip_sha")"; then
     echo "merge-stream: docker boundary fidelity cannot diff ${base_sha:0:8}..${tip_sha:0:8}; no verdict (infra fault)" >&2
@@ -1431,7 +1433,7 @@ run_docker_fidelity() {
       local need=()
       (( kvm == 0 )) || need+=(--require-kvm)
       (( podman == 0 )) || need+=(--require-podman)
-      node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
+      KOVO_DOCKER_LANE_JOB_ID="$lane_job" node "${SCRIPT_DIR}/lib/merge-docker-suite.mts" --lane "$lane" --root "$dir" --images "$2" \
         ${need[@]+"${need[@]}"} --test "$1" >&2 ||
         suite_rc=$?
       (( suite_rc == 79 )) || return "$suite_rc" # 79: SUITE_TIMED_OUT_EXIT (lib/merge-infra-verdict.mts)

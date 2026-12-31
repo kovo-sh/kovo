@@ -7,6 +7,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { blockLines, blockRoom, keepShown, lastShown } from './overview-block.mjs'
 import { UAC_WAITING } from './runtime/windows-features.mjs'
+import { keyStepTitle, wantedPlace } from './model-providers.mjs'
 import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, nextStep, SETUP_STEPS, setupStatePath } from './setup-state.mjs'
 import { barText, elapsedText, percentOf } from './terminal-progress.mjs'
@@ -110,7 +111,8 @@ export function overviewLines(overview, { now, columns, marks }) {
   const { width, headBar, rowBar } = blockRoom(columns)
   const passed = passedSteps(overview)
   const rows = SETUP_STEPS.map(step => {
-    const { title, usual } = STEP_TITLES[step]
+    const { title: always, usual } = STEP_TITLES[step]
+    const title = step === 'model_key' ? keyStepTitle(wantedPlace(state)) : always
     const record = state.steps[step]
     if (standing.kind !== 'done' && standing.step === step) {
       return { mark: standing.kind === 'failed' ? marks.failed : marks.open, title, note: standingNote(overview, now, rowBar) }
