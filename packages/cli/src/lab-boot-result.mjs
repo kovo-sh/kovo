@@ -30,6 +30,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-own-names.mjs').OwnNameWarning
  *       | import('./lab-register.mjs').ProjectChangedWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning
+ *       | import('./lab-sign-in-events.mjs').EventsWarning
  *       | import('./nested-labs.mjs').StartWarning
  *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],

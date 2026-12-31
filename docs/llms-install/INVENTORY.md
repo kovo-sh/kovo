@@ -390,6 +390,9 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-14 [ref:workos] An app with a sign-in form of its own: how to know it, and what to say in the block. «Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`» «`"signInPage": "app"` makes Kovo's browser use the app's form»
 - WO-15 [ref:workos] Codes by mail and the link for a new password. «list the account under `signIn.mail` too» «`passwordResetUrl` is the app's page for a new password»
 - WO-16 [ref:workos] An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
+- WO-17 [ref:workos] An app that fills its tables from WorkOS's events: how to know it, the block, what the boot says. «Look in the app's code for `webhooks.constructEvent`» «Pass it to the service in the lab file» «Fix it and boot again: Kovo sends those once more.»
+- WO-18 [ref:workos] The wrong address after the sign-in: how one sees it, and the way without a change of the app. «the last address in the browser is `0.0.0.0` or `localhost`» «npx next start -H ${KOVO_HOST_WEB}»
+- WO-19 [ref:workos] The address of a second app service, for every folder. «An address of a second app service has the name the lab file gives it»
 
 ## Auth0
 

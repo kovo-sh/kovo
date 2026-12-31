@@ -185,6 +185,7 @@ export const FIREBASE = Object.freeze({
   accountsAt: 'firebase.accounts',
   accounts: labFirebaseAccounts,
   refuses,
+  events: () => null,
   report,
 })
 

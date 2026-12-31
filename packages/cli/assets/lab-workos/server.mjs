@@ -2,7 +2,8 @@
 // `authkit-*` libraries make to sign a user in, keep the session and end it, so an app that uses them runs unchanged and without
 // an account at WorkOS. What each call answers, and where that is written down, is in `tests/helpers/lab-workos-questions.mjs`.
 // An app with forms of its own signs its users in with a password (`password.mjs`) or a mailed code (`codes.mjs`).
-// The other calls of an app's server, which take the lab's key alone, are in `administration.mjs`.
+// The other calls of an app's server, which take the lab's key alone, are in `administration.mjs`. What it tells the app by itself is in
+// `events.mjs`.
 // The app keeps calling WorkOS's host name; the lab leads it here, with a certificate the app trusts. Nobody signs in without the
 // proof of an account (`page.mjs`). Any other address answers 404.
 // Start: `node server.mjs <settings.json>` (`settings.mjs`). The log names calls and answers, never a key, a password, a code, a
@@ -13,10 +14,11 @@ import { fileURLToPath } from 'node:url'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { administration } from './administration.mjs'
 import { createCodes } from './codes.mjs'
+import { createEvents, EVENTS_PATH } from './events.mjs'
 import { createMail } from './mail.mjs'
 import { json, SIGN_IN_PATH } from './page.mjs'
 import { createPassword, RESET_PATH } from './password.mjs'
-import { createSessions, Refusal } from './sessions.mjs'
+import { assertKey, createSessions, Refusal } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { createSignIn } from './sign-in.mjs'
 import { createSteps } from './steps.mjs'
@@ -40,10 +42,12 @@ const pathForLog = path =>
 
 /**
  * Every call this service answers, by method and path; `*` stands for any one part.
- * @param {{ settings: import('./settings.mjs').Settings, now: () => number, log: (line: string) => void }} lab
+ * @param {{ settings: import('./settings.mjs').Settings, now: () => number, events: ReturnType<typeof createEvents>,
+ *   log: (line: string) => void }} lab
  */
-function createRoutes({ settings, now, log }) {
-  const store = openStore(settings, now())
+function createRoutes({ settings, now, events, log }) {
+  const store = openStore(settings, now(), events.follow)
+  events.start(store)
   const signIn = createSignIn({ settings, store, now })
   const send = createMail({ settings, now, log })
   const steps = createSteps({ settings, store })
@@ -128,6 +132,17 @@ function createRoutes({ settings, now, log }) {
         answer: ({ query, body }) => password.answer(query, new URLSearchParams(body)),
       },
     ],
+    [
+      `POST ${EVENTS_PATH}`,
+      {
+        call: 'tell the app of the lab accounts',
+        answer({ authorization }) {
+          assertKey(settings.apiKey, authorization)
+          events.tellAgain()
+          return json({})
+        },
+      },
+    ],
     ...administration({ settings, store, now }),
   ])
 }
@@ -148,12 +163,14 @@ function routeOf(routes, method, path) {
 }
 
 /**
- * @param {{ settings: import('./settings.mjs').Settings, now?: () => number, log?: (line: string) => void }} lab
+ * @param {{ settings: import('./settings.mjs').Settings, now?: () => number, log?: (line: string) => void,
+ *   policy?: import('../lab-sign-in/events.mjs').DeliveryPolicy }} lab `policy`: when an event is tried again
  * @returns {Promise<{ port: number, close: () => Promise<void> }>}
  */
-export async function startLabWorkos({ settings, now = Date.now, log = console.log }) {
+export async function startLabWorkos({ settings, now = Date.now, log = console.log, policy }) {
   const { host, port, certFile, keyFile } = settings.listen
-  const routes = createRoutes({ settings, now, log })
+  const events = createEvents({ settings, now, log, policy })
+  const routes = createRoutes({ settings, now, events, log })
 
   /** @param {Route} route @param {Asked} asked @returns {Answer} */
   function orRefusal({ call, answer }, asked) {
@@ -208,6 +225,7 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
     port: address.port,
     close: () =>
       new Promise(resolve => {
+        events.close()
         server.close(() => resolve(undefined))
         server.closeAllConnections()
       }),

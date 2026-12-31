@@ -11,6 +11,7 @@
 // answered. A second run for the same account and price finds the subscription, sends the webhooks the app refused again,
 // and creates nothing. Only for a lab whose Stripe is Kovo's fake. The fake is called from inside its own container
 // (`docker exec`, the request on stdin), so its key is never an argument, and no key or webhook secret is printed.
+import { deliveryLine } from '../assets/lab-sign-in/events.mjs'
 import { randomUUID } from 'node:crypto'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine } from './lab-engine.mjs'
@@ -18,7 +19,7 @@ import { runningEmulate } from './lab-emulate.mjs'
 import { labSecretsToHide } from './lab-repo-config.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
 import { labVendorDecision } from './lab-vendors.mjs'
-import { deliveryLine, requestInLab } from './lab-webhook-delivery.mjs'
+import { requestInLab } from './lab-webhook-delivery.mjs'
 import { connect, personaLab, personaProject, personaRef, pickPersona, textEmit, usage } from './persona-context.mjs'
 import { resolveHome, rpcCall } from './rpc.mjs'
 import { agentCommand } from './runs.mjs'

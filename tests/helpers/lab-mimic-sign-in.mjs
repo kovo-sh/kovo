@@ -41,6 +41,7 @@ const mimicEntry = signInVia => ({
     services.web.environment.MIMIC_OPEN === undefined
       ? { kind: 'fine' }
       : { kind: 'refused', services: [], hint: 'web sets MIMIC_OPEN.' },
+  events: () => null,
   report: ({ host }) => ({ untested: ['the rest'], note: `Mimic sign-in at ${host}` }),
 })
 

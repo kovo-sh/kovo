@@ -1,5 +1,5 @@
 // Everything the service keeps, in memory and in one file: accounts, organizations, memberships, sessions, open codes, the steps
-// and mails of the app's own forms, and keys.
+// and mails of the app's own forms, the events the app has not taken yet (`events.mjs`), and keys.
 // Every change is on disk before it counts, and a change is whole or not at all. The accounts' made-up passwords stand there
 // readable, because the proof of a sign-in (`page.mjs`) is made with the password itself; only the user the server runs as can
 // read the folder.
@@ -30,9 +30,14 @@ import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
  * @typedef {{ id: string, kind: MailedKind, userId: string, email: string, code: string, createdAt: number, misses: number,
  *   isUsed: boolean }} MailedCode an account has one of each kind, the newest
  * @typedef {{ id: string, userId: string, email: string, token: string, createdAt: number }} PasswordReset an account has one
+ * @typedef {{ labObject: string | null, body: string, delivery: import('../lab-sign-in/events.mjs').Delivery }} KeptEvent
+ *   `labObject`: the organization, account or membership of the lab file that it first tells the app of, and then it stays; null for any
+ *   other, which goes once it is taken or given up; `body`: empty when nothing is left to send
+ * @typedef {{ add: (before: Data, draft: Data) => void, wake: () => void }} Follower what makes events of the changes: `add` puts those
+ *   of one change into it, `wake` is called once it is on disk
  * @typedef {{ createdAt: number, signingKey: string, sealKey: string, accounts: Account[], organizations: Organization[],
  *   memberships: Membership[], sessions: Session[], codes: Code[], answeredRequests: string[], steps: Step[],
- *   mailedCodes: MailedCode[], passwordResets: PasswordReset[] }} Data `answeredRequests`: the sign-ins that got their code. Accounts,
+ *   mailedCodes: MailedCode[], passwordResets: PasswordReset[], events: KeptEvent[] }} Data `answeredRequests`: the sign-ins that got their code. Accounts,
  *   organizations, memberships and sessions stand in the order they were made in
  */
 
@@ -51,6 +56,8 @@ function numberOf(bytes) {
 export const newNumber = () => numberOf(randomBytes(16))
 /** The number that follows from a name: the same one in every lab. @param {'user' | 'org' | 'om' | 'role'} kind @param {string} name */
 export const numberFrom = (kind, name) => `${kind}_${numberOf(createHash('sha256').update(`${kind}\n${name}`).digest().subarray(0, 16))}`
+/** The place of an account of the lab file. @param {string} userId @param {string} organizationId */
+export const firstMembershipId = (userId, organizationId) => numberFrom('om', `${userId}\n${organizationId}`)
 /** A code or a renewal token: nothing can be read from it. */
 export const newSecret = () => randomBytes(32).toString('base64url')
 
@@ -99,6 +106,7 @@ const newData = at => ({
   steps: [],
   mailedCodes: [],
   passwordResets: [],
+  events: [],
 })
 
 /**
@@ -110,6 +118,7 @@ const upToDate = (kept, at) => ({
   steps: [],
   mailedCodes: [],
   passwordResets: [],
+  events: [],
   ...kept,
   accounts: kept.accounts.map(own => newAccount({ ...own, emailVerified: own.emailVerified ?? true }, own.createdAt)),
   organizations: kept.organizations.map(own => newOrganization(own, at)),
@@ -131,15 +140,18 @@ function addFrom(data, settings, at) {
     data.accounts.push(newAccount(account, at))
     for (const { organizationId, role, status } of memberships)
       data.memberships.push(
-        newMembership({ id: numberFrom('om', `${id}\n${organizationId}`), userId: id, organizationId, role, status }, at),
+        newMembership({ id: firstMembershipId(id, organizationId), userId: id, organizationId, role, status }, at),
       )
   }
 }
 
-/** @param {import('./settings.mjs').Settings} settings @param {number} at */
-export function openStore(settings, at) {
+/** @param {import('./settings.mjs').Settings} settings */
+export const stateFile = settings => join(settings.dataDir, 'state.json')
+
+/** @param {import('./settings.mjs').Settings} settings @param {number} at @param {Follower} follower */
+export function openStore(settings, at, follower) {
   mkdirSync(settings.dataDir, { recursive: true, mode: 0o700 })
-  const path = join(settings.dataDir, 'state.json')
+  const path = stateFile(settings)
   /** @type {Data} */
   let data = upToDate(readJsonFile(path) ?? newData(at), at)
   addFrom(data, settings, at)
@@ -151,8 +163,10 @@ export function openStore(settings, at) {
     change(edit) {
       const draft = structuredClone(data)
       const result = edit(draft)
+      follower.add(data, draft)
       writeJsonFile(path, draft)
       data = draft
+      follower.wake()
       return result
     },
     /** The account with this address, whatever its capitals. @param {string} email */

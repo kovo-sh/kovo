@@ -6,12 +6,22 @@
  * 6592829), E its emulator (`workos/emulate` 2feacdf), S its API description (`workos/openapi-spec` 120d54c). "?": only a real
  * environment could settle it, and the answer is Kovo's choice, the stricter one.
  */
-import { createHash, createPublicKey, randomBytes, verify, X509Certificate } from 'node:crypto'
+import {
+  createHash,
+  createHmac,
+  createPublicKey,
+  randomBytes,
+  verify,
+  X509Certificate,
+} from 'node:crypto'
+import { EventEmitter, once } from 'node:events'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { startLabWorkos } from '../../packages/cli/assets/lab-workos/server.mjs'
-import { parseSettings } from '../../packages/cli/assets/lab-workos/settings.mjs'
+import { EVENT_TYPES, parseSettings } from '../../packages/cli/assets/lab-workos/settings.mjs'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_SIGN_IN_PATH,
@@ -63,19 +73,24 @@ export const MEMBERSHIPS = '/user_management/organization_memberships'
 /**
  * A running service on loopback, with a clock the test moves. `restart()` starts it again on the same folder.
  * @param {import('node:test').TestContext} t @param {object} [changes] of the settings
+ * @param {{ policy?: object }} [more] when an event is tried again
  */
-export async function startWorkos(t, changes = {}) {
+export async function startWorkos(t, changes = {}, more = {}) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-lab-workos-'))
   const dir = join(root, 'data')
   const listen = { host: '127.0.0.1', port: 0, ...writeTlsFiles(root) }
   const log = []
   const clock = { at: Math.floor(Date.now() / 1000) * 1000 + 500 }
-  const start = more =>
-    startLabWorkos({
-      settings: parseSettings({ ...APP, dataDir: dir, listen, ...changes, ...more }),
+  let settings
+  const start = again => {
+    settings = parseSettings({ ...APP, dataDir: dir, listen, ...changes, ...again })
+    return startLabWorkos({
+      settings,
       now: () => clock.at,
       log: line => log.push(line),
+      ...more,
     })
+  }
   let server = await start({})
   t.after(async () => {
     await server.close()
@@ -92,6 +107,7 @@ export async function startWorkos(t, changes = {}) {
   const lab = {
     dir,
     log,
+    settings: () => settings,
     ask,
     state: () => JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')),
     seconds: () => Math.floor(clock.at / 1000),
@@ -168,6 +184,59 @@ export async function startWorkos(t, changes = {}) {
     },
   }
   return lab
+}
+
+export const EVENTS_SECRET = 'made-up webhook secret of app-a'
+/** Quick tries, as many as the lab's own. */
+export const QUICK = { retryDelaysMs: [10, 20, 40], timeoutMs: 5_000 }
+
+/**
+ * An app that takes events. `events`: what the settings need for it; `got`: every POST; `reply(n)`: its answer to the n-th, from 0.
+ * `up()` lets it listen: before that nothing answers at its port.
+ * @param {import('node:test').TestContext} t @param {string[]} [types]
+ */
+export async function startReceiver(t, types = [...EVENT_TYPES]) {
+  const news = new EventEmitter()
+  const got = []
+  const app = {
+    got,
+    reply: _n => [200, 'taken'],
+    /** The events whose try the app answered with 200. */
+    taken: () => got.filter(({ status }) => status === 200).map(({ event }) => event),
+    /** Wait until `isThere(got)`. @param {(got: object[]) => unknown} isThere */
+    async until(isThere) {
+      while (!isThere(got)) await once(news, 'post')
+    },
+    up: () => new Promise(resolve => server.listen(port, '127.0.0.1', resolve)),
+  }
+  const server = http.createServer(async (req, res) => {
+    if (req.method !== 'POST') return res.end('front page')
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const [status, text] = app.reply(got.length)
+    got.push({ status, body, event: JSON.parse(body), signature: req.headers['workos-signature'] })
+    res.writeHead(status).end(text)
+    news.emit('post')
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  await new Promise(resolve => server.close(resolve))
+  t.after(() => {
+    server.closeAllConnections()
+    server.close()
+  })
+  const url = `http://127.0.0.1:${port}/api/webhooks/workos`
+  return Object.assign(app, { events: { url, types, secret: EVENTS_SECRET } })
+}
+
+/**
+ * What `webhooks.constructEvent` of `@workos-inc/node` says of an event (L `signature-provider.ts`): whether it is WorkOS's.
+ * @param {{ body: string, signature: string }} event @param {string} secret @param {number} at the app's clock, in milliseconds
+ */
+export function libraryTakes({ body, signature }, secret, at) {
+  const [timestamp, hash] = signature.split(',').map(part => part.split('=')[1])
+  if (!/^\d+$/.test(timestamp) || Math.abs(at - Number(timestamp)) > 180_000) return false
+  return hash === createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex')
 }
 
 /** Where the browser is led, without what is new each time; `null`: nowhere. */
@@ -642,6 +711,48 @@ export const QUESTIONS = {
       const session = await lab.session(undefined, account)
       await lab.manage(`PUT ${MEMBERSHIPS}/${membership.id}`, { role_slug: 'admin' })
       return [roleIn(session), roleIn((await lab.renew(session.refresh_token)).body)]
+    },
+  },
+  // The next three need an app that takes events (`lab.app`).
+  '32 the library checks an event; the time is in milliseconds': {
+    source: 'L signature-provider.ts',
+    answer: [true, true],
+    async ask(lab) {
+      const [event] = lab.app.got
+      const { created_at } = event.event
+      const at = Number(/^t=(\d+), v1=[0-9a-f]{64}$/.exec(event.signature)[1])
+      return [libraryTakes(event, EVENTS_SECRET, at), at >= Date.parse(created_at)]
+    },
+  },
+  '33 the same event with another secret, with a changed body, 3 and 4 minutes old': {
+    source: 'L signature-provider.ts: it allows 3 minutes',
+    answer: [false, false, true, false],
+    async ask(lab) {
+      const [event] = lab.app.got
+      const at = Number(/^t=(\d+)/.exec(event.signature)[1])
+      return [
+        libraryTakes(event, 'another secret', at),
+        libraryTakes({ ...event, body: event.body.replace('Alpha', 'Omega') }, EVENTS_SECRET, at),
+        libraryTakes(event, EVENTS_SECRET, at + 180_000),
+        libraryTakes(event, EVENTS_SECRET, at + 240_000),
+      ]
+    },
+  },
+  '34 the app makes an organization, and does what the list does not name': {
+    source: 'D "Webhooks"',
+    answer: { same: true, unlisted: 0 },
+    async ask(lab) {
+      const { app } = lab
+      const { user } = await lab.member('q34')
+      await lab.manage(`DELETE ${USERS}/${user.id}`)
+      const { body } = await lab.manage('POST /organizations', { name: 'Q34' })
+      const told = () =>
+        app.got.map(({ event }) => event).find(({ data }) => data.id === body.id)
+      await app.until(told)
+      const { event, data } = told()
+      const same = event === 'organization.created' && isDeepStrictEqual(data, body)
+      // They come in order, so one about the user would be there by now.
+      return { same, unlisted: app.got.filter(({ event: e }) => e.event === 'user.deleted').length }
     },
   },
 }

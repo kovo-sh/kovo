@@ -6,11 +6,14 @@
 //                 "organizations": [{ "id": "org_a", "name": "org-a" }],
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "user_ada", "firstName": "Ada",
 //                                "persona": { "tenant": "org-a", "privilege": "admin" } }],
-//                 "signInPage": "app", "passwordResetUrl": "/reset-password" } }
+//                 "signInPage": "app", "passwordResetUrl": "/reset-password",
+//                 "events": { "url": "http://web:3000/api/webhooks/workos", "types": ["user.created"],
+//                             "secretEnv": "WORKOS_WEBHOOK_SECRET" } } }
 //
 //   service    `kovo-workos`, with `assets/lab-workos/`. Its keys, accounts and sessions are in its volume
 //   addresses  a path is one on the app's own address in the lab, which differs from folder to folder; a whole address stays as it is.
-//              The service compares them by their exact text
+//              The service compares them by their exact text. One of another service of the lab is written with the name the lab file has
+//              for it: `http://${KOVO_HOST_API}:4000/callback`
 //   key        made once into `.kovo/.env`, and never shown. The user's own key has no part in the lab, so no service may have one.
 //              So is the client id, unless the block has it: that one is public, and stands in the app's code
 //   accounts   `persona.tenant` is the organization of an account, by its name or id; one that is not listed is made. `persona.privilege`
@@ -18,16 +21,21 @@
 //   forms      an app with sign-in forms of its own says `"signInPage": "app"`: Kovo then signs the accounts in there. The service does
 //              the same either way. Its mail goes to the lab's mail catcher, and `passwordResetUrl` is the app's page for a new password.
 //              With `"emailVerified": false` nobody confirmed the address of an account yet, so only the app's form can sign it in
+//   events     the service tells the app what it does, signed as WorkOS signs (`assets/lab-workos/events.mjs`), and a boot says what the app
+//              did not take (`lab-sign-in-events.mjs`). `url` is a service of the lab, so an event never leaves it. Kovo makes the secret
+//              into `.kovo/.env` once, under the name in `secretEnv`, where the app's service gets it from
 //
 // No message repeats a password or a key.
 import { CHECK_EMAIL, CHECK_ID } from '../assets/lab-workos/users.mjs'
 import { newNumber } from '../assets/lab-workos/store.mjs'
-import { parseSettings } from '../assets/lab-workos/settings.mjs'
+import { EVENT_TYPES, parseSettings } from '../assets/lab-workos/settings.mjs'
 import { randomBytes } from 'node:crypto'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
+import { hostVariable } from './lab-own-names.mjs'
 import { isHostName, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
+import { ENV_NAME, webhookAddress } from './lab-vendor-catalog.mjs'
 import { saveLabSecret } from './lab-vendor-keys.mjs'
 
 /**
@@ -35,8 +43,9 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  * @typedef {{ id?: string, name: string }} Organization
  * @typedef {{ email: string, password: string, id?: string, firstName?: string, lastName?: string,
  *   emailVerified?: boolean, memberships: { organization: string, role: string }[] }} Account as the service gets it
+ * @typedef {{ url: string, types: string[], secretEnv: string }} Events
  * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[],
- *   passwordResetUrl?: string, roles: Role[], organizations: Organization[], accounts: Account[] }} Block what the service is started
+ *   passwordResetUrl?: string, events?: Events, roles: Role[], organizations: Organization[], accounts: Account[] }} Block what the service is started
  *   from; `clientId`: null when Kovo makes one
  * @typedef {'app' | 'workos'} SignInPage
  * @typedef {{ kind: 'on', repo: string, block: Block, signInPage: SignInPage }} WorkosOn `repo`: its folder on this computer, where
@@ -54,8 +63,11 @@ const CLIENT_ID = 'KOVO_WORKOS_CLIENT_ID'
 const NOT_COVERED = Object.freeze([
   'apps that sign in from the browser alone (authkit-react, authkit-js)',
   'sign-up on the hosted page',
+  'sign-in with Google and other providers',
+  'invitations',
   'second factor, passkeys and Radar',
   "calls of the app's server other than those of its own sign-in forms and for users, organizations, memberships, roles and sessions",
+  'events other than those for users, organizations, memberships and sessions',
   'widgets and the Admin Portal',
   'Directory Sync and single sign-on connections',
   'AuthKit for MCP clients',
@@ -76,7 +88,9 @@ const KEYS = [
   'accounts',
   'signInPage',
   'passwordResetUrl',
+  'events',
 ]
+const EVENTS_KEYS = ['url', 'types', 'secretEnv']
 const ACCOUNT_KEYS = [
   'email',
   'password',
@@ -93,7 +107,19 @@ const ORGANIZATION_KEYS = ['id', 'name']
 const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isPath = uri => /^\/(?!\/)/.test(uri)
-const isUri = uri => isText(uri) && (uri.startsWith('/') ? isPath(uri) : URL.canParse(uri))
+const HOST_NAMES = /\$\{(KOVO_HOST_[A-Z0-9_]+)\}/g
+/** An address with the names of the lab's services filled in. @param {string} uri @param {(name: string) => string} hostOf */
+const withHosts = (uri, hostOf) => uri.replace(HOST_NAMES, (_, name) => hostOf(name))
+/** Stands in for such a name while nobody asks for the real one. */
+const anyHost = () => 'app-a'
+/** Another variable stays as it is written, so nobody could ever meet the address. */
+const isUri = uri =>
+  isText(uri) &&
+  !withHosts(uri, anyHost).includes('${') &&
+  (uri.startsWith('/') ? isPath(uri) : URL.canParse(withHosts(uri, anyHost)))
+/** The addresses of a block that may have one. @param {Block} block */
+const addressesOf = ({ redirectUris, signOutUris, passwordResetUrl = [] }) =>
+  [redirectUris, signOutUris, passwordResetUrl].flat()
 
 /**
  * The addresses for the service. The front page has two texts, with its last slash and without: apps write both.
@@ -129,7 +155,7 @@ function readUris(value, at) {
   const wrong = uris.findIndex(uri => !isUri(uri))
   if (wrong !== -1 || uris.length === 0)
     throw new Wrong(
-      `${at}${wrong === -1 ? '' : `[${wrong}]`} must have a path of the app, such as /callback, or a whole address`,
+      `${at}${wrong === -1 ? '' : `[${wrong}]`} must have a path of the app, such as /callback, or a whole address, with \${KOVO_HOST_<SERVICE>} for the name of a service`,
     )
   return uris
 }
@@ -190,6 +216,25 @@ function readAccount(listed, at, roles, organizations, signInPage) {
   return { ...account, memberships: [{ organization: tenant, role: wanted }] }
 }
 
+/** @param {unknown} given @returns {Events} */
+function readEvents(given) {
+  const { url, types, secretEnv } = objectWith(given, '.events', EVENTS_KEYS)
+  const address = webhookAddress(url)
+  if (address.kind === 'invalid') throw new Wrong(`.events.url ${address.why}`)
+  const other = listOf(types, '.events.types', 'events').find(type => !EVENT_TYPES.includes(type))
+  if (other !== undefined || types.length === 0)
+    throw new Wrong(
+      `.events.types ${other === undefined ? 'is empty' : `has ${JSON.stringify(other)}, which the lab does not send`}. List those of ` +
+        `these that the app handles: ${EVENT_TYPES.join(', ')}`,
+    )
+  if (typeof secretEnv !== 'string' || !ENV_NAME.test(secretEnv) || secretEnv.startsWith('KOVO_'))
+    throw new Wrong(
+      '.events.secretEnv must be the name of the variable the app reads its webhook secret from, such as WORKOS_WEBHOOK_SECRET. ' +
+        "Names that begin with KOVO_ are Kovo's own",
+    )
+  return { url, types, secretEnv }
+}
+
 /** @param {unknown} given @param {unknown} externalServices @returns {Pick<WorkosOn, 'block' | 'signInPage'>} */
 function readBlock(given, externalServices) {
   const block = objectWith(given, '', KEYS)
@@ -246,25 +291,33 @@ function readBlock(given, externalServices) {
     block: {
       ...{ clientId, apiHostname: host, redirectUris, signOutUris },
       ...(passwordResetUrl !== undefined && { passwordResetUrl }),
+      ...(block.events !== undefined && { events: readEvents(block.events) }),
       ...{ roles, organizations, accounts },
     },
   }
 }
 
-/** The settings of the service. @param {Block} block @param {{ clientId: string, apiKey: string, origins: string[], dataDir: string,
- *   listen: import('./lab-sign-in-services.mjs').ServicePlace['listen'] }} lab */
+/**
+ * The settings of the service.
+ * @param {Block} block @param {{ clientId: string, apiKey: string, eventsSecret: string | undefined, origins: string[],
+ *   hostOf: (name: string) => string, dataDir: string, listen: import('./lab-sign-in-services.mjs').ServicePlace['listen'] }} lab
+ *   `hostOf`: the container that a `KOVO_HOST_...` names
+ */
 const settingsOf = (
-  { apiHostname, redirectUris, signOutUris, passwordResetUrl, clientId: _, ...rest },
-  { origins, ...lab },
+  { apiHostname, redirectUris, signOutUris, passwordResetUrl, events, clientId: _, ...rest },
+  { origins, hostOf, eventsSecret, ...lab },
 ) => ({
   ...lab,
   ...rest,
   host: apiHostname,
-  redirectUris: atOrigins(redirectUris, origins),
-  signOutUris: atOrigins(signOutUris, origins),
+  redirectUris: atOrigins(redirectUris, origins).map(uri => withHosts(uri, hostOf)),
+  signOutUris: atOrigins(signOutUris, origins).map(uri => withHosts(uri, hostOf)),
   // A mail has one link, so the app's first address counts.
   ...(passwordResetUrl !== undefined && {
-    passwordResetUrl: atOrigins([passwordResetUrl], origins)[0],
+    passwordResetUrl: withHosts(atOrigins([passwordResetUrl], origins)[0], hostOf),
+  }),
+  ...(events !== undefined && {
+    events: { url: events.url, types: events.types, secret: eventsSecret },
   }),
   smtp: { host: LAB_EXT_SERVICE, port: LAB_EXT_PIPES.find(({ socket }) => socket === 'smtp.sock')?.port },
 })
@@ -287,6 +340,8 @@ function readLabWorkos(repo) {
         settingsOf(block, {
           clientId: 'client_x',
           apiKey: 'x',
+          eventsSecret: 'x',
+          hostOf: anyHost,
           origins: ['http://app-a:3000'],
           dataDir: '/data',
           listen,
@@ -302,28 +357,37 @@ function readLabWorkos(repo) {
   }
 }
 
-/** The key and the client id of the lab; undefined for one that Kovo has not made yet. @param {WorkosOn} workos */
+/** The keys and the client id of the lab; undefined for one that Kovo has not made yet, or nobody needs. @param {WorkosOn} workos */
 function labKeys({ repo, block }) {
   const kept = new Map(readLabSecrets(repo).map(({ name, value }) => [name, value]))
-  return { apiKey: kept.get(API_KEY), clientId: block.clientId ?? kept.get(CLIENT_ID) }
+  const eventsSecret = block.events && kept.get(block.events.secretEnv)
+  return { apiKey: kept.get(API_KEY), clientId: block.clientId ?? kept.get(CLIENT_ID), eventsSecret }
 }
 
 /** @param {WorkosOn} workos */
 function makeKeys(workos) {
-  const { apiKey, clientId } = labKeys(workos)
+  const { apiKey, clientId, eventsSecret } = labKeys(workos)
+  const { events } = workos.block
+  if (events !== undefined && eventsSecret === undefined)
+    saveLabSecret(workos.repo, events.secretEnv, randomBytes(24).toString('hex'))
   if (apiKey === undefined)
     saveLabSecret(workos.repo, API_KEY, `sk_test_${randomBytes(24).toString('hex')}`)
   if (clientId === undefined) saveLabSecret(workos.repo, CLIENT_ID, `client_${newNumber()}`)
 }
 
 /** @param {WorkosOn} workos @param {import('./lab-sign-in-services.mjs').ServicePlace} place */
-function settings(workos, { appOrigins, home, listen }) {
-  const { apiKey, clientId } = labKeys(workos)
+function settings(workos, { appOrigins, home, listen, names }) {
+  const { apiKey, clientId, eventsSecret } = labKeys(workos)
   if (apiKey === undefined || clientId === undefined)
     throw new Error(`${LAB_ENV_FILE} has no ${apiKey === undefined ? API_KEY : CLIENT_ID}`)
   const written = settingsOf(workos.block, {
     clientId,
     apiKey,
+    eventsSecret,
+    hostOf(name) {
+      if (names[name] === undefined) throw new Error(`the lab has no ${name}`)
+      return names[name]
+    },
     origins: appOrigins,
     dataDir: `${home}/data`,
     listen,
@@ -333,11 +397,35 @@ function settings(workos, { appOrigins, home, listen }) {
 }
 
 /**
- * The services of the lab file with a key or a client id that is not the lab's. An empty one is none.
+ * What of the block names a service that the lab file does not have, as the end of a sentence about `.kovo/lab.json`; null: nothing.
+ * @param {Block} block @param {string[]} services
+ */
+function unknownService(block, services) {
+  const { events } = block
+  const address = events && webhookAddress(events.url)
+  if (address?.kind === 'service' && !services.includes(address.service))
+    return (
+      `workos.events.url names ${address.service}, which is no service of the lab file. Kovo sends the events only to a service of the ` +
+      `lab: ${services.join(', ')}`
+    )
+  const variables = services.map(hostVariable)
+  const named = addressesOf(block).flatMap(uri => [...uri.matchAll(HOST_NAMES)].map(([, name]) => name))
+  // A name that two services would have is none.
+  const other = named.find(name => variables.filter(own => own === name).length !== 1)
+  if (other === undefined) return null
+  return `workos has an address with \${${other}}, which names no one service of the lab file. It has ${variables.map(name => `\${${name}}`).join(', ')}`
+}
+
+/**
+ * The services of the lab file with a key or a client id that is not the lab's, and a block that names one it does not have. An empty
+ * key is none.
  * @param {WorkosOn} workos @param {any} model the lab file's normalized model @returns {import('./lab-sign-in-services.mjs').LabFit}
  */
 function refuses(workos, model) {
   const { apiKey, clientId } = labKeys(workos)
+  const unknown = unknownService(workos.block, Object.keys(model.services).sort())
+  if (unknown !== null)
+    return { kind: 'refused', services: [], hint: `.kovo/lab.json ${unknown}. Fix it, then retry.` }
   /** @param {string} variable @param {string | undefined} right */
   const others = (variable, right) =>
     Object.keys(model.services)
@@ -380,9 +468,15 @@ function report({ block }) {
     block.clientId === null
       ? `, WORKOS_CLIENT_ID to \${${CLIENT_ID}}`
       : ', and WORKOS_CLIENT_ID to `workos.clientId`'
+  const events =
+    block.events === undefined
+      ? ''
+      : `Kovo sends the app WorkOS's signed events at ${block.events.url}: pass \${${block.events.secretEnv}} to that service under the ` +
+        'name its code reads. '
   const note =
     `${LABEL}: Kovo runs a strict copy of WorkOS's sign-in, which answers at ${block.apiHostname} in the lab. For the app's server set ` +
     `WORKOS_API_KEY to \${${API_KEY}}${client} in the lab file: Kovo keeps what it made in ${LAB_ENV_FILE}. ` +
+    events +
     'New `accounts` of .kovo/lab.json are made at the next boot, those there stay as they are, and `kovo persona add --all-lab-accounts` ' +
     `adds them as test accounts. An access token stays good for up to 5 minutes after the sign-out, as at WorkOS. Not in the lab, so ` +
     `untested: ${NOT_COVERED.join('; ')}. Mail with a code or a link to reset a password is in \`kovo lab mail --json\``
@@ -428,7 +522,11 @@ export const WORKOS = Object.freeze({
   download: () => null,
   container: () => ({ before: [], service: {}, volumes: {} }),
   mistake: null,
-  program: ['lab-workos', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
+  program: [
+    ...['lab-workos', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
+    // The tries of an event, and what these files import.
+    ...['webhooks', 'shapes', 'params'].map(name => `emulate-compat/stripe/${name}.mjs`),
+  ],
   settings,
   routes: ({ block }) => [
     { vendor: 'workos', label: LABEL, host: block.apiHostname, composeService: SERVICE },
@@ -440,5 +538,6 @@ export const WORKOS = Object.freeze({
   accountsAt: 'workos.accounts',
   accounts,
   refuses,
+  events: ({ block }) => block.events ?? null,
   report,
 })
