@@ -65,6 +65,7 @@ async function tapExport(answer: (maxBodyBytes: number) => RawHttpResponse) {
       pageOrigin: APP,
       persona: undefined,
       brokerScope: { runId },
+      beforeWireSend: async () => undefined,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: UNGUARDED_REQUESTS,
       secrets: [],

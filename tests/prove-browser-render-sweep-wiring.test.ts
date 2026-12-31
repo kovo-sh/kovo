@@ -156,6 +156,7 @@ async function tapped(
     pageOrigin: origin,
     persona: undefined,
     brokerScope: {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: opts.requestGuard ?? { kind: 'unguarded' },
     secrets: [],

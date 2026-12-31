@@ -123,6 +123,7 @@ function tapSite(respond: (pathAndQuery: string) => Served, runId?: string) {
     pageOrigin: APP,
     persona: 'owner',
     brokerScope: runId ? { runId } : {},
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],

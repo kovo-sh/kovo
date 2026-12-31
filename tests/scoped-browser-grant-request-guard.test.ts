@@ -261,6 +261,7 @@ describe('an admitted guard at the WireTap', () => {
       } as unknown as Grant,
       persona: undefined,
       brokerScope: { runId: 'run-admitted-guard' },
+      beforeWireSend: async () => undefined,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: {
         kind: 'admitted',

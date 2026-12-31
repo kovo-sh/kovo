@@ -360,6 +360,7 @@ function labSite(routes: LabVendorRoutes) {
     pageOrigin: APP,
     persona: 'admin',
     brokerScope: { runId: 'run-lab-vendor' },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [{ value: PERSONA_SESSION, placeholder: '[redacted:session]' }],

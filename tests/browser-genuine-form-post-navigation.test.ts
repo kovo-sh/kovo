@@ -27,6 +27,7 @@ import {
   installWireTap,
   interceptBrowserRequest,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import type {
   WireTapContext,
   WireTapRoute,
@@ -115,6 +116,7 @@ function siteFor(
     pageOrigin,
     persona: undefined,
     brokerScope: { runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],
@@ -123,7 +125,8 @@ function siteFor(
     xhrBodyBudget: { chars: 0 },
     onDenied: () => undefined,
     onRecord: (_rec, ev) => {
-      if (ev.exchange) exchanges.push(ev.exchange)
+      const exchange = answeredExchangeOf(ev)
+      if (exchange) exchanges.push(exchange)
     },
   }
 }

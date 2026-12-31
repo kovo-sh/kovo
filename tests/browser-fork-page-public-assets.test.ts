@@ -71,6 +71,7 @@ async function loadScript(origin: string) {
       ...{ personas: new Map(), allowLocalLab: true, allowHttp: true },
     } as unknown as Grant,
     ...{ persona: undefined, pageOrigin: LIVE, brokerScope: { runId: 'fork-assets', forkDial } },
+    beforeWireSend: async () => undefined,
     ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, secrets: [] },
     ...{ timeoutMs: 2_000, signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
     ...{ onDenied: () => undefined, onRecord: () => undefined },
