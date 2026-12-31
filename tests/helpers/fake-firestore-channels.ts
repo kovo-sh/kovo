@@ -91,7 +91,8 @@ export function createFakeChannels({ find, mayUse }: Data) {
     /** How many channels are open. */
     open: () => channels.size,
     /** How many bytes wait here because the other side does not read them. */
-    unsent: () => [...channels.values()].reduce((sum, { res }) => sum + (res?.writableLength ?? 0), 0),
+    unsent: () =>
+      [...channels.values()].reduce((sum, { res }) => sum + (res?.writableLength ?? 0), 0),
     /** From now on every byte is written by itself. */
     cutUp: () => void (isCutUp = true),
     /** Says something to all channels, or to one. */

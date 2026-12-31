@@ -177,7 +177,6 @@ export function createChannels(calls: Calls, form: StreamForm) {
       this.#stop.abort()
       if (isOpen) await (await this.#post({ SID: this.#sid ?? '', TYPE: 'terminate' }, {})).text()
     }
-
   }
 
   const streamOf = createGrpcStream(calls)

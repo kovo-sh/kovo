@@ -655,9 +655,11 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
       }
     })
     const ended = new Promise<[number, string]>(done =>
-      stream.on('error', () => {}).on('trailers', end => {
-        done([Number(end['grpc-status']), decodeURIComponent(String(end['grpc-message'] ?? ''))])
-      }),
+      stream
+        .on('error', () => {})
+        .on('trailers', end => {
+          done([Number(end['grpc-status']), decodeURIComponent(String(end['grpc-message'] ?? ''))])
+        }),
     )
     const texts = () =>
       said.flatMap(one => one.documentChange?.document.fields.t?.stringValue ?? [])
@@ -676,50 +678,61 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
   // The answer that the last case left for the next call.
   await put('kc_open/first', {})
 
-  await t.test('a message of a stream is whole wherever it is cut, and so is the answer', async () => {
-    const listening = openStream('Listen')
-    const [first, second] = [target('kc_open/cut', 1), target('kc_open/too', 300)]
-    const all = Buffer.concat([first, second])
-    for (const [from, to] of [
-      [0, 3],
-      [3, 60],
-      [60, first.length + 2],
-      [first.length + 2, all.length],
-    ]) {
-      listening.stream.write(all.subarray(from, to))
-      await sleep(5)
-    }
-    await until('both targets are there', () => listening.isCurrent(1) && listening.isCurrent(300))
+  await t.test(
+    'a message of a stream is whole wherever it is cut, and so is the answer',
+    async () => {
+      const listening = openStream('Listen')
+      const [first, second] = [target('kc_open/cut', 1), target('kc_open/too', 300)]
+      const all = Buffer.concat([first, second])
+      for (const [from, to] of [
+        [0, 3],
+        [3, 60],
+        [60, first.length + 2],
+        [first.length + 2, all.length],
+      ]) {
+        listening.stream.write(all.subarray(from, to))
+        await sleep(5)
+      }
+      await until(
+        'both targets are there',
+        () => listening.isCurrent(1) && listening.isCurrent(300),
+      )
 
-    const writing = openStream('Write')
-    const batch = inFrame('WriteRequest', {
-      streamToken: 'MA==',
-      writes: [{ update: { name: `${PARENT}/kc_open/cut`, fields: { t: { stringValue: 'ü😀' } } } }],
-    })
-    writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
-    writing.stream.write(batch.subarray(0, 30))
-    await until('it is ready', () => writing.said.length === 1)
-    await sleep(20)
-    assert.equal(writing.said.length, 1, 'half a batch changes nothing')
-    // Whoever has said everything still hears the answer to that.
-    writing.stream.end(batch.subarray(30))
-    assert.deepEqual(await writing.ended, [0, ''])
-    assert.deepEqual(
-      writing.said.map(one => [one.streamId, one.writeResults?.length]),
-      [
-        ['0', undefined],
-        [undefined, 1],
-      ],
-    )
-    await until('the other stream hears of it', () => listening.texts().includes('ü😀'))
-    listening.stream.end()
-    assert.deepEqual(await listening.ended, [0, ''])
-    await until("the emulator's channel ends too", isQuiet)
-  })
+      const writing = openStream('Write')
+      const batch = inFrame('WriteRequest', {
+        streamToken: 'MA==',
+        writes: [
+          { update: { name: `${PARENT}/kc_open/cut`, fields: { t: { stringValue: 'ü😀' } } } },
+        ],
+      })
+      writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
+      writing.stream.write(batch.subarray(0, 30))
+      await until('it is ready', () => writing.said.length === 1)
+      await sleep(20)
+      assert.equal(writing.said.length, 1, 'half a batch changes nothing')
+      // Whoever has said everything still hears the answer to that.
+      writing.stream.end(batch.subarray(30))
+      assert.deepEqual(await writing.ended, [0, ''])
+      assert.deepEqual(
+        writing.said.map(one => [one.streamId, one.writeResults?.length]),
+        [
+          ['0', undefined],
+          [undefined, 1],
+        ],
+      )
+      await until('the other stream hears of it', () => listening.texts().includes('ü😀'))
+      listening.stream.end()
+      assert.deepEqual(await listening.ended, [0, ''])
+      await until("the emulator's channel ends too", isQuiet)
+    },
+  )
 
   await t.test('what ends a stream is its status, and nothing of it arrives', async () => {
     const [before, asked] = [channels.received.length, count()]
-    const of = (more: object) => ({ addTarget: { targetId: 2, documents: { documents: [NAME] } }, ...more })
+    const of = (more: object) => ({
+      addTarget: { targetId: 2, documents: { documents: [NAME] } },
+      ...more,
+    })
     const other = DATABASE.replace(PROJECT, 'app-b')
     const good = inFrame('ListenRequest', of({ database: DATABASE }))
     const wrong = 'Request contains an invalid argument.'
@@ -729,12 +742,30 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
     const change = { database: DATABASE, writes: [{ delete: NAME }] }
     for (const [what, kind, bytes, status, words] of [
       ['no database', 'Listen', inFrame('ListenRequest', of({})), 3, wrong],
-      ['another project', 'Listen', inFrame('ListenRequest', of({ database: other })), 7, elsewhere],
+      [
+        'another project',
+        'Listen',
+        inFrame('ListenRequest', of({ database: other })),
+        7,
+        elsewhere,
+      ],
       ['another project', 'Write', inFrame('WriteRequest', { database: other }), 7, elsewhere],
       ['nothing asked', 'Listen', inFrame('ListenRequest', { database: DATABASE }), 3, wrong],
       ['a change at once', 'Write', inFrame('WriteRequest', change), 3, wrong],
-      ['a compressed message', 'Listen', Buffer.concat([Buffer.of(1), good.subarray(1)]), 12, lacks('A compressed message')],
-      ['an unknown field', 'Listen', framed(strange), 12, lacks('The field number 9 of ListenRequest')],
+      [
+        'a compressed message',
+        'Listen',
+        Buffer.concat([Buffer.of(1), good.subarray(1)]),
+        12,
+        lacks('A compressed message'),
+      ],
+      [
+        'an unknown field',
+        'Listen',
+        framed(strange),
+        12,
+        lacks('The field number 9 of ListenRequest'),
+      ],
       ['a message without its end', 'Listen', good.subarray(0, -1), 3, wrong],
     ] as const) {
       const { stream, ended, said } = openStream(kind)
@@ -751,60 +782,75 @@ test('calls of the libraries: what arrives, what is refused, and what breaks off
     assert.deepEqual([channels.received.length, count()], [before, asked])
   })
 
-  await t.test('rules do not count for the service account, and nobody asks again for it', async () => {
-    await put('kc_flagged/one', { t: { stringValue: 'a' } })
-    const listening = openStream('Listen')
-    listening.stream.write(target('kc_flagged/one', 1))
-    await until('it is there', () => listening.isCurrent(1))
-    const before = count()
-    await put('kc_flags/door', { open: { booleanValue: false } })
-    await put('kc_flagged/one', { t: { stringValue: 'b' } })
-    await until('it hears of the change', () => listening.texts().includes('b'))
-    assert.equal(count() - before, 2, 'the two changes alone')
-    listening.stream.close()
-    await until('it ends', isQuiet)
-  })
+  await t.test(
+    'rules do not count for the service account, and nobody asks again for it',
+    async () => {
+      await put('kc_flagged/one', { t: { stringValue: 'a' } })
+      const listening = openStream('Listen')
+      listening.stream.write(target('kc_flagged/one', 1))
+      await until('it is there', () => listening.isCurrent(1))
+      const before = count()
+      await put('kc_flags/door', { open: { booleanValue: false } })
+      await put('kc_flagged/one', { t: { stringValue: 'b' } })
+      await until('it hears of the change', () => listening.texts().includes('b'))
+      assert.equal(count() - before, 2, 'the two changes alone')
+      listening.stream.close()
+      await until('it ends', isQuiet)
+    },
+  )
 
-  await t.test('a reader that stops is waited for, and the others of its connection go on', async () => {
-    const together = connect()
-    const [slow, other] = [openStream('Listen', {}, together), openStream('Listen', {}, together)]
-    slow.stream.write(target('kc_open/slow', 1))
-    other.stream.write(target('kc_open/other', 1))
-    await until('both listen', () => slow.isCurrent(1) && other.isCurrent(1))
-    const [first] = channels.received.filter(({ message }) =>
-      JSON.stringify(message).includes('kc_open/slow'),
-    )
-    assert.ok(first)
-    slow.stream.pause()
-    const [size, times] = [1_000_000, 40]
-    for (let i = 0; i < times; i++)
-      channels.say([
-        {
-          documentChange: {
-            document: { ...DOCUMENT, fields: { t: { stringValue: `${i} ${'x'.repeat(size)}` } } },
-            targetIds: [1],
-          },
-        },
-      ], first.sid)
-    await sleep(300)
-    const waiting = channels.unsent()
-    assert.ok(waiting > (size * times) / 2, `most of it stays at the emulator: ${waiting}`)
-    await put('kc_open/other', { t: { stringValue: 'heard' } })
-    await until('the other stream goes on', () => other.texts().includes('heard'))
-    assert.ok(slow.texts().length < times)
-    slow.stream.resume()
-    await until('everything arrives', () => slow.texts().length === times)
-    const numbers = slow.texts().map(text => Number(text.split(' ')[0]))
-    assert.deepEqual(numbers, [...Array(times).keys()], 'once and in order')
-    together.destroy()
-    await until('a connection that ends takes both with it', isQuiet)
-  })
+  await t.test(
+    'a reader that stops is waited for, and the others of its connection go on',
+    async () => {
+      const together = connect()
+      const [slow, other] = [openStream('Listen', {}, together), openStream('Listen', {}, together)]
+      slow.stream.write(target('kc_open/slow', 1))
+      other.stream.write(target('kc_open/other', 1))
+      await until('both listen', () => slow.isCurrent(1) && other.isCurrent(1))
+      const [first] = channels.received.filter(({ message }) =>
+        JSON.stringify(message).includes('kc_open/slow'),
+      )
+      assert.ok(first)
+      slow.stream.pause()
+      const [size, times] = [1_000_000, 40]
+      for (let i = 0; i < times; i++)
+        channels.say(
+          [
+            {
+              documentChange: {
+                document: {
+                  ...DOCUMENT,
+                  fields: { t: { stringValue: `${i} ${'x'.repeat(size)}` } },
+                },
+                targetIds: [1],
+              },
+            },
+          ],
+          first.sid,
+        )
+      await sleep(300)
+      const waiting = channels.unsent()
+      assert.ok(waiting > (size * times) / 2, `most of it stays at the emulator: ${waiting}`)
+      await put('kc_open/other', { t: { stringValue: 'heard' } })
+      await until('the other stream goes on', () => other.texts().includes('heard'))
+      assert.ok(slow.texts().length < times)
+      slow.stream.resume()
+      await until('everything arrives', () => slow.texts().length === times)
+      const numbers = slow.texts().map(text => Number(text.split(' ')[0]))
+      assert.deepEqual(numbers, [...Array(times).keys()], 'once and in order')
+      together.destroy()
+      await until('a connection that ends takes both with it', isQuiet)
+    },
+  )
 
   await t.test('a stream that is cut off changes nothing and leaves nothing behind', async () => {
     const before = count()
     for (const how of ['the call', 'the connection']) {
       const session = connect()
-      const [listening, writing] = [openStream('Listen', {}, session), openStream('Write', {}, session)]
+      const [listening, writing] = [
+        openStream('Listen', {}, session),
+        openStream('Write', {}, session),
+      ]
       listening.stream.write(target('kc_open/a', 1))
       writing.stream.write(inFrame('WriteRequest', { database: DATABASE }))
       await until('both are open', () => listening.isCurrent(1) && writing.said.length === 1)

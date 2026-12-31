@@ -47,7 +47,9 @@ export function createGrpcStream(calls: Calls) {
         rest = Buffer.concat([rest, piece])
         while (rest.length >= 5 && rest.length >= 5 + rest.readUInt32BE(1)) {
           const end = 5 + rest.readUInt32BE(1)
-          this.events.push(...this.told(readMessage(`${this.#kind}Response`, rest.subarray(5, end))))
+          this.events.push(
+            ...this.told(readMessage(`${this.#kind}Response`, rest.subarray(5, end))),
+          )
           rest = rest.subarray(end)
         }
       })
@@ -59,11 +61,13 @@ export function createGrpcStream(calls: Calls) {
         this.ended = true
       })
       await this.send(first)
-      this.opened = { status: (await answered)[':status'] ?? 0, text: '' }
+      this.opened = { status: Number((await answered)[':status'] ?? 0), text: '' }
     }
 
     async send(message: object): Promise<void> {
-      this.#call?.write(framed(messageBytes(`${this.#kind}Request`, JSON.parse(JSON.stringify(message)))))
+      this.#call?.write(
+        framed(messageBytes(`${this.#kind}Request`, JSON.parse(JSON.stringify(message)))),
+      )
     }
 
     /** Leaves as the browser library does in Node: it says nothing more, and the service ends the stream. */

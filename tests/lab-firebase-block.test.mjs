@@ -446,7 +446,10 @@ test('the ready message names the hosts, the path of the key and what is not cov
   for (const says of [/BulkWriter on a server/, /indexes/, /Kovo's own browser/])
     assert.ok(data.untested.some(what => says.test(what)) && says.test(data.note), String(says))
   assert.ok(!data.untested.some(what => /listen/.test(what)))
-  assert.match(data.note, /app's pages \(firebase\/firestore\), in a browser or built on the server/)
+  assert.match(
+    data.note,
+    /app's pages \(firebase\/firestore\), in a browser or built on the server/,
+  )
   assert.match(data.note, /Listening \(onSnapshot\) works in a browser and on a server/)
   assert.match(data.note, /saves its data when a boot is done and when the lab stops/)
   assert.ok(data.routes.includes("firestore.googleapis.com -> Kovo's Firestore"))

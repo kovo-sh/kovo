@@ -177,7 +177,12 @@ async function startLab(t: TestContext) {
     build(imageOf(NEXT_APP.name), NEXT_APP.lines, NEXT_APP.files),
     ...serverApps.map(({ name, from, install, files }) => {
       const copy = `COPY --chmod=644 ${Object.keys(files).join(' ')} ./`
-      return build(imageOf(name), ['WORKDIR /app', `RUN ${install}`, copy, 'USER 1000'], files, from)
+      return build(
+        imageOf(name),
+        ['WORKDIR /app', `RUN ${install}`, copy, 'USER 1000'],
+        files,
+        from,
+      )
     }),
   ])
   const ext = `for (const port of [8080, 8081, 2525]) process.getBuiltinModule("node:net").createServer(s => s.destroy()).listen(port)`
@@ -431,7 +436,8 @@ async function slowReader(place: FirestorePlace, memory: (when: string) => Promi
   const calls = createCalls(place, () => true)
   const session = place.connect()
   const stream = await openCall(calls, session, 'Listen', 'admin')
-  const big = (n: number) => calls.patch('admin', 'kc_open/big', { text: `#${n} ${'x'.repeat(900_000)}` })
+  const big = (n: number) =>
+    calls.patch('admin', 'kc_open/big', { text: `#${n} ${'x'.repeat(900_000)}` })
   await big(0)
   let rest = ''
   // Only the numbers are looked for, wherever the text is cut.
