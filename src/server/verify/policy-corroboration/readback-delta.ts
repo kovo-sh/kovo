@@ -92,7 +92,7 @@ export const isZeroMutationPostRead = (
 ): boolean => zeroMutationPostReads.some(read => attestsPostRead(read, f))
 
 /** `f` changed no state: a read by its protocol, or one the host attested. */
-const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+export const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
   decodedRequestOf(f).isReadOperation || isZeroMutationPostRead(snapshot, f)
 
 /**
