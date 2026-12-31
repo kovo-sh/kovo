@@ -50,10 +50,7 @@ function rig(t: TestContext, nodes: readonly string[] = [NODES[0]]) {
     KOVO_POOL_LEASES_PATH: join(state, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: eventsPath,
     KOVO_COMPUTE_POOL: JSON.stringify({
-      nodes: [
-        { name: 'local', disabled: true },
-        ...nodes.map(name => ({ name, repoDir: remote })),
-      ],
+      nodes: [{ name: 'local', disabled: true }, ...nodes.map(name => ({ name, repoDir: remote }))],
     }),
     KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(nodes.map(n => [n, IDLE_PROBE]))),
     KOVO_SSH_BIN: '/bin/false',
@@ -176,6 +173,29 @@ test('run-batch keeps its own board entry, yet its waiting job has no machine: f
   assert.deepEqual(
     pool.events().map(e => e.asks),
     ['first', 'first'],
+  )
+})
+
+test('through the pool daemon, which posts no file of its own, the answer is still the caller\'s', async t => {
+  const pool = rig(t)
+  const program = `
+    const { acquireLease, createPoolDaemonServer } = await import(${url('scripts/pool-daemon.mjs')})
+    const { newJobWait } = await import(${url('scripts/lib/pool-critical-waiter.mts')})
+    const daemon = createPoolDaemonServer({ port: 0 })
+    const { port } = await daemon.start()
+    for (const stands of [true, false]) {
+      const wait = newJobWait('tsc', stands)
+      const got = await acquireLease({ jobKind: 'tsc', port, autoStart: false, wait })
+      console.log(got.via, got.action)
+    }
+    process.exit(0)`
+  const r = await spawnAsync(t, process.execPath, ['--input-type=module', '-e', program], {
+    ...{ cwd: ROOT, env: pool.env, signal: t.signal },
+  })
+  assert.equal(r.stdout.trim(), 'daemon place\ndaemon place', r.stderr)
+  assert.deepEqual(
+    pool.places().map(e => e.asks),
+    ['first', 'more'],
   )
 })
 
