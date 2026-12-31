@@ -7,6 +7,7 @@ import {
   resolveProfilePricing,
   type ProfilePricingInput,
 } from '../../provider-runtime-policy.ts'
+import { normalizeModelEndpoint } from './model-settings-credentials.ts'
 
 function assertNoNullOrNegativePricing(raw: Record<string, unknown>): void {
   for (const field of [
@@ -41,7 +42,7 @@ function explicitPrices({
 export function normalizeModelProfilePricingInput(
   input: z.input<typeof providerSettings>,
   opts: {
-    existing?: ProfilePricingInput & { readonly model: string }
+    existing?: ProfilePricingInput & { readonly model: string; readonly endpoint: string }
     requireExplicitPricing?: boolean
   } = {},
 ): z.input<typeof providerSettings> {
@@ -69,11 +70,13 @@ export function normalizeModelProfilePricingInput(
     }
   }
 
-  // The stored prices belong to the stored region: a provider that lists its prices has another one for the US.
+  // The stored prices belong to the stored provider and region: another provider charges its own, and one that lists its
+  // prices has another one for the US.
   const sameRegion = (opts.existing?.region ?? 'any') === (region ?? 'any')
   const sameModelUpdate = Boolean(
     opts.existing &&
     opts.existing.model.trim().toLowerCase() === model.toLowerCase() &&
+    normalizeModelEndpoint(opts.existing.endpoint) === normalizeModelEndpoint(endpoint) &&
     (sameRegion || listed === null),
   )
   if (sameModelUpdate && opts.existing) {
