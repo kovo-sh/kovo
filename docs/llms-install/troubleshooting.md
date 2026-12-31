@@ -377,8 +377,8 @@ Never ask for the key in the chat. The dashboard can add one too: Settings, Mode
   (`kovo setup --json --model-provider openrouter`) needs no new key.
 - A key that is there already: with `--model-provider`, Kovo uses the one in `DEEPINFRA_API_KEY` (or `DEEPINFRA_TOKEN`),
   `FIREWORKS_API_KEY`, `TOGETHER_API_KEY` or `PARASAIL_API_KEY` without a question. Without it, Kovo first looks for an OpenRouter key;
-  when only one of these four providers has a key, it asks whether to use it (`--found-key yes` or `no`). When two have one, it asks nothing: ask the user which
-  provider they want.
+  when only one of these four providers has a key, it asks whether to use it (`--found-key yes` or `no`). When two have one, it asks
+  nothing: ask the user which provider they want.
 - Kovo cannot read the balance of an account there, so setup gives no warning about credit. When the money is gone, the answer of the
   scan starts with what the provider said.
 - Nobody has tested these four with a real account yet; setup and the dashboard say so. If something does not work, ask the user to

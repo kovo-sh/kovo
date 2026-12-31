@@ -42,7 +42,10 @@ import {
   type ProviderConfig,
 } from '../src/server/runtime/llm/provider.ts'
 import { Store } from '../src/server/store.ts'
-import { startNamedProviderStandIn, type StandInRefusal } from './helpers/named-provider-stand-in.ts'
+import {
+  startNamedProviderStandIn,
+  type StandInRefusal,
+} from './helpers/named-provider-stand-in.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const KEY = 'fixture-key-that-works'
