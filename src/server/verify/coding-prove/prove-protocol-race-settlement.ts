@@ -31,6 +31,7 @@ import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { servedFreshStateValue } from './prove-race-fresh-state.ts'
+import { unequalSecondOriginOf } from './prove-race-second-origin-parity.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { forkFreshStateOf, type ForkScopedExchange } from './prove-fork-universe.ts'
 import {
@@ -438,6 +439,18 @@ const SETTLED_READ_FIX =
   'a lagging replica or an async commit is no race effect: read back a surface whose numbers have settled once the ' +
   'probe has answered and change only with the raced operation'
 
+/** The gap of forked twins a live second origin served differently (`null`: none; no fact log is `no_custody`). */
+function secondOriginGapOf(
+  core: ProveHostCore,
+  state: RoundState,
+): Extract<RaceShapeGap, { kind: 'witness_unbound' }> | null {
+  const factLog = evidenceFactLog(core.evidence)
+  if (!factLog) return null
+  const twins = roundTwinsOf(state.proveCalls)
+  const gap = unequalSecondOriginOf(twins, state.exchanges, core.targetOrigin, factLog)
+  return gap === null ? null : { kind: 'witness_unbound', gap }
+}
+
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
 export function shapeSerialTwinRace(
   core: ProveHostCore,
@@ -459,6 +472,8 @@ export function shapeSerialTwinRace(
   }
   const transcript = raceTranscriptOf(core, xs)
   if ('kind' in transcript) return transcript
+  const unequal = secondOriginGapOf(core, state)
+  if (unequal !== null) return unequal
   const idOf = (ex: RecordedRoundExchange | undefined): string => ex?.exchangeId ?? ''
   const canaryPlaintexts = mutationCanariesOf(state)
   const twin = (batch: readonly RecordedRoundExchange[]) => {
@@ -648,6 +663,8 @@ export function shapeMixedOpRace(
   const inv = mixedInvariantOf(state)
   if ('kind' in inv) return inv
   if (!evidenceFactLog(core.evidence)) return { kind: 'no_custody' }
+  const unequal = secondOriginGapOf(core, state)
+  if (unequal !== null) return unequal
   const { runs, stray } = mixedRunsOf(state.exchanges)
   if (stray.length > 0) {
     const ids = stray.map(e => e.exchangeId).join(', ')
