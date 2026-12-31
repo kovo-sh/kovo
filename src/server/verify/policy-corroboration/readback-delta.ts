@@ -178,7 +178,8 @@ function readsActedObject(read: KisFact, probe: KisFact): boolean {
   const [mine, theirs] = [decodedRequestOf(read), decodedRequestOf(probe)]
   if (mine.transport !== theirs.transport) return false
   if (mine.transport === 'rest') {
-    if (read.path === probe.path) return true
+    // One path may serve every operation of an attested read, so there it names an object only by an id it carries.
+    if (read.path === probe.path && mine.isReadOperation) return true
     const ids = pathIdsOf(read)
     const [shown, acted] = [read, probe].map(f => pathSegmentsOf(f.path).join('/')) as [
       string,

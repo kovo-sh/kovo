@@ -319,6 +319,50 @@ describe('B. two POST reads of one target', () => {
   })
 })
 
+describe('B2. one POST path for every operation', () => {
+  const MINT = 'cnry-bob-71f0c2'
+  /** alice lists the members, bob's host mint among them, around her write of her own profile. */
+  function ownWrite(readPath: string, writePath: string) {
+    const list = { op: 'listMembers' }
+    const shown = (bio: string) => ({ members: [{ name: MINT }, { name: 'alice', bio }] })
+    const facts = [
+      fact(0, 'bob', '/api/me', {}, { name: 'bob' }),
+      fact(1, 'alice', readPath, list, shown('old')),
+      fact(2, 'alice', writePath, { op: 'saveProfile', bio: 'rewritten' }, { ok: true }),
+      fact(3, 'alice', readPath, list, shown('rewritten')),
+    ]
+    const canary = {
+      ...{ value: MINT, purpose: 'victim_seed' as const, ownerPersona: 'bob' },
+      ...{ ownerTenant: 'tenant-bob', mintedInExchangeId: null, mintedSeq: null },
+    }
+    const claims = { probe: 'x2', before: 'x1', after: 'x3', anonControls: [], controls: [] }
+    return captureHostGapSnapshot(
+      {
+        ...{ oracle: 'tenancy_canary', reasonCode: 'effect_policy_open', reason: 'open' },
+        ...{ missingFact: null, facts, canaries: [canary] },
+        claims: { ...claims, transcript: facts.map(f => f.exchangeId) },
+      },
+      { zeroMutationPostReads: [seal('x1'), seal('x3')] },
+    )
+  }
+
+  for (const [paths, readPath, writePath] of [
+    ['a path per operation', '/rpc/listMembers', '/rpc/saveProfile'],
+    ['one path for all', '/rpc', '/rpc'],
+  ] as const)
+    test(`CLEAN: a write of the own profile, ${paths}`, () => {
+      const s = ownWrite(readPath, writePath)
+      assert.equal(deltaOf(s), null)
+      assert.equal(wireEffectOf(s, probeOf(s))?.kind, 'served_only')
+    })
+
+  test('TP: the owner reads the change of the named object back over that one path', () => {
+    const s = roundOf([{ docId: 41 }, { docId: 41 }])
+    const facts = s.facts.map(f => ({ ...f, path: '/rpc' }))
+    assert.deepEqual(deltaOf({ ...s, facts }), ['title'])
+  })
+})
+
 describe('the round state behind the plane', () => {
   /** A bracket over ticks 10-13 around `read` (11-12), and one other exchange of the round (`null`: no longer shown). */
   function planeOf(other: { method: string; span: readonly [number, number] } | null, probe = 'p') {
