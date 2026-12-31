@@ -3,7 +3,7 @@
 // looks. What it looks at is in `wait-sources.mjs`.
 import { startWait, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { MODEL_KEY } from './model-key-state.mjs'
-import { keyStepTitle, wantedPlace } from './model-providers.mjs'
+import { keyTitleNow } from './model-providers.mjs'
 import { signInNow } from './openrouter-signin.mjs'
 import { resolveHome } from './rpc.mjs'
 import { agentCommand, answerRun, connect, requireRunId, runUntilTurn } from './runs.mjs'
@@ -14,6 +14,7 @@ import { shownSteps } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, SETUP_STEPS } from './setup-state.mjs'
 import { answerStatus } from './setup-status.mjs'
 import { runProgress, scanDisplay } from './scan-overview.mjs'
+import { orTellCutOff, tellCutOff } from './run-stop.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { stepNumber } from './setup-windows.mjs'
 import { goesOnText } from './terminal-jobs.mjs'
@@ -83,7 +84,7 @@ function progressLines(ctx, home, overrides) {
   const shown = shownSteps({
     lines,
     headOf: step => stepNumber(SETUP_STEPS, step),
-    keyTitle: () => keyStepTitle(wantedPlace(loadSetupState(home, ctx.now()))),
+    keyTitle: () => keyTitleNow(loadSetupState(home, ctx.now())),
     plainLine: (_head, title) => `[kovo] ${title}`,
     isOpen: step => !isPassed(loadSetupState(home, ctx.now()).steps[step]),
     now: ctx.now,
@@ -155,7 +156,10 @@ const waitForRun = (ctx, flags, raw, overrides) =>
     const [home, conn] = [resolveHome(ctx, flags.dir), connect(ctx, flags)]
     let waited = false
     const view = runProgress(ctx, flags, home, overrides.screen)
-    const data = await runUntilTurn(ctx, conn, home, runId, view, async () => void (waited = true))
+    const data = await orTellCutOff(
+      () => tellCutOff(ctx, emit, waited ? [runId] : []),
+      () => runUntilTurn(ctx, conn, home, runId, view, async () => void (waited = true)),
+    )
     return answerRun(ctx, flags, emit, 'wait', conn, data, waited ? new Date(ctx.now()).toISOString() : null)
   })
 
@@ -166,7 +170,16 @@ export function cmdWait(ctx, flags, overrides = {}, positionals = []) {
     const home = resolveHome(ctx, flags.dir)
     const lines = flags.json ? { show: () => {}, end: () => {} } : progressLines(ctx, home, overrides)
     const sources = waitSources(ctx, flags, { ...setupDeps, ...overrides }, home)
-    const end = await waitForTurn(ctx, home, sources, lines.show)
+    /** @type {string[]} */
+    let scans = []
+    const show = (/** @type {Going[]} */ going) => {
+      scans = going.flatMap(one => (one.runData === null ? [] : [one.runData.run.id]))
+      lines.show(going)
+    }
+    const end = await orTellCutOff(
+      () => tellCutOff(ctx, flags.json ? emit : null, scans),
+      () => waitForTurn(ctx, home, sources, show),
+    )
     lines.end(end.over)
     return answer(ctx, flags, overrides, emit, home, end)
   })

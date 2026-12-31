@@ -108,10 +108,8 @@ test('a local agent session gets no link: the first scan leads and kovo login --
       'Kovo is ready. Next, set up the test accounts and run the first scan',
     ),
   )
-  assert.match(
-    report.message,
-    /No browser opened: the dashboard \(http:\/\/127\.0\.0\.1:8000\) is optional/,
-  )
+  assert.match(report.message, /No browser opened\. The dashboard is optional\. Only if the user asks/)
+  assert.doesNotMatch(report.message, /http/, 'an address that opens nothing without a sign-in')
   assert.deepEqual(
     report.fixes.map(f => f.command),
     ['kovo persona list --json'],

@@ -634,6 +634,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
       show: source => show('model_key', true, source),
     })
     if (!('outcome' in taken)) throw new CliError('The key step ended without an outcome.')
+    emit = withNote(emit, taken.note)
     return taken.outcome
   }
   /** Save a key after its step has passed. @returns the answer that ends this call, or null once the key is saved */
@@ -867,13 +868,13 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   const { dashboardUrl } = state.steps.ready.details
   const readyFor = readyReader(surface, state)
   const report = readyReport(ctx, { dashboardUrl }, readyFor)
-  // Only the agent asks the user about committing `.kovo/`, and only for an app in a git repo.
+  // A person whose agent drives setup gets the question about committing `.kovo/` from it, in the chat.
   const appRepo = state.app === null || state.app.kind === 'url' ? null : state.app.path
-  const commit = readyFor === 'agent' ? commitOfferText(labCommitOffer(appRepo)) : ''
+  const commit = readyFor === 'person_with_agent' ? '' : commitOfferText(ctx, home, await labCommitOffer(ctx, home, appRepo))
   // From the record: the lab can be from an earlier call, or from `kovo lab boot`.
   const booted = state.steps.lab_boot
   const notCovered = booted.status === 'done' ? notCoveredNote(/** @type {any} */ (booted.details).vendors) : ''
-  return emit('ok', `${report.message}${notCovered}${learned}${commit}`, { ...dataOf(state), dashboardUrl, ...report.data }, [
+  return emit('ok', `${report.message}${notCovered}${learned}${commit}`, { ...dataOf(state), ...report.data }, [
     ...report.fixes,
     ...skippedFixes(state),
   ], workerWarnings)

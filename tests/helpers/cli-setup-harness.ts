@@ -250,8 +250,12 @@ export function harness(t: TestContext, platform = 'linux') {
     let stderr = ''
     const run =
       (overrides.runner as Runner | undefined) ??
-      (async (cmd: string, args: string[]) =>
-        cmd === 'wsl' && looksAtDrives(args) ? NO_DRIVES : assert.fail(`Unexpected process ${cmd}`))
+      (async (cmd: string, args: string[]) => {
+        if (cmd === 'wsl' && looksAtDrives(args)) return NO_DRIVES
+        // Setup's last question: whether git has new files in `.kovo/` (`lab-commit-offer.test.mjs`).
+        if (cmd === 'git' && args.includes('--others')) return { code: 0, stdout: '', stderr: '' }
+        return assert.fail(`Unexpected process ${cmd}`)
+      })
     const code = await runCli(args, {
       env: {},
       cwd: repo,

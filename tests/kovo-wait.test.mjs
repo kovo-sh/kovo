@@ -39,7 +39,7 @@ const SSH = { SSH_CONNECTION: '10.0.0.2 5000 10.0.0.3 22' }
 const SETUP = 'kovo setup --json'
 const REDO = 'kovo setup --json --model-key'
 const GOES_ON =
-  'If your coding agent still waits, it notices this by itself. If nothing happens there within a minute, write there: continue the Kovo setup.'
+  'Your agent notices when it is done. If nothing happens in the chat within a minute, write there: continue the Kovo setup.'
 const WAIT_AGAIN =
   ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
 // `--full` where a call shows the real link: it is long, and the harness counts a long text that an envelope has twice.
@@ -135,11 +135,13 @@ test('the answer with the link has it before the wait; two waits end with the ap
   assert.equal(asked.envelope.remediation[0].command, 'kovo wait --json')
   const { message, signInUrl } = asked.data
   assert.ok(
-    message.indexOf(signInUrl) < message.indexOf('Agent: first write all of the text above'),
+    message.indexOf(signInUrl) < message.indexOf('Agent: the user cannot see the text above'),
     message,
   )
-  assert.ok(message.indexOf('Agent: first write') < message.indexOf('kovo wait --json'))
-  assert.ok(message.endsWith(`something for you to do.${WAIT_AGAIN}`), message)
+  // Text before a further command shrinks to one line in some tools: there the wait starts first, in the background.
+  const order = 'start it first, and write the text last, as the end of your turn. Else write the text first, and only then run'
+  assert.ok(message.includes(order), message)
+  assert.ok(message.endsWith(` \`${WAIT}\`.${WAIT_AGAIN}`), message)
   const status = await h.cli(['status', '--json', '--full'])
   assert.equal(status.data.next.command, 'kovo wait --json')
 
@@ -242,7 +244,7 @@ test('a remote session waits for the typed key, past one that was refused, and t
   const asked = await h.cli(['setup', '--json', '--full'], { env: SSH })
   assert.equal(asked.data.next.command, 'kovo wait --json')
   assert.ok(
-    asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('kovo wait --json'),
+    asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('Agent: '),
   )
   const refused = await wait(h, () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH), {
     env: SSH,
@@ -631,6 +633,14 @@ for (const { step, platform, nameOf, task, ends } of ENDS)
         assert.equal(out.looks, isOver ? 0 : 3)
         assert.match(out.data.message, said)
         assert.notEqual(out.data.next.command, WAIT)
+        if (end.result?.kind === 'ready') {
+          // One answer: the step is over in its first sentence, in the drawing and in the step it names next.
+          const title = said.source.slice(1, said.source.indexOf(' is done'))
+          assert.match(out.data.overview, new RegExp(`✓ ${title} `))
+          const next = SETUP_STEPS[SETUP_STEPS.indexOf(step) + 1]
+          assert.equal(out.data.next.step, next)
+          assert.ok(out.data.message.endsWith(`Next setup step: ${next}.`), out.data.message)
+        }
         assert.deepEqual(out.data.stillGoingOn, [])
         assert.notEqual(readJob(h.home, name), null)
         if (!('pid' in end)) await sameAsStatus(h, out)
@@ -691,7 +701,8 @@ for (const isTold of [true, false])
     job(h, name, { kind: 'lab_restore', repo: h.repo }, { startedAt, result: LAB_READY })
     const restored = await h.cli(['status', '--json', '--full'])
     assert.doesNotMatch(restored.stdout, /✗|Old\./)
-    assert.equal(restored.data.next.step, 'lab_boot')
+    assert.equal(restored.data.next.step, 'ready')
+    assert.match(restored.data.overview, /✓ Starting the app in the lab/)
 
     // The other way round: a failure is the last one's, not the one before it.
     stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
@@ -723,7 +734,7 @@ test('the Windows permission: the answer is told to the user first, and the wait
   const asked = await h.cli(['setup', '--json'], { sleep: turn })
   assert.equal(asked.envelope.status, 'needs_human')
   assert.equal(asked.data.next.command, WAIT)
-  assert.match(asked.data.message, /permission prompt.*Agent: first write all of the text above/s)
+  assert.match(asked.data.message, /permission prompt.*Agent: the user cannot see the text above/s)
   const out = await wait(h, look => {
     if (look === 2) job(h, 'runtime', { kind: 'runtime' })
     const result = { kind: 'blocked', reason: 'The permission was not given.', remediation: [] }
@@ -821,7 +832,7 @@ test('a test key for a vendor in the terminal of the user: they read that the ag
   const asked = await h.cli([...use, '--json'], { runner, setup: agent })
   assert.equal(asked.envelope.status, 'needs_human')
   assert.equal(asked.envelope.remediation[1].command, WAIT)
-  assert.match(asked.data.message, /--use test[^\n]*\n\nAgent: first write/)
+  assert.match(asked.data.message, /--use test[^\n]*\n\nAgent: the user cannot see/)
   const secret = 'sk_test_nobodymayseethis123'
   let typed
   const out = await wait(h, async look => {
@@ -870,7 +881,8 @@ test('a scan whose command was cut off: `kovo wait <run-id>` gives the answer th
     const { modelKey, ...told } = again.data
     // The scan has shown its end: the second answer has nothing new to show.
     assert.deepEqual([scan.data.overviewChanged, told.overviewChanged], [true, false])
-    const own = { export: null, overviewChanged: null }
+    assert.match(scan.data.overviewNote, /^Agent: copy data\.overview into your reply now\.$/)
+    const own = { export: null, overviewChanged: null, overviewNote: null }
     assert.deepEqual({ ...told, ...own }, { ...scan.data, ...own })
     assert.deepEqual(again.envelope.remediation, scan.envelope.remediation)
     assert.deepEqual(told.dashboardLink, { url: LINK, expiresAt: null })

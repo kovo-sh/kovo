@@ -46,5 +46,8 @@ export const agentExitCodeSchema = z.literal<AgentExitCode[]>([
 
 export function exitCodeFor(command: string, status: AgentExitStatus): AgentExitCode {
   const isRun = RUN_COMMANDS.includes(command.split(' ')[0] ?? '')
-  return status === 'needs_human' && isRun ? RUN_NEEDS_HUMAN : AGENT_EXIT_CODES[status]
+  if (status === 'needs_human' && isRun) return RUN_NEEDS_HUMAN
+  // A build runs `kovo scan`. A wait that tells what a good scan found has not failed.
+  if (status === 'findings_or_reproduced' && command === 'wait') return AGENT_EXIT_CODES.ok
+  return AGENT_EXIT_CODES[status]
 }

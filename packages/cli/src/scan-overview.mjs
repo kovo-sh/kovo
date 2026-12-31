@@ -6,7 +6,7 @@
 import { join } from 'node:path'
 import { activeRuns } from './active-scans.mjs'
 import { isListedFinding, isReportableFinding } from './fix-prompt.mjs'
-import { blockLines, blockRoom, keepShown, lastShown } from './overview-block.mjs'
+import { blockLines, blockRoom, keepShown, lastShown, overviewData } from './overview-block.mjs'
 import { listWorkspace, rpcCall } from './rpc.mjs'
 import { runMark, runTurn } from './run-hold.mjs'
 import { isScanAtWork } from './scan-record.mjs'
@@ -168,13 +168,13 @@ function isNewScanOverview(home, { id, standing, parts, verified, seenLive }) {
 
 /**
  * What an answer to an agent holds of the scans it is about. @param {string} home @param {any[]} runs `runData` of each
- * @returns {{ overview?: string, overviewChanged?: boolean }}
+ * @returns {Partial<ReturnType<typeof overviewData>>}
  */
 export function shownScans(home, runs) {
   if (runs.length === 0) return {}
   const overviews = runs.map(data => scanOverview(home, data))
   const text = blocksOf(overviews, { columns: Number.POSITIVE_INFINITY, marks: CHAT_MARKS }).join('\n')
-  return { overview: text, overviewChanged: overviews.map(one => isNewScanOverview(home, one)).includes(true) }
+  return overviewData(text, overviews.map(one => isNewScanOverview(home, one)).includes(true))
 }
 
 /** The blocks with a free line between them. @param {ScanOverview[]} overviews @param {View} view */

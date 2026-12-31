@@ -106,7 +106,7 @@ export function remoteKeySteps(ctx, place = OPENROUTER_PLACE) {
   const { keysUrl, variables: [variable] } = providerAt(place)
   return `Create a key at ${keysUrl}, then run this in your own terminal (not through the agent):\n`
     + `  ${keyPromptCommand(ctx, place)}\nIt asks for the key without showing it and saves it to Kovo. `
-    + 'Tell the agent when it is done. Fallback: '
+    + 'Your agent notices when it is done. Fallback: '
     + (ctx.platform === 'win32'
       ? `set ${isOpenRouter(place) ? 'an' : 'a'} ${variable} user environment variable`
       : `add export ${variable}=<key> to your shell profile`)

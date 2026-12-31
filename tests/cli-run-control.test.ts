@@ -5,10 +5,13 @@
  *   - `kovo runs approvals|approve|deny` drive `commandRun` decide_approval, approving `once` unless the user asked for
  *     `--scope route` (the relayed question offers it);
  *   - `kovo runs stop|pause|resume|budget` drive the lifecycle and `raise_budget` commands;
+ *   - the first scan of a project names its budget: an agent that gives none gets a question, and nothing starts;
+ *   - every answer about a scan at work says that only `kovo runs stop` ends it, also the one of a wait that is cut off;
  *   - `kovo runs inspect` reports the hold, the pending approvals, the requests Kovo approved itself and the next
  *     commands.
  */
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
@@ -22,6 +25,7 @@ const load = (rel: string): Promise<any> => import(pathToFileURL(join(PKG_DIR, r
 const { runCli } = await load('src/cli.mjs')
 const wire = await load('src/wire.mjs')
 const { labProjectName } = await load('src/lab-boot.mjs')
+const { tellCutOff } = await load('src/run-stop.mjs')
 
 const TOKEN = 'a'.repeat(64)
 const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
@@ -49,8 +53,16 @@ const approval = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 })
 
+type State = {
+  run: Record<string, unknown>
+  approvals: unknown[]
+  findings?: unknown[]
+  /** The runs the project has had. */
+  before?: unknown[]
+}
+
 /** A fake Kovo whose run is `state` once scope is approved (discovery lands in review first). */
-async function fakeKovo(t: T, state: { run: Record<string, unknown>; approvals: unknown[] }) {
+async function fakeKovo(t: T, state: State) {
   const calls: Call[] = []
   let scoped = false
   const byId = new Map(
@@ -58,15 +70,23 @@ async function fakeKovo(t: T, state: { run: Record<string, unknown>; approvals: 
   )
   const base = { id: RUN_ID, projectId: PROJECT_ID, scopeRevision: 0, budgetUsd: 25, spentUsd: 3 }
   const handlers: Record<string, (data: any) => unknown> = {
-    projectData: () => ({ assets: [{ origin: ORIGIN, thirdParty: false }] }),
+    projectData: () => ({
+      assets: [{ origin: ORIGIN, thirdParty: false }],
+      runs: state.before ?? [],
+    }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: (data: { action: string }) => {
       if (data.action === 'scope') scoped = true
+      if (data.action === 'stop') state.run = { ...state.run, status: 'stopped' }
       return { id: RUN_ID }
     },
     runData: () =>
       scoped
-        ? { run: { ...base, ...state.run }, approvals: state.approvals, findings: [] }
+        ? {
+            run: { ...base, ...state.run },
+            approvals: state.approvals,
+            findings: state.findings ?? [],
+          }
         : {
             run: {
               ...base,
@@ -126,11 +146,11 @@ function labHome(t: T) {
   return { repo, home }
 }
 
-async function cli(argv: string[], cwd: string) {
+async function cli(argv: string[], cwd: string, env: Record<string, string> = {}) {
   let stdout = ''
   let stderr = ''
   const code = await runCli(argv, {
-    env: {},
+    env,
     homedir: join(cwd, 'no-home'),
     cwd,
     sleep: async () => {},
@@ -142,7 +162,7 @@ async function cli(argv: string[], cwd: string) {
   return { code, stdout, stderr }
 }
 
-async function runs(t: T, state: { run: Record<string, unknown>; approvals: unknown[] }) {
+async function runs(t: T, state: State) {
   const { repo, home } = labHome(t)
   const fake = await fakeKovo(t, state)
   fake.markScoped()
@@ -158,6 +178,119 @@ async function runs(t: T, state: { run: Record<string, unknown>; approvals: unkn
 const commandsOf = (env: { remediation: { command: string }[] }) =>
   env.remediation.map(r => r.command)
 
+const SCAN = ['scan', '--origin', ORIGIN]
+const AT_WORK = { phase: 'investigation', status: 'running' }
+
+test('the first scan of a project asks for its budget, and starts nothing before the answer', async t => {
+  const { repo, home } = labHome(t)
+  const state: State = { run: AT_WORK, approvals: [] }
+  const fake = await fakeKovo(t, state)
+  const at = ['--dir', home, '--url', fake.url]
+  const typed = ['scan', '--project', PROJECT_ID, '--goal', "the user's notes", ...at, '--no-wait']
+  const scan = async (more: string[], env = {}) => {
+    const r = await cli([...typed, '--token', TOKEN, ...more], repo, env)
+    const started = fake.calls.filter(c => c.name === 'createRun').map(c => c.data.budgetUsd)
+    fake.calls.length = 0
+    return { ...r, started }
+  }
+
+  const asked = await scan(['--json'])
+  assert.equal(asked.code, 3)
+  assert.deepEqual(asked.started, [])
+  const env = JSON.parse(asked.stdout)
+  const question =
+    'Kovo is ready for the first scan of this app. It spends at most $25 on the AI model. It runs for up to 25 minutes, ' +
+    'and then Kovo checks what it found, which can take as long again. Shall I start it? ' +
+    'You can also say quick (at most $10) or deep (at most $50).'
+  assert.equal(env.status, 'needs_human')
+  assert.deepEqual(env.data, {
+    question,
+    message: `No scan has started. Ask the user this question word for word, and start nothing without a yes: ${question}`,
+  })
+  const again = `kovo scan --project ${PROJECT_ID} --goal 'the user'\\''s notes' ${at.join(' ')}`
+  assert.deepEqual(
+    commandsOf(env),
+    ['standard', 'quick', 'deep'].map(b => `${again} --budget ${b} --no-wait --json`),
+  )
+  const said = env.remediation.map((r: { message: string }) => r.message)
+  assert.match(said[0], /^If the user says yes \(at most \$25\), with your --token again/)
+  assert.ok(!asked.stdout.includes(TOKEN), 'the token is a secret')
+
+  // The answer is in the command; a build and a person in a terminal are not asked, and neither is a later scan.
+  assert.deepEqual((await scan(['--budget', 'quick', '--json'])).started, [10])
+  assert.deepEqual((await scan(['--budget-usd', '7', '--json'])).started, [7])
+  assert.deepEqual((await scan(['--json'], { CI: 'true' })).started, [25])
+  assert.deepEqual((await scan([])).started, [25])
+  state.before = [{ id: RUN_ID, status: 'complete' }]
+  const later = await scan(['--json'])
+  assert.deepEqual([later.code, later.started], [0, [25]])
+  const { message } = JSON.parse(later.stdout).data
+  assert.ok(
+    message.includes(
+      `When the user says stop, run \`kovo runs stop ${RUN_ID} --json\` at once: ending the wait does not end the scan, ` +
+        'which goes on spending.',
+    ),
+    message,
+  )
+})
+
+test('a wait that is cut off says that the scan goes on and what ends it', async t => {
+  const { repo, home } = labHome(t)
+  const fake = await fakeKovo(t, { run: AT_WORK, approvals: [] })
+  fake.markScoped()
+  const args = ['wait', RUN_ID, '--dir', home, '--url', fake.url, '--json']
+  const env = { ...process.env, KOVO_TOKEN: TOKEN }
+  const child = spawn(process.execPath, [join(PKG_DIR, 'bin', 'kovo.mjs'), ...args], {
+    cwd: repo,
+    env,
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  t.after(() => child.kill('SIGKILL'))
+  let stdout = ''
+  child.stdout.on('data', chunk => (stdout += chunk))
+  const ended = new Promise(done => child.on('close', code => done(code)))
+  // Its second look: it waits by then.
+  while (fake.calls.filter(c => c.name === 'runData').length < 2) await new Promise(r => setTimeout(r, 20))
+  child.kill('SIGTERM')
+  const code = await ended
+  if (process.platform === 'win32') return
+  assert.equal(code, 9)
+  const answer = JSON.parse(stdout)
+  assert.deepEqual([answer.status, answer.exitCode], ['interrupted', 9])
+  assert.match(answer.data.message, /^This wait was interrupted, but no scan was\. When the user says stop, run /)
+  assert.deepEqual(commandsOf(answer), [
+    `kovo runs stop ${RUN_ID} --json`,
+    `kovo wait ${RUN_ID} --json`,
+  ])
+  assert.deepEqual(fake.commands(), [], 'the scan itself is left alone')
+
+  const lines: string[] = []
+  assert.equal(tellCutOff({ err: (line: string) => lines.push(line) }, null, [RUN_ID]), null)
+  const line = `The scan ${RUN_ID} goes on, and spends money. To stop it: kovo runs stop ${RUN_ID}`
+  assert.deepEqual(lines, [line])
+  assert.equal(tellCutOff({}, null, []), null, 'without a scan there is nothing to say')
+})
+
+test('kovo runs stop ends the spending, and says so with what was found until then', async t => {
+  const projection = { disposition: 'confirmed', effectiveSeverity: 'high', excludedReason: null }
+  const finding = { id: 'f1', title: 'A note of another user', status: 'confirmed', projection }
+  const { fake, call } = await runs(t, { run: AT_WORK, approvals: [], findings: [finding] })
+  const { code, env } = await call('stop', RUN_ID)
+  assert.equal(code, 0)
+  assert.deepEqual(
+    fake.commands().map(c => c.action),
+    ['stop'],
+  )
+  assert.ok(
+    env.data.message.startsWith(
+      'The scan has ended and spends nothing more. It spent $3.00. Found until then, and kept: 1 verified finding(s).',
+    ),
+    env.data.message,
+  )
+  assert.deepEqual([env.data.status, env.data.run.spentUsd], ['stopped', 3])
+  assert.equal(env.data.run.verifiedFindings[0].title, finding.title)
+})
+
 test('kovo scan stops at a pending approval with needs_human, the approval text and the exact commands', async t => {
   const { repo, home } = labHome(t)
   const fake = await fakeKovo(t, {
@@ -165,7 +298,7 @@ test('kovo scan stops at a pending approval with needs_human, the approval text 
     approvals: [approval(APPROVAL_A), approval(APPROVAL_B, { method: 'POST', status: 'approved' })],
   })
   const r = await cli(
-    ['scan', '--origin', ORIGIN, '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
+    [...SCAN, '--budget', 'standard', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
     repo,
   )
   assert.equal(r.code, 3, r.stderr)
@@ -200,7 +333,7 @@ test('kovo scan ends a budget-paused run with needs_human naming kovo runs budge
     approvals: [approval(APPROVAL_A)],
   })
   const r = await cli(
-    ['scan', '--origin', ORIGIN, '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
+    [...SCAN, '--budget', 'standard', '--dir', home, '--url', fake.url, '--token', TOKEN, '--json'],
     repo,
   )
   assert.equal(r.code, 3, r.stderr)
