@@ -30,8 +30,8 @@ export const ROOT_TERMINAL_DISPOSITIONS: readonly TerminalDisposition[] = [
 
 /** How far one fork goes before the Root starts another: read in `fork_from` and in the Root's static head. */
 export const FORK_REUSE_LINE =
-  "One forked prover drains its auditor's sibling leads sequentially via `kovo-board leads --open` before calling " +
-  '`end_task`; check `activeForks`, `claimedBy`, and `priorAttempts` in `[worker events]` before spawning another ' +
+  "One forked prover drains its auditor's sibling leads sequentially via `kovo-board leads --open` before it ends " +
+  'its session; check `activeForks`, `claimedBy`, and `priorAttempts` in `[worker events]` before spawning another ' +
   'prover for the same auditor or lead.'
 
 /**
