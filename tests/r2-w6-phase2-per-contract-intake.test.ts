@@ -183,7 +183,7 @@ test('a live run that left board posts alone skips the review, whatever it settl
       },
     ],
     packetSha256: digest,
-  } as unknown as JudgedAssessmentRecord)
+  } as unknown as JudgedAssessmentRecord, null)
 
   const board = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
   for (const [route, oracle] of [

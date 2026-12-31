@@ -151,7 +151,7 @@ async function harness(t: TestContext) {
   const explore = lead('/api/tags/{id}', false)
   const reviewed = lead('/api/notes/{id}', true)
   const verdict = judgedVerdict(reviewed.operationKey)
-  const assessment = storage.recordPolicyCorroboratedAssessment(run.id, reviewed, verdict)
+  const assessment = storage.recordPolicyCorroboratedAssessment(run.id, reviewed, verdict, GRADE)
   storage.recordSourceEvidencedFinding(
     run.id,
     {
@@ -178,6 +178,20 @@ async function harness(t: TestContext) {
   return { storage, open, alter, runId: run.id, sealed, explore, reviewed, verdict, assessment }
 }
 
+const GRADE = {
+  score: 4.3,
+  severity: 'medium',
+  effectDataClass: 'metadata',
+  vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
+} as const
+/** `GRADE` as every surface shows it. */
+const SHOWN = {
+  cvssScore: 4.3,
+  cvssVector: GRADE.vector,
+  calibratedSeverity: 'medium',
+  effectDataClass: 'metadata',
+}
+const GRADE_COLUMNS = ['effect_data_class', 'cvss_score', 'cvss_vector', 'calibrated_severity']
 const COUNTS = { tier2LiveVerified: 1, tier3SourceEvidenced: 1, internalInvestigationLeads: 2 }
 const exportOf = (store: Store, runId: string) =>
   buildReviewedLeadsDocument(
@@ -286,7 +300,12 @@ test('pre-upgrade store: a read-only snapshot and an upgraded store both export 
       .all()
       .map(r => r.token)
   assert.deepEqual(tokenOf(), [null], 'the reopened store regains the column, unfilled')
-  const replayed = upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict)
+  const replayed = upgraded.recordPolicyCorroboratedAssessment(
+    h.runId,
+    h.reviewed,
+    h.verdict,
+    null,
+  )
   assert.deepEqual(replayed, h.assessment, 'a replayed close returns the first row')
   assert.deepEqual(tokenOf(), [null], 'and does not restamp it')
 })
@@ -305,4 +324,68 @@ test('a recorded token that is not Tier 2 fails closed; the retired judged token
     stamp(token)
     assert.throws(read, /records exported tier/)
   }
+})
+
+test('the CVSS grade reads back as recorded on every surface, and Tier 3 carries none', async t => {
+  const h = await harness(t)
+  assert.deepEqual(h.assessment.grade, SHOWN)
+  assert.equal(h.assessment.ciExitPolicy, 0)
+  const doc = exportOf(h.storage, h.runId)
+  const rpc = leadsRpc.listVerificationLeads(createActionContext({ store: () => h.storage }), {
+    runId: h.runId,
+  })
+  const { log } = exportReportSarif(h.storage, h.runId)
+  const rowOf = (tier: string) =>
+    log.runs[0]!.results.find(r => r.properties.kovo.exportedTier === tier)!
+  const judged = rowOf('tier_2_live_verified')
+  for (const row of [doc.judgedAssessments[0]!, rpc.judgedAssessments[0]!, judged.properties.kovo])
+    assert.partialDeepStrictEqual(row, {
+      ...SHOWN,
+      ...{ runtimeConfirmed: false, countsTowardConfirmed: false, ciExitPolicy: 0 },
+    })
+  assert.deepEqual([judged.kind, judged.level], ['review', 'none'])
+  assert.equal(JSON.stringify(log).includes('security-severity'), false, 'no scanner gate reads it')
+  for (const unrated of [
+    doc.sourceEvidencedFindings,
+    rpc.sourceEvidencedFindings,
+    rowOf('tier_3_source_evidenced'),
+  ])
+    assert.doesNotMatch(JSON.stringify(unrated), /cvss|severity|effectDataClass/i)
+})
+
+test('a store without the grade columns reads the row ungraded; reopened, it is not regraded', async t => {
+  const h = await harness(t)
+  h.alter(
+    GRADE_COLUMNS.map(c => `ALTER TABLE policy_corroborated_assessments DROP COLUMN ${c};`).join(''),
+  )
+  const read = (store: Store) => store.listPolicyCorroboratedAssessmentsForRun(h.runId)
+  const ungraded = [{ ...h.assessment, grade: null }]
+  const snapshot = h.open({ readOnly: true })
+  assert.deepEqual(read(snapshot), ungraded)
+  const [exported] = exportOf(snapshot, h.runId).judgedAssessments
+  assert.deepEqual([exported!.cvssScore, exported!.calibratedSeverity], [null, null])
+  h.alter('SELECT 1') // closes the snapshot
+  const upgraded = h.open()
+  upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict, GRADE)
+  assert.deepEqual(read(upgraded), ungraded, 'a replayed close keeps the first row')
+})
+
+test('a partial grade, or a band its score does not have, fails closed', async t => {
+  const h = await harness(t)
+  for (const [column, value] of [
+    ['cvss_vector', null],
+    ['calibrated_severity', 'critical'],
+    ['effect_data_class', 'public'],
+  ] as const) {
+    const set = h.storage.client.prepare(`UPDATE policy_corroborated_assessments SET ${column} = ?`)
+    const [was] = h.storage.client
+      .prepare(`SELECT ${column} AS v FROM policy_corroborated_assessments`)
+      .all()
+    set.run(value)
+    assert.throws(() => h.storage.listPolicyCorroboratedAssessmentsForRun(h.runId), {
+      code: 'invariant.policy_corroborated_grade',
+    })
+    set.run(was!.v as string)
+  }
+  assert.deepEqual(h.storage.listPolicyCorroboratedAssessmentsForRun(h.runId), [h.assessment])
 })

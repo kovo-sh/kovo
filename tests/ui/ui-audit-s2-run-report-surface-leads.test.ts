@@ -30,6 +30,12 @@ import { ensureUiBuilt, resolveSharedChromium } from './shared-browser-fixture.t
 const SHOTS_DIR = process.env.KOVO_UI_SHOTS_DIR ?? ''
 const APP = 'http://127.0.0.1:4310'
 const DIGEST = 'd'.repeat(64)
+const GRADE = {
+  score: 4.3,
+  severity: 'medium',
+  effectDataClass: 'metadata',
+  vector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N',
+} as const
 const CASE = 'Only an editor may change a note, but this route changes any note.'
 const FINDING_TITLE = 'Any member can read every invoice'
 const OLD_WORDS =
@@ -84,7 +90,7 @@ async function seedFinishedRun(store: Store): Promise<string> {
       },
     ],
     packetSha256: DIGEST,
-  } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2])
+  } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2], GRADE)
   store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
     ...{ leadId: lead.id, packetSha256: DIGEST, violationCase: CASE },
     effect: { kind: 'state_delta', probeExchangeId: probe, changed: ['text'] },
@@ -186,6 +192,7 @@ test('a finished run in the browser: report, surface, endpoints, leads and workf
   assert.doesNotMatch(surface, OLD_WORDS)
   assert.match(surface, new RegExp(FINDING_TITLE))
   assert.match(surface, /1 of 2 endpoints requested/)
+  assert.match(surface, /Tier 2 impact 4\.3 Medium/)
   await page.getByRole('button', { name: /^Not requested/ }).click()
   await page.getByText('GET /billing/export').waitFor()
   await checkLayout(page, 'surface')
@@ -205,6 +212,10 @@ test('a finished run in the browser: report, surface, endpoints, leads and workf
   await card.waitFor()
   assert.match(await card.locator('[data-slot="judged-title"]').innerText(), /\(PUT \/notes\//)
   assert.equal(await card.locator('[data-slot="judged-reason"]').innerText(), CASE)
+  const impact = await card.locator('[data-slot="judged-impact"]').innerText()
+  assert.match(impact, /4\.3 Medium · calibrated, advisory/)
+  assert.ok(impact.includes(GRADE.vector))
+  assert.match(await main.innerText(), /does not block CI/)
   assert.ok((await card.locator('[data-slot="judged-fix"]').innerText()).length > 0)
   await card.getByRole('button', { name: /^Show the steps/ }).click()
   await card.getByText('PUT /notes/7', { exact: true }).first().waitFor()

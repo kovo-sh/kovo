@@ -69,7 +69,7 @@ async function twoAttempts(t: TestContext) {
       },
     ],
     packetSha256: PACKET,
-  } as unknown as Parameters<typeof store.recordPolicyCorroboratedAssessment>[2])
+  } as unknown as Parameters<typeof store.recordPolicyCorroboratedAssessment>[2], null)
   /** The event of the judgement (`null`: it was not recorded), then the steps the handler gives. */
   const judgedOn = (probeExchangeId: string | null) => {
     if (probeExchangeId !== null)

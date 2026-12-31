@@ -23,6 +23,17 @@ import {
   type KernelCustodyActor,
   type KernelCustodyTenancy,
 } from '../src/server/verify/confirmed-finding-copy.ts'
+import {
+  deriveTier2VerifiedCvss31,
+  deriveVerifiedCvss31,
+  type Tier2CvssFacts,
+} from '../src/server/verify/cvss-v31.ts'
+import { tier2CvssOf } from '../src/server/verify/tier2-cvss-facts.ts'
+import type { LiveEffectWitness } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
+import type {
+  KernelInputSnapshotV1,
+  KisFact,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { settledQuestionOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import { createRecordingFindingSink } from './helpers/finding-sink-fake.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -251,5 +262,148 @@ describe('seam host receipt -> real FindingSink -> sqlite finding row', () => {
     assert.equal(outcome.receipt.receipt.requiredRole, 'viewer')
     assert.equal(finding.severity, 'medium')
     assert.equal(finding.cvssVector, 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N')
+  })
+})
+
+describe('Tier 2 Live Verified row -> CVSS (advisory)', () => {
+  const FACTS: Tier2CvssFacts = {
+    vulnClass: 'bola',
+    method: 'GET',
+    actorTier: 'low_privilege',
+    crossTenant: false,
+    effectDataClass: 'unattested',
+  }
+  const vectorOf = (over: Partial<Tier2CvssFacts>) =>
+    deriveTier2VerifiedCvss31({ ...FACTS, ...over })?.vector.replace('CVSS:3.1/AV:N/AC:L/', '')
+
+  it('is the one calibrator, and every unattested axis takes its lower arm', () => {
+    const { effectDataClass, ...grade } = deriveTier2VerifiedCvss31(FACTS)!
+    assert.equal(effectDataClass, 'metadata')
+    const metadata = { ...FACTS, actorTier: 'low_privilege', effectDataClass: 'metadata' } as const
+    assert.deepEqual(grade, deriveVerifiedCvss31(metadata))
+    assert.deepEqual([grade.score, grade.severity], [4.3, 'medium'])
+    assert.equal(vectorOf({ actorTier: 'unattested' }), vectorOf({}))
+    // A class name that says "secret" is no attested data class.
+    const secret = { vulnClass: 'secret_disclosure' }
+    assert.match(vectorOf(secret)!, /C:L/)
+    assert.match(vectorOf({ ...secret, effectDataClass: 'sensitive' })!, /C:H/)
+    assert.equal(vectorOf({ vulnClass: 'a_name_no_registry_knows' }), undefined)
+  })
+
+  it('method, actor tier and tenancy each move only their own metric', () => {
+    assert.equal(vectorOf({}), 'PR:L/UI:N/S:U/C:L/I:N/A:N')
+    assert.equal(vectorOf({ method: 'PUT' }), 'PR:L/UI:N/S:U/C:N/I:L/A:N')
+    assert.equal(vectorOf({ actorTier: 'high_privilege' }), 'PR:H/UI:N/S:U/C:L/I:N/A:N')
+    assert.equal(vectorOf({ crossTenant: true }), 'PR:L/UI:N/S:C/C:L/I:N/A:N')
+    // The role a prober holds in its own tenant is none in the owner's.
+    const admin = { actorTier: 'high_privilege', crossTenant: true } as const
+    assert.equal(vectorOf(admin), vectorOf({ crossTenant: true }))
+    // Nobody signed in, or nobody known, crossed no tenant.
+    for (const actorTier of ['unauthenticated', 'unattested'] as const)
+      assert.match(vectorOf({ actorTier, crossTenant: true })!, /S:U/)
+  })
+
+  const SECRET = 'kovo_canary_0123456789abcdef'
+  const fact = (id: string, seq: number, over: Partial<KisFact>): KisFact => ({
+    ...{ exchangeId: id, seq, sentOrder: seq * 2, doneOrder: seq * 2 + 1, origin: ORIGIN },
+    ...{ method: 'GET', path: '/api/docs/7', query: {}, requestHeaders: {}, status: 200 },
+    ...{ actorPersona: 'ann', actorTenant: 'tenant-a', actorRole: 'member' },
+    ...over,
+  })
+  const doc = (title: string) => {
+    const responseJson = { id: 'doc-7', title, note: SECRET }
+    return { responseJson, responseBody: JSON.stringify(responseJson) }
+  }
+  const BEN = { actorPersona: 'ben', actorTenant: 'tenant-b' }
+  const attempt = (
+    facts: readonly KisFact[],
+    ownerTenant: string,
+    claims: object = {},
+  ): KernelInputSnapshotV1 =>
+    ({
+      ...{ schemaVersion: 1, oracle: 'cross_tenant_read', opId: null, outcome: 'rejected' },
+      facts,
+      personas: [
+        { handle: 'ann', tenantRef: 'tenant-a', role: 'member' },
+        { handle: 'ben', tenantRef: ownerTenant, role: 'member' },
+      ],
+      canaries: [
+        {
+          ...{ value: SECRET, purpose: 'victim_secret', ownerPersona: 'ben', ownerTenant },
+          ...{ mintedInExchangeId: null, mintedSeq: null },
+        },
+      ],
+      claims: { probe: 'probe', anonControls: [], controls: [], transcript: null, ...claims },
+    }) as unknown as KernelInputSnapshotV1
+  const DISCLOSED: LiveEffectWitness = {
+    kind: 'disclosure',
+    probeExchangeId: 'probe',
+    bearing: { kind: 'principal', mint: 'counterparty' },
+    carrier: { kind: 'decoded_leaves', leafCount: 3 },
+  }
+  const gradeOf = (
+    snapshot: KernelInputSnapshotV1 | null,
+    over: { effect?: LiveEffectWitness; method?: string; vulnClass?: string } = {},
+  ) => tier2CvssOf({
+      ...{ vulnClass: 'tenancy_canary', method: 'GET', effect: DISCLOSED, snapshot },
+      ...over,
+    })!.components
+
+  it('a served mint of another tenant crosses; a peer, a parent tenant, an echo and a lost capsule do not', () => {
+    const served = fact('probe', 1, doc('Plan'))
+    assert.partialDeepStrictEqual(gradeOf(attempt([served], 'tenant-b')), {
+      ...{ PR: 'L', S: 'C', C: 'L', I: 'N' },
+    })
+    const parent = { tenantHierarchy: [['tenant-b', ['tenant-a']]] }
+    for (const [name, snapshot] of [
+      ['peer', attempt([served], 'tenant-a')],
+      ['parent', attempt([served], 'tenant-b', parent)],
+      ['echo', attempt([{ ...served, query: { q: SECRET } }], 'tenant-b')],
+      ['no mint', attempt([fact('probe', 1, { responseJson: { id: 1 } })], 'tenant-b')],
+      ['lost', null],
+    ] as const)
+      assert.partialDeepStrictEqual(gradeOf(snapshot), { PR: 'L', S: 'U', C: 'L' }, name)
+  })
+
+  it('a write crosses only where the changed state held the other tenant mint before it', () => {
+    const effect: LiveEffectWitness = {
+      ...{ kind: 'state_delta', probeExchangeId: 'probe', plane: 'http_readback' },
+      changed: ['title'],
+    }
+    const round = (ownerTenant: string, sent: string) =>
+      attempt(
+        [
+          fact('before', 1, { ...BEN, actorTenant: ownerTenant, ...doc('Plan') }),
+          fact('probe', 2, { method: 'PUT', requestBody: { title: sent } }),
+          fact('after', 3, { ...BEN, actorTenant: ownerTenant, ...doc('Changed by ann') }),
+        ],
+        ownerTenant,
+      )
+    const write = { effect, method: 'PUT' }
+    assert.partialDeepStrictEqual(gradeOf(round('tenant-b', 'Changed by ann'), write), {
+      ...{ S: 'C', C: 'N', I: 'L' },
+    })
+    assert.equal(gradeOf(round('tenant-a', 'Changed by ann'), write).S, 'U')
+    assert.equal(gradeOf(round('tenant-b', 'something else'), write).S, 'U', 'not this write')
+  })
+
+  it('PR:N needs the anonymity the broker attested; an admin scores PR:H; a disclosure is a read', () => {
+    const anonymous = {
+      ...{ actorPersona: null, actorTenant: null, actorRole: null, isAnonymous: true },
+      ...doc('Plan'),
+    }
+    const armIdentity = {
+      ...{ kind: 'attested', principal: { kind: 'anonymous' }, atoms: [], negotiation: [] },
+      domain: 'a'.repeat(64),
+    } as unknown as NonNullable<KisFact['armIdentity']>
+    const asked = { vulnClass: 'info_disclosure' }
+    const by = (over: Partial<KisFact>) =>
+      gradeOf(attempt([fact('probe', 1, { ...doc('Plan'), ...over })], 'tenant-a'), asked).PR
+    assert.equal(by({ ...anonymous, armIdentity }), 'N')
+    assert.equal(by(anonymous), 'L')
+    assert.equal(by({ actorRole: 'admin' }), 'H')
+    const search = { method: 'POST', vulnClass: 'bfla' }
+    const answered = attempt([fact('probe', 1, { method: 'POST', ...doc('Plan') })], 'tenant-a')
+    assert.partialDeepStrictEqual(gradeOf(answered, search), { C: 'L', I: 'N' })
   })
 })

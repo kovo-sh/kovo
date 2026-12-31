@@ -128,7 +128,7 @@ async function scanned(t) {
         },
       ],
       packetSha256: digest,
-    })
+    }, null)
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest },
       violationCase: 'The list shows a user only their own notes, but this route reads any note.',
