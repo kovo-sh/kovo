@@ -4,6 +4,7 @@
  * `lab-idp-auth0-management-organizations.ts`.
  */
 import { z } from 'zod'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import type { ExtHttpReply } from './ext-mock-http.ts'
 import type { OutgoingMail } from './ext-mock-smtp.ts'
 import type { Auth0Directory, Auth0Role, Auth0User } from './lab-idp-auth0-directory.ts'
@@ -46,6 +47,9 @@ export const done = (): ExtHttpReply => ({
 
 /** An answer that is an error, in the shape Auth0's libraries read. Its texts hold nothing of the request but names of fields. */
 export class Refusal extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'Auth0ManagementRefusal')
+  }
   readonly reply: ExtHttpReply
   constructor(status: keyof typeof REASONS, message: string, errorCode: string | null) {
     super(message)

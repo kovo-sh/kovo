@@ -219,6 +219,7 @@ export class MockSmtpInbox {
   deliver({ from, to, subject, text }: OutgoingMail): number | null {
     // Encoded, no text of an app can start a header or a part of its own.
     const encoded = (value: string): string => Buffer.from(value, 'utf8').toString('base64')
+    // @syntactic-regex: rfc RFC 2045 §6.8 — base64 in lines of 76 characters
     const lines = encoded(text).match(/.{1,76}/g) ?? []
     const data = [
       `From: <${from}>`,

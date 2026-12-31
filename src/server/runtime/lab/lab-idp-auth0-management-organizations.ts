@@ -68,14 +68,21 @@ export function organizationsOfUser({ directory, id, query }: Ask): ExtHttpReply
 }
 
 const text = z.string().min(1)
-const name = text.regex(
-  /^(?!org_)[a-z0-9][a-z0-9_-]*$/,
+const LETTERS_AND_DIGITS = 'abcdefghijklmnopqrstuvwxyz0123456789'
+/** As the lab file takes one, and none that Auth0's libraries would take for an id. */
+const name = text.refine(
+  value =>
+    [...value].every((c, i) => (LETTERS_AND_DIGITS + (i === 0 ? '' : '-_')).includes(c)) &&
+    !value.startsWith('org_'),
   'lower-case letters, digits, "-" and "_", not starting with org_',
 )
-const color = z.string().regex(/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/, 'a color such as #0059d6')
+// @syntactic-regex: wire-grammar WHATWG HTML colors — Auth0's description calls the format "html-color"
+const HTML_COLOR = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+const color = z.string().regex(HTML_COLOR, 'a color such as #0059d6')
 const branding = z.strictObject({
   logo_url: z
-    .url({ protocol: /^https$/ })
+    .url()
+    .refine(url => URL.parse(url)?.protocol === 'https:', 'an https address')
     .nullable()
     .optional(),
   colors: z.strictObject({ primary: color, page_background: color }).optional(),
@@ -131,32 +138,30 @@ export function changeOrganization(ask: Ask): ExtHttpReply {
   return ok(shownOrganization(organization))
 }
 
-const MEMBER_FIELDS = ['user_id', 'email', 'picture', 'name']
-const MEMBER_ROLES = 'roles'
+/** A member's roles only come when they are named. */
+const memberField = z.enum(['user_id', 'email', 'picture', 'name', 'roles'])
+type MemberField = z.infer<typeof memberField>
 
-/** The fields that `fields` and `include_fields` ask for. A member's roles only come when they are named. */
-function memberFields(query: URLSearchParams): (field: string) => boolean {
+/** The fields that `fields` and `include_fields` ask for. */
+function memberFields(query: URLSearchParams): (field: MemberField) => boolean {
   const includes = yesOrNo(query, 'include_fields', true)
-  const named = query.get('fields')?.split(',') ?? []
-  const known = [...MEMBER_FIELDS, MEMBER_ROLES]
-  if (!named.every(field => known.includes(field)))
-    throw badQuery(`the lab takes ${known.join(', ')} as fields`)
-  if (named.length === 0) return field => MEMBER_FIELDS.includes(field)
-  return includes
-    ? field => named.includes(field)
-    : field => MEMBER_FIELDS.includes(field) && !named.includes(field)
+  const named = z.array(memberField).safeParse(query.get('fields')?.split(',') ?? [])
+  if (!named.success) throw badQuery(`the lab takes ${memberField.options.join(', ')} as fields`)
+  const fields = named.data
+  if (includes && fields.length > 0) return field => fields.includes(field)
+  return field => field !== 'roles' && !fields.includes(field)
 }
 
 export function listMembers(ask: Ask): ExtHttpReply {
   const { directory, query, needs } = ask
   const isAsked = memberFields(query)
-  if (isAsked(MEMBER_ROLES)) needs('read:organization_member_roles')
+  if (isAsked('roles')) needs('read:organization_member_roles')
   const { members } = organizationOf(ask)
   const show = (member: Auth0Member) => {
     const { user_id, email, picture, name } = userOf(directory, member.user_id)
     const roles = directory.rolesOf(member).map(({ id, name }) => ({ id, name }))
-    const all = { user_id, email, picture, name, roles }
-    return Object.fromEntries(Object.entries(all).filter(([field]) => isAsked(field)))
+    const all = { user_id, email, picture, name, roles } satisfies Record<MemberField, unknown>
+    return Object.fromEntries(memberField.options.filter(isAsked).map(field => [field, all[field]]))
   }
   return pagedFrom(query, 'members', members, { idOf: ({ user_id }) => user_id, show })
 }
