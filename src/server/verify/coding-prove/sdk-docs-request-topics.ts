@@ -160,6 +160,18 @@ export const usersAndFetch = (): readonly string[] =>
       '})',
     ),
     '',
+    'The refusal must show that the field is a factor. Without a response header of that name (`otp: required`), use the',
+    'codes of the host: send the decoy as `otp` in `wrong` above, then sign in with the valid code after the `probe`, on a',
+    'new jar that sends these three requests only. The valid code goes nowhere else in the round:',
+    '',
+    ...fence(
+      "const otp = kovo.mint('stepUpFactor', { persona: owner.id }) // wrongFactor: { persona: owner.id, decoy: true }",
+      'const validJar = kovo.jar()',
+      'await validJar.fetch(me)',
+      "await validJar.fetch(login, { method: 'POST', json: { user, password, otp } })",
+      'await validJar.fetch(me)',
+    ),
+    '',
     'JSON token logins: the host sends the token, so no request here sets `Authorization`:',
     '',
     ...fence(
