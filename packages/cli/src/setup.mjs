@@ -1,7 +1,6 @@
 // Resumable onboarding. The state file contains progress only: a key that waits for the Kovo server has its own (`pendingKeyFile`).
 import { rmSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
-import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
@@ -93,7 +92,7 @@ import {
   WAIT_FIX,
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
-import { goneLabFileBoot, LAB_BOOT, labJobResult } from './setup-job-report.mjs'
+import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -231,7 +230,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
-        `Kovo setup is already running (step: ${step ?? 'starting'}). ${WAIT_UNTIL_OVER}`,
+        setupRunsText(lock.owner, step ?? 'starting', { platform: ctx.platform, now: ctx.now() }),
         { setupRun },
         // The message names the wait; a person can also look how far it is.
         [{ ...WAIT_FIX, byHand: remediation('Check setup progress', 'kovo status --json') }],
