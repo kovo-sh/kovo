@@ -40,6 +40,14 @@
  *                                                                       (unknown_ancestry), and so do review errors, pending
  *                                                                       reviews and unparsable lines.
  *                                                                       (scripts/lib/post-merge-review-release-scope.mts)
+ *   node scripts/check-post-merge-review.mts --prove-absent <id> --commit <release> --control <test name>
+ *       [--adapted-tests <patch>] [--dry-run] [--json]                  for a closed P0 that blocks as restored_by_revert:
+ *                                                                       runs the tests of its fix on the fault, the fix
+ *                                                                       and the release (pool machines) and asks an
+ *                                                                       independent reviewer. A proof is recorded, and
+ *                                                                       --fail-on-open --commit then excludes the P0 for
+ *                                                                       exactly that release and closing commit
+ *                                                                       (scripts/lib/post-merge-review-absence-proof.mts)
  *   node scripts/check-post-merge-review.mts --close <id> --by <sha>    close a finding with its fix-forward commit
  *                                                                       (`--by` must resolve to a commit in --root)
  *   ... --close <id> --by <sha> --reason <text>                         close a closed finding again: its fix was reverted, and
@@ -75,7 +83,7 @@
  * A release cut runs `--fail-on-open`: with `--commit` it fails closed on every P0 that commit may hold, without it on
  * every open P0.
  * Exit: 0 ok, 1 open P0 / unresolved review error or pending review / malformed ledger / close or --commit rejected /
- * P0 left unowned / replay left errors / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
+ * P0 left unowned / replay left errors / no absence proof / missing or unreadable ledger (--list-open, --fail-on-open), 2 usage error.
  * The dispatch / review / queue modules are imported lazily: the flip-gate backstop modes stay dependency-free.
  */
 import { spawn } from 'node:child_process'
@@ -83,6 +91,11 @@ import { realpathSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import type { AbsenceProofPorts } from './lib/post-merge-review-absence-proof.mts'
+import {
+  type AbsenceProofRecord,
+  absenceProofOf,
+} from './lib/post-merge-review-absence-proof-record.mts'
 import {
   type FoldedDeferral,
   type FoldedFinding,
@@ -119,11 +132,11 @@ const TAG = 'check-post-merge-review'
 const SNAPSHOT_POLL_MS = 500
 
 interface Opts {
-  mode: 'list' | 'fail' | 'close' | 'dispatch' | 'replay' | 'help'
+  mode: 'list' | 'fail' | 'close' | 'dispatch' | 'replay' | 'prove' | 'help'
   json: boolean
   /** --fail-on-open only: wait for the reviews pending at gate start, ignore reviews started later. */
   snapshotPendingWait: boolean
-  /** --replay-errors only: print the plan and write nothing. */
+  /** --replay-errors: print the plan and write nothing. --prove-absent: print the record instead of writing it. */
   dryRun: boolean
   concurrency: number
   /** Merge-train queue file for --replay-errors ('' = merge-train-queue-store.mts queuePath(env)). */
@@ -135,8 +148,11 @@ interface Opts {
   by: string
   /** --close only: why a closed finding whose fix was reverted no longer holds ('' = `by` is its fix). */
   reason: string
-  /** --fail-on-open only: the release commit whose history decides which open P0s block ('' = every one does). */
+  /** The release commit. --fail-on-open: its history decides which open P0s block ('' = every one does). */
   commit: string
+  /** --prove-absent only: the test that shows a wanted match, and the patch that adapts the tests ('' = none). */
+  control: string
+  adaptedTests: string
 }
 
 export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = process.env): Opts {
@@ -154,6 +170,8 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
     by: '',
     reason: '',
     commit: '',
+    control: '',
+    adaptedTests: '',
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]!
@@ -174,6 +192,9 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
       if (!Number.isInteger(o.concurrency) || o.concurrency < 1)
         throw new Error('--concurrency expects a positive integer')
     } else if (a === '--close') [o.mode, o.id] = ['close', val()]
+    else if (a === '--prove-absent') [o.mode, o.id] = ['prove', val()]
+    else if (a === '--control') o.control = val()
+    else if (a === '--adapted-tests') o.adaptedTests = resolve(val())
     else if (a === '--by') o.by = val()
     else if (a === '--reason') o.reason = val().trim()
     else if (a === '--commit') o.commit = val()
@@ -186,8 +207,15 @@ export function parseArgs(argv: readonly string[], env: NodeJS.ProcessEnv = proc
   }
   if (o.snapshotPendingWait && o.mode !== 'fail')
     throw new Error('--snapshot-pending-wait requires --fail-on-open')
-  if (o.commit && o.mode !== 'fail') throw new Error('--commit requires --fail-on-open')
-  if (o.dryRun && o.mode !== 'replay') throw new Error('--dry-run requires --replay-errors')
+  const proving = o.mode === 'prove'
+  if (o.commit && o.mode !== 'fail' && !proving)
+    throw new Error('--commit requires --fail-on-open or --prove-absent')
+  if (o.dryRun && o.mode !== 'replay' && !proving)
+    throw new Error('--dry-run requires --replay-errors or --prove-absent')
+  if (proving && (!o.commit || !o.control))
+    throw new Error('--prove-absent requires --commit <release> and --control <test name>')
+  if (!proving && (o.control || o.adaptedTests))
+    throw new Error('--control and --adapted-tests require --prove-absent')
   if (o.mode === 'close' && !o.by) throw new Error('--close requires --by <fix-forward sha>')
   if (argv.includes('--reason') && (o.mode !== 'close' || !o.reason))
     throw new Error('--reason requires --close and a text')
@@ -253,12 +281,15 @@ interface GateScan extends LedgerScan {
     closedBlockingCount: number
     excludedCount: number
     excluded: LedgerScan['openP0']
+    /** The closed P0s that a recorded test run and review cleared, not git. */
+    provenAbsent: AbsenceProofRecord[]
   }
 }
 
 /**
  * The scan --fail-on-open judges: every open P0, or with --commit (resolved by `main`) those that commit may hold, plus
- * the closed P0s whose code it may hold without their fix.
+ * the closed P0s whose code it may hold without their fix. A closed P0 that only a revert may have brought back is out
+ * when its fault was proven absent from this very commit, for the commit that closes it now.
  */
 function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
   const scan = scanLedger(o.ledger, read)
@@ -277,8 +308,18 @@ function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
     else blocking.push({ id: p0.id, ...verdict })
   }
   let closedBlockingCount = 0
-  for (const [id, verdict] of judged.closed) {
+  const provenAbsent: AbsenceProofRecord[] = []
+  for (const { id, closedBy } of closedP0) {
+    const verdict = judged.closed.get(id)!
     if (verdict.kind === 'excluded') continue
+    if (verdict.reason === 'restored_by_revert') {
+      const closing = () => resolveCommit(o.root, closedBy)
+      const proof = absenceProofOf(read.absenceProofs, { id, release: o.commit, closing })
+      if (proof) {
+        provenAbsent.push(proof)
+        continue
+      }
+    }
     closedBlockingCount += 1
     blocking.push({ id, ...verdict })
   }
@@ -297,6 +338,7 @@ function gateScan(o: Opts, read = readRequiredLedger(o.ledger)): GateScan {
       closedBlockingCount,
       excludedCount: excluded.length,
       excluded,
+      provenAbsent,
     },
   }
 }
@@ -598,6 +640,7 @@ export async function main(
   argv: readonly string[],
   env: NodeJS.ProcessEnv = process.env,
   deps?: ReplaySpawnDeps,
+  proofPorts?: AbsenceProofPorts,
 ): Promise<number> {
   const out = (s: string) => process.stdout.write(`${s}\n`)
   const err = (s: string) => process.stderr.write(`${TAG}: ${s}\n`)
@@ -611,7 +654,8 @@ export async function main(
   if (o.mode === 'help') {
     out(
       'usage: check-post-merge-review.mts --list-open | --fail-on-open [--snapshot-pending-wait] [--commit <sha>] ' +
-        '| --dispatch-open | --close <id> --by <sha> [--reason <text>] | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] [--json]',
+        '| --dispatch-open | --close <id> --by <sha> [--reason <text>] | --replay-errors [--concurrency N] [--dry-run] [--queue <file>] ' +
+        '| --prove-absent <id> --commit <sha> --control <test name> [--adapted-tests <patch>] [--dry-run] [--json]',
     )
     return argv.length ? 0 : 2
   }
@@ -655,6 +699,10 @@ export async function main(
     }
     o.commit = release
   }
+  if (o.mode === 'prove') {
+    const { proveAbsent } = await import('./lib/post-merge-review-absence-proof-cli.mts')
+    return proveAbsent(o, env, { out, err }, proofPorts)
+  }
   let snap: Awaited<ReturnType<typeof snapshotPendingScan>> | null
   let scan: GateScan
   try {
@@ -678,6 +726,11 @@ export async function main(
     for (const b of scope?.blocking ?? []) out(`BLOCKING ${b.id} ${b.reason}: ${b.detail}`)
     for (const f of scope?.excluded ?? [])
       out(`EXCLUDED ${f.id} head=${f.head} not in release commit ${scope?.commit}`)
+    for (const p of scope?.provenAbsent ?? [])
+      out(
+        `EXCLUDED ${p.id} proven absent from release commit ${p.release} by ${p.tests.length} test(s) of its fix ` +
+          `${p.closing}, not by git (control ${JSON.stringify(p.control)}, review ${p.review.id} by ${p.review.model})`,
+      )
     for (const r of scan.reviewErrors)
       out(
         `REVIEW_ERROR ${r.reviewId} ${r.base.slice(0, 8)}..${r.head.slice(0, 8)} ` +
@@ -699,7 +752,8 @@ export async function main(
         `${scan.reviewErrors.length} review error(s), ${scan.pending.length} pending` +
         (scope
           ? `, ${scope.excludedCount} open P0 excluded (not in ${scope.commit}), ` +
-            `${scope.closedBlockingCount} closed P0 without a proven fix in it`
+            `${scope.closedBlockingCount} closed P0 without a proven fix in it, ` +
+            `${scope.provenAbsent.length} closed P0 excluded by an absence proof`
           : ''),
     )
   }
