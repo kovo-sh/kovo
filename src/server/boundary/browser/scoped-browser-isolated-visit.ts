@@ -459,10 +459,17 @@ export async function runIsolatedVisit(
       Pick<WireTapContext, 'clearCookies'>
     const tapContext: WireTapContext = {
       route: (url, handler) =>
-        routeEveryHop(context, url, behindSubresourceGate(subresourceGate, handler)),
+        routeEveryHop(
+          context,
+          url,
+          behindSubresourceGate(subresourceGate, handler),
+          wsPermits.markers,
+          () => initialOrigin,
+        ),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),
     }
+    await wsPermits.markers.mark(tapContext, grant)
     const admitHop = req.quiesceOf ?? HOP_LEASE_ONLY
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {

@@ -336,6 +336,30 @@ describe('a page that goes on or changes after Kovo read it', () => {
     assertNothingCame(played, 'led on')
   })
 
+  test("Google's page leads on to the other vendor before it is answered: only an account of any provider signs in there", async t => {
+    const google = 'accounts.google.com'
+    // The field takes nothing, so the page is gone before Kovo has typed the address or made a proof.
+    const leaves = `<script>document.querySelector('[name=account]').disabled = true
+      setTimeout(() => { location.href = '${pageAt(SECOND, ASKS_AGAIN)}' }, 500)</script>`
+    const signIn = (provider: 'google' | 'sso') =>
+      play(t, {
+        vendors: { [google]: 'mock-idp', [SECOND]: 'workos' },
+        lab: () => ({ [google]: () => ({ body: copyOfPage() + leaves }) }),
+        app: () => ({ 'GET /login': to(pageAt(google)) }),
+        options: { provider },
+      })
+    const named = await signIn('google')
+    assert.ok(named.shown(SECOND) > 0)
+    assert.ok(named.ended instanceof Error)
+    assertNothingCame(named, 'an account of Google')
+    const posted = named.services.at(SECOND).filter(({ method }) => method === 'POST')
+    assert.deepEqual(posted, [], 'the other vendor was sent no address either')
+
+    const any = await signIn('sso')
+    assert.equal(any.said, 'signed in')
+    assert.deepEqual([any.proofs, any.secondProofs], [{}, { [SECOND]: 1 }])
+  })
+
   /** A sign-in by the project's stored routes, in which the lab registers `next` while the page is on its way. */
   async function signInWhile(t: TestContext, next: Readonly<Record<string, string>>) {
     const dir = mkdtempSync(join(tmpdir(), 'kovo-page-vendors-'))

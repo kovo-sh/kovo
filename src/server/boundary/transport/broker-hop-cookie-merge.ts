@@ -10,6 +10,7 @@ import {
   moreSpecificCookiePath,
   selectEligibleJarCookies,
   selectVaultHopCookies,
+  type VaultCookieScope,
   type VaultHopCookies,
   vaultCookieScopeOf,
 } from './broker-hop-cookies.ts'
@@ -44,16 +45,21 @@ export interface HopCookieMergeInput extends VaultCookieCredential {
   readonly activeMethod: string
 }
 
+/** Every cookie the vault holds of `login`, in the scope it was issued with. */
+export const loginCookieScopes = (
+  persona: ResolvedPersona | undefined,
+  login: VaultCookieCredential['login'],
+): readonly VaultCookieScope[] =>
+  login.isolatedKey === null
+    ? (persona?.session?.bundle?.cookies ?? []).map(vaultCookieScopeOf)
+    : login.isolatedCookieScopes
+
 /** The vault cookies a request to `pathname` presents (`selectVaultHopCookies` over the login's own scopes). */
 export function vaultCookiesAt(
   { personaCookieRaw, persona, login }: VaultCookieCredential,
   pathname: string,
 ): VaultHopCookies {
-  const scopes =
-    login.isolatedKey === null
-      ? (persona?.session?.bundle?.cookies ?? []).map(vaultCookieScopeOf)
-      : login.isolatedCookieScopes
-  return selectVaultHopCookies(personaCookieRaw, scopes, { pathname })
+  return selectVaultHopCookies(personaCookieRaw, loginCookieScopes(persona, login), { pathname })
 }
 
 /**

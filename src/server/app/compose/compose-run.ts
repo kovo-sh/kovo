@@ -174,6 +174,14 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
   const { storage } = deps
   // Torn down with the run's catalog (`releaseV9RunWorldState` / the `v9-wire-template-catalog` run disposer).
   const capturedWireVault = resolveRunCapturedWireVault(runId)
+  // A host-made identity read belongs to the run session's own assignment, whichever worker's hop asked for it.
+  let sessionAssignment: Assignment | null = null
+  deps.broker.bindRunHostExchanges(runId, read => {
+    const assignmentId = sessionAssignment?.id
+    return assignmentId === undefined
+      ? null
+      : recordWireExchange(storage, { run, assignmentId, ...read }).id
+  })
   const graph: LiveRunGraph = {
     runId,
     runtime: deps.broker.runtime,
@@ -193,7 +201,10 @@ export function composeRun(deps: RunComposeDeps, run: Run): LiveRunGraph {
     profiles: deps.profiles,
     signal: brandPhase1AbortSignal(deps.signal),
     permitted: deps.permitted,
-    claimLiveAssignment: deps.claimLiveAssignment ?? (() => null),
+    claimLiveAssignment: assignment => {
+      sessionAssignment = assignment
+      return deps.claimLiveAssignment?.(assignment) ?? null
+    },
     priorQuarantine: deps.priorQuarantine ?? (() => []),
     recordCoverage: deps.recordCoverage ?? createCoverageRecorder(storage, deps.permitted),
     originBudgetBreaker: new OriginBudgetBreaker(

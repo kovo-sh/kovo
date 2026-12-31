@@ -224,6 +224,13 @@ export interface BrokerHttpRequest {
    * With no token to send it speaks for nobody.
    */
   readonly hostTokenAlone?: true
+  /**
+   * Host-only (the browser wire tap; never on the caller plane): Chromium sends the request from another site, as the
+   * `navigation` of a window that reads, as one that posts a form (`post_navigation`), or as a `subresource`. It carries
+   * only the cookies whose `SameSite` allows that; the answer to a window's navigation sets every cookie, the one to a
+   * subresource only those the like request would carry (`broker-token-alone.ts`).
+   */
+  readonly hostCrossSite?: 'navigation' | 'post_navigation' | 'subresource'
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string
@@ -446,8 +453,9 @@ interface BrokerExchangeMetadata extends Partial<BrokerWireCustody> {
   /** Present when the returned hop is an expiry sent under a superseded persona credential generation (never retried). */
   evidenceInvalid?: 'stale_generation'
   /**
-   * `true` only: a fork refused the persona after a redirected write, and nothing shows it was signed in there. The
-   * answer stands, but it is session loss, never a role denial (`sessionExpiredOf`).
+   * `true` only: a fork refused the persona after a write that may have ended its session, or the app refused a request
+   * from another site that left out a cookie of the login; nothing shows the persona was signed in. The answer stands, but
+   * it is session loss, never a role denial (`sessionExpiredOf`).
    */
   readonly sessionDoubt?: true
   /**

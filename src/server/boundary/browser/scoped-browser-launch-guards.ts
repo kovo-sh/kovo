@@ -183,7 +183,7 @@ export async function installScopedBrowserEgressGuards(
       },
       dial:
         scope()?.requestGuard.kind === 'unguarded'
-          ? { kind: 'open', reason: 'the visit judges no request' }
+          ? { kind: 'unjudged', permits: socket.permits }
           : { kind: 'permitted', permits: socket.permits },
     },
   })

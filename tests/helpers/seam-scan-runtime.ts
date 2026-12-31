@@ -65,6 +65,8 @@ export interface SeamScanPersonaWire {
   readonly privilege?: InProcessPersonaConfig['privilege']
   /** The operator-declared identity a static credential stands for; absent = the host attests none. */
   readonly principalIdentifier?: string
+  /** The page the persona's sign-in is checked on (`--verify-path`); absent = none. */
+  readonly verifyPath?: string
   /** Grid privilege tier (default `mid`); the prove host reads only `tenant` + `role`. */
   readonly privilegeTier?: InProcessPersonaConfig['privilegeTier']
 }
@@ -191,6 +193,7 @@ function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaC
     ...(wire.principalIdentifier !== undefined
       ? { principalIdentifier: wire.principalIdentifier }
       : {}),
+    ...(wire.verifyPath !== undefined ? { verifyPath: wire.verifyPath } : {}),
   } as const
   if (cookies.length > 0)
     return {

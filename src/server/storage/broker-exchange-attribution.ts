@@ -6,12 +6,14 @@
  * attested worker / auth-generation / probe-lease attribution of the hop that produced it. Attribution fields are
  * NULL whenever the recording hop did not attest them (legacy rows, replay transcripts), never guessed. `forkId` names
  * the state universe the hop ran against (`core/ids/exchange-universe.ts`): a lab fork's id, or the live target's.
+ * `exchangeKind` marks a request the host sent for its own use (`core/ids/host-exchange-kind.ts`).
  *
  * The same column set drives the drizzle table (`schema.ts`) and the idempotent `ALTER TABLE` repair applied on
  * every store open (`store-facade-startup.ts`), so fresh and pre-C47 databases converge on one shape.
  */
 import type { DatabaseSync } from 'node:sqlite'
 import { integer, text } from 'drizzle-orm/sqlite-core'
+import { HOST_EXCHANGE_KINDS, type HostExchangeKind } from '../core/ids/host-exchange-kind.ts'
 
 /** Probe-isolation lease the hop held: `shared` (read-parallel) or `exclusive` (origin-mutating, serialized). */
 const EXCHANGE_LEASE_MODES = ['shared', 'exclusive'] as const
@@ -25,6 +27,7 @@ export interface BrokerExchangeAttribution {
   readonly lockWaitMs?: number
   readonly originMutationEpoch?: number
   readonly forkId?: string
+  readonly exchangeKind?: HostExchangeKind
 }
 
 /** Drizzle columns spread into `brokerExchanges` (all nullable: legacy rows predate attribution). */
@@ -37,6 +40,7 @@ export function brokerExchangeAttributionColumns() {
     lockWaitMs: integer('lock_wait_ms'),
     originMutationEpoch: integer('origin_mutation_epoch'),
     forkId: text('fork_id'),
+    exchangeKind: text('exchange_kind').$type<HostExchangeKind>(),
   }
 }
 
@@ -52,6 +56,7 @@ export const BROKER_EXCHANGE_ATTRIBUTION_DDL: readonly (readonly [
   ['lock_wait_ms', 'INTEGER'],
   ['origin_mutation_epoch', 'INTEGER'],
   ['fork_id', 'TEXT'],
+  ['exchange_kind', 'TEXT'],
 ]
 
 interface BrokerExchangeAttributionRow {
@@ -61,6 +66,7 @@ interface BrokerExchangeAttributionRow {
   lockWaitMs: number | null
   originMutationEpoch: number | null
   forkId: string | null
+  exchangeKind: HostExchangeKind | null
 }
 
 function attestedCount(field: string, value: number | undefined): number | null {
@@ -80,6 +86,12 @@ export function brokerExchangeAttributionRow(
   if (leaseMode !== null && !EXCHANGE_LEASE_MODES.includes(leaseMode)) {
     throw new TypeError(`broker exchange attribution: unknown leaseMode '${String(leaseMode)}'`)
   }
+  const exchangeKind = input?.exchangeKind ?? null
+  if (exchangeKind !== null && !HOST_EXCHANGE_KINDS.includes(exchangeKind)) {
+    throw new TypeError(
+      `broker exchange attribution: unknown exchangeKind '${String(exchangeKind)}'`,
+    )
+  }
   return {
     workerId,
     authGeneration: attestedCount('authGeneration', input?.authGeneration),
@@ -87,6 +99,7 @@ export function brokerExchangeAttributionRow(
     lockWaitMs: attestedCount('lockWaitMs', input?.lockWaitMs),
     originMutationEpoch: attestedCount('originMutationEpoch', input?.originMutationEpoch),
     forkId: input?.forkId?.trim() || null,
+    exchangeKind,
   }
 }
 

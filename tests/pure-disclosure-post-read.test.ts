@@ -5,7 +5,8 @@
  *   - TP: the same search still convicts where reads of the record are restricted;
  *   - TWIN: a `POST` with any other live effect stays a write, and still convicts on a write restriction;
  *   - TWIN: so does a write that answers with the record it changed, where a DB sensor attests the change or the request
- *     itself says that it writes, and one whose disclosure only a later read or a delivery shows.
+ *     itself says that it writes, and one whose disclosure only a later read or a delivery shows;
+ *   - CLEAN: a persisted GraphQL operation never says that it writes, since nobody read its document.
  * SYNTHETIC capsules on a generic app.
  */
 import assert from 'node:assert/strict'
@@ -236,6 +237,55 @@ describe('a write that answers with the record it changed, and no owner read bes
       assert.equal(review.effect.kind, 'disclosure')
       assert.deepEqual(review.premise.operation, READ)
       assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected')
+    }
+  })
+})
+
+describe('a GraphQL POST says that it writes only through a mutation document the host read', () => {
+  const graphql = (sent: unknown) =>
+    planted(fact('probe', 2, 'member', ['POST', '/graphql'], sent, { data: { notes: [RECORD] } }))
+  const byId = (sha256Hash: string) => ({
+    variables: { q: 'plan' },
+    extensions: { persistedQuery: { version: 1, sha256Hash } },
+  })
+  const HASHED = byId('a'.repeat(64))
+  const MUTATION = { query: 'mutation { closeNotes { id memo } }' }
+  const UNREAD = {
+    'sha256 id': HASHED,
+    'text id': byId('notes-search-v1'),
+    'ill-formed id': byId('notes-\ud800'),
+    'named operation': { operationName: 'SearchNotes', variables: { q: 'plan' } },
+    'batch of persisted operations': [HASHED, byId('notes-search-v1')],
+    'persisted operation beside a query': [HASHED, { query: '{ notes { id memo } }' }],
+    subscription: { query: 'subscription { notes { id memo } }' },
+  }
+
+  test('clean twin: one that only discloses is a read, and no write restriction convicts', () => {
+    for (const [name, sent] of Object.entries(UNREAD)) {
+      const review = reviewOf(graphql(sent))
+      assert.equal(review.effect.kind, 'disclosure', name)
+      assert.deepEqual(review.premise.operation, READ, name)
+      assert.ok(!offeredBasesOf(review.premise).includes(WRITE_RESTRICTED), name)
+      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'fact_rejected', name)
+      assert.equal(convict(review, READ_RESTRICTED).kind, 'parsed', name)
+    }
+  })
+
+  test('TP: a change the DB sensor attests makes a persisted operation a write', () => {
+    for (const [name, sent] of Object.entries(UNREAD)) {
+      const review = reviewOf(graphql(sent), SENSOR_SAW_MUTATION)
+      assert.equal(review.effect.kind, 'state_delta', name)
+      assert.deepEqual(review.premise.operation, WRITE, name)
+      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed', name)
+    }
+  })
+
+  test('TP: with no sensor, a mutation document still states the write, alone or in a batch', () => {
+    for (const sent of [MUTATION, { ...HASHED, ...MUTATION }, [HASHED, MUTATION]]) {
+      const review = reviewOf(graphql(sent))
+      assert.equal(review.effect.kind, 'disclosure')
+      assert.deepEqual(review.premise.operation, WRITE)
+      assert.equal(convict(review, WRITE_RESTRICTED).kind, 'parsed')
     }
   })
 })

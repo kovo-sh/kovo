@@ -5,6 +5,7 @@ import type {
   PersonaLifecycle,
   PersonaLoginConfig,
   PersonaPlantedRow,
+  PersonaSavedRequest,
   PersonaPrivilege,
 } from '../../../domain.ts'
 import type { SignInHeaderCustody } from './custody-manifest-schema.ts'
@@ -167,6 +168,10 @@ export interface ResolvedPersona {
   headerName: string | null
   loginConfig?: VaultLoginConfig | null
   livenessCalibration?: BrowserLivenessCalibration
+  /** The path the operator checks this persona's sign-in on; absent = none (a login persona's is in `loginConfig`). */
+  verifyPath?: string
+  /** The request saved when a sign-in check passed on it; absent = none. */
+  verifyRequest?: PersonaSavedRequest
   /**
    * Login-capture custody (`deriveObservedAuthCustodyFacts` input): a captured browser bundle's manifest, else the
    * host credential login's minted-session manifest. Absent = no login capture proved any minter.

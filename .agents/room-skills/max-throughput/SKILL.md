@@ -3,12 +3,12 @@ name: max-throughput
 description: >-
   Use when the operator asks to go faster, parallelize harder, or offload
   compute: load-aware placement on the local + kovo-worker pool, the 4-rung
-  verification ladder, the Continuous AIMD Feeder, and 4-track cluster
+  verification ladder, the continuous backlog drainer, and 4-track cluster
   saturation — never relaxing `0` FP, no-heuristic, or structured-evidence
   guardrails.
 ---
 
-# Max-Throughput Skill — Compute Pool, Fast Inner Loop, Continuous AIMD Feeder
+# Max-Throughput Skill — Compute Pool, Fast Inner Loop, Continuous Backlog Drainer
 
 Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manager/SKILL.md`](../room-manager/SKILL.md). Tells you **where** work runs and **how wide** — never overrides `AGENTS.md`, R3-05, the [5-tier routing ladder](../room-manager/rules/routing-ladder.md), or `0.0%` clean-twin FP.
 
@@ -25,9 +25,9 @@ Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manage
 
 Follow the canonical 4-rung ladder in [`.agents/rules/test-ladder.md`](../../rules/test-ladder.md); never jump up a rung a lower rung can prove.
 
-## 3. Continuous AIMD Feeder
+## 3. Continuous Backlog Drainer
 
-- **Standing policy (locked):** feed continuously via `node scripts/recall-feeder.mjs run` against `pool-scheduler.mjs status` utilization; no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks and the 4 standing velocity primitives: [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives-continuous-aimd-feeder).
+- **Standing policy (locked):** feed continuously through the coord backlog: `node scripts/coord-backlog.mts add` queues work, and the drainer daemon (`scripts/coord-backlog-drainer.mts --daemon`, user unit `kovo-coord-backlog-drainer`) dispatches it as live pool headroom allows; no wave barriers ([`parallelism-and-merging.md`](../room-manager/rules/parallelism-and-merging.md#sprint-velocity-defaults) item 5); queue checks and the 4 standing velocity primitives: [`reference.md` §2](reference.md#2-the-4-standing-velocity-primitives).
 
 ## 4. Autonomous Opus bug-hunt & `kovo.sqlite` forensics factory
 

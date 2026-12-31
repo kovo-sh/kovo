@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { markerCookiesOf } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
@@ -20,6 +21,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
@@ -105,11 +107,23 @@ function pageOf(
   } as unknown as Grant
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
-  /** Send one request; `origin`: the page's (`null`: none, a request of the app to itself). */
-  const send = async (path: string, origin: string | null, as = 'viewer', method = 'GET') => {
+  /**
+   * Send one request; `origin`: the page's (`null`: none, a request of the app to itself); `cookie`: what Chromium showed.
+   */
+  const send = async (
+    path: string,
+    origin: string | null,
+    as = 'viewer',
+    method = 'GET',
+    cookie?: string,
+  ) => {
     let status = 0
     let speaker: string | null | undefined
-    const headers = { authorization: 'Bearer page-token', ...(origin === null ? {} : { origin }) }
+    const headers = {
+      authorization: 'Bearer page-token',
+      ...(origin === null ? {} : { origin }),
+      ...(cookie === undefined ? {} : { cookie }),
+    }
     const route: WireTapRoute = {
       request: () => ({
         ...{ url: () => `${target}${path}`, method: () => method, headers: () => headers },
@@ -226,6 +240,33 @@ test("a page with a jar of its own sends its own login's token, and its jar stay
   assert.deepEqual(free, { status: 200, speaker: 'viewer', ledger: 'viewer' })
 })
 
+test('the header a persona declares as its credential speaks for it, whatever its name', async t => {
+  // Elsewhere a header of this name selects a tenant and signs nobody in.
+  const keys: unknown[] = []
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const permits = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' }
+    if (req.method !== 'OPTIONS')
+      keys.push([req.headers['x-tenant-id'], req.headers['x-region'], req.headers.cookie])
+    res.writeHead(200, permits).end('ok')
+  })
+  const routingHeaders = custodyHeaderMap({ 'X-Region': 'eu-1' })
+  const declared = {
+    authKind: 'header',
+    headerName: 'X-Tenant-Id',
+    secret: 'tenantPass42',
+  } as const
+  const byHeader = pageOf(t, origin, { ...declared, session: null, routingHeaders })
+  assert.equal((await byHeader.send('/items', PAGE)).speaker, 'viewer')
+  // Clean twin: with the credential in a cookie, the header beside it names a region and nobody.
+  const cookie = { authKind: 'cookie', headerName: 'Cookie', secret: cookieOf(1) } as const
+  const byCookie = pageOf(t, origin, { ...cookie, session: null, routingHeaders })
+  assert.equal((await byCookie.send('/items', PAGE)).speaker, null)
+  assert.deepEqual(keys, [
+    ['tenantPass42', 'eu-1', undefined],
+    [undefined, undefined, undefined],
+  ])
+})
+
 test("the broker's own read before such a write carries no cookie either", async t => {
   const { origin, arrivals } = await app(t, ({ url, authorization }, res) => {
     const id = authorization === tokenOf(1) ? 3 : 2
@@ -252,7 +293,41 @@ test('a request that fails on the wire is listed as whoever it was sent for', as
   assert.equal((await page.send('/items', PAGE)).ledger, null)
 })
 
-test('neither a proof script nor an agent request reaches the field', async () => {
+for (const [sameSite, rides] of [
+  ['Lax', false],
+  ['Strict', false],
+  ['None', true],
+] as const)
+  test(`a request from another site is listed as whoever it was sent for: a ${sameSite} session`, async t => {
+    for (const breaks of [false, true]) {
+      const cookies: (string | undefined)[] = []
+      const { origin } = await listenDisposable(t, (req, res) => {
+        const permits = {
+          'access-control-allow-origin': PAGE,
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-credentials': 'true',
+        }
+        if (req.method !== 'OPTIONS') cookies.push(req.headers.cookie)
+        if (req.method !== 'OPTIONS' && breaks) return void res.destroy()
+        res.writeHead(200, permits).end('ok')
+      })
+      const [name, value] = cookieOf(1).split('=') as [string, string]
+      const held = {
+        ...{ name, value, domain: '127.0.0.1', path: '/', sameSite, issuedSameSite: sameSite },
+        ...(rides ? { secure: true } : {}),
+      }
+      const session = { ...sessionOf(1), bundle: { cookies: [held], headers: {} } }
+      const page = pageOf(t, origin, { session } as unknown as Partial<ResolvedPersona>)
+      const marker = markerCookiesOf('127.0.0.1').find(m => m.sameSite === 'None')!
+      const shown = `${marker.name}=${marker.value}`
+      const got = await page.send('/items', PAGE, 'viewer', 'GET', shown)
+      const who = rides ? 'viewer' : null
+      assert.deepEqual([cookies.at(-1), got.ledger], [rides ? cookieOf(1) : undefined, who])
+      if (!breaks) assert.deepEqual([got.status, got.speaker], [200, who])
+    }
+  })
+
+test('neither a proof script nor an agent request reaches the fields', async () => {
   const sent: ProveHopRequest[] = []
   const core = buildProveHostCore({
     ...proveHostTestPorts(),
@@ -270,19 +345,21 @@ test('neither a proof script nor an agent request reaches the field', async () =
     [],
     ...([PROOF_ROUND_IO, null] as const),
   )
-  const script = { url: '/items', method: 'GET', hostTokenAlone: true }
+  const hostFields = { hostTokenAlone: true, hostCrossSite: 'subresource' } as const
+  const script = { url: '/items', method: 'GET', ...hostFields }
   const prepared = await prepareExchange(core, state, 'viewer', script, false)
   await dispatchPreparedExchange(core, state, prepared)
   assert.equal(sent.length, 1)
-  assert.ok(!('hostTokenAlone' in sent[0]!), 'the prove host copies the fields it knows')
+  for (const field of Object.keys(hostFields))
+    assert.ok(!(field in sent[0]!), 'the prove host copies the fields it knows')
 
   // The one map of a script's and an agent's request onto the broker's.
-  const asked: Parameters<typeof toBrokerRequest>[1] & { hostTokenAlone: true } = {
-    ...{ origin: 'https://app-a.example', method: 'GET', path: '/items', hostTokenAlone: true },
+  const asked: Parameters<typeof toBrokerRequest>[1] & typeof hostFields = {
+    ...{ origin: 'https://app-a.example', method: 'GET', path: '/items', ...hostFields },
     ...{ headers: {}, hopCustody: 'isolated_prove', round: { kind: 'no_round', reason: 'test' } },
   }
   const engine = { run: { id: 'r' }, grant: { personas: new Map() }, secrets: [] } as never
   const { brokerReq } = toBrokerRequest(engine, asked, () => {})
   assert.equal(brokerReq.pathAndQuery, '/items')
-  assert.ok(!('hostTokenAlone' in brokerReq))
+  for (const field of Object.keys(hostFields)) assert.ok(!(field in brokerReq))
 })

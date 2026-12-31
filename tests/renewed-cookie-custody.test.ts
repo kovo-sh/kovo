@@ -13,6 +13,7 @@
  * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it, type TestContext } from 'node:test'
 import {
@@ -35,10 +36,19 @@ import {
   sealWireAuthCustody,
   sharesSealedLineage,
 } from '../src/server/kernel/support/evidence-binding-types.ts'
-import { renewalBasisOf } from '../src/server/kernel/oracles/field-scope-rls.ts'
+import {
+  evaluateFieldScopeRls,
+  type FieldScopeRlsClaim,
+  renewalBasisOf,
+} from '../src/server/kernel/oracles/field-scope-rls.ts'
+import { IDENTITY_BASELINE_FAILED_EVENT } from '../src/server/boundary/transport/broker-identity-baseline.ts'
 import { personaRequestOf } from '../src/server/boundary/transport/renewed-cookie-lineage.ts'
 import type { CookieSlotScope } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import { attestedActorStateOf } from '../src/server/kernel/support/attested-actor.ts'
+import { eq } from 'drizzle-orm'
+import type { Store } from '../src/server/store.ts'
+import * as tables from '../src/server/storage/schema.ts'
+import { scanExchangesOf } from '../src/server/storage/repos/run-coverage-reads.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -304,42 +314,64 @@ await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
 // ---- rolling session middleware ----
 
 type RollingVariant = 'vulnerable' | 'clean' | 'signed_out_hole' | 'visitor_on_404' | 'cut_line'
+/** `/api/me` as the app answers `user`, or a visitor (`null`: a `401`; a number: that status); `hit` counts its answers. */
+type WhoAmI = (user: 'alice' | 'bob' | null, hit: number) => object | number | null
+interface RollingOptions {
+  readonly me: WhoAmI
+  /** The page the operator checks each persona's sign-in on; `null`: none was named. */
+  readonly verifyPath: string | null
+  /** A second credential each persona holds, which the app takes just as well. */
+  readonly second: 'cookie' | 'bearer' | null
+}
+const byId: WhoAmI = user => (user === null ? null : { id: `user-${user}`, name: user })
+const ROLLING: RollingOptions = { me: byId, verifyPath: '/api/me', second: null }
+const SECOND = { alice: 'second-alice-51be07d2c4', bob: 'second-bob-c80f4e93a6' } as const
 const PAD = 'k'.repeat(3_600)
 
 /**
  * Rolling-session middleware with three common habits at once, on every response: it clears the spare chunk cookies
  * nobody holds, re-issues a 3,600-character encrypted session cookie, and does so on a `404` as well. A record that is
  * not the caller's is a `404`; `/api/me` answers by caller. `visitor_on_404`: the safe app whose `404` ends the session
- * and hands out a visitor cookie, beside a list any cookie holder may read.
+ * and hands out a visitor cookie, beside a list any cookie holder may read. Each member's `theme` cookie never changes
+ * and is set beside the session.
  */
-function rollingApp(variant: RollingVariant) {
-  const sessions = new Map<string, string | null>([
+function rollingApp(variant: RollingVariant, { me }: RollingOptions) {
+  type User = 'alice' | 'bob'
+  const sessions = new Map<string, User | null>([
     [VAULT.alice, 'alice'],
     [VAULT.bob, 'bob'],
   ])
   const docs: { id: string; owner: string; notes: string }[] = []
-  const wire: (Wire & { readonly status: number })[] = []
+  const wire: (Wire & { status: number; cookie: string; bearer: string | null })[] = []
   let issued = 0
+  let asked = 0
   const handler = (req: IncomingMessage, res: ServerResponse): void => {
     let raw = ''
     req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
     req.on('end', () => {
       const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
       const sid = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? null
-      const user = sid === null ? null : (sessions.get(sid) ?? null)
-      const reply = (status: number, body: unknown): void => {
-        const signsOut = variant === 'visitor_on_404' && status === 404
+      const cookie = req.headers.cookie ?? ''
+      const bearer = req.headers.authorization ?? null
+      const other = (['alice', 'bob'] as const).find(
+        u => bearer === `Bearer ${SECOND[u]}` || cookie.includes(`auth=${SECOND[u]}`),
+      )
+      const user = (sid === null ? null : sessions.get(sid)) ?? other ?? null
+      const reply = (status: number, body: unknown, leaves = false): void => {
+        const signsOut = leaves || (variant === 'visitor_on_404' && status === 404)
         const next = `renewed-${(issued += 1)}-${PAD}`
         const holder = signsOut ? null : user
         sessions.set(next, holder)
         const spare = ['sid.2', 'sid.3', 'sid.4'].map(n => `${n}=; Path=/; Max-Age=0; HttpOnly`)
         const session = `sid=${next}; Path=/; HttpOnly; Max-Age=1800`
         const renews = user !== null || variant === 'visitor_on_404'
+        // Two members with one value for any cookie read as one principal, so each has a theme of its own.
+        const theme = `theme=${user === 'bob' ? 'light' : 'dark'}; Path=/`
         const nameless = variant === 'cut_line' ? [`=${next}; Path=/`] : []
-        wire.push({ user, sid, path: `${req.method} ${pathname}`, status })
+        wire.push({ user, sid, path: `${req.method} ${pathname}`, status, cookie, bearer })
         res.writeHead(status, {
           'content-type': 'application/json',
-          'set-cookie': [...spare, ...(renews ? [session] : []), ...nameless],
+          'set-cookie': [...spare, ...(renews ? [session, theme] : []), ...nameless],
         })
         res.end(JSON.stringify(body))
       }
@@ -351,8 +383,18 @@ function rollingApp(variant: RollingVariant) {
           : reply(401, { error: 'cookie_required' })
       if (variant === 'signed_out_hole' && user === null && doc && req.method === 'GET')
         return reply(200, { id: doc.id, notes: doc.notes })
+      if (pathname === '/api/me') {
+        const body = me(user, (asked += 1))
+        if (body === null || typeof body === 'number')
+          return reply(body ?? 401, { error: 'unauthorized' })
+        return reply(200, body)
+      }
       if (user === null) return reply(401, { error: 'unauthorized' })
-      if (pathname === '/api/me') return reply(200, { id: `user-${user}`, name: user })
+      // Signs out and says so only by the visitor cookie it hands out.
+      if (pathname === '/api/leave') {
+        if (sid !== null) sessions.set(sid, null)
+        return reply(200, { ok: true }, true)
+      }
       if (pathname === '/api/docs' && req.method === 'POST') {
         const made = { id: `d${docs.length + 101}`, owner: user, notes: JSON.parse(raw).notes }
         docs.push(made)
@@ -370,34 +412,61 @@ function rollingApp(variant: RollingVariant) {
   return { handler, wire }
 }
 
-async function rollingRig(t: TestContext, variant: RollingVariant) {
-  const app = rollingApp(variant)
+async function rollingRig(
+  t: TestContext,
+  variant: RollingVariant,
+  over: Partial<RollingOptions> = {},
+) {
+  const options = { ...ROLLING, ...over }
+  const app = rollingApp(variant, options)
   const listener = await listenDisposable(t, app.handler)
   const rt = await createSeamScanRuntime({
     target: listener.origin,
     personas: {
-      alice: { tenant: 't1', role: 'member', cookies: { sid: VAULT.alice } },
-      bob: { tenant: 't2', role: 'member', cookies: { sid: VAULT.bob } },
+      alice: { tenant: 't1', role: 'member', ...rollingPersona('alice', options) },
+      bob: { tenant: 't2', role: 'member', ...rollingPersona('bob', options) },
     },
   })
   t.after(() => rt.dispose())
   return { rt, wire: app.wire }
 }
 
-const whoAmI = `await kovo.user('bob').fetch('/api/me')
-await kovo.user('alice').fetch('/api/me')
-`
-const rollingField = (identity: string): string => `${identity}${plant}
+const rollingPersona = (user: 'alice' | 'bob', { verifyPath, second }: RollingOptions) => ({
+  cookies: { sid: VAULT[user], ...(second === 'cookie' ? { auth: SECOND[user] } : {}) },
+  ...(second === 'bearer' ? { headers: { authorization: `Bearer ${SECOND[user]}` } } : {}),
+  ...(verifyPath === null ? {} : { verifyPath }),
+})
+
+/** What the host stored of a run, what a scan reader sees of it, and the identity proofs its sealed exchanges cite. */
+function hostReadsOf(rt: Awaited<ReturnType<typeof createSeamScanRuntime>>) {
+  const { swarmRuntime } = rt.cell.seam
+  const storage = rt.cell.seam.storage as Store
+  const runId = rt.cell.run.id
+  storage.flushNow()
+  const x = tables.brokerExchanges
+  const rows = storage.db
+    .select({ id: x.id, kind: x.exchangeKind, path: x.pathAndQuery, status: x.status })
+    .from(x)
+    .where(eq(x.runId, runId))
+    .all()
+  const scanned = storage.db.select({ id: x.id }).from(x).where(scanExchangesOf(storage.db, runId))
+  const proofs = rows.flatMap(({ id }) => {
+    const b = swarmRuntime?.factLog?.getExchange(id)?.wireAuthCustody?.hostPersonaBinding
+    return b?.kind === 'renewed_persona' ? (b.refusalProofs ?? []) : []
+  })
+  return { rows, scanned: scanned.all().map(({ id }) => id), proofs }
+}
+
+/** No script asks `/api/me`: only the host does, on the page the operator named. */
+const rollingField = `${plant}
 await kovo.control('beforeRead', () => kovo.user(b.id).fetch(doc))
 await kovo.probe(() => kovo.user(b.id).fetch('/api/docs'), { params: { objectId: id, fieldPath: 'notes' } })
 await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
-const rollingUniversal = `${whoAmI}${plant}
+const rollingUniversal = `${plant}
 await kovo.control(() => kovo.user(b.id).fetch(doc))
 await kovo.probe(() => kovo.user(b.id).fetch('/api/docs'))`
 /** The owner misses once, and reads its record on the cookie that miss renewed; then nobody signed in reads it. */
-const rollingSignedOut = `await kovo.user('alice').fetch('/api/me')
-await kovo.user('bob').fetch('/api/me')
-${plant.replace("await kovo.control('baseline'", "await kovo.user(a.id).fetch('/api/docs/none')\nawait kovo.control('baseline'")}
+const rollingSignedOut = `${plant.replace("await kovo.control('baseline'", "await kovo.user(a.id).fetch('/api/docs/none')\nawait kovo.control('baseline'")}
 await kovo.user('anonymous').fetch('/api/docs', { method: 'POST', json: { notes: 'draft' } })
 await kovo.user(b.id).fetch(doc)
 await kovo.probe(() => kovo.user('anonymous').fetch(doc))`
@@ -405,7 +474,7 @@ await kovo.probe(() => kovo.user('anonymous').fetch(doc))`
 describe('rolling session middleware: spare chunk clears, long cookies and renewal on a 404', () => {
   it('TP twin: field_scope_rls confirms the list leak across the refused reads', async t => {
     const { rt, wire } = await rollingRig(t, 'vulnerable')
-    const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField(whoAmI) })
+    const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
     assert.equal(out.confirmed, true, why(out))
     const bob = wire.filter(w => w.user === 'bob').map(w => `${w.path} ${w.status}`)
     const miss = bob.findIndex(p => p.endsWith(' 404'))
@@ -426,7 +495,7 @@ describe('rolling session middleware: spare chunk clears, long cookies and renew
   it('clean twin: neither oracle finds anything', async t => {
     const { rt } = await rollingRig(t, 'clean')
     for (const run of [
-      { ...FIELD, script: rollingField(whoAmI) },
+      { ...FIELD, script: rollingField },
       { oracle: 'universal', script: rollingUniversal },
       { oracle: 'universal', script: rollingSignedOut },
     ]) {
@@ -437,21 +506,138 @@ describe('rolling session middleware: spare chunk clears, long cookies and renew
   })
   it('clean twin: a 404 that hands out a visitor cookie never speaks for the persona', async t => {
     const { rt, wire } = await rollingRig(t, 'visitor_on_404')
-    const field = await rt.kernel.runProofScript({ ...FIELD, script: rollingField(whoAmI) })
+    const field = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
     assert.equal(field.confirmed, false, why(field))
     assert.equal(field.reasonCode, 'anon_public_veto', why(field))
     assert.ok(wire.some(w => w.user === null && w.path === 'GET /api/me' && w.sid !== null))
     const any = await rt.kernel.runProofScript({ oracle: 'universal', script: rollingUniversal })
     assert.equal(any.confirmed, false, why(any))
   })
-  it('without an identity path, or with an unreadable Set-Cookie, the leak stays unconfirmed', async t => {
-    for (const [variant, identity] of [
-      ['vulnerable', ''],
-      ['cut_line', whoAmI],
-    ] as const) {
-      const { rt } = await rollingRig(t, variant)
-      const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField(identity) })
+  const shapes: readonly (readonly [string, WhoAmI])[] = [
+    [
+      'userId, organizationId and role',
+      u => u && { userId: `u-${u}`, organizationId: `o-${u}`, role: u },
+    ],
+    ['an email alone', u => u && { email: `${u}@app-a.example` }],
+    [
+      'a nested subject beside a nonce',
+      (u, n) => u && { data: { me: { sub: `s-${u}` } }, nonce: `n-${n}` },
+    ],
+  ]
+  for (const [name, me] of shapes)
+    it(`the host proves the cookie by ${name}: the leak confirms and cites the read, the fixed app stays clean`, async t => {
+      const { rt, wire } = await rollingRig(t, 'vulnerable', { me })
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+      assert.equal(out.confirmed, true, why(out))
+      const read = hostReadsOf(rt)
+      const kinds = new Set(read.rows.map(r => r.kind))
+      assert.deepEqual([...kinds].sort(), ['host_identity_read', 'host_renewal_proof', null])
+      assert.ok(read.rows.every(r => (r.kind === null) !== (r.path === '/api/me')))
+      assert.deepEqual(
+        new Set(read.scanned),
+        new Set(read.rows.flatMap(r => (r.kind ? [] : [r.id]))),
+      )
+      // The witness itself cites the stored read that proved its cookie.
+      const cited = read.proofs.map(p => read.rows.find(r => r.id === p.proofExchangeId)?.kind)
+      assert.ok(
+        cited.length > 0 && cited.every(kind => kind === 'host_renewal_proof'),
+        String(cited),
+      )
+      // A proof hop carries the one cookie it asks about; every other bob hop after the first carries the theme too.
+      const asked = wire.filter(w => w.path === 'GET /api/me' && w.user === 'bob')
+      assert.ok(asked.some(w => w.sid !== null && !w.cookie.includes('theme=')))
+      assert.ok(wire.some(w => w.path === 'GET /api/docs' && w.cookie.includes('theme=light')))
+      const fixed = await rollingRig(t, 'clean', { me })
+      const safe = await fixed.rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+      assert.equal(safe.confirmed, false, why(safe))
+    })
+  it('asks every caller once, in turns, before the first request of the script', async t => {
+    const { rt, wire } = await rollingRig(t, 'vulnerable')
+    await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+    const users = wire.slice(0, 6).map(w => `${w.path} ${w.user}`)
+    const round = ['alice', 'bob', null].map(u => `GET /api/me ${u}`)
+    assert.deepEqual(users, [...round, ...round])
+  })
+  it('asks a visitor again with the cookie the app handed it, and keeps that cookie to that read', async t => {
+    const { rt, wire } = await rollingRig(t, 'visitor_on_404')
+    await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+    const visitors = wire.slice(0, 7).filter(w => w.user === null)
+    assert.deepEqual(
+      visitors.map(w => [w.path, w.sid === null]),
+      [
+        ['GET /api/me', true],
+        ['GET /api/me', true],
+        ['GET /api/me', false],
+      ],
+    )
+    const [handed] = visitors.map(w => w.sid).filter(sid => sid !== null)
+    assert.equal(wire.filter(w => w.sid === handed).length, 1)
+  })
+  const guests: readonly (readonly [string, WhoAmI])[] = [
+    ['a 401', byId],
+    ['a guest id', u => ({ userId: u ? `u-${u}` : 'guest-7' })],
+    ['a new guest id every time', (u, n) => ({ userId: u ? `u-${u}` : `guest-${n}` })],
+    [
+      'the same defaults as everybody',
+      u => ({ ...(u && { userId: `u-${u}` }), unread: 0, beta: false }),
+    ],
+  ]
+  for (const [name, me] of guests)
+    it(`clean twin: a 404 that signs out and hands out a visitor cookie, whose visitor gets ${name}`, async t => {
+      const { rt } = await rollingRig(t, 'visitor_on_404', { me })
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
       assert.equal(out.confirmed, false, why(out))
+      assert.deepEqual(hostReadsOf(rt).proofs, [])
+    })
+  it('a page that turned one visitor away proves nothing, and says so', async t => {
+    for (const status of [429, 503]) {
+      const me: WhoAmI = (u, n) => (u ? { userId: `u-${u}` } : n > 3 ? status : null)
+      const { rt } = await rollingRig(t, 'vulnerable', { me })
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+      assert.equal(out.confirmed, false, why(out))
+      const store = rt.cell.seam.storage as Store
+      const failed = store.db
+        .select({ kind: tables.events.kind, detail: tables.events.detail })
+        .from(tables.events)
+        .where(eq(tables.events.runId, rt.cell.run.id))
+        .all()
+        .filter(e => e.kind === IDENTITY_BASELINE_FAILED_EVENT)
+      assert.equal(failed.length, 1)
+      assert.equal(failed[0]?.detail.status, status)
+      assert.deepEqual(hostReadsOf(rt).proofs, [])
+    }
+  })
+  it('clean twin: a sign-out between the refused read and the next one ends the session', async t => {
+    const { rt } = await rollingRig(t, 'visitor_on_404')
+    const leave = "await kovo.user(b.id).fetch('/api/leave', { method: 'POST' })\nawait kovo.probe("
+    const script = rollingField.replace('await kovo.probe(', leave)
+    assert.notEqual(script, rollingField)
+    const out = await rt.kernel.runProofScript({ ...FIELD, script })
+    assert.equal(out.confirmed, false, why(out))
+    assert.deepEqual(hostReadsOf(rt).proofs, [])
+  })
+  for (const second of ['cookie', 'bearer'] as const)
+    it(`clean twin: a second ${second} credential never speaks for the visitor cookie beside it`, async t => {
+      const { rt, wire } = await rollingRig(t, 'visitor_on_404', { second })
+      const script = `${rollingField}\nawait kovo.user(b.id).fetch('/api/docs')`
+      await rt.kernel.runProofScript({ ...FIELD, script })
+      const read = hostReadsOf(rt)
+      const answers = read.rows.filter(r => r.kind === 'host_renewal_proof').map(r => r.status)
+      assert.ok(answers.length > 0 && answers.every(status => status === 401), String(answers))
+      assert.deepEqual(read.proofs, [])
+      const alone = wire.filter(w => w.path === 'GET /api/me' && w.status === 401 && w.sid !== null)
+      assert.ok(alone.some(w => w.bearer === null && !w.cookie.includes('auth=')))
+    })
+  it('without an identity path, or with an unreadable Set-Cookie, the leak stays unconfirmed', async t => {
+    for (const [variant, verifyPath] of [
+      ['vulnerable', null],
+      ['vulnerable', '/api/missing'],
+      ['cut_line', '/api/me'],
+    ] as const) {
+      const { rt, wire } = await rollingRig(t, variant, { verifyPath })
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
+      assert.equal(out.confirmed, false, `${variant} ${verifyPath}: ${why(out)}`)
+      if (verifyPath === null) assert.ok(wire.every(w => w.path !== 'GET /api/me'))
     }
   })
 })
@@ -1016,6 +1202,40 @@ describe('renewed cookie lineage in broker custody', () => {
     hop({ ...peer, vault: { sid: ROOT }, cookies: { sid: ROOT }, setCookie: ['sid=p1'] })
     assert.equal(kind({ ...peer, vault: { sid: ROOT }, cookies: { sid: 'p1' } }), 'unbound')
   })
+  it('a jar cloned from the one that attested a renewal goes on with it; no other jar does', () => {
+    const { custody, hop, kind } = broker()
+    const ledger = custody.renewed(RUN)
+    const [r1, r2] = [custody.bind(RUN, 'r1'), custody.bind(RUN, 'r2')]
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
+    ledger.inheritCloned('peer_b', 'jar-a', 'jar-peer', [r1])
+    ledger.inheritCloned('member_a', 'jar-z', 'jar-a3', [r1])
+    ledger.inheritCloned('member_a', 'jar-a', 'jar-round', [r1])
+    const round = { jarId: 'jar-round' }
+    const renewed = hop({ ...round, cookies: { sid: 'r1' }, setCookie: ['sid=r2; Path=/'] })
+    assert.equal(renewed.sealed().hostPersonaBinding.kind, 'renewed_persona')
+    assert.equal(kind({ ...round, cookies: { sid: 'r2' } }), 'renewed_persona')
+    for (const jarId of ['jar-a2', 'jar-a3'])
+      assert.equal(kind({ jarId, cookies: { sid: 'r1' } }), 'unbound', jarId)
+    assert.equal(kind({ cookies: { sid: 'r2' } }), 'unbound', 'nothing flows back')
+    // The session ended in one jar: it ended in all of them, and no clone revives it.
+    hop({ ...round, cookies: { sid: 'r2' }, setCookie: ['sid=; Max-Age=0; Path=/'] })
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound')
+    ledger.inheritCloned('member_a', 'jar-round', 'jar-late', [r1, r2])
+    assert.equal(kind({ jarId: 'jar-late', cookies: { sid: 'r2' } }), 'unbound')
+  })
+  it('a clone inherits no unproven cookie and nothing another party was seen with', () => {
+    const { custody, hop, kind } = broker()
+    const ledger = custody.renewed(RUN)
+    hop({ cookies: { sid: ROOT }, status: 404, setCookie: ['sid=p1; Path=/'] })
+    ledger.inheritCloned('member_a', 'jar-a', 'jar-round', [custody.bind(RUN, 'p1')])
+    assert.equal(kind({ jarId: 'jar-round', cookies: { sid: 'p1' } }), 'unbound')
+    const other = broker()
+    other.hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
+    other.hop({ persona: null, cookies: { sid: 'r1' } })
+    const seen = other.custody.bind(RUN, 'r1')
+    other.custody.renewed(RUN).inheritCloned('member_a', 'jar-a', 'jar-round', [seen])
+    assert.equal(other.kind({ jarId: 'jar-round', cookies: { sid: 'r1' } }), 'unbound')
+  })
   it('refusal 7: another origin, or a cookie name the vault credential does not hold', () => {
     const { hop, kind } = broker()
     hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1', 'visit=x1'] })
@@ -1103,15 +1323,20 @@ describe('session cookies minted by a refused read', () => {
       assert.equal(asked.sealed().hostPersonaBinding.kind, 'unbound')
       const sent = asked.wire.wireCredentialAtoms
       const token = { ...sent[0]!, carrier: 'header', name: 'authorization' } as const
-      assert.equal(ledger.prove(store, [...sent, token]), false, 'beside a token')
-      assert.equal(ledger.prove(store, []), false)
-      assert.equal(ledger.prove({ ...store, jarId: 'jar-b' }, sent), false, 'another jar')
-      assert.equal(ledger.prove(store, sent), true)
+      assert.equal(ledger.prove(store, [...sent, token], 'x-1'), false, 'beside a token')
+      assert.equal(ledger.prove(store, [], 'x-1'), false)
+      assert.equal(ledger.prove({ ...store, jarId: 'jar-b' }, sent, 'x-1'), false, 'another jar')
+      const proofExchangeId = status === 403 ? 'x-1' : null
+      assert.equal(ledger.prove(store, sent, proofExchangeId), true)
       assert.equal(ledger.unprovenOn(store), null)
       const next = hop({ cookies: { sid: 'p2' }, setCookie: ['sid=p3; Path=/'] }).sealed()
       const { hostPersonaBinding: b } = next
       assert.deepEqual(b.kind === 'renewed_persona' && b.refusalProofs, [
-        { name: 'sid', valueHmac: custody.bind(RUN, 'p2'), mintedHmac: custody.bind(RUN, 'p1') },
+        {
+          ...{ name: 'sid', valueHmac: custody.bind(RUN, 'p2') },
+          mintedHmac: custody.bind(RUN, 'p1'),
+          ...(proofExchangeId === null ? {} : { proofExchangeId }),
+        },
       ])
       const later = hop({ cookies: { sid: 'p3' } }).sealed().hostPersonaBinding
       assert.equal(later.kind, 'renewed_persona')
@@ -1205,6 +1430,7 @@ describe('session cookies minted by a refused read', () => {
 
 // ---- kernel seal ----
 
+const ROUND3 = 'r305-renewed-cookie-round3-proof-exchange-tp'
 const h = (s: string) => s as WireBindingHmac
 const renewedCustody = (over: Partial<HostWireAuthCustody> = {}): HostWireAuthCustody => ({
   wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: h('hm-r1') }],
@@ -1305,6 +1531,9 @@ describe('the kernel reads a renewed session through one helper', () => {
       { cookieScopes: undefined },
       { refusalProofs: 'yes' },
       { refusalProofs: [{ name: 'sid', valueHmac: 'hm-r1' }] },
+      ...[' ', null, 7].map(proofExchangeId => ({
+        refusalProofs: [{ name: 'sid', valueHmac: 'hm-r1', mintedHmac: 'hm-r0', proofExchangeId }],
+      })),
       { refusalProofs: [{ name: 'sid', valueHmac: 'hm-off-wire', mintedHmac: 'hm-r0' }] },
     ]) {
       const custody = { ...renewedCustody(), hostPersonaBinding: { ...base, ...over } } as never
@@ -1315,6 +1544,24 @@ describe('the kernel reads a renewed session through one helper', () => {
     ]
     const custody = renewedCustody({ wireCredentialAtoms })
     assert.equal(sealWireAuthCustody({ kind: 'projected', custody }), null, 'not a cookie')
+  })
+  it('a proof that cites its stored read confirms; one that names a blank exchange seals nothing', () => {
+    const url = new URL(`./parity/corpus/${ROUND3}.json`, import.meta.url)
+    const { fieldScopePins } = JSON.parse(readFileSync(url, 'utf8')) as {
+      readonly fieldScopePins: readonly {
+        readonly side: 'fp' | 'tp'
+        readonly expectedRejectedBy?: string
+        readonly input: Parameters<typeof buildEvidenceFactGraph>[0] & {
+          readonly claim: FieldScopeRlsClaim
+        }
+      }[]
+    }
+    assert.deepEqual(fieldScopePins.map(p => p.side).sort(), ['fp', 'tp'])
+    for (const { side, expectedRejectedBy, input } of fieldScopePins) {
+      const v = evaluateFieldScopeRls({ graph: buildEvidenceFactGraph(input), claim: input.claim })
+      assert.equal(v.confirmed, side === 'tp', v.reason)
+      if (side === 'fp') assert.equal(v.rejectedBy, expectedRejectedBy, v.reason)
+    }
   })
   it('two renewals of one vault session read as one session; another root or persona does not', () => {
     const session = (atom: string, root: string, personaHandle = 'member_a') =>

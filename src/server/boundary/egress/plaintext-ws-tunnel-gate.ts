@@ -7,6 +7,7 @@
  *   a declared body, TLS bytes) is refused with no byte forwarded.
  * - `Sec-WebSocket-Extensions` is dropped from the upgrade, so no compressed frame can be negotiated; a `101` that names
  *   one anyway, or a subprotocol nobody offered, is no upgrade.
+ * - The host's own marker cookies are taken out of its `Cookie`, which is otherwise forwarded as it came.
  * - Client bytes sent early are held until the target answers `101` with the `Sec-WebSocket-Accept` of this key; a target
  *   that never upgraded gets no further client byte.
  * - A data message is judged whole, after its fragments are joined, and only then are its frames forwarded unchanged. A
@@ -25,6 +26,7 @@ import {
   type WsSocketProtocol,
 } from '../../protocol/ws-client-message-proof.ts'
 import type { LoopbackForwardHop } from './gateway-types.ts'
+import { withoutHostMarkers } from './host-marker-cookies.ts'
 import {
   BLOCK_END,
   isWebSocketKey,
@@ -70,7 +72,7 @@ interface Upgrade {
   readonly key: string
   /** The subprotocols the client offers. */
   readonly offered: readonly string[]
-  /** The upgrade as the target receives it: the client's own block without its extension offer. */
+  /** The upgrade as the target receives it: the client's own block without its extension offer and the host's cookies. */
   readonly forwarded: Buffer
 }
 
@@ -104,9 +106,14 @@ function upgradeOf(text: string, authority: string): Upgrade {
   )
     return refuse('the upgrade names another host than the tunnel')
   const [requestLine, ...lines] = text.split('\r\n')
-  const kept = lines.filter(
-    line => line.slice(0, line.indexOf(':')).toLowerCase() !== 'sec-websocket-extensions',
-  )
+  const kept = lines.flatMap(line => {
+    const colon = line.indexOf(':')
+    const name = line.slice(0, colon).toLowerCase()
+    if (name === 'sec-websocket-extensions') return []
+    if (name !== 'cookie') return [line]
+    const cookie = withoutHostMarkers(line.slice(colon + 1).trim())
+    return cookie === null ? [] : [`${line.slice(0, colon)}: ${cookie}`]
+  })
   const forwarded = Buffer.from([requestLine, ...kept].join('\r\n') + BLOCK_END, 'latin1')
   const offered = valuesOf(block, 'sec-websocket-protocol').flatMap(v => v.split(','))
   return { url: new URL(raw), key, offered: offered.map(token => token.trim()), forwarded }
