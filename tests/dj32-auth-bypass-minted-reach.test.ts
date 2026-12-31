@@ -480,11 +480,90 @@ describe('evaluateMintedCredentialReach', () => {
   it('rejects an issuing request that may hold a valid secret, which its denied control repeats', () => {
     for (const same of [
       { requestBody: '{"user":"owner-a","password":"correct-horse-81"}' },
+      { requestBody: '{"correct-horse-81":{}}' },
+      { requestBody: '{"correct-horse-81":null}' },
+      { requestBody: '{"correct-horse-81":[]}' },
       { requestBody: 'correct-horse' },
       { pathAndQuery: `${EXCHANGE.pathAndQuery}?code=sunrise` },
       { pathAndQuery: '/fixture-a/magic/482913' },
     ])
       assert.equal(reach([denied(same), issues(same), opened(), refused()]), UNPROVEN)
+  })
+
+  it('rejects an earlier unread answer without a broker cut mark, or an issuer without credential-free custody', () => {
+    const framingCut: Hop = {
+      ...{ exchangeId: 'cfg', pathAndQuery: '/fixture-a/app.js', ...vault('owner-a', OTHER) },
+      responseHeaders: { 'content-type': 'application/javascript', 'content-length': '5000' },
+      responseBody: 'window.cfg={}',
+    }
+    const omittedBody: Hop = {
+      ...{ exchangeId: 'cfg', pathAndQuery: '/fixture-a/app.js', ...vault('owner-a', OTHER) },
+      responseBody: null,
+    }
+    assert.equal(reach([framingCut, ...round]), NOT_FRESH)
+    assert.equal(reach([omittedBody, ...round]), NOT_FRESH)
+    assert.equal(
+      reach([denied(), issues({ wireAuthCustody: null }), opened(), refused()]),
+      UNPROVEN,
+    )
+    assert.equal(reach([denied(), issues(wire(cookie)), opened(), refused()]), UNPROVEN)
+  })
+
+  it('TP twin: confirms with empty JSON object body, charset content-type, timestamps, Mongo _id, bare % and prior 204/302/4xx retries', () => {
+    const jsonUtf8 = { 'content-type': 'application/json; charset=utf-8' }
+    const noisyBody = JSON.stringify({
+      _id: '507f1f77bcf86cd799439011',
+      id: 7,
+      at: '2026-12-30T20:10:33Z',
+      note: `100% ${SEED}`,
+      notes: [SEED],
+    })
+    const retry4xx: Hop = {
+      ...{ exchangeId: 'retry', method: 'POST', pathAndQuery: '/fixture-a/notes', status: 400 },
+      ...vault('owner-a', OTHER),
+      responseHeaders: jsonUtf8,
+      responseBody: null,
+    }
+    const prg204: Hop = {
+      ...{ exchangeId: 'prg204', method: 'POST', pathAndQuery: '/fixture-a/ping', status: 204 },
+      ...vault('owner-a', OTHER),
+      responseHeaders: {},
+      responseBody: '',
+    }
+    const prg302: Hop = {
+      ...{ exchangeId: 'prg302', method: 'POST', pathAndQuery: '/fixture-a/ping', status: 302 },
+      ...vault('owner-a', OTHER),
+      responseHeaders: { location: '/fixture-a/done' },
+      responseBody: '',
+    }
+    const emptyObj = { requestHeaders: jsonUtf8, requestBody: '{}' }
+    assert.equal(
+      reach(
+        [
+          retry4xx,
+          prg204,
+          prg302,
+          denied({ ...emptyObj, responseHeaders: jsonUtf8 }),
+          issues({
+            ...emptyObj,
+            requestHeaders: { ...jsonUtf8, 'x-forwarded-for': '127.0.0.1' },
+            responseHeaders: jsonUtf8,
+          }),
+          opened({ responseHeaders: jsonUtf8, responseBody: noisyBody }),
+          refused({ responseHeaders: jsonUtf8 }),
+        ],
+        {},
+        {},
+        {
+          before: [
+            seeds({ responseHeaders: jsonUtf8 }),
+            owns({ responseHeaders: jsonUtf8, responseBody: noisyBody }),
+          ],
+          after: [peer({ responseHeaders: jsonUtf8 })],
+        },
+      ),
+      'confirmed',
+    )
   })
 
   it('rejects a read that shows no data of another user', () => {

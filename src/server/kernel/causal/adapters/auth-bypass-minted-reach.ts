@@ -38,11 +38,11 @@ import {
   foldTranscriptEntryOutcome,
   outcomeIsAuthDenial,
   outcomeIsOk,
+  outcomeIsRedirect,
 } from '../../support/typed-outcome.ts'
 import {
   isBefore,
   isReplay,
-  requestValues,
   servedContentWitness,
   type ArmEntry,
   type ContentRound,
@@ -121,20 +121,49 @@ function isBareDenial(e: ArmEntry): boolean {
   )
 }
 
+/** An anonymous issuing request with projected credential-free broker custody. */
+function isBareIssuer(e: ArmEntry): boolean {
+  const custody = custodyOf(e)
+  return (
+    e.arm.fact.canonicalActor === null &&
+    custody?.hostPersonaBinding.kind === 'unbound' &&
+    custody.livenessAblatedAtomHmac === null &&
+    custody.wireCredentialAtoms.length === 0
+  )
+}
+
 /** Every value the probe adds is a network address in a listed proxy header, which can hold no secret. */
 const addsOnlyAddresses = ({ added, probe }: ContentRound): boolean =>
   added.length > 0 &&
   added.every(c => c.plane === 'header' && isNetworkOriginHeader(c.name, c.value, probe.origin))
 
+/** A body that carries no keys or values at all: empty, or an empty JSON object (`{}`). */
+function hasEmptyBody(text: string | null): boolean {
+  if (text === null) return false
+  const trimmed = text.trim()
+  if (trimmed === '') return true
+  const wire = parseWireJsonText(trimmed)
+  return (
+    wire.kind === 'unique' &&
+    typeof wire.value === 'object' &&
+    wire.value !== null &&
+    !Array.isArray(wire.value) &&
+    Object.keys(wire.value).length === 0
+  )
+}
+
 const isDigit = (ch: string): boolean => ch >= '0' && ch <= '9'
 /**
- * The request sends no query or body value, and no path segment with two digits or more (`/magic/482913`; `/oauth2` has
- * one). A plain word on the path stays a stated limit: nothing tells it from a route name.
+ * The request sends no query parameter, no non-empty body (empty or `{}` only), and no path segment with two digits or
+ * more (`/magic/482913`; `/oauth2` has one). A plain word on the path stays a stated limit: nothing tells it from a
+ * route name.
  */
 function sendsNoSecret(e: ArmEntry): boolean {
-  const { values, whole } = requestValues(e)
-  const path = (e.step.pathAndQuery ?? '').split('?')[0]!.split('/')
-  return whole && values.size === 0 && path.every(s => [...s].filter(isDigit).length < 2)
+  const target = e.step.pathAndQuery ?? ''
+  const at = target.indexOf('?')
+  const hasQuery = at >= 0 && target.slice(at + 1) !== ''
+  const path = (at < 0 ? target : target.slice(0, at)).split('/')
+  return !hasQuery && hasEmptyBody(e.sentText) && path.every(s => [...s].filter(isDigit).length < 2)
 }
 
 /** The own-property value at `path` (`undefined`: a segment is absent). */
@@ -175,7 +204,14 @@ function ridesOnlyMinted(
 const carriesToken = (e: ArmEntry, hmac: WireBindingHmac): boolean =>
   custodyOf(e)?.wireCredentialAtoms.some(a => a.valueHmac === hmac) === true
 
-/** The hop that may have carried the token before its issuer answered, or whose cut answer cannot show that it did not. */
+/** An answer the seal could not read whole (broker cut, framing cut or omitted body), which may have served the token. */
+function isUnreadAnswer({ servedText, step }: ArmEntry): boolean {
+  if (carriesBrokerCutMark(step.responseHeaders)) return true
+  const o = foldStatus(step.status)
+  return servedText === null && (outcomeIsOk(o) || outcomeIsRedirect(o))
+}
+
+/** The hop that may have carried the token before its issuer answered, or whose unread answer cannot show that it did not. */
 function earlierSighting(round: ContentRound, hmac: WireBindingHmac): ArmEntry | undefined {
   const { p, probe: issuer, ledger, prior, unanswered } = round
   if (carriesToken(issuer, hmac)) return issuer
@@ -183,7 +219,7 @@ function earlierSighting(round: ContentRound, hmac: WireBindingHmac): ArmEntry |
     e =>
       e.exchangeId !== issuer.exchangeId &&
       !isBefore(p, issuer, e) &&
-      (carriesToken(e, hmac) || carriesBrokerCutMark(e.step.responseHeaders)),
+      (carriesToken(e, hmac) || isUnreadAnswer(e)),
   )
 }
 
@@ -256,7 +292,8 @@ export function evaluateMintedCredentialReach(
     !addsOnlyAddresses(round) ||
     !sendsNoSecret(issuer) ||
     !isSameRequest(control, issuer) ||
-    !isBareDenial(control)
+    !isBareDenial(control) ||
+    !isBareIssuer(issuer)
   )
     return unproven(
       'the probe minted a token, but its request holds more than a bare anonymous denial and network addresses in a ' +
