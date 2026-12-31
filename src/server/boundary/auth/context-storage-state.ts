@@ -76,8 +76,7 @@ const withoutDocuments = (state: PlaywrightStorageState): PlaywrightStorageState
   ...state,
   origins: state.origins.map(entry => {
     if (entry.indexedDB === undefined) return entry
-    const isKept = ({ name }: { name?: unknown }): boolean =>
-      !FIRESTORE_STORE.test(String(name))
+    const isKept = ({ name }: { name?: unknown }): boolean => !FIRESTORE_STORE.test(String(name))
     return { ...entry, indexedDB: entry.indexedDB.filter(isKept) }
   }),
 })

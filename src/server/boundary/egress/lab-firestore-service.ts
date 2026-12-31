@@ -19,8 +19,8 @@
  * form or JSON that was read, written anew. A secret cut in pieces or written in another code (base64) is not found and does leave:
  * the page is the app's own, where the password is typed, and the receiver is the lab's own server.
  *
- * The waiting `GET` always asks for short answers (`CI=1`): the lab's route hands an
- * answer on when it is whole, and one that lasts would reach the page when it is over.
+ * The waiting `GET` always asks for short answers (`CI=1`): the lab's route hands an answer on when it is whole, and one that lasts
+ * would reach the page when it is over.
  *
  * Which calls there are: `packages/cli/assets/lab-firestore/calls.mjs`, and `channels.mjs` beside it for the channels. What is said
  * in a channel: `lab-firestore-listening.ts`.

@@ -193,50 +193,44 @@ describe("a sign-in browser at the lab's Firestore", () => {
   })
 
   // Accepted, and said in the head of `lab-firestore-service.ts`: the page is the app's own, and the receiver the lab's own server.
-  test(
-    'point 2: a secret in pieces is not found, over two messages, two requests or two fields: it arrives',
-    async () => {
-      const { send, signIn } = signInBrowser(lab)
-      const token = await signIn()
-      const id = idIn((await send(opening())).text)
-      const [one, two] = halves(password)
-      const [head = '', claims = '', signature = ''] = token.split('.')
-      const both2 = [document(3, one), document(4, two)]
-      const all = {
-        'password, two messages of one request': inChannel(id, '&RID=2&AID=0', both2),
-        'password, two requests': both2.map((text, i) =>
-          inChannel(id, `&RID=${i + 3}&AID=0`, [text], i + 3),
-        ),
-        'password, two fields of one query': runs(both(one, two)),
-        'token, three fields of one query': runs(both(head, claims, signature)),
-      }
-      assert.deepEqual(await arriving(send, all), Object.keys(all))
-    },
-  )
+  test('point 2: a secret in pieces is not found, over two messages, two requests or two fields: it arrives', async () => {
+    const { send, signIn } = signInBrowser(lab)
+    const token = await signIn()
+    const id = idIn((await send(opening())).text)
+    const [one, two] = halves(password)
+    const [head = '', claims = '', signature = ''] = token.split('.')
+    const both2 = [document(3, one), document(4, two)]
+    const all = {
+      'password, two messages of one request': inChannel(id, '&RID=2&AID=0', both2),
+      'password, two requests': both2.map((text, i) =>
+        inChannel(id, `&RID=${i + 3}&AID=0`, [text], i + 3),
+      ),
+      'password, two fields of one query': runs(both(one, two)),
+      'token, three fields of one query': runs(both(head, claims, signature)),
+    }
+    assert.deepEqual(await arriving(send, all), Object.keys(all))
+  })
 
-  test(
-    'point 2: a secret in another code is not found, also not in the way Firestore writes bytes: it arrives',
-    async () => {
-      const { send, signIn } = signInBrowser(lab)
-      const token = await signIn()
-      const plain = `https://${FIRESTORE}/v1/${NOTE}`
-      const all = {
-        'password as bytes in a filter': runs(filter({ bytesValue: base64(password) })),
-        'password as bytes in a message': opening({
-          req0___data__: queries(2, filter({ bytesValue: base64(password) })),
-        }),
-        'token as bytes in a filter': runs(filter({ bytesValue: base64(token) })),
-        'password in a header, percent-encoded': {
-          url: plain,
-          headers: { 'x-note': escaped(password) },
-        },
-        'password in an address, encoded twice': {
-          url: `${plain}?quotaUser=${encodeURIComponent(encodeURIComponent(escaped(password)))}`,
-        },
-      }
-      assert.deepEqual(await arriving(send, all), Object.keys(all))
-    },
-  )
+  test('point 2: a secret in another code is not found, also not in the way Firestore writes bytes: it arrives', async () => {
+    const { send, signIn } = signInBrowser(lab)
+    const token = await signIn()
+    const plain = `https://${FIRESTORE}/v1/${NOTE}`
+    const all = {
+      'password as bytes in a filter': runs(filter({ bytesValue: base64(password) })),
+      'password as bytes in a message': opening({
+        req0___data__: queries(2, filter({ bytesValue: base64(password) })),
+      }),
+      'token as bytes in a filter': runs(filter({ bytesValue: base64(token) })),
+      'password in a header, percent-encoded': {
+        url: plain,
+        headers: { 'x-note': escaped(password) },
+      },
+      'password in an address, encoded twice': {
+        url: `${plain}?quotaUser=${encodeURIComponent(encodeURIComponent(escaped(password)))}`,
+      },
+    }
+    assert.deepEqual(await arriving(send, all), Object.keys(all))
+  })
 
   test('point 2: the same two gaps stood open before, at every stand-in beside Firestore', async () => {
     const { send } = signInBrowser(lab)
@@ -388,25 +382,22 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.equal((await send({ url, headers })).status, 200)
   })
 
-  test(
-    "point 3: a change does not leave as a message of a channel for reading, nor a transaction as a word's part",
-    async t => {
-      const { send } = signInBrowser(lab)
-      const id = idIn((await send(opening())).text)
-      const writes = JSON.stringify({ streamToken: '', writes: [{ delete: NOTE }] })
-      const names = await arriving(send, {
-        'writes in the first message': opening({ req0___data__: writes }),
-        'writes in a later message': inChannel(id, '&RID=2&AID=0', [writes]),
-        'a transaction in an address': {
-          ...runs(filter({ stringValue: 'a' })),
-          url: `${DOCUMENTS}:runQuery?newTransaction.readWrite.retryTransaction=AA`,
-        },
-        'a goodbye by DELETE': { ...inChannel(id, '&TYPE=terminate'), method: 'DELETE' },
-      })
-      t.diagnostic(`arrived: ${names.join('; ')}`)
-      assert.deepEqual(names, [])
-    },
-  )
+  test("point 3: a change does not leave as a message of a channel for reading, nor a transaction as a word's part", async t => {
+    const { send } = signInBrowser(lab)
+    const id = idIn((await send(opening())).text)
+    const writes = JSON.stringify({ streamToken: '', writes: [{ delete: NOTE }] })
+    const names = await arriving(send, {
+      'writes in the first message': opening({ req0___data__: writes }),
+      'writes in a later message': inChannel(id, '&RID=2&AID=0', [writes]),
+      'a transaction in an address': {
+        ...runs(filter({ stringValue: 'a' })),
+        url: `${DOCUMENTS}:runQuery?newTransaction.readWrite.retryTransaction=AA`,
+      },
+      'a goodbye by DELETE': { ...inChannel(id, '&TYPE=terminate'), method: 'DELETE' },
+    })
+    t.diagnostic(`arrived: ${names.join('; ')}`)
+    assert.deepEqual(names, [])
+  })
 
   test('point 4: a channel is of the browser that opened it, whoever signed in there and however its id is written', async () => {
     const [mine, other] = [signInBrowser(lab), signInBrowser(lab)]
@@ -524,18 +515,15 @@ test('point 6: only the one address of Firestore is led to the lab, and none of 
   assert.deepEqual(lab.came, [])
 })
 
-test(
-  'point 9: a page that only read at Firestore has written nothing, so its sign-in may start anew when the network changes',
-  async () => {
-    const gate = new SignInCustodyGate({ allowLocalLab: true })
-    const { url, body = '' } = opening()
-    const asked = await readSignInRequest({
-      ...{ id: 'first', method: 'POST', url: new URL(url), target: 'subresource' },
-      ...{ destination: 'account_service', headers: asRawCallerHeaders({}) },
-      body: { kind: 'bytes', bytes: Buffer.from(body) },
-      declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
-    })
-    assert.equal((await gate.onBeforeRequest(asked)).kind, 'continue')
-    assert.equal(gate.wroteAnything(), false)
-  },
-)
+test('point 9: a page that only read at Firestore has written nothing, so its sign-in may start anew when the network changes', async () => {
+  const gate = new SignInCustodyGate({ allowLocalLab: true })
+  const { url, body = '' } = opening()
+  const asked = await readSignInRequest({
+    ...{ id: 'first', method: 'POST', url: new URL(url), target: 'subresource' },
+    ...{ destination: 'account_service', headers: asRawCallerHeaders({}) },
+    body: { kind: 'bytes', bytes: Buffer.from(body) },
+    declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+  })
+  assert.equal((await gate.onBeforeRequest(asked)).kind, 'continue')
+  assert.equal(gate.wroteAnything(), false)
+})

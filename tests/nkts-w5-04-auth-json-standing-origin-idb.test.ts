@@ -185,7 +185,12 @@ describe('an IndexedDB read that fails for the whole context', () => {
       return (await readContextStorageState({ storageState }, page)).state.origins
     }
     const documents = 'firestore/[DEFAULT]/app-a/main'
-    const session = ['firebaseLocalStorageDb', 'my-firestore/x', 'firestore/a/main', 'firestore/a/b/mine']
+    const session = [
+      'firebaseLocalStorageDb',
+      'my-firestore/x',
+      'firestore/a/main',
+      'firestore/a/b/mine',
+    ]
     assert.deepEqual(await readWith([documents, ...session]), [
       origin({ indexedDB: session.flatMap(db) }),
     ])

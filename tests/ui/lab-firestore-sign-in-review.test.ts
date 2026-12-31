@@ -332,22 +332,18 @@ test('point 9: an app that reads the profile before it asks its server for a ses
   assert.equal(await profileFirst(t, 'plain', 2_000), SIGNED_IN, 'a plain read may take long')
 })
 
-test(
-  'point 9: it signs in too when that profile comes late through the channel',
-  async t => assert.equal(await profileFirst(t, 'channel', 2_000), SIGNED_IN),
-)
+test('point 9: it signs in too when that profile comes late through the channel', async t =>
+  assert.equal(await profileFirst(t, 'channel', 2_000), SIGNED_IN))
 
-test(
-  'point 2: a one-time code that Kovo typed does not arrive at Firestore',
-  async t => {
-    const inner = await startFirebaseLab(t)
-    const lab = await withPrograms(t, inner, {
-      [FIRESTORE]: (_visit, res) => res.writeHead(200, readable).end('[]'),
-    })
-    const app = await startApp(t, {
-      'GET /login': () => ({ body: FORM }),
-      'POST /login': () => ({
-        body: `<!doctype html><form id="code"><input name="code" autocomplete="one-time-code"><button>Go</button></form><script>${ASKS}
+test('point 2: a one-time code that Kovo typed does not arrive at Firestore', async t => {
+  const inner = await startFirebaseLab(t)
+  const lab = await withPrograms(t, inner, {
+    [FIRESTORE]: (_visit, res) => res.writeHead(200, readable).end('[]'),
+  })
+  const app = await startApp(t, {
+    'GET /login': () => ({ body: FORM }),
+    'POST /login': () => ({
+      body: `<!doctype html><form id="code"><input name="code" autocomplete="one-time-code"><button>Go</button></form><script>${ASKS}
           document.getElementById('code').addEventListener('submit', async event => {
             event.preventDefault()
             const code = new FormData(event.target).get('code')
@@ -358,19 +354,18 @@ test(
             await fetch('/code', { method: 'POST', body: new URLSearchParams({ code }) })
             event.target.remove()
           })</script>`,
-      }),
-      'POST /code': () => ({ headers: SESSION }),
-    })
-    const signedIn = await signInAt(app.origin, { vendorRoutes: lab.routes })
-    assert.ok(!(signedIn instanceof Error), String(signedIn))
-    const code = /code=(\d+)/.exec(app.writes.at(-1) ?? '')?.[1] ?? assert.fail('no code typed')
-    const holding = lab.came.filter(({ path, body }) => (path + body).includes(code))
-    assert.equal(holding.length, 0, `arrived with the code: ${holding.length}`)
-    // A stand-in for an outside company had the same gap. A longer number with the same digits in it is no code.
-    const atShop = inner.arrived.filter(({ host }) => host === SHOP).map(({ body }) => body)
-    assert.deepEqual(atShop, [`{"at":1798${code}}`])
-  },
-)
+    }),
+    'POST /code': () => ({ headers: SESSION }),
+  })
+  const signedIn = await signInAt(app.origin, { vendorRoutes: lab.routes })
+  assert.ok(!(signedIn instanceof Error), String(signedIn))
+  const code = /code=(\d+)/.exec(app.writes.at(-1) ?? '')?.[1] ?? assert.fail('no code typed')
+  const holding = lab.came.filter(({ path, body }) => (path + body).includes(code))
+  assert.equal(holding.length, 0, `arrived with the code: ${holding.length}`)
+  // A stand-in for an outside company had the same gap. A longer number with the same digits in it is no code.
+  const atShop = inner.arrived.filter(({ host }) => host === SHOP).map(({ body }) => body)
+  assert.deepEqual(atShop, [`{"at":1798${code}}`])
+})
 
 /** The stores of the browser that a saved session keeps, of a page of the app that made one of each name. */
 async function keptOf(t: TestContext, names: readonly string[]): Promise<string[]> {
@@ -409,7 +404,5 @@ test("point 8: a saved session leaves out the stores of Firestore's library and 
   assert.deepEqual((await keptOf(t, [...library, ...others])).sort(), others)
 })
 
-test(
-  "point 8: it keeps an app's own store whose name only begins like the library's",
-  async t => assert.deepEqual(await keptOf(t, ['firestore/session']), ['firestore/session']),
-)
+test("point 8: it keeps an app's own store whose name only begins like the library's", async t =>
+  assert.deepEqual(await keptOf(t, ['firestore/session']), ['firestore/session']))

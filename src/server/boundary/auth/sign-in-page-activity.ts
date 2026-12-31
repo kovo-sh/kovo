@@ -474,8 +474,7 @@ export class SignInPageActivity {
       changes++
       still?.dispose()
       if (endsWhen()) return stop()
-      if (silent)
-        still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
+      if (silent) still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
     }
     this.#waiting.add(wake)
     wake('page')

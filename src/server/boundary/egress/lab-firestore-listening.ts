@@ -27,7 +27,7 @@ const MESSAGE_FIELDS: ReadonlySet<string> = new Set([
   'removeTarget',
   'labels',
 ])
-// @syntactic-regex: wire-grammar WebChannel version 8 — a field of a form that belongs to message <i>
+// @syntactic-regex: wire-grammar `readPageWords` — WebChannel version 8: a field of a form that belongs to message <i>
 const FIELD_OF_MESSAGE = /^req(\d+)_(.*)$/s
 const DATA = '__data__'
 
@@ -132,7 +132,7 @@ export class ListenChannel {
       if (number <= this.#heardUpTo) continue
       this.#heardUpTo = number
       if (!Array.isArray(content)) continue
-      // @syntactic-regex: wire-grammar WebChannel version 8 — the two words that end a channel
+      // The two words of WebChannel that end a channel.
       if (content[0] === 'close' || content[0] === 'stop') this.ends()
       for (const one of content as unknown[]) this.#changes(one)
     }

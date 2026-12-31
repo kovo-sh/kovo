@@ -274,7 +274,10 @@ export async function browserLoginStrategy(
   const ownSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
   const vendorSecrets = () => [
     ...ownSecrets,
-    ...oneTimeSecrets(typedSecrets().filter(value => value !== password), mailed),
+    ...oneTimeSecrets(
+      typedSecrets().filter(value => value !== password),
+      mailed,
+    ),
   ]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
