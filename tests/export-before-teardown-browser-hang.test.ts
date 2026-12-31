@@ -65,8 +65,7 @@ test('a hung browser.close() costs no file: exported first, killed at the deadli
     t,
     async (engine, signal) => {
       const origin = 'http://127.0.0.1:9'
-      const failure = () =>
-        visit(engine, origin, signal).then(() => 'none', String)
+      const failure = () => visit(engine, origin, signal).then(() => 'none', String)
       // Playwright names the executable it looks for.
       const missing = await failure()
       const executable = /Executable doesn't exist at (.+?)$/m.exec(missing)?.[1] ?? ''

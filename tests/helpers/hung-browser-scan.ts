@@ -53,7 +53,8 @@ export function scanOf(
   }
 }
 
-export const jsonOf = (path: string) => JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
+export const jsonOf = (path: string) =>
+  JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>
 
 /** The four files, by what a reader looks for in each. */
 export function filesIn(dir: string) {
