@@ -32,6 +32,9 @@
  * somebody change the app ({@link OriginDispatchLedger.unrecordedInWindow}: requests and sign-ins), and may the script
  * have written content ({@link OriginDispatchLedger.unansweredRequestsInWindow}: requests only).
  *
+ * A retest's ledger also holds the requests its run sends meanwhile ({@link OriginDispatchLedger.mirrorRequestsTo}). Their
+ * facts land in the run's log, so here each one ends without a fact, whether or not the app answered it.
+ *
  * c111 W0-A: abandoned spans of either kind are a registered physical ceiling (`ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES`),
  * so sign-ins never push a request out. Past it the oldest span of the kind is evicted into its universe's one conservative
  * overflow span (earliest dispatch, latest settle); a window that span may overlap reports `abandonedOverflowed`,
@@ -192,6 +195,15 @@ interface OpenEntry {
   admittedAfterSeq: number | null
   /** The ledger step of the admission; of the send while `queued`. */
   sentAtStep: number
+  /** The same request on the lists of the retests that hear this ledger. */
+  readonly mirrors: MirroredRequest[]
+}
+
+/** A request of another ledger's run, as this one lists it: no fact ever records it here. */
+interface MirroredRequest {
+  admitted(): void
+  /** `reached`: the app answered it, so it was on the wire even if no barrier ever admitted it. */
+  settle(end: 'reached' | 'unknown'): void
 }
 
 /** The abandoned spans of one {@link DispatchSender} kind, up to the ceiling. */
@@ -229,6 +241,8 @@ export class OriginDispatchLedger {
   /** Counts sends, admissions and ends in the order they happen. Marks on the seq axis tie while no answer lands. */
   private step = 0
   private readonly open = new Set<OpenEntry>()
+  /** The ledgers of the retests that hear this run's requests now. */
+  private readonly listeners = new Set<OriginDispatchLedger>()
   private readonly abandoned: Readonly<Record<DispatchSender['kind'], AbandonedSpans>> = {
     request: new AbandonedSpans(),
     sign_in: new AbandonedSpans(),
@@ -264,29 +278,66 @@ export class OriginDispatchLedger {
     return { admitted, settle: close }
   }
 
+  /**
+   * Until the returned (idempotent) call, every request of this ledger also stands on `retest`'s list, those in flight now
+   * included. One already listed there stays until it ends. Sign-ins are left out: `retest` has marks of its own for them.
+   */
+  mirrorRequestsTo(retest: OriginDispatchLedger): () => void {
+    this.listeners.add(retest)
+    for (const entry of this.open) if (entry.sentBy.kind === 'request') retest.mirror(entry)
+    return () => void this.listeners.delete(retest)
+  }
+
+  /** List `entry` of another ledger here, on this ledger's own marks, from now until it ends there. */
+  private mirror(entry: OpenEntry): void {
+    const { admitted, close } = this.openListed(
+      entry.origin,
+      entry.method,
+      entry.universe,
+      A_REQUEST,
+    )
+    if (entry.admittedAfterSeq !== null) admitted()
+    entry.mirrors.push({
+      admitted,
+      settle: end => (end === 'reached' ? close('answered', true) : close(end)),
+    })
+  }
+
   private openDispatch(
     origin: string,
     method: string,
     universe: EgressUniverse,
     sentBy: DispatchSender,
   ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd): void } {
+    return this.openListed(origin, method, exchangeUniverseIdOf(universe), sentBy)
+  }
+
+  private openListed(
+    origin: string,
+    method: string,
+    universe: string,
+    sentBy: DispatchSender,
+  ): Omit<OriginDispatch, 'settle'> & { close(end: SignInEnd, reached?: true): void } {
     const entry: OpenEntry = {
-      universe: exchangeUniverseIdOf(universe),
+      universe,
       origin,
       method: method.toUpperCase(),
       sentBy,
       sentAfterSeq: this.highWater,
       admittedAfterSeq: null,
       sentAtStep: ++this.step,
+      mirrors: [],
     }
     this.open.add(entry)
     // Every admission happens on an open entry, so an overlap at any admit was first observed at a dispatch open.
     if (this.open.size > 1) this.observedMode = 'concurrent_live'
+    if (sentBy.kind === 'request') for (const retest of this.listeners) retest.mirror(entry)
     return {
       admitted: () => {
         if (!this.open.has(entry) || entry.admittedAfterSeq !== null) return
         entry.admittedAfterSeq = this.highWater
         entry.sentAtStep = ++this.step
+        for (const m of entry.mirrors) m.admitted()
       },
       recorded: fact => {
         if (!this.open.delete(entry)) return 'not_open'
@@ -294,18 +345,22 @@ export class OriginDispatchLedger {
         const { universe: reached, sentAtStep: atStep } = entry
         this.dispatched.set(fact.exchangeId, { afterSeq, atStep, universe: reached })
         this.observe(fact)
+        for (const m of entry.mirrors) m.settle('reached')
         return entry.admittedAfterSeq === null ? 'recorded_unadmitted' : 'recorded'
       },
-      close: end => {
+      close: (end, reached) => {
+        if (!this.open.delete(entry)) return
+        for (const m of entry.mirrors) m.settle('unknown')
         // A `queued` dispatch refused / timed out / aborted at the barrier never reached the target: no trace.
-        if (!this.open.delete(entry) || entry.admittedAfterSeq === null) return
-        const { origin: o, method: m, admittedAfterSeq } = entry
+        const sentAfterSeq = entry.admittedAfterSeq ?? (reached ? entry.sentAfterSeq : null)
+        if (sentAfterSeq === null) return
+        const { origin: o, method: m } = entry
         this.abandoned[sentBy.kind].retain({
           universe: entry.universe,
           origin: o,
           method: m,
           sentBy,
-          dispatchedAfterSeq: admittedAfterSeq,
+          dispatchedAfterSeq: sentAfterSeq,
           settledAfterSeq: this.highWater,
           endedAtStep: end === 'answered' ? ++this.step : null,
         })
