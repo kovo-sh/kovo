@@ -3,7 +3,8 @@
  * loads and its form is sent over plain HTTP, while the wire record, the clickjacking proof and a script's
  * `response.headers()` all keep the policy the app sent. A target that is no approved lab is left alone.
  *
- * The app is a loopback server under a lab service name (the one name lookup is answered here). Cases skip, with the launch
+ * The app is a loopback server under the plain name of a service (the one name lookup is answered here): a name that
+ * `kovo lab boot` gives never leads to this computer. Cases skip, with the launch
  * error, when this node has no Playwright Chromium.
  */
 import assert from 'node:assert/strict'
@@ -34,7 +35,7 @@ import {
 import { makeLabGrant } from './v4-tier-helpers.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
-const LAB_HOST = 'shop-0123abcd-web'
+const LAB_HOST = 'shop-web'
 const realLookup = dns.lookup
 dns.lookup = (async (host: string, options: never) =>
   host === LAB_HOST

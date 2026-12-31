@@ -432,5 +432,6 @@ describe('local-lab plaintext credentials (form_login + credential_fetch)', () =
     assert.equal(isCredentialAddressAdmitted('127.0.0.1', none), false)
     assert.equal(isCredentialAddressAdmitted('169.254.169.254', lab), false)
     assert.equal(isCredentialAddressAdmitted('93.184.216.34', none), true)
+    assert.equal(isCredentialAddressAdmitted('93.184.216.34', lab), false)
   })
 })

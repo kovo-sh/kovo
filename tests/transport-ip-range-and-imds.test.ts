@@ -24,6 +24,8 @@ localhost	true	true	true	loopback
 172.16.0.1	true	true	true	local_lab
 172.32.0.1	false	false	false	external
 192.168.1.1	true	true	true	local_lab
+web.shop-0123abcd.localhost	true	true	null	local_lab
+evil.localhost	false	true	null	external
 169.254.169.254	false	false	true	external
 100.64.0.1	false	false	null	external
 100.100.100.200	false	false	null	external
@@ -47,7 +49,7 @@ host.docker.internal	false	true	true	external
   .split('\n')
 
 test('host-literal decision table stays exact across callers (AWS IPv6 IMDS redirect closed)', () => {
-  assert.equal(TRUTH_TABLE.length, 24)
+  assert.equal(TRUTH_TABLE.length, 26)
   for (const row of TRUTH_TABLE) {
     const [host = '', ...expected] = row.split('\t')
     const origin = requireCanonicalOrigin(`http://${host}:8080`)

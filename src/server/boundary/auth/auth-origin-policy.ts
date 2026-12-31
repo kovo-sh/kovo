@@ -151,16 +151,17 @@ export function isLabCredentialOrigin(
 }
 
 /**
- * A resolved credential-host address admitted for connect: public always; loopback only for an exactly allowlisted
- * origin or a lab credential origin; private (RFC1918/ULA) only for a lab credential origin
- * ({@link isLabCredentialOrigin}). Metadata/link-local and every other special-use range are never admitted.
+ * A resolved credential-host address admitted for connect: public for every origin but a lab credential origin
+ * ({@link isLabCredentialOrigin}), whose name leads into the lab or nowhere; loopback only for an exactly allowlisted
+ * origin or a lab credential origin; private (RFC1918/ULA) only for a lab credential origin. Metadata/link-local and every
+ * other special-use range are never admitted.
  */
 export function isCredentialAddressAdmitted(
   address: string,
   grant: { readonly exactAllowlisted: boolean; readonly labOrigin: boolean },
 ): boolean {
   const kind = classifyDetailedAddress(address)
-  if (kind === 'public') return true
+  if (kind === 'public') return !grant.labOrigin
   if (kind === 'loopback') return grant.exactAllowlisted || grant.labOrigin
   return kind === 'private' && grant.labOrigin
 }

@@ -9,6 +9,7 @@ import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
+import { untilAborted } from '../../core/async/until-aborted.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
@@ -252,10 +253,32 @@ export function requestPinnedHttp1(
 // Fetch-Shaped Dial (`egressFetch`, `egressFetchStream`)
 // ---------------------------------------------------------------------------
 
+/** The wait of one hop for its connection: the lookup, the TCP connection and the TLS handshake together. */
+export interface ConnectWait {
+  /** The caller's signal, which also ends once `policy.connectTimeoutMs` ran out before `over`. */
+  readonly signal: AbortSignal
+  /** The connection stands, or the hop failed: the limit no longer counts. */
+  readonly over: () => void
+}
+
+/** Starts the wait. Without `policy.connectTimeoutMs`, `timeoutMs` alone bounds the dial, as part of the exchange. */
+export function startConnectWait(policy: EgressPolicy, signal: AbortSignal): ConnectWait {
+  const limitMs = policy.connectTimeoutMs
+  if (limitMs === undefined) return { signal, over: () => {} }
+  const clock = new AbortController()
+  const timer = setTimeout(
+    () => clock.abort(new Error(`Egress connection timed out after ${limitMs}ms.`)),
+    limitMs,
+  )
+  return { signal: AbortSignal.any([signal, clock.signal]), over: () => clearTimeout(timer) }
+}
+
 /** One `fetch`-shaped dial and what its caller owns around it. */
 interface PinnedFetchDial extends PinnedHttp1Dial {
   readonly maxResponseBytes: number
   readonly signal: AbortSignal
+  /** The connection stands (over TLS: its handshake is done). */
+  readonly onConnected: () => void
   /** `idle`: `timeoutMs` also bounds a silent body. `none`: only the wait for headers (a slow stream is not a fault). */
   readonly bodyTimeout: 'idle' | 'none'
   /** Throws to refuse the response on its status alone. */
@@ -326,6 +349,8 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
       }
     }
     const req = requestPinnedHttp1(host, dial, onResponse)
+    const connected = dial.url.protocol === 'https:' ? 'secureConnect' : 'connect'
+    req.once('socket', socket => socket.once(connected, dial.onConnected))
     // Stays attached: a socket error after the response settled must never escape as an uncaught 'error'.
     req.on('error', err => fail(dial.transportFailure(err)))
     req.setTimeout(timeoutMs, () =>
@@ -341,7 +366,7 @@ function dialPinnedFetch(host: EgressGatewayHost, dial: PinnedFetchDial): Promis
 /** One buffered hop of `egressFetch`: resolves once the whole body arrived. The caller owns redirects and the switch. */
 export async function dialSinglePinnedHttp1(
   host: EgressGatewayHost,
-  params: PinnedHttp1Dial & { maxResponseBytes: number; signal: AbortSignal },
+  params: PinnedHttp1Dial & Pick<PinnedFetchDial, 'maxResponseBytes' | 'signal' | 'onConnected'>,
 ): Promise<Response> {
   const { status, statusText, headers, body } = await dialPinnedFetch(host, {
     ...params,
@@ -381,12 +406,17 @@ export async function dialPinnedFetchStream(
   const headers = headersToRecord(init.headers)
   const body = await normalizeRequestBody(init.body)
   const ksBound = bindEgressKillSwitchSignal(ks, init.signal, tenantId)
+  const connect = startConnectWait(policy, ksBound.signal)
+  const release = () => {
+    connect.over()
+    ksBound.release()
+  }
   let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
   try {
-    validated = await resolveAndValidateHost(urlInput, policy, method)
+    validated = await untilAborted(resolveAndValidateHost(urlInput, policy, method), connect.signal)
     ks.assertAllowed(tenantId)
   } catch (err) {
-    ksBound.release()
+    release()
     throw err
   }
   const { url } = validated
@@ -397,7 +427,8 @@ export async function dialPinnedFetchStream(
     method,
     headers,
     body,
-    signal: ksBound.signal,
+    signal: connect.signal,
+    onConnected: connect.over,
     bodyTimeout: 'none',
     admitStatus: status => {
       if (init.redirect !== 'error' || !isRedirectStatus(status)) return
@@ -406,7 +437,7 @@ export async function dialPinnedFetchStream(
       throw new EgressDeniedError('redirect_blocked', reason)
     },
     transportFailure: fetchTransportFailure,
-    release: ksBound.release,
+    release,
   })
 }
 
