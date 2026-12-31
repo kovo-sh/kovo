@@ -15,7 +15,7 @@
  * request (`peerOwn`: the victim key swapped for the peer's own row key in the request target only), cites every round
  * exchange inside `(sPre, probe)` as a control, and hands the kernel a `CrossTenantDbBracketRequest` carrying a
  * `db_row_read` bracket (`evaluateDbRowReadStage` judges it alone, KIS captured by `evaluateCausalProofWithKis`). A
- * seq-span race (`db_row_diff_origin_not_quiesced` on a raced span) marks the round for its one quiet-window replay.
+ * seq-span race (`db_row_diff_origin_not_quiesced`) rejects the bracket.
  * The round's bracket state rides its own ledger (`RoundState.dbRowSnapshots.read`, disposed with the round).
  * G5b: a `kovo.bind({ probe: await kovo.http(...) })` read is sent before any bracket can open around it, so at
  * settlement (`replayBracketedDbRowRead`) the host re-sends that served read once, byte-exact as its own actor (a
@@ -90,7 +90,7 @@ import { credentialFingerprintOf, type ProveHostCore } from './prove-host-core.t
 import { ROUND_DIAL, type HopDial } from './prove-fork-universe.ts'
 import { hostPreProbeArmDispatch } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
-import { noteQuietWindowRace, type HopPlantProvenance } from './prove-quiet-window.ts'
+import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -508,12 +508,12 @@ async function settleOnce(
   }
   const exchangeIds = [...dbRowDiff.controlsInPreWindow, probe.exchangeId]
   const held = buffer.hold(
-    (port): { readonly miss: string | null; readonly result: RoundExecutionResult } => {
+    (port): RoundExecutionResult => {
       const verdict = evaluateCausalProofWithKis(port, request)
       if (!verdict.ok) {
         const miss = vetoCodeOf(verdict)
         port.onCounter?.(`coding_prove.db_row_read.vetoed.${miss}`)
-        return { miss, result: causalMissRejection(pathTemplate, verdict) }
+        return causalMissRejection(pathTemplate, verdict)
       }
       port.onCounter?.('coding_prove.db_row_read.confirmed')
       const { verdict: witness, family } = verdict
@@ -521,17 +521,11 @@ async function settleOnce(
         ...{ oracle: 'tenancy_canary', mode: 'read', causalFamily: family, plane: 'db_row_read' },
         exchangeIds,
       }
-      return {
-        miss: null,
-        result: confirmedSettlement(witness, pathTemplate, witness.reason, receipt),
-      }
+      return confirmedSettlement(witness, pathTemplate, witness.reason, receipt)
     },
   )
-  const { miss, result } = held.value
+  const result = held.value
   steerUnlinkedTarget(core, state, result.primitiveMiss?.actorLink, readRowsOf(sPre))
-  // E10: a seq span a foreign writer (or a yielded hold) raced marks the round for its quiet-window replay.
-  if (miss !== null)
-    noteQuietWindowRace(core, state.session, sealed.raced ? miss : null, 'kernel_input')
   return { outcome: { kind: result.confirmed ? 'confirmed' : 'refuted', result }, held }
 }
 

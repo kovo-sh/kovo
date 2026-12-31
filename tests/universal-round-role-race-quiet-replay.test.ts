@@ -1,8 +1,7 @@
 /**
  * A flagless (`kovo-run --prove`) round settles tenancy AND role candidates on one origin window (Rung-1, < 5s, $0, a real
  * 127.0.0.1 app over the production in-process seam: real broker, prove host and kernel). When a sibling worker's mutation races that window, the
- * SC-4 dry check may skip the quiet replay only if every raced candidate was re-judged: a raced role settlement stops at
- * the host's window check and leaves no kernel input, so the raced tenancy candidate alone never decides the round.
+ * round is refused once and seals no role lead: nothing it saw is known to be its own doing. The host does not run it again.
  * The tenancy kernel judges the round beside the role candidate; its capsule never hides the open role policy, which is
  * sealed for the Tier 2 review whatever candidate the rejection is attributed to.
  */
@@ -133,28 +132,28 @@ async function prove(t: TestContext, app: { memberDeletes: boolean; races: numbe
   }
 }
 
-const REPLAY = 'coding_prove.quiesce.quiet_window_replay'
+const RACED = 'coding_prove.quiesce.rejected.foreign_mutations_in_window'
 
-describe('a raced flagless round whose role candidate was never dry-checked', () => {
-  it('a raced round whose member delete is served replays once and is sealed as a role lead', async t => {
+describe('a flagless round with a role candidate and a sibling race', () => {
+  it('a raced round whose member delete is served is refused and seals no role lead', async t => {
     const r = await prove(t, { memberDeletes: true, races: 1 })
-    assert.equal(r.count(REPLAY), 1, r.dump)
+    assert.ok(r.count(RACED) > 0, r.dump)
     assert.equal(r.out.confirmed, false, r.dump)
-    assert.ok(r.leads.includes('access_control effect_policy_open'), r.dump)
+    assert.ok(!r.leads.includes('access_control effect_policy_open'), r.dump)
   })
 
-  it('without a race the same round is the same role lead and never replays', async t => {
+  it('without a race the same round is sealed as a role lead', async t => {
     const r = await prove(t, { memberDeletes: true, races: 0 })
     assert.equal(r.out.confirmed, false, r.dump)
     assert.ok(r.leads.includes('access_control effect_policy_open'), r.dump)
-    assert.equal(r.count(REPLAY), 0, r.dump)
+    assert.equal(r.count(RACED), 0, r.dump)
   })
 
   it('clean twin: a raced round whose member delete is refused never confirms', async t => {
     const r = await prove(t, { memberDeletes: false, races: 1 })
     assert.equal(r.out.confirmed, false, r.dump)
     assert.equal(r.out.reasonCode, 'same_tenant_not_cross_tenant', r.dump)
-    assert.equal(r.count(REPLAY), 1, r.dump)
+    assert.ok(r.count(RACED) > 0, r.dump)
     assert.ok(!r.leads.includes('access_control effect_policy_open'), r.dump)
   })
 })
