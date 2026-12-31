@@ -18,7 +18,8 @@
  *   6. `hasSharedPgMount` against real `volume inspect`: a mutually `readOnly` shared volume is not shared, while a
  *      writable side, a bind path overlapping a bind-backed volume's device (also through a symlink), a socket dir
  *      target, or an unattestable volume is; on the wire, a `:ro` view reads a writable live server's files (refused)
- *      and refuses writes, and the engine attests `RW` per mount.
+ *      and refuses writes, and the engine attests `RW` per mount. Another container's volume in memory alone is not
+ *      shared either, and a volume the engine lost hides none of the others.
  *   7. `admitIsolatedFork` against real `ps` / `inspect`: an unlabelled-role live container with zero `POSTGRES_*` env on
  *      `--network none`, sharing a writable `/sockets` volume with the primary, refuses the fork (`fork_mounts_unattested`).
  *
@@ -536,6 +537,61 @@ for (const engine of TARGETS) {
         /fork_mounts_unattested/,
         'an uninspectable volume settles nothing',
       )
+
+      // Another container's volume in memory is no way to the primary's data, unless an option binds its device after all.
+      const tmpfsVolume = async (name: string, at: string, o: string) => {
+        const options = ['type=tmpfs', `device=${at}`, `o=${o}`].flatMap(opt => ['--opt', opt])
+        await run.must(['volume', 'create', ...run.labels, ...options, name])
+        return { kind: 'volume', name, target: '/cache', readOnly: false } as const
+      }
+      const memory = await tmpfsVolume(`${run.runId}-memory`, 'tmpfs', 'size=1m,mode=1777')
+      const cache = await run.startShell(PG, 'cache', {
+        mounts: ['--mount', `type=volume,source=${run.runId}-memory,target=/cache`],
+      })
+      const id = (await run.must(['container', 'inspect', '--format', '{{.Id}}', cache])).trim()
+      const signal = AbortSignal.timeout(30_000)
+      const mountCache = new LabForkMountCache()
+      const listed = await otherContainerMounts(run.exec, {
+        ...{ runId: run.runId, primary: { name: 'absent', id: '0'.repeat(64) }, mountCache },
+        ...{
+          ownForkRoles: new Set<string>(),
+          protectedIds: new Set<string>(),
+          read: 'live',
+          signal,
+        },
+      })
+      assert.ok(listed.kind === 'attested', JSON.stringify(listed))
+      const held = listed.mounts.filter(({ containerId }) => containerId === id)
+      // The image declares a data volume of its own: a plain one, held beside the one in memory.
+      const inMemory = held.filter(({ mount }) => mount.target === memory.target)
+      assert.deepEqual(
+        inMemory.map(({ containerName, mount }) => [containerName, mount]),
+        [[cache, memory]],
+      )
+      const beside = (primary: AttachMount, others: typeof held) =>
+        hasSharedPgMount(run.exec, {
+          ...{ primaryMounts: [primary], livePgMounts: [], otherMounts: others, mountCache },
+          ...{ unixSocketDirs: [], signal },
+        })
+      const data = volume(other, '/data', false)
+      assert.deepEqual(await beside(data, held), { kind: 'unshared' })
+      // The engine refuses a question that names a volume it lost; the others are still answered.
+      const lost = { containerId: 'f'.repeat(64), containerName: 'gone', service: null } as const
+      const goneMount = volume(`${run.runId}-gone`, '/gone', false)
+      const vanished = { ...lost, owner: 'unprotected', mount: goneMount } as const
+      assert.deepEqual(await beside(data, [...held, vanished]), { kind: 'unshared' })
+      const at = (
+        await run.must(['volume', 'inspect', '--format', '{{.Mountpoint}}', memory.name])
+      ).trim()
+      const reached = await beside(bind(at, '/data', false), held)
+      assert.equal(reached.kind, 'shared', 'a bind of its mountpoint is the volume')
+      const rbind = await tmpfsVolume(`${run.runId}-rbind`, device, 'rbind')
+      const rebound = await beside(
+        data,
+        inMemory.map(from => ({ ...from, mount: rbind })),
+      )
+      assert.ok(rebound.kind === 'unattestable', JSON.stringify(rebound))
+      assert.match(rebound.detail, new RegExp(`container ${cache} holds volume ${rbind.name} at`))
     },
   )
 

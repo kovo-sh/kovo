@@ -5,7 +5,8 @@
  *   - Only a primary that was really replaced is `fork_primary_drifted`: a mount, database or network the host cannot
  *     settle is `fork_mounts_unattested` / `fork_peers_unattested`, and keeps the started universe.
  *   - A primary somebody paused is `s0_quiesce_broken`, on Docker (`Running: true`) and Podman (`Running: false`) alike.
- *   - A container on the host's network refuses the fork only when it belongs to the target's own stack.
+ *   - A container on the host's network refuses the fork only when it belongs to the target's own stack. So does one in
+ *     an unknown network beside a lab Kovo started, whose run label says what belongs to it.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -210,6 +211,35 @@ test("a service of the stack on the host's network, or on one a path names, is u
     assert.equal(lost.fault, 'fork_peers_unattested')
     assert.match(lost.detail, new RegExp(`${WEB.name} runs in network namespace ${networkMode}`))
   }
+})
+
+test('a lab Kovo started loses only what carries its own run label, never a stranger', async t => {
+  const labelled = (labels: Record<string, string>) =>
+    ({ lifecycle: { kind: 'plain', labels } }) as const
+  const ofRun = (run: string, rest: Record<string, string>) =>
+    labelled({ 'dev.kovo.lab': '1', 'dev.kovo.run': run, ...rest })
+  const service = { 'dev.kovo.service': 'jobs' }
+  const lost = `container:${hexId('9')}`
+  const jobs = beside('1', lost, ofRun(RUN, service))
+  const strangers = [
+    beside('2', lost, UNLABELLED),
+    beside('3', 'ns:/run/netns/b', { project: 'app-b' }),
+    beside('4', lost, ofRun('run-other', service)),
+    // Kovo's own helpers and forks end with what they joined.
+    beside('5', lost, ofRun(RUN, { 'dev.kovo.role': 'sqlite-helper' })),
+    beside('6', lost, ofRun(RUN, { ...service, 'dev.kovo.role': 'fork' })),
+  ]
+  const web = { ...WEB, ...ofRun(RUN, { 'dev.kovo.service': 'web' }) }
+  const refusedBeside = async (primary: ShimContainer, ...others: readonly ShimContainer[]) => {
+    const survey = await surveyOf(t, [primary, ...others])
+    assert.ok(!('kind' in survey), JSON.stringify(survey))
+    return survey.refused
+  }
+  assert.deepEqual(await refusedBeside(web, jobs, ...strangers), [`${jobs.name} ${UNKNOWN}`])
+  // Of a primary that names neither a project nor a run, nobody can say who belongs to it.
+  const [plain, foreign] = strangers as [ShimContainer, ShimContainer]
+  const unknown = [plain, foreign].map(({ name }) => `${name} ${UNKNOWN}`)
+  assert.deepEqual(await refusedBeside({ ...WEB, ...UNLABELLED }, plain, foreign), unknown)
 })
 
 test('an attested engine id clears only its own container on the host or an unknown network', async t => {
