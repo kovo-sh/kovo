@@ -179,7 +179,11 @@ test('a crash after the copy or in the middle of the change leaves the old form,
   const crashes = { afterCopy: scratch(t), midChange: scratch(t) }
   // What is on the disk at that moment is what a crash leaves.
   const steps: MigrationStep[] = [
-    { version: OLD_FORM + 1, name: 'one', up: () => cpSync(dir, crashes.afterCopy, { recursive: true }) },
+    {
+      version: OLD_FORM + 1,
+      name: 'one',
+      up: () => cpSync(dir, crashes.afterCopy, { recursive: true }),
+    },
     {
       version: OLD_FORM + 2,
       name: 'two',

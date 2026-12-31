@@ -45,10 +45,21 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
 
   const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
   // `data`: the folder with the database, which the new server changes when it starts, unless `changes` is false.
-  const docker = { upFails: false, serverUp: false, starts: 0, stops: 0, sick: false, data: null, changes: true, room: Infinity }
+  const docker = {
+    upFails: false,
+    serverUp: false,
+    starts: 0,
+    stops: 0,
+    sick: false,
+    data: null,
+    changes: true,
+    room: Infinity,
+  }
   /** What the server's own program answers, in a container of the new image. */
   const onDatabase = action =>
-    action === 'back' ? goBack(docker.data) : lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
+    action === 'back'
+      ? goBack(docker.data)
+      : lookAtStore(docker.data, STORE_SCHEMA_VERSION, () => docker.room)
   const runner = async (_command, args) => {
     if (args[0] === 'version')
       return ok(JSON.stringify({ Server: { Version: '29.0.0', ApiVersion: '1.52' } }))
@@ -287,7 +298,8 @@ async function updated(t) {
   }
   sql(`UPDATE workspaces SET name = 'before'; PRAGMA user_version = ${STORE_SCHEMA_VERSION - 1}`)
   pc.docker.data = data
-  const json = async (flags, more) => JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
+  const json = async (flags, more) =>
+    JSON.parse((await pc.upgrade({ json: true, ...flags }, more)).stdout)
   const name = () => {
     const db = openSqliteDatabase(path)
     const [row] = db.prepare('SELECT name FROM workspaces').all()
@@ -310,23 +322,38 @@ test('a good update can be taken back: it asks first, says what is lost, and nam
   assert.match(unasked.data.message, /Could not check for active scans/)
 
   const question = await pc.json({ back: true })
-  assert.deepEqual([question.command, question.status, question.exitCode], ['upgrade', 'needs_human', 0])
-  assert.match(question.data.message, /What was done in Kovo since then is lost .*: scans, findings, accounts, settings and model keys\./)
+  assert.deepEqual(
+    [question.command, question.status, question.exitCode],
+    ['upgrade', 'needs_human', 0],
+  )
+  assert.match(
+    question.data.message,
+    /What was done in Kovo since then is lost .*: scans, findings, accounts, settings and model keys\./,
+  )
   assert.deepEqual(commands(question), [`kovo upgrade --back --yes --dir ${pc.home} --json`])
   const asked = []
-  const no = await pc.upgrade({ back: true }, { interactive: true, ask: async words => (asked.push(words), '') })
+  const no = await pc.upgrade(
+    { back: true },
+    { interactive: true, ask: async words => (asked.push(words), '') },
+  )
   assert.deepEqual([no.code, no.stdout, asked.length], [0, 'Kovo changed nothing.\n', 1])
   assert.deepEqual([pc.docker.stops, pc.name()], [0, 'since the update'])
 
   const back = await pc.json({ back: true, yes: true })
-  assert.deepEqual([back.status, back.data.kind, pc.docker.stops, pc.name()], ['ok', 'back', 1, 'before'])
+  assert.deepEqual(
+    [back.status, back.data.kind, pc.docker.stops, pc.name()],
+    ['ok', 'back', 1, 'before'],
+  )
   assert.deepEqual(commands(back), [EARLIER, `kovo up --dir ${pc.home} --json`])
   assert.ok(back.data.message.includes(`run \`${EARLIER}\`, then \`kovo up --dir ${pc.home}\``))
   assert.deepEqual(pc.files(), ['kovo.sqlite', back.data.kept])
 
   const twice = await pc.json({ back: true, yes: true })
   assert.equal(twice.status, 'error')
-  assert.match(twice.data.message, /There is no copy .*, so Kovo changed nothing\. The version before can open the database as it is\. To install Kovo v0\.0\.6, run/)
+  assert.match(
+    twice.data.message,
+    /There is no copy .*, so Kovo changed nothing\. The version before can open the database as it is\. To install Kovo v0\.0\.6, run/,
+  )
   assert.deepEqual([pc.docker.stops, pc.name()], [1, 'before'])
 
   // This version once more: an update like the first one.
@@ -339,12 +366,18 @@ test('a failed update names --back only when it changed the database, also when 
   Object.assign(pc.docker, { sick: true, changes: false })
   const same = await pc.json()
   assert.equal(same.status, 'error')
-  assert.match(same.data.message, /did not change Kovo's database, so going back needs no more than the version before\. To install Kovo v0\.0\.6, run/)
+  assert.match(
+    same.data.message,
+    /did not change Kovo's database, so going back needs no more than the version before\. To install Kovo v0\.0\.6, run/,
+  )
   assert.deepEqual(commands(same), [EARLIER, `kovo up --dir ${pc.home} --json`])
 
   pc.docker.changes = true
   const changed = await pc.json()
-  assert.match(changed.data.message, /The update changed Kovo's database, so the version before cannot open it as it is\./)
+  assert.match(
+    changed.data.message,
+    /The update changed Kovo's database, so the version before cannot open it as it is\./,
+  )
   assert.deepEqual(commands(changed), [`kovo upgrade --back --dir ${pc.home} --json`])
   assert.deepEqual(commands(await pc.json({ back: true, yes: true })).slice(0, 1), [EARLIER])
   assert.equal(pc.name(), 'before')
@@ -363,7 +396,10 @@ test('an update without room for the copy stops before it touches the server', a
   const before = pc.saved()
   const refused = await pc.json()
   assert.equal(refused.status, 'error')
-  assert.match(refused.data.message, /^Kovo left its database as it is, .* is missing on the disk with Kovo's data\.$/)
+  assert.match(
+    refused.data.message,
+    /^Kovo left its database as it is, .* is missing on the disk with Kovo's data\.$/,
+  )
   assert.deepEqual([pc.docker.starts, pc.saved().tag, pc.name()], [0, before.tag, 'before'])
   assert.match(readFileSync(pin, 'utf8'), /kovo:v0\.0\.6/)
   assert.deepEqual(pc.files(), ['kovo.sqlite'])

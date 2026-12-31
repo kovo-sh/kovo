@@ -102,7 +102,11 @@ const copySize = (client: DatabaseSync): number =>
   (pragma(client, 'page_count') - pragma(client, 'freelist_count')) * pragma(client, 'page_size')
 
 /** The refusal of a copy that does not fit; null when it does. What a stopped copy left counts as free: the next one replaces it. */
-function noRoom(client: DatabaseSync, path: string, freeBytes: FreeBytes): NoRoomForCopyError | null {
+function noRoom(
+  client: DatabaseSync,
+  path: string,
+  freeBytes: FreeBytes,
+): NoRoomForCopyError | null {
   const needed = copySize(client)
   const free = freeBytes(dirname(path)) + safeFileSize(partialOf(path))
   return free < needed ? new NoRoomForCopyError(needed, free) : null
@@ -166,8 +170,7 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   const copy = `${path}.form-${form}`
   renameSync(partial, copy)
   sync(dirname(path))
-  for (const name of copyNames(path))
-    if (name !== basename(copy)) rmSync(join(dirname(path), name))
+  for (const name of copyNames(path)) if (name !== basename(copy)) rmSync(join(dirname(path), name))
 }
 
 /**
@@ -244,7 +247,7 @@ export function goBack(directory: string): StoreBack {
     const copy = existsSync(path) ? keptCopy(path) : null
     if (copy === null || copy.form >= readForm(path)) return { kind: 'nothing_to_put_back' }
     const form = settle(path)
-    const at = new Date().toISOString().replace(/[:.]/g, '-')
+    const at = new Date().toISOString().replaceAll(':', '-')
     const kept = `${STORE_FILE}.newer-form-${form}.${at}`
     linkSync(path, join(directory, kept))
     renameSync(join(directory, copy.file), path)
@@ -256,7 +259,9 @@ export function goBack(directory: string): StoreBack {
 }
 
 /** What this file answers to the CLI; an error without its stack. */
-function answer(action: string | undefined): StoreLook | StoreBack | { kind: 'failed'; reason: string } {
+function answer(
+  action: string | undefined,
+): StoreLook | StoreBack | { kind: 'failed'; reason: string } {
   try {
     return action === 'back' ? goBack(dataDirectory()) : lookAtStore(dataDirectory())
   } catch (error) {

@@ -10,8 +10,17 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:net'
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -44,6 +53,7 @@ async function freePort(): Promise<number> {
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const address = server.address()
   assert.ok(address !== null && typeof address === 'object')
+  server.closeAllConnections()
   await new Promise(done => server.close(done))
   return address.port
 }

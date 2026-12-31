@@ -10,11 +10,13 @@ import { checkHealth, resolveHome } from './rpc.mjs'
 import { ask, confirm } from './setup-host.mjs'
 import { withJsonFlag } from './setup-state.mjs'
 import { compose, dockerFailure, requireStack, resolveStackConfig } from './stack-engine.mjs'
-import { renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
+import { SERVICES, renderPinFile, stackPaths, writeAtomic, writeState } from './stack-files.mjs'
 import { inTerminal } from './terminal-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { CliError, readState } from './util.mjs'
 
+/** The server's name in the Compose file; Compose knows its image. */
+const [SERVER] = SERVICES
 const PROGRAM = 'src/server/storage/store-before-migration.ts'
 
 /**
@@ -33,7 +35,7 @@ const PROGRAM = 'src/server/storage/store-before-migration.ts'
  * @param {A} action @returns {Promise<(A extends 'look' ? Look : Back) | Failed>}
  */
 async function onDatabase(ctx, config, action) {
-  const res = await compose(ctx, config, ['run', '--rm', '--no-deps', '-T', 'kovo', 'node', PROGRAM, action])
+  const res = await compose(ctx, config, ['run', '--rm', '--no-deps', '-T', SERVER, 'node', PROGRAM, action])
   if (res.code !== 0) return { kind: 'failed', reason: dockerFailure("Kovo's look at its database", res).message }
   try {
     return JSON.parse(String(res.stdout).trim().split('\n').at(-1) ?? '')
@@ -163,7 +165,7 @@ export async function cmdBack(ctx, flags, emit, overrides = {}) {
   }
 
   say('[kovo] Stopping the Kovo server ...')
-  const stopped = await compose(ctx, config, ['stop', 'kovo'])
+  const stopped = await compose(ctx, config, ['stop', SERVER])
   if (stopped.code !== 0) throw dockerFailure('`docker compose stop`', stopped)
   const back = await onDatabase(ctx, config, 'back')
   if (back.kind !== 'back') {
