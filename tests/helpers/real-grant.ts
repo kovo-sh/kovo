@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
-import { createPersona } from '../../src/domain/persona.ts'
+import { createPersona, type PersonaPrivilege } from '../../src/domain/persona.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import {
@@ -57,6 +57,10 @@ export interface SignedIn {
 export type RealPersona = {
   readonly handle: string
   readonly tenantRef?: string
+  /** What the operator calls its role; the handle when absent. */
+  readonly roleLabel?: string
+  /** `member` when absent. */
+  readonly privilege?: PersonaPrivilege
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
@@ -95,10 +99,10 @@ function register(
   origins: readonly string[],
   persona: RealPersona,
 ) {
-  const { handle, tenantRef, routingHeaders } = persona
+  const { handle, tenantRef, routingHeaders, roleLabel = handle, privilege = 'member' } = persona
   const login = { adapter: 'browser_session', email: `${handle}@app-a.example` }
   const input = createPersona.parse({
-    ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, privilege: 'member' },
+    ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'
