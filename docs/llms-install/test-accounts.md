@@ -147,6 +147,9 @@ A tenant or role comes from the app's own data: its seed (give the account a fix
 `appMetadata`. An app that offers only an emailed link or code has no password to add: see "Accounts that sign in by mailed
 link or code" below.
 
+An app that runs Better Auth itself keeps its accounts in its own database: create them in the seed. In production it takes three
+sign-ins or sign-ups in 10 seconds, so a seed that signs people up through the app has to wait (`kovo guide better-auth`).
+
 A lab that runs Clerk in test mode (see
 `kovo guide external-services`) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives
