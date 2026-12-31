@@ -10,7 +10,7 @@
  *   live session.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -20,6 +20,7 @@ import { MAX_JARS_PER_ASSIGNMENT } from '../src/server/run-safety-budgets.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.lazy-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -56,7 +57,7 @@ function target() {
 
 function harness() {
   const t = target()
-  const events: Array<{ kind: string; detail: Record<string, unknown> | undefined }> = []
+  const { store, events } = realRunStore(after, { runs: [RUN] })
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,
@@ -69,10 +70,7 @@ function harness() {
   const broker = new SealedRunBroker({
     resolve: async () => [PUBLIC_ADDR],
     transport: t.transport as never,
-    storage: {
-      event: (_run: string | null, kind: string, _m: string, detail?: Record<string, unknown>) =>
-        void events.push({ kind, detail }),
-    } as never,
+    storage: store,
   })
   const send = (path: string, extra: Partial<BrokerHttpRequest> = {}) =>
     broker.executeHttp(
@@ -89,7 +87,7 @@ function harness() {
       grant,
       AbortSignal.timeout(5_000),
     )
-  const kinds = (kind: string) => events.filter(e => e.kind === `broker.session_jar.${kind}`)
+  const kinds = (kind: string) => events(`broker.session_jar.${kind}`)
   const jars = () => brokerRunStateCounts(broker, RUN).sessionJars
   return { ...t, broker, send, kinds, jars, close: () => broker.closeTransport() }
 }

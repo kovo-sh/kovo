@@ -49,7 +49,6 @@ export const INTERNAL_MOCK_BASELINE: Readonly<Record<string, number>> = {
   'boot-persona-custody-round-sign-in': 1,
   'broker-exchange-timestamp-stamp': 1,
   'broker-jar-fork-from-round': 1,
-  'broker-round-jar-lazy-isolation': 1,
   'broker-round-jar-vs-session-mint': 1,
   'broker-throttle-pacing-prove-isolation': 1,
   'browser-sso-callback-sender-provenance': 1,
