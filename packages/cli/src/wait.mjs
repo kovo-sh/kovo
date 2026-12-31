@@ -3,6 +3,7 @@
 // looks. What it looks at is in `wait-sources.mjs`.
 import { startWait, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { MODEL_KEY } from './model-key-state.mjs'
+import { keyStepTitle, wantedPlace } from './model-providers.mjs'
 import { signInNow } from './openrouter-signin.mjs'
 import { resolveHome } from './rpc.mjs'
 import { agentCommand, answerRun, connect, requireRunId, runUntilTurn } from './runs.mjs'
@@ -82,7 +83,7 @@ function progressLines(ctx, home, overrides) {
   const shown = shownSteps({
     lines,
     headOf: step => stepNumber(SETUP_STEPS, step),
-    keyTitle: () => 'Connecting OpenRouter',
+    keyTitle: () => keyStepTitle(wantedPlace(loadSetupState(home, ctx.now()))),
     plainLine: (_head, title) => `[kovo] ${title}`,
     isOpen: step => !isPassed(loadSetupState(home, ctx.now()).steps[step]),
     now: ctx.now,

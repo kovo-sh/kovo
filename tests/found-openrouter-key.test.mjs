@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { findModelKey, windowsUserKey } from '../packages/cli/src/found-model-key.mjs'
+import { OPENROUTER_PLACE } from '../packages/cli/src/model-providers.mjs'
 import { pendingKeyFile, runDir } from '../packages/cli/src/openrouter-signin.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { harness, parkedWindows, signInUrl, waitingSignIn } from './helpers/cli-setup-harness.ts'
@@ -44,7 +45,8 @@ function withKeys(t, h, there = {}, answers = {}) {
   }
   h.setup.browserSignIn = waitingSignIn
   h.setup.prepareOpenRouter = undefined // The real one.
-  h.setup.windowsUserKey = async () => there.user ?? ''
+  h.setup.windowsUserKey = async (_ctx, variable) =>
+    variable === 'OPENROUTER_API_KEY' ? (there.user ?? '') : ''
   h.setup.saveOpenRouter = async (_ctx, _conn, { key, source, credit }) => {
     saved.push(key)
     return { ...h.model, source, credit }
@@ -325,7 +327,10 @@ test('a key in a .env of the app or of a repository is not read', async t => {
 })
 
 test('a file that cannot be read or has another shape holds no key', async () => {
-  const look = { passed: [], kept: false, tools: true, windowsUserKey: async () => '' }
+  const look = {
+    ...{ passed: [], kept: false, asks: true, chosen: false },
+    ...{ place: OPENROUTER_PLACE, windowsUserKey: async () => '' },
+  }
   const find = readTextFile =>
     findModelKey({ env: {}, homedir: '/nonexistent', platform: 'linux', readTextFile }, look)
   for (const text of [
@@ -355,9 +360,10 @@ test('Windows is asked for the variable of the user, and a failed answer is no k
       return { code, stdout, stderr: '' }
     },
   })
-  assert.equal(await windowsUserKey(answer(0, `${USER}\r\n`)), USER)
-  assert.equal(await windowsUserKey(answer(0, '\r\n')), '')
-  assert.equal(await windowsUserKey(answer(1, 'an error')), '')
+  const read = ctx => windowsUserKey(ctx, 'OPENROUTER_API_KEY')
+  assert.equal(await read(answer(0, `${USER}\r\n`)), USER)
+  assert.equal(await read(answer(0, '\r\n')), '')
+  assert.equal(await read(answer(1, 'an error')), '')
 })
 
 test('--found-key takes yes or no, and no other option for the key beside it', async t => {

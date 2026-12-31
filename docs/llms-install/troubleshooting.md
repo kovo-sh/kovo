@@ -65,7 +65,8 @@ the user has the line, run `kovo wait --json`: it ends when they have typed the 
   Colima): if `kovo doctor` fails its `apparmor-userns` row there, show the user its hint, which has the root commands.
 - `start`: starts the Kovo server in containers. It then launches Chromium with its sandbox in the `kovo` container;
   if that fails, `kovo up` stops with the fix.
-- `model_key`: one-click OpenRouter sign-in. The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The
+- `model_key`: one-click OpenRouter sign-in, or a key of another provider (`--model-provider`, see "DeepInfra, Fireworks or
+  Together instead of OpenRouter"). The default model is OpenRouter `deepseek/deepseek-v4.1-flash-1017`. The
   sign-in continues in the background; `--skip-model-key` moves on without a key. A key without credit is saved with a
   `model_credit_low` warning and setup continues.
 - `app`: picks the app to test.
@@ -343,7 +344,7 @@ instead. A host that stays blocked even then has a private address, or is a vend
   `kovo scan` checks again and clears the warning once the key can pay; `kovo scan` stops with the same message until
   then.
 - `data.modelKey.kind` in every answer of `kovo setup --json` and `kovo status --json` says where the key stands:
-  `missing`; `waiting` (a sign-in link is open); `received` (OpenRouter accepted it, and Kovo saves it as soon as it
+  `missing`; `waiting` (a sign-in link is open); `received` (the provider accepted it, and Kovo saves it as soon as it
   runs); `saved`; `skipped` (the user adds it later); `earlier_install` (the kept data of an earlier install has one,
   which setup looks for once Kovo runs); `refused` (the last key did not get into Kovo: `data.message` says why, and
   `data.modelKey.stage` where); `unknown` (setup's own state cannot be read).
@@ -365,17 +366,27 @@ instead. A host that stays blocked even then has a private address, or is a vend
 
 ## DeepInfra, Fireworks or Together instead of OpenRouter
 
-Setup itself only signs in at OpenRouter. A user who wants DeepInfra, Fireworks or Together skips that step
-(`kovo setup --json --skip-model-key`) and adds the key in the dashboard: Settings, Models, "Add model profile", then the
-provider's name. Only the key is pasted there; Kovo knows the address, the model's name and the price. Never ask for the key
-in the chat.
+`kovo setup --json --model-provider deepinfra` (or `fireworks`, `together`) asks for the key of that provider. There is no browser
+sign-in: the user makes a key on the provider's page and types it into `kovo setup --model-provider <name> --key-prompt` in their
+own terminal, or pipes it in with `--key-stdin`. Only the key is needed; Kovo knows the address, the model's name and the price.
+Never ask for the key in the chat. The dashboard can add one too: Settings, Models, "Add model profile", then the provider's name.
 
-- Nobody has tested these three with a real account yet, and the dashboard says so. If something does not work, ask the user to
+- After setup is complete, the same command changes the provider. Until the new key is saved, Kovo goes on with the old one. Then
+  only the new one is used; the others stay in Kovo with their keys, switched off. Going back
+  (`kovo setup --json --model-provider openrouter`) needs no new key.
+- A key that is there already: with `--model-provider`, Kovo uses the one in `DEEPINFRA_API_KEY` (or `DEEPINFRA_TOKEN`),
+  `FIREWORKS_API_KEY` or `TOGETHER_API_KEY` without a question. Without it, Kovo first looks for an OpenRouter key; when only one of these
+  three providers has a key, it asks whether to use it (`--found-key yes` or `no`). When two have one, it asks nothing: ask the user which
+  provider they want.
+- Kovo cannot read the balance of an account there, so setup gives no warning about credit. When the money is gone, the answer of the
+  scan starts with what the provider said.
+- Nobody has tested these three with a real account yet; setup and the dashboard say so. If something does not work, ask the user to
   report it at https://github.com/kovo-sh/kovo/issues.
 - Keys are made at https://deepinfra.com/dash/api_keys, https://app.fireworks.ai/settings/users/api-keys and
   https://api.together.ai/settings/api-keys.
-- Fireworks and Together offer "United States" under "Where the model runs"; it costs more, and the same key works for it.
-  DeepInfra has no such choice.
+- Fireworks and Together can keep the model on computers in the United States: `--model-region us` beside `--model-provider`, or
+  alone when that provider is in use already (`--model-region any` takes it back). In the dashboard it is "United States" under "Where
+  the model runs". It costs more, and the same key works for it. DeepInfra has no such choice.
 - Together takes a first payment of at least 15 dollars; before that no call works. An organization there that is not new may
   store prompts: its admin can switch "Prompt storage" off in the organization's settings.
 - "The key was saved, but the account has no credit": add money at the provider, then press "Test" on the model. Fireworks says

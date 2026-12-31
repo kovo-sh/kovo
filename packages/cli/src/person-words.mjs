@@ -14,6 +14,7 @@ export const PERSON_WORDS = Object.freeze([
   // A line to type
   ['The user (not the agent) runs this in their own terminal: relay it in full, then wait', 'Run this in a terminal'],
   ['Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)', 'Then check again'],
+  ['Check again after the user ran it', 'Then check again'],
   ['The user (not the agent) runs this in their own terminal', 'Run this in a terminal'],
   ['The user runs this in their own terminal and types both of their own Clerk development keys',
     'Type both of your own Clerk development keys'],
@@ -25,9 +26,13 @@ export const PERSON_WORDS = Object.freeze([
   ['Tell the agent when it is done. Fallback: ', 'Then run `kovo setup` again. Fallback: '],
   [', restart the agent from a new shell, and run setup again.', ', open a new terminal, and run setup again.'],
 
+  ['Fireworks or Together: tell your agent if you prefer one.',
+    'Fireworks or Together, for example: `kovo setup --model-provider deepinfra`.'],
+
   // What `kovo wait` waits for
   [' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.', ''],
   ["the user's OpenRouter key", 'your OpenRouter key'],
+  ["the user's key for the AI model", 'your key for the AI model'],
   ['the admin script that the user runs', 'the admin script that you run'],
   ['key that the user types in their own terminal', 'key that you type in a terminal'],
   ['waits for the user.', 'waits for you.'],

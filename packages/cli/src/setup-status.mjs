@@ -8,7 +8,8 @@ import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { connect } from './runs.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
-import { keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
+import { keyPlace, keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
+import { keyName } from './model-providers.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
@@ -186,7 +187,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   if (data.complete && received) {
     const next = { kind: 'run', step: 'model_key', command: STEP_COMMAND_RESUME }
     return emit('ok', 'Run setup to save the new key.', { ...data, complete: false, next }, [
-      remediation('Save the new OpenRouter key', STEP_COMMAND_RESUME),
+      remediation(`Save the new ${keyName(keyPlace(home, state))}`, STEP_COMMAND_RESUME),
     ])
   }
   // Setup's last check, as setup remembers it: only setup starts a scan worker.

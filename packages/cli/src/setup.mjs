@@ -6,8 +6,9 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { forgottenUsersNow } from './lab-clerk-events.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { withCrlfWarning } from './line-endings.mjs'
-import { keyReceived, withReceivedKey } from './model-key-state.mjs'
-import { dropPendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
+import { keyPlace, keyReceived, withReceivedKey } from './model-key-state.mjs'
+import { aKey, askedPlace, samePlace, wantedPlace, withAskedPlace } from './model-providers.mjs'
+import { dropPendingKey, movePendingKey, pendingKeyFile, pendingKeyRecord } from './openrouter-signin.mjs'
 import { withInstallBehind } from './install-behind.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -165,7 +166,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     const shown = shownSteps({
       lines: steps,
       headOf: step => stepNumber(SETUP_STEPS, step),
-      keyTitle: () => modelKeyProgress(keySource),
+      keyTitle: () => modelKeyProgress(keySource, keyPlace(home, loadSetupState(home, base.now()))),
       plainLine: (head, title) => (windowed ? `${WINDOW_MARGIN}${head} ${title}` : `[kovo] ${title}`),
       isOpen: step => !isPassed(loadSetupState(home, base.now()).steps[step]),
       now: base.now,
@@ -182,12 +183,12 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     runtimeFlag(ctx, flags)
     if (flags['key-stdin'] && process.stdin.isTTY)
       throw new CliError(
-        'Pipe the OpenRouter key into --key-stdin, or sign in through the browser.',
+        'Pipe the key into --key-stdin, or type it with --key-prompt.',
         { exitCode: 8 },
       )
     if (flags['restart-now'] && flags['restart-later'])
       throw new CliError('Choose one restart option.', { exitCode: 8 })
-    if (flags['skip-model-key'] && (flags['key-stdin'] || flags['key-prompt'] || flags['model-key']))
+    if (flags['skip-model-key'] && ['key-stdin', 'key-prompt', 'model-key', 'model-provider', 'model-region'].some(flag => flags[flag]))
       throw new CliError('Choose either --skip-model-key or a way to add the key.', { exitCode: 8 })
     if (flags['found-key'] !== undefined && !['yes', 'no'].includes(flags['found-key']))
       throw new CliError('--found-key takes yes or no.', { exitCode: 8 })
@@ -195,10 +196,18 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       throw new CliError('Choose either --found-key or another option for the key.', { exitCode: 8 })
     if (flags['key-prompt'] && flags['key-stdin'])
       throw new CliError('Choose either --key-prompt or --key-stdin.', { exitCode: 8 })
+    /** The setup state with the provider that this call names. */
+    const stateOfCall = () => {
+      const state = flags.reset ? initialSetupState(ctx.now()) : loadSetupState(home, ctx.now())
+      const place = askedPlace(flags, state)
+      return place === null ? state : withAskedPlace(state, place)
+    }
+    // Before anything runs: an option that is wrong is said at once.
+    if (flags['model-provider'] !== undefined || flags['model-region'] !== undefined) stateOfCall()
     /** Keep the key given to a call that ends here, without a turn at setup. @returns the answer when it was not kept, else null */
     const keepWithoutTurn = async () => {
       if (!flags['key-stdin']) return null
-      const state = loadSetupState(home, ctx.now())
+      const state = stateOfCall()
       const given = await keepGivenKey(ctx, home, state, flags, deps)
       // Not recorded: only the setup that has its turn writes the setup state.
       return given.kind === 'kept' ? null : emitTypedKeyIssue(ctx, emit, flags, home, state, given.outcome)
@@ -211,8 +220,9 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     }
     let typed = null
     if (flags['key-prompt']) {
-      const got = await deps.promptKey()
-      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got)
+      const place = wantedPlace(stateOfCall())
+      const got = await deps.promptKey(place)
+      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got, place)
       // From here on the typed key takes the exact `--key-stdin` path.
       typed = got.key
       const readStdin = async () => typed ?? ''
@@ -343,6 +353,13 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   // An agent's call marks setup agent-driven: a `--key-prompt` in the user's terminal then saves the key and stops.
   const driven = recordDriver(state, surface, ctx.now())
   if (driven !== state) saveSetupState(home, (state = driven))
+  const asked = askedPlace(flags, state)
+  if (asked !== null) {
+    // A new wish: a key of that provider that was passed over before counts again.
+    if (!samePlace(asked, wantedPlace(state))) state = { ...state, passedKeys: [] }
+    saveSetupState(home, (state = withAskedPlace(state, asked)))
+    movePendingKey(home, asked)
+  }
   // No agent has driven setup: a terminal `--key-prompt` goes on through the later steps like plain `kovo setup`.
   // Decided here, before a pending Windows restart is handled.
   const keyPrompt = keyPromptMode(flags, state, interactive)
@@ -710,7 +727,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         const inChat = surface === 'resume_window' && readyReader(surface, state) === 'person_with_agent'
         outcome = skipKey
           ? ((await keptKeyOutcome(ctx, home, state, deps, say)) ??
-            { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' })
+            { kind: 'skipped', reason: `Skipped. Add ${aKey(wantedPlace(state))} later in the dashboard.` })
           : await takeKey(STEP_COMMAND_RESUME, inChat)
         break
       }

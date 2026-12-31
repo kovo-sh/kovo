@@ -146,7 +146,7 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
     options: {
       json: bool, resume: bool, reset: bool, 'restart-now': bool, 'restart-later': bool, 'key-stdin': bool,
       'browser-signin': bool, 'key-prompt': bool,
-      'skip-model-key': bool, 'model-key': bool, 'found-key': str,
+      'skip-model-key': bool, 'model-key': bool, 'found-key': str, 'model-provider': str, 'model-region': str,
       'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
@@ -168,6 +168,9 @@ https://openrouter.ai/settings/keys and run kovo setup --key-prompt; or use --br
 forward the sign-in port yourself.
 Setup uses an OpenRouter key that is there already: from OPENROUTER_API_KEY, or kept from an earlier install. Before it
 uses one that another tool saved (OpenCode), it asks: --found-key yes uses it. Use --found-key no to sign in for another key.
+Use --model-provider deepinfra, fireworks or together for the AI model of another provider than OpenRouter (openrouter goes
+back). There is no browser sign-in for these: add --key-prompt or --key-stdin. The provider of before stays in Kovo, switched
+off. --model-region us (Fireworks and Together) uses only computers in the United States; any takes that back.
 Use --skip-model-key to continue without a key (add it later in the dashboard, or with --model-key).
 On Windows, use --restart-now or --restart-later when Kovo asks about restarting.
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this
