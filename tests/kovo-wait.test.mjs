@@ -307,6 +307,73 @@ test('the user has the line for a typed key, and the key step does not say so: t
   assert.equal((await wait(later, skip, { env: SSH })).data.modelKey.kind, 'skipped')
 })
 
+/** The key step is skipped, and the user has the line for a typed key. */
+async function lineAfterSkip(t, ...provider) {
+  const h = harness(t)
+  h.setup.browserSignIn = browserSignIn
+  h.setup.listSavedModels = async () => []
+  await h.cli([...SETUP.split(' ').slice(1), '--skip-model-key', '--app-current'])
+  await h.cli([...REDO.split(' ').slice(1), ...provider], { env: SSH })
+  return h
+}
+
+test('a typed key that is refused after a skipped step, or beside another setup, ends the wait and is told once', async t => {
+  const beforeKey = harness(t)
+  beforeKey.setup.browserSignIn = browserSignIn
+  await beforeKey.cli(['setup', '--json'], { env: SSH })
+  for (const [h, isBeside] of [
+    [await lineAfterSkip(t), false],
+    [await lineAfterSkip(t), true],
+    [beforeKey, true],
+  ]) {
+    const lock = isBeside ? acquireSetupLock(h.home, Date.now(), process.ppid) : null
+    const refuse = () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH)
+    const out = await wait(h, look => look === 2 && refuse(), { env: SSH })
+    assert.equal(out.looks, 2)
+    assert.equal(out.data.message.split(REFUSED.reason).length, 2, out.data.message)
+    lock?.release()
+    const again = await wait(h, undefined, { env: SSH })
+    assert.ok(!again.data.message.includes(REFUSED.reason), again.data.message)
+    // The next one is another end.
+    await refuse()
+    assert.ok((await wait(h, undefined, { env: SSH })).data.message.includes(REFUSED.reason))
+    // Setup gives the line again, and the user a good key.
+    await h.cli(['setup', '--json', '--model-key'], { env: SSH })
+    const good = await wait(h, look => look === 2 && type(h, {}, SSH), { env: SSH })
+    assert.match(good.data.message, /^Your OpenRouter key is saved\. /)
+  }
+})
+
+test('a refused key of another provider ends the wait, also when only the Kovo server refuses it', async t => {
+  const reason = 'This key may not run models.'
+  const refused = { kind: 'blocked', reason, remediation: [] }
+  for (const more of [
+    { prepareOpenRouter: async () => ({ ...refused, stage: 'key_check' }) },
+    { saveOpenRouter: async () => ({ ...refused, stage: 'key_save', answered: true }) },
+  ]) {
+    const h = await lineAfterSkip(t, '--model-provider', 'deepinfra')
+    const out = await wait(h, () => type(h, more, SSH), { env: SSH })
+    assert.equal(out.looks, 1)
+    assert.ok(out.data.message.startsWith(`The DeepInfra key is not in Kovo: ${reason}`))
+    assert.equal(out.data.next.command, REDO)
+    assert.ok(!(await wait(h, undefined, { env: SSH })).data.message.includes(reason))
+  }
+})
+
+test('after a refused key the wait goes on for a sign-in link that is still open', async t => {
+  const h = harness(t)
+  signIn(t, h)
+  await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  await h.cli(['setup', '--json', '--full', '--model-key'])
+  const refuse = () => type(h, { prepareOpenRouter: async () => REFUSED })
+  assert.ok((await wait(h, refuse)).data.message.includes(REFUSED.reason))
+  const { kind: _, ...profile } = h.model
+  const saved = JSON.stringify({ kind: 'saved', pid: process.pid, sink: 'save', profile })
+  const out = await wait(h, look => look === 3 && writeFileSync(signInFile(h.home), saved))
+  assert.equal(out.looks, 3)
+  assert.match(out.data.message, /^Your OpenRouter key is saved\. /)
+})
+
 test('before Kovo runs: the wait for a front-loaded key ends once no other setup is at work', async t => {
   const h = parkedWindows(t)
   signIn(t, h)

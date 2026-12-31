@@ -64,7 +64,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   & {cwd:string}} NamedApp the app an `--app-*` option named; `cwd`: the folder that call ran in
  * @typedef {'restore'|'boot'|'stopped'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`;
  *   `stopped`: the user stopped it, so that is for them to say
- * @typedef {{provider:string, from:string, ending:string}} AskedKey a found key: whose, where it is, its last four characters
+ * @typedef {{provider:string, from:string, mark:string}} AskedKey a found key: whose, where it is, its mark (`found-model-key.mjs`)
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
@@ -75,8 +75,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
- *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
- *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   step has run again; `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
+ *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
  *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
@@ -177,8 +177,9 @@ function validDriver(d) {
   return d.kind === 'agent' && isStr(d.since) && Object.keys(d).length === 2
 }
 
+/** One without a mark, as Kovo wrote it for a short time, is no key that is there: setup asks again. */
 function validAskedKey(key) {
-  return isObj(key) && [key.provider, key.from, key.ending].every(isStr) && Object.keys(key).length === 3
+  return isObj(key) && Object.values(key).every(isStr)
 }
 
 function validNamedApp(app) {
@@ -327,7 +328,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   const base = settled || signInFailure === undefined ? { ...kept } : { ...kept, signInFailure }
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
-  if (settled) delete base.passedKeys
+  if (settled && record.status === 'skipped') delete base.passedKeys
   if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
