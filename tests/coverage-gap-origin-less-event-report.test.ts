@@ -107,6 +107,7 @@ function degradePersonaSession(store: Store, runId: string): void {
     probeAnonymous: () => Promise.reject(new Error('a degrade sends no probe')),
     registerSecret: () => {},
     reauthSignal: () => new AbortController().signal,
+    callerAborted: () => false,
     now: () => Date.now(),
     event: (kind: string, message: string, detail: Record<string, unknown>) =>
       void store.event(runId, kind, message, detail),
