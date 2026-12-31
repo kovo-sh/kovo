@@ -31,6 +31,9 @@
  * counted and excluded. A DB whose `findings` table is missing / unreadable reports `confirmed: null` and increments
  * `findings_unavailable` (never a silent 0): such a twin makes `fp_safety.status` `unavailable`, never `pass`.
  * A missing manifest-declared twin for an observed target or truncated discovery makes the evaluation incomplete.
+ * Operator-assisted runs (`--report` / `--focus-endpoint`, stamped `scoredBenchmarkEligible: false`) are not recall
+ * cells: `confirmed` and both ceilings are `null`, the raw count moves to `assistedConfirmed`, and no trigger fires.
+ * Clean twins keep `confirmed`, because a false positive counts however the run was started.
  * `toolCallsByTool` counts tool CALLS (event `tool` fields + coding-swarm `*.tool.*` counters); `turnsTotal` counts
  * turns only (`null` when no turn source exists) — the two units are never substituted for each other.
  *
@@ -126,6 +129,8 @@ export async function extractTarget(target, path) {
   return {
     target: sanitizeLabel(target),
     confirmed: f.confirmed,
+    scoredBenchmarkEligible: f.scoredBenchmarkEligible,
+    assistedConfirmed: null,
     findingsStatus: f.findings.status,
     findingsUnavailableReason: f.findings.status === 'ok' ? null : f.findings.reason,
     harvested2xxOps: ex?.ops ?? f.harvestEvent ?? f.lifecycle.distinct2xxOps ?? 0,
@@ -182,6 +187,21 @@ const ceilingOf = m =>
   m.ubCeiling === null && m.groundTruthCeiling === null
     ? null
     : Math.max(m.ubCeiling ?? 0, m.groundTruthCeiling ?? 0)
+
+/**
+ * Take an operator-assisted run out of unassisted recall. The ceilings go too: consumers read a `null` count against
+ * a known ceiling as zero found, which would turn the excluded run into a recall miss.
+ */
+function withholdAssistedCredit(m) {
+  if (m.scoredBenchmarkEligible || m.pairRole === PAIR_ROLES.cleanTwin) return m
+  return {
+    ...m,
+    confirmed: null,
+    assistedConfirmed: m.confirmed,
+    ubCeiling: null,
+    groundTruthCeiling: null,
+  }
+}
 
 /**
  * Cohort firewall: held-out targets keep their score counters but never feed Council tuning
@@ -441,6 +461,13 @@ export function renderMarkdown(report) {
   )
   if (report.findings_unavailable)
     lines.push(`- note: findings unavailable in ${report.findings_unavailable} DB(s) (conf = -)`)
+  for (const t of report.targets)
+    if (!t.scoredBenchmarkEligible)
+      lines.push(
+        t.pairRole === PAIR_ROLES.cleanTwin
+          ? `- note: ${t.target} is an assisted run; its confirmations still count as false positives`
+          : `- note: ${t.target} is an assisted run, not scored as recall (assisted conf=${fmt(t.assistedConfirmed)})`,
+      )
   const leadLines = []
   for (const { target, storedLeadRejections } of report.targets) {
     if (!storedLeadRejections) continue
@@ -544,6 +571,7 @@ export async function buildReport({
       cohort: m.cohort,
       cleanTwin: m.cleanTwin,
     })
+    m = withholdAssistedCredit(m)
     if (m.heldOut) {
       targets.push(firewallHeldOut(m, index + 1))
       continue
@@ -566,7 +594,7 @@ export async function buildReport({
     rankedBottleneck: rankBottleneck(targets),
     control_cells: fpSafety.control_cells,
     unknown_pair_cells: targets.filter(t => t.pairRole === PAIR_ROLES.unknown).length,
-    findings_unavailable: targets.filter(t => t.confirmed === null).length,
+    findings_unavailable: targets.filter(t => t.findingsStatus !== 'ok').length,
     fp_safety: fpSafety,
   }
 }
