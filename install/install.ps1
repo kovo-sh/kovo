@@ -542,8 +542,8 @@ if (picked === tip) {
           $slash = $name.IndexOf('/')
           if ($slash -lt 0) { continue }
           $rest = $name.Substring($slash + 1)
-          # The pages are what `kovo guide` prints, as the npm package brings them. INVENTORY.md is not one of them.
-          if ($rest -match '^docs/llms-install/([^/]+\.md)$' -and $Matches[1] -ne 'INVENTORY.md') { $rel = "guide/$($Matches[1])" }
+          # The pages are what `kovo guide` prints, as the npm package brings them.
+          if ($rest -match '^docs/llms-install/([^/]+\.md)$') { $rel = "guide/$($Matches[1])" }
           elseif ($rest.StartsWith('packages/cli/')) { $rel = $rest.Substring('packages/cli/'.Length) }
           else { continue }
           if (-not $rel -or $rel.Split('/') -contains '..') { continue }
