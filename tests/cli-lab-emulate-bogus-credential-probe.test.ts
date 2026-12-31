@@ -541,6 +541,7 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
   for (const path of new Set<string>(asked.map((c: any) => c.path.split('?')[0])))
     assert.equal((await lab.ask(`https://${pictures}${path}`, { headers })).status, 404, path)
   assert.deepEqual([...new Set(asked.map((c: any) => c.name))].sort(), [
+    'a foreign address after signing out',
     'a forged access_token',
     'a forged code',
     'a forged id_token',
@@ -591,6 +592,11 @@ test('every routed sign-in endpoint refuses forged tokens, codes, clients and re
     missing.reason,
     /GET http:\/\/mock-idp:8080\/userinfo answered 404/,
     'no refusal is no proof',
+  )
+  const leadsAway = await probeWith(path => (path === '/oidc/logout' ? 302 : null))
+  assert.match(
+    leadsAway.reason,
+    /did not refuse a foreign address after signing out: GET .*auth0\.com\/oidc\/logout answered 302/,
   )
   const noPage = await probeWith(() => null)
   assert.match(

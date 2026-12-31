@@ -26,7 +26,8 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import {
-  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0Note, auth0Spec, losesRoles, parseAuth0, parseAuth0Account,
+  AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0ForeignSignOuts, auth0Note, auth0Spec, losesRoles, parseAuth0,
+  parseAuth0Account,
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
@@ -56,8 +57,9 @@ import { saveLabSecret } from './lab-vendors.mjs'
  * @typedef {{ clientId: string, clientSecret: string, redirectUris: string[] }} SignInClient
  * @typedef {{ kind: 'google', client: SignInClient } | { kind: 'oidc', client: SignInClient } & ApiAccess
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string } | IdpAuth0} IdpProvider
- * @typedef {Omit<Auth0Provider, 'clients'> & { clients: { clientId: string, clientSecret: string | null, redirectUris: string[] }[],
- *   accounts: (Auth0Account & { email: string })[] }} IdpAuth0
+ * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[] }} IdpAuth0Client
+ *   `logoutUris`: absent when the lab file lists none
+ * @typedef {Omit<Auth0Provider, 'clients'> & { clients: IdpAuth0Client[], accounts: (Auth0Account & { email: string })[] }} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
  * @typedef {{ code: 'google_sends_no_roles' | 'auth0_sends_no_roles', message: string }} SignInWarning accounts whose
@@ -330,10 +332,11 @@ export function planLabIdp(repo, signIn, origins) {
   const atOrigins = redirectUris => [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))]
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
-      const clients = provider.clients.map(({ name, clientId, public: isPublic, redirectUris }) => ({
+      const clients = provider.clients.map(({ name, clientId, public: isPublic, redirectUris, logoutUris }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
         redirectUris: atOrigins(redirectUris),
+        ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
       }))
       return { ...provider, clients, accounts: signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 })) }
     }
@@ -514,7 +517,7 @@ export function idpChecks(provider) {
 }
 
 /**
- * What only Auth0 has: an access token nobody can read, and a sign-in request for an API.
+ * What only Auth0 has: an access token nobody can read, a sign-in request for an API, and a page to sign out at.
  * @param {{ ask: (name: string, url: string, query: Record<string, string>) => IdpCheck,
  *   get: (name: string, url: URL, headers: Record<string, string>) => IdpCheck, spec: ReturnType<typeof auth0Spec>,
  *   clientId: string, redirectUri: string, bogus: string }} of @returns {IdpCheck[]}
@@ -527,6 +530,8 @@ function auth0Checks({ ask, get, spec, clientId, redirectUri, bogus }) {
   }
   return [
     get('a made-up token that is no JWT', new URL(spec.userinfo[0]), { authorization: `Bearer ${randomBytes(200).toString('base64url')}` }),
+    ...auth0ForeignSignOuts(spec.hosts[0], clientId, `https://${bogus}.test/`).map(url =>
+      get('a foreign address after signing out', url, {})),
     { ...ask('a sign-in without an account', authorize, request), leadsTo: 'sign_in_page' },
     { ...ask('an API that is not listed', authorize, { ...request, audience: `https://${bogus}.test/` }), leadsTo: 'app_error' },
   ]

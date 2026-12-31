@@ -21,9 +21,10 @@ import {
   labIdpProof,
 } from '../../core/auth/lab-idp-challenge.ts'
 import { LAB_IDP_TOKEN_LIFETIME_SEC } from '../../core/budgets/run-safety-budgets-lab.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
-import { auth0Refusal, auth0TokenRequest } from './lab-idp-auth0.ts'
+import { auth0Refusal, auth0SignOut, auth0TokenRequest } from './lab-idp-auth0.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
   LabIdpAccount,
@@ -97,6 +98,8 @@ const reply = (status: number, type: string, body: string): ExtHttpReply => ({
 })
 const json = (status: number, value: unknown): ExtHttpReply =>
   reply(status, 'application/json', JSON.stringify(value))
+const unreadJson = (): ExtHttpReply =>
+  json(400, { error: 'invalid_request', error_description: 'the JSON body is not valid' })
 const page = (status: number, body: string): ExtHttpReply =>
   reply(status, 'text/html; charset=utf-8', `<!doctype html><title>Kovo lab sign-in</title>${body}`)
 
@@ -254,9 +257,15 @@ export class LabIdp {
       case 'token': {
         const asked = served.kind === 'auth0' ? auth0TokenRequest(req) : req
         return asked === null
-          ? json(400, { error: 'invalid_request', error_description: 'the JSON body is not valid' })
+          ? unreadJson()
           : provider.handle({ ...asked, path: `${base}/token` })
       }
+      case 'revoke': {
+        const asked = auth0TokenRequest(req)
+        return asked === null ? unreadJson() : provider.revoke(asked)
+      }
+      case 'sign_out':
+        return this.#signOut(provider, endpoint, req, url)
       case 'userinfo': {
         const asked = served.kind === 'google' ? withQueryToken(req, url) : req
         if (asked === null)
@@ -275,6 +284,36 @@ export class LabIdp {
         return this.#tokenInfo(provider, endpoint.version, req, url)
       case 'authorize':
         return this.#authorize(served, authorizeQuery(req, url))
+    }
+  }
+
+  /** Auth0's sign-out: the fake keeps no session, so it only sends the browser back to where the app may have it. */
+  #signOut(
+    provider: MockOidcProvider,
+    { way, tenant }: Extract<LabIdpEndpoint, { kind: 'sign_out' }>,
+    req: ExtHttpRequest,
+    url: URL,
+  ): ExtHttpReply {
+    const takes = way === 'v2' ? ['GET'] : ['GET', 'POST']
+    if (!takes.includes(req.method)) return page(405, `<p>Send ${takes.join(' or ')}.</p>`)
+    const asked = authorizeQuery(req, url)
+    const to = auth0SignOut(tenant, way, asked, token => provider.clientOfIdToken(token))
+    switch (to.kind) {
+      case 'leads_to':
+        return {
+          status: 302,
+          headers: [
+            ['location', to.href],
+            ['cache-control', 'no-store'],
+          ],
+          body: '',
+        }
+      case 'stays':
+        return page(200, '<p>You are signed out.</p>')
+      case 'refused':
+        return page(400, `<h1>Kovo lab: not a sign-out Auth0 would do</h1><p>${to.why}</p>`)
+      default:
+        return assertNever(to, 'Auth0SignOut')
     }
   }
 

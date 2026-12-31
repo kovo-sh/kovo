@@ -74,6 +74,10 @@ const PROVIDERS = {
   },
 } as const
 type Provider = keyof typeof PROVIDERS
+const AUTH0 = {
+  domain: AUTH0_DOMAIN,
+  clients: [{ name: 'web', redirectUris: ['/callback/auth0'], logoutUris: ['/'] }],
+}
 
 /** The signed-in page writes as soon as it loads, and then says what became of it. */
 const LANDING_WRITE = `<script>
@@ -86,6 +90,7 @@ async function startApp(t: TestContext) {
   let lab: IdpLab | null = null
   const signedIn: string[] = []
   const landingWrites: string[] = []
+  let idToken = ''
   const clientOf = (kind: Provider) =>
     kind === 'auth0'
       ? lab!.auth0!.clients[0]!
@@ -104,6 +109,22 @@ async function startApp(t: TestContext) {
     if (url.pathname === '/me') {
       const user = /sid=user-([^;]+)-0123456789abcdef/.exec(String(req.headers.cookie ?? ''))?.[1]
       return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>${LANDING_WRITE}`)
+    }
+    // The app's front page, where a browser is again after signing out: one link per provider.
+    if (url.pathname === '/')
+      return html(
+        200,
+        '<a href="/start/google">Mit Google</a> <a href="/start/auth0">Mit Auth0</a>',
+      )
+    // As Auth0's libraries do it: nextjs-auth0 at the address of the discovery document, express-openid-connect at the older one.
+    if (area === 'logout') {
+      const [address, own] =
+        name === 'oidc'
+          ? ['oidc/logout', { post_logout_redirect_uri: origin, id_token_hint: idToken }]
+          : ['v2/logout', { returnTo: origin }]
+      const query = new URLSearchParams({ client_id: clientOf('auth0').clientId, ...own })
+      const location = `https://${AUTH0_DOMAIN}/${address}?${query}`
+      return res.writeHead(302, { location, 'set-cookie': 'sid=; Path=/; Max-Age=0' }).end()
     }
     if (name !== 'google' && name !== 'microsoft' && name !== 'oidc' && name !== 'auth0')
       return html(404, '<p>not found</p>')
@@ -137,7 +158,8 @@ async function startApp(t: TestContext) {
       code_verifier: VERIFIER,
     })
     if (tokens.status !== 200) return html(502, '<p>sign-in failed</p>')
-    const { access_token: bearer } = JSON.parse(tokens.body) as { access_token: string }
+    const { access_token: bearer, id_token } = JSON.parse(tokens.body) as Record<string, string>
+    idToken = id_token ?? ''
     const profile = await lab!.ask(provider.profile, {
       headers: { authorization: `Bearer ${bearer}` },
     })
@@ -193,10 +215,7 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
       google: { redirectUris: ['/callback/google'] },
       microsoft: { redirectUris: ['/callback/microsoft'] },
       oidc: { redirectUris: ['/callback/oidc'] },
-      auth0: {
-        domain: AUTH0_DOMAIN,
-        clients: [{ name: 'web', redirectUris: ['/callback/auth0'] }],
-      },
+      auth0: AUTH0,
       accounts: [ADA, MALLORY],
     },
     [app.origin],
@@ -217,7 +236,12 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
     }),
   )
   const manager = new PersonaAuthManager({ resolveHost: async () => ['127.0.0.1'] })
-  const signIn = (handle: string, path: string, account: { email: string; password: string }) => {
+  const signIn = (
+    handle: string,
+    path: string,
+    account: { email: string; password: string },
+    signInVia?: 'google' | 'auth0',
+  ) => {
     const { id: personaId } = createProjectPersona(store, {
       requestId: randomUUID(),
       projectId,
@@ -229,6 +253,7 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
         adapter: 'browser_session',
         email: account.email,
         loginUrl: `${app.origin}${path}`,
+        ...(signInVia === undefined ? {} : { signInVia }),
       },
       secret: account.password,
       canaryMarkers: [],
@@ -242,14 +267,21 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
   await signIn('ada-oidc', '/login/oidc', ADA)
   await signIn('ada-auth0', '/start/auth0', ADA)
   await signIn('mallory-auth0', '/login/auth0', MALLORY)
+  // A page that offers both: each account goes to the provider it belongs to.
+  await signIn('ada-of-two', '/', ADA, 'google')
+  await signIn('mallory-of-two', '/', MALLORY, 'auth0')
   assert.deepEqual(app.signedIn, [
     `google ${ADA.email}`,
     `microsoft ${MALLORY.email}`,
     `oidc ${ADA.email}`,
     `auth0 ${ADA.email}`,
     `auth0 ${MALLORY.email}`,
+    `google ${ADA.email}`,
+    `auth0 ${MALLORY.email}`,
   ])
   assert.deepEqual(app.landingWrites, [
+    'GET /seen?refused',
+    'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
@@ -265,10 +297,60 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
     signIn('impostor-oidc', '/start/oidc', { email: ADA.email, password: MALLORY.password }),
     /no account ada@app-a\.test with this password/,
   )
-  assert.equal(app.signedIn.length, 5, 'nobody else was signed in')
+  assert.equal(app.signedIn.length, 7, 'nobody else was signed in')
   const got = requests()
   assert.ok(got.includes(`account=${encodeURIComponent(ADA.email)}&proof=`), 'the sign-in forms')
   for (const { password } of [ADA, MALLORY]) assert.ok(!got.includes(password), 'no password')
+})
+
+test('a browser that signs out at Auth0 is back at the app, and is asked again at the next sign-in', async t => {
+  if (chromiumGap !== null) return t.skip(chromiumGap)
+  const app = await startApp(t)
+  const lab = await startIdpLab(t, { auth0: AUTH0, accounts: [ADA, MALLORY] }, [app.origin])
+  app.serve(lab)
+  const { host, port } = lab.edge.proxy
+  const browser = await chromium.launch({
+    proxy: { server: `http://${host}:${port}`, bypass: '127.0.0.1' },
+  })
+  const context = await browser.newContext({ ignoreHTTPSErrors: true })
+  t.after(async () => {
+    await context.unrouteAll({ behavior: 'ignoreErrors' })
+    await browser.close()
+  })
+  // As in `lab-firebase-real-browser.test.ts`: Chromium drops what is under way when a network interface of this computer
+  // comes or goes, and Playwright's own client does not. A redirect becomes a page that leads on, so it comes through here too.
+  await context.route('**/*', async route => {
+    const answer = await route.fetch({ maxRedirects: 0 })
+    const to = answer.headers()['location']
+    if (to === undefined) await route.fulfill({ response: answer })
+    else await route.fulfill({ status: 200, headers: { refresh: `0;url=${to}` }, body: '' })
+  })
+  const page = await context.newPage()
+  /** The page the browser is asked at after the app's link, answered as `account`. */
+  const signIn = async (account: typeof ADA) => {
+    await page.goto(app.origin)
+    await page.getByRole('link', { name: 'Mit Auth0' }).click()
+    await page.waitForURL(`https://${AUTH0_DOMAIN}/kovo/sign-in?*`)
+    const { origin, searchParams } = new URL(page.url())
+    const asked = { origin, request: searchParams.get('request') ?? '' }
+    await page.locator('[name=account]').fill(account.email)
+    await page.locator('[name=proof]').fill(labIdpProof(account.password, asked, account.email))
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await page.waitForURL(`${app.origin}/me`)
+  }
+  const signOut = async (way: 'oidc' | 'v2') => {
+    await page.goto(`${app.origin}/logout/${way}`)
+    await page.waitForURL(`${app.origin}/`)
+  }
+  await signIn(ADA)
+  await signOut('oidc')
+  assert.equal((await page.goto(`${app.origin}/me`))?.status(), 401)
+  await signIn(MALLORY)
+  await signOut('v2')
+  await signIn(ADA)
+  // The app's landing page still writes, and the app ends before the browser does.
+  await context.unrouteAll({ behavior: 'wait' })
+  assert.deepEqual(app.signedIn, [ADA, MALLORY, ADA].map(({ email }) => `auth0 ${email}`))
 })
 
 /** The host of the page in {@link signInWithRoutes}, and another one. */

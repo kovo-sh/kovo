@@ -29,7 +29,15 @@ const auth0Schema = z.strictObject({
   /** The host the app calls: the tenant's, or its own custom one. */
   domain: z.hostname(),
   /** `clientSecret: null`: a public client, which proves itself by its code challenge alone. */
-  clients: z.array(client.extend({ clientSecret: z.string().min(1).nullable() })).min(1),
+  clients: z
+    .array(
+      client.extend({
+        clientSecret: z.string().min(1).nullable(),
+        /** Where a browser may go after signing out; absent when the lab file lists nothing, as in every older state. */
+        logoutUris: z.array(z.url()).optional(),
+      }),
+    )
+    .min(1),
   apis: z.array(
     z.strictObject({
       audience: z.string().min(1),

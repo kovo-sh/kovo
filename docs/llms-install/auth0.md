@@ -15,7 +15,7 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
   "signIn": {
     "auth0": {
       "domain": "app-a.eu.auth0.com",
-      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"] }],
+      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "logoutUris": ["/"] }],
       "apis": [
         { "audience": "https://api.app-a.test", "permissions": ["read:reports"], "rbac": true }
       ]
@@ -40,6 +40,7 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below).
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -99,9 +100,24 @@ An API answers 401: compare the `audience` the app asks for with the one the API
 check. The picture is a link to Gravatar, which the lab does not reach. An access token stays good for its day whatever happens to the
 session: Auth0 means it that way, so it is no flaw of the app.
 
+## Signing out
+
+The app ends its own session and sends the browser to the tenant, which sends it back. `logoutUris` is Auth0's "Allowed Logout URLs", so
+list what the app asks for: `@auth0/nextjs-auth0` and `express-openid-connect` return to the app's own address (`/`) unless its code says
+otherwise. Write each one out: a `*` is not taken. The lab has no list for the whole tenant, so the app has to send its client id or an ID token.
+
+- `/v2/logout` with `returnTo`: the path has to be the same to the letter, capitals too. The query and the part after `#` do not count.
+- `/oidc/logout` with `post_logout_redirect_uri` and `state`, which the discovery document names: here **the query counts too**, so list
+  the address with it. `id_token_hint` has to be an ID token of this app; an expired one is fine.
+- Without an address the browser goes to the first one listed. Any other address gets a page with status 400 and no redirect: add it to
+  `logoutUris` only if the app's own code sends browsers there.
+- `/oauth/revoke` ends a refresh token of the client that asks. The access token stays good for its day, as at Auth0.
+
+**The lab's tenant keeps no session of its own**, so after signing out nothing else has to end, and every sign-in asks for the account
+again. It asks nobody to confirm signing out, and `logout_hint` and `federated` change nothing.
+
 ## What the lab does not have
 
-- **Signing out at Auth0** (`/v2/logout`, `/oidc/logout`) and `/oauth/revoke`: the app ends its own session, and then the browser gets a 404.
 - **Organizations, the Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
 - **`response_mode=form_post`.** `express-openid-connect` uses it unless the app asks for a code (`response_type: 'code'`). Do not change
   the app for it.
@@ -120,5 +136,5 @@ path, without keys, codes or tokens.
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, the tenant has to refuse forged tokens, a forged code, a wrong secret, an unknown client, a return address
-and an API that are not listed, and one sign-in request has to end at Kovo's own page. Anything else fails the boot.
+and an API that are not listed, and a foreign address after signing out, and one sign-in request has to end at Kovo's own page. Anything else fails the boot.
 `data.credentialChecks` lists the checks; those with forged values are in the log too.

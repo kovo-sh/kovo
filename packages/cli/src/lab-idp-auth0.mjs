@@ -2,7 +2,7 @@
 // and goes on calling its tenant's host, which leads to the fake as Google's hosts do:
 //
 //   { "signIn": { "auth0": { "domain": "app-a.eu.auth0.com",
-//                            "clients": [{ "name": "web", "redirectUris": ["/auth/callback"] }],
+//                            "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "logoutUris": ["/"] }],
 //                            "apis": [{ "audience": "https://api.app-a.test", "permissions": ["read:reports"], "rbac": true }] },
 //                 "claimNames": { "roles": "https://app-a.test/roles" },
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "permissions": ["read:reports"] }] } }
@@ -11,8 +11,8 @@
 import { isHostName } from './lab-repo-config.mjs'
 
 /**
- * @typedef {{ name: string, redirectUris: string[], public: boolean, clientId: string | null }} Auth0Client `clientId`: the one in
- *   the app's code; null: Kovo makes one up
+ * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], public: boolean, clientId: string | null }} Auth0Client
+ *   `logoutUris`: where a browser may go after signing out; `clientId`: the one in the app's code; null: Kovo makes one up
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
  * @typedef {{ kind: 'auth0', domain: string, clients: Auth0Client[], apis: Auth0Api[], defaultAudience: string | null,
  *   claimNames: { roles: string | null, groups: string | null } }} Auth0Provider
@@ -24,12 +24,12 @@ import { isHostName } from './lab-repo-config.mjs'
 export const AUTH0_LABEL = 'Auth0 sign-in'
 /** What the lab's tenant does not have, for the ready message. */
 export const AUTH0_UNTESTED = Object.freeze([
-  'signing out at Auth0', 'organizations', 'the Management API', 'tokens for a server of its own (client_credentials)',
+  'organizations', 'the Management API', 'tokens for a server of its own (client_credentials)',
   'sign-in inside the app\'s own form', 'sign-up, password reset and second factors',
 ])
 
 const KEYS = ['domain', 'clients', 'apis', 'defaultAudience']
-const CLIENT_KEYS = ['name', 'redirectUris', 'public', 'clientId']
+const CLIENT_KEYS = ['name', 'redirectUris', 'logoutUris', 'public', 'clientId']
 const API_KEYS = ['audience', 'permissions', 'rbac']
 export const AUTH0_ACCOUNT_KEYS = Object.freeze(['id', 'permissions', 'emailVerified'])
 
@@ -94,13 +94,15 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
       return wrong(`${at} needs a \`name\` of lower-case letters, digits and "-", which starts with a letter (such as web)`)
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
-    const { name, redirectUris, public: isPublic = false, clientId = null } = client
+    const { name, redirectUris, logoutUris = [], public: isPublic = false, clientId = null } = client
     if (!Array.isArray(redirectUris) || redirectUris.length === 0 || !redirectUris.every(isRedirect))
       return wrong(`${at}.redirectUris must list the app's callback paths (such as /auth/callback) or full URLs`)
+    if (!Array.isArray(logoutUris) || !logoutUris.every(uri => isRedirect(uri) && !uri.includes('*')))
+      return wrong(`${at}.logoutUris must list where the app sends a browser after signing out: paths (such as /) or full URLs, without *`)
     if (typeof isPublic !== 'boolean') return wrong(`${at}.public must be true or false`)
     if (clientId !== null && (!isText(clientId) || clientId.trim() !== clientId))
       return wrong(`${at}.clientId must be the client id in the app's code; leave it out and Kovo makes one up`)
-    parsed.push({ name, redirectUris, public: isPublic, clientId })
+    parsed.push({ name, redirectUris, logoutUris, public: isPublic, clientId })
   }
   const twice = parsed.map(c => c.name).find(isTwice)
   if (twice !== undefined) return wrong(`.auth0.clients has two named "${twice}"`)
@@ -167,6 +169,11 @@ export const auth0Spec = domain => ({
   userinfo: [`https://${domain}/userinfo`],
   tokeninfo: [],
 })
+
+/** Requests to sign out that ask for a `foreign` address. @param {string} domain @param {string} clientId @param {string} foreign */
+export const auth0ForeignSignOuts = (domain, clientId, foreign) =>
+  [['/v2/logout', 'returnTo'], ['/oidc/logout', 'post_logout_redirect_uri']].map(([path, name]) =>
+    new URL(`https://${domain}${path}?${new URLSearchParams({ client_id: clientId, [name]: foreign })}`))
 
 /** Whether Auth0 leaves out roles or groups that the lab file gives the account. @param {Auth0Provider} provider */
 export const losesRoles = ({ claimNames }) => (/** @type {{ roles: string[], groups: string[] }} */ { roles, groups }) =>
