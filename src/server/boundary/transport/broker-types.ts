@@ -125,6 +125,8 @@ export type HttpEgressAdmission =
   | {
       readonly plane: 'page_http'
       readonly roundId: string | null
+      /** `document`: the browser's own load of a page or frame, which carries no persona header but `Cookie`. */
+      readonly load: 'document' | 'subresource'
       readonly admitRepeatedWrite: (hop: {
         readonly method: string
         readonly url: string

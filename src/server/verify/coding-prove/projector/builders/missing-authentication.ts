@@ -69,7 +69,7 @@ export const settle: ProjectorSettle<MissingAuthenticationEvidence> = ({
     case 'exported_artifact':
       return settlePreparedExportedArtifact(core, prepared.artifact)
     case 'auth_bypass':
-      return settleAuthBypassRound(core, envelope, prepared.armed)
+      return settleAuthBypassRound(core, state, envelope, prepared.armed)
     case 'recorded':
       return prepared.route(core, state, input)
     case 'tenancy_read':

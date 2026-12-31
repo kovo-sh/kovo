@@ -17,6 +17,7 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import { templateIdOf, type CheckedOutForkEntropy } from '../../core/ports/fork-entropy.ts'
+import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type { ForkHopSession, RuntimeForkDial } from '../../core/ports/kovo-scan-runtime-http.ts'
 import type { PermanentlyUnforkableWitness } from '../../core/ports/target-forkability.ts'
 import type { DbRowObservation } from '../../host-db-snapshot-log.ts'
@@ -222,6 +223,11 @@ export interface RoundForkLedger {
   /** The universe the round is committed to ({@link RoundUniverseState}). */
   universe: RoundUniverseState
   readonly scopes: ForkScopedExchange[]
+  /**
+   * Whose callbacks are those of the fork an explore round dialed (`null`: it dialed none). It outlives the fork: the
+   * round's sensors are read once a `kovo.fork` scope is spent.
+   */
+  oobPeers: ForkOobPeers | null
   /** The round's auto-fork lifecycle ({@link ExploreForkState}). */
   explore: ExploreForkState
   /** A plane only the live target serves was refused because the host auto-forked this proof round. */
@@ -240,6 +246,7 @@ export interface RoundForkLedger {
 export const newRoundForkLedger = (explore: ExploreForkState): RoundForkLedger => ({
   universe: { kind: 'uncommitted' },
   scopes: [],
+  oobPeers: null,
   explore,
   canonicalDemanded: false,
   boot: 'by_need',

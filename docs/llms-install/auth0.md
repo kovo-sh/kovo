@@ -152,15 +152,37 @@ services:
       AUDIENCE: https://api.app-a.test
 ```
 
-- `APP_BASE_URL` is the app's address in the lab: write `${KOVO_APP_URL}`, which Kovo fills in (`kovo guide lab-file`). The callback paths
-  of `redirectUris` are taken on that address. Version 4 of the library uses `/auth/callback` and starts the sign-in at `/auth/login`;
-  version 3 uses `/api/auth/callback` and `/api/auth/login`, `AUTH0_BASE_URL` and `AUTH0_ISSUER_BASE_URL`.
+- `APP_BASE_URL` is `${KOVO_APP_URL}`, the address Kovo opens the app at (`kovo guide lab-file`). The callback paths of `redirectUris`
+  are taken on it. Version 4 of the library uses `/auth/callback` and starts the sign-in at `/auth/login`; version 3 uses
+  `/api/auth/callback` and `/api/auth/login`, `AUTH0_BASE_URL` and `AUTH0_ISSUER_BASE_URL`.
 - Every service trusts the lab's certificate for the tenant's host by itself, except Java and a few more: "Faked vendor hosts" in
   `kovo guide external-services`.
 - The issuer is `https://<domain>/`, with the slash at the end. Do not change how the app compares it.
 
-Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`
-(`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
+Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`, where `<data.origin>` comes
+from the boot (`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
+
+## An app that takes the ID token as a form
+
+`express-openid-connect` asks for no code unless the app sets `response_type: 'code'`: the tenant's page posts an ID token to the app
+(`response_mode=form_post`). The lab does that too, for `code` and for `id_token`. Such an app often has no client secret; then its entry
+in `clients` is `{ "name": "web", "redirectUris": ["/callback"], "public": true }`.
+
+```yaml
+services:
+  web:
+    environment:
+      ISSUER_BASE_URL: https://app-a.eu.auth0.com
+      CLIENT_ID: ${KOVO_AUTH0_WEB_CLIENT_ID}
+      SECRET: 7c1e0a94b2d85f3660e1c79ad4283b5f7c1e0a94b2d85f3660e1c79ad4283b5f # made up; seals the app's own cookie
+      BASE_URL: ${KOVO_APP_URL}
+```
+
+- The sign-in starts at `/login`, so that is the path of `--login-url`.
+- An ID token needs a `nonce`, the scope `openid` and the form; the library sends all three. There is no access token with it.
+- **The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.** The library sets a second cookie without
+  `SameSite` for that, which the browser sends for two minutes. Leave `legacySameSiteCookie` on. If the app says that its
+  `auth_verification` cookie was not found, it was off or the sign-in took longer: start it again.
 
 ## What the tokens say
 
@@ -195,8 +217,8 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 
 - The rest of the Management API: clients, connections, organizations, tickets, logs, bulk jobs, and making or changing roles.
 - Invitations to an organization (`invitation`), and Auth0's own page to choose one.
-- **`response_mode=form_post`.** `express-openid-connect` uses it unless the app asks for a code (`response_type: 'code'`). Do not change
-  the app for it.
+- An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
+  (`response_mode` `fragment` and `web_message`).
 - Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not
   have yet.
 - Auth0's sign-in inside the app's own form (auth0.js, Lock, the password grant), sign-up, password reset and second factors on the

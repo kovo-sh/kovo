@@ -7,6 +7,7 @@ import { joinAsExistingUser, joinOrganization, membershipNote, membershipNow, re
 import { labEngine } from './lab-engine.mjs'
 import { readLabMailAccounts, readLabSignIn } from './lab-idp.mjs'
 import { MAIL_SIGN_INS } from './lab-persona-labels.mjs'
+import { SIGN_IN_SERVICES } from './lab-sign-in-services.mjs'
 import { madeInClerk, storedAdd } from './persona-add-again.mjs'
 import { personaLab } from './persona-context.mjs'
 import { emailAccountKey, personaViews } from './persona-scan.mjs'
@@ -50,11 +51,13 @@ export async function labClerk(ctx, home, project) {
 /**
  * Whether a login account signs in through the lab's sign-in provider: as `--sign-in-via` says, else when
  * `signIn.accounts` of the lab file lists its email (what that provider signs in). `signInVia` is what the server stores:
- * the account's own `provider` there, else `sso` for whichever the sign-in page leads to. `mail`: it signs in with a mailed
+ * the account's own `provider` there, else `sso` for whichever the sign-in page leads to. An account of a sign-in service of the lab
+ * that has a page of its own (`lab-sign-in-services.mjs`) goes there too. `listedIn`: the list that says so. `mail`: it signs in with a mailed
  * link or code, as `--sign-in-via` says, else when `signIn.mail` lists its email; `hint` is the one given there.
  * @param {Parameters<typeof personaLab>[0]} ctx @param {Record<string, any>} flags @param {string} home
  * @param {PersonaProject} project @returns {Promise<{ kind: 'no' }
- *   | { kind: 'asked' | 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }
+ *   | { kind: 'asked', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind }
+ *   | { kind: 'listed', signInVia: 'sso' | import('./lab-idp.mjs').SignInKind, listedIn: string }
  *   | { kind: 'mail', from: 'asked' | 'listed', signInVia: import('./lab-idp.mjs').MailAccount['via'], hint: string | null }>}
  */
 export async function viaSignInProvider(ctx, flags, home, project) {
@@ -70,9 +73,21 @@ export async function viaSignInProvider(ctx, flags, home, project) {
     return { kind: 'mail', from: asked === undefined ? 'listed' : 'asked', signInVia: via, hint: mailed?.via === via ? mailed.hint : null }
   }
   const account = signIn?.kind === 'on' ? signIn.accounts.find(a => a.email === flags.email) : undefined
-  if (asked === undefined && account === undefined) return { kind: 'no' }
-  return { kind: asked === undefined ? 'listed' : 'asked', signInVia: account?.provider ?? 'sso' }
+  const signInVia = account?.provider ?? 'sso'
+  if (asked !== undefined) return { kind: 'asked', signInVia }
+  if (account !== undefined) return { kind: 'listed', signInVia, listedIn: 'signIn.accounts' }
+  const service = lab === null || flags.email === undefined ? undefined : serviceWithPageFor(lab.repo, flags.email)
+  return service === undefined ? { kind: 'no' } : { kind: 'listed', signInVia, listedIn: `${service.name}.accounts` }
 }
+
+/** The sign-in service of the lab on whose own page this account signs in. @param {string} repo @param {string} email */
+const serviceWithPageFor = (repo, email) => SIGN_IN_SERVICES.find(({ signInVia, accounts }) => {
+  if (signInVia !== 'sso') return false
+  const read = accounts(repo)
+  // Read on, and Kovo would look for the app's own form.
+  if (read.kind === 'invalid') throw new CliError(read.reason, { hint: 'kovo lab boot --json' })
+  return read.accounts.some(account => emailAccountKey(account.email) === emailAccountKey(email))
+})
 
 /**
  * `--clerk-role`, before anything is made for the account: the role has to be there when it gets it.

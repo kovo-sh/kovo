@@ -22,8 +22,6 @@ import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { emulateFault, runsKovoEmulate } from './lab-emulate-layer.mjs'
 import { LAB_UP_ARGS } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
-import { rulesRefusal } from './lab-firestore.mjs'
 import { isInEveryLab } from './lab-helpers.mjs'
 import { boundedLogTail, lastLine, output } from './lab-network.mjs'
 import {
@@ -33,6 +31,7 @@ import { scrubLabSecrets } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { leadsOut, mountMarks, savedMeanwhile } from './lab-saved-files.mjs'
 import { createApart, emptyAgain } from './lab-shared-volumes.mjs'
+import { signInContainers } from './lab-sign-in-services.mjs'
 import { calledReadyTooEarly, logsOfStart } from './lab-start-logs.mjs'
 import { diagnoseSupabaseStart } from './lab-supabase.mjs'
 import { migrationFacts } from './lab-supabase-migrations.mjs'
@@ -280,21 +279,28 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
     if (state === undefined || !helperFailed(state) || (await stoppedBeforeBoot(engine, boot, name))) return null
     return { state, down: [{ name, healthy: false, logTail: await ownLogTail(name) }] }
   }
-  // Before the containers are judged: the server says it, and the emulator beside it may still be starting then.
-  const firestore = await ownFailure(FIRESTORE_SERVICE)
-  const mistake = firestore === null ? null : rulesRefusal(firestore.down[0].logTail)
-  if (firestore !== null && mistake !== null) {
-    const said = `The lab's Firestore did not start${again}, because the app's security rules have a mistake: ${mistake}. ` +
-      `Google refuses such a file too. If the file is a copy of what production has, save that text again; else fix it, ${retry}.`
-    return known('start', 'compose_file', firestore.down, said)
+  const signInFailures = []
+  for (const container of signInContainers()) {
+    const failed = await ownFailure(container.name)
+    if (failed !== null) signInFailures.push({ ...container, ...failed })
   }
+  // Before the containers are judged: one says it itself, and what it ends with may still be starting then.
+  for (const { down, mistake } of signInFailures) {
+    const said = mistake === null ? null : mistake(down[0].logTail, { again, retry })
+    if (said !== null) return known('start', 'compose_file', down, said)
+  }
+  const ownFault = (what, down) => known('start', 'kovo', down, kovoFault(ctx, what, `did not start${again}`, retry))
   for (const [name, what] of OWN_HELPERS) {
-    const failed = name === FIRESTORE_SERVICE ? firestore : await ownFailure(name)
-    if (failed === null) continue
-    // A server that ended while the emulator was only still starting ended by itself.
-    const isOnlyStarting = name === FIRESTORE_EMULATOR_SERVICE && failed.state.state === 'running' && failed.state.health === 'starting'
-    if (isOnlyStarting && firestore !== null && STOPPED.has(firestore.state.state)) continue
-    return known('start', 'kovo', failed.down, kovoFault(ctx, what, `did not start${again}`, retry))
+    const failed = await ownFailure(name)
+    if (failed !== null) return ownFault(what, failed.down)
+  }
+  // A container before the one that waits for it and ends with it.
+  const inOrder = [...signInFailures.filter(f => f.endsWith === null), ...signInFailures.filter(f => f.endsWith !== null)]
+  for (const { name, failing, state, down } of inOrder) {
+    // One that ended while what it ends with was only still starting ended by itself.
+    const isOnlyStarting = state.state === 'running' && state.health === 'starting'
+    if (isOnlyStarting && signInFailures.some(other => other.endsWith === name && STOPPED.has(other.state.state))) continue
+    return ownFault(failing, down)
   }
   for (const state of states.filter(s => runsKovoEmulate(model.services[s.service]) && helperFailed(s))) {
     const name = state.service
@@ -324,15 +330,12 @@ export async function diagnoseFailedUp(ctx, engine, failure) {
 }
 
 /**
- * What a failure calls each container only Kovo's override defines, a container before the one that waits for it: the Firestore server
- * waits for the emulator and ends with it. `kovo-ext` and the Supabase stack have a diagnosis of their own.
+ * What a failure calls the containers that every lab has. `kovo-ext` has a diagnosis of its own, as the Supabase stack does, and the
+ * sign-in services say it in their table (`lab-sign-in-services.mjs`).
  */
 const OWN_HELPERS = Object.freeze([
   Object.freeze([EGRESS_SERVICE, "Kovo's network gate for the lab"]),
   Object.freeze([TRUST_SERVICE, "Kovo's container that hands the lab its certificates"]),
-  Object.freeze([FIREBASE_SERVICE, "Kovo's Firebase sign-in service"]),
-  Object.freeze([FIRESTORE_EMULATOR_SERVICE, "Google's Firestore emulator, which Kovo runs"]),
-  Object.freeze([FIRESTORE_SERVICE, "Kovo's Firestore"]),
 ])
 
 /** Whether a container that must run, or must exit 0 (the trust helper), did not. @param {ReturnType<typeof parseComposePs>[number]} s */

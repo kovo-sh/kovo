@@ -51,6 +51,11 @@ import { readFirstHop } from './persona-custody-host.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { Grant, RequestBroker } from './broker.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import {
+  hopPersonaHeaders,
+  hopSpeaksForPersona,
+  isDocumentNavigation,
+} from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
@@ -317,7 +322,8 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           s.extraSecrets,
           options.raceBurst,
         )
-        s.personaHeaders = s.effectivePersona.personaHeaders
+        const held = s.effectivePersona.personaHeaders
+        s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
         s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
 
@@ -329,7 +335,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.activeMethod = req.method
         s.activeBody = prepared.preparedBody
         s.activeHeaders = { ...s.cleanHeaders }
-        s.includePersona = Boolean(s.personaHeaders && Object.keys(s.personaHeaders).length > 0)
+        s.includePersona = hopSpeaksForPersona(held, s.personaHeaders, s.jar?.cookies.size ?? 0)
       },
       'hop-preflight': ctx => {
         s.redirect = ctx.hop.index
@@ -379,7 +385,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
         // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
-        const companionsRide = s.includePersona && atom === undefined
+        const companionsRide = s.includePersona && atom === undefined && !isDocumentNavigation(req)
         const persona = companionsRide ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
         const companions = new Map<string, string>()

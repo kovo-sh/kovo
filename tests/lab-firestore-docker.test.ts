@@ -14,8 +14,10 @@
  *   else, changes it, which a server with `firebase-admin` hears, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
  * - a server that does not read what it listens to is waited for, and hears the rest later;
  * - the lab stops and starts twice: documents of every kind are the same, and the rules are in force;
- * - the emulator alone is killed, then the server alone: a restart brings both back, with the last save, or with all of it; saves that
- *   were cut off are told and removed;
+ * - an ordinary container of the lab sends what no request may do to the others, without a token, and is refused at once;
+ * - the server's process is killed: it comes back by itself, with its data and its rules;
+ * - the emulator alone is killed, twice, then the server's container: a restart brings both back, with the last save, or with all of it.
+ *   A crash is told, and saves that were cut off are told and removed;
  * - a damaged save starts the lab empty, is named and stays;
  * - a rules file with a mistake fails the boot with the line and the column;
  * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves only the download, which all labs share.
@@ -467,6 +469,50 @@ async function slowReader(place: FirestorePlace, memory: (when: string) => Promi
   session.close()
 }
 
+/** What one request without a token could do to everybody, from a container that has nothing to do with the app. */
+async function oneRequest(t: TestContext, { inside }: Lab) {
+  const script = `const http2 = require('http2')
+    const session = http2.connect('https://${FIRESTORE}')
+    const ask = (path, type, body) => new Promise((done, fail) => {
+      const from = performance.now()
+      const stream = session.request({ ':method': body === null ? 'GET' : 'POST', ':path': path, 'content-type': type, te: 'trailers' })
+      let status = 0
+      stream.on('response', head => (status = head[':status'])).on('trailers', head => (status = 'gRPC ' + head['grpc-status']))
+      stream.on('error', fail).on('close', () => done([status, Math.round(performance.now() - from)])).resume()
+      if (typeof body !== 'function') return stream.end(body ?? undefined)
+      const go = () => { while (!stream.destroyed && !stream.closed) if (!stream.write(body())) return stream.once('drain', go) }
+      go()
+    })
+    const documents = '/v1/projects/${PROJECT}/databases/(default)/documents'
+    let isOver = false
+    let slowest = 0
+    const beside = (async () => {
+      while (!isOver) slowest = Math.max(slowest, (await ask(documents + '/kc_open/none', '', null))[1])
+    })()
+    const form = 'count=40000&ofs=0' + Array.from({ length: 40000 }, (_, i) => '&req' + i + '___data__=%7B%7D').join('')
+    const spaces = Buffer.alloc(65536, ' ')
+    ;(async () => {
+      const said = [
+        await ask('/google.firestore.v1.Firestore/Commit', 'application/grpc', Buffer.alloc(700000)),
+        await ask('/google.firestore.v1.Firestore/Listen/channel?VER=8', 'application/x-www-form-urlencoded', form),
+        await ask(documents + ':commit', 'application/json', () => spaces),
+      ]
+      isOver = true
+      await beside
+      session.close()
+      console.log(JSON.stringify({ said, slowest }))
+    })()`
+  const { said, slowest } = JSON.parse(await inside('other', script))
+  assert.deepEqual(
+    said.map(([status]: [unknown]) => status),
+    ['gRPC 3', 200, 400],
+  )
+  const took = said.map(([, ms]: [unknown, number]) => `${ms} ms`).join(', ')
+  t.diagnostic(
+    `three requests without a token: ${took}; the slowest small call beside them took ${slowest} ms`,
+  )
+}
+
 /** Pages of the browser library, in the same lab as everything else. The lab's clock has not been moved yet. */
 async function inChromium(
   t: TestContext,
@@ -671,16 +717,44 @@ test(
       assert.deepEqual(await app('bob'), { code: 'permission-denied' })
     }
 
+    await oneRequest(t, lab)
+    // The process below the one that Docker started, which is the first after the engine's own init.
+    const kill = `const { readFileSync, readdirSync } = require('fs')
+      const parentOf = pid => Number(/^PPid:\\s+(\\d+)/m.exec(readFileSync('/proc/' + pid + '/status', 'utf8'))[1])
+      const pids = readdirSync('/proc').filter(name => /^\\d+$/.test(name) && Number(name) !== process.pid).map(Number)
+      const program = pids.find(pid => pid !== 1 && parentOf(pid) === 1)
+      process.kill(pids.find(pid => parentOf(pid) === program), 'SIGKILL')`
+    await (await noteOf(place, 'late')).write(ADA.id)
+    const crashed = Date.now()
+    await lab.inside('kovo-firestore', kill)
+    const comesBack = async () => {
+      for (let i = 0; ; i++) {
+        const late = await noteOf(place, 'late')
+        const status = await late.asAdministrator().catch(() => 0)
+        if (status !== 0) return status
+        assert.ok(i < 600, 'it did not come back')
+        await new Promise(done => setTimeout(done, 100))
+      }
+    }
+    assert.equal(await comesBack(), 200, 'what nobody has saved yet is there')
+    t.diagnostic(`the server came back after ${Date.now() - crashed} ms`)
+    assert.equal(await (await noteOf(place, 'ada')).asVisitor(), 403, 'the rules are in force')
+    assert.match(
+      (await docker(['logs', lab.container('kovo-firestore')])).stdout,
+      /the server crashed \(SIGKILL\), so it starts again/,
+    )
+
     // Without a signal the emulator cannot save. When only the server ends, Kovo stops the emulator before it starts both.
     const folder = `/home/ubuntu/${PROJECT}`
     const emulator = lab.container('kovo-firestore-emulator')
-    for (const [killed, late] of [
-      ['kovo-firestore-emulator', 404],
-      ['kovo-firestore', 200],
+    for (const [killed, late, why] of [
+      ['kovo-firestore-emulator', 404, 'saving it took longer'],
+      ['kovo-firestore-emulator', 404, 'the lab ended without saving it'],
+      ['kovo-firestore', 200, null],
     ] as const) {
       await (await noteOf(place, 'late')).write(ADA.id)
       const isEmulator = killed === 'kovo-firestore-emulator'
-      if (isEmulator)
+      if (why === 'saving it took longer')
         await did(
           'exec',
           emulator,
@@ -692,13 +766,12 @@ test(
         assert.equal(await did('wait', lab.container('kovo-firestore')), '1', 'the server ends too')
       const [older, ...more] = await startAgain()
       assert.deepEqual(more, [], killed)
-      if (isEmulator)
-        assert.match(
-          older.message,
-          /since \d{4}-\d\d-\d\dT[\d:]+\.000Z is lost: saving it took longer/,
-        )
-      else assert.equal(older, undefined)
-      assert.match(await did('exec', emulator, 'ls', folder), /^current\nsave-(?!cut)\w+$/)
+      if (why === null) assert.equal(older, undefined)
+      else {
+        const [, since] = /since (\d{4}-\d\d-\d\dT[\d:]+\.000Z) is lost: /.exec(older.message) ?? []
+        assert.ok(since !== undefined && older.message.includes(`${since} is lost: ${why}`))
+      }
+      assert.match(await did('exec', emulator, 'ls', folder), /^current\nrunning\nsave-(?!cut)\w+$/)
       assert.equal(await (await noteOf(place, 'late')).asAdministrator(), late, killed)
       assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 200, 'the save is back')
     }

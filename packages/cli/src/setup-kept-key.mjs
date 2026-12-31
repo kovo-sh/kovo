@@ -237,7 +237,9 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: place }
-    if (declines) saveSetupState(home, { ...choice, ...rest, ...(passedKeys === undefined ? {} : { passedKeys }) })
+    // The server still has that key, and uses it until there is another.
+    const declined = keptKey === undefined ? {} : { declinedKeyPlace: recordedPlace(keptKey) }
+    if (declines) saveSetupState(home, { ...choice, ...rest, ...declined, ...(passedKeys === undefined ? {} : { passedKeys }) })
     else {
       const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
       saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })

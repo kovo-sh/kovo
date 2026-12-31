@@ -61,7 +61,7 @@ async function startCopy(t: TestContext, twin: Twin) {
     const { pathname } = new URL(req.url ?? '/', 'http://app.test')
     let raw = ''
     for await (const chunk of req) raw += String(chunk)
-    const user = USERS.find(u => req.headers.authorization === `Bearer ${tokenOf(u)}`)
+    const user = USERS.find(u => req.headers.cookie === `sid=${tokenOf(u)}`)
     hits.push(`${user ?? 'anonymous'} ${req.method} ${pathname}`)
     const json = (status: number, value: unknown) =>
       void res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(value))
@@ -141,7 +141,8 @@ async function labOf(t: TestContext, twin: Twin, opts: { browser?: boolean; admi
   }
   const personaOf = (user: string) => ({
     ...{ tenant: 't1', role: user === opts.admin ? 'admin' : 'member' },
-    headers: { authorization: `Bearer ${tokenOf(user)}` },
+    // A session cookie: the worked examples open pages, and a browser attaches no bearer token to a document.
+    cookies: { sid: tokenOf(user) },
   })
   const rt = await createSeamScanRuntime({
     target: live.origin,

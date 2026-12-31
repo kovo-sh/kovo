@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import {
   creditBelowCap,
+  paidProvider,
   scanCreditBelowCap,
   withCreditWarning,
 } from '../packages/cli/src/model-credit.mjs'
@@ -103,6 +104,25 @@ test('an open low-credit warning is not repeated as a below-cap warning', () => 
     envelopeWarnings({ kind: 'low', cause: 'balance', amountUsd: 0.2 }).map(w => w.code),
     ['model_credit_low'],
   )
+})
+
+test('who is paid: the provider in use, also from the kept data of an earlier install; a wish only where no key is in use', () => {
+  withHome(home => {
+    const place = provider => ({ provider, region: 'any' })
+    const local = localConnection(fakeCtx, home)
+    const wish = { modelProvider: place('together') }
+    for (const [more, paid] of [
+      [{}, 'OpenRouter'],
+      [wish, 'Together'],
+      [{ ...wish, keptKey: { profileId: 'p1', ...place('fireworks') } }, 'Fireworks'],
+      [{ ...wish, declinedKeyPlace: place('fireworks') }, 'Fireworks'],
+      [{ ...stateWithCredit({ kind: 'ok', balanceUsd: 4 }), ...wish }, 'OpenRouter'],
+    ]) {
+      saveSetupState(home, { ...initialSetupState(0), ...more })
+      assert.equal(paidProvider(fakeCtx, home, local), paid)
+    }
+    assert.equal(paidProvider(fakeCtx, home, { url: 'https://kovo.other.example' }), 'the AI model')
+  })
 })
 
 test('a scan of the local Kovo reads the saved balance; a scan of another Kovo says nothing', () => {

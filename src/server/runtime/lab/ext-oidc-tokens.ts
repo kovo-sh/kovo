@@ -106,8 +106,10 @@ export type OidcServerGrant =
 export interface OidcRules {
   /** What its discovery document lists as `scopes_supported`. */
   readonly scopes: readonly string[]
-  /** Reads a sign-in request whose client and return address are known already. */
-  checkRequest(asked: URLSearchParams, isPublic: boolean): OidcRequestCheck
+  /** Whether it answers in a form that posts itself to the app, and so gives an ID token without a code (`ext-oidc-response.ts`). */
+  readonly takesForms: boolean
+  /** Reads a sign-in request whose client and return address are known already. `needsPkce`: nothing else would prove who redeems the code. */
+  checkRequest(asked: URLSearchParams, needsPkce: boolean): OidcRequestCheck
   /** What the account says of itself now; null: there is none. `registered`: its claims in the provider's own list, or null. */
   account(sub: string, registered: Claims | null): Claims | null
   /** Asked for a client that has proved itself; one without a secret is asked for too. */
@@ -134,10 +136,11 @@ export interface OidcRules {
 }
 
 /** The rules of the plain issuer, Google and Microsoft: one audience and one list of rights for every sign-in. */
-export function plainOidcRules(access: OidcAccess): OidcRules {
+export function plainOidcRules(access: OidcAccess, takesForms: boolean): OidcRules {
   const { audience, scopes } = access
   return {
     scopes,
+    takesForms,
     checkRequest: asked => ({
       kind: 'asks',
       audience: null,
