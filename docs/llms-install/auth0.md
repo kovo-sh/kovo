@@ -88,12 +88,12 @@ Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.or
 
 ## What the tokens say
 
-| | In the lab, as at Auth0 |
-| --- | --- |
+|                                 | In the lab, as at Auth0                                                                                                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Access token with an `audience` | A JWT for that API, good for 24 hours. With the scope `openid` its `aud` is a list: the API and `https://<domain>/userinfo`. `scope` holds only rights of that API |
-| Access token without one | A text the app cannot read, for `/userinfo` alone. An API refuses it: the app has to ask for the `audience` |
-| ID token | For the app itself, good for 10 hours. `name`, `nickname`, `picture` and `updated_at` with the scope `profile`; `email` and `email_verified` with `email` |
-| Refresh token | Only with the scope `offline_access`. A renewal gives no new one |
+| Access token without one        | A text the app cannot read, for `/userinfo` alone. An API refuses it: the app has to ask for the `audience`                                                        |
+| ID token                        | For the app itself, good for 10 hours. `name`, `nickname`, `picture` and `updated_at` with the scope `profile`; `email` and `email_verified` with `email`          |
+| Refresh token                   | Only with the scope `offline_access`. A renewal gives no new one                                                                                                   |
 
 An API answers 401: compare the `audience` the app asks for with the one the API checks, and both with `apis`. Do not change the API's
 check. The picture is a link to Gravatar, which the lab does not reach. An access token stays good for its day whatever happens to the
