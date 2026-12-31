@@ -5,7 +5,7 @@
  *     script sends. Every other one stays the write of somebody else;
  *  2. what it is: it carries nothing the script wrote, so it never makes a document read after it a suspect.
  * A proof that says "nothing else wrote" still refuses its own sign-in inside its window: no record of it says what it did.
- * For a race that window runs from the first readback of its twins to the last; an answered sign-in outside costs nothing.
+ * For a race that window runs from the setup of its first twin to the last readback; an answered sign-in outside costs nothing.
  *
  * The real path: the scan's broker with the production wiring of its sign-ins, a JSON login over loopback, the ordered list,
  * the prove host and the kernel. Defensive QA verification only: loopback apps, no model, no outside service.
@@ -636,6 +636,22 @@ describe('a race that a sign-in or an unanswered request may have disturbed', ()
     })
     const outcome = await racesCoupon(rt)
     assert.ok(app.logins() > 0, 'the host renewed between the twins')
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), SAYS_SIGN_IN)
+  })
+
+  test('a race with a sign-in in the setup of its first twin: not confirmed', async t => {
+    // What the sign-in changed is there for one twin only: the setup of the other comes after it.
+    const app = await teamApp(t, { overbinds: false })
+    const { rt, signsIn } = await scanOf(t, app)
+    let renewals = 0
+    app.beforeCouponAnswer(async (nth, at) => {
+      if (at !== 'created' || nth % COUPONS_PER_ROUND !== NTH.serial) return
+      renewals += 1
+      await signsIn('the run')
+    })
+    const outcome = await racesCoupon(rt)
+    assert.ok(renewals > 0)
     assert.equal(outcome.confirmed, false, told(outcome))
     assert.match(told(outcome), SAYS_SIGN_IN)
   })
