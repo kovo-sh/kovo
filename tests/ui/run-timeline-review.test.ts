@@ -16,6 +16,7 @@ import { openLoopTimeline } from '../../src/server/observability/loop-timeline.t
 import { PostLoopStepAttempt } from '../../src/server/observability/post-loop-timeline.ts'
 import { reviewTranscriptDir } from '../../src/server/orchestration/reviewer-conversation.ts'
 import type { Store } from '../../src/server/store.ts'
+import { openReviewRun, reviewed } from '../helpers/review-steps-run.ts'
 import { ORIGIN, openRunTimelineViewer } from '../helpers/run-timeline-viewer.ts'
 import { settleUi } from './_gates.ts'
 import { resolveSharedChromium } from './shared-browser-fixture.ts'
@@ -287,6 +288,26 @@ async function recordReview(store: Store, runId: string) {
   review.ended(null)
 }
 
+/** A review that waited for the loop to end, and one that failed. */
+function recordWait(store: Store, runId: string) {
+  const { at, endLoop, openClose } = openReviewRun(store, runId, Date.now())
+  const { review, packet, plan, turn, verdict } = openClose()
+  const [waited, failed] = [packet('waited'), packet('failed')]
+  review.opened(waited)
+  turn(waited, 0, 60_000)
+  verdict(waited)
+  endLoop(120_000)
+  at(120_000)
+  plan(reviewed('waited'), reviewed('failed'))
+  review.settled(waited, { kind: 'settled', result: { kind: 'flaw_source_only' } })
+  review.opened(failed)
+  const error = new Error('The model went away.')
+  turn(failed, 120_000, 150_000, error)
+  review.threw(failed, error)
+  review.settled(failed, { kind: 'faulted' })
+  review.ended(null)
+}
+
 test('run timeline page: results and review', async t => {
   const chromium = await resolveSharedChromium()
   if (!chromium) return t.skip('Chromium is not available')
@@ -300,10 +321,12 @@ test('run timeline page: results and review', async t => {
       await recordReview(store, leadsRunId)
       const resultsRunId = newRun('A run with results')
       await recordResults(store, dataDir, resultsRunId)
-      return { reviewedRunId, leadsRunId, resultsRunId }
+      const waitRunId = newRun('A run with a review that waited')
+      recordWait(store, waitRunId)
+      return { reviewedRunId, leadsRunId, resultsRunId, waitRunId }
     },
   )
-  const { reviewedRunId, leadsRunId, resultsRunId } = viewer.runs
+  const { reviewedRunId, leadsRunId, resultsRunId, waitRunId } = viewer.runs
   const {
     origin,
     page,
@@ -314,6 +337,8 @@ test('run timeline page: results and review', async t => {
     row,
     colorOf,
     tokenColor,
+    backgroundOf,
+    tokenBackground,
     assertOnlyLabelWarns,
     checkLayout,
     chat,
@@ -486,6 +511,9 @@ test('run timeline page: results and review', async t => {
     for (const container of [row('Review the leads'), row('Tier 2 policy reviewer')])
       await assertOnlyLabelWarns(container, 'some steps failed')
     assert.equal(await colorOf(row('POST /refused')), await tokenColor('text-danger'))
+    const refusedBar = row('POST /refused').locator('[data-bar]')
+    assert.equal(await backgroundOf(refusedBar), await tokenBackground('bg-danger'))
+    assert.equal(await page.locator('[data-failed-turn-mark]').count(), 0, 'steps have no marks')
     await checkLayout('post-loop-leads')
 
     const chat = page.getByTestId('agent-chat')
@@ -517,6 +545,31 @@ test('run timeline page: results and review', async t => {
     await chat.getByText('Run spend or request budget exceeded.').waitFor()
     await chat.getByText('No turn of the reviewer was recorded.').waitFor()
     await checkLayout('post-loop-refused-chat')
+  })
+
+  await t.test('only waiting is light gray, beside green and red bars', async () => {
+    const id = await (async () => {
+      await page.goto(`${origin}/runs/${waitRunId}?open=post_loop_review.review_leads`)
+      return row('POST /waited').getAttribute('data-row')
+    })()
+    const open = `post_loop_review.review_leads.${id!.replaceAll('.', '*')}`
+    await page.goto(`${origin}/runs/${waitRunId}?open=${encodeURIComponent(open)}`)
+    const wait = row('Waiting for the loop to end').locator('[data-bar]')
+    await wait.waitFor()
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await settleUi(page)
+      const gray = await tokenBackground('bg-fg-subtle/35')
+      assert.equal(await backgroundOf(wait), gray)
+      for (const name of ['Tier 2 policy reviewer', 'Review the leads']) {
+        await row(name).getByText('some steps failed').waitFor()
+        const bar = row(name).locator('[data-bar]')
+        assert.equal(await backgroundOf(bar), await tokenBackground('bg-ok'), name)
+      }
+      const failed = row('POST /failed').locator('[data-bar], [data-bar-part=work]').last()
+      assert.equal(await backgroundOf(failed), await tokenBackground('bg-danger'))
+    }
+    await checkLayout('review-waiting')
   })
   assert.deepEqual(pageErrors, [])
 })
