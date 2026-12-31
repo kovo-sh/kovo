@@ -53,14 +53,15 @@ describe('static-invariants negative controls', () => {
 
   for (const rule of rules) {
     test(`${rule.id}: violating fixture fails, clean fixture passes`, () => {
-      const bad = runInvariants([rule], createRepoContext(tree(rule.fixtures.violating)))
+      const base = { kind: 'files', files: rule.fixtures.base ?? {} } as const
+      const bad = runInvariants([rule], createRepoContext(tree(rule.fixtures.violating), base))
       assert.equal(bad.ok, false, `${rule.id} must reject its violating fixture`)
       assert.ok(bad.rules[0]!.violations.length > 0)
       assert.ok(
         !bad.rules[0]!.violations.some(v => v.startsWith('threw:')),
         bad.rules[0]!.violations.join('\n'),
       )
-      const good = runInvariants([rule], createRepoContext(tree(rule.fixtures.clean)))
+      const good = runInvariants([rule], createRepoContext(tree(rule.fixtures.clean), base))
       assert.deepEqual(good.rules[0]!.violations, [], `${rule.id} must accept its clean fixture`)
     })
   }
