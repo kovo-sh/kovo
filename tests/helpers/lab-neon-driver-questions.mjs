@@ -258,7 +258,8 @@ async function askAll(driver, direct) {
 
   /** A database that nobody may dial, though the app names it. */
   let dialled = 0
-  const decoy = createServer().on('connection', () => void dialled++)
+  const decoy = createServer()
+  decoy.on('connection', () => void dialled++)
   decoy.listen(5999, '127.0.0.1')
   await once(decoy, 'listening')
   const toFront = neonConfig.fetchEndpoint
