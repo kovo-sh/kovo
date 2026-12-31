@@ -115,14 +115,12 @@ function readingOf(
         (k, i) => k.settleAuthzEffect(i),
         captureAuthzEffectSnapshot,
       )
-    case 'wire_rbac': {
-      const own = identity.kind === 'attested' ? [...identity.identities] : []
+    case 'wire_rbac':
       return judged(
-        buildWireRbacInput(round, own),
+        buildWireRbacInput(round),
         (k, i) => k.settleWireRbac(i),
         captureWireRbacSnapshot,
       )
-    }
     default:
       return assertNever(family)
   }

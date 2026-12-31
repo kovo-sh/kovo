@@ -387,10 +387,17 @@ export function hydrateAuthzEffectInput(s: KernelInputSnapshotV1): AuthzEffectIn
   }
 }
 
+/** A recorded wire RBAC round: the core's input, or a well-formed claim whose kernel arm is deleted. */
+export type HydratedWireRbac =
+  | { readonly kind: 'input'; readonly input: WireRbacInput }
+  | { readonly kind: 'retired_claim' }
+
 /** The captured `settleWireRbac` input over a view re-sealed from the facts (`null`: the capsule is refused). */
-export function hydrateWireRbacInput(s: KernelInputSnapshotV1): WireRbacInput | null {
+export function hydrateWireRbacInput(s: KernelInputSnapshotV1): HydratedWireRbac | null {
   const r = resealed(s)
   if (r === null || r.core.family !== 'wire_rbac') return null
   const { universe, probe, anon, claim } = mapRbacCore(r.core, r.ref)
-  return { view: r.p.view, universe, ledger: r.ledger, probe, anon, claim }
+  if (claim.kind === 'role_defining_mutation') return { kind: 'retired_claim' }
+  const input = { view: r.p.view, universe, ledger: r.ledger, probe, anon, claim }
+  return { kind: 'input', input }
 }
