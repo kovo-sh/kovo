@@ -48,6 +48,7 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
+import type { SettledClaim } from '../../verify/coding-prove/prove-confirmed-claims.ts'
 import {
   buildPersistedProveArtifact,
   type PersistedProveArtifact,
@@ -374,16 +375,31 @@ export function createSeamKernelPort(
     st.bump('kernel.prove_calls')
     const cancel = roundCancelOf(runSignal, input.caller) // a swarm worker's round also aborts on its own stop
     const decisive = await proveHost.runProofScriptDecisive(input, cancel)
-    const { outcome, probeExchangeId } = decisive
+    const { outcome } = decisive
     // No verdict settles, links or persists before the capsules of its kernel evaluations are saved and read back.
     await kis.saved()
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
-      : settleProofScriptOutcome(input, outcome, probeExchangeId ?? null)
-    const route = outcomeTargetRouteOf(factLog, outcome, probeExchangeId ?? null)
-    const settled = withAttestedProbe(verdict, route, factLog)
+      : settleProofScriptOutcome(input, outcome, decisive.probeExchangeId)
+    const persisted = settleAdditionalClaims(input, decisive.additional, verdict.receiptId ?? null)
+    // Where the sink refused the first claim but holds another, the proof confirmed that one: it is the verdict.
+    const [head, ...additional] =
+      verdict.confirmed || persisted.length === 0
+        ? [{ outcome: verdict, probeExchangeId: decisive.probeExchangeId }, ...persisted]
+        : persisted
+    const { probeExchangeId } = head!
+    const route = outcomeTargetRouteOf(
+      factLog,
+      verdict.confirmed ? head!.outcome : outcome,
+      probeExchangeId,
+    )
+    const { additionalConfirmations: _unpersisted, ...own } = head!.outcome as ProofScriptOutcome
+    const settled: ProofScriptOutcome = {
+      ...withAttestedProbe(own, route, factLog),
+      ...(additional.length > 0 ? { additionalConfirmations: additional.map(c => c.outcome) } : {}),
+    }
     // The one round-close seam: the standing rejection is sealed before its verdict is linked below.
     if (decisive.hostGap !== null) await kis.captureHostGap(decisive.hostGap)
     // A static refusal sent nothing, so it is no live-round verdict (an unroutable oracle keeps its `pre_kernel` row).
@@ -409,16 +425,65 @@ export function createSeamKernelPort(
         },
         unroutable
           ? { kind: 'pre_kernel', stage: 'oracle_unroutable' }
-          : { kind: 'kernel', probeExchangeId: probeExchangeId ?? null },
+          : { kind: 'kernel', probeExchangeId },
         route,
       )
+    for (const c of additional) reportAdditionalClaim(c)
     st.bump(
       settled.confirmed
         ? 'kernel.confirmed'
         : `kernel.rejected.${settled.reasonCode ?? 'kernel_rejected'}`,
     )
     onOutcome?.(settled, probeExchangeId)
+    for (const c of additional) onOutcome?.(c.outcome, c.probeExchangeId)
     return settled
+  }
+
+  /**
+   * Persist every further claim a confirmed proof stands on, each under its own receipt. One the sink refuses is counted and
+   * dropped: it never downgrades a sibling. One it folds into a row this proof already holds is no further finding.
+   */
+  function settleAdditionalClaims(
+    input: ProofScriptInput,
+    claims: readonly SettledClaim[],
+    ownReceiptId: string | null,
+  ): readonly SettledClaim[] {
+    const held = new Set(ownReceiptId === null ? [] : [ownReceiptId])
+    return claims.flatMap(({ outcome, probeExchangeId }) => {
+      const settled = settleProofScriptOutcome(input, outcome, probeExchangeId)
+      if (!settled.confirmed || settled.receiptId === undefined) {
+        const reasonCode = settled.reasonCode ?? 'unpersisted'
+        st.bump(`kernel.script_additional_receipt_refused.${reasonCode}`)
+        const detail = { oracle: outcome.oracle, reasonCode }
+        const message = 'A further confirmed claim of a proof was not persisted'
+        recordSeamEvent(st, 'kernel.script_additional_receipt_refused', message, detail)
+        return []
+      }
+      if (held.has(settled.receiptId)) {
+        st.bump('kernel.script_additional_receipt_folded')
+        return []
+      }
+      held.add(settled.receiptId)
+      st.bump('kernel.script_additional_receipt_persisted')
+      const at = outcomeTargetRouteOf(factLog, outcome, probeExchangeId)
+      return [{ outcome: withAttestedProbe(settled, at, factLog), probeExchangeId }]
+    })
+  }
+
+  /** A further confirmed claim's own verdict row: run forensics read one per finding. */
+  function reportAdditionalClaim({ outcome, probeExchangeId }: SettledClaim): void {
+    const { confirmed, oracle, reasonCode, receiptId } = outcome
+    reportSeamVerdict(
+      verdicts,
+      'two_round',
+      'agent_prove',
+      {
+        ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
+        ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
+      },
+      { kind: 'kernel', probeExchangeId },
+      outcomeTargetRouteOf(factLog, outcome, probeExchangeId),
+    )
   }
 
   /** Hand one kernel-confirmed receipt to the run's FindingSink (the one persistence authority); promote a composite. */

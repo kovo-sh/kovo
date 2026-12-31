@@ -28,8 +28,8 @@ export const WAIT_AGAIN = ' If your tool comes back while it still runs, do not 
 export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`: it ends as soon as there is something for you to do.${WAIT_AGAIN}`
 
 /** What the user reads in place of "tell your agent" while a wait is there. */
-export const AGENT_GOES_ON = 'If your coding agent still waits, it notices this by itself. ' +
-  'If nothing happens there within a minute, write there: continue the Kovo setup.'
+export const AGENT_GOES_ON = 'Your agent notices when it is done. ' +
+  'If nothing happens in the chat within a minute, write there: continue the Kovo setup.'
 
 const runFolder = home => join(home, 'run')
 

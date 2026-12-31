@@ -80,6 +80,7 @@ const inputOf = (probe: SpanClaimProbe): SpanClaimCheckInput => ({
   executedBranchPolicy: 'restricted_or_bypassed',
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
+  effectDataClass: 'metadata',
   citedSpans: [
     { path: 'src/a.js', startLine: 3, endLine: 3, role: 'unguarded_path', text: 'return rows\n' },
   ],

@@ -128,7 +128,7 @@ test('the providers of the CLI are those of the server, with the same address, m
   assert.equal(MODEL_PROVIDERS[0].model, DEFAULT_PROVIDER.model)
   assert.equal(
     OTHER_PROVIDERS,
-    'Kovo also works with DeepInfra, Fireworks, Together or Parasail: tell your agent if you prefer one.',
+    'Kovo also works with DeepInfra, Fireworks, Together or Parasail: say so if you prefer one.',
   )
 })
 
@@ -157,7 +157,10 @@ for (const { id, name, endpoint, model, keysUrl } of OTHERS)
 
     const typed = await h.type(out, KEY)
     assert.ok(typed.stdout.includes(`${name} key saved.`), typed.stdout)
+    const told = out =>
+      `${out.stdout}${out.stderr}`.split('Nobody has tested Kovo with a real').length - 1
     assert.ok(typed.stdout.includes(`Nobody has tested Kovo with a real ${name} account yet`))
+    assert.equal(told(typed), 1, 'once in one terminal')
     assert.deepEqual(h.asked, [`${endpoint}/models`, `${endpoint}/models`])
     const [{ key, region, enabled, ...saved }] = h.models
     assert.deepEqual([h.models.length, key, region, enabled], [1, KEY, 'any', true])
@@ -330,18 +333,31 @@ test('a no before a Windows restart removes the found key of another provider, t
   assert.deepEqual(h.models, [])
 })
 
+test('the question about a found key of another provider does not stand under the name of OpenRouter', async t => {
+  const h = withProviders(t, harness(t), { env: { TOGETHER_API_KEY: KEY } })
+  const asked = await h.agent()
+  assert.match(asked.data.message, /^Kovo found a Together key /)
+  assert.match(asked.data.overview, /> Connecting the AI model +waits for you/)
+  const person = await h.run(['setup'], { setup: { ask: async () => '' } })
+  assert.doesNotMatch(person.stderr, /Connecting OpenRouter/)
+})
+
 test('`--model-key` takes a new key of the provider in use from the environment, once', async t => {
   const h = withProviders(t, harness(t))
   const keys = () => h.models.map(({ key }) => key)
   const setup = (key, ...more) =>
     h.run(['setup', '--json', ...more], { env: { TOGETHER_API_KEY: key } })
-  wentOn(await setup(KEY, '--model-provider', 'together'))
+  const first = await setup(KEY, '--model-provider', 'together')
+  wentOn(first)
+  assert.match(first.data.message, /Nobody has tested/)
   for (const [key, saved] of [
     [KEY, [KEY]],
     [SECOND, [KEY, SECOND]],
     [SECOND, [KEY, SECOND]],
   ]) {
-    wentOn(await setup(key, '--model-key'))
+    const next = await setup(key, '--model-key')
+    wentOn(next)
+    assert.doesNotMatch(next.data.message, /Nobody has tested/, 'the provider is the same')
     assert.deepEqual(keys(), saved)
   }
 })

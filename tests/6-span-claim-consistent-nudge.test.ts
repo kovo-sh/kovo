@@ -17,6 +17,7 @@ import {
   decodeSpanClaimReport,
   SPAN_CLAIM_TOOL,
   SPAN_CLAIM_TOOL_NAME,
+  SPAN_CLAIM_TOOLS,
   SPAN_CLAIM_SYSTEM_PROMPT,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -65,7 +66,12 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
   }
   const finding = await liveSpanClaimCheckOf(
     () => llm,
-    (user: string) => ({ system: 's', user, quotable: () => ['  return rows'] }),
+    (user: string) => ({
+      system: 's',
+      user,
+      tools: SPAN_CLAIM_TOOLS,
+      quotable: () => ['  return rows'],
+    }),
     NOTHING_READ,
   ).verify('claims', new AbortController().signal, (prompt, run) => {
     prompts.push(prompt)

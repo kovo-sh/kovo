@@ -545,7 +545,8 @@ const oobArm = (role: 'live' | 'inert', id: string, start: number): OobCarrierAr
     ...ROUTE,
     ...slot,
     ...window,
-    carrierWriterPrivilege: null,
+    // An attested member writes every URL, so each variant rejects on its own fact, never on the writer gate.
+    carrierWriterPrivilege: 'member',
   }
 }
 const hookReq = (payload: string) =>

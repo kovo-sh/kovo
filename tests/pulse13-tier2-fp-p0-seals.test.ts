@@ -351,6 +351,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
   assert.ok(input !== undefined)
   assert.deepEqual(Object.keys(input).sort(), [
     'citedSpans',
+    'effectDataClass',
     'executedBranchData',
     'executedBranchPolicy',
     'platformGlobalAuthority',

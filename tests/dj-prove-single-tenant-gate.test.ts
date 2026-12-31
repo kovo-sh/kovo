@@ -14,9 +14,9 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
-  type ProveCallRecord,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   loopbackProveHost,
@@ -49,7 +49,7 @@ const ex = (id: string, seq: number, method: string, actor: string, tenant: stri
 /** The universal candidates of a round whose ONE `kovo.prove` call marked probe `p`. */
 function candidatesOf(
   exchanges: readonly RecordedProveExchange[],
-  witness: ProveCallRecord['witness'] = { kind: 'none' },
+  paramNames: readonly string[] = [],
 ): string[] {
   const facts = sealedRoundFactsOf(
     {
@@ -59,13 +59,22 @@ function candidatesOf(
       browserExecNonces: [],
       webauthnMints: [],
       exchanges,
-      proveCalls: [{ probe: 'p', control: null, setup: null, witness, twins: { kind: 'none' } }],
+      proveCalls: [
+        {
+          probe: 'p',
+          control: null,
+          setup: null,
+          witness: { kind: 'none' },
+          twins: { kind: 'none' },
+        },
+      ],
     },
     PERSONAS,
     [],
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
-    NO_CLAIM_FACTS,
+    { ...NO_CLAIM_FACTS, paramNames: new Set(paramNames) },
+    SILENT_HOST_SENSORS,
   )
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([, canSettle]) => canSettle(facts))
@@ -95,10 +104,12 @@ describe('cross_tenant_* candidates are gated out of single-tenant rounds', () =
     assert.deepEqual(candidatesOf(write), ['cross_tenant_write', 'intra_tenant_rbac'])
   })
 
-  it('a declared secondary_fk witness keeps cross_tenant_write on a one-tenant round', () => {
+  it('a named fkLeafPath keeps cross_tenant_write on a one-tenant round', () => {
     const write = [plant, ex('p', 2, 'PATCH', 'member_a', 'tenant-a')]
-    const witness = { kind: 'declared', of: 'secondary_fk' } as const
-    assert.deepEqual(candidatesOf(write, witness), ['cross_tenant_write'])
+    assert.deepEqual(candidatesOf(write, ['fkLeafPath']), [
+      'cross_tenant_write',
+      'intra_tenant_rbac',
+    ])
   })
 })
 

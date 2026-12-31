@@ -218,7 +218,15 @@ function kovoOf(t, { store, run, context }, change = {}) {
   const file = name => readFileSync(join(repo, '.kovo', 'runs', run.id, name), 'utf8')
   /** `kovo scan --json` and the files it wrote. */
   const scan = async (...flags) => {
-    const { code, said } = await cli('scan', '--origin', APP, '--json', ...flags)
+    const { code, said } = await cli(
+      'scan',
+      '--origin',
+      APP,
+      '--budget',
+      'quick',
+      '--json',
+      ...flags,
+    )
     const { data } = JSON.parse(said)
     const files = ['report.md', 'findings.json', 'findings.sarif'].map(file)
     for (const text of [said, ...files])
@@ -253,6 +261,12 @@ test('only proved findings: they read as before, and the other level counts none
   assert.match(report, /^## 1\. A user can reach another user's data/m)
   assert.ok(!report.includes(`## ${LIVE}`) && !report.includes(NONE), report)
   assert.deepEqual(levelsOf(findings), [['tier_1_proved', true]])
+  assert.ok(findings.findings[0].endpoint.includes(APP))
+  assert.equal(
+    data.verifiedFindings[0].route,
+    findings.findings[0].endpoint,
+    'without opening the report',
+  )
   assert.deepEqual([data.findings.liveVerified, data.liveVerified.findings], [0, []])
   assert.doesNotMatch(data.message, /Live Verified/)
 })
@@ -306,6 +320,7 @@ test('only findings seen live and judged: nothing says that there are none, and 
   assert.deepEqual([data.findings.verified, data.findings.liveVerified], [0, 1])
   assert.equal(data.liveVerified.findings[0].reason, found.reason)
   assert.deepEqual(data.liveVerified.findings[0].source, ['src/notes.js:12'])
+  assert.equal(data.liveVerified.findings[0].route, `GET ${APP}/notes/:id`)
   // The log is the server's own: the level was in it before, as a review row that no gate counts.
   const own = JSON.parse(reportsRpc.exportSarif(s.context, { runId: s.run.id }).content)
   const rows = log => log.runs[0].results.map(r => [r.ruleId, r.kind, r.level])

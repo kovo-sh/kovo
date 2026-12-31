@@ -2,6 +2,7 @@
  * What a Tier 2 review is asked: one system prompt, never templated per oracle. The case
  * it is asked about is built in `case-doc.ts` and printed in `case-text.ts`.
  */
+import { SENSITIVE_DATA_TEXT } from './effect-data-class.ts'
 import {
   ADJUDICATION_FACTS_GUIDE,
   CONVICTING_BASES_TEXT,
@@ -202,6 +203,9 @@ ACQUITTAL EVIDENCE. INTENTIONALLY_OPEN_OR_UNSPECIFIED rests on evidence as a vio
 - An acquittal under authorized_by_role_or_scope states in acquittalGrant what violationCase claims (claim) and what the
   cited check decides (decides). A check that only admits this actor to a route (a role gate, a menu, a route allowlist)
   decides operation_access: never which fields or values it may read or set, nor that an asserted identity was verified.
+DATA CLASS. With EXPLICIT_RESTRICTION_VIOLATED you may state effectDataClass sensitive, when an executable model or handler
+line you cite itself shows that the fields this exchange exposed or changed hold ${SENSITIVE_DATA_TEXT}.
+Otherwise leave it out. It rates impact alone and is no reason for or against any label.
 SUBMIT. Weigh both sides neutrally: record the strongest violationCase (citing any contradicting sibling/scope) AND the
 strongest good-faith steelmanDefense answering it, then choose the label production code supports. For a violation, cite
 BOTH the unguarded handler AND the guarding/filtering sibling or shared policy (for (a), the bypassed guard itself; for

@@ -1,7 +1,7 @@
 /** The `oob_custody` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
+import { egressExfilClaimOf, minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -49,8 +49,9 @@ await kovo.probe(() => post(kovo.mint('oobCanary')))`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: physical OOB carrier: a broker OOB canary plus the explicit `oob_custody`
- * witness.
+ * Universal `kovo-run --prove` candidate: physical OOB carrier: a broker OOB canary, beside no watched secret (that round
+ * is `egress_exfil`'s: this route's host arms would send its probe again, and their callbacks would void its control). A callback the broker holds no
+ * receipt of its own for (a webhook the app sends on request) fails closed in the producer, `external_blind`.
  */
 export const canSettle: RouteCanSettle = f =>
-  witnessedOnly(f, 'oob_custody') && minted(f, 'oobCanary')
+  minted(f, 'oobCanary') && egressExfilClaimOf(f) === null

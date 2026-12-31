@@ -479,6 +479,7 @@ const REPLY = {
   executedBranchPolicy: 'restricted_or_bypassed' as const,
   restrictionBasis: 'same_entity_same_operation_restricted' as const,
   requirementBasis: 'executable_production_code' as const,
+  effectDataClass: 'metadata' as const,
   addressedDenials: [],
   acquittalGrant: { kind: 'unstated' } as const,
   primaryEntity: { kind: 'unstated' } as const,

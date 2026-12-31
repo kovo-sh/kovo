@@ -574,6 +574,7 @@ export async function startTier2JudgedPass(
       const { effect } = verdict
       const cvss = tier2CvssOf({
         ...{ vulnClass: lead.vulnClass, method: lead.method, effect },
+        effectDataClass: verdict.effectDataClass,
         snapshot: judgedAttemptOf(storage, session.run.id, lead, effect.probeExchangeId),
       })
       storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict, cvss)
@@ -592,6 +593,7 @@ export async function startTier2JudgedPass(
         restrictionBasis: verdict.restrictionBasis,
         requirementBasis: verdict.requirementBasis,
         effect: verdict.effect,
+        effectDataClass: verdict.effectDataClass,
         ciExitPolicy: verdict.ciExitPolicy,
       })
     }

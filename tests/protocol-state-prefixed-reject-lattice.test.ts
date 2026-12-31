@@ -96,6 +96,7 @@ test('prefixed missing-evidence codes keep their non-refuted class', () => {
     authority_twin_mass_assign_benign_read_path_unresolved: 'flash_suppliable',
     authority_twin_mass_assign_writer_authority_missing: 'flash_suppliable',
     authority_twin_mass_assign_restricted_premise_missing: 'premise_gap',
+    authority_twin_mass_assign_restricted_premise_identity_field: 'premise_gap',
     step_up_bypass_operation_unobserved: 'flash_suppliable',
     prerequisite_omission_refusal_not_semantic: 'inconclusive',
     prerequisite_omission_omission_twin_identical: 'integrity',

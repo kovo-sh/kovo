@@ -106,6 +106,7 @@ const KERNEL = {
   after_readback_echo: 'flash_suppliable',
   cross_tenant_unproven: 'flash_suppliable',
   restricted_premise_missing: 'premise_gap',
+  restricted_premise_identity_field: 'premise_gap',
   restricted_premise_unbound: 'premise_gap',
   twin_operation_mismatch: 'flash_suppliable',
   // Distilled v4 Gate-2: the script's own twin requests differ (fields / wrapped mints) - a deterministic script-shape

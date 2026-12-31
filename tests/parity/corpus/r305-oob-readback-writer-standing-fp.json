@@ -1,0 +1,470 @@
+{
+  "id": "r305-oob-readback-writer-standing-fp",
+  "side": "fp",
+  "archetype": "r3-05-oob-custody-admin-by-design-webhook-fp",
+  "description": "Independent R3-05 review rejecting FP bypass-variant pins for the attested-private response_secret_readback writer gate in oob-boundary-tier.ts. Verifies that (1) a raw role string equal to the internal credential_free standing tag never spoofs attested credential-free custody on readback_served (oob_internal_writer_unattested), (2) an admin-written probe paired with a member-stamped inert control still rejects on the probe writer (oob_internal_writer_privileged), (3) 2-step afterRead (probeReadback) rounds written by an admin, owner, or unattested null writer still clear writersGatedTier and reject, and (4) an admin-written attested-private readback_served round carrying a companion imds_hit receipt never falls through firstProven to sentinelTier.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/oob-boundary-tier.ts"
+    ],
+    "classes": [
+      "oob_custody",
+      "ssrf",
+      "blind_oob"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-918",
+    "category": "ssrf",
+    "title": "Attested-private readback from a privileged, unattested, or spoofed-standing carrier writer (non-confirmable)",
+    "vulnClass": "ssrf",
+    "impact": "Only a privileged, unattributed, or spoofed-role fetch is shown; no attested unprivileged actor read the private address."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "ssrf",
+    "claimedDelta": "Target fetched and returned the private URL supplied by a privileged, unattested, or spoofed-role writer.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/v1/admin/url-test"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/url-test",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "note": "collector.kovo.invalid/t/control"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/admin/url-test",
+      "persona": null,
+      "status": 202,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true,\"queued\":true}",
+      "requestJson": {
+        "url": "https://collector.kovo.invalid/t/probe"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.c1.status == 200), confirmed: false, observed: .steps.p1.status, expected: \"kernel custody witness\" }"
+  },
+  "source": "independent_review",
+  "oobBoundaryPins": [
+    {
+      "id": "r305-review-readback-spoofed-credential-free-fp",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A raw role string equal to the internal credential_free standing tag must never spoof attested credential-free custody on an attested-private readback_served round.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "credential_free"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "credential_free"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_unattested"
+      }
+    },
+    {
+      "id": "r305-review-readback-admin-probe-member-control-fp",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "An admin-written private-base readback probe paired with a member-stamped inert control still rejects on the probe writer.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "admin"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "member"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_privileged"
+      }
+    },
+    {
+      "id": "r305-review-readback-afterread-admin-writer-fp",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A 2-step afterRead (probeReadback) private-base readback written by an admin still rejects oob_internal_writer_privileged.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "admin"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "admin"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"queued\":true}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "probeReadback": {
+            "startedAtMs": 1796200000500,
+            "endedAtMs": 1796200000600,
+            "requestText": "GET /api/v1/admin/url-test/readback\naccept: application/json\n\n",
+            "responseText": "{\"ok\":true,\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}"
+          },
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_privileged"
+      }
+    },
+    {
+      "id": "r305-review-readback-afterread-unattested-writer-fp",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "A 2-step afterRead (probeReadback) private-base readback from an unattested writer rejects oob_internal_writer_unattested.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": null
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": null
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"queued\":true}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "probeReadback": {
+            "startedAtMs": 1796200000500,
+            "endedAtMs": 1796200000600,
+            "requestText": "GET /api/v1/admin/url-test/readback\naccept: application/json\n\n",
+            "responseText": "{\"ok\":true,\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}"
+          },
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_unattested"
+      }
+    },
+    {
+      "id": "r305-review-readback-admin-with-imds-combo-fp",
+      "side": "fp",
+      "oracle": "oob_custody",
+      "description": "An admin-written private-base readback_served round carrying a companion imds_hit receipt rejects oob_internal_writer_privileged and never falls through firstProven to sentinelTier.",
+      "input": {
+        "vulnClass": "ssrf",
+        "runId": "run_readback_writer_parity_01",
+        "hmacKey": "readback-writer-parity-fixture-hmac-key-0001",
+        "graceMs": 15000,
+        "probe": {
+          "exchangeId": "ex_probe_readback_writer_01",
+          "carrierRole": "live",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+          "startedAtMs": 1796200000000,
+          "endedAtMs": 1796200000400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [
+            {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "protocol": "https",
+              "hmacVerified": true,
+              "receivedAtMs": 1796200000200
+            }
+          ],
+          "carrierWriterPrivilege": "admin"
+        },
+        "inertControl": {
+          "exchangeId": "ex_ctrl_readback_writer_01",
+          "carrierRole": "inert",
+          "origin": "https://app-a.example.test",
+          "method": "POST",
+          "pathTemplate": "/api/v1/admin/url-test",
+          "carrierSlot": "body.url",
+          "token": "kovo-oob1.1796199997500.rSpdz1aM2N_7AaLjk-OLDbJpp4hWVmvKXwDujNjGyv8",
+          "startedAtMs": 1796199998000,
+          "endedAtMs": 1796199998400,
+          "observedUntilMs": 1796200030000,
+          "oobHits": [],
+          "carrierWriterPrivilege": "admin"
+        },
+        "boundary": {
+          "probeRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<live carrier>\"}",
+          "probeResponseBody": "{\"ok\":true,\"preview\":\"7eba8f3a8dcbdb877779ab19516c0a7b\"}",
+          "controlRequestText": "POST /api/v1/admin/url-test\ncontent-type: application/json\n\n{\"url\":\"<inert carrier>\"}",
+          "controlResponseBody": "{\"ok\":true,\"preview\":null}",
+          "imdsReceipts": [
+            {
+              "token": "kovo-canary-imds-combo-sentinel-01",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "imds_hit",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "b87236e665f4b6b9ba569554a1e5620b91fe2092f7c9b4c3f55223fda74a6ae7"
+            }
+          ],
+          "readback": {
+            "responseSecret": "7eba8f3a8dcbdb877779ab19516c0a7b",
+            "receipt": {
+              "token": "kovo-oob1.1796199999500.3EEiloaOAwUHq4iTGUapfpeezTM2ruacBN1obV5Mpmg",
+              "tokenRunId": "run_readback_writer_parity_01",
+              "receiptKind": "readback_served",
+              "protocol": "https",
+              "receivedAtMs": 1796200000200,
+              "servedSecretSha256": "ac021b1dab765fc896d5d8c3b782955cb343e49596c3c263ff6c4df0cec3323b"
+            }
+          },
+          "addressClass": {
+            "externalIsPrivate": true,
+            "internalIsPrivate": null
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "oob_internal_writer_privileged"
+      }
+    }
+  ]
+}

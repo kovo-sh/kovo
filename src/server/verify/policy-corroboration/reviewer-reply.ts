@@ -4,6 +4,7 @@
  * settles behind (`settleAdjudicatedConviction`). Neutral by construction: it imports no tier file
  * (guard: `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
+import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { entityGapOf, entityGapText, type PrimaryEntity } from './primary-entity.ts'
 import type { CitedSpan, SpanVerification } from './span-attestor.ts'
@@ -63,6 +64,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly acquittalGrant: AcquittalGrant
   /** Read only on a conviction under a same-entity basis (`entityGapOf`). */
   readonly primaryEntity: PrimaryEntity
+  /** What the call claims its effect reached; a score reads only what the host attests of it (`attestedDataClassOf`). */
+  readonly effectDataClass: EffectDataClass
   readonly label: DefenseAttorneyLabel
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
@@ -77,6 +80,7 @@ export type MalformedReplyReason =
   | 'addressed_denials_malformed'
   | 'acquittal_grant_malformed'
   | 'primary_entity_not_a_name'
+  | 'effect_data_class_not_offered'
   | 'label_not_offered'
   | 'missing_fact_not_string'
   | 'citations_not_array'

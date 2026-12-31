@@ -120,6 +120,8 @@ async function scanUntilTimeout(t: T, stopRefused: boolean) {
       'scan',
       '--origin',
       ORIGIN,
+      '--budget',
+      'standard',
       '--timeout',
       '10',
       '--dir',
