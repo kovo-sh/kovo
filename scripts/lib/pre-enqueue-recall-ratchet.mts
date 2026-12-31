@@ -15,7 +15,8 @@
  * - exit 0 passes; any other exit the grader names fails closed with its output tail.
  * - a run that named no verdict (spawn error, signal, the `budgetMs` liveness bound, exit 75 / 76 / 126 / 127,
  *   an unmaterializable base grader) is `inconclusive` via syncGateVerdict, never a blame.
- * Every applicable run emits one `PRE_ENQUEUE_RECALL_RATCHET elapsed_ms=<ms> status=<status>` telemetry line.
+ * Every applicable run emits one `PRE_ENQUEUE_RECALL_RATCHET elapsed_ms=<ms> clock_ms=<ms> status=<status>` telemetry line;
+ * `clock_ms`, the time the budget bounds, is left out when the run was inconclusive.
  */
 import type { SpawnSyncReturns } from 'node:child_process'
 import { runBasePinnedGrader } from './base-pinned-grader.mts'
@@ -138,7 +139,9 @@ export function recallRatchetTreeFailure(
     return r
   }
   const v = r.value
-  log(`${RECALL_RATCHET_TAG} elapsed_ms=${v.elapsedMs} status=${v.ok ? 'pass' : 'fail'}`)
+  log(
+    `${RECALL_RATCHET_TAG} elapsed_ms=${v.elapsedMs} clock_ms=${v.clockMs === null ? null : Math.round(v.clockMs)} status=${v.ok ? 'pass' : 'fail'}`,
+  )
   if (v.ok) return conclusive(null)
   const firstError = `${RECALL_RATCHET_TAG} FAIL: ${v.detail.split('\n')[0] ?? ''}`
   return conclusive({
