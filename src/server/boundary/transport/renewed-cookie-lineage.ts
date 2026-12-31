@@ -26,6 +26,11 @@
  * The host's identity baseline (`broker-identity-baseline.ts`) also asks each persona the pages other personas are checked
  * on, and its jar takes no cookie from a refusal. So a refusal there ends no lineage, except on the persona's own check
  * page, and the cookies it handed out are neither held nor proven. A clear still ends the session on any page.
+ *
+ * Vault cookies that never change may ride beside one renewed cookie. Which of them the app signs the persona in by is
+ * asked once per persona and set of vault values ({@link RenewedCookieLedger.settleCompanion}): the steady ones alone, then
+ * the renewed one alone. An answer there that does not name the persona changes nothing here: the request left out cookies
+ * the session may need, and the jar takes nothing of it.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
 import { assertNever } from '../../../shared/run-status.ts'
@@ -64,11 +69,14 @@ export interface ScopedCookieMint {
  * What the host knows of the request one hop sent. `planted_write`: a state-changing request whose body carried a value
  * the host minted for the sending round, so it stored the round's own data. `opaque_write`: any other state-changing
  * request; it may have been a sign-out. `identity_baseline`: the host's own `GET` of a page some persona's sign-in is
- * checked on; `isOwnPage`: this persona's.
+ * checked on; `isOwnPage`: this persona's. `companion_proof`: the host's own `GET` with the persona's `steady` vault cookies
+ * alone or its `renewed` session cookies alone; `isNamed`: a `2xx` that named the persona (never read of the steady ones).
  */
 export type PersonaRequest =
   | { readonly kind: 'read' }
   | { readonly kind: 'identity_baseline'; readonly isOwnPage: boolean }
+  | { readonly kind: 'companion_proof'; readonly rides: 'steady' }
+  | { readonly kind: 'companion_proof'; readonly rides: 'renewed'; readonly isNamed: boolean }
   | { readonly kind: 'planted_write' }
   | { readonly kind: 'opaque_write' }
 
@@ -127,10 +135,20 @@ export interface UnprovenRenewal {
   readonly rode: readonly UnprovenLink[] | null
 }
 
-type CookieAtom = Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>
+export type CookieAtom = Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>
 
 /** One persona session jar at one origin. */
 export type StoreId = Pick<PersonaStoreHop, 'personaHandle' | 'jarId' | 'origin'>
+
+/** A persona's steady vault cookies and the vault values its renewed ones descend from. */
+export interface CompanionCookies extends Pick<StoreId, 'personaHandle' | 'origin'> {
+  readonly steady: readonly WireBindingHmac[]
+  readonly roots: readonly WireBindingHmac[]
+}
+/** `proven`: the renewed cookie alone signs the persona in, and the steady ones alone do not. */
+export type CompanionStanding = 'proven' | 'refuted'
+const companionKey = ({ personaHandle, origin, steady, roots }: CompanionCookies): string =>
+  JSON.stringify([personaHandle, origin, [...new Set(steady)].sort(), [...new Set(roots)].sort()])
 
 /** One session cookie a hop carried; `scope: null` for the vault value itself. */
 interface CarriedLink {
@@ -185,6 +203,7 @@ function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
   switch (request.kind) {
     case 'read':
     case 'identity_baseline':
+    case 'companion_proof':
     case 'planted_write':
       return false
     case 'opaque_write':
@@ -194,9 +213,13 @@ function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
   }
 }
 
+/** Whether a companion proof was answered as to somebody else, or was never asked who the persona is. */
+export const isUnnamedProof = (request: PersonaRequest): boolean =>
+  request.kind === 'companion_proof' && (request.rides === 'steady' || !request.isNamed)
+
 /** Whether the jar took none of the response's cookies (`captureExchangeJar`). */
 const isUnkept = ({ request, status }: PersonaStoreResponse): boolean =>
-  request.kind === 'identity_baseline' && !isHttp2xxStatus(status)
+  isUnnamedProof(request) || (request.kind === 'identity_baseline' && !isHttp2xxStatus(status))
 
 /**
  * Whether a refused baseline read may speak for the session: only the persona's own check page does, and a `403` / `404`
@@ -228,6 +251,7 @@ interface HeldCookieEffect {
 
 function sessionEffectOf(response: PersonaStoreResponse, held: HeldCookieEffect): SessionEffect {
   const { status } = response
+  if (isUnnamedProof(response.request)) return 'unchanged'
   if (response.setCookieUnparseable || held.clearsHeld || mayHaveSignedOut(response))
     return 'signed_out'
   if (isUnkept(response) && !endsOnRefusal(response)) return 'unchanged'
@@ -247,6 +271,7 @@ export class RenewedCookieLedger {
   /** Store -> every cookie name it carried or was minted. */
   readonly #everHeld = new Map<string, Set<string>>()
   readonly #unproven = new Map<string, UnprovenRenewal>()
+  readonly #companions = new Map<string, CompanionStanding>()
 
   /**
    * The renewals among `atoms` on `hop`. All or none: a hop that also carries a vault cookie name under a value neither
@@ -422,6 +447,32 @@ export class RenewedCookieLedger {
       store,
       links.map(l => l.root),
     )
+  }
+
+  /** What the app said of these cookies; `null`: it was not asked yet. */
+  companionStanding(cookies: CompanionCookies): CompanionStanding | null {
+    return this.#companions.get(companionKey(cookies)) ?? null
+  }
+
+  settleCompanion(cookies: CompanionCookies, standing: CompanionStanding): void {
+    this.#companions.set(companionKey(cookies), standing)
+  }
+
+  /** The identity read `exchangeId` carried `sent` alone, named the persona and renewed them into `minted`. */
+  citeIdentityRead(
+    store: StoreId,
+    sent: readonly CookieAtom[],
+    minted: ReadonlyMap<string, WireBindingHmac>,
+    exchangeId: string | null,
+  ): void {
+    for (const { name, valueHmac: mintedHmac } of sent) {
+      const valueHmac = minted.get(name)
+      if (valueHmac === undefined || valueHmac === mintedHmac) continue
+      const held = this.#renewals.get(valueHmac)
+      const link = held?.get(storeKey(store))
+      if (link?.name === name)
+        held?.set(storeKey(store), { ...link, proof: { mintedHmac, exchangeId } })
+    }
   }
 
   /** Record the values a request without a persona carried or was minted: never a persona's renewal. */

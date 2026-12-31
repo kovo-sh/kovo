@@ -14,7 +14,11 @@ import {
   mergeHopCookies,
   type VaultCookieCredential,
 } from './broker-hop-cookie-merge.ts'
-import { keepOnlyProofCookies, type ProofCookie } from './broker-renewal-proof.ts'
+import {
+  keepOnlyProofCookies,
+  type CompanionProofHop,
+  type ProofCookie,
+} from './broker-renewal-proof.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
 import type { BrokerLocalDenialCode } from './broker-http.ts'
@@ -125,6 +129,8 @@ export interface ExchangeHopState {
   identityBaseline: boolean
   /** The cookies a renewal proof hop asks about: the jar absorbs those alone of its answer (`null`: no proof hop). */
   renewalProofOnlyCookies: readonly ProofCookie[] | null
+  /** The host asks which of the persona's cookies sign it in (`settleCompanionRenewal`; `null`: no such hop). */
+  companionProof: CompanionProofHop | null
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders
