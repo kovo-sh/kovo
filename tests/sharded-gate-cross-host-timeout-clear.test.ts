@@ -14,7 +14,8 @@
  *     no other gate runs in its place, and its shards' logs are no evidence against a test or a node.
  */
 import assert from 'node:assert/strict'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -307,14 +308,9 @@ async function gate(
   }
   /** The shard processes of this gate still running. */
   const alive = () =>
-    readdirSync('/proc').filter(pid => {
-      if (!/^\d+$/.test(pid)) return false
-      try {
-        return readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').includes(dir)
-      } catch {
-        return false // it ended meanwhile
-      }
-    })
+    execFileSync('ps', ['-axww', '-o', 'args='], { encoding: 'utf8', maxBuffer: Infinity })
+      .split('\n')
+      .filter(args => args.split(' ').includes(dir))
   const running = runShardedRemoteGate(req, deps)
   let droppedAt = 0
   if (drop?.once) {

@@ -44,6 +44,7 @@ import {
   LINUX,
   MAC,
   MAC_ENTRY,
+  missingCiBusy,
   PRIMARY,
   ranOn,
   type RigRun,
@@ -74,7 +75,8 @@ async function probed(t: TestContext, body: string | null, entry: object = MAC_E
     chmodSync(join(dir, path), 0o755)
   }
   for (const [name, text] of Object.entries(MAC_SHIMS)) exe(`mac/${name}`, text)
-  if (body !== null) exe('mac/ci-busy', body)
+  const ciBusy = body ?? missingCiBusy()
+  if (ciBusy !== null) exe('mac/ci-busy', ciBusy)
   exe(
     'ssh',
     `while [ "$1" != -- ]; do shift; done; shift 2\nPATH='${dir}/mac':"$PATH" exec sh -c "$*"`,

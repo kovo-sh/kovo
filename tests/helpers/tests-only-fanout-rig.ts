@@ -218,6 +218,13 @@ export type Fanned =
   | { readonly kind: 'conclusive'; readonly value: { readonly result: PreEnqueueResult } }
   | { readonly kind: 'inconclusive'; readonly detail: string }
 
+/**
+ * The `ci-busy` body for a machine without that command: null, so there is none. A tests-only machine that runs this test has
+ * its own on PATH, so there a shim gives the answer of a shell that finds no command.
+ */
+export const missingCiBusy = (): string | null =>
+  spawnSync('sh', ['-c', 'command -v ci-busy']).status === 0 ? 'exit 127' : null
+
 /** `probes`: node -> probe line (null: offline). Unnamed nodes are idle. */
 export function fanoutRig(
   t: TestContext,
@@ -281,9 +288,10 @@ export function fanoutRig(
     chmodSync(join(dir, name), 0o755)
     return join(dir, name)
   }
-  if (o.ciBusy !== null) {
+  const ciBusy = o.ciBusy === null ? missingCiBusy() : (o.ciBusy ?? 'exit 1')
+  if (ciBusy !== null) {
     mkdirSync(join(dir, 'bin'))
-    shim('bin/ci-busy', o.ciBusy ?? 'exit 1')
+    shim('bin/ci-busy', ciBusy)
   }
   /** Every ssh / scp call: its arguments, then the names and values of its environment. */
   const wire = join(dir, 'wire')
