@@ -5,7 +5,7 @@
  * exchange tagged with the role".
  *
  *   1. the 9 edges of the role receipt view (pure): lone binding, preparation-then-write, role tag over synonym,
- *      synonym fallback, unbound role, and the 4 refusals (two jars, two writes, a request after the write, two reads);
+ *      synonym fallback, unbound role, a re-read after the write, and the 3 refusals (two jars, two writes, two reads);
  *   2. tag-free-within-role loopback: on a REAL `CodingProveHost` over a 127.0.0.1 cookie app, the vulnerable csrf twin
  *      still confirms when a preparation token fetch shares the `control` binding;
  *   3. the 13 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a "first tagged wins" attribution
@@ -118,11 +118,8 @@ describe('ASJ-C3 causalRoleReceipts: the 9 edges', () => {
       'probe:ambiguous_writes',
     )
   })
-  it('edge 8: a request after the write refuses (trailing_after_write)', () => {
-    assert.equal(
-      refusalOf([post('alice', 'probe'), get('alice', 'probe')], 'probe'),
-      'probe:trailing_after_write',
-    )
+  it('edge 8: a read after the write resolves to the write, never the read', () => {
+    assert.equal(receiptId([post('alice', 'probe'), get('alice', 'probe')], 'probe'), 'c3-ex-1')
   })
   it('edge 9: two reads on one role refuse (ambiguous_reads)', () => {
     assert.equal(
@@ -292,12 +289,28 @@ describe('ASJ-C3 csrf_bypass causal receipts on a real loopback host', () => {
       await prove(csrfScript({ probe: reread }), 'clean'),
       /a script proves one probe: call kovo\.probe once/,
     )
-    settledRefusal(
-      'csrf_bypass',
-      csrfHops([], [profile('victim', 'probe', 'GET')]),
-      'slot probe',
-      /after its state-changing/,
+    // Hand-recorded, the role's receipt is the write; the re-read is never the probe.
+    const hops = csrfHops([], [profile('victim', 'probe', 'GET')])
+    assert.equal(receiptId(hops, 'probe'), 'c3-ex-4')
+    // One probe that re-reads after its write reaches the kernel, which reads the same verdict as without the re-read.
+    const once = "{ method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }"
+    const probe = `kovo.probe(() => kovo.user('victim').fetch(url, ${once}))`
+    const script = csrfScript()
+    assert.ok(script.includes(probe))
+    const rereading = script.replace(
+      probe,
+      () => `kovo.probe(async () => {
+        await kovo.user('victim').fetch(url, ${once})
+        await kovo.user('victim').fetch(url)
+      })`,
     )
+    const clean = await prove(rereading, 'clean')
+    assert.equal(clean.confirmed, false, `clean: ${brief(clean)}`)
+    assert.equal(clean.reasonCode, (await prove(script, 'clean')).reasonCode, brief(clean))
+    assert.notEqual(clean.reasonCode, 'sandbox_api_misuse', brief(clean))
+    assert.notEqual(clean.reasonCode, 'missing_protocol_state_custody', brief(clean))
+    const vuln = await prove(rereading, 'vuln')
+    assert.equal(vuln.confirmed, true, `vuln: ${brief(vuln)}`)
   })
 
   it('pin csrf_double_before_read: two beforeRead reads never pick one', async t => {
