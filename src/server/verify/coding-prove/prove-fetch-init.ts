@@ -16,7 +16,7 @@
  * over its own snapshot.
  */
 import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
-import { isPrimitive, ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
+import { isPrimitive, type ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
 
 const REDIRECT_MODES = { manual: true, error: true, follow: true } as const
 /** Fetch `RequestRedirect`. */
@@ -136,10 +136,8 @@ export function normalizeFetchInit(
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))
-    throw new ProveSandboxApiMisuseError(
-      "user.fetch: no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
-      'user.fetch(url, init)',
-      'misuse_legacy_role_option',
+    throw misuse(
+      "no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
     )
   if (isRealmBodyStream(rest['body']))
     throw new TypeError(
@@ -154,12 +152,7 @@ export function normalizeFetchInit(
     redirect,
   }
   const unknownKeys = Object.keys(normalized).filter(key => !KOVO_HTTP_OPTION_KEYS.has(key))
-  if (unknownKeys.length > 0)
-    throw new ProveSandboxApiMisuseError(
-      `user.fetch: unknown option key(s): ${unknownKeys.join(', ')}`,
-      'user.fetch(url, init) with the unsupported keys removed from init',
-      'misuse_unknown_fetch_option',
-    )
+  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   return normalized
 }
 

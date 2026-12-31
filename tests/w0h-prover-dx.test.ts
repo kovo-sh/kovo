@@ -33,15 +33,15 @@ test('Fetch omits an undefined header and refuses unsupported options before dis
   assert.equal(valid.confirmed, false)
 
   // Supply malformed options dynamically so the sandbox receives them after TypeScript preflight.
-  for (const [init, code, hint] of [
-    ['{"role":"probe"}', 'misuse_legacy_role_option', 'no role option'],
-    ['{"methd":"GET"}', 'misuse_unknown_fetch_option', 'methd'],
+  for (const [init, hint] of [
+    ['{"role":"probe"}', 'no role option: send the request inside kovo.probe(fn)'],
+    ['{"methd":"GET"}', 'unknown option key(s): methd'],
   ] as const) {
     const result = await prove(`JSON.parse(${JSON.stringify(init)})`)
     assert.equal(result.confirmed, false)
     assert.equal(result.failedStage, 'sandbox_api_misuse')
     assert.equal(result.errorClass, 'script_error')
-    assert.equal(result.reasonCode, code)
+    assert.equal(result.reasonCode, 'sandbox_api_misuse')
     assert.ok(result.hint?.includes(hint))
   }
   assert.equal(sent.length, 1)
