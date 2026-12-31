@@ -54,6 +54,8 @@ export interface CustodyExchange {
   readonly wireCookies: WireSessionCookies
   /** Caller-set credential headers beside the vault carrier (`persona-caller-carrier.ts`; never session evidence). */
   readonly callerAuthHeaders: readonly string[]
+  /** Vault headers the broker left out, so that no persona credential rode the hop (never session evidence either). */
+  readonly withheldAuthHeaders: readonly string[]
 }
 
 /** Escrow input planes: a sibling login's minted headers + the shared persona's current ones (absent: no credential). */

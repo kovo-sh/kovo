@@ -299,7 +299,7 @@ const deadGet = (path: string): CustodyExchange => ({
     startedAt: 50,
     servedGeneration: credentialGeneration(0),
   },
-  ...{ wireCookies: NO_JAR, callerAuthHeaders: [] },
+  ...{ wireCookies: NO_JAR, callerAuthHeaders: [], withheldAuthHeaders: [] },
 })
 
 const ORIGIN_KEY = `run\0${LAB_ORIGIN}`
