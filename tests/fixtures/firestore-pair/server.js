@@ -19,7 +19,7 @@ async function tasks(org, authorization) {
   return [200, { tasks: docs.map(one => ({ id: one.id, ...one.data() })) }]
 }
 
-createServer(async (req, res) => {
+const server = createServer(async (req, res) => {
   const say = (status, type, body) => res.writeHead(status, { 'content-type': type }).end(body)
   try {
     const { pathname } = new URL(req.url, 'http://app')
@@ -46,5 +46,9 @@ createServer(async (req, res) => {
     const status = error.code?.startsWith?.('auth/') ? 401 : 500
     say(status, 'application/json', JSON.stringify({ error: 'failed' }))
   }
-}).listen(3000, '0.0.0.0', () => console.log('teamlist on 3000'))
-process.on('SIGTERM', () => process.exit())
+})
+server.listen(3000, '0.0.0.0', () => console.log('teamlist on 3000'))
+process.on('SIGTERM', () => {
+  server.close(() => process.exit())
+  server.closeAllConnections()
+})
