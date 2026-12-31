@@ -45,6 +45,7 @@ export declare function codexJobPlanFields(
   job: { readonly model: string; readonly mode: string; readonly serviceTier?: string },
   opts: { readonly cwd: string; readonly env?: Env },
 ): CodexJobPlanFields
+export declare const CODEX_NICE_LEVEL: number
 export declare function runCodexWorker(o: {
   readonly mode: string
   readonly model: string
