@@ -25,15 +25,19 @@ import { SAFE_LABEL_VALUE } from './lab-proxy-spec.ts'
 import { assertSandboxRuleArgv } from './sandbox-rule.ts'
 import { resolveAttachContainersByOrigin } from './target-log-reader.ts'
 
-/** Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. */
+/**
+ * Where the run's lab DBs live: its own `LabRunner`-booted containers, or an attached compose project. `runId` is what
+ * the run's containers are labelled with: its SQLite helpers carry it, so its forks know them for their own.
+ */
 export type KovoLabDbScope =
   | { readonly kind: 'kovo_lab'; readonly runId: string }
   | {
       readonly kind: 'compose_project'
+      readonly runId: string
       readonly project: string
       readonly runtime: LabContainerRuntime
     }
-  | { readonly kind: 'attach_origin'; readonly origin: string }
+  | { readonly kind: 'attach_origin'; readonly runId: string; readonly origin: string }
 
 /** Every candidate DB connection of `scope`, and every typed gap that leaves a candidate DB undiscovered. */
 export interface KovoLabDbDiscovery {
@@ -53,9 +57,11 @@ export async function discoverKovoLabDbConnections(
   signal: AbortSignal,
   excludeContainerIds: ReadonlySet<string>,
 ): Promise<KovoLabDbDiscovery> {
+  const { runId } = scope
+  if (!SAFE_LABEL_VALUE.test(runId)) throw new Error('lab db discovery: unsafe run id')
   switch (scope.kind) {
     case 'compose_project': {
-      const found = await labDbConnections(exec, scope, signal, excludeContainerIds)
+      const found = await labDbConnections(exec, scope, signal, excludeContainerIds, runId)
       if (found.kind === 'skipped') throw new Error(`lab db discovery skipped: ${found.reason}`)
       return { conns: found.conns, gaps: found.gaps }
     }
@@ -67,14 +73,13 @@ export async function discoverKovoLabDbConnections(
         throw new Error('lab db attach: the target is no compose project')
       const project = {
         kind: 'compose_project',
+        runId,
         project: attached.project,
         runtime: 'podman',
       } as const
       return discoverKovoLabDbConnections(exec, project, signal, excludeContainerIds)
     }
     case 'kovo_lab': {
-      if (!SAFE_LABEL_VALUE.test(scope.runId)) throw new Error('lab db discovery: unsafe run id')
-      const { runId } = scope
       // The listing names the role: a helper may be gone before an `inspect` could tell it.
       const row = `{{.ID}} {{.Label "${LAB_LABELS.role}"}}`
       const ofRun = `label=${LAB_LABELS.run}=${runId}`

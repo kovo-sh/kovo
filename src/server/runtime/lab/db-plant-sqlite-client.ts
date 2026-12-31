@@ -208,8 +208,8 @@ const scriptArgs = (conn: SqliteConnection, sql: string, access: SqliteAccess): 
 
 /**
  * The hardened helper `run` prefix: the only shape SANDBOX-RULE admits `--volumes-from` in (`-i`: a stdin session). A
- * `read` cannot write the app's volumes; a `write` can, and so rightly blocks an `S_0` freeze while it runs. In a booted
- * lab it carries the run's labels, so a fork never takes Kovo's own helper for a service of the target.
+ * `read` cannot write the app's volumes; a `write` can, and so rightly blocks an `S_0` freeze while it runs. For a
+ * run, its lab booted or attached, it carries the run's labels, so a fork never takes Kovo's own helper for a service of the target.
  */
 function helperRun(
   { container, helperImage = SQLITE_HELPER_IMAGE, runId }: SqliteConnection,

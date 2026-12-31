@@ -21,11 +21,21 @@ import type {
   CloseStackInput,
   ClosedStack,
 } from '../src/server/runtime/lab/lab-fork-stack-closure.ts'
+import type { DbConnection } from '../src/server/runtime/lab/db-plant.ts'
+import {
+  sqliteClientArgv,
+  sqliteClientProbeArgv,
+  sqliteSessionArgv,
+} from '../src/server/runtime/lab/db-plant-sqlite-client.ts'
+import { discoverKovoLabDbConnections } from '../src/server/runtime/lab/lab-db-scope-kovo.ts'
+import { discoverAttachLiveDbs } from '../src/server/runtime/lab/lab-fork-adapter-attach.ts'
 import { bridgePeersOf } from '../src/server/runtime/lab/lab-fork-pg-bridge.ts'
 import { labHelperRunLabels } from '../src/server/runtime/lab/lab-labels.ts'
 import { assertSandboxRuleArgv } from '../src/server/runtime/lab/sandbox-rule.ts'
 import { HERMETIC_READS, noSqliteSearch } from './helpers/hermetic-db-reads.ts'
+import { renderGoJson } from './helpers/go-json-template.ts'
 import { idOf } from './helpers/pg-fork-server-engine.ts'
+import { realPath, sqliteFiles } from './helpers/sqlite-archives.ts'
 
 const RUN_ID = 'run-closure'
 const REMOTE = { kind: 'remote', detail: 'another host' } as const
@@ -280,6 +290,84 @@ test('a SQLite helper of this run is its infrastructure; an unlabelled one or on
       WEB,
       helper(labelsOf(run), true),
     ])
+})
+
+test('attached compose stack: every SQLite helper of the run is its own to its forks, and foreign to another run', async t => {
+  const FILE = '/data/app.db'
+  const web: Spec = {
+    ...{ name: 'web', nets: { app: ['web'] }, mounts: [vol('data', '/data')] },
+    labels: { 'com.docker.compose.project': 'app-a' },
+  }
+  const doc = docOf(web)
+  const answered = {
+    ...doc,
+    Config: { ...doc.Config, Env: [], WorkingDir: '/srv' },
+    HostConfig: { ...doc.HostConfig, Tmpfs: null, IpcMode: 'private' },
+    NetworkSettings: {
+      ...doc.NetworkSettings,
+      Ports: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '18090' }] },
+    },
+  }
+  const exec = {
+    run: async (argv: readonly string[]) => {
+      assertSandboxRuleArgv([...argv], 'lab')
+      if (argv[0] === 'ps') return `${idOf('web')}\n`
+      if (argv[0] === 'inspect') return renderGoJson(argv[argv.indexOf('--format') + 1]!, answered)
+      return realPath(argv) ?? assert.fail(argv.join(' '))
+    },
+    ...{ listSqliteFiles: sqliteFiles([FILE]), readSession: HERMETIC_READS },
+  }
+  const origin = 'http://127.0.0.1:18090'
+  const scopeOf = (runId: string) => ({ kind: 'attach_origin', runId, origin }) as const
+  /** The run's one database, as its row snapshots and its forks both find it. */
+  const databaseOf = async (runId: string) => {
+    const conn: DbConnection = { engine: 'sqlite', container: idOf('web'), file: FILE, runId }
+    const none = new Set<string>()
+    assert.deepEqual(await discoverKovoLabDbConnections(exec, scopeOf(runId), t.signal, none), {
+      ...{ conns: [conn], gaps: [] },
+    })
+    assert.deepEqual(await discoverAttachLiveDbs(exec, scopeOf(runId), t.signal, none), {
+      ...{ kind: 'discovered', conns: [conn] },
+    })
+    return conn
+  }
+  /** The container the engine runs for a helper's `argv`: its labels, and the app's volumes as it asked for them. */
+  const started = (argv: readonly string[]): Spec => {
+    const valuesOf = (flag: string) => argv.filter((_, at) => argv[at - 1] === flag)
+    const [from = ''] = valuesOf('--volumes-from')
+    assert.ok([idOf('web'), `${idOf('web')}:ro`].includes(from))
+    return {
+      ...{ name: 'helper', mode: 'none', nets: { none: [] } },
+      labels: Object.fromEntries(valuesOf('--label').map(label => label.split('='))),
+      mounts: [vol('data', '/data', !from.endsWith(':ro'))],
+    }
+  }
+  const client = { kind: 'helper_container', user: '1000:1000' } as const
+  for (const [runId, kind] of [
+    [RUN_ID, 'run_infrastructure'],
+    ['run-other', 'other_kovo_run'],
+  ] as const) {
+    const conn = await databaseOf(runId)
+    for (const argv of [
+      sqliteClientProbeArgv(conn, 'helper_container'),
+      sqliteClientArgv(conn, client, 'SELECT 1', 'read'),
+      sqliteSessionArgv(conn, client),
+    ]) {
+      const stack = await closed([web, started(argv)])
+      assert.deepEqual(namesOf(stack), ['web'], 'no fork clones a helper')
+      assert.deepEqual(
+        stack.boundary.map(b => [b.name, b.kind, b.role]),
+        [['helper', kind, 'sqlite-helper']],
+      )
+      assert.deepEqual(bridgePeersOf(stack, []), { peers: [], refused: [] })
+    }
+    const write = sqliteClientArgv(conn, client, 'DELETE FROM t', 'write')
+    await refused('fork_mounts_unattested', /helper.*writes volume:data/, [web, started(write)])
+  }
+  await assert.rejects(
+    discoverKovoLabDbConnections(exec, scopeOf('a b'), t.signal, new Set()),
+    /unsafe run id/,
+  )
 })
 
 test('a writable host path two containers share refuses, nested paths too; the host-minted sentinel does not count', async () => {

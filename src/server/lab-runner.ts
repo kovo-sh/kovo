@@ -284,7 +284,7 @@ export class LabRunner extends LabRunnerBase {
   private readonly attachForks = new AttachLabForks({
     ...this.forkDeps, env: this.env,
     healthTimeoutMs: LAB_COLD_BOOT_DISCOVERY_MAX_MS, // no labConfig in attach mode: the cold-boot physical ceiling
-    discover: (origin, signal, peers) => discoverAttachLiveDbs(this.forkExec, origin, signal, peers),
+    discover: (scope, signal, peers) => discoverAttachLiveDbs(this.forkExec, scope, signal, peers),
   })
   /** The run's fork port: its booted / adopted lab's, else (no lab booted) the attached stack's or the installed lab's. */
   forkPortFor(runId: string, scope: LabRunAttachScope): LabForkPort {
