@@ -567,10 +567,15 @@ export const FindingCodec = {
     if (Number(info.changes) !== 1) throw new Error(`Finding ${id} not found in run ${runId}.`)
   },
 
-  /** Machine re-writes never own operator triage: carry the stored row's `operatorTriage` onto the next body. */
+  /** Machine re-writes own neither operator triage nor an attached policy disclaimer: carry the stored row's onto the next body. */
   withOperatorTriage<T extends Finding>(next: T, prior: Finding | TriagedFinding | undefined): T {
     const triage = (prior as TriagedFinding | undefined)?.operatorTriage
-    return triage !== undefined ? { ...next, operatorTriage: triage } : next
+    const securityPolicyDisclaimer = next.securityPolicyDisclaimer ?? prior?.securityPolicyDisclaimer
+    return {
+      ...next,
+      ...(securityPolicyDisclaimer !== undefined ? { securityPolicyDisclaimer } : {}),
+      ...(triage !== undefined ? { operatorTriage: triage } : {}),
+    }
   },
 
   /**

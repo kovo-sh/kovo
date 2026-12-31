@@ -128,6 +128,7 @@ export function mergeChainFindings(existing: Finding, incoming: Finding): Findin
   const counterevidence = p('counterevidence')
   const confidenceRationale = p('confidenceRationale')
   const severityChangeConditions = p('severityChangeConditions')
+  const securityPolicyDisclaimer = p('securityPolicyDisclaimer')
   return {
     ...secondary,
     ...primary,
@@ -141,6 +142,7 @@ export function mergeChainFindings(existing: Finding, incoming: Finding): Findin
     ...(counterevidence !== undefined ? { counterevidence } : {}),
     ...(confidenceRationale !== undefined ? { confidenceRationale } : {}),
     ...(severityChangeConditions !== undefined ? { severityChangeConditions } : {}),
+    ...(securityPolicyDisclaimer !== undefined ? { securityPolicyDisclaimer } : {}),
     ...(mergedRuntimeProofGap !== undefined ? { runtimeProofGap: mergedRuntimeProofGap } : {}),
     ...(codeLocations?.length ? { codeLocations } : {}),
     evidenceIds,
