@@ -2,130 +2,45 @@
  * What a sign-in browser of Kovo's may ask of the lab's Firestore (`lab-firestore-service.ts`), without a browser: the production
  * route and the judge of a sign-in page's requests, against the real sign-in service and Kovo's real Firestore server, in front of
  * a stand-in for Google's emulator. Whatever is refused is counted where it would have arrived. In a real browser:
- * `tests/ui/firestore-sign-in-pages.test.ts`.
+ * `tests/ui/firestore-sign-in-pages.test.ts`. What it may change: `tests/firestore-own-record.test.ts`. The pages of a scan:
+ * `tests/firestore-scan-pages.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { describe, test, type TestContext } from 'node:test'
+import { describe, test } from 'node:test'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import {
   readSignInRequest,
   type SignInRequest,
 } from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import {
-  firebaseTokensOf,
-  type FirebaseBrowser,
-} from '../src/server/boundary/egress/lab-firebase-service.ts'
-import {
   ListenChannel,
   readServerWords,
 } from '../src/server/boundary/egress/lab-firestore-listening.ts'
-import { refusedAtFirestore } from '../src/server/boundary/egress/lab-firestore-service.ts'
-import {
-  LabVendorSession,
-  matchLabVendorHost,
-} from '../src/server/boundary/egress/lab-vendor-route.ts'
+import { askedAtFirestore } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
-import { ADA, BOB, startFirebaseLab, WEB_KEY } from './helpers/firebase-sign-in-lab.ts'
+import { ADA, BOB } from './helpers/firebase-sign-in-lab.ts'
+import {
+  type Asked,
+  bearer,
+  changeWas,
+  channel,
+  DATABASE,
+  DOCUMENTS,
+  get,
+  HOST,
+  idIn,
+  line,
+  LISTEN,
+  listens,
+  NOTE,
+  opens,
+  ORIGIN,
+  post,
+  startLab,
+  waits,
+} from './helpers/firestore-asks.ts'
 
 const { CALLS }: any = await import('../packages/cli/assets/lab-firestore/calls.mjs' as string)
-
-const DATABASE = 'projects/app-a-lab/databases/(default)'
-const HOST = 'https://firestore.googleapis.com'
-const DOCUMENTS = `${HOST}/v1/${DATABASE}/documents`
-const LISTEN = `${HOST}/google.firestore.v1.Firestore/Listen/channel`
-const SIGN_IN = `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${WEB_KEY}`
-const ORIGIN = { origin: 'https://app-a.example' }
-const NOTE = `${DATABASE}/documents/kc_notes/ada`
-
-interface Asked {
-  readonly url: string
-  readonly method: string
-  readonly headers?: Record<string, string>
-  readonly body?: string
-}
-const get = (url: string, headers = {}): Asked => ({ url, method: 'GET', headers })
-const post = (url: string, body: unknown, headers = {}): Asked => ({
-  ...{ url, method: 'POST', headers },
-  body: typeof body === 'string' ? body : JSON.stringify(body),
-})
-const bearer = (token: string) => ({ authorization: `Bearer ${token}` })
-const line = (token: string) => `Authorization:Bearer ${token}\r\n`
-const listens = (more: object = {}) =>
-  JSON.stringify({
-    database: DATABASE,
-    addTarget: { targetId: 2, documents: { documents: [NOTE] } },
-    ...more,
-  })
-
-interface Opening {
-  /** Header lines in the field `headers` of the form, each a whole field. */
-  readonly inForm?: readonly string[]
-  readonly inAddress?: readonly string[]
-  readonly headers?: Record<string, string>
-  readonly query?: Record<string, string>
-  readonly message?: string
-}
-function opens({ inForm = [], inAddress = [], headers = {}, query = {}, message }: Opening): Asked {
-  const address = new URLSearchParams({
-    VER: '8',
-    database: DATABASE,
-    RID: '1',
-    CVER: '22',
-    ...query,
-  })
-  for (const block of inAddress) address.append('$httpHeaders', block)
-  const form = new URLSearchParams({ count: '1', ofs: '0', req0___data__: message ?? listens() })
-  for (const block of inForm) form.append('headers', block)
-  return post(`${LISTEN}?${address}`, String(form), headers)
-}
-const channel = (id: string, more: Record<string, string>) =>
-  `${LISTEN}?${new URLSearchParams({ VER: '8', database: DATABASE, SID: id, ...more })}`
-const waits = (id: string, seen = 0, more = {}) =>
-  get(channel(id, { RID: 'rpc', AID: String(seen), CI: '0', TYPE: 'xmlhttp', ...more }))
-const idIn = (opening: string): string => /"c","([^"]+)"/.exec(opening)?.[1] ?? assert.fail(opening)
-
-async function startLab(t: TestContext) {
-  const lab = await startFirebaseLab(t, 'firestore')
-  const { arrived, put } = lab.firestore
-  await put('kc_notes/ada', { owner: { stringValue: 'ada' }, t: { stringValue: 'Ada L.' } })
-  /** One browser of Kovo's, whose requests go out through the lab gate; `kind`: whose it is. */
-  const browser = (kind: FirebaseBrowser['kind'] = 'sign_in') => {
-    const typed = { password: ADA.password, account: ADA.email }
-    const session = new LabVendorSession(
-      kind === 'sign_in'
-        ? { kind, typed: () => typed }
-        : kind === 'scan'
-          ? { kind, passwords: () => [ADA.password] }
-          : { kind },
-    )
-    const send = async ({ url: href, method, headers = {}, body }: Asked) => {
-      const url = new URL(href)
-      const match = matchLabVendorHost(lab.routes, url)
-      assert.ok(match.kind === 'vendor', href)
-      const bytes = body === undefined ? null : Buffer.from(body)
-      const outcome = await session.exchange(
-        match,
-        { method, url, headers: asRawCallerHeaders({ ...ORIGIN, ...headers }), body: bytes },
-        [ADA.password],
-        AbortSignal.timeout(20_000),
-      )
-      return outcome.kind === 'refused'
-        ? { status: 0, code: outcome.code, text: outcome.reason }
-        : {
-            ...{ status: outcome.response.status, code: 'answered' },
-            text: outcome.response.body.toString(),
-          }
-    }
-    const signIn = async (): Promise<string> => {
-      const { text } = await send(
-        post(SIGN_IN, { email: ADA.email, password: ADA.password, returnSecureToken: true }),
-      )
-      return firebaseTokensOf(text).idTokens[0] ?? assert.fail(text)
-    }
-    return { send, signIn, end: () => session.end(), listening: session.listening }
-  }
-  return { ...lab, arrived, put, browser }
-}
 
 describe("a sign-in browser at the lab's Firestore", () => {
   test('its token counts in the one place of each form, and without one the page is a visitor', async t => {
@@ -213,9 +128,9 @@ describe("a sign-in browser at the lab's Firestore", () => {
     const NOT_GIVEN = /^the token in it was not an ID token that .* had given this browser$/
     const TWO = /^it had more than one token/
     const ELSEWHERE = /^it had a (?:password or a )?token outside the one place/
-    const CHANGE = /^Kovo does not let a page change data in Firestore during a sign-in yet \(/
+    const NOT_OPENED = /^it named a channel that this browser had not opened$/
     const OTHER =
-      /^Kovo lets a page only read and listen in Firestore during a sign-in, and this was /
+      /^Kovo lets a page only read, listen and write the account's own record in Firestore during a sign-in, and this was /
     const refuses: [string, Asked, RegExp][] = []
     const add = (what: string, reason: RegExp, ...asked: Asked[]) =>
       asked.forEach((one, i) => refuses.push([`${what} ${i}`, one, reason]))
@@ -298,34 +213,45 @@ describe("a sign-in browser at the lab's Firestore", () => {
     )
     for (const foreign of [elsewhere, 'made-up'])
       add(
-        ...([
-          'a channel of another browser',
-          /^it named a channel that this browser had not opened$/,
-        ] as const),
+        ...(['a channel of another browser', NOT_OPENED] as const),
         waits(foreign),
         post(channel(foreign, { RID: '2' }), 'count=0&ofs=0'),
         post(channel(foreign, { RID: '3', TYPE: 'terminate' }), ''),
       )
     const writes = { writes: [{ delete: NOTE }] }
-    add(
-      ...(['a change', CHANGE] as const),
-      post(opens({}).url.replace('Listen', 'Write'), opens({ inForm: [line(token)] }).body),
-      get(waits(id).url.replace('Listen', 'Write')),
-      opens({ inForm: [line(token)], message: listens({ writes: [] }) }),
+    const inForm = [line(token)]
+    const later = (said: object) =>
       post(
         channel(id, { RID: '2' }),
-        String(new URLSearchParams({ count: '0', req7___data__: JSON.stringify(writes) })),
-      ),
-      ...['commit', 'batchWrite', 'write'].map(word =>
+        String(new URLSearchParams({ count: '0', req7___data__: JSON.stringify(said) })),
+      )
+    const foreignNote = `${DATABASE}/documents/kc_notes/bob`
+    add(
+      ...(['another change', changeWas(/was another change \(.+\)/)] as const),
+      post(opens({}).url.replace('Listen', 'Write'), opens({ inForm }).body),
+      opens({ inForm, message: listens({ writes: [] }) }),
+      later(writes),
+      ...['batchWrite', 'write', 'beginTransaction'].map(word =>
         post(`${DOCUMENTS}:${word}`, writes, bearer(token)),
       ),
-      post(`${DOCUMENTS}/kc_open`, { fields: {} }, bearer(token)),
-      { ...post(`${HOST}/v1/${NOTE}`, { fields: {} }, bearer(token)), method: 'PATCH' },
       { ...get(`${HOST}/v1/${NOTE}`, bearer(token)), method: 'DELETE' },
     )
     add(
+      ...(['a delete', changeWas(/would have deleted a document in kc_notes/)] as const),
+      post(`${DOCUMENTS}:commit`, writes, bearer(token)),
+    )
+    add(
+      ...([
+        'another document',
+        changeWas(/was for another document in kc_(?:open|notes)/),
+      ] as const),
+      post(`${DOCUMENTS}/kc_open`, { fields: {} }, bearer(token)),
+      { ...post(`${HOST}/v1/${foreignNote}`, { fields: {} }, bearer(token)), method: 'PATCH' },
+    )
+    add('a channel for reading', NOT_OPENED, get(waits(id).url.replace('Listen', 'Write')))
+    add(
       ...(['another call', OTHER] as const),
-      ...['beginTransaction', 'rollback', 'listCollectionIds', 'nothing'].map(word =>
+      ...['rollback', 'listCollectionIds', 'nothing'].map(word =>
         post(`${DOCUMENTS}:${word}`, {}, bearer(token)),
       ),
       ...['transaction', 'newTransaction', 'new_transaction'].map(word =>
@@ -356,9 +282,11 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.equal(arrived.length, before)
     t.diagnostic(`${refuses.length} requests refused`)
 
-    for (const kind of ['scan', 'no_account'] as const)
-      for (const asked of [opens({}), opens({ inForm: [line(token)] }), get(`${HOST}/v1/${NOTE}`)])
-        assert.match((await browser(kind).send(asked)).text, /^only Kovo's sign-in browser reads/)
+    for (const asked of [opens({}), opens({ inForm: [line(token)] }), get(`${HOST}/v1/${NOTE}`)])
+      assert.match(
+        (await browser({ kind: 'no_account' }).send(asked)).text,
+        /^only a page that Kovo/,
+      )
     assert.equal(arrived.length, before)
     // Nothing of that took anything away.
     assert.equal((await send(get(`${HOST}/v1/${NOTE}`, bearer(token)))).status, 200)
@@ -449,12 +377,9 @@ test('what the server says of a target the page let go completes no later one wi
     channel.hears(readServerWords(pieces.join('')))
     return channel.awaited().map(({ target }) => target)
   }
-  channel.says([
-    { number: 0, adds: 2, letsGo: null },
-    { number: 1, adds: null, letsGo: 2 },
-    { number: 2, adds: 2, letsGo: null },
-    { number: 3, adds: 4, letsGo: null },
-  ])
+  const adds = (targetId: number) => ({ addTarget: { targetId } })
+  const page = [adds(2), { removeTarget: 2 }, adds(2), adds(4)]
+  channel.says(page.map((said, number) => ({ number, said, text: JSON.stringify(said) })))
   const cause = { cause: { code: 7 } }
   assert.deepEqual(awaits(piece([1, change('ADD', [2])], [2, change('CURRENT', [2])])), [2, 4])
   assert.deepEqual(awaits(piece([3, change('REMOVE', [2], cause)])), [2, 4])
@@ -470,10 +395,16 @@ test("every call of the lab's own table is a read, a change or another one, as t
   for (const [name, call] of Object.entries<any>(CALLS)) {
     const place = places[call.place as keyof typeof places]
     const url = new URL(DOCUMENTS + place + (call.verb === null ? '' : `:${call.verb}`))
-    const why = refusedAtFirestore(call.method, url)
-    if (call.changes) assert.match(why ?? '', new RegExp(`^Kovo does not let .* \\(${name}\\)$`))
-    else if (call.onlyAdministrator) assert.match(why ?? '', new RegExp(`and this was ${name}$`))
-    else assert.equal(why, null, name)
+    const why = askedAtFirestore(call.method, url)
+    // A page begins a transaction to save something in it.
+    if (name === 'delete' || name === 'beginTransaction')
+      assert.match(
+        why.kind === 'refused' ? why.reason : '',
+        changeWas(new RegExp(`was another change \\(${name}\\)`)),
+      )
+    else if (call.onlyAdministrator)
+      assert.match(why.kind === 'refused' ? why.reason : '', new RegExp(`and this was ${name}$`))
+    else assert.deepEqual(why, { kind: call.changes ? 'change' : 'read' }, name)
   }
 })
 
@@ -524,8 +455,8 @@ test('a read passes in every phase of a sign-in, only from a script of the app, 
       await reads()
       const ruled = await asks(change)
       assert.ok(ruled !== 'sent')
-      const why = 'Kovo does not let a page change data in Firestore during a sign-in yet (commit)'
-      assert.deepEqual([ruled.reason, ruled.lostSignIn], [why, why])
+      assert.match(ruled.reason, changeWas(/the account had not signed in yet/))
+      assert.equal(ruled.lostSignIn, ruled.reason)
       return step
     },
   )
@@ -535,4 +466,5 @@ test('a read passes in every phase of a sign-in, only from a script of the app, 
   await reads()
   const ruled = await asks(change)
   assert.ok(ruled !== 'sent' && ruled.lostSignIn === null)
+  assert.match(ruled.reason, changeWas(/the sign-in was over/))
 })

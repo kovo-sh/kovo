@@ -609,7 +609,7 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
     )
     for (const [roleTag, subresources] of [
       ['probe', probeFacts],
-      ['control', { documentBytes: 64, denied: [], pinned: [] }],
+      ['control', { documentBytes: 64, denied: [], pinned: [], heldBack: [] }],
     ] as const) {
       const startedAtMs = Date.now()
       // A reflected round: the probe navigation carries the minted nonce, the clean twin does not.
@@ -657,6 +657,7 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
       documentBytes: 4096,
       denied: [{ origin: CDN, count: 3 }],
       pinned: [],
+      heldBack: [],
       deniedInitiators: [{ origin: CDN, parser: 1, script: 2, other: 0 }],
     })
     assert.ok(
@@ -672,6 +673,7 @@ describe('browser_exec binding_not_invoked CDP initiator split (measurement only
       documentBytes: 4096,
       denied: [{ origin: CDN, count: 3 }],
       pinned: [],
+      heldBack: [],
     })
     assert.ok(hint.includes(`subresourceDenied=[${CDN} x 3] subresourcePinned=[]`), hint)
     assert.ok(!hint.includes('subresourceDeniedInitiators'), hint)

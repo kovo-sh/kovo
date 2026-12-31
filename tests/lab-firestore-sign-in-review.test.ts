@@ -7,6 +7,7 @@
  * Defensive QA verification only: loopback-only benign sign-in lab. No test asks a real address of Google.
  */
 import assert from 'node:assert/strict'
+import type { ServerResponse } from 'node:http'
 import { after, before, describe, test, type TestContext } from 'node:test'
 import { SignInCustodyGate } from '../src/server/boundary/auth/form-login-write-guard.ts'
 import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
@@ -23,6 +24,7 @@ import {
   line,
   LISTEN,
   listens,
+  messages,
   NOTE,
   opened,
   opening,
@@ -291,7 +293,7 @@ describe("a sign-in browser at the lab's Firestore", () => {
     assert.deepEqual(JSON.parse(only?.body ?? ''), { documents: [NOTE] })
   })
 
-  test('point 3: no change arrives, whatever its case, its method header or its slashes', async () => {
+  test("point 3: no change arrives but one of the account's own record, whatever its case, its method header or its slashes", async () => {
     const { send, signIn } = signInBrowser(lab)
     const headers = bearer(await signIn())
     const body = JSON.stringify({ writes: [{ delete: NOTE }] })
@@ -332,11 +334,15 @@ describe("a sign-in browser at the lab's Firestore", () => {
         ]),
       ),
       ...Object.fromEntries(
-        ['PATCH', 'DELETE', 'PUT', 'HEAD', 'patch', 'delete', 'Patch'].map(method => [
+        ['DELETE', 'PUT', 'HEAD', 'patch', 'delete', 'Patch'].map(method => [
           `method ${method}`,
           { url, method, headers, ...(method === 'HEAD' ? {} : { body: '{}' }) },
         ]),
       ),
+      "PATCH of somebody else's": {
+        url: url.replace(/ada$/, 'bob'),
+        ...{ method: 'PATCH', headers, body: '{}' },
+      },
       ...Object.fromEntries(
         ['PATCH', 'DELETE'].flatMap(method => [
           [
@@ -471,6 +477,52 @@ describe('a Firestore that misbehaves', () => {
         id,
       )
     assert.equal(lab.came.length, answers.length)
+  })
+
+  test('a change is told as lost when nobody can hear any more what became of it, and a refusal is an answer', async t => {
+    const REFUSED = [
+      [1, { __sm__: { status: [[{ error: { code: 403, status: 'PERMISSION_DENIED' } }]] } }],
+      [2, ['close']],
+    ]
+    /** What the server does when the answer to the change is asked for. */
+    const ways: Record<string, (res: ServerResponse) => unknown> = {
+      'gives none': res => res.destroy(),
+      'knows no such channel': res => res.writeHead(400).end(),
+      'refuses the change': res => res.writeHead(200).end(piece(REFUSED)),
+    }
+    let way = (_res: ServerResponse): unknown => null
+    const lab = await withPrograms(t, await startFirebaseLab(t), {
+      [FIRESTORE]: ({ path }, res) =>
+        isWait({ method: 'GET', path }) && !path.includes('RID=rpc')
+          ? res.end('7\n[1,0,7]')
+          : path.includes('RID=1&')
+            ? res.writeHead(200).end(opened('its-id'))
+            : way(res),
+    })
+    const writes = [{ update: { name: `${DATABASE}/documents/kc_signed/ada`, fields: {} } }]
+    const ends: Record<string, string> = {}
+    const toWrite = (asked: Asked): Asked => ({
+      ...asked,
+      url: asked.url.replace('/Listen/', '/Write/'),
+    })
+    for (const [name, does] of Object.entries(ways)) {
+      way = does
+      const { send, signIn, endsChanges } = signInBrowser(lab)
+      const greets = messages([JSON.stringify({ database: DATABASE })])
+      await send(toWrite(opening({ ...greets, headers: line(await signIn()) })))
+      const says = JSON.stringify({ streamToken: 'MA==', writes })
+      assert.equal((await send(toWrite(inChannel('its-id', '&RID=2&AID=0', [says])))).status, 200)
+      ends[name] = await endsChanges()
+    }
+    way = res => res.destroy()
+    const { send, signIn, endsChanges } = signInBrowser(lab)
+    const body = JSON.stringify({ writes })
+    await send({ url: `${DOCUMENTS}:commit`, body, headers: bearer(await signIn()) })
+    ends['a plain call'] = await endsChanges()
+    assert.deepEqual(ends, {
+      ...{ 'gives none': 'lost', 'knows no such channel': 'lost' },
+      ...{ 'refuses the change': 'none', 'a plain call': 'lost' },
+    })
   })
 
   test('point 7: a request that waits for news lets go of the server when the session ends', async t => {

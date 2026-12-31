@@ -5,9 +5,12 @@
  * app, which carries a token as its `Authorization` or as a value of its query or body, never in its path. An app may do that
  * in two places of its code, so once the app took that write without an error the same one may leave again, to the same
  * address with the same method and with a token of this sign-in, the first or a renewed one. Nothing else of the page's writes,
- * and a token goes nowhere but to the app and back to the service.
+ * and a token goes nowhere but to the app and back to the service. Beside that, the lab's Firestore: a page may read there at any time,
+ * and change data from the first token on until the sign-in is over.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { changeNotNow } from '../egress/lab-firestore-changes.ts'
+import { askedAtFirestore, asksFirestore } from '../egress/lab-firestore-service.ts'
 import { searchSecrets } from '../egress/secret-search.ts'
 import {
   credentialHeaderLines,
@@ -76,6 +79,20 @@ export class AccountServiceTokens {
   /** A renewal gave more of them; the ones before stay tokens. */
   renewed(tokens: readonly string[]): void {
     this.#given = new Set([...this.given(), ...tokens])
+  }
+
+  /** Whether `request` only reads at the lab's Firestore, by POST too. */
+  readsData({ destination, method, url }: SignInRequest): boolean {
+    const ofData = destination === 'account_service' && asksFirestore(url)
+    return ofData && askedAtFirestore(method, url).kind === 'read'
+  }
+
+  /** Why a request to the lab's Firestore may not leave now, or never; null when only the lab's route has to judge it. */
+  refusedAsData({ method, url }: SignInRequest, isOver: boolean): string | null {
+    const asked = askedAtFirestore(method, url)
+    if (asked.kind !== 'change') return asked.kind === 'refused' ? asked.reason : null
+    if (isOver) return changeNotNow('after')
+    return this.given().length > 0 ? null : changeNotNow('before')
   }
 
   /** Whether `request` is the hand-off: it hands over the session this sign-in made. */

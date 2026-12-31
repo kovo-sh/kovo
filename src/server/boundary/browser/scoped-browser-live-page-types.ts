@@ -431,6 +431,8 @@ export interface LivePageRequest {
    * dialog observer reads them at each dialog (`dialog_nonce_seen` diagnostics only).
    */
   readonly dialogNonces: () => readonly string[]
+  /** The page wanted to change data in the lab's Firestore, and that did not leave ({@link ScanBrowser.onHeldBack}). */
+  readonly onHeldBack: (reason: string) => void
   /** Run exchange recorder (host fact log) every brokered page exchange persists through; `null` = no run store. */
   readonly onExchange: VisitExchangeSink | null
   /** Grant-level egress scrub layered over the page's own secret redaction. */

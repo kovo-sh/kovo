@@ -8,6 +8,7 @@
 
 import { OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-firebase/hosts.mjs'
 import { pinnedNote } from './install-behind.mjs'
+import { SEED_AGAIN } from './lab-database.mjs'
 import { isOtherLabs } from './lab-own-names.mjs'
 import { removeEach } from './persona-test-output.mjs'
 import { THIS_COMPUTER, kovoCommand, userShellQuote } from './user-command.mjs'
@@ -429,14 +430,25 @@ const NO_WAY_BY_HAND = "tell the user that Kovo cannot sign in to this account: 
 const FIRESTORE = 'firestore.googleapis.com'
 
 /**
+ * The page asked for something at the lab's Firestore that Kovo does not let it do, most often to make a record that is not the
+ * account's own. @returns {Fix[]}
+ */
+const seedMakesIt = () => [{
+  text: 'Do not change the app, --login-url or the secret. The reason in data.check.signIn.blockedRequests names where in Firestore the '
+    + "page wanted to change something. See in the app's code what it makes there, let the lab's seed make that, boot again, and test "
+    + `again. If the page needs more than a record that is there, ${NO_WAY_BY_HAND}`,
+  command: SEED_AGAIN,
+}]
+
+/**
  * Outside hosts that the page or the app's server asked in vain while Kovo signed in: the sign-in may wait for them for good.
  * @param {readonly string[]} hosts @returns {Fix[]}
  */
 function missingHostsFix(hosts) {
   if (hosts.length === 0) return []
   const others = hosts.filter(host => host !== FIRESTORE)
-  const firestore = others.length === hosts.length ? '' : `${FIRESTORE} is the app's database, for which Kovo has nothing: run Google's `
-    + 'Firebase Emulator Suite in the lab, as "Firebase" in `kovo guide external-services` says. '
+  const firestore = others.length === hosts.length ? '' : `${FIRESTORE} is the app's database: turn it on in the lab, as "Firestore" in `
+    + '`kovo guide firebase` says. '
   const rest = others.length === 0 ? '' : `Give the lab a stand-in for each of ${others.join(', ')} that the sign-in needs (leave out `
     + 'analytics and ads), as `kovo guide external-services` says. '
   return [{
@@ -578,6 +590,7 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         + flag)
     }
     case 'write_refused':
+      if (cause.refused.url !== null && new URL(cause.refused.url).hostname === FIRESTORE) return seedMakesIt()
       return addAnotherWay(handles, projectId, known(), lab.firebase)
     case 'refused_by_kovo': {
       // Nothing in the persona can fix that.

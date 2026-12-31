@@ -404,7 +404,7 @@ describe('browser_exec xss_no_sink_witness diagnostics', () => {
         startedAtMs,
         endedAtMs: startedAtMs + 1,
         priorExchangeCount: 0,
-        subresources: { documentBytes: 4096, denied, pinned: [] },
+        subresources: { documentBytes: 4096, denied, pinned: [], heldBack: [] },
       })
     }
     navigate('probe', [{ origin: CDN, count: 3 }])

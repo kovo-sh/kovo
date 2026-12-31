@@ -343,7 +343,12 @@ export async function runIsolatedVisit(
   })
   // One vendor session per context: its routed vendor requests and the relay's unrouted ones share the vendor cookies.
   const labVendor: LabVendorCustody = {
-    session: new LabVendorSession(scanFirebaseBrowser(grant.personas)),
+    session: new LabVendorSession(
+      scanFirebaseBrowser({
+        ...{ grant, persona: req.persona },
+        onHeldBack: reason => subresources.recordHeldBack(reason),
+      }),
+    ),
     secrets: () => secrets.map(s => s.value),
   }
   const onDenied = (origin: string) => {

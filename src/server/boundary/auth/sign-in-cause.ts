@@ -35,6 +35,8 @@ export type SignInStop =
   | { readonly kind: 'told'; readonly code: PersonaAuthErrorCode; readonly message: string }
   | { readonly kind: 'headers_unproven'; readonly message: string }
   | { readonly kind: 'mail_not_requested'; readonly message: string }
+  /** The page had signed in, and a change it made in the lab's Firestore got no answer. */
+  | { readonly kind: 'change_unanswered'; readonly message: string }
   /** A window over the form kept Kovo from typing or pressing: its message names it. */
   | { readonly kind: 'covered'; readonly message: string }
   /** The form's button stayed switched off: its message names it. */
@@ -184,7 +186,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  * unknown:
  *
  *  1. No page: the lab app is down, or it took the connection and gave no answer.
- *  2. A stop that is its own verdict: rate limiting, and Kovo's policy on where credentials may go.
+ *  2. A stop that is its own verdict: rate limiting, Kovo's policy on where credentials may go, and a change in Firestore without
+ *     an answer, which only a page that had signed in makes.
  *  3. A change of the computer's network that cost the sign-in a request: a refusal by a rule for what the page may send, an
  *     error answer or a form that stayed may only follow from it. Not where the way on is shut whatever the network does: an
  *     address the account may not use, a code step Kovo has no code for, a rate limit, a password refused before the change
@@ -220,6 +223,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'rate_limited')
     return { kind: 'rate_limited', retryAfterSec: stop.limit.retryAfterSec }
   if (code === 'ORIGIN_REFUSED') return { kind: 'address_refused' }
+  if (stop.kind === 'change_unanswered') return { kind: 'unexplained' }
 
   const refused = refusedByKovo(facts)
   const lacksCode = code === 'MFA_REQUIRED' && !facts.codeTyped

@@ -35,6 +35,7 @@ import {
   type Asked,
   type ReviewLab,
 } from './helpers/firebase-sign-in-review-lab.ts'
+import { scanBrowser } from './helpers/scan-browser.ts'
 
 const TYPED: TypedFirebaseAccount = { password: ADA.password, account: ADA.email }
 const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnSecureToken: true })
@@ -229,12 +230,11 @@ describe("the read's token field in a scan's browser", () => {
   const SESSION = 'app-session-of-ada_0123456789abcdef'
   const PASSWORD = 'lab ada/pass+1'
   const scan = (lab: ReviewLab) =>
-    vendorBrowser(lab, { kind: 'scan', passwords: () => [PASSWORD] }, [
-      PASSWORD,
-      SESSION,
-      ID_TOKEN,
-      RENEWAL,
-    ])
+    vendorBrowser(
+      lab,
+      scanBrowser(() => [PASSWORD]),
+      [PASSWORD, SESSION, ID_TOKEN, RENEWAL],
+    )
 
   test('takes the ID token, and no password as it was typed', async t => {
     const lab = await startReviewLab(t)

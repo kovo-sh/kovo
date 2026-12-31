@@ -50,9 +50,9 @@
  *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the
  *     hand-off after an identity provider, tried again after an error too. Once the app took it the same request may leave again,
  *     between the steps too, until the sign-in is over.
- * - The lab's Firestore, the app's data, has the same route. A page reads its user's profile there right after the sign-in, so what
- *   only reads there (`lab-firestore-service.ts`) passes in every phase as well, before the sign-in and on the page that stays
- *   open, and nothing waits for its answer. Who asks, and with which token, the lab's route judges.
+ * - The lab's Firestore, the app's data, has the same route. What only reads there (`lab-firestore-service.ts`) passes in every phase
+ *   as well, and nothing waits for its answer. A change passes from the service's token on until the sign-in is over, and uses up
+ *   nothing here. Whose token and whose record it is, the lab's route judges; `endSignIn` in `sign-in-browser.ts` waits for it.
  * - The proof for the lab's own sign-in page leaves once, for the origin of that page (`lab-idp-proof-custody.ts`).
  *
  * What still passes:
@@ -64,7 +64,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
-import { asksFirestore, refusedAtFirestore } from '../egress/lab-firestore-service.ts'
+import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import { LabIdpProofCustody } from './lab-idp-proof-custody.ts'
 import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
@@ -327,10 +327,13 @@ export class SignInCustodyGate {
     if (this.#phase.kind === 'submitting') this.#phase.stopped.abort()
   }
 
+  #isOver(): boolean {
+    return this.#phase.kind === 'signed_in' || this.#phase.kind === 'operator_step'
+  }
+
   #assertSigningIn(): void {
-    const { kind } = this.#phase
-    if (kind === 'signed_in' || kind === 'operator_step')
-      throw new Error(`The sign-in is over ("${kind}"): it submits nothing more.`)
+    if (this.#isOver())
+      throw new Error(`The sign-in is over ("${this.#phase.kind}"): it submits nothing more.`)
   }
 
   /** Ends `step` alone: a late answer to an earlier step's write leaves the current one as it is. */
@@ -381,9 +384,7 @@ export class SignInCustodyGate {
     const read = isReplaySafeReadMethod(request.method)
     const ruling = await this.#rule(request, read)
     if (ruling.kind === 'refuse') return ruling
-    // Firestore is read by POST too, and only reads are let go there.
-    const ofData = request.destination === 'account_service' && asksFirestore(request.url)
-    if (!read && !ofData) this.#wrote = true
+    if (!read && !this.#accountService.readsData(request)) this.#wrote = true
     const step = this.#phase
     if (step.kind === 'submitting' && carriesTyped(request, step)) this.#typedSent += 1
     return ruling
@@ -438,7 +439,7 @@ export class SignInCustodyGate {
     if (signed !== undefined) return refuse(signedWith(signed[0]))
     const call = ofData ? null : firebaseCallOf(request.method, request.url)
     const why = ofData
-      ? refusedAtFirestore(request.method, request.url)
+      ? this.#accountService.refusedAsData(request, this.#isOver())
       : call === null
         ? refusedFirebaseCall(request.url)
         : null
@@ -676,7 +677,7 @@ export class SignInCustodyGate {
   /** Whether the answer to `request` must be read before the page has it. */
   inspects(request: SignInRequest): 'nothing' | 'cookies' | 'everything' {
     const sent = this.#dispatched.get(request.id)
-    if (this.#phase.kind === 'signed_in' || this.#phase.kind === 'operator_step') return 'nothing'
+    if (this.#isOver()) return 'nothing'
     if (sent?.role.kind === 'identity_provider') return 'everything'
     if (sent?.role.kind === 'uncommitted' && this.#phase === sent.step) return 'everything'
     const back = request.destination === 'exact' && this.#handoff.kind === 'open'
