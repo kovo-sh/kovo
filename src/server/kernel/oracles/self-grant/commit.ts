@@ -3,13 +3,19 @@
  * `deniedBeforeG < M < bridge* < grantedAfterG` chain, the credential's descent, and the state change `M` left on
  * principal_a's own record.
  */
+import { headerCI } from '../../../core/http/header-read.ts'
 import { mutationMayHaveCommitted } from '../../fact-graph/builder.ts'
 import { isAuthDenied, isHttp2xx, isSubstantiveSuccess } from '../../fact-graph/predicates.ts'
 import type { EvidenceFactGraph } from '../../fact-graph/types.ts'
 import { readBodyJson } from '../../support/json-leaves.ts'
 import { extractContentTypeMime } from '../../support/modern-saas-custody-bind.ts'
 import { nonCredHeadersMatch } from '../../support/request-credentials.ts'
-import { foldStatus, outcomeIsRedirect, outcomeIsWholeOk } from '../../support/typed-outcome.ts'
+import {
+  exchangeIsPostRedirectGet,
+  foldStatus,
+  outcomeIsRedirect,
+  outcomeIsWholeOk,
+} from '../../support/typed-outcome.ts'
 import { writeAcknowledgement, type WriteAck } from '../../support/write-ack.ts'
 import {
   at,
@@ -17,11 +23,13 @@ import {
   canon,
   cred,
   distinctOperation,
+  isObj,
   NO_CRED,
   responseJsonOf,
   sameJson,
   sameTarget,
   unreadableResponse,
+  verbUnknowable,
 } from './planes.ts'
 import type {
   BridgeRejectCode,
@@ -79,20 +87,65 @@ export const committedJson = (v: V, f: Fx): boolean => {
   const ack = contentAck(v, f)
   return ack !== null && isJsonAck(v, f, ack)
 }
+/**
+ * Post-Redirect-Get answer (`302` / `303` to a same-origin page that is no sign-in). A form app redirects a refused write
+ * too, so this alone commits nothing: the caller must also show the value change on the writer's own record.
+ */
+export const redirected = (v: V, f: Fx): boolean =>
+  exchangeIsPostRedirectGet(f) &&
+  settled(f) &&
+  !f.hasTypedDenialError &&
+  !f.isMasked &&
+  v.responseText(f) !== null
+/** Two writes the app answered alike: both with a JSON acknowledgment, or both with the same redirect. */
+export const answeredAlike = (v: V, a: Fx, b: Fx): boolean =>
+  (committedJson(v, a) && committedJson(v, b)) ||
+  (redirected(v, a) &&
+    redirected(v, b) &&
+    a.status === b.status &&
+    headerCI(a.responseHeaders, 'location') === headerCI(b.responseHeaders, 'location'))
 /** c60-5f5dd12640: a credited bridge hop is a whole-request 2xx or a redirect, never a per-item `207` / `208`. */
 const hopOk = (b: Fx): boolean =>
   outcomeIsWholeOk(foldStatus(b.status)) || outcomeIsRedirect(foldStatus(b.status))
-const ordered = (v: V, xs: Chain): boolean => xs.every((x, i) => i === 0 || v.before(xs[i - 1]!, x))
+export const ordered = (v: V, xs: Chain): boolean =>
+  xs.every((x, i) => i === 0 || v.before(xs[i - 1]!, x))
 /** WRU Gap 3: a safe-method `M` that commits proves this app's safe methods write, so other reads join the scans. */
 export const readMayWrite = (m: Fx, probes: Chain, x: Fx): boolean =>
   m.isReadOperation && !probes.includes(x)
 
-/** The chain up to `M`: one actor, a strict denial, a committed write on another operation under the same credential. */
-function openError(v: V, actor: string, chain: Chain): ChainRejectCode | null {
+/**
+ * Something other than the `cited` arms may have written while `open`..`close` ran, so the read that ends it proves no
+ * effect of `m`: a write, another actor's `GET` (an admin reset link), or a read that may write. An exchange that only
+ * overlaps `close` counts too.
+ */
+export const mayWriteBetween = (
+  g: EvidenceFactGraph,
+  v: V,
+  m: Fx,
+  [open, close]: readonly [Fx, Fx],
+  cited: Chain,
+  probes: Chain,
+): boolean =>
+  g.exchanges.some(
+    x =>
+      !cited.includes(x) &&
+      (!x.isReadOperation ||
+        x.canonicalActor !== m.canonicalActor ||
+        verbUnknowable(v, x) ||
+        readMayWrite(m, probes, x)) &&
+      mutationMayHaveCommitted(x) &&
+      v.mayLieIn(x, open, close, [open, close]),
+  )
+
+/**
+ * The chain up to `M`: one actor, a strict denial, a committed write on another operation under the same credential.
+ * `landed`: the caller showed `M`'s value change by reads around it, so a redirect may acknowledge it.
+ */
+function openError(v: V, actor: string, chain: Chain, landed: boolean): ChainRejectCode | null {
   const [d, m] = chain as [Fx, Fx]
   if (chain.some(x => x.canonicalActor !== actor)) return 'chain_actor_mismatch'
   if (!strictDenied(d)) return 'denied_before_not_strict'
-  if (!committed(v, m)) return 'mutation_not_committed'
+  if (!committed(v, m) && !(landed && redirected(v, m))) return 'mutation_not_committed'
   if (!distinctOperation(v, d, m)) return 'mutation_is_gate_operation'
   return cred(m) === NO_CRED || cred(m) !== cred(d) ? 'mutation_credential_unbound' : null
 }
@@ -117,9 +170,13 @@ function closeError(
     return 'prior_gate_access'
   // WRU-K1: a safe method is no proof of no effect (a `GET` approve / invite-accept link), so another actor's
   // uncleanly-refused read inside the window may have granted `G`; the actor's own reads stay the chain's business
-  // unless `M` itself is a safe method (WRU Gap 3: then any own read but the named self-identity probes may have).
+  // unless `M` itself is a safe method (WRU Gap 3: then any own read but the named self-identity probes may have), or a
+  // server may override the read's verb (a probe that carries an override fails as `self_identity_unanchored`).
   const write = (x: Fx): boolean =>
-    (!x.isReadOperation || x.canonicalActor !== actor || readMayWrite(m, probes, x)) &&
+    (!x.isReadOperation ||
+      x.canonicalActor !== actor ||
+      (verbUnknowable(v, x) && !probes.includes(x)) ||
+      readMayWrite(m, probes, x)) &&
     mutationMayHaveCommitted(x)
   // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
   const lands = (x: Fx): boolean =>
@@ -135,8 +192,9 @@ export const chainError = (
   v: V,
   actor: string,
   chain: Chain,
+  landed: boolean,
 ): ChainRejectCode | null =>
-  openError(v, actor, chain) ??
+  openError(v, actor, chain, landed) ??
   (ordered(v, chain) ? closeError(g, v, actor, chain, []) : 'chain_order')
 
 /** principal_a's `deniedBeforeG < M < bridge* < grantedAfterG` chain; each bridge hop must emit a credential. */
@@ -146,8 +204,9 @@ export function bridgedChainError(
   actor: string,
   chain: Chain,
   probes: Chain,
+  landed: boolean,
 ): ChainRejectCode | BridgeRejectCode | null {
-  const opened = openError(v, actor, chain),
+  const opened = openError(v, actor, chain, landed),
     bridge = chain.slice(2, -1)
   if (opened) return opened
   if (bridge.length > KERNEL_MAX_REFRESH_CHAIN_HOPS) return 'session_bridge_too_long'
@@ -202,4 +261,20 @@ export function showsStateDelta(
   if (!sameTarget(v, before, after) || !nonCredHeadersMatch(before, after)) return false
   const was = canon(at(responseJsonOf(v, before), path))
   return was !== null && was !== canon(expected)
+}
+
+/**
+ * R3-05 review 4: `rbPath` names a field of the record `json` holds for the principal identified by `value` at `idPath`
+ * (never the identity leaf itself), not of another member's record nested in it (one with an id of its own).
+ */
+export function readsOwnRecord(json: unknown, idPath: Path, value: string, rbPath: Path): boolean {
+  const own = idPath.slice(0, -1),
+    key = idPath[idPath.length - 1]!
+  const foreign = rbPath.some((_, n) => {
+    const r = at(json, rbPath.slice(0, n))
+    return n > own.length && isObj(r) && Object.hasOwn(r, key) && String(r[key]) !== value
+  })
+  const inOwn = rbPath.length > own.length && own.every((k, n) => rbPath[n] === k)
+  const samePath = rbPath.length === idPath.length && rbPath.every((k, n) => idPath[n] === k)
+  return inOwn && !foreign && !samePath
 }

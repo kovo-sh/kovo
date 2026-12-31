@@ -107,6 +107,7 @@ function input(transcript: readonly Ex[]): SelfRoleGrantInput {
       requestFieldPath: ['profile', 'role'],
       schemaField: 'read_only',
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: 'pat',
         hostMintedFresh: hostVerifiedPremiseForTest(),

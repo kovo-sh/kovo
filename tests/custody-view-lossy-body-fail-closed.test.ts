@@ -176,6 +176,7 @@ describe('self_role_grant: a pre-parsed-only staged third-party write fails clos
         requestFieldPath: ['profile', 'role'],
         schemaField: 'read_only',
         skeletonControlId: 't_ctl',
+        skeletonCommit: { kind: 'acknowledged' },
         twin: {
           principal: 'pat',
           hostMintedFresh: hostVerifiedPremiseForTest(),

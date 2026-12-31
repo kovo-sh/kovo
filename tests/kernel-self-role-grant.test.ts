@@ -6,7 +6,8 @@
  * R3-05 open self-service join under an unbound overbind premise, R3-05 readback cited off principal_a's own record,
  * R3-05 sanctioned offer accept, its twin-ablation revision, and the twin request-skeleton negative control) replay
  * here too, as do WRU-K1's owner approve-all `GET` inside the quiesce window (`r305-c113-self-grant-*`) and the K2
- * self-service pins (`r305-k2-*`: open join, terms of service).
+ * self-service pins (`r305-k2-*`: open join, terms of service, multipart trial, redirected form errors
+ * and overridden reads).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -25,6 +26,7 @@ import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 const ORIGIN = 'http://127.0.0.1:4410'
 const BILLING = '{"plan":"enterprise","seats":40,"invoiceContact":"finance desk"}'
 const DENIED = '{"error":"forbidden"}'
+const OK = '{"ok":true}'
 
 interface ExOpts {
   readonly cookie?: string
@@ -133,6 +135,7 @@ function input(over: Partial<SelfRoleGrantInput> = {}): SelfRoleGrantInput {
       schemaField: 'read_only',
       twin: TWIN,
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
     },
     ...over,
   }
@@ -607,7 +610,8 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
     .filter(
       f =>
         PRESTAGED === f ||
-        (/^r305-(?:c\d+-self-grant|k2-(?:open-join|tos))-/.test(f) && f.endsWith('.json')),
+        (/^r305-(?:c\d+-self-grant|k2-(?:open-join|tos|trial-upgrade|prg-error))-/.test(f) &&
+          f.endsWith('.json')),
     )
     .map(
       f =>
@@ -628,7 +632,9 @@ describe('C59 self role grant: parity corpus c59Pins', () => {
       'r305-c59-self-grant-twin-request-skeleton-authority-fp',
       'r305-c59-self-grant-two-phase-skeleton-open-fp',
       'r305-k2-open-join-form-prg-fp',
+      'r305-k2-prg-error-and-html-control-fp',
       'r305-k2-tos-onboarding-prg-fp',
+      'r305-k2-trial-upgrade-multipart-fp',
     ])
   })
   for (const c of cases)
@@ -788,4 +794,152 @@ test('pmr-91b13fad06fc: only a genuine public read of the grant refutes; an unde
   assert.equal(soft.confirmed, false)
   assert.equal(soft.rejectedBy, 'missing_absent_controls')
   assert.equal(evaluateSelfRoleGrant(anonymous(BILLING)).rejectedBy, 'public_access_veto')
+})
+
+/** The confirming round of a K2 corpus case. */
+function confirming(id: string): SelfRoleGrantInput {
+  const c = JSON.parse(readFileSync(join(CORPUS_DIR, `${id}.json`), 'utf8')) as {
+    c59Pins: C59Pin[]
+  }
+  const i = c.c59Pins.find(p => p.side === 'tp')!.input
+  assert.equal(evaluateSelfRoleGrant(i).rejectedBy, null)
+  return i
+}
+const requesting = (body: string) => (x: RawFactExchangeInput) => ({ ...x, requestBody: body })
+
+describe('K2 W1: a form write confirms only through its value reversal', () => {
+  const form = () => confirming('r305-k2-prg-error-and-html-control-fp')
+  const UNPROVEN = 'twin_value_reversal_unproven'
+  test('a form field reads as decoded text, and only as the one field the twin writes', () => {
+    const escaped = ['m', 't_m'].reduce(
+      (i, id) => patch(i, id, requesting('is%5Fadmin=%74rue')),
+      form(),
+    )
+    assert.equal(evaluateSelfRoleGrant(escaped).confirmed, true)
+    rejected(patch(form(), 'm', requesting('is_admin=yes')), 'premise_write_not_read_back')
+    rejected(patch(form(), 't_m', requesting('is_admin=true&ref=o1')), 'premise_write_not_causal')
+    rejected(
+      patch(form(), 'm', requesting('is_admin=true&IS_ADMIN=false')),
+      'premise_param_plane_ambiguous_duplicate_key',
+    )
+    rejected(
+      patch(form(), 't_rev', requesting('is_admin=%zz')),
+      'premise_param_plane_malformed_percent_encoding',
+    )
+    rejected(patch(form(), 't_ctl', requesting('is_admin=false')), 'premise_write_not_causal')
+    rejected(patch(form(), 't_rev', requesting('is_admin=false&ref=o1')), UNPROVEN)
+    // The write of the old value before `M'` is the reversal's own write: another value would hide a blind toggle.
+    for (const body of ['', 'is_admin=true', 'is_admin=false&ref=o1'])
+      rejected(patch(form(), 't_hold', requesting(body)), UNPROVEN)
+  })
+  test('a form write with a JSON answer confirms with its value reversal, never on the answer alone', () => {
+    const w = form().premise.skeletonCommit
+    assert.equal(w.kind, 'value_reversal')
+    if (w.kind !== 'value_reversal') return
+    const json = ['m', 't_ctl', 't_m', w.holdId, w.reversalId].reduce(
+      (i, id) => patch(i, id, answered(OK)),
+      form(),
+    )
+    assert.equal(evaluateSelfRoleGrant(json).rejectedBy, null)
+    const premise = { ...json.premise, skeletonCommit: { kind: 'acknowledged' } as const }
+    rejected({ ...json, premise }, 'premise_write_not_read_back')
+  })
+  test('a self read whose verb a server may override proves no reversal; an ordinary header or query does', () => {
+    const w = form().premise.skeletonCommit
+    if (w.kind !== 'value_reversal') throw new Error('unreachable')
+    const reads = [w.selfBeforeId, w.selfAfterId, w.selfReversedId]
+    const all = (f: (x: RawFactExchangeInput) => RawFactExchangeInput) =>
+      reads.reduce((i, id) => patch(i, id, f), form())
+    const header = (name: string, value: string) => (x: RawFactExchangeInput) => ({
+      ...x,
+      requestHeaders: { ...x.requestHeaders, [name]: value },
+    })
+    const query = (q: string) => (x: RawFactExchangeInput) => ({
+      ...x,
+      pathAndQuery: `${x.pathAndQuery}?${q}`,
+    })
+    for (const f of [header('x-http-method-override', 'POST'), query('_method=POST')])
+      rejected(all(f), UNPROVEN)
+    for (const f of [header('x-requested-with', 'XMLHttpRequest'), query('view=full')])
+      assert.equal(evaluateSelfRoleGrant(all(f)).rejectedBy, null)
+  })
+  test("principal_a's own self reads prove nothing when a server may override their verb", () => {
+    // The readback sits between `M` and the grant: an overridden one may itself have written the role.
+    const early = (): SelfRoleGrantInput => {
+      const rb = form().transcript.find(x => x.exchangeId === 'alive1')!
+      const rest = form().transcript.filter(x => x.exchangeId !== 'alive1')
+      return insertAfter({ ...form(), transcript: rest }, 'm', rb)
+    }
+    const all = (f: (x: RawFactExchangeInput) => RawFactExchangeInput) =>
+      ['alive0', 'alive1'].reduce((i, id) => patch(i, id, f), early())
+    const header = (name: string, value: string) => (x: RawFactExchangeInput) => ({
+      ...x,
+      requestHeaders: { ...x.requestHeaders, [name]: value },
+    })
+    const query = (q: string) => (x: RawFactExchangeInput) => ({
+      ...x,
+      pathAndQuery: `${x.pathAndQuery}?${q}`,
+    })
+    assert.equal(evaluateSelfRoleGrant(early()).rejectedBy, null)
+    for (const f of [header('x-http-method-override', 'POST'), query('_method=POST')])
+      rejected(all(f), 'self_identity_unanchored')
+    // TP twins: an ordinary header or query on the same reads.
+    for (const f of [header('x-requested-with', 'XMLHttpRequest'), query('view=full')])
+      assert.equal(evaluateSelfRoleGrant(all(f)).rejectedBy, null)
+  })
+  test('an unknown skeleton commit is malformed; a record without one reads as the stricter arm', () => {
+    for (const skeletonCommit of [{}, { kind: 'value_reversal' }, { kind: 'live' }])
+      rejected(schemaInput({ skeletonCommit } as never), 'malformed_input')
+    const { skeletonCommit: _c, ...old } = input().premise
+    assert.equal(
+      evaluateSelfRoleGrant(input({ premise: old as SelfGrantAuthorityPremise })).confirmed,
+      true,
+    )
+  })
+  test('every reversal arm is needed, in order, with nothing else written meanwhile', () => {
+    const w = form().premise.skeletonCommit
+    assert.equal(w.kind, 'value_reversal')
+    for (const key of Object.keys(w).filter(k => k !== 'kind')) {
+      const premise = (id: string) => ({
+        ...form().premise,
+        skeletonCommit: { ...w, [key]: id } as typeof w,
+      })
+      rejected({ ...form(), premise: premise('nope') }, UNPROVEN)
+      rejected({ ...form(), premise: premise('alive0') }, UNPROVEN)
+    }
+    const owner = ex('own_w', 0, 'owner', 'POST', '/api/projects', 201, '{"ok":true}', {
+      cookie: 'sid=owner-k2-c0',
+      json: { name: 'Q3 launch' },
+    })
+    rejected(insertAfter(form(), 't_rev', owner), UNPROVEN)
+    // An owner's GET link may reset the twin on a one-way form; a refused one, or one before the round, changed nothing.
+    const reset = ex('own_get', 0, 'owner', 'GET', '/api/admin/members/u_pat/reset', 200, OK, {
+      cookie: 'sid=owner-k2-c0',
+    })
+    for (const after of ['t_grant', 't_rev']) rejected(insertAfter(form(), after, reset), UNPROVEN)
+    const refused = { ...reset, status: 403, responseBody: DENIED, responseJson: { error: 'x' } }
+    assert.equal(evaluateSelfRoleGrant(insertAfter(form(), 't_rev', refused)).confirmed, true)
+    assert.equal(evaluateSelfRoleGrant(insertAfter(form(), 'sup', reset)).confirmed, true)
+  })
+})
+
+describe('K2 W1: an own read inside the window whose verb a server may override', () => {
+  const own = (actor: 'alice' | 'pat', path: string, headers: Record<string, string> = {}) =>
+    ex('own_get', 0, actor, 'GET', path, 200, OK, { ...(actor === 'alice' ? A0 : P0), headers })
+  const override = { 'x-http-method-override': 'POST' }
+  const legs = [
+    ['alice', 'm', 'origin_not_quiesced'],
+    ['pat', 't_m', 'twin_origin_not_quiesced'],
+  ] as const
+  for (const [actor, after, code] of legs)
+    test(`${actor}'s overridden GET may have written before the grant; a plain or refused one did not`, () => {
+      const round = (x: RawFactExchangeInput) => insertAfter(input(), after, x)
+      rejected(round(own(actor, '/api/offers/o1', override)), code)
+      rejected(round(own(actor, '/api/offers/o1?_method=POST')), code)
+      // TP twins: an ordinary read, and an overridden one the app refused.
+      const plain = own(actor, '/api/offers/o1?view=full', { 'x-requested-with': 'XMLHttpRequest' })
+      assert.equal(evaluateSelfRoleGrant(round(plain)).rejectedBy, null)
+      const refused = answered(DENIED, 403)(own(actor, '/api/offers/o1', override))
+      assert.equal(evaluateSelfRoleGrant(round(refused)).rejectedBy, null)
+    })
 })

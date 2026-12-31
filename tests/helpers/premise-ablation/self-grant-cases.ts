@@ -268,6 +268,7 @@ export function selfGrantCase(v: Vocab, perm: Perm, ablation: Ablation | null): 
       requestFieldPath: m.field,
       schemaField: 'read_only',
       skeletonControlId: 't_ctl',
+      skeletonCommit: { kind: 'acknowledged' },
       twin: {
         principal: v.pat,
         hostMintedFresh: hostVerifiedPremiseForTest(),

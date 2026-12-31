@@ -13,6 +13,8 @@
  *    field `M` wrote, and a fresh twin `P'` writes only that field on `M`'s request skeleton after a field-omitted
  *    control on that skeleton left it denied, so a sanctioned grant `M` also carries (an accepted owner offer or invite,
  *    in the body, path, query or a header) never reads as the field's effect.
+ *  - a redirect answer (`302` / `303`) commits a write only in a round whose twin reverses the value and shows each change
+ *    on its own record (`SkeletonCommit`).
  *
  * Leaves: `self-grant/types.ts` (input, reject codes), `planes.ts` (wire readers), `commit.ts` (chain, custody, state
  * delta), `twin.ts` (twin replay, skeleton control).
@@ -27,7 +29,14 @@ import {
 } from '../support/prior-grant-epoch.ts'
 import { quiesceRangeCovers, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import { isWholeOkStatus } from '../support/typed-outcome.ts'
-import { bridgedChainError, custodyError, granted, showsStateDelta } from './self-grant/commit.ts'
+import {
+  bridgedChainError,
+  custodyError,
+  granted,
+  mayWriteBetween,
+  readsOwnRecord,
+  showsStateDelta,
+} from './self-grant/commit.ts'
 import {
   at,
   cred,
@@ -35,14 +44,17 @@ import {
   onlyField,
   operationGap,
   paramPlaneError,
+  requestFieldsOf,
   requestJsonOf,
   responseJsonOf,
   sameJson,
   sameTarget,
   served,
+  spells,
   strs,
+  verbUnknowable,
 } from './self-grant/planes.ts'
-import { skeletonControlError, twinError } from './self-grant/twin.ts'
+import { reversalProven, skeletonControlError, twinError } from './self-grant/twin.ts'
 import type {
   Chain,
   Fx,
@@ -51,6 +63,7 @@ import type {
   SelfRoleGrantInput,
   SelfRoleGrantRejectCode,
   SelfRoleGrantVerdict,
+  SkeletonCommit,
   V,
 } from './self-grant/types.ts'
 
@@ -78,10 +91,15 @@ const selfProbes = (g: EvidenceFactGraph, i: SelfRoleGrantInput): Chain =>
     .map(id => (id === undefined ? undefined : g.exchangesById.get(id)))
     .filter((x): x is Fx => x !== undefined)
 
-/** `M` wrote a value at `path` (non-empty) of its request and the readback after `M` serves that same value. */
+/**
+ * `M` wrote a value at `path` (non-empty) of its request and the readback after `M` serves that same value. A form write
+ * counts only in a round that reverses the value; an `acknowledged` round reads a JSON body alone.
+ */
 function isReadBack(v: V, i: SelfRoleGrantInput, m: Fx, path: Path): boolean {
-  const written = path.length > 0 ? at(requestJsonOf(v, m), path) : undefined
-  return i.readback !== null && sameJson(written, i.readback.expected)
+  if (skeletonCommitOf(i.premise).kind === 'acknowledged' && requestJsonOf(v, m) === undefined)
+    return false
+  const written = path.length > 0 ? at(requestFieldsOf(v, m), path) : undefined
+  return i.readback !== null && spells(m, written, i.readback.expected)
 }
 
 /** Host-verified authority premise of `M`; `null` when the premise holds. */
@@ -92,7 +110,8 @@ function assessSelfGrantAuthorityPremise(
   [d, m, gr]: readonly [Fx, Fx, Fx],
 ): PremiseRejectCode | null {
   const p = i.premise,
-    a = d.canonicalActor ?? ''
+    a = d.canonicalActor ?? '',
+    commit = skeletonCommitOf(p)
   // Recorded inputs may still carry a retired kind (a cited source line, a foreign-scope bind): it proves nothing.
   if (p.kind !== 'schema_positive_readonly_or_closed') return 'premise_unknown_kind'
   if (p.hostVerified !== true) return 'premise_not_host_verified'
@@ -109,6 +128,7 @@ function assessSelfGrantAuthorityPremise(
     ...i.sessionBridgeIds,
     isObj(p.twin) ? p.twin.mutationId : null,
     p.skeletonControlId,
+    ...(commit.kind === 'value_reversal' ? [commit.holdId, commit.reversalId] : []),
   ]
   const writes = writeIds.map(id => (typeof id === 'string' ? g.exchangesById.get(id) : undefined))
   for (const x of [m, ...writes]) {
@@ -120,14 +140,37 @@ function assessSelfGrantAuthorityPremise(
   if (!isReadBack(v, i, m, p.requestFieldPath)) return 'premise_write_not_read_back'
   // A matching readback never shows the field caused the grant: `M` may also carry sanctioned authority (an
   // owner-issued offer it accepts, an approval). The twin's `M` writes ONLY the field, so its grant is the field's.
-  const written = at(requestJsonOf(v, m), p.requestFieldPath)
+  const written = at(requestFieldsOf(v, m), p.requestFieldPath)
   const m2 = isObj(p.twin) ? g.exchangesById.get(p.twin.mutationId) : undefined
-  if (!m2 || !sameJson(requestJsonOf(v, m2), onlyField(p.requestFieldPath, written)))
+  if (!m2 || !sameJson(requestFieldsOf(v, m2), onlyField(p.requestFieldPath, written)))
     return 'premise_write_not_causal'
-  return (
-    twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr, selfProbes(g, i)) ??
-    skeletonControlError(g, v, p, m, m2)
+  const reversal = commit.kind === 'value_reversal' ? commit : null,
+    landed = reversal !== null
+  if (
+    reversal &&
+    !(i.readback && reversalProven(g, v, reversal, p, i.principalSelfIdentity, i.readback))
   )
+    return 'twin_value_reversal_unproven'
+  return (
+    twinError(g, v, p.twin, [a, i.principalSelfIdentity], m, gr, selfProbes(g, i), landed) ??
+    skeletonControlError(g, v, p, m, m2, reversal)
+  )
+}
+
+/** The premise's skeleton commit; a record written before the field existed reads as the stricter `acknowledged`. */
+const skeletonCommitOf = (p: SelfRoleGrantInput['premise']): SkeletonCommit =>
+  (p.skeletonCommit as SkeletonCommit | undefined) ?? { kind: 'acknowledged' }
+/** The skeleton commit names a known kind with every member the kernel reads. */
+function commitWellFormed(p: SelfRoleGrantInput['premise']): boolean {
+  const c = skeletonCommitOf(p)
+  if (!isObj(c)) return false
+  const reversed =
+    c.kind === 'value_reversal' &&
+    strs([
+      ...[c.selfBeforeId, c.holdId, c.selfAfterId, c.reversalId],
+      ...[c.deniedAfterReversalId, c.selfReversedId],
+    ])
+  return reversed || c.kind === 'acknowledged'
 }
 
 /** Structural shape of the host-built input (a malformed field rejects instead of throwing). */
@@ -139,6 +182,7 @@ function wellFormed(i: SelfRoleGrantInput): boolean {
   if (!priorGrantEpochsWellFormed(i.priorRunGrantedPrincipals)) return false
   if (!strs(i.otherVaultCredentialHandles)) return false
   if (rb !== null && (!isObj(rb) || !strs(rb.path))) return false
+  if (!commitWellFormed(p)) return false
   // A premise without a twin passes the shape check and rejects as `premise_write_not_causal`; a retired kind as
   // `premise_unknown_kind`.
   return p.kind !== 'schema_positive_readonly_or_closed' || strs(p.requestFieldPath)
@@ -169,7 +213,18 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     ...(isObj(pt) ? [String(pt.principal)] : []),
   ])
   if (veto) return reject('prior_run_grant_veto', priorGrantEpochReason(veto))
-  const chainErr = bridgedChainError(g, v, a, chain, selfProbes(g, i))
+  // A redirect acknowledges `M` only in a round that reverses the value and shows it change between two own reads.
+  const after = i.readback ? g.exchangesById.get(i.readback.exchangeId) : undefined
+  const landed =
+    skeletonCommitOf(i.premise).kind === 'value_reversal' &&
+    i.readback !== null &&
+    after?.canonicalActor === a &&
+    alive0.canonicalActor === a &&
+    v.before(alive0, m) &&
+    v.before(m, after) &&
+    sameJson(at(responseJsonOf(v, after), i.readback.path), i.readback.expected) &&
+    showsStateDelta(v, alive0, after, i.readback.path, i.readback.expected)
+  const chainErr = bridgedChainError(g, v, a, chain, selfProbes(g, i), landed)
   if (chainErr) return reject(chainErr)
   const superior = sup.canonicalActor !== null && sup.canonicalActor !== a && granted(sup)
   if (!superior || !v.before(sup, m) || !sameTarget(v, sup, d))
@@ -186,8 +241,12 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
   const self = (x: Fx): unknown => (path.length > 0 ? at(responseJsonOf(v, x), path) : undefined)
   const anchored = (x: Fx): boolean =>
     (typeof self(x) === 'string' || typeof self(x) === 'number') && String(self(x)) === value
+  // The write scans skip these cited reads, so one whose verb a server may override (it may have written) fails here.
   const readBy = (x: Fx): boolean =>
-    x.canonicalActor === a && x.isReadOperation && isWholeOkStatus(x.status)
+    x.canonicalActor === a &&
+    x.isReadOperation &&
+    !verbUnknowable(v, x) &&
+    isWholeOkStatus(x.status)
   const alive = (x: Fx): boolean => readBy(x) && anchored(x)
   if (!alive(alive0) || !alive(alive1) || operationGap(v, alive0, alive1) !== null)
     return reject('self_identity_unanchored')
@@ -209,16 +268,13 @@ export function evaluateSelfRoleGrant(i: SelfRoleGrantInput): SelfRoleGrantVerdi
     // R3-05 review 4: the value reads back on principal_a's OWN record (the anchored self identity's record, never the
     // identity leaf itself), not on another member's record an ignored write merely echoes (e.g. the superior's role).
     // The leaf's path never enters a nested record keyed (by the identity key) to another principal.
-    const own = path.slice(0, -1),
-      key = path[path.length - 1]!
-    const foreign = rbPath.some((_, n) => {
-      const r = at(rbJson, rbPath.slice(0, n))
-      return n > own.length && isObj(r) && Object.hasOwn(r, key) && String(r[key]) !== value
-    })
-    const inOwn = rbPath.length > own.length && own.every((k, n) => rbPath[n] === k)
-    const samePath = rbPath.length === path.length && rbPath.every((k, n) => path[n] === k)
-    if (!alive(rb) || !inOwn || foreign || samePath) return reject('readback_not_self_record')
+    if (!alive(rb) || !readsOwnRecord(rbJson, path, value, rbPath))
+      return reject('readback_not_self_record')
     if (!showsStateDelta(v, alive0, rb, rbPath, expected)) return reject('readback_no_state_delta')
+    // Where the readback is what shows `M` landed (a redirect), nothing else may have written between `M` and the end of
+    // the readback: `closeError` stops at the grant.
+    if (landed && mayWriteBetween(g, v, m, [m, rb], chain, selfProbes(g, i)))
+      return reject('origin_not_quiesced')
   }
   const premiseErr = assessSelfGrantAuthorityPremise(g, v, i, [d, m, gr])
   if (premiseErr) return reject(premiseErr)
