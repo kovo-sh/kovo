@@ -7,16 +7,16 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
-import {
-  asAuthBrowserDriver,
-  browserCdpOf,
-  inFormField,
-  type AuthBrowserContextFake,
-} from './helpers/auth-browser-driver-fake.ts'
-import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
+import { browserCdpOf, elementOf, evaluateFieldOf } from './helpers/auth-browser-driver-fake.ts'
 import { signInAt } from './helpers/form-login-driver.ts'
+import {
+  cdpSessionStandIn,
+  contextStandIn,
+  locatorStandIn,
+  pageStandIn,
+  standInEvents,
+} from './helpers/sign-in-browser-stand-in.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const APP = 'http://127.0.0.1:9'
@@ -47,8 +47,8 @@ async function signIn(...browsers: readonly [Browser, ...Browser[]]) {
     const script = browsers[nr - 1] ?? {}
     log.push(`launch ${nr}`)
     if (script.launch === 'fails') throw new Error('no browser to be had')
-    const dropped: ((request: unknown) => void)[] = []
-    const paused: ((hop: unknown) => void)[] = []
+    const events = standInEvents()
+    const browserEvents = standInEvents()
     let writes = 0
     let left = Promise.withResolvers<void>()
     const page: Page = {
@@ -56,7 +56,7 @@ async function signIn(...browsers: readonly [Browser, ...Browser[]]) {
         left = Promise.withResolvers<void>()
         const request = { url: `${APP}/api/state`, method: 'POST', headers: { origin: APP } }
         const hop = { requestId: `write-${++writes}`, resourceType: 'Fetch', request }
-        for (const listener of paused) listener(hop)
+        browserEvents.tell('Fetch.requestPaused', hop)
         await left.promise
         log.push(`write ${nr}`)
       },
@@ -67,55 +67,50 @@ async function signIn(...browsers: readonly [Browser, ...Browser[]]) {
           ...{ failure: () => ({ errorText: 'net::ERR_NETWORK_CHANGED' }), frame: () => null },
           ...{ isNavigationRequest: () => false, headers: () => ({}) },
         }
-        for (const listener of dropped) listener(request)
+        events.tell('requestfailed', request)
       },
     }
-    const locator = (selector: string): AuthBrowserLocator => {
-      const self = {
-        ...inFormField,
-        ...{ first: () => self, and: () => self, filter: () => self },
+    const locator = (selector: string) =>
+      locatorStandIn({
         count: async () =>
           selector.includes('button:enabled') && !selector.endsWith('=1') ? 1 : 0,
         waitFor: async () => {},
-        click: async () => await script.pressed?.(page),
-      }
-      return self as unknown as AuthBrowserLocator
-    }
-    const context: AuthBrowserContextFake = {
+        evaluateAll: evaluateFieldOf({}),
+        elementHandle: async () => elementOf({ click: async () => await script.pressed?.(page) }),
+      })
+    const context = contextStandIn({
       ...{ route: async () => {}, addInitScript: async () => {}, routeWebSocket: async () => {} },
-      on: ((event: string, listener: (value: unknown) => void) => {
-        if (event === 'requestfailed') dropped.push(listener)
-      }) as AuthBrowserContextFake['on'],
+      on: events.on,
       browser: browserCdpOf({
         send: method => {
           if (method === 'Fetch.continueRequest') left.resolve()
           if (method === 'Fetch.failRequest') left.reject(new Error('the write was refused'))
         },
-        listen: (event, listener) => {
-          if (event === 'Fetch.requestPaused') paused.push(listener as (hop: unknown) => void)
-        },
+        listen: browserEvents.on,
       }),
       newCDPSession: async () =>
-        ({ on: () => {}, send: async () => ({ targetInfo: { targetId: 'main' } }) }) as never,
+        cdpSessionStandIn({ on: () => {}, send: () => ({ targetInfo: { targetId: 'main' } }) }),
       ...{ storageState: async () => ({ cookies: [], origins: [] }), cookies: async () => [] },
-      newPage: async () => ({
-        goto: async () => {
-          await script.opens?.(page)
-          return { status: () => 200, headers: () => ({}), text: async () => '' }
-        },
-        waitForTimeout: async ms => await new Promise(done => setTimeout(done, ms)),
-        waitForLoadState: async () => {},
-        url: () => `${APP}/login`,
-        ...{ locator, getByRole: fakeRoleButtons, frames: () => [] },
-        evaluate: async <T>() => [] as T,
-        close: async () => await script.closes?.(page),
-      }),
+      newPage: async () =>
+        pageStandIn({
+          goto: async () => {
+            await script.opens?.(page)
+            return { status: () => 200, headers: () => ({}), text: async () => '' }
+          },
+          waitForTimeout: async ms => await new Promise(done => setTimeout(done, ms)),
+          waitForLoadState: async () => {},
+          url: () => `${APP}/login`,
+          ...{ locator, getByRole: () => locatorStandIn(), frames: () => [] },
+          on: () => {},
+          evaluate: async <T>() => [] as T,
+          close: async () => await script.closes?.(page),
+        }),
       close: async () => {},
-    }
-    return asAuthBrowserDriver({
+    })
+    return {
       newContext: async () => context,
       close: async () => void log.push(`close ${nr}`),
-    })
+    }
   }
   const error = await signInAt(APP, {
     ...{ provider: 'sso', idpOrigins: [IDP], timeoutMs: 300, launchBrowser },

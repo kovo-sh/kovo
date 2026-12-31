@@ -4,8 +4,8 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { AuthBrowserContext } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { SignInNetwork } from '../src/server/boundary/auth/sign-in-network-change.ts'
+import { contextStandIn, standInEvents } from './helpers/sign-in-browser-stand-in.ts'
 
 const PASSWORD = 'typed-password'
 
@@ -17,12 +17,8 @@ function signIn() {
   )
   /** The next browser of the sign-in, which tells what its page asks for and loses. */
   const open = () => {
-    const listeners = new Map<string, (request: unknown) => void>()
-    const context = {
-      on: (event: string, listener: (request: unknown) => void) =>
-        void listeners.set(event, listener),
-    } as unknown as AuthBrowserContext
-    network.attach(context, () => undefined)
+    const { on, tell } = standInEvents()
+    network.attach(contextStandIn({ on }), () => undefined)
     return {
       asks: (body = '') => {
         const request = {
@@ -31,10 +27,10 @@ function signIn() {
           postDataBuffer: () => Buffer.from(body),
           headers: () => ({ 'content-type': 'application/json' }),
         }
-        listeners.get('request')?.(request)
+        tell('request', request)
         return request
       },
-      loses: (request: unknown) => listeners.get('requestfailed')?.(request),
+      loses: (request: unknown) => tell('requestfailed', request),
     }
   }
   return { network, open, did }

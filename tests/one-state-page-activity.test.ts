@@ -4,17 +4,18 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type {
-  AuthBrowserContext,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   SignInPageActivity,
   type RoutedSignInRequest,
 } from '../src/server/boundary/auth/sign-in-page-activity.ts'
-import type { PlaywrightCdpSession } from '../src/server/boundary/browser/launch.ts'
 import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { SIGN_IN_STEP_BUDGET } from '../src/server/core/budgets/run-safety-budgets-auth.ts'
+import {
+  cdpSessionStandIn,
+  contextStandIn,
+  pageStandIn,
+  standInEvents,
+} from './helpers/sign-in-browser-stand-in.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const { quietSettleMs, formSettleMs } = SIGN_IN_STEP_BUDGET
@@ -29,14 +30,12 @@ const sends = (path: string, method = 'GET', resourceType = 'fetch'): RoutedSign
 /** A page that has done nothing yet. `follow`: its own session starts to tell. */
 function opened() {
   const clock = virtualHostRuntime()
-  const listeners = new Map<string, (value: unknown) => void>()
-  const on = (event: string, listener: (value: unknown) => void) =>
-    void listeners.set(event, listener)
-  const page = { on } as unknown as AuthBrowserPage
+  const { on, tell } = standInEvents()
+  const page = pageStandIn({ on })
   const activity = new SignInPageActivity(clock, LISTENS_NOWHERE)
-  activity.attach({ on } as unknown as AuthBrowserContext)
+  activity.attach(contextStandIn({ on }))
   activity.attachPage(page)
-  const session = { on, send: async () => ({}) } as unknown as PlaywrightCdpSession
+  const session = cdpSessionStandIn({ on, send: () => ({}) })
   const settle = async (ms: number): Promise<void> => {
     await clock.advance(ms)
     await new Promise(done => setImmediate(done))
@@ -57,10 +56,10 @@ function opened() {
   }
   return {
     ...{ activity, follow: () => activity.followSession(session) },
-    tell: (event: string, value?: unknown) => listeners.get(event)?.(value),
+    tell,
     /** The page's own session tells of a request. */
     pageTells: (requestId: string, path: string, method: string) =>
-      listeners.get('Network.requestWillBeSent')?.({
+      tell('Network.requestWillBeSent', {
         ...{ requestId, type: 'Fetch', request: { url: APP + path, method, headers: {} } },
       }),
     opens: (path: string): RoutedSignInRequest => ({
