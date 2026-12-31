@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
-import { saveModel, testModel } from '../../actions.ts'
+import { listProviders, saveModel, testModel } from '../../actions.ts'
 import {
   DEFAULT_PROVIDER,
+  isOpenRouterEndpoint,
+  knownProviderAt,
   MIN_EXPLICIT_CONTEXT_WINDOW,
   providerProtocols,
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { PublicModelProfile, PublicModelProvider, ThinkingLevel } from '../../domain.ts'
+import type { OpenRouterSignInTarget, PublicModelProfile, PublicModelProvider, SignedInKey, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { namesAnthropicModel } from '../../shared/anthropic-model.ts'
 import { useAction } from '../common.tsx'
@@ -26,6 +28,7 @@ import {
   type ProfileFormDefaults,
   PROTOCOL_LABEL,
   readAutoLimitFields,
+  readHostChoiceFields,
   ROLE_LABEL,
 } from './model-profile-form.ts'
 import {
@@ -35,7 +38,10 @@ import {
   ProviderPicker,
   SavedDefaultKey,
 } from './ModelProviderPicker.tsx'
-import { API_KEY_INPUT_PROPS, API_KEY_MASK_CLASS, CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
+import { OpenRouterHostFields } from './OpenRouterHostFields.tsx'
+import { ProviderKeyEntry } from './ProviderKeyEntry.tsx'
+import { CLOSE_ICON_CLASS } from './settings-ui-shared.tsx'
+import { keyCheckSentence } from './ProvidersSection.tsx'
 import { useServerDraft } from './useServerDraft.ts'
 
 export interface ModelProfileSheetProps {
@@ -115,9 +121,10 @@ const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimit
 function profileConfigKey(profile: PublicModelProfile): string {
   const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens } = profile
   const { thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
+  const { retention, region } = profile
   return JSON.stringify([
     providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens,
-    thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok,
+    thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok, retention, region,
   ])
 }
 
@@ -141,7 +148,7 @@ export function ModelProfileSheet({
   open,
   editing,
   profiles,
-  providers,
+  providers: givenProviders,
   onClose,
   onSaved,
 }: ModelProfileSheetProps) {
@@ -158,8 +165,13 @@ export function ModelProfileSheet({
   const [formSource, setFormSource] = useState<PublicModelProfile>()
   // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
   const touchedAutoFields = useRef(new Set<string>())
-  // Model ID and base URL typed since the form was (re)keyed; only the Anthropic warning reads them.
-  const [typed, setTyped] = useState<{ model?: string; endpoint?: string }>({})
+  // Fields typed since the form was (re)keyed, for what the sheet says and offers beside them.
+  const [typed, setTyped] = useState<{ model?: string; endpoint?: string; protocol?: string }>({})
+  // The model ID once the operator left its field: Kovo asks OpenRouter for its hosts, not for every keystroke.
+  const [leftModel, setLeftModel] = useState<string>()
+  // A key made by signing in is saved as a provider while the sheet is open: the list read since then.
+  const [reread, setReread] = useState<readonly PublicModelProvider[]>()
+  const providers = reread ?? givenProviders
   const liveEditing = editing ? profiles.find(profile => profile.id === editing.id) ?? editing : undefined
   const [, , serverDraft] = useServerDraft(liveEditing ? profileConfigKey(liveEditing) : '', {
     hold: Boolean(open && editing && openedFor === editing.id),
@@ -171,8 +183,9 @@ export function ModelProfileSheet({
       return
     }
     setMode(editing ? 'custom' : 'default')
-    setProviderId(editing ? editing.providerId : defaultSetupProvider(providers)?.id ?? NEW_PROVIDER)
+    setProviderId(editing ? editing.providerId : defaultSetupProvider(givenProviders)?.id ?? NEW_PROVIDER)
     setFeedback('')
+    setReread(undefined)
     setAdvancedOpen(Boolean(editing))
     setFormSource(undefined)
     setOpenedFor(editing?.id ?? null)
@@ -202,18 +215,34 @@ export function ModelProfileSheet({
     maxTokens: DEFAULT_PROVIDER.maxTokens,
     thinkingLevel: DEFAULT_PROVIDER.thinkingLevel,
     roleAffinity: DEFAULT_PROVIDER.roleAffinity,
+    retention: 'none',
+    region: 'any',
     ...(isDefaultMode ? DEFAULT_PROVIDER_AUTO_LIMITS : {}),
   }
 
   useEffect(() => {
     touchedAutoFields.current = new Set()
     setTyped({})
+    setLeftModel(undefined)
   }, [formKey])
 
   const endpointInUse = newProvider
     ? typed.endpoint ?? defaults.endpoint
     : choices.find(provider => provider.id === providerId)?.endpoint ?? ''
   const anthropicProfile = !isDefaultMode && [typed.model ?? defaults.model, endpointInUse].some(namesAnthropicModel)
+
+  // Where a key typed or made here goes: over the saved default provider's key, or into a new provider.
+  const signIn: OpenRouterSignInTarget | null = !isOpenRouterEndpoint(endpointInUse)
+    ? null
+    : savedDefault
+      ? { kind: 'replace', providerId: savedDefault.id }
+      : { kind: 'add', protocol: pickOption(providerProtocols, typed.protocol ?? null, defaults.protocol) }
+
+  async function takeSignedInKey(saved: SignedInKey) {
+    setReread(await listProviders())
+    setProviderId(saved.providerId)
+    setFeedback(`OpenRouter made a key and Kovo saved it. ${keyCheckSentence(saved.keyCheck)}`)
+  }
 
   function selectMode(next: SetupMode) {
     if (next === mode) return
@@ -230,6 +259,15 @@ export function ModelProfileSheet({
     setFeedback('')
     setFormKey(k => k + 1)
   }
+
+  const hostFields = isOpenRouterEndpoint(endpointInUse) && (
+    <OpenRouterHostFields
+      model={leftModel || defaults.model}
+      profileId={editing?.id}
+      defaultRetention={defaults.retention}
+      defaultRegion={defaults.region}
+    />
+  )
 
   return (
     <Dialog
@@ -285,6 +323,7 @@ export function ModelProfileSheet({
             const target = event.target as HTMLInputElement
             if ((AUTO_LIMIT_FIELDS as readonly string[]).includes(target.name)) touchedAutoFields.current.add(target.name)
             if (target.name === 'endpoint') setTyped(prev => ({ ...prev, endpoint: target.value }))
+            if (target.name === 'protocol') setTyped(prev => ({ ...prev, protocol: target.value }))
             if (target.name !== 'model') return
             setTyped(prev => ({ ...prev, model: target.value }))
             // Editing the model ID: untouched window/price fields stop carrying the previous model's values.
@@ -294,6 +333,10 @@ export function ModelProfileSheet({
                 input.value = autoLimitPrefill(defaults, field, target.value)
               }
             }
+          }}
+          onBlur={event => {
+            const field: Element = event.target
+            if (field instanceof HTMLInputElement && field.name === 'model') setLeftModel(field.value.trim())
           }}
           onSubmit={event => {
             event.preventDefault()
@@ -311,6 +354,7 @@ export function ModelProfileSheet({
               thinkingLevel: pickOption(thinkingLevels, form.get('thinkingLevel'), DEFAULT_PROVIDER.thinkingLevel),
               roleAffinity: pickOption(roleAffinities, form.get('roleAffinity'), DEFAULT_PROVIDER.roleAffinity),
               ...readAutoLimitFields(form),
+              ...readHostChoiceFields(form),
             }
             // A saved provider supplies endpoint, protocol and key. A new key for the saved default provider is an
             // explicit rotation (`providerId` + `key`); "Add a new provider…" sends endpoint, protocol and key, which
@@ -420,37 +464,23 @@ export function ModelProfileSheet({
                 {reusedDefault ? (
                   <SavedDefaultKey provider={reusedDefault} onUseNewKey={() => setProviderId(NEW_PROVIDER)} />
                 ) : (
-                <label className={FIELD_CLASS}>
-                  <span className="flex items-center justify-between gap-2">
-                    <span>OpenRouter API key</span>
-                    <a
-                      className="text-[11.5px] font-medium text-accent no-underline hover:underline"
-                      href="https://openrouter.ai/keys"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Get an API key ↗
-                    </a>
-                  </span>
-                  <Input
-                    {...API_KEY_INPUT_PROPS}
-                    className={cn('w-full font-mono', API_KEY_MASK_CLASS)}
-                    name="key"
-                    required
-                    minLength={8}
-                    maxLength={512}
-                    autoFocus
+                  <ProviderKeyEntry
+                    label="OpenRouter API key"
                     placeholder="sk-or-v1-..."
+                    {...(savedDefault
+                      ? { hint: `Replaces the saved key of ${savedDefault.name} for every model on it.` }
+                      : {})}
+                    known={knownProviderAt(DEFAULT_PROVIDER.endpoint)}
+                    signIn={signIn}
+                    busy={action.pending}
+                    autoFocus
+                    onSignedIn={takeSignedInKey}
                   />
-                  <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">
-                    {savedDefault
-                      ? `Replaces the saved key of ${savedDefault.name} for every model on it.`
-                      : 'Stored privately on your machine; never returned to the browser or target environments.'}
-                  </small>
-                </label>
                 )}
 
-                <div className="overflow-hidden rounded-lg border border-line bg-sunk">
+                {hostFields}
+
+                <div className="flex-none overflow-hidden rounded-lg border border-line bg-sunk">
                   <Disclosure>
                     <DisclosureTrigger className="rounded-none bg-transparent px-3 py-2 text-[12px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg">
                       Customize profile name &amp; limits
@@ -507,22 +537,16 @@ export function ModelProfileSheet({
                 {anthropicProfile && <AnthropicProfileWarning />}
 
                 {newProvider && (
-                  <label className={FIELD_CLASS}>
-                    API key
-                    <Input
-                      {...API_KEY_INPUT_PROPS}
-                      className={cn('w-full', API_KEY_MASK_CLASS)}
-                      name="key"
-                      required
-                      minLength={8}
-                      maxLength={512}
-                      placeholder="Enter your provider key"
-                    />
-                    <small className="text-[11.5px] font-normal text-fg-subtle" title="Stored privately on this machine">
-                      Stored privately on your machine; never returned to the browser or target environments.
-                    </small>
-                  </label>
+                  <ProviderKeyEntry
+                    label="API key"
+                    known={knownProviderAt(endpointInUse)}
+                    signIn={signIn}
+                    busy={action.pending}
+                    onSignedIn={takeSignedInKey}
+                  />
                 )}
+
+                {hostFields}
 
                 <EnabledCheckbox defaultChecked={defaults.enabled} />
 

@@ -3,7 +3,13 @@
  * `provider_routing` column codec, the look at OpenRouter's list of hosts and prices, and the one place that builds
  * OpenRouter's `provider` request field; plus the lookup of the upstream provider that served a finished generation.
  */
-import { type HostRegion, type ProviderRouting, providerRoutingSchema } from '../../../domain.ts'
+import {
+  type HostRegion,
+  isOpenRouterEndpoint,
+  OPENROUTER_ORIGIN,
+  type ProviderRouting,
+  providerRoutingSchema,
+} from '../../../domain.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { LlmCallRates, LlmHostLookup, LlmPriceList } from '../../core/ports/llm-spend.ts'
 import { assertNever } from '../../run-status.ts'
@@ -13,8 +19,6 @@ import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-opt
 import { redactProviderText } from './provider-stream-scrub.ts'
 import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
 import { providerTelemetryLabel, type ProviderUsageTelemetryInput } from './token-telemetry.ts'
-
-const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 
 /** `routing` when it sets at least one preference, else `null` (no routing). */
 function configuredRouting<T extends ProviderRouting>(routing: T | null | undefined): T | null {
@@ -54,11 +58,6 @@ type RoutedProfile = Pick<
   ProviderConfig,
   'endpoint' | 'model' | 'key' | 'providerRouting' | 'retention' | 'region'
 >
-
-/** OpenRouter itself, or one of its in-region hosts (`eu.openrouter.ai`); never another port or a look-alike name. */
-const isOpenRouter = (origin: string): boolean =>
-  origin === OPENROUTER_ORIGIN ||
-  (origin.startsWith('https://') && origin.endsWith('.openrouter.ai'))
 
 /**
  * OpenRouter's `provider` request field, the one place that builds it: the profile's routing, the hosts of its region,
@@ -102,7 +101,7 @@ export function routeOf(
   lookup: LlmHostLookup,
   ceiling: LlmCallRates | null,
 ): CallRoute {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return { kind: 'direct' }
+  if (!isOpenRouterEndpoint(settings.endpoint)) return { kind: 'direct' }
   const { region = 'any', retention, providerRouting } = settings
   const isListed = lookup.kind === 'listed'
   if (region !== 'any' && !isListed)
@@ -178,17 +177,17 @@ export function noHostLeft(route: CallRoute, status: number): ProviderFailureErr
 }
 
 /** Listed per token. Without the dust of the product: a cap a hair below the listed price would refuse that very provider. */
-const usdPerMtok = (price: unknown): number =>
+export const usdPerMtok = (price: unknown): number =>
   Number(((readFiniteNonNegativeNumber(price) ?? 0) * 1_000_000).toPrecision(12))
 
 /** One upstream of `GET /models/<model>/endpoints`; `tag` is its slug, `provider[/variant][/region][/tier]`. */
-interface ListedEndpoint {
+export interface ListedEndpoint {
   readonly tag?: unknown
   readonly provider_name?: unknown
   readonly pricing?: Record<string, unknown>
 }
 
-const lowerCased = (value: unknown): string | null =>
+export const lowerCased = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value.toLowerCase() : null
 
 /**
@@ -202,20 +201,28 @@ function slugMatches(slug: string, endpoint: ListedEndpoint): boolean {
   return !wanted.includes('/') && lowerCased(endpoint.provider_name) === wanted
 }
 
+/** The endpoints `routing` lets serve a call: `only` first, then `ignore`. One without a tag cannot be ruled out by `only`. */
+export function allowedEndpoints(
+  endpoints: readonly ListedEndpoint[],
+  routing: ProviderRouting | null | undefined,
+): readonly ListedEndpoint[] {
+  const { only = [], ignore = [] } = routing ?? {}
+  return endpoints.filter(endpoint => {
+    const named = (slug: string): boolean => slugMatches(slug, endpoint)
+    const allowed = only.length === 0 || lowerCased(endpoint.tag) === null || only.some(named)
+    return allowed && !ignore.some(named)
+  })
+}
+
 /**
- * The endpoints `routing` lets serve a call: `only` first, then `ignore`. One without a tag cannot be ruled out by `only`.
- * When nothing is left the listing was not understood, so all of them count: a price too high is safe, one too low is not.
+ * The endpoints whose prices count for a call. When `routing` leaves nothing the listing was not understood, so all of
+ * them count: a price too high is safe, one too low is not.
  */
 function routableEndpoints(
   endpoints: readonly ListedEndpoint[],
   routing: ProviderRouting | null | undefined,
 ): readonly ListedEndpoint[] {
-  const { only = [], ignore = [] } = routing ?? {}
-  const left = endpoints.filter(endpoint => {
-    const named = (slug: string): boolean => slugMatches(slug, endpoint)
-    const allowed = only.length === 0 || lowerCased(endpoint.tag) === null || only.some(named)
-    return allowed && !ignore.some(named)
-  })
+  const left = allowedEndpoints(endpoints, routing)
   return left.length > 0 ? left : endpoints
 }
 
@@ -223,7 +230,7 @@ function routableEndpoints(
  * The slugs of the endpoints whose own tag ends in `region` (`x/us`, `x/fp8/eu`) and that the profile's own `only` and
  * `ignore` allow too. An endpoint without a tag is in no known region.
  */
-function hostsInRegion(
+export function hostsInRegion(
   endpoints: readonly ListedEndpoint[],
   region: string,
   routing: ProviderRouting | null | undefined,
@@ -328,7 +335,7 @@ export async function listedHosts(
   prices: LlmPriceList | null,
   fetchFn: WireFetch,
 ): Promise<LlmHostLookup> {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return { kind: 'not_asked' }
+  if (!isOpenRouterEndpoint(settings.endpoint)) return { kind: 'not_asked' }
   if (prices === null) {
     const needsRegion = (settings.region ?? 'any') !== 'any'
     return needsRegion ? lookUpHosts(settings, fetchFn) : { kind: 'not_asked' }
@@ -351,7 +358,7 @@ export async function listedRatesAfterRefusal(
   prices: LlmPriceList,
   fetchFn: WireFetch,
 ): Promise<LlmCallRates | null> {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return null
+  if (!isOpenRouterEndpoint(settings.endpoint)) return null
   if (status !== 404 && status !== 503) return null
   const known = prices.known.get(priceKey(settings)) ?? null
   // Another call may have looked since.

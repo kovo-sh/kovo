@@ -1,5 +1,13 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
-import type { ProviderProtocol, PublicModelProfile, RoleAffinity } from '../../domain.ts'
+import { hostRegions, isOpenRouterEndpoint } from '../../domain.ts'
+import type {
+  HostChoices,
+  HostRegion,
+  PromptRetention,
+  ProviderProtocol,
+  PublicModelProfile,
+  RoleAffinity,
+} from '../../domain.ts'
 
 /** Operator-facing name of each provider wire protocol (profile sheet + pool table). */
 export const PROTOCOL_LABEL: Record<ProviderProtocol, string> = {
@@ -32,15 +40,7 @@ export type AutoLimitField = (typeof AUTO_LIMIT_FIELDS)[number]
 /** Prefilled sheet values; an `undefined` auto field renders blank so the server decides it. */
 export type ProfileFormDefaults = Omit<
   PublicModelProfile,
-  | 'id'
-  | 'providerId'
-  | 'retention'
-  | 'region'
-  | 'healthState'
-  | 'cooldownUntil'
-  | 'lastError'
-  | 'updatedAt'
-  | AutoLimitField
+  'id' | 'providerId' | 'healthState' | 'cooldownUntil' | 'lastError' | 'updatedAt' | AutoLimitField
 > &
   Partial<Pick<PublicModelProfile, AutoLimitField>>
 
@@ -77,4 +77,77 @@ export function pickOption<T extends string>(
   fallback: T,
 ): T {
   return options.find(option => option === raw) ?? fallback
+}
+
+/** Operator-facing name of where a model's OpenRouter hosts must be. */
+export const REGION_LABEL: Record<HostRegion, string> = {
+  any: 'Anywhere',
+  us: 'United States',
+  eu: 'European Union',
+}
+
+/** The two choices about OpenRouter hosts; `{}` when the form does not show them, so a save keeps what is stored. */
+export function readHostChoiceFields(
+  form: Pick<FormData, 'get' | 'has'>,
+): Partial<Pick<PublicModelProfile, 'retention' | 'region'>> {
+  if (!form.has('region')) return {}
+  return {
+    retention: form.has('storesPrompts') ? 'allowed' : 'none',
+    region: pickOption(hostRegions, form.get('region'), 'any'),
+  }
+}
+
+/** What the table of models says of the two choices: only what differs from the default, and only on OpenRouter. */
+export function hostChoiceNotes({
+  endpoint,
+  retention,
+  region,
+}: Pick<PublicModelProfile, 'endpoint' | 'retention' | 'region'>): string[] {
+  if (!isOpenRouterEndpoint(endpoint)) return []
+  return [
+    ...(retention === 'allowed' ? ['Hosts may store prompts'] : []),
+    ...(region === 'any' ? [] : [`${REGION_LABEL[region]} only`]),
+  ]
+}
+
+/** USD per 1M tokens with grouping ("$1,234.56"); sub-dime rates keep 2 significant digits. */
+export function formatRate(value: number): string {
+  if (value === 0) return '$0'
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: value >= 0.1 ? 2 : 0,
+    maximumSignificantDigits: value < 0.1 ? 2 : undefined,
+  }).format(value)
+}
+
+const formatRange = ([low, high]: readonly [number, number]): string =>
+  low === high ? formatRate(low) : `${formatRate(low)} to ${formatRate(high)}`
+
+/** What the two choices leave, in one sentence; `warn`: the model cannot run like this. */
+export function hostsLeftSentence(
+  choices: HostChoices,
+  retention: PromptRetention,
+  region: HostRegion,
+): { readonly tone: 'plain' | 'warn'; readonly text: string } {
+  switch (choices.kind) {
+    case 'unreadable':
+      return {
+        tone: 'plain',
+        text: `Kovo could not read OpenRouter's list of hosts (${choices.why}), so it cannot say how many are left.`,
+      }
+    case 'unknown_model':
+      return { tone: 'warn', text: 'OpenRouter lists no model with this ID.' }
+    case 'listed': {
+      const left = choices.left[retention][region]
+      if (left.kind === 'none')
+        return {
+          tone: 'warn',
+          text: 'No host is left, so this model cannot run. Change one of the two choices.',
+        }
+      const hosts = left.hosts === 1 ? '1 host' : `${left.hosts} hosts`
+      const prices = `${formatRange(left.input)} in, ${formatRange(left.output)} out per 1M tokens`
+      return { tone: 'plain', text: `${hosts} left · ${prices}` }
+    }
+  }
 }

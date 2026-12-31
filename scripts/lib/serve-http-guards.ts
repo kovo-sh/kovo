@@ -7,6 +7,8 @@ import type { Store } from '../../src/server/store.ts'
 import { bootstrapParam, type ServerStarter } from './serve-local-session.ts'
 
 const maxOpsBody = 64 * 1024
+/** Exactly the page OpenRouter sends the browser back to: nothing else of the dashboard is served without a session. */
+export const openRouterReturnPathRegex = /^\/openrouter\/return\/[0-9a-f-]{36}$/
 export const receiptExportPathRegex = /^\/api\/runs\/([A-Za-z0-9_-]{1,128})\/receipts\/export$/
 const validHostHeaderRegex = /^[a-z0-9.-]+(?::[0-9]{1,5})?$/i
 
