@@ -287,8 +287,7 @@ test('the end of setup asks about a commit once, with the new files: a person re
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
   writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
   h.setup.askLabVendors = async () => {}
-  const FILES =
-    'Git does not know these lab files yet: .kovo/lab.compose.yml, .kovo/seed.sql. '
+  const FILES = 'Git does not know these lab files yet: .kovo/lab.compose.yml, .kovo/seed.sql. '
   const boot = await h.cli(['lab', 'boot', '--json'])
   assert.equal(boot.envelope.status, 'ok', boot.stdout)
   assert.doesNotMatch(boot.data.message, /commit/)
