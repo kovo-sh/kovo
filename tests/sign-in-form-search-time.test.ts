@@ -107,6 +107,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
     ...{ loginUrl: `${APP}/`, timeoutMs: limitMs, blocks: createSignInBlockRecorder() },
     signIn: {
       ...{ idpOrigins: [], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
+      gateway: { kind: 'none' },
       ...{ emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
     },
     assertLive: () => undefined,

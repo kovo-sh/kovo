@@ -32,6 +32,8 @@ export interface RecordedRequest {
   readonly account: string | null
   readonly method: string
   readonly origin: string
+  /** The origin at which the app's pages call the same thing in production; `null`: nothing says it is another one. */
+  readonly productionOrigin: string | null
   readonly pathAndQuery: string
   readonly pathname: string
   readonly headers: Readonly<Record<string, string>>
@@ -105,6 +107,11 @@ export function loadRequests(
 ): RequestLoad {
   const requests: RecordedRequest[] = []
   try {
+    const gateway = store.boundaryRows.projectLabGateway(store.run(runId).projectId)
+    const inProduction = (origin: string): string | null =>
+      gateway.kind === 'gateway' && gateway.origin === origin && gateway.calledAs.kind === 'other'
+        ? gateway.calledAs.origin
+        : null
     for (const id of new Set(ids)) {
       const x = store.getExchange(runId, id)
       const body = x.reqBodyArtifactId ? store.readBlob(x.reqBodyArtifactId, runId) : null
@@ -118,6 +125,7 @@ export function loadRequests(
         account: x.personaHandle,
         method: x.method.toUpperCase(),
         origin: x.origin,
+        productionOrigin: inProduction(x.origin),
         pathAndQuery: x.pathAndQuery,
         pathname: x.pathAndQuery.split('?', 1)[0] ?? '',
         headers: x.reqHeaders,

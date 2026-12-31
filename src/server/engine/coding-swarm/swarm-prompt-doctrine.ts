@@ -16,6 +16,7 @@
  * prompt, and its run-invariant static head (goal, safety and role-specific workflow) precedes
  * every per-run fact (target, origins, personas, oracles), so that head is byte-identical across runs and targets too.
  */
+import type { LabGateway } from '../../../domain.ts'
 import type { KovoScanRuntime } from '../../core/ports/kovo-scan-runtime.ts'
 import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import { ANONYMOUS_PERSONA } from '../../verify/coding-prove/persona-aliases.ts'
@@ -68,6 +69,27 @@ Worker tools (Root and sub-workers):
 - kovo-board route: register each route you read in source; route-coverage.json lists it under operations.`
 
 /**
+ * What an in-scope address is that no page of the app names: the lab's gateway, where Kovo answers in place of a service that the
+ * pages call elsewhere. Empty when there is nothing to say.
+ */
+function labGatewayFact(gateway: LabGateway, inScope: readonly string[]): string {
+  if (gateway.kind === 'none' || !inScope.includes(gateway.origin)) return ''
+  const { calledAs, origin } = gateway
+  switch (calledAs.kind) {
+    case 'itself':
+      return ''
+    case 'other':
+      return (
+        `App data behind its rules: ${origin} holds the app's own data, below ${calledAs.dataPath}, and the app's pages call it as ` +
+        `${calledAs.origin} (same paths, out of scope). The service itself is Kovo's, so only what the app's rules allow counts; ` +
+        'a query with a filter may need an index in production, so prove with one document or a plain list.'
+      )
+    default:
+      return assertNever(calledAs, 'LabGatewayCalledAs')
+  }
+}
+
+/**
  * Which universe each round's sends reach (`prove-fork-universe.ts`): a run-constant `Run facts` line, conditional on
  * the lab's forkability because a bound fork universe may still refuse its first checkout mid-run.
  */
@@ -100,6 +122,8 @@ export interface WorkerPromptRuntime {
   readonly repo: KovoScanRuntime['repo']
   /** Where the lab keeps its data (`SwarmHostFacts.labDataStores`, which every hosted runtime carries); none: no line. */
   readonly labDataStores?: readonly string[]
+  /** The lab's gateway (`SwarmHostFacts.labGateway`, likewise); none, or the pages call it where it is: no line. */
+  readonly labGateway?: LabGateway
   /** `SwarmHostFacts.exploreCustody`, which every hosted runtime carries; none: the shared recon lane's tags. */
   readonly exploreCustody?: ExploreRoundCustody['custody']
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
@@ -349,6 +373,7 @@ export function buildWorkerSystemPrompt(
     rt.labDataStores?.length
       ? `Lab data stores (service and image, from the lab): ${rt.labDataStores.join(', ')}.`
       : '',
+    labGatewayFact(rt.labGateway ?? { kind: 'none' }, origins),
     ROUND_TARGET_FACT,
     runFactsOracleLine(kernel.listOracles(), personas),
   ]

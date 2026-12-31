@@ -51,6 +51,7 @@ test('without a configured login URL the browser login opens the app root', asyn
     emailCode: { kind: 'none' },
     vendorRoutes: { kind: 'none' },
     publicHeaders: [],
+    gateway: { kind: 'none' },
   } as const
   for (const [config, want] of [
     [{ adapter: 'browser_session', email: 'ada@app-a.test' }, `${ORIGIN}/`],

@@ -22,6 +22,7 @@ function request(body: string, sent: readonly SentValue[], query = ''): Recorded
     ...{ pathAndQuery: `/orders${query}`, pathname: '/orders', headers: {}, body, sent },
     ...{ status: 200, location: null, mediaType: 'application/json', answer: '{}' },
     ...{ answerSha: 'sha', startedAt: 0, endedAt: 1, forkId: null, isControl: false },
+    productionOrigin: null,
   }
 }
 

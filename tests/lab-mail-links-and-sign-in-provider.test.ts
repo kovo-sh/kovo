@@ -114,7 +114,10 @@ function signInWith(kinds: string[]): PersonaSignIn {
     caPem: null,
     hosts,
   }
-  const none = { idpOrigins: [], assetOrigins: [], listedOrigins: [], publicHeaders: [] }
+  const none = {
+    ...{ idpOrigins: [], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
+    gateway: { kind: 'none' as const },
+  }
   return { ...none, emailCode: { kind: 'none' }, vendorRoutes }
 }
 

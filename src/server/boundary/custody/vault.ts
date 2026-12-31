@@ -25,6 +25,7 @@ import { loginHeaderTemplates, resolveLoginPersonaExtraHeaders, withLoginEmailCa
 import * as lifecycleFile from './persona-lifecycle-sidecar.ts'
 import * as principalFile from './persona-principal-sidecar.ts'
 import { assertOriginsWithinProjectScope } from './vault-scope-anchors.ts'
+import { projectLabGateway } from './lab-gateway.ts'
 import { withAdmittedSignInOrigins } from './lab-sign-in-providers.ts'
 import { registerRunDisposer } from '../../run-disposers.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
@@ -583,6 +584,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
   const allowed = new Set(approvedPersonaIds)
   const map = new Map<string, ResolvedPersona>()
   if (!allowed.size) return map
+  const gateway = projectLabGateway(storage, projectId)
   // Approved order, never SQLite row order.
   const rows = storage.boundaryRows.listProjectPersonaRows(projectId)
     .sort((a, b) => approvedPersonaIds.indexOf(a.id) - approvedPersonaIds.indexOf(b.id))
@@ -593,6 +595,7 @@ export function resolveRunPersonas(storage: Store, projectId: string, approvedPe
     const routing = readPersonaRoutingHeadersFile(path, row)
     const plantedRows = readPersonaPlantedRowsFile(path, row.canaryMarkers)
     const sidecars = {
+      ...(gateway.kind === 'gateway' ? { labGateway: gateway } : {}),
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing.kind === 'declared' ? { routingHeaders: routing.headers } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),

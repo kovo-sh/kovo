@@ -71,6 +71,7 @@ const BODY = JSON.stringify({ email: EMAIL, password: PASSWORD, gotrue_meta_secu
 const HANDLERS: Record<string, [{ parse: (data: unknown) => unknown }, unknown]> = {
   createProject: [domain.newProject, projectsRpc.createProject],
   addProjectAsset: [domain.projectAsset, projectsRpc.addProjectAsset],
+  removeProjectAsset: [domain.projectAssetReference, projectsRpc.removeProjectAsset],
   registerLabGateway: [domain.registerLabGatewaySchema, personasRpc.registerLabGateway],
 }
 const rpc = async (name: string, data: unknown): Promise<unknown> => {
@@ -151,7 +152,8 @@ describe("the lab's public keys", () => {
     }
     assert.ok(publicHeaders.length > 0 && publicHeaders.every(h => h.origin === GATEWAY))
     const again = await registerLabProject(rpc, projectId, APP, 'app-a', { kind: 'none' })
-    assert.deepEqual(again, { kind: 'registered', projectId })
+    const oldGateway = { kind: 'removed', origin: GATEWAY }
+    assert.deepEqual(again, { kind: 'registered', projectId, oldGateway })
     assert.deepEqual(store().boundaryRows.projectLabGateway(projectId), { kind: 'none' })
   })
 

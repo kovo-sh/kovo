@@ -3,6 +3,7 @@
  * bridge: the exact secret values the shared planes must scrub, the memory the swarm may still take,
  * the served specs Phase-0 already read and where the lab keeps its data.
  */
+import type { LabGateway } from '../../../domain.ts'
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { LabCopyPort, LabCopyState } from '../../core/ports/lab-copy-state.ts'
@@ -39,6 +40,8 @@ export interface SwarmHostFacts {
   readonly phase0SpecDocuments: readonly Phase0ServedDocument[]
   /** Where the lab keeps its data (`db (postgres:16)`), as its last boot before the run said; `[]`: not known. */
   readonly labDataStores: readonly string[]
+  /** The lab's gateway, one more address of the app, as its last boot before the run said. */
+  readonly labGateway: LabGateway
   /** The custody of the run's explore rounds, read once at run start (the KV-shared prompt never follows a mid-run change). */
   readonly exploreCustody: ExploreRoundCustody['custody']
   /** Every page a marker of an accepted write showed up on so far (`markupTraceOf` the run's fact log; append-only). */
@@ -54,7 +57,7 @@ type HostFactsSeam = Pick<
 > & {
   readonly swarmRuntime?: Pick<
     NonNullable<V9Option7ExecutionSeam['swarmRuntime']>,
-    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'factLog'
+    'personas' | 'phase0SpecDocuments' | 'labDataStores' | 'labGateway' | 'factLog'
   >
 }
 
@@ -99,6 +102,7 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
     labCopy: () => seam.v9LabCopy.state(),
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
+    labGateway: seam.swarmRuntime?.labGateway ?? { kind: 'none' },
     exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),
     sinkLandings: () => (factLog === null ? [] : markupTraceOf(factLog).landings(vaultSecrets())),
     hostPassiveIntrospect: seam.hostPassiveIntrospect,

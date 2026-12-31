@@ -103,6 +103,7 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
         emailCode,
         vendorRoutes: { kind: 'none' },
         publicHeaders: [],
+        gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
       signal: undefined,

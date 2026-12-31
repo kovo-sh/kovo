@@ -24,6 +24,7 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-firestore-save.mjs').NotSavedWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
+ *       | import('./lab-gateway-accounts.mjs').GatewayWarning
  *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-own-names.mjs').OwnNameWarning

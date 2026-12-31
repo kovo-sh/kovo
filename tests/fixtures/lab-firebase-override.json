@@ -233,7 +233,9 @@
       },
       "networks": {
         "default": {
-          "aliases": []
+          "aliases": [
+            "app-a-<id>-firestore"
+          ]
         }
       },
       "environment": {
@@ -264,14 +266,14 @@
         "/home/ubuntu",
         "app-a",
         "127.0.0.1",
-        "8080",
+        "8082",
         "java",
         "-jar",
         "/emulator/cloud-firestore-emulator-v1.23.0.jar",
         "--host",
         "127.0.0.1",
         "--port",
-        "8080",
+        "8082",
         "--websocket_port",
         "8081"
       ],
@@ -301,7 +303,7 @@
           "CMD",
           "bash",
           "-c",
-          "exec 3<>/dev/tcp/127.0.0.1/8080"
+          "exec 3<>/dev/tcp/127.0.0.1/8082"
         ],
         "interval": "10s",
         "timeout": "2s",
@@ -392,7 +394,7 @@
       "content": "{\"project\":\"app-a\",\"webKey\":\"<web key>\",\"authDomain\":\"app-a.firebaseapp.com\",\"signInMethods\":[\"password\"],\"hideAddresses\":true,\"accounts\":[{\"email\":\"ada@app-a.test\",\"password\":\"lab-ada\",\"emailVerified\":true,\"disabled\":false}],\"dataDir\":\"/home/node/projects/app-a\",\"accountFile\":\"/home/node/app/service-account.json\",\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firebase/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firebase/tls-key.pem\"},\"allowedDomains\":[\"localhost\",\"app-a.firebaseapp.com\",\"app-a.web.app\",\"app-a-<id>-web\"],\"smtp\":{\"host\":\"kovo-ext\",\"port\":2525},\"google\":null,\"googleStandIn\":null}"
     },
     "kovo-firestore-firestore-settings.json": {
-      "content": "{\"project\":\"app-a\",\"keysDir\":\"/kovo-firebase\",\"rulesFile\":\"/etc/kovo/firestore/app.rules\",\"rulesName\":\"firestore.rules\",\"emulator\":{\"host\":\"127.0.0.1\",\"port\":8080},\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firestore/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firestore/tls-key.pem\"}}"
+      "content": "{\"project\":\"app-a\",\"keysDir\":\"/kovo-firebase\",\"rulesFile\":\"/etc/kovo/firestore/app.rules\",\"rulesName\":\"firestore.rules\",\"emulator\":{\"host\":\"127.0.0.1\",\"port\":8082},\"plain\":{\"host\":\"0.0.0.0\",\"port\":8080},\"listen\":{\"host\":\"0.0.0.0\",\"port\":9443,\"certFile\":\"/etc/kovo/firestore/tls-cert.pem\",\"keyFile\":\"/etc/kovo/firestore/tls-key.pem\"}}"
     },
     "kovo-firestore-firestore-app.rules": {
       "content": "rules one"

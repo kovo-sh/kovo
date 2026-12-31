@@ -654,7 +654,7 @@ test(
       ran = Date.now()
     }
     await inNext(t, lab, place)
-    assert.equal(await tryPorts(lab, [9443, 8080, 8081]), '["open","ECONNREFUSED","ECONNREFUSED"]')
+    assert.equal(await tryPorts(lab, [9443, 8080, 8081, 8082]), '["open","open","ECONNREFUSED","ECONNREFUSED"]')
 
     await inChromium(t, lab, place, memory)
     await slowReader(place, memory)
@@ -805,7 +805,7 @@ test(
       entrypoint[entrypoint.indexOf('--host') + 1] = '0.0.0.0'
     }
     const open = await boots()
-    assert.match(open.hint, /emulator answers in the lab network .* \(port 8080, 8081/)
+    assert.match(open.hint, /emulator answers in the lab network .* \(port 8081, 8082/)
     assert.equal(await did('ps', '-q', '--filter', `label=${PROJECT_LABEL}=${lab.project}`), '')
 
     assert.equal((await lab.down()).kind, 'down')

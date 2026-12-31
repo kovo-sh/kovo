@@ -288,7 +288,7 @@ async function restoreAndReport(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [
     ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase),
-    ...serviceReports(signInServices, signInRoutes(signIn)), ...notCoveredReports(manifest.notCovered),
+    ...serviceReports(signInServices, signInRoutes(signIn), supabase.kind === 'on' ? 'supabase' : 'none'), ...notCoveredReports(manifest.notCovered),
   ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
@@ -374,7 +374,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
-  const strict = checkServicesLab(signInServices, model)
+  const strict = checkServicesLab(signInServices, model, service => labAlias(project, service))
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
   const foreign = foreignAddresses(model, { repo: hostRoot, project, composeFile: spec.composeFile, read: file })
   if (foreign.length > 0) {
@@ -580,7 +580,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
       return { ...fail('health', 'kovo', [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
   if (labFirestore(signInServices).kind === 'on') {
-    const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+    const hidden = await proveEmulatorHidden(ctx, engine, { project, override, networks: labNetworkNames(model), deadline })
     if (hidden.kind !== 'hidden')
       return { ...fail('health', 'kovo', [], `${redactText(hidden.reason)} ${REBOOT}.${await stop()}`), credentialChecks }
   }

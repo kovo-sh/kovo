@@ -97,12 +97,12 @@ function firebaseLab(t, block = BLOCK) {
       if (args[0] === 'image' && cmd.includes('eclipse-temurin')) return ok('id\n')
       if (cmd.includes('kovo-firestore-emulator-download'))
         return ok(`${JSON.stringify(state.download)}\n`)
-      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,9443]')
+      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,8082,9443]')
       if (args[0] === 'run' && args.at(-1).startsWith('{"host":"kovo-firestore"')) {
         const { ports } = JSON.parse(args.at(-1))
         const answers = ports.map(p => [
           p,
-          p === 9443 || state.open.includes(p) ? 'open' : 'closed',
+          [8080, 9443].includes(p) || state.open.includes(p) ? 'open' : 'closed',
         ])
         return ok(JSON.stringify(Object.fromEntries(answers)))
       }
@@ -469,7 +469,7 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   assert.deepEqual(empties(ready), [])
   assert.ok(readOverride(state.overrides.at(-1)).services['kovo-firestore-emulator'])
   const save = {
-    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8080'],
+    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8082'],
     registered: true,
   }
   assert.deepEqual(state.saves, [save])

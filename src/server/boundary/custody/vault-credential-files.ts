@@ -9,6 +9,7 @@ import {
   SIGN_IN_HEADER_CUSTODY,
 } from './custody-manifest-schema.ts'
 import { issuedHeaderValues } from './vault-header-custody.ts'
+import { frameForGateway } from './lab-gateway.ts'
 import { staticPersonaFrame } from './persona-extra-headers.ts'
 import { loginPersonaFrame } from './vault-login-headers.ts'
 import { withPersonaRoutingHeaders } from './persona-routing-headers.ts'
@@ -383,6 +384,7 @@ export function buildPersonaHeader(
   } else {
     frame = staticPersonaFrame(persona, refreshPersonaSecret(persona))
   }
+  if (frame && persona.labGateway) frame = frameForGateway(frame, persona.labGateway, origin)
   if (frame) frame = withPersonaRoutingHeaders(frame, persona.routingHeaders)
   if (!frame || !Object.keys(frame.headers).length) return null
   return frame.headers

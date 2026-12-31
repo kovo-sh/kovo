@@ -2,7 +2,9 @@
 // app stays as it is: it calls `firestore.googleapis.com`, and the lab leads it here. Two containers:
 //
 //   `kovo-firestore`            Kovo's own strict server (`assets/lab-firestore/`) on Kovo's Node image. It knows the lab's tokens by the
-//                               keys of `kovo-firebase`, whose volume it reads, and answers in the real service's words
+//                               keys of `kovo-firebase`, whose volume it reads, and answers in the real service's words. It has a
+//                               second address, `http://<lab>-firestore:8080`, for plain calls: the lab's gateway
+//                               ({@link firestoreGateway}), where a scan asks. Google's host is never one of the project's addresses
 //   `kovo-firestore-emulator`   Google's emulator, which judges the app's rules and is reached by that server alone
 //
 // The server gives the emulator the rules before it opens its own port, and ends when the emulator does: one that comes back has no
@@ -14,9 +16,11 @@ import { FIRESTORE_HOST, RULES_REFUSED } from '../assets/lab-firestore/names.mjs
 import { ranThrough } from './lab-boot-diagnostics.mjs'
 import { SEED_AGAIN } from './lab-database.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress.mjs'
+import { entryOrigin } from './lab-entry.mjs'
 import { HARDENED, listensOn } from './lab-ext.mjs'
 import {
-  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE,
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_NAME, FIRESTORE_PLAIN_PORT,
+  FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
 import { EMULATOR_ADDRESS, EMULATOR_VOLUMES, emulatorService } from './lab-firestore-emulator.mjs'
 import { emulatorStart, savesItsData } from './lab-firestore-save.mjs'
@@ -53,7 +57,7 @@ export function firestoreFiles({ projectId, firestore }, { cert, key }) {
   /** @type {import('../assets/lab-firestore/server.mjs').Settings} */
   const settings = {
     project: projectId, keysDir: KEYS_DIR, rulesFile: `${TRUST_DIR}/${RULES_FILE}`, rulesName: firestore.rulesFile,
-    emulator: EMULATOR_ADDRESS,
+    emulator: EMULATOR_ADDRESS, plain: { host: '0.0.0.0', port: FIRESTORE_PLAIN_PORT },
     listen: { host: '0.0.0.0', port: FAKE_TLS_PORT, certFile: `${TRUST_DIR}/${certFile}`, keyFile: `${TRUST_DIR}/${keyFile}` },
   }
   return [
@@ -68,8 +72,9 @@ export function firestoreFiles({ projectId, firestore }, { cert, key }) {
 /**
  * Both services as compose runs them, and the volume they need beside the lab's own.
  * @param {FirebaseOn} firebase @param {Record<string, string>} labels change with whatever the server is started from
+ * @param {import('./lab-sign-in-services.mjs').LabNames} lab
  */
-export const firestoreServices = ({ projectId }, labels) => ({
+export const firestoreServices = ({ projectId }, labels, { networks, aliasOf }) => ({
   services: {
     [FIRESTORE_SERVICE]: {
       ...HARDENED,
@@ -84,21 +89,40 @@ export const firestoreServices = ({ projectId }, labels) => ({
         volume: { subpath: posix.join('projects', projectId), nocopy: true },
       }],
       healthcheck: listensOn(FAKE_TLS_PORT),
+      networks: Object.fromEntries(networks.map(key => [key, { aliases: [aliasOf(FIRESTORE_NAME)] }])),
     },
     [FIRESTORE_EMULATOR_SERVICE]: emulatorService(labels, projectId),
   },
   volumes: EMULATOR_VOLUMES,
 })
 
-/** What the ready message says of it. @param {FirebaseOn} firebase */
-export const firestoreNote = ({ firestore }) =>
+/**
+ * The lab's Firestore as an address that a scan tests: with the tokens of the app's own Firebase project alone, and with none of
+ * Kovo's own headers. @param {string} projectId the app's, in Firebase @param {(name: string) => string} aliasOf
+ * @returns {import('./lab-register.mjs').LabGateway}
+ */
+export const firestoreGateway = (projectId, aliasOf) => ({
+  kind: 'gateway',
+  origin: entryOrigin(aliasOf(FIRESTORE_NAME), FIRESTORE_PLAIN_PORT),
+  publicHeaders: [],
+  tokens: { kind: 'audience', audience: projectId },
+  calledAs: {
+    kind: 'other', origin: `https://${FIRESTORE_HOST}`, dataPath: `/v1/projects/${projectId}/databases/(default)/documents`,
+  },
+})
+
+/** What the ready message says of it. @param {FirebaseOn} firebase @param {import('./lab-sign-in-services.mjs').LabGatewayOf} gatewayOf */
+export const firestoreNote = ({ firestore }, gatewayOf) =>
   firestore.kind === 'on'
     ? `. Firestore: ${FIRESTORE_HOST} leads to Google's own emulator behind a strict server of Kovo's, with the rules of ` +
       `${firestore.rulesFile}. ` +
       "The app's server reaches it with Google's libraries (firebase-admin, google-cloud-firestore) and with plain calls " +
       "(firebase/firestore/lite, REST), and so do the app's pages (firebase/firestore), in a browser or built on the server. " +
       'Listening (onSnapshot) works in a browser and on a server. ' +
-      'Kovo saves its data when a boot is done and when the lab stops'
+      'Kovo saves its data when a boot is done and when the lab stops. ' +
+      (gatewayOf === 'supabase'
+        ? 'Firestore is not tested by requests: a scan asks one such address of a lab, and here that is Supabase'
+        : 'A scan tests it by requests, as each test account')
     : ''
 
 /** The mistake in the app's rules, from the log of the server; null when it did not end over that. @param {string[]} logTail */

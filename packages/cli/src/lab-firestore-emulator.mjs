@@ -5,7 +5,7 @@
 //            size and its SHA-256 at every boot and restart (`assets/lab-firestore/fetch-emulator.mjs`). Size and hash are those that
 //            Google publishes for its own tools (`src/emulator/downloadableEmulatorInfo.json` of `firebase-tools`)
 //   java     a pinned image of Eclipse Temurin, which holds nothing of Kovo's or of the app's
-//   apart    it shares the network space of `kovo-firestore` and listens on 127.0.0.1 there. {@link proveEmulatorHidden} proves from
+//   apart    it shares the network space of `kovo-firestore`, listens on 127.0.0.1 there, and on none of that server's ports. {@link proveEmulatorHidden} proves from
 //            each lab network, at every boot and restart, that nothing but that server answers under the name
 //
 // It keeps its data in memory, so what starts it also saves that data when the lab stops (`lab-firestore-save.mjs`).
@@ -14,7 +14,7 @@ import { missingImages, ociArch } from './image-prefetch.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { HARDENED, HELPER_HEALTH_TIMING } from './lab-ext.mjs'
 import {
-  FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE, SHARED_LABEL,
+  FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_PLAIN_PORT, FIRESTORE_SERVICE, SHARED_LABEL,
 } from './lab-firebase-names.mjs'
 import { SAVES_MOUNT, savingEntrypoint } from './lab-firestore-save.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
@@ -46,7 +46,7 @@ const JAVA_WHAT = `the Java that ${WHAT} runs on`
 const FILE_LABEL = `${WHAT} (${Math.round(EMULATOR_FILE.size / 1e6)} MB)`
 
 /** Where the emulator listens, in the network space of `kovo-firestore`: its calls, and its second port for the page of Google's tools. */
-export const EMULATOR_ADDRESS = Object.freeze({ host: '127.0.0.1', port: 8080 })
+export const EMULATOR_ADDRESS = Object.freeze({ host: '127.0.0.1', port: 8082 })
 const WEBSOCKET_PORT = 8081
 const FOLDER = '/emulator'
 /** On the emulator: the file it runs, so that a restart gets the one its boot recorded, also when an updated Kovo knows another. */
@@ -240,13 +240,27 @@ const TRY_SCRIPT = [
 ].join('\n')
 
 /**
+ * The ports of Kovo's server and that of the emulator, in the lab this override starts. A restart runs what its boot recorded, and an
+ * older Kovo gave the emulator the port where plain calls are answered now, and the server none for them.
+ * @param {string} override
+ */
+function recordedPorts(override) {
+  /** @type {string[]} */
+  const command = readOverride(override).services[FIRESTORE_EMULATOR_SERVICE].entrypoint
+  const emulator = Number(command[command.indexOf('--port') + 1])
+  return { emulator, own: emulator === FIRESTORE_PLAIN_PORT ? [FAKE_TLS_PORT] : [FAKE_TLS_PORT, FIRESTORE_PLAIN_PORT] }
+}
+
+/**
  * Prove from a container on each lab network that the server answers there and the emulator behind it does not, on any port that
  * listens beside the server's: the emulator opens more than it says. Whatever is not clear is asked again until the deadline.
  * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
- * @param {{ project: string, networks: string[], deadline: number }} lab `networks`: their names on the engine
+ * @param {{ project: string, override: string, networks: string[], deadline: number }} lab `override`: what the lab was started with;
+ *   `networks`: their names on the engine
  * @returns {Promise<HiddenProof>}
  */
-export async function proveEmulatorHidden(ctx, engine, { project, networks, deadline }) {
+export async function proveEmulatorHidden(ctx, engine, { project, override, networks, deadline }) {
+  const { emulator, own } = recordedPorts(override)
   const unproven = why => ({
     kind: /** @type {const} */ ('unproven'),
     reason: `Kovo could not check that nothing in the lab reaches ${WHAT} past Kovo's own server: ${why}.`,
@@ -258,7 +272,7 @@ export async function proveEmulatorHidden(ctx, engine, { project, networks, dead
     const listed = await engine.docker(['exec', server.id, 'node', '-e', PORTS_SCRIPT])
     const ports = listed.code === 0 ? jsonLine(listed.stdout) : null
     if (!Array.isArray(ports)) return unproven(lastLine(listed))
-    if (![FAKE_TLS_PORT, EMULATOR_ADDRESS.port, WEBSOCKET_PORT].every(port => ports.includes(port)))
+    if (![...own, emulator, WEBSOCKET_PORT].every(port => ports.includes(port)))
       return unproven('it does not listen where Kovo started it')
     if (networks.length === 0) return unproven('the lab has no network')
     for (const network of networks) {
@@ -269,7 +283,7 @@ export async function proveEmulatorHidden(ctx, engine, { project, networks, dead
       ])
       const said = res.code === 0 ? jsonLine(res.stdout) : null
       if (said === null) return unproven(lastLine(res))
-      const others = ports.filter(port => port !== FAKE_TLS_PORT)
+      const others = ports.filter(port => !own.includes(port))
       const open = others.filter(port => said[port] === 'open')
       if (open.length > 0)
         return {
@@ -279,7 +293,7 @@ export async function proveEmulatorHidden(ctx, engine, { project, networks, dead
             'tokens that nobody signed, so every finding about the data of this lab would be worthless. This is not a mistake in ' +
             'the lab file.',
         }
-      if (said[FAKE_TLS_PORT] !== 'open') return unproven(`Kovo's own server does not answer in the lab network ${network}`)
+      if (own.some(port => said[port] !== 'open')) return unproven(`Kovo's own server does not answer in the lab network ${network}`)
       if (others.some(port => said[port] !== 'closed')) return unproven(`a port gave no clear answer in the lab network ${network}`)
     }
     return { kind: 'hidden' }

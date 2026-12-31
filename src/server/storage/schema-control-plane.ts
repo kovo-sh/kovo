@@ -32,7 +32,7 @@ import type {
   FailureTaxonomyBucket,
   HostRegion,
   LabConfig,
-  LabGateway,
+  StoredLabGateway,
   LabSignInProvider,
   LabVendorRoutes,
   OwaspCategory,
@@ -177,7 +177,7 @@ export const projects = sqliteTable(
       .notNull(),
     /** The lab's API gateway `kovo lab boot` registered (`domain/lab-gateway.ts`); `{kind:'none'}` until then. */
     labGateway: text('lab_gateway', { mode: 'json' })
-      .$type<LabGateway>()
+      .$type<StoredLabGateway>()
       .default({ kind: 'none' })
       .notNull(),
     createdAt: integer('created_at').notNull(),

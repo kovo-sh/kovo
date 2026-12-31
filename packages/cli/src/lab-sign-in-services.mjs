@@ -28,9 +28,13 @@ import { programFiles } from './lab-program-files.mjs'
  *   mailed link may lead back; `signIn`: whether the lab has a sign-in provider of its own too
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
+ * @typedef {{ networks: string[], aliasOf: (name: string) => string }} LabNames `networks`: the keys of the lab's networks; `aliasOf`: a
+ *   name that only this lab has (`labAlias`)
+ * @typedef {'none' | 'supabase'} LabGatewayOf which other service of the lab has the one address beside the app's that a scan tests
+ *   (`lab-register.mjs`), if any
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
  *   waitedFor: Record<string, { condition: string }>,
- *   containers: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
+ *   containers: (labels: Record<string, string>, lab: LabNames) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
  *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
  * @typedef {{ name: string, what: string, turnOn: string, failing: string, endsWith: string | null,
  *   mistake: ((logTail: string[], words: { again: string, retry: string }) => string | null) | null }} OwnContainer
@@ -60,8 +64,8 @@ import { programFiles } from './lab-program-files.mjs'
  *   more: { containers: OwnContainer[], volumes: OwnVolume[] },
  *   signInVia: 'form' | 'sso',
  *   accounts: (repo: string) => ServiceAccounts,
- *   refuses: (on: On, model: any) => LabFit,
- *   report: (on: On) => { untested: string[], note: string },
+ *   refuses: (on: On, model: any, aliasOf: LabNames['aliasOf']) => LabFit,
+ *   report: (on: On, gatewayOf: LabGatewayOf) => { untested: string[], note: string },
  * }} SignInService
  *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
  *   `label`: what the messages call it, before the word "service";
@@ -74,7 +78,7 @@ import { programFiles } from './lab-program-files.mjs'
  *   `more`: every container and volume that `beside` may add, whatever the block says;
  *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab;
  *   `accounts`: those of the block that can sign in, none without the block;
- *   `refuses`: a lab file that turns on what the vendor does not do
+ *   `refuses`: a lab file that turns on what the vendor does not do, or gives a service the name of one of the entry's
  */
 /** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
 
@@ -187,9 +191,10 @@ export function withServiceFiles(transparent, services, lab) {
  * Add the services to the `compose up` override. Every service of the lab file waits for them and finds what they have for the app.
  * `egressOverride` puts them on the lab networks and mounts their files.
  * @param {string} aliases the override's services so far, JSON @param {any} model the lab file's normalized model
- * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @returns {string}
+ * @param {ServiceOn[]} services @param {TransparentPlan} transparent {@link withServiceFiles} @param {LabNames['aliasOf']} aliasOf
+ * @returns {string}
  */
-export function withSignInServices(aliases, model, services, transparent) {
+export function withSignInServices(aliases, model, services, transparent, aliasOf) {
   if (services.length === 0) return aliases
   if (transparent.kind !== 'on') throw new Error('the sign-in services of the lab have no files')
   const parsed = JSON.parse(aliases)
@@ -223,7 +228,7 @@ export function withSignInServices(aliases, model, services, transparent) {
     }
     parsed.volumes[entry.volume] = {}
     for (const other of beside) {
-      const more = other.containers(labelsOf(other.service))
+      const more = other.containers(labelsOf(other.service), { networks: Object.keys(model.networks ?? {}), aliasOf })
       Object.assign(composed, more.services)
       Object.assign(parsed.volumes, more.volumes)
     }
@@ -250,11 +255,11 @@ export function recordsSignInServices(override, services) {
 
 /**
  * The services of the lab file that turn on what a vendor does not do, and why the lab does not start with them.
- * @param {ServiceOn[]} services @param {any} model the lab file's normalized model @returns {LabFit}
+ * @param {ServiceOn[]} services @param {any} model the lab file's normalized model @param {LabNames['aliasOf']} aliasOf @returns {LabFit}
  */
-export function checkServicesLab(services, model) {
+export function checkServicesLab(services, model, aliasOf) {
   for (const { entry, on } of services) {
-    const fit = entry.refuses(on, model)
+    const fit = entry.refuses(on, model, aliasOf)
     if (fit.kind === 'refused') return fit
   }
   return { kind: 'fine' }
@@ -262,11 +267,12 @@ export function checkServicesLab(services, model) {
 
 /**
  * The ready message's entries. A host that the lab's own sign-in provider also answers for stands in the entry of that one.
- * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @returns {import('./lab-vendors.mjs').VendorReport[]}
+ * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @param {LabGatewayOf} gatewayOf
+ * @returns {import('./lab-vendors.mjs').VendorReport[]}
  */
-export function serviceReports(services, signInRoutes) {
+export function serviceReports(services, signInRoutes, gatewayOf) {
   return services.map(({ entry, on }) => {
-    const { untested, note } = entry.report(on)
+    const { untested, note } = entry.report(on, gatewayOf)
     const own = entry.routes(on, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
     const routes = own.map(({ host, label }) => `${host} -> Kovo's ${label}`)
     return { vendor: entry.name, use: 'fake', decidedBy: 'kovo', untested, note, routes }

@@ -6,11 +6,19 @@ import { redactText } from './fix-prompt.mjs'
 
 /**
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
- * @typedef {{ kind: 'none' } | { kind: 'gateway', origin: string, publicHeaders: { name: string, value: string }[] }} LabGateway
- *   the lab's second first-party origin (its Supabase gateway), which serves the app's API and no page, and the header lines
- *   every signed-out visitor sends it (`src/domain/lab-gateway.ts`)
- * @typedef {{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }} LabRegistration
+ * @typedef {{ kind: 'none' } | { kind: 'gateway', origin: string, publicHeaders: { name: string, value: string }[],
+ *     tokens: { kind: 'as_sent' } | { kind: 'audience', audience: string },
+ *     calledAs: { kind: 'itself' } | { kind: 'other', origin: string, dataPath: string } }} LabGateway
+ *   the lab's second first-party origin (its Supabase gateway, or its Firestore), which serves the app's API and no page, the header
+ *   lines every signed-out visitor sends it, whose tokens go there, and under which address the pages call it
+ *   (`src/domain/lab-gateway.ts`)
+ * @typedef {{ kind: 'none' } | { kind: 'removed', origin: string }} OldGateway the address an earlier boot had put into the project
+ *   and this one took out
+ * @typedef {{ kind: 'registered', projectId: string, oldGateway: OldGateway } | { kind: 'failed', reason: string }} LabRegistration
  */
+
+/** How the project says that a boot put an address there. */
+const BY_BOOT = 'kovo lab boot'
 
 /** Project ids become a path under the server data volume: never anything but one plain path segment. */
 export const isProjectId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)
@@ -43,7 +51,7 @@ export function seededLabProject(projects, origin) {
 export async function registerLabProject(rpc, knownId, origin, repoName, gateway) {
   const alsoOwn = gateway.kind === 'gateway' ? [gateway.origin] : []
   const own = (projectId, asset) =>
-    rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: 'kovo lab boot', thirdParty: false })
+    rpc('addProjectAsset', { requestId: randomUUID(), projectId, origin: asset, source: BY_BOOT, thirdParty: false })
   const registerGateway = projectId => rpc('registerLabGateway', { requestId: randomUUID(), projectId, gateway })
   try {
     const ws = await rpc('workspaceData', undefined)
@@ -54,9 +62,12 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
       const detail = await rpc('projectData', { projectId: existing })
       const known = (detail?.assets ?? []).map(a => a?.origin)
       for (const asset of [origin, ...alsoOwn].filter(o => !known.includes(o))) await own(existing, asset)
+      const old = detail?.project?.labGateway
+      // The address goes first: a boot that breaks off between the two finds it again by what is still registered.
+      const oldGateway = await withoutOldGateway(rpc, existing, detail, [origin, ...alsoOwn])
       // A lab that no longer runs a gateway forgets the last boot's.
-      if (gateway.kind === 'gateway' || detail?.project?.labGateway?.kind === 'gateway') await registerGateway(existing)
-      return { kind: 'registered', projectId: existing }
+      if (gateway.kind === 'gateway' || old?.kind === 'gateway') await registerGateway(existing)
+      return { kind: 'registered', projectId: existing, oldGateway }
     }
     const project = await rpc('createProject', {
       requestId: randomUUID(),
@@ -67,7 +78,7 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
     if (!isProjectId(project?.id)) return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
     for (const asset of alsoOwn) await own(project.id, asset)
     if (gateway.kind === 'gateway') await registerGateway(project.id)
-    return { kind: 'registered', projectId: project.id }
+    return { kind: 'registered', projectId: project.id, oldGateway: { kind: 'none' } }
   } catch (error) {
     const line =
       String(error?.message ?? error)
@@ -78,4 +89,19 @@ export async function registerLabProject(rpc, knownId, origin, repoName, gateway
       reason: `The Kovo server refused the lab project: ${redactText(line.trim(), { max: 300 })}`,
     }
   }
+}
+
+/**
+ * Take the address of the gateway before out of the project when the lab has another one now, or none: nothing answers there any more.
+ * One that somebody else put into the project stays.
+ * @param {LabRpc} rpc @param {string} projectId @param {any} detail `projectData` @param {string[]} own the lab's addresses now
+ * @returns {Promise<OldGateway>}
+ */
+async function withoutOldGateway(rpc, projectId, detail, own) {
+  const old = detail?.project?.labGateway
+  if (old?.kind !== 'gateway' || own.includes(old.origin)) return { kind: 'none' }
+  const asset = (detail.assets ?? []).find(a => a?.origin === old.origin && a.source === BY_BOOT)
+  if (asset === undefined) return { kind: 'none' }
+  await rpc('removeProjectAsset', { requestId: randomUUID(), projectId, assetId: asset.id })
+  return { kind: 'removed', origin: old.origin }
 }

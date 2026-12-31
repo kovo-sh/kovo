@@ -3,6 +3,8 @@
  * takes its session from here, and a page that stays open is read again like that whenever its session has to be renewed
  * (`signed-in-page.ts`).
  */
+import type { LabGateway } from '../../../domain.ts'
+import { gatewayTokenOf } from '../custody/lab-gateway.ts'
 import type { MintedPersonaSession, PersonaCookieRecord } from '../custody/vault.ts'
 import type { ObservedCustodyManifest, PlaywrightStorageState } from '../custody/vault-types.ts'
 import { bearerOf, decodeJwtClaims } from './auth-credential-codec.ts'
@@ -30,8 +32,33 @@ export interface SignedInBrowser {
   readonly writes: Pick<SignInCustodyGate, 'serviceTokens'>
   readonly targetOrigin: string
   readonly allowlist: readonly string[]
+  /** The gateway of the account's lab: it says which tokens go there. */
+  readonly gateway: LabGateway
   /** The origin whose credentials lead the session. */
   readonly fallbackOrigin: string
+}
+
+type Bearers = ReturnType<typeof selectLoginWireTruthBearers>
+
+/**
+ * `bearers` with the one that goes to a gateway for the tokens of one audience: of all that the pages sent, keep now, or got from
+ * the app's own sign-in service. The app may have made cookies of it, and then no page ever sends it.
+ */
+function withGatewayBearer(
+  { gateway, allowlist, observer, writes }: SignedInBrowser,
+  bearers: Bearers,
+  stored: StoredByPages,
+): Bearers {
+  const found = gatewayTokenOf(gateway, allowlist, [
+    ...observer.snapshot().interceptedBearers,
+    ...writes.serviceTokens(),
+    ...stored.tokens.map(({ value }) => value),
+  ])
+  if (found.kind === 'none') return bearers
+  const byOrigin = new Map(bearers.byOrigin)
+  if (found.token === null) byOrigin.delete(found.origin)
+  else byOrigin.set(found.origin, found.token)
+  return { primary: bearers.primary, byOrigin }
 }
 
 interface StoredByPages {
@@ -54,15 +81,12 @@ interface FoundAfterSignIn {
 
 /** `provenOrigins`: those whose token headers the wire proved. */
 export async function readSignedIn(
-  {
-    holdings,
-    observer,
-    targetOrigin,
-  }: SignedInBrowser & {
+  from: SignedInBrowser & {
     readonly observer: Pick<AuthWireObserver, 'settleCustody'>
   },
   provenOrigins: ReadonlySet<string>,
 ): Promise<FoundAfterSignIn> {
+  const { holdings, observer, targetOrigin } = from
   // Every in-scope origin's own storage: its tokens are candidates for that origin only, below what the wire showed.
   const stored = await holdings.storage()
   const capture = await observer.settleCustody()
@@ -72,7 +96,11 @@ export async function readSignedIn(
     selectLoginWireTruthBearers(targetOrigin, wireBearers, tokens)
   return {
     ...{ stored, capture, interceptedBearers },
-    bearers: bearersWith(stored.tokens.filter(({ origin }) => !provenOrigins.has(origin))),
+    bearers: withGatewayBearer(
+      from,
+      bearersWith(stored.tokens.filter(({ origin }) => !provenOrigins.has(origin))),
+      stored,
+    ),
     sentBearer: bearersWith([]).primary !== null,
   }
 }
@@ -110,11 +138,11 @@ export function heldAfter(
 /** The session that `held` is. */
 export function sessionHeld(from: SignedInBrowser, held: HeldSession): MintedPersonaSession {
   const { settled, stored, bearers, cookies, exchanges, custodyManifest } = held
-  const { allowlist, fallbackOrigin } = from
+  const { allowlist, gateway, fallbackOrigin } = from
   return browserLoginSession({
     // The bearers are bound into the headers, and the next reading starts from the headers without them.
     settled: { ...settled, headersByOrigin: structuredClone(settled.headersByOrigin) },
-    ...{ bearers, cookies, exchanges, custodyManifest, allowlist, fallbackOrigin },
+    ...{ bearers, cookies, exchanges, custodyManifest, allowlist, gateway, fallbackOrigin },
     storageTokens: stored.tokens.map(({ value }) => value),
     storageByOrigin: storageByOriginInScope(stored.state, allowlist),
     interceptedBearers: from.observer.snapshot().interceptedBearers,
@@ -167,7 +195,10 @@ export class SignedInSession {
     this.#from = from
     const { bearers, exchanges } = held
     const { primary } = bearers
-    this.#bearerIsFor = primary === null ? [] : originsOfBearer(primary, from.allowlist, exchanges)
+    this.#bearerIsFor =
+      primary === null
+        ? []
+        : originsOfBearer(primary, from.allowlist, exchanges, from.gateway)
     // From here on the answers of the sign-in are not needed any more.
     this.#held = { ...held, exchanges: [] }
     this.#noteWhereKept(bearers.byOrigin, this.#places(held.cookies, held.stored.tokens))
@@ -200,8 +231,8 @@ export class SignedInSession {
     if (primary !== null && cookies.length === 0)
       for (const origin of this.#bearerIsFor)
         if (!byOrigin.has(origin)) byOrigin.set(origin, primary)
-    const bearers = { primary, byOrigin }
-    const ends = endOf([...byOrigin.values(), ...cookies.map(({ value }) => value)], Date.now())
+    const bearers = withGatewayBearer(this.#from, { primary, byOrigin }, stored)
+    const ends = endOf([...bearers.byOrigin.values(), ...cookies.map(({ value }) => value)], Date.now())
     const { expRefresh: _over, ...manifest } = custodyManifest
     this.#held = {
       ...{ settled, stored, bearers, cookies, exchanges: [] },
