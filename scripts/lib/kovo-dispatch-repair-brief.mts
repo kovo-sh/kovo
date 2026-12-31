@@ -360,7 +360,10 @@ export async function planAutoSalvage(
   if (taken.length) return refuse(AUTO_SALVAGE_REFUSAL.leasedElsewhere, taken)
   const listed = failingCasesFromGateLog(log)
   const cases = Object.fromEntries(files.map(f => [f, listed.get(f)?.cases ?? []]))
-  return { kind: 'salvage', lease: { files, cases, tail: salvageTail(log, files), check: failure.kind } }
+  return {
+    kind: 'salvage',
+    lease: { files, cases, tail: salvageTail(log, files), check: failure.kind },
+  }
 }
 
 /** One `[kovo-dispatch] AUTO_SALVAGE_*` log line for `stream`. */

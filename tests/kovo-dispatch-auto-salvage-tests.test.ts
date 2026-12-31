@@ -14,7 +14,10 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planAutoSalvage, type LeaseHolders } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
-import { liveLeaseHolders, settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import {
+  liveLeaseHolders,
+  settleAndRepairRows,
+} from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 import {
   DAG_EARLY_FAILURES_FILE,
   afterBranchWaiters,
@@ -122,7 +125,11 @@ async function salvage(
       runAutoRepair(r, {
         attempts,
         // A conflicted rebase is a worker repair for every verdict (a clean one re-merges a conflict bounce unchanged).
-        rebase: async () => ({ ok: false, conflict: true, note: 'conflicts in: scripts/widget.mts' }),
+        rebase: async () => ({
+          ok: false,
+          conflict: true,
+          note: 'conflicts in: scripts/widget.mts',
+        }),
         remerge: async () => assert.fail('a conflicted rebase never re-merges'),
         redispatch: async (_r: unknown, prompt: string, k: number) => {
           briefs.push(prompt)
@@ -224,9 +231,7 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
     liveDagRun(state, [{ stream: 's', lease: ['tests/**'] }])
     const row = bouncedRow(state, gateLog(...failBlock(MTS, ['shape keeps ids'])))
     const { said, briefs, rows } = await salvage(row, env)
-    assert.deepEqual(salvageLines(said), [
-      `[kovo-dispatch] AUTO_SALVAGE_TESTS job=s files=${MTS}`,
-    ])
+    assert.deepEqual(salvageLines(said), [`[kovo-dispatch] AUTO_SALVAGE_TESTS job=s files=${MTS}`])
     assert.equal(rows[0]!.exit, 0)
     assert.equal(briefs.length, 1, 'a fast-test salvage is a worker repair, never a bare re-merge')
     assert.match(briefs[0]!, /first-failing-test: tests\/widget-shape\.test\.mts/)
@@ -566,10 +571,7 @@ describe('every repair attempt gets the salvage of its own failure', () => {
       { failing: [MTS], earlier: [] },
       { failing: [TS], earlier: [MTS] },
     ])
-    assert.deepEqual(salvageLines(said), [
-      line(TESTS, `files=${MTS}`),
-      line(TESTS, `files=${TS}`),
-    ])
+    assert.deepEqual(salvageLines(said), [line(TESTS, `files=${MTS}`), line(TESTS, `files=${TS}`)])
     for (const brief of briefs) {
       assert.match(brief, /The merge gate failed ONLY in these/)
       assert.equal(brief.match(/\b(?:edit only|may edit exactly)\b/gi)?.length, 1, brief)
