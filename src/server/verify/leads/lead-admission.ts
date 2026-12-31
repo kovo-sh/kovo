@@ -84,6 +84,7 @@ import {
   restWitnessArgsKeyOf,
   servesAnonymously,
   servesProbeAnonymously,
+  servesWithoutCredential,
   type ProbedObject,
 } from '../policy-corroboration/wire-facts.ts'
 import { exactTargetOf, type ExactTarget } from '../policy-corroboration/exact-target.ts'
@@ -312,7 +313,7 @@ interface BoundRowSummary {
   readonly holdsLeads: LeadHoldReach
   /** The probe's exact request target (`exactTargetKey`). */
   readonly probeTarget: string
-  /** Every sealed anonymous fact of the capsule served substantive data (`servesAnonymously`), by exact target. */
+  /** Every sealed anonymous fact of the capsule served substantive data (`servesWithoutCredential`), by exact target. */
   readonly anonServedTargets: readonly AnonServe[]
   /** Anonymous exchanges whose serve never reached this probe's own calls (`servesProbeAnonymously` scoped them out). */
   readonly anonScopedOut: readonly string[]
@@ -479,9 +480,9 @@ function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
     isAccessControl: isAccessControlCapsule(s),
     holdsLeads: leadHoldOf(s, refutes, stageE),
     probeTarget: exactTargetKey(op, probe.path),
-    // Any sealed anonymous serve in the capsule marks its own exact target public, whichever operation it probed.
+    // Any sealed credential-free serve in the capsule marks its own exact target public, whichever operation it probed.
     anonServedTargets: s.facts.flatMap(f => {
-      if (!isAnonymousKisFact(s, f) || !servesAnonymously(f)) return []
+      if (!servesWithoutCredential(s, f)) return []
       const fop = f === probe || sameOp.includes(f) ? op : operationOf(f, s)
       if (fop === null) return []
       const target = exactTargetKey(fop, f.path)
