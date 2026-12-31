@@ -40,6 +40,7 @@ import {
   readSessionFileState,
 } from './vault-credential-files.ts'
 import { bundleSecrets, createSecretNeedleBuilder } from './vault-secret-needles.ts'
+import { withPublicClientKeysLabeled } from './declared-client-keys.ts'
 import { mergeEditedLoginConfig } from './vault-login-config-merge.ts'
 import { assertRefreshUrlInScope } from './vault-refresh-url.ts'
 import { readRetiredPersonaNeedles, removeRetiredPersonaNeedles, writeRetiredPersonaNeedles } from './vault-retired-needles.ts'
@@ -757,7 +758,7 @@ export function buildPersonaSecretNeedles(
       refreshFromDisk: options.refreshFromDisk,
     })
   }
-  return builder.build()
+  return withPublicClientKeysLabeled(builder.build(), resolved.values())
 }
 
 export function personaSecrets(resolved: ReadonlyMap<string, ResolvedPersona>): NamedSecret[] {
