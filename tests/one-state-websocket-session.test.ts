@@ -46,6 +46,7 @@ async function open(t: TestContext): Promise<{ session: WebSocketSession; peer: 
     )
     upgraded.resolve(socket)
   })
+  t.after(() => server.closeAllConnections())
   const handle = await listenDisposable(t, server)
   const session = await WebSocketSession.connect(
     new URL(`${handle.origin}/socket`),
@@ -73,17 +74,21 @@ async function deliver(session: WebSocketSession, peer: Socket, ...frames: Buffe
 
 const codeOf = (err: Error | undefined): unknown => (err as NodeJS.ErrnoException | undefined)?.code
 
-test('a close frame, then a reset: both are reported and the read ends without an error', TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  await deliver(session, peer, closeFrame(4001, 'bye'))
-  assert.equal(session.isOpen, false)
-  assert.equal(session.socketError, undefined)
-  peer.resetAndDestroy()
-  await until(() => session.socketError !== undefined, t)
-  assert.equal(codeOf(session.socketError), 'ECONNRESET')
-  assert.deepEqual(session.closeInfo, { code: 4001, reason: 'bye' })
-  assert.equal(await session.nextMessage(50), null)
-})
+test(
+  'a close frame, then a reset: both are reported and the read ends without an error',
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    await deliver(session, peer, closeFrame(4001, 'bye'))
+    assert.equal(session.isOpen, false)
+    assert.equal(session.socketError, undefined)
+    peer.resetAndDestroy()
+    await until(() => session.socketError !== undefined, t)
+    assert.equal(codeOf(session.socketError), 'ECONNRESET')
+    assert.deepEqual(session.closeInfo, { code: 4001, reason: 'bye' })
+    assert.equal(await session.nextMessage(50), null)
+  },
+)
 
 test('a reset wakes the waiting read, which ends without an error', TEST_OPTS, async t => {
   const { session, peer } = await open(t)
@@ -94,35 +99,43 @@ test('a reset wakes the waiting read, which ends without an error', TEST_OPTS, a
   assert.deepEqual(session.closeInfo, { code: null, reason: null })
 })
 
-test('a close frame, then a frame over the budget: the read rejects and the close frame stays', TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  await deliver(session, peer, frame(TEXT, 'unread'), closeFrame(4002, 'done'))
-  assert.equal(session.undeliveredBytes, 0)
-  peer.write(overBudget)
-  await until(() => session.undeliveredBytes > 0, t)
-  assert.equal(session.undeliveredBytes, 'unread'.length + 0x0800)
-  assert.deepEqual(session.closeInfo, { code: 4002, reason: 'done' })
-  assert.equal(session.socketError, undefined)
-  await assert.rejects(session.nextMessage(50), { name: 'WebSocketBudgetError' })
-})
+test(
+  'a close frame, then a frame over the budget: the read rejects and the close frame stays',
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    await deliver(session, peer, frame(TEXT, 'unread'), closeFrame(4002, 'done'))
+    assert.equal(session.undeliveredBytes, 0)
+    peer.write(overBudget)
+    await until(() => session.undeliveredBytes > 0, t)
+    assert.equal(session.undeliveredBytes, 'unread'.length + 0x0800)
+    assert.deepEqual(session.closeInfo, { code: 4002, reason: 'done' })
+    assert.equal(session.socketError, undefined)
+    await assert.rejects(session.nextMessage(50), { name: 'WebSocketBudgetError' })
+  },
+)
 
-test('a message in the chunk of a close frame reaches only a read that was waiting', TEST_OPTS, async t => {
-  const waiting = await open(t)
-  const read = waiting.session.nextMessage(4_000)
-  waiting.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
-  assert.equal((await read)?.text, 'late')
+test(
+  'a message in the chunk of a close frame reaches only a read that was waiting',
+  TEST_OPTS,
+  async t => {
+    const waiting = await open(t)
+    const read = waiting.session.nextMessage(4_000)
+    waiting.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
+    assert.equal((await read)?.text, 'late')
 
-  const idle = await open(t)
-  idle.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
-  await until(() => !idle.session.isOpen, t)
-  assert.equal(await idle.session.nextMessage(50), null)
-  // Later bytes are still read, and a second close frame replaces the first.
-  idle.peer.write(closeFrame(4004, 'second'))
-  await until(() => idle.session.closeInfo.code === 4004, t)
-  assert.deepEqual(idle.session.closeInfo, { code: 4004, reason: 'second' })
-  assert.equal((await idle.session.nextMessage(50))?.text, 'late')
-  assert.equal(await idle.session.nextMessage(50), null)
-})
+    const idle = await open(t)
+    idle.peer.write(Buffer.concat([closeFrame(4003, 'first'), frame(TEXT, 'late')]))
+    await until(() => !idle.session.isOpen, t)
+    assert.equal(await idle.session.nextMessage(50), null)
+    // Later bytes are still read, and a second close frame replaces the first.
+    idle.peer.write(closeFrame(4004, 'second'))
+    await until(() => idle.session.closeInfo.code === 4004, t)
+    assert.deepEqual(idle.session.closeInfo, { code: 4004, reason: 'second' })
+    assert.equal((await idle.session.nextMessage(50))?.text, 'late')
+    assert.equal(await idle.session.nextMessage(50), null)
+  },
+)
 
 test('a reset, then a violation read from the queue: both are reported', TEST_OPTS, async t => {
   const { session, peer } = await open(t)
@@ -134,38 +147,46 @@ test('a reset, then a violation read from the queue: both are reported', TEST_OP
   await assert.rejects(session.nextFrame(50), OUT_OF_SEQUENCE)
 })
 
-test('a violation, then a socket error: both are reported and the violation stays the failure', TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  peer.pause()
-  // Unread by the server, so the client's half stays open after the server ended its own.
-  await session.sendBinary(Buffer.alloc(32 * 1024 * 1024))
-  await deliver(session, peer, frame(CONTINUATION, 'orphan'))
-  peer.end()
-  // A write behind the server's end destroys the socket at once and emits its error only after this turn's promises.
-  while (session.isOpen) {
-    t.signal.throwIfAborted()
-    await turn()
-    await session.sendText('x')
-  }
-  const failed = await session.nextMessage(50).catch((err: unknown) => err)
-  assert.equal(session.socketError, undefined, 'the violation came first')
-  await until(() => session.socketError !== undefined, t)
-  assert.equal(codeOf(session.socketError), 'EPIPE')
-  assert.match(String(failed), OUT_OF_SEQUENCE)
-  await assert.rejects(session.nextFrame(50), err => err === failed)
-})
+test(
+  'a violation, then a socket error: both are reported and the violation stays the failure',
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    peer.pause()
+    // Unread by the server, so the client's half stays open after the server ended its own.
+    await session.sendBinary(Buffer.alloc(32 * 1024 * 1024))
+    await deliver(session, peer, frame(CONTINUATION, 'orphan'))
+    peer.end()
+    // A write behind the server's end destroys the socket at once and emits its error only after this turn's promises.
+    while (session.isOpen) {
+      t.signal.throwIfAborted()
+      await turn()
+      await session.sendText('x')
+    }
+    const failed = await session.nextMessage(50).catch((err: unknown) => err)
+    assert.equal(session.socketError, undefined, 'the violation came first')
+    await until(() => session.socketError !== undefined, t)
+    assert.equal(codeOf(session.socketError), 'EPIPE')
+    assert.match(String(failed), OUT_OF_SEQUENCE)
+    await assert.rejects(session.nextFrame(50), err => err === failed)
+  },
+)
 
-test("the client's own close: received messages stay readable, and a violation among them still fails", TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  await deliver(session, peer, frame(TEXT, 'kept'), frame(CONTINUATION, 'orphan'))
-  session.close()
-  assert.equal(session.isOpen, false)
-  assert.equal((await session.nextMessage(50))?.text, 'kept')
-  await assert.rejects(session.nextMessage(50), OUT_OF_SEQUENCE)
-  assert.deepEqual(session.closeInfo, { code: null, reason: null })
-  assert.equal(session.socketError, undefined)
-  await assert.rejects(session.sendText('x'), /session is closed/)
-})
+test(
+  "the client's own close: received messages stay readable, and a violation among them still fails",
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    await deliver(session, peer, frame(TEXT, 'kept'), frame(CONTINUATION, 'orphan'))
+    session.close()
+    assert.equal(session.isOpen, false)
+    assert.equal((await session.nextMessage(50))?.text, 'kept')
+    await assert.rejects(session.nextMessage(50), OUT_OF_SEQUENCE)
+    assert.deepEqual(session.closeInfo, { code: null, reason: null })
+    assert.equal(session.socketError, undefined)
+    await assert.rejects(session.sendText('x'), /session is closed/)
+  },
+)
 
 test("the client's own close ends a waiting read", TEST_OPTS, async t => {
   const { session } = await open(t)
@@ -175,16 +196,20 @@ test("the client's own close ends a waiting read", TEST_OPTS, async t => {
   assert.equal(session.socketError, undefined)
 })
 
-test('a read that times out inside a message leaves its fragments to the next read', TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  await deliver(session, peer, frame(0x2, 'one-', false))
-  assert.equal(await session.nextMessage(20), null)
-  peer.write(Buffer.concat([frame(CONTINUATION, 'two'), closeFrame(1000, '')]))
-  await until(() => !session.isOpen, t)
-  const message = await session.nextMessage(50)
-  assert.deepEqual([message?.opcode, message?.text], ['binary', 'one-two'])
-  assert.equal(await session.nextMessage(50), null)
-})
+test(
+  'a read that times out inside a message leaves its fragments to the next read',
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    await deliver(session, peer, frame(0x2, 'one-', false))
+    assert.equal(await session.nextMessage(20), null)
+    peer.write(Buffer.concat([frame(CONTINUATION, 'two'), closeFrame(1000, '')]))
+    await until(() => !session.isOpen, t)
+    const message = await session.nextMessage(50)
+    assert.deepEqual([message?.opcode, message?.text], ['binary', 'one-two'])
+    assert.equal(await session.nextMessage(50), null)
+  },
+)
 
 test('fragments count against the budget until their message is whole', TEST_OPTS, async t => {
   const { session, peer } = await open(t)
@@ -207,19 +232,23 @@ test('fragments count against the budget until their message is whole', TEST_OPT
   await assert.rejects(session.nextMessage(50), { name: 'WebSocketBudgetError' })
 })
 
-test('a new message inside an open one fails the session once, and what was received stays readable', TEST_OPTS, async t => {
-  const { session, peer } = await open(t)
-  await deliver(
-    session,
-    peer,
-    ...[frame(TEXT, 'one-', false), frame(TEXT, 'intruder'), frame(CONTINUATION, 'two')],
-    frame(CONTINUATION, 'orphan'),
-  )
-  const failed = await session.nextMessage(50).catch((err: unknown) => err)
-  assert.match(String(failed), OUT_OF_SEQUENCE)
-  assert.equal(session.isOpen, false)
-  assert.equal((await session.nextMessage(50))?.text, 'one-two')
-  // The second violation reports the first one's error.
-  await assert.rejects(session.nextMessage(50), err => err === failed)
-  await assert.rejects(session.nextMessage(50), err => err === failed)
-})
+test(
+  'a new message inside an open one fails the session once, and what was received stays readable',
+  TEST_OPTS,
+  async t => {
+    const { session, peer } = await open(t)
+    await deliver(
+      session,
+      peer,
+      ...[frame(TEXT, 'one-', false), frame(TEXT, 'intruder'), frame(CONTINUATION, 'two')],
+      frame(CONTINUATION, 'orphan'),
+    )
+    const failed = await session.nextMessage(50).catch((err: unknown) => err)
+    assert.match(String(failed), OUT_OF_SEQUENCE)
+    assert.equal(session.isOpen, false)
+    assert.equal((await session.nextMessage(50))?.text, 'one-two')
+    // The second violation reports the first one's error.
+    await assert.rejects(session.nextMessage(50), err => err === failed)
+    await assert.rejects(session.nextMessage(50), err => err === failed)
+  },
+)
