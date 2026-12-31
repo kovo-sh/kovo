@@ -17,6 +17,7 @@
  * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
  * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). The mint requires the finding.
  */
+import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { FactCheckWatch } from '../../observability/post-loop-verdict-records.ts'
 import type { CaseBody, CaseSlot } from './blindness.ts'
@@ -29,6 +30,7 @@ import {
   type DefenseCaseDoc,
 } from './case-file.ts'
 import type { CaseForkLabel } from './case-fork-label.ts'
+import { SENSITIVE_CLAIM_QUESTION, SENSITIVE_QUOTE_KEY } from './effect-data-class.ts'
 import {
   FACT_CHECK_READ_TOOLS,
   numberedLinesOf,
@@ -139,12 +141,15 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly review: SpanClaimReview
   readonly violationCase: string
   readonly steelmanDefense: string
+  /** `sensitive` alone is asked about (`SENSITIVE_CLAIM_QUESTION`), and the answer withholds no verdict. */
+  readonly effectDataClass: EffectDataClass
   readonly citedSpans: readonly SpanClaimSpan[]
 }
 
 /** The check's settled report: only `consistent` lets a verdict be minted. */
 export type SpanClaimFinding =
-  | { readonly kind: 'consistent' }
+  /** `sensitiveQuote`: the line it copied out for a `sensitive` claim, unchecked until `attestedDataClassOf`. */
+  | { readonly kind: 'consistent'; readonly sensitiveQuote?: string }
   /**
    * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
    * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
@@ -241,9 +246,10 @@ const listOf = (description: string, fields: Readonly<Record<string, string>>) =
 const variantOf = (
   verdict: SpanClaimVerdict,
   carries: Readonly<Record<string, ReturnType<typeof listOf>>>,
+  mayAdd: Readonly<Record<string, { readonly type: 'string'; readonly description: string }>> = {},
 ) => ({
   type: 'object',
-  properties: { verdict: { type: 'string', enum: [verdict] }, ...carries },
+  properties: { verdict: { type: 'string', enum: [verdict] }, ...carries, ...mayAdd },
   required: ['verdict', ...Object.keys(carries)],
   additionalProperties: false,
 })
@@ -252,40 +258,59 @@ const variantOf = (
  * Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). The arguments are
  * one union tagged by `verdict`: only `contradicted` can list contradictions, and it lists at least one.
  */
-export const SPAN_CLAIM_TOOL = Object.freeze({
-  name: SPAN_CLAIM_TOOL_NAME,
-  description:
-    'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
-    'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
-  parameters: {
-    type: 'object',
-    // The root names the tag as well: without it the live model sometimes filed an empty object.
-    properties: { verdict: { type: 'string', enum: [...VERDICTS] } },
-    required: ['verdict'],
-    anyOf: [
-      variantOf('consistent', {}),
-      variantOf('contradicted', {
-        contradictions: listOf('Every factual contradiction, one entry each.', {
-          claim: 'The claim, quoted.',
-          opposingQuote: 'The exact bytes of the cited line or the PROBE that refute it.',
-          line: 'Where that quote stands: path:line of a cited line, or the exchangeId or field of the PROBE.',
-        }),
-      }),
-      variantOf('not_established', {
-        unestablished: listOf(
-          'Every claim the evidence neither shows nor refutes, one entry each.',
-          {
+const spanClaimToolOf = (consistentMayAdd: Parameters<typeof variantOf>[2]) =>
+  Object.freeze({
+    name: SPAN_CLAIM_TOOL_NAME,
+    description:
+      'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
+      'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
+    parameters: {
+      type: 'object',
+      // The root names the tag as well: without it the live model sometimes filed an empty object.
+      properties: { verdict: { type: 'string', enum: [...VERDICTS] } },
+      required: ['verdict'],
+      anyOf: [
+        variantOf('consistent', {}, consistentMayAdd),
+        variantOf('contradicted', {
+          contradictions: listOf('Every factual contradiction, one entry each.', {
             claim: 'The claim, quoted.',
-            evidence: 'What is missing.',
-          },
-        ),
-      }),
-    ],
-  },
-})
+            opposingQuote: 'The exact bytes of the cited line or the PROBE that refute it.',
+            line: 'Where that quote stands: path:line of a cited line, or the exchangeId or field of the PROBE.',
+          }),
+        }),
+        variantOf('not_established', {
+          unestablished: listOf(
+            'Every claim the evidence neither shows nor refutes, one entry each.',
+            {
+              claim: 'The claim, quoted.',
+              evidence: 'What is missing.',
+            },
+          ),
+        }),
+      ],
+    },
+  })
+
+export const SPAN_CLAIM_TOOL = spanClaimToolOf({})
 
 /** Every tool the check is offered. */
 export const SPAN_CLAIM_TOOLS = [SPAN_CLAIM_TOOL, ...FACT_CHECK_READ_TOOLS] as const
+export type SpanClaimTools = typeof SPAN_CLAIM_TOOLS
+
+const SENSITIVE_CLAIM_TOOLS: SpanClaimTools = [
+  spanClaimToolOf({
+    [SENSITIVE_QUOTE_KEY]: {
+      type: 'string',
+      description:
+        'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
+    },
+  }),
+  ...FACT_CHECK_READ_TOOLS,
+]
+
+/** The tools of one check: only a `sensitive` claim lets a consistent report add its quote. */
+export const spanClaimToolsOf = (claimed: EffectDataClass): SpanClaimTools =>
+  claimed === 'sensitive' ? SENSITIVE_CLAIM_TOOLS : SPAN_CLAIM_TOOLS
 
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
 const PROBE_GUIDE = `\
@@ -473,11 +498,11 @@ ${REPORT_RULE}`
  * run timeline records it with the prompt).
  */
 function fittedProbeOf(
-  { review, violationCase, steelmanDefense }: SpanClaimCheckInput,
+  { review, violationCase, steelmanDefense, effectDataClass }: SpanClaimCheckInput,
   rest: string,
   projection: ProbeProjection,
 ): FittedProbe {
-  const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(SPAN_CLAIM_TOOLS), rest]
+  const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(spanClaimToolsOf(effectDataClass)), rest]
   const otherBytes = others.reduce((bytes, text) => bytes + requestBytesOf(text), 0)
   return fitProbe(review.probe, otherBytes, [violationCase, steelmanDefense], projection)
 }
@@ -519,6 +544,9 @@ export function spanClaimPromptOf(
     `executedBranchPolicy: ${input.executedBranchPolicy}`,
     `restrictionBasis: ${input.restrictionBasis}`,
     `requirementBasis: ${input.requirementBasis}`,
+    ...(input.effectDataClass === 'sensitive'
+      ? ['effectDataClass: sensitive', '', SENSITIVE_CLAIM_QUESTION]
+      : []),
     '',
     'CITED SPANS',
     ...(input.citedSpans.some(s => s.text.includes(STRING_LITERAL_MARK))
@@ -580,7 +608,13 @@ export function decodeSpanClaimReport(
   const undecoded = (detail: string): SpanClaimFinding => ({ kind: 'decode_failed', detail })
   const parsed = parseReport(rawArguments)
   if (parsed.kind === 'unreadable') return undecoded(parsed.detail)
-  const { verdict, contradictions = [], unestablished = [], ...unexpected } = parsed.raw
+  const {
+    [SENSITIVE_QUOTE_KEY]: quoted,
+    verdict,
+    contradictions = [],
+    unestablished = [],
+    ...unexpected
+  } = parsed.raw
   if (verdict === 'contradicted' || listsEntries(contradictions)) {
     if (isEmptyList(contradictions))
       return undecoded(`verdict contradicted lists no contradiction: ${QUOTE_SOURCE_RULE}`)
@@ -611,5 +645,9 @@ export function decodeSpanClaimReport(
     const lines = open.map(e => `${e.claim.trim()} -> ${e.evidence.trim()}`)
     return { kind: 'not_established', detail: lines.join('; ') || '(no detail)' }
   }
-  return verdict === 'consistent' ? { kind: 'consistent' } : undecoded(`verdict ${String(verdict)}`)
+  if (verdict !== 'consistent') return undecoded(`verdict ${String(verdict)}`)
+  // Whatever stands there, it only rates impact: it never costs the report its verdict.
+  return typeof quoted === 'string'
+    ? { kind: 'consistent', sensitiveQuote: quoted }
+    : { kind: 'consistent' }
 }

@@ -15,9 +15,11 @@
  */
 import { LIVE_VERIFIED_EXPORTED_TIER } from '../../../lead.ts'
 import type { PolicyCorroboratedVerdict } from '../../../shared/brands.ts'
+import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { CasePreWriteOwner } from './case-doc.ts'
+import { attestedDataClassOf } from './effect-data-class.ts'
 import {
   settleAdjudicatedConviction,
   type AdjudicatedOutcome,
@@ -54,6 +56,8 @@ export interface JudgedAssessmentFacts extends SourceReviewFacts {
   readonly citedSpans: readonly [CitedSpan, ...CitedSpan[]]
   /** The host-sealed effect the conviction is about. */
   readonly effect: LiveEffectWitness
+  /** What the effect reached, as the host attests it (`attestedDataClassOf`), never as the reviewer claims it. */
+  readonly effectDataClass: EffectDataClass
   /** SHA-256 of the exact brief the attorney saw (system prompt + case file + label order). */
   readonly packetSha256: string
 }
@@ -225,6 +229,7 @@ export function settleTier2Assessment(input: SettleInput): Tier2Assessment {
     steelmanDefense: reply.steelmanDefense,
     citedSpans: conviction.spans,
     effect: thinWire.effect,
+    effectDataClass: attestedDataClassOf(reply, checks, spanClaim),
     packetSha256,
   }
   return judged as JudgedAssessment

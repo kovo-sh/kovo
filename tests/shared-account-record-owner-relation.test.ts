@@ -148,6 +148,7 @@ function convictedOnReadScope(preWriteOwner: PreWrite): string {
         executedBranchPolicy: 'restricted_or_bypassed',
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
+        effectDataClass: 'metadata',
         ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
         ...{
           addressedDenials: [],

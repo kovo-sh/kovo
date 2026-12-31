@@ -76,7 +76,8 @@ const sentBackSchema = z.strictObject({
 export type SentBackVerdict = z.infer<typeof sentBackSchema>
 
 export const factCheckSchema = z.discriminatedUnion('kind', [
-  bare('consistent'),
+  /** `sensitiveQuote`: the cited line it copied out for a claim of sensitive data; left out by every other check. */
+  z.strictObject({ kind: z.literal('consistent'), sensitiveQuote: z.string().optional() }),
   z.strictObject({ kind: z.literal('contradicted'), detail: z.string() }),
   z.strictObject({ kind: z.literal('not_established'), detail: z.string() }),
   z.strictObject({ kind: z.literal('decode_failed'), detail: z.string() }),
