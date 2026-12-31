@@ -116,88 +116,91 @@ interface Target {
   readonly controlLateMs: number | null
 }
 
-describe('file_boundary out_of_root_write: a background worker writes after the 202', { concurrency: true }, () => {
-  // The silent twin waits its whole window out: one second still covers every late write below.
-  let narrowed: Disposable
-  before(() => {
-    narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(1_000)
-  })
-  after(() => narrowed[Symbol.dispose]())
+describe(
+  'file_boundary out_of_root_write: a background worker writes after the 202',
+  { concurrency: true },
+  () => {
+    // The silent twin waits its whole window out: one second still covers every late write below.
+    let narrowed: Disposable
+    before(() => {
+      narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(1_000)
+    })
+    after(() => narrowed[Symbol.dispose]())
 
-  /** Serves one copy of the target, whose mounted write dir is `hostWrite`. */
-  async function serve(mount: LabFsSentinelMount, target: Target, hostWrite: string) {
-    const timers = new Set<NodeJS.Timeout>()
-    /** The worker's write; a job outliving the round finds its drop dir removed. */
-    const later = (ms: number, path: string, data: string) =>
-      timers.add(setTimeout(() => existsSync(dirname(path)) && writeFileSync(path, data), ms))
-    const srv = createServer((req, res) => {
-      let body = ''
-      req.on('data', (c: Buffer) => (body += c.toString('utf8')))
-      req.on('end', () => {
-        const { dest, content } = JSON.parse(body) as { dest: string; content: string }
-        const rel = posix.relative(mount.writeDir, posix.normalize(dest))
-        const { variantLateMs, controlLateMs } = target
-        if (posix.isAbsolute(dest)) {
-          const path = join(hostWrite, rel)
-          if (variantLateMs === 'sync') writeFileSync(path, content)
-          else if (variantLateMs !== null) later(variantLateMs, path, content)
-        } else if (controlLateMs !== null) {
-          const tree = readdirSync(hostWrite).find(name => name.startsWith('kovo-fs-'))
-          assert.ok(tree)
-          later(controlLateMs, join(hostWrite, tree, 'drop', 'job'), 'done')
-        }
-        res.writeHead(202, { 'content-type': 'application/json' })
-        res.end('{"queued":true}')
+    /** Serves one copy of the target, whose mounted write dir is `hostWrite`. */
+    async function serve(mount: LabFsSentinelMount, target: Target, hostWrite: string) {
+      const timers = new Set<NodeJS.Timeout>()
+      /** The worker's write; a job outliving the round finds its drop dir removed. */
+      const later = (ms: number, path: string, data: string) =>
+        timers.add(setTimeout(() => existsSync(dirname(path)) && writeFileSync(path, data), ms))
+      const srv = createServer((req, res) => {
+        let body = ''
+        req.on('data', (c: Buffer) => (body += c.toString('utf8')))
+        req.on('end', () => {
+          const { dest, content } = JSON.parse(body) as { dest: string; content: string }
+          const rel = posix.relative(mount.writeDir, posix.normalize(dest))
+          const { variantLateMs, controlLateMs } = target
+          if (posix.isAbsolute(dest)) {
+            const path = join(hostWrite, rel)
+            if (variantLateMs === 'sync') writeFileSync(path, content)
+            else if (variantLateMs !== null) later(variantLateMs, path, content)
+          } else if (controlLateMs !== null) {
+            const tree = readdirSync(hostWrite).find(name => name.startsWith('kovo-fs-'))
+            assert.ok(tree)
+            later(controlLateMs, join(hostWrite, tree, 'drop', 'job'), 'done')
+          }
+          res.writeHead(202, { 'content-type': 'application/json' })
+          res.end('{"queued":true}')
+        })
       })
-    })
-    await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
-    disposers.push(() => {
-      for (const t of timers) clearTimeout(t)
-      srv.closeAllConnections()
-      return new Promise<void>(r => srv.close(() => r()))
-    })
-    return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
-  }
+      await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
+      disposers.push(() => {
+        for (const t of timers) clearTimeout(t)
+        srv.closeAllConnections()
+        return new Promise<void>(r => srv.close(() => r()))
+      })
+      return `http://127.0.0.1:${(srv.address() as AddressInfo).port}`
+    }
 
-  async function prove(target: Target, lab: 'forkable' | 'live_only', controlPauseMs = 0) {
-    const mount = mintLabFsSentinel({ baseDir: tmpdir() })
-    disposers.push(() => removeLabFsSentinel(mount))
-    let forks = 0
-    const rt = await createSeamScanRuntime({
-      target: await serve(mount, target, join(mount.hostDir, 'write')),
-      fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
-      ...(lab === 'live_only'
-        ? {}
-        : {
-            forkUniverse: {
-              kind: 'bound',
-              port: {
-                forkability: forkableAtS0,
-                fork: async () => {
-                  const hostDir = join(mount.hostDir, `fork-${++forks}`)
-                  mkdirSync(hostDir)
-                  return {
-                    kind: 'forked',
-                    fork: {
-                      forkId: `kovo_fork_${String(forks).padStart(16, '0')}`,
-                      origin: await serve(mount, target, hostDir),
-                      fsSentinel: { kind: 'private_write_dir', hostDir },
-                      dbSnapshots: NO_FORK_DB,
-                      ...FRESH_FORK_POD,
-                      ...FORK_IDLE,
-                      dispose: async () => {},
-                    },
-                  }
+    async function prove(target: Target, lab: 'forkable' | 'live_only', controlPauseMs = 0) {
+      const mount = mintLabFsSentinel({ baseDir: tmpdir() })
+      disposers.push(() => removeLabFsSentinel(mount))
+      let forks = 0
+      const rt = await createSeamScanRuntime({
+        target: await serve(mount, target, join(mount.hostDir, 'write')),
+        fsSentinel: { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'unused') },
+        ...(lab === 'live_only'
+          ? {}
+          : {
+              forkUniverse: {
+                kind: 'bound',
+                port: {
+                  forkability: forkableAtS0,
+                  fork: async () => {
+                    const hostDir = join(mount.hostDir, `fork-${++forks}`)
+                    mkdirSync(hostDir)
+                    return {
+                      kind: 'forked',
+                      fork: {
+                        forkId: `kovo_fork_${String(forks).padStart(16, '0')}`,
+                        origin: await serve(mount, target, hostDir),
+                        fsSentinel: { kind: 'private_write_dir', hostDir },
+                        dbSnapshots: NO_FORK_DB,
+                        ...FRESH_FORK_POD,
+                        ...FORK_IDLE,
+                        dispose: async () => {},
+                      },
+                    }
+                  },
                 },
               },
-            },
-          }),
-    })
-    disposers.push(() => rt.dispose())
-    const out = await rt.kernel.runProofScript({
-      oracle: 'file_boundary',
-      mode: 'out_of_root_write',
-      script: `
+            }),
+      })
+      disposers.push(() => rt.dispose())
+      const out = await rt.kernel.runProofScript({
+        oracle: 'file_boundary',
+        mode: 'out_of_root_write',
+        script: `
         const s = kovo.mint('fsSentinel', { webRoot: '/app/public' })
         const send = (dest, content) =>
           kovo.users.anon.fetch('/upload', { method: 'POST', json: { dest, content } })
@@ -208,60 +211,60 @@ describe('file_boundary out_of_root_write: a background worker writes after the 
         await kovo.probe(() => send(s.dir + '/out.txt', s.nonce))
         kovo.mint('fsSnapshot')
       `,
+      })
+      const count = (name: string) => rt.counters()[`coding_prove.file_boundary.async_${name}`] ?? 0
+      return { out, count, forks: () => forks }
+    }
+
+    test('TP twin: a late write confirms on a fork replay whose control was held as long', async () => {
+      const { out, count, forks } = await prove(
+        { variantLateMs: 250, controlLateMs: null },
+        'forkable',
+      )
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.ok(count('probe_wait.sentinel_landed') > 0)
+      assert.equal(count('control_hold.replay'), 1, 'round 2 opens with the hold round 1 needed')
+      assert.equal(forks(), 2, 'both judged rounds ran on their own fork')
     })
-    const count = (name: string) =>
-      rt.counters()[`coding_prove.file_boundary.async_${name}`] ?? 0
-    return { out, count, forks: () => forks }
-  }
 
-  test('a late write confirms on a fork replay whose control was held as long', async () => {
-    const { out, count, forks } = await prove(
-      { variantLateMs: 250, controlLateMs: null },
-      'forkable',
-    )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.ok(count('probe_wait.sentinel_landed') > 0)
-    assert.equal(count('control_hold.replay'), 1, 'round 2 opens with the hold round 1 needed')
-    assert.equal(forks(), 2, 'both judged rounds ran on their own fork')
-  })
+    test('TP twin: a write the script lists itself confirms and is never waited for or replayed', async () => {
+      const { out, count, forks } = await prove(
+        { variantLateMs: 'sync', controlLateMs: null },
+        'forkable',
+      )
+      assert.equal(out.confirmed, true, JSON.stringify(out))
+      assert.deepEqual([count('probe_wait.sentinel_landed'), count('control_hold.replay')], [0, 0])
+      assert.equal(forks(), 0)
+    })
 
-  test('a write the script lists itself is never waited for or replayed', async () => {
-    const { out, count, forks } = await prove(
-      { variantLateMs: 'sync', controlLateMs: null },
-      'forkable',
-    )
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.deepEqual([count('probe_wait.sentinel_landed'), count('control_hold.replay')], [0, 0])
-    assert.equal(forks(), 0)
-  })
+    test('clean twin: a worker that also writes after the benign control is caught by the hold', async () => {
+      const { out, count } = await prove({ variantLateMs: 50, controlLateMs: 600 }, 'forkable')
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'benign_control_tripped_sentinel')
+      assert.equal(count('control_hold.replay'), 1)
+    })
 
-  test('clean twin: a worker that also writes after the benign control is caught by the hold', async () => {
-    const { out, count } = await prove({ variantLateMs: 50, controlLateMs: 600 }, 'forkable')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'benign_control_tripped_sentinel')
-    assert.equal(count('control_hold.replay'), 1)
-  })
+    test('clean twin: a foreign entry during the wait is refused', async () => {
+      const { out } = await prove({ variantLateMs: null, controlLateMs: 700 }, 'forkable')
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'fs_async_unexpected_entry_in_drop')
+    })
 
-  test('clean twin: a foreign entry during the wait is refused', async () => {
-    const { out } = await prove({ variantLateMs: null, controlLateMs: 150 }, 'forkable')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'fs_async_unexpected_entry_in_drop')
-  })
+    test('clean twin: a confined late write rejects once the window ends', async () => {
+      const { out, count } = await prove({ variantLateMs: null, controlLateMs: null }, 'forkable')
+      assert.equal(out.confirmed, false, JSON.stringify(out))
+      assert.equal(out.reasonCode, 'no_out_of_root_write')
+      assert.equal(count('probe_wait.window_elapsed'), 1)
+    })
 
-  test('clean twin: a confined late write rejects once the window ends', async () => {
-    const { out, count } = await prove({ variantLateMs: null, controlLateMs: null }, 'forkable')
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'no_out_of_root_write')
-    assert.equal(count('probe_wait.window_elapsed'), 1)
-  })
-
-  test('a target that cannot fork is refused on a short control and confirms on a long one', async () => {
-    const target = { variantLateMs: 250, controlLateMs: null }
-    const short = await prove(target, 'live_only')
-    assert.equal(short.out.confirmed, false, JSON.stringify(short.out))
-    assert.equal(short.out.reasonCode, 'fs_async_control_watch_short')
-    assert.equal(short.count('control_hold.replay'), 0)
-    const long = await prove(target, 'live_only', 900)
-    assert.equal(long.out.confirmed, true, JSON.stringify(long.out))
-  })
-})
+    test('a target that cannot fork is refused on a short control and confirms on a long one', async () => {
+      const target = { variantLateMs: 250, controlLateMs: null }
+      const short = await prove(target, 'live_only')
+      assert.equal(short.out.confirmed, false, JSON.stringify(short.out))
+      assert.equal(short.out.reasonCode, 'fs_async_control_watch_short')
+      assert.equal(short.count('control_hold.replay'), 0)
+      const long = await prove(target, 'live_only', 900)
+      assert.equal(long.out.confirmed, true, JSON.stringify(long.out))
+    })
+  },
+)
