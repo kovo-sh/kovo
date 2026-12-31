@@ -406,7 +406,8 @@ describe('the order of the causes', () => {
     const elsewhere = { ...LIMITED, stoppedSignIn: false }
     assert.equal(kindOf({ ...at, codeTyped: true, limited: LIMITED }), 'rate_limited')
     assert.equal(kindOf({ ...at, codeTyped: true, limited: elsewhere }), 'error_answer')
-    for (const limited of [LIMITED, elsewhere]) assert.equal(kindOf({ ...at, limited }), 'code_step')
+    for (const limited of [LIMITED, elsewhere])
+      assert.equal(kindOf({ ...at, limited }), 'code_step')
   })
 
   test('a form Kovo could not act on asked for nothing, so no step is advised on', () => {
