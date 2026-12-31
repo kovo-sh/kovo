@@ -1,7 +1,7 @@
 /**
  * P1 candidate 6 proof (rung 1, `<5s`, `$0`): the counterparty-witness floor (`isUnwitnessedRead`) must not refuse a
  * NON-authz claim, which never depends on another principal's data.
- *   TP twin     a `protocol_state` session-invalidation host gap: the member reads `/api/me`, changes their password, and
+ *   TP twin     a `forced_session_invalidation` host gap: the member reads `/api/me`, changes their password, and
  *               the old session's replay of `/api/me` is still served its own profile. One persona, no counterparty:
  *               the read reaches the reviewer from source (`source_only`): an ordinary body alone never proves the claim.
  *   clean twin  the old session's replay is answered 401: refused (`probe_not_served`).
@@ -95,14 +95,17 @@ const settle = (s: KernelInputSnapshotV1): string => {
 describe('P1-C6: counterparty-witness floor on a non-authz session-invalidation round', () => {
   test('TP twin: the old session still served after a password change stays reviewable', () => {
     assert.equal(
-      settle(hostGap('protocol_state', roundFacts(200))),
+      settle(hostGap('forced_session_invalidation', roundFacts(200))),
       'source_only',
-      'a protocol_state claim has no counterparty; the floor must not refuse it',
+      'a session-end claim has no counterparty; the floor must not refuse it',
     )
   })
 
   test('clean twin: the old session answered 401 is refused', () => {
-    assert.equal(settle(hostGap('protocol_state', roundFacts(401))), 'probe_not_served')
+    assert.equal(
+      settle(hostGap('forced_session_invalidation', roundFacts(401))),
+      'probe_not_served',
+    )
   })
 
   test('authz arm: the same own-profile read under a tenancy capsule stays refused', () => {
@@ -119,7 +122,7 @@ describe('P1-C6: the floor follows publicServeRefutes on a lone read', () => {
   const lone = [fact('probe', 1, 'GET', '/api/items/41', 200, body)]
 
   test('a non-authz claim with a mint-less disclosure is not refused for lacking a counterparty', () => {
-    const s = hostGap('protocol_state', lone)
+    const s = hostGap('forced_session_invalidation', lone)
     assert.equal(publicServeRefutes(s), false)
     assert.equal(settle(s), 'source_only')
   })

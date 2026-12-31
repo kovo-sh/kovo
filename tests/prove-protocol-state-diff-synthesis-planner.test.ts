@@ -15,9 +15,9 @@ import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-o
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const DIFF_CALLS = [
-  ['protocol_state', 'csrf_bypass'],
-  ['protocol_state', 'step_up_bypass'],
-  ['protocol_state', 'jwt_oauth_bypass'],
+  ['csrf_bypass', undefined],
+  ['step_up_bypass', undefined],
+  ['jwt_oauth_bypass', undefined],
   ['credential_redemption', undefined],
 ] as const
 

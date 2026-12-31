@@ -364,7 +364,7 @@ const FAMILIES: readonly [Family, ...Family[]] = [
     roundStatuses: [200, 409, 200, 200],
     today: {
       kind: 'discharged',
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       hostSent: [
         // Serial twin: its coupon read, the second redeem refused, then read back.
         'alice GET /api/coupons/:id 200',

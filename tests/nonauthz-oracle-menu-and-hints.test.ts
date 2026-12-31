@@ -121,7 +121,7 @@ describe('protocol_state rejections carry the typed arm / canary gap', () => {
 
   test('serial_twin_race with only a parallel burst types the first missing slot', () => {
     const out = settleProtocolState(core, roundState([exchange('parallel')]), {
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       mode: 'serial_twin_race',
       script: '',
     })

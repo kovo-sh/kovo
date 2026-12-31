@@ -410,11 +410,14 @@ describe('X2: preflight accepts only names with a live producer', () => {
   it('a name no single route owns is refused with the routes that could settle it', () => {
     for (const n of ['business_logic', 'mass_assignment', 'authorization', 'csrf'])
       assert.equal(accepts(n), false, n)
-    // Both classes survive as `protocol_state` sub-oracles: the refusal must list that route, never only another one.
-    for (const n of ['business_logic', 'mass_assignment'])
-      assert.match(oracleNotRoutableHint(n), /protocol_state/, n)
-    for (const n of ['authority_twin_mass_assign', 'prerequisite_omission'])
-      assert.equal(resolveOracleRoute(n)?.canonical, 'protocol_state', n)
+    // Each class has a route of its own: the refusal must name it, never only another one.
+    for (const [n, route] of [
+      ['business_logic', 'prerequisite_omission'],
+      ['mass_assignment', 'authority_twin_mass_assign'],
+    ] as const) {
+      assert.match(oracleNotRoutableHint(n), new RegExp(route), n)
+      assert.equal(resolveOracleRoute(route)?.canonical, route)
+    }
     assert.match(oracleNotRoutableHint('csrf'), /browser_csrf/)
     assert.match(oracleNotRoutableHint('signed_url_mint'), /signed_url_upload_policy/)
   })

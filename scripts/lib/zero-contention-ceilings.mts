@@ -46,7 +46,7 @@ export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [
   [
     'src/server/verify/coding-prove/prove-protocol-state-contracts.ts',
     'canonical_literal_branch',
-    4,
+    1,
   ],
   ['src/server/verify/coding-prove/prove-rate-limit-probe.ts', 'canonical_literal_branch', 3],
   ['src/server/verify/coding-prove/prove-rejection-detail.ts', 'switch_case_arms', 2],

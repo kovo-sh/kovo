@@ -483,7 +483,13 @@ const DEDICATED_NON_AUTHZ_COVERAGE: Readonly<Record<string, string>> = {
   compute_expr: 'tests/prove-host-nonauthz-matrix.test.ts',
   file_boundary: 'tests/prove-host-nonauthz-matrix.test.ts',
   auth_state_machine: 'tests/prove-host-nonauthz-matrix.test.ts',
-  protocol_state: 'tests/na-t1-browser-protocol-timing.test.ts',
+  csrf_bypass: 'tests/na-t1-browser-protocol-timing.test.ts',
+  serial_twin_race: 'tests/na-t1-browser-protocol-timing.test.ts',
+  mixed_op_race: 'tests/oob-custody-xxe-and-mixed-op-race.test.ts',
+  authority_twin_mass_assign: 'tests/na-t1-browser-protocol-timing.test.ts',
+  prerequisite_omission: 'tests/prove-prerequisite-omission-loopback.test.ts',
+  jwt_oauth_bypass: 'tests/nk-03-jwt-graphql-read.test.ts',
+  step_up_bypass: 'tests/asj-c4-protocol-state-tagfree-kovo-diff.test.ts',
   timing_dose: 'tests/prove-host-nonauthz-matrix.test.ts',
   header_contract: 'tests/na-t1-file-authsm-header.test.ts',
   missing_authentication: 'tests/na-t1-file-authsm-header.test.ts',
@@ -616,7 +622,7 @@ describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin reje
       else
         assert.match(
           readFileSync(suite, 'utf8'),
-          new RegExp(`oracle: '${oracle}'`),
+          new RegExp(`(?:oracle: |prove\\()'${oracle}'`),
           `${suite} covers ${oracle}`,
         )
     }

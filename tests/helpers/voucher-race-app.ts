@@ -77,12 +77,12 @@ export async function voucherLab(t: Pick<TestContext, 'after'>, twin: Twin) {
   return { origin, live, logs, forkUniverse: boundForkUniverse(port) }
 }
 
-/** Prove `script` as `protocol_state` on a fresh lab of `twin` through the real seam, broker and kernel. */
+/** Prove `script` as `serial_twin_race` on a fresh lab of `twin` through the real seam, broker and kernel. */
 export async function proveVoucherRace(t: TestContext, twin: Twin, script: string) {
   const { origin, live, logs, forkUniverse } = await voucherLab(t, twin)
   const rt = await createSeamScanRuntime({ target: origin, personas: MEMBER, forkUniverse })
   t.after(() => rt.dispose())
-  const out = await rt.kernel.runProofScript({ oracle: 'protocol_state', script })
+  const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script })
   return { out, live, logs, counters: rt.counters(), dump: JSON.stringify([out, logs], null, 1) }
 }
 

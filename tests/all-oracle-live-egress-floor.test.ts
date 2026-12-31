@@ -627,7 +627,7 @@ const CASES = {
     cleanReasons: ['signed_url_bounded_signed_header'],
   },
   protocol_state: {
-    oracle: 'protocol_state',
+    oracle: 'serial_twin_race',
     mode: 'serial_twin_race',
     fixture: couponFixture,
     personas: MEMBER,

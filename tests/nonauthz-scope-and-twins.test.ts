@@ -118,7 +118,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
       })
 
   test('a state-plane defect claim keeps its bare answer apart from a write that shows nothing', () => {
-    assert.deepEqual(settle('protocol_state', 'json'), {
+    assert.deepEqual(settle('serial_twin_race', 'json'), {
       kind: 'source_only',
       witness: { kind: 'bare_answer', probeExchangeId: 'probe', status: 200 },
       bearing: 'wire_only',
@@ -126,7 +126,7 @@ describe('thin wire: an ordinary 2xx proves no defect', () => {
   })
 
   test('a state-plane write whose row change a sensor attested is source_only: a safe app writes it too', () => {
-    const settled = settle('protocol_state', 'json', 'POST', SENSOR_SAW_MUTATION)
+    const settled = settle('serial_twin_race', 'json', 'POST', SENSOR_SAW_MUTATION)
     assert.ok(settled.kind === 'source_only' && settled.witness.kind === 'bare_delta')
   })
 

@@ -433,6 +433,7 @@ describe('the cross-site candidate a round seals', () => {
     queuedExport: false,
     twinKind: 'none',
     serialFirstRace: false,
+    readbackSerialRace: false,
     burstReleases: 0,
     crossSite,
     ...over,

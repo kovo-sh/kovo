@@ -139,6 +139,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       // No twin run and no burst: the twin-routed candidates stay out of a replayed fixture.
       twinKind: 'none',
       serialFirstRace: false,
+      readbackSerialRace: false,
       burstReleases: 0,
       // A replayed fixture carries no CDP recording: the cross-site browser routes stay out of it.
       crossSite: NO_CROSS_SITE_SURFACE,

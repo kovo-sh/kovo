@@ -238,7 +238,6 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     // `protocol_state` settlement custody gaps (unnamed sub-oracle, malformed / omitted contract param, an untagged race
     // burst, an unbound fresh-state twin, an unresolved mass-assign benign READ path): the caller resupplies, never a
     // refutation (AST totality over the settlement's codes pinned in tests/protocol-state-settlement-reject-lattice).
-    missing_protocol_state_oracle: 'flash_suppliable',
     protocol_state_param_malformed: 'flash_suppliable',
     // Structural custody block (never a refutation): a live authenticated 2xx step-up probe may reach Tier 2 intake.
     missing_protocol_state_custody: 'structural_block',

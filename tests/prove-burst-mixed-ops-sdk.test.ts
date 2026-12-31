@@ -179,7 +179,7 @@ describe('kovo.sync SDK: mixed-operation race barriers under exclusive origin qu
   it('proof: the 2-op parallel twin and its serial twin share one exclusive lease a rival waits out', async t => {
     const { host, held, events, seen, rival } = await harness(t)
     await host.runProofScript({
-      oracle: 'protocol_state',
+      oracle: 'serial_twin_race',
       mode: 'serial_twin_race',
       script: `
         await kovo.setup(() => kovo.user('alice').fetch('/fresh/account', { method: 'POST', json: {} }))
