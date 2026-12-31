@@ -167,12 +167,7 @@ export const usersAndFetch = (): readonly string[] =>
       "const creds = { email: owner.secret('email'), password: owner.secret('password') }",
       "await api.fetch('/api/auth/login', { method: 'POST', json: creds })",
       "console.log((await api.fetch('/api/user')).status)",
-    ),
-    '',
-    'A token a request of this round minted, as any user, goes into a jar of its own with `from`. The jar then acts as that',
-    'token alone, so a narrow token can be probed apart from the session that created it:',
-    '',
-    ...fence(
+      '// A token another request of this round minted: `from` opens a jar that acts as that token alone.',
       "const mint = await owner.fetch('/api/tokens', { method: 'POST', json: { permissions: ['read'] } })",
       "const narrow = kovo.jar({ bearer: '/token', from: mint })",
       "const title = kovo.mint('mutationCanary')",
