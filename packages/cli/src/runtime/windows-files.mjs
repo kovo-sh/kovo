@@ -41,6 +41,9 @@ const GIVEN_BY_STARTS = 'cd "$1" 2>/dev/null || exit 0; here=$(pwd -P); for f in
 /** Remove what the lines of the input name in the folder `$1`. */
 const TAKE_NAMED = 'set -e; cd "$1"; while read -r f; do rm -rf "$f"; done'
 
+/** Remove the folder `$2`, only where the drive `$1` is surely not attached: with it, that is the real folder. */
+const TAKE_HOME = 'if grep -qF " $1" /proc/mounts || mountpoint -q "$1"; then echo "$1 is attached" >&2; exit 1; fi; rm -rf "$2"'
+
 /** Where the distro would have the drive of a path, by {@link toWslPath}. @param {string} path */
 const driveOf = path => /^\/mnt\/[a-z](?=\/)/.exec(path)?.[0] ?? path
 
@@ -113,6 +116,17 @@ export async function givenByStarts(ctx, home) {
 /** Remove some of them. @param {Exec} ctx @param {string} home @param {string[]} names @returns {Promise<ExecResult>} */
 export const takeFromHome = (ctx, home, names) =>
   run(ctx, 'wsl', asRoot(['sh', '-c', TAKE_NAMED, 'sh', toWslPath(home)]), { input: names.map(name => `${name}\n`).join('') })
+
+/**
+ * Remove all that the distro has of the Kovo home: the copies that this Kovo and its labs gave it.
+ * @param {Exec} ctx @param {string} home on this computer @returns {Promise<ExecResult>} it fails, and removes nothing, with the drive there
+ */
+export async function takeHome(ctx, home) {
+  const there = toWslPath(home)
+  const taken = await runInDistro(ctx, ['sh', '-c', TAKE_HOME, 'sh', driveOf(there), there])
+  forgetGiven()
+  return taken
+}
 
 /** Give the distro a folder of small files. @param {Exec} ctx @param {string} folder on this computer @returns {Promise<ExecResult>} */
 export function giveFolder(ctx, folder) {
