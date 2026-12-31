@@ -310,7 +310,11 @@ test('after a key without credit, `--model-key` asks about the one of another to
   const other = { env: { OPENROUTER_API_KEY: USER } }
   await gone.run(['setup', '--json', '--found-key', 'no'], other)
   const state = loadSetupState(gone.home, 0)
-  const askedKey = { provider: 'openrouter', from: 'that OpenCode saved', mark: 'of a key that is gone' }
+  const askedKey = {
+    provider: 'openrouter',
+    from: 'that OpenCode saved',
+    mark: 'of a key that is gone',
+  }
   saveSetupState(gone.home, { ...state, askedKey })
   wentOn(await gone.run(['setup', '--json', '--found-key', 'yes'], other))
   assert.deepEqual(gone.saved, [ENV])
