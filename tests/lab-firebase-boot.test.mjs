@@ -13,6 +13,7 @@ import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/l
 import { egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { firestoreEmptied } from '../packages/cli/src/lab-firestore.mjs'
 import { helperNames, isVendorCopy } from '../packages/cli/src/lab-helpers.mjs'
+import { readLabRecord, writeLabRecord } from '../packages/cli/src/lab-record.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
 import { leftRunning } from '../packages/cli/src/lab-up-failure.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -95,6 +96,7 @@ function firebaseLab(t, block = BLOCK) {
     docker: async (args, options) => {
       const cmd = args.join(' ')
       if (args[0] === 'image' && cmd.includes('eclipse-temurin')) return ok('id\n')
+      if (cmd.includes('kovo-neon-packages-download')) return ok('{"kind":"here"}\n')
       if (cmd.includes('kovo-firestore-emulator-download'))
         return ok(`${JSON.stringify(state.download)}\n`)
       if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,8082,9443]')
@@ -130,7 +132,7 @@ function firebaseLab(t, block = BLOCK) {
       }
       if (cmd.startsWith('ps -q --filter'))
         return ok(
-          /=kovo-(firebase|firestore|mimic|workos)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n',
+          /=kovo-(firebase|firestore|mimic|neon|workos)$/.test(cmd) ? 'fire0001\n' : 'kovo0001\n',
         )
       if (cmd.includes('.Config.Env')) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.includes('.NetworkSettings.Networks')) return ok('{}\n')
@@ -168,7 +170,7 @@ function firebaseLab(t, block = BLOCK) {
     return labRestore(clock, input)
   }
   const writeRules = text => writeFileSync(join(repo, 'firestore.rules'), text)
-  return { repo, state, web, write, writeLab, writeRules, boot, restore }
+  return { repo, home: input.home, state, web, model, write, writeLab, writeRules, boot, restore }
 }
 
 test("a boot and a restart check the service, and Kovo's browsers get its hosts", async t => {
@@ -327,6 +329,44 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   }
   write(BLOCK)
   assert.equal((await boot()).kind, 'ready')
+})
+
+test('a lab with Neon Auth of an older Kovo comes back as it was booted, and other packages need a boot', async t => {
+  const { repo, home, state, model, writeLab, boot, restore } = firebaseLab(t)
+  model.services.db = {
+    ...{ image: 'postgres', networks: { default: null } },
+    healthcheck: { test: ['CMD', 'pg_isready'] },
+  }
+  const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }]
+  const auth = { organizations: true, accounts }
+  const database = 'postgres://app:lab-db-pw@db:5432/app'
+  writeLab({ secureAddress: true, neon: { database, auth } })
+  assert.equal((await boot()).kind, 'ready')
+  const told = ({ warnings }) => warnings.filter(({ code }) => code === 'lab_of_another_kovo')
+  const same = await restore()
+  assert.deepEqual([same.kind, told(same)], ['ready', []], JSON.stringify(same))
+
+  const project = labProjectName(repo)
+  const record = readLabRecord(home, project)
+  // The label of c956a7f673, with the hash of a block that had no `confirmAddress`.
+  const older = record.restore.override.replace('lab-neon-written', 'lab-neon-block')
+  const runs = override =>
+    writeLabRecord(home, project, { ...record, restore: { ...record.restore, override } })
+  runs(older)
+  const back = await restore()
+  assert.equal(back.kind, 'ready', JSON.stringify(back))
+  assert.ok(state.verbs.includes('up'))
+  const [{ message }] = told(back)
+  assert.match(message, /^Another version of Kovo booted this lab.*Run `kovo lab boot --json`/)
+  assert.ok(!/changed|lab-ada|lab-db-pw/.test(message), message)
+
+  runs(older.replace(/[0-9a-f]{64}(?=\/node_modules)/, '0'.repeat(64)))
+  const packages = await restore()
+  assert.equal(packages.kind, 'failed')
+  assert.match(packages.hint, /^Another version of Kovo booted this lab, with other packages/)
+  runs(record.restore.override)
+  writeLab({ secureAddress: true, neon: { database, auth: { ...auth, accounts: [] } } })
+  assert.match((await restore()).hint, /^`neon` in \.kovo\/lab\.json changed since/)
 })
 
 test("a lab with WorkOS makes its key, sends the app's paths to the service, and never runs with another key", async t => {
