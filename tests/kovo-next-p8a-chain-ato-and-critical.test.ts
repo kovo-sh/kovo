@@ -233,6 +233,7 @@ describe('P8A universal terminal class', () => {
     assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'bfla',
+      settledAs: { kind: 'chain_composite' },
       alsoConfirmed: [],
       markedProbeId: null,
       candidates: ['bfla'],

@@ -372,6 +372,7 @@ describe('(2) only a 0-confirmation pass discharges a broker', () => {
       witness: {
         kind: 'settled',
         oracle: 'a',
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: null,
         candidates: ['a'],
