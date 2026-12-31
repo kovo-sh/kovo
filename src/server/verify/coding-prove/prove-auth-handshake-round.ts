@@ -347,7 +347,7 @@ export function openRoundAuthHandshake(
     placeholders: session.placeholders,
     watch: value => watchRunSecret(core, state, { secretKind: 'ephemeral_credential', value }),
     atRoundEnd: fn => state.deferred.push(fn),
-    rotation: disposableRotationOf(state.retryAfter, state.round, proofScope),
+    rotation: disposableRotationOf(state.retryAfter, proofScope),
     round: state,
     onCounter: name => core.onCounter?.(name),
   })

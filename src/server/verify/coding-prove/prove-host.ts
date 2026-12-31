@@ -101,6 +101,7 @@ import {
   type ProveRoundRunner,
 } from './prove-round-runner.ts'
 import { quietWindowRefusalOf } from './prove-quiet-window.ts'
+import { retirePinnedProof } from './prove-disposable-pool.ts'
 import { withheldPageWriteOf } from './prove-live-page-write-seal.ts'
 import type { Context } from 'node:vm'
 import { proveSandboxMisuseOf } from '../leads/reject-lattice.ts'
@@ -595,8 +596,27 @@ export class CodingProveHost {
         preflightRefused: true,
       }
     }
-    const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
+    // The proof call's identity: its rounds and their replays share it, and its pinned disposable account ends with it.
     const usedPlaintexts = new Set<string>()
+    try {
+      return await this.settleProofRounds(rawInput, input, decisive, cancel, rounds, usedPlaintexts)
+    } finally {
+      retirePinnedProof(this.core.disposablePool, usedPlaintexts, name =>
+        this.core.onCounter?.(name),
+      )
+    }
+  }
+
+  /** The proof call's rounds over a preflighted `input` (its caller owns the proof scope `usedPlaintexts`). */
+  private async settleProofRounds(
+    rawInput: ProofScriptInput,
+    input: ProofScriptInput,
+    decisive: DecisiveSlot,
+    cancel: AbortSignal | null,
+    rounds: ProveRoundRunner,
+    usedPlaintexts: Set<string>,
+  ): Promise<ProofScriptOutcome> {
+    const timeoutMs = this.roundTimeoutOf(input.timeoutMs)
     const rejected = async (
       r: RoundExecutionResult,
       { notes, hostGap, out }: ProveRoundAttempt,
