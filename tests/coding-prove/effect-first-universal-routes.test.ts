@@ -153,7 +153,7 @@ async function proveThroughSink(t: TestContext, flaws: SinkFlaws, refused: reado
 const ADDITIONAL_PERSISTED = 'kernel.script_additional_receipt_persisted'
 
 describe('1. two independent flaws of one round are two findings', () => {
-  it('both persist, each under its own receipt and verdict row', async t => {
+  it('TP twin: both persist, each under its own receipt and verdict row', async t => {
     const r = await proveThroughSink(t, { evaluates: true, splices: true })
     assert.equal(r.out.confirmed, true, r.dump)
     assert.equal(r.out.oracle, 'query_differential')
@@ -333,7 +333,10 @@ const by = (oracle: string, kernel: string, id: string): ConfirmedSibling => ({
     receipt: { oracle: kernel, exchangeIds: [id] },
   },
 })
-const round = (first: ConfirmedSibling, ...alsoConfirmed: ConfirmedSibling[]): RoundExecutionResult => ({
+const round = (
+  first: ConfirmedSibling,
+  ...alsoConfirmed: ConfirmedSibling[]
+): RoundExecutionResult => ({
   ...first.result,
   witness: {
     ...{ kind: 'settled', oracle: first.oracle, alsoConfirmed, markedProbeId: null },
@@ -354,7 +357,7 @@ describe('3. a proof keeps K1 ∩ K2', () => {
   const a = (id: string) => by('compute_expr', 'algebraic_eval', id)
   const b = (id: string) => by('query_differential', 'query_differential', id)
 
-  it('keeps every claim both rounds confirmed, each paired with its own receipts', () => {
+  it('TP twin: keeps every claim both rounds confirmed, each paired with its own receipts', () => {
     const { r1, r2 } = settleRounds(round(a('a1'), b('b1')), round(b('b2'), a('a2')))
     assert.deepEqual(heldBy(r1), [
       ['compute_expr', ['a1']],
@@ -512,7 +515,7 @@ async function proveOn(
 }
 
 describe('4. routes a label or a dead gate used to block', () => {
-  it('a signed-out header bypass the call states as a client-supplied identity confirms auth_bypass', async t => {
+  it('TP twin: a signed-out header bypass the call states as a client-supplied identity confirms auth_bypass', async t => {
     const r = await proveOn(t, MEMBERS, proxiedApp(true), HEADER_BYPASS, 'client_supplied_identity')
     assert.equal(r.out.confirmed, true, r.dump)
     assert.equal(r.out.oracle, 'auth_bypass')
@@ -530,12 +533,18 @@ describe('4. routes a label or a dead gate used to block', () => {
   })
 
   it('clean twin: a target that ignores the header confirms nothing (0 FP)', async t => {
-    const r = await proveOn(t, MEMBERS, proxiedApp(false), HEADER_BYPASS, 'client_supplied_identity')
+    const r = await proveOn(
+      t,
+      MEMBERS,
+      proxiedApp(false),
+      HEADER_BYPASS,
+      'client_supplied_identity',
+    )
     assert.equal(r.out.confirmed, false, r.dump)
     assert.equal(r.count('confirmed'), 0)
   })
 
-  it('a self-grant confirms from its named arms alone', async t => {
+  it('TP twin: a self-grant confirms from its named arms alone', async t => {
     const r = await proveOn(t, GRANT_PERSONAS, profileApp(true), SELF_GRANT)
     assert.equal(r.out.confirmed, true, r.dump)
     assert.equal(r.out.oracle, 'intra_tenant_rbac')

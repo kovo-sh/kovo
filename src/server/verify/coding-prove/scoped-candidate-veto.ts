@@ -12,7 +12,10 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import { siblingVetoKindOf } from '../leads/sibling-vetoes.ts'
-import { type PrincipalPremise, principalPremiseOf } from './choreography/multi-oracle-resolution.ts'
+import {
+  type PrincipalPremise,
+  principalPremiseOf,
+} from './choreography/multi-oracle-resolution.ts'
 import { confirmedPairingOf } from './oracle-spec-compile.ts'
 import {
   publicServeBearingOf,

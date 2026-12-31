@@ -54,5 +54,4 @@ await page.waitForLoadState('networkidle')`,
 /**
  * Universal `kovo-run --prove` candidate: physical Chromium sink: a host-minted browser-exec nonce.
  */
-export const canSettle: RouteCanSettle = f =>
-  minted(f, 'browserExecNonce')
+export const canSettle: RouteCanSettle = f => minted(f, 'browserExecNonce')

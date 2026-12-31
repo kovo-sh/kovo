@@ -85,11 +85,25 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('round 2 confirming the same kernel under another wrapper reproduces it', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', alsoConfirmed: [], markedProbeId: null, candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'cross_tenant_read',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...tenancyRead(['cell9']),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', alsoConfirmed: [], markedProbeId: null, candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'intra_tenant_rbac',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const { r2: out } = universalRoundTwo({ r1, r2 }, () => undefined)
     assert.equal(out.confirmed, true)
@@ -99,11 +113,25 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
   it('round 2 confirming only a distinct kernel rejects round2_divergence', () => {
     const r1 = {
       ...tenancyRead(['e1']),
-      witness: { kind: 'settled', oracle: 'cross_tenant_read', alsoConfirmed: [], markedProbeId: null, candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'cross_tenant_read',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const r2 = {
       ...confirmed({ oracle: 'intra_tenant_rbac', causalFamily: 'k6', exchangeIds: ['e9'] }),
-      witness: { kind: 'settled', oracle: 'intra_tenant_rbac', alsoConfirmed: [], markedProbeId: null, candidates: [], unsettled: [] },
+      witness: {
+        kind: 'settled',
+        oracle: 'intra_tenant_rbac',
+        alsoConfirmed: [],
+        markedProbeId: null,
+        candidates: [],
+        unsettled: [],
+      },
     } as const satisfies RoundExecutionResult
     const { r2: out } = universalRoundTwo({ r1, r2 }, () => undefined)
     assert.equal(out.confirmed, false)
@@ -122,7 +150,7 @@ describe('2. genuinely distinct kernels each keep their own confirmation', () =>
     ]
   }
 
-  it('browser_exec + query_differential both stand, each under its own citations', async () => {
+  it('TP twin: browser_exec + query_differential both stand, each under its own citations', async () => {
     const counters: string[] = []
     const out = await settleUniversalSet(
       FACTS,

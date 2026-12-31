@@ -210,11 +210,7 @@ const MODES: readonly (readonly [string, NamedModes, SealedRoundFacts])[] = [
     'pre_registration',
     factsOf([['attackerClaim', 'outsider', 'POST /pages'], WRITE]),
   ],
-  [
-    'tenancy_handle_squat',
-    null,
-    factsOf([['commit', 'outsider', `GET ${ITEM}`, 404], WRITE]),
-  ],
+  ['tenancy_handle_squat', null, factsOf([['commit', 'outsider', `GET ${ITEM}`, 404], WRITE])],
   ['missing_authentication', 'read', factsOf([['probe', 'anonymous', `GET ${ITEM}`]])],
   ['missing_authentication', null, factsOf([['probe', 'anonymous', `GET ${ITEM}`, 401]])],
   ['file_boundary', 'archive_entry_traversal', factsOf([WRITE], { mints: ['archiveEntryCanary'] })],

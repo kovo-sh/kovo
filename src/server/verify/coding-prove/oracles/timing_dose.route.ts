@@ -38,5 +38,4 @@ await kovo.probe(() => report('1 ' + d)) // d inside the ${mode} delay call`,
 /**
  * Universal `kovo-run --prove` candidate: physical timing trials: a host-minted timing dose.
  */
-export const canSettle: RouteCanSettle = f =>
-  minted(f, 'timingDose')
+export const canSettle: RouteCanSettle = f => minted(f, 'timingDose')

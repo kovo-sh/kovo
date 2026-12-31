@@ -175,11 +175,14 @@ export type GoalState =
 export type SettlementPhase = 'read_only_prep' | 'mutates_target' | 'terminal_fork_dispose'
 
 /** The order the phases of one round run in. */
-export const PHASE_ORDER = {
+const PHASE_ORDER = {
   read_only_prep: 0,
   mutates_target: 1,
   terminal_fork_dispose: 2,
 } as const satisfies Record<SettlementPhase, number>
+
+/** Where `phase` runs among a round's phases: a lower rank first. */
+export const phaseRankOf = (phase: SettlementPhase): number => PHASE_ORDER[phase]
 
 /** A call's binding of one host tactic: a host broker that sends its arm, or why the host sends none (closed). */
 export type DischargerBinding =

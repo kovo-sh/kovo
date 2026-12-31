@@ -40,10 +40,5 @@ const hasHandlerParam = (f: SealedRoundFacts): boolean => f.paramNames.has('hand
 /** Universal `kovo-run --prove` candidate: a served mint probe whose round names its `handler`. */
 export const canSettle: RouteCanSettle = f => {
   const probe = soleArm(f, 'probe')
-  return (
-    singleProbe(f) !== null &&
-    probe !== null &&
-    wasServed(probe) &&
-    hasHandlerParam(f)
-  )
+  return singleProbe(f) !== null && probe !== null && wasServed(probe) && hasHandlerParam(f)
 }

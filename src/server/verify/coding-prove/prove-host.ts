@@ -673,10 +673,8 @@ export class CodingProveHost {
       timeoutMs,
       cancel,
     )
-    const { r1: kept1, r2 } = settledProofRounds(
-      input.oracle,
-      { r1, r2: attempt2.result },
-      name => this.core.onCounter?.(name),
+    const { r1: kept1, r2 } = settledProofRounds(input.oracle, { r1, r2: attempt2.result }, name =>
+      this.core.onCounter?.(name),
     )
     const round2 = roundRecordOf(attempt2.exchanges, attempt2.out)
     if (!r2.confirmed) {
@@ -708,9 +706,7 @@ export class CodingProveHost {
     const candidateRejects = rounds.flatMap(r => candidateRejectsOf(r.result, r.record, onCounter))
     return {
       ...own.outcome,
-      ...(additional.length > 0
-        ? { additionalConfirmations: additional.map(c => c.outcome) }
-        : {}),
+      ...(additional.length > 0 ? { additionalConfirmations: additional.map(c => c.outcome) } : {}),
       ...(candidateRejects.length > 0 ? { candidateRejects } : {}),
     }
   }

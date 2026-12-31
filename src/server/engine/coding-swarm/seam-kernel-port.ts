@@ -390,7 +390,11 @@ export function createSeamKernelPort(
         ? [{ outcome: verdict, probeExchangeId: decisive.probeExchangeId }, ...persisted]
         : persisted
     const { probeExchangeId } = head!
-    const route = outcomeTargetRouteOf(factLog, verdict.confirmed ? head!.outcome : outcome, probeExchangeId)
+    const route = outcomeTargetRouteOf(
+      factLog,
+      verdict.confirmed ? head!.outcome : outcome,
+      probeExchangeId,
+    )
     const { additionalConfirmations: _unpersisted, ...own } = head!.outcome as ProofScriptOutcome
     const settled: ProofScriptOutcome = {
       ...withAttestedProbe(own, route, factLog),

@@ -144,7 +144,12 @@ function resourceScoped(f: SealedRoundFacts): boolean {
  */
 export const admitModes: RouteAdmitModes = f => [
   ...(!isGrantRound(f) && (egressExfilClaimOf(f) === null || !namesSelfGrant(f))
-    ? [{ mode: resourceScoped(f) ? 'resource_scoped_rbac' : null, phase: 'mutates_target' } as const]
+    ? [
+        {
+          mode: resourceScoped(f) ? 'resource_scoped_rbac' : null,
+          phase: 'mutates_target',
+        } as const,
+      ]
     : []),
   ...(namesSelfGrant(f)
     ? [{ mode: 'self_role_grant', phase: 'terminal_fork_dispose' } as const]

@@ -152,7 +152,11 @@ describe('1. an exclusive non-AuthZ mint never routes a universal round to AuthZ
       facts,
       [
         { oracle: 'missing_authentication', mode: null, settle: async () => reject(authzCode) },
-        { oracle: 'compute_expr', mode: null, settle: async () => reject('causal_effect_unwitnessed') },
+        {
+          oracle: 'compute_expr',
+          mode: null,
+          settle: async () => reject('causal_effect_unwitnessed'),
+        },
       ],
       () => undefined,
     )

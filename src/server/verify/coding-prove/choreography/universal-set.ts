@@ -353,7 +353,8 @@ export function universalRoundTwo(
     case 'round2_divergence':
     case 'unconfirmed': {
       onCounter(`coding_prove.universal.${ROUND2_DIVERGENCE}`)
-      const cited = (k: ReadonlyMap<ConfirmedClaim, Confirmation>) => [...k.values()].map(citationOf)
+      const cited = (k: ReadonlyMap<ConfirmedClaim, Confirmation>) =>
+        [...k.values()].map(citationOf)
       return { r1, r2: divergenceResult(cited(k1), cited(k2), candidates) }
     }
     default:

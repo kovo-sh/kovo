@@ -59,7 +59,15 @@ function candidatesOf(
       browserExecNonces: [],
       webauthnMints: [],
       exchanges,
-      proveCalls: [{ probe: 'p', control: null, setup: null, witness: { kind: 'none' }, twins: { kind: 'none' } }],
+      proveCalls: [
+        {
+          probe: 'p',
+          control: null,
+          setup: null,
+          witness: { kind: 'none' },
+          twins: { kind: 'none' },
+        },
+      ],
     },
     PERSONAS,
     [],

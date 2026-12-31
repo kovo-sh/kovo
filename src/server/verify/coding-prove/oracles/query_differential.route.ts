@@ -56,5 +56,4 @@ export const spec: RouteRow = {
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a host-minted boolean pair / operands. */
-export const canSettle: RouteCanSettle = f =>
-  minted(f, 'booleanPair', 'booleanOperands')
+export const canSettle: RouteCanSettle = f => minted(f, 'booleanPair', 'booleanOperands')

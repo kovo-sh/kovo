@@ -105,7 +105,11 @@ describe('1. a wire fact drops the claims of its own effect plane alone', () => 
   })
 
   it('a sibling that only failed its own attempt drops nothing', () => {
-    for (const code of ['missing_mutation_canary', 'probe_not_2xx', 'victim_anchor_public_or_shared'])
+    for (const code of [
+      'missing_mutation_canary',
+      'probe_not_2xx',
+      'victim_anchor_public_or_shared',
+    ])
       assert.deepEqual(reviewOf({ ...OPEN, tenancy_handle_squat: code }).vetoed, [], code)
   })
 
@@ -185,7 +189,7 @@ async function reviewed(t: TestContext, kind: Parameters<typeof pagesApp>[0]) {
 }
 
 describe('2. what a rejected round hands to the review', () => {
-  it('a page any tenant reads: both claims its wire leaves open are sealed and led', async t => {
+  it('TP twin: a page any tenant reads, both claims its wire leaves open are sealed and led', async t => {
     const r = await reviewed(t, 'any_tenant_reads')
     assert.deepEqual(r.open, ['tenancy_canary', 'access_control'], JSON.stringify(r.out))
     assert.deepEqual([...r.leads].sort(), ['access_control', 'tenancy_canary'])

@@ -683,7 +683,11 @@ class MinimalCodingWorker {
         const subject = confirmedSubjectOf(claim, args.op ?? undefined)
         const origin = attestedOriginOf(claim)
         const settles = settledOracleRefsOf(settled, args.mode ?? null, claim)
-        return this.boardConfirmation({ oracle: settled, subject, origin, receiptId }, settles, script)
+        return this.boardConfirmation(
+          { oracle: settled, subject, origin, receiptId },
+          settles,
+          script,
+        )
       }
       boarded = board(outcome, outcome.receiptId)
       for (const claim of outcome.additionalConfirmations ?? [])

@@ -121,9 +121,9 @@ const SECOND: RoundExecutionResult = {
 /** A universal set whose two candidates both reject, through the real dispatch, diagnostics and verdict renderer. */
 async function rejectedUniversalVerdict(): Promise<{ text: string; saved: Record<string, any> }> {
   const facts = {
-  proveCalls: 1,
-  arms: { kind: 'none' },
-} as unknown as SealedRoundFacts
+    proveCalls: 1,
+    arms: { kind: 'none' },
+  } as unknown as SealedRoundFacts
   const result = await settleUniversalSet(
     facts,
     [

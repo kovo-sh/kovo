@@ -27,7 +27,7 @@ import {
   dispatchArmedSettlement,
   type DischargerTable,
   runOpenGoalTactics,
-  PHASE_ORDER,
+  phaseRankOf,
   type SettledCandidate,
   type SettlementPass,
   type SettlementPhase,
@@ -232,7 +232,7 @@ async function settleUniversal(
         : null
     const results = new Map(judged)
     let settledPhase = held.judged.length > 0 ? -1 : null
-    for (const claim of due.toSorted((a, b) => PHASE_ORDER[a.phase] - PHASE_ORDER[b.phase])) {
+    for (const claim of due.toSorted((a, b) => phaseRankOf(a.phase) - phaseRankOf(b.phase))) {
       const { oracle, key, input, phase } = claim
       const own = new Set(roundPlaintexts)
       const roles = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
@@ -241,9 +241,9 @@ async function settleUniversal(
       const inView = <R>(send: () => Promise<R>): Promise<R> =>
         state.choreography.transcript.settleAs(state, key, onCounter, send)
       const signal = effectiveRoundSignal(state.signal)
-      if (settledPhase !== null && settledPhase < PHASE_ORDER[phase])
+      if (settledPhase !== null && settledPhase < phaseRankOf(phase))
         onCounter('coding_prove.universal.phase2_isolated')
-      settledPhase = PHASE_ORDER[phase]
+      settledPhase = phaseRankOf(phase)
       try {
         const settled = await inView(() => settleDeclared(round, input, own, roles))
         settledOf.set(key, { ...settled, tactics: tacticsInView(settled.tactics, inView) })
@@ -286,9 +286,10 @@ async function settleUniversal(
   const nothingHeld = { judged: [], plaintexts: new Map() }
   let standing: string | null = null
   try {
-    const siblings = opening.every(isTerminal) && opening.length > 0
-      ? null
-      : await loop(c => !isTerminal(c), nothingHeld)
+    const siblings =
+      opening.every(isTerminal) && opening.length > 0
+        ? null
+        : await loop(c => !isTerminal(c), nothingHeld)
     const last = opening.some(isTerminal)
       ? await loop(isTerminal, siblings?.settled ?? nothingHeld)
       : siblings!

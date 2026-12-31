@@ -82,9 +82,7 @@ for (const family of Object.keys(GENERATED_CANDIDATE_ROLE_SLOTS))
       r =>
         r.confirmed ||
         r.universal.some(
-          c =>
-            c.startsWith('coding_prove.universal.settled.') ||
-            c.endsWith('.premise_conflict'),
+          c => c.startsWith('coding_prove.universal.settled.') || c.endsWith('.premise_conflict'),
         ),
     )
     assert.deepEqual(

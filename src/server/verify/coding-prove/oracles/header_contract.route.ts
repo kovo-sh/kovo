@@ -39,5 +39,4 @@ await kovo.control('benignControl', () => go('/home'))`,
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a host-minted CORS canary origin / redirect canary. */
-export const canSettle: RouteCanSettle = f =>
-  minted(f, 'corsCanaryOrigin', 'redirectCanary')
+export const canSettle: RouteCanSettle = f => minted(f, 'corsCanaryOrigin', 'redirectCanary')
