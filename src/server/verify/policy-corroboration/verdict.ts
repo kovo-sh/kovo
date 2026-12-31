@@ -167,6 +167,8 @@ function ownershipMayExplain(thinWire: ThinWireSettlement): boolean {
   const { effect } = thinWire
   switch (effect.kind) {
     case 'authority_gain':
+      // Whoever holds a record may close it to others; nobody's ownership opens what the application refused.
+      return effect.change === 'read_withdrawn'
     case 'credential_takeover':
     case 'minted_credential_reach':
       return false

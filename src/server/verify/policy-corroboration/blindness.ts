@@ -38,7 +38,7 @@ import {
 import { credentialFieldSealerOf } from '../replay/kis-sanitize.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
 import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
-import type { AuthorityGain } from './authority-gain.ts'
+import { exchangesOfGain, type AuthorityGain } from './authority-gain.ts'
 import { probeMintOf } from './minted-credential.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { replayHeadersOf, type RecordedHeader } from './replay-provenance.ts'
@@ -436,15 +436,7 @@ export function reviewerFactsOf(
   const shown = new Set([
     ...suspectedGrants,
     ...presentedValueSources,
-    ...(authorityGain === 'none'
-      ? []
-      : [
-          authorityGain.causeExchangeId,
-          authorityGain.beforeRefusedExchangeId,
-          authorityGain.afterServedExchangeId,
-          authorityGain.superiorServedExchangeId,
-          authorityGain.anonRefusedExchangeId,
-        ]),
+    ...(authorityGain === 'none' ? [] : exchangesOfGain(authorityGain)),
     ...Object.values(storedExecution ?? {}),
     ...(mintedCredential === null ? [] : [mintedCredential.mint]),
     ...(mintedReach === null ? [] : [mintedReach.read, mintedReach.control.exchangeId]),
