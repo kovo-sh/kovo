@@ -368,6 +368,8 @@ export interface RoundState {
   preProbeObserve: PreProbeObserve
   /** Whether the DB write bracket may leave its third-tenant peer replay out (`prove-db-peer-deferral.ts`). */
   bracketPeer: BracketPeerCustody
+  /** Ms every `kovo.control` exit lists the drop dir (`0`: none); a settlement whose control watch fell short raises it. */
+  asyncFsControlHoldMs: number
   /** The finished attempts of the same proof, oldest first (the round runner fills it; an explore round has none). */
   earlierRounds: readonly EarlierRound[]
   /** Which vault credentials the round's session reads present (`prove-vault-atom-isolation.ts`). */
@@ -532,6 +534,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'fork'
   | 'preProbeObserve'
   | 'bracketPeer'
+  | 'asyncFsControlHoldMs'
   | 'vaultAtomReads'
   | 'standingSettlement'
   | 'earlierRounds'
@@ -557,6 +560,7 @@ export const newRoundExecLedgers = (): Pick<
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
+  asyncFsControlHoldMs: 0,
   vaultAtomReads: { kind: 'whole_login' },
   standingSettlement: null,
   earlierRounds: [],

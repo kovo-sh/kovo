@@ -5,7 +5,7 @@
  * `archive_entry_traversal` needs none: it seals the broker-captured raw ZIP bytes of the downloads (never script
  * bytes) beside a host-minted `archiveEntryCanary`. A blind `out_of_root_read` the host re-ran under the lab VFS sensor
  * (`preparations/file-boundary.ts`) seals that run and its kernel-resolved opens; otherwise the response body is the only
- * read witness. Write modes stay on the attested directory snapshots.
+ * read witness. Write modes stay on the attested directory snapshots, the host's own wait for a late write included.
  */
 import { normalizePathTemplate } from '../../../../core/url/path-shape.ts'
 import {
@@ -24,6 +24,7 @@ import {
   type ProveFsSentinelPort,
 } from '../../prove-host-ports.ts'
 import { isFsSentinelWriteMode } from '../../prove-fs-sentinel-site.ts'
+import { entryCarriesNonce } from '../../prove-fs-snapshot-poll.ts'
 import {
   FS_SENTINEL_MINT,
   fileBoundaryReadFacts,
@@ -143,6 +144,14 @@ function attestSentinel(core: ProveHostCore, rec: FsSentinelRecord, read: boolea
 
 /** What a host re-run of a read round needs (`null`: a write / archive / async-readback round has no blind re-run). */
 type BlindRead = { readonly rec: FsSentinelRecord; readonly sources: VfsReadSources } | null
+/** What the host's wait for an asynchronous write reads (`null`: no write round). */
+type DropWatch = {
+  readonly rec: FsSentinelRecord
+  /** The last stage of the benign control, and the first of the variant: the write may be queued from there on. */
+  readonly control: RecordedRoundExchange
+  readonly variantOpening: RecordedRoundExchange
+  readonly variant: RecordedRoundExchange
+} | null
 type SealedFileBoundary = {
   readonly kind: 'sealed'
   readonly custody: FileBoundaryInput
@@ -150,6 +159,7 @@ type SealedFileBoundary = {
   readonly probeId: string
   readonly relay: (verdict: KernelWitnessedVerdict<FileBoundaryVerdict>) => RoundExecutionResult
   readonly blindRead: BlindRead
+  readonly dropWatch: DropWatch
 }
 /** The round's sealed kernel input, or the round settled before any kernel call. */
 type FileBoundaryCustody =
@@ -165,11 +175,13 @@ const sealed = (
   cited: readonly RecordedRoundExchange[],
   readFacts: (() => string) | null,
   blindRead: BlindRead = null,
+  dropWatch: DropWatch = null,
 ): SealedFileBoundary => ({
   kind: 'sealed',
   custody,
   probeId: variant.exchangeId,
   blindRead,
+  dropWatch,
   relay: v => {
     const ids = cited.map(e => e.exchangeId)
     const result = relayFileBoundary(v, variant, ids, readFacts)
@@ -180,9 +192,17 @@ const sealed = (
   },
 })
 
-/** The round as recorded, or the sensor-fenced re-run of its blind read. */
+/** Why a write that landed after the response is refused before the kernel call. */
+export type AsyncWriteRefusal = 'fs_async_control_watch_short' | 'fs_async_unexpected_entry_in_drop'
+
+/** The round as recorded, its refused asynchronous write, or the sensor-fenced re-run of its blind read. */
 export type FileBoundaryEvidence =
   | TranscriptRound
+  | {
+      readonly kind: 'async_write_refused'
+      readonly code: AsyncWriteRefusal
+      readonly why: string
+    }
   | { readonly kind: 'file_boundary_vfs'; readonly run: VfsReadRun }
 
 /** What the round's custody reads: the preparation reads it too, before any envelope is sealed. */
@@ -190,6 +210,11 @@ type FileBoundaryRoundContext = Omit<PreparedSettlementContext<FileBoundaryEvide
 
 /** The `file_boundary` arm: the round's custody, dispatched on the validated mode (exhaustive `switch`). */
 export const settle = (ctx: FileBoundaryRoundContext): RoundExecutionResult => {
+  const { prepared } = ctx
+  if (prepared.kind === 'async_write_refused') {
+    const path = inferPathTemplate(ctx.input, ctx.state)
+    return rejectedSettlement(path, prepared.code, prepared.why, 'file_boundary')
+  }
   const built = fileBoundaryCustodyOf(ctx)
   if (built.kind === 'settled') return built.result
   const { verdict } = judgeKernelWithKis(ctx.core, {
@@ -213,6 +238,17 @@ export function fileBoundaryBlindReadOf(ctx: FileBoundaryRoundContext): {
   const built = fileBoundaryCustodyOf(ctx)
   return built.kind === 'sealed' && built.blindRead !== null
     ? { custody: built.custody, blindRead: built.blindRead }
+    : null
+}
+
+/** A sealed write round's kernel input and what the host's wait for a late write needs; null for any other round. */
+export function fileBoundaryDropWatchOf(ctx: FileBoundaryRoundContext): {
+  readonly custody: FileBoundaryInput
+  readonly dropWatch: NonNullable<DropWatch>
+} | null {
+  const built = fileBoundaryCustodyOf(ctx)
+  return built.kind === 'sealed' && built.dropWatch !== null
+    ? { custody: built.custody, dropWatch: built.dropWatch }
     : null
 }
 
@@ -376,20 +412,6 @@ type DropListing = FsSentinelRecord['snapshots'][number]
  */
 type WindowListingPick = 'first_non_empty_else_last' | 'strongest_witness_else_last'
 
-/** Whether the host's content scan found the write nonce in one entry. */
-function entryCarriesNonce({ nonceCarriage }: DropListing['entries'][number]): boolean {
-  switch (nonceCarriage.kind) {
-    case 'exact':
-    case 'contains':
-      return true
-    case 'absent':
-    case 'unscanned':
-      return false
-    default:
-      return assertNever(nonceCarriage, 'NonceCarriage')
-  }
-}
-
 /** What one listing witnesses: 2 = an entry carrying the nonce, 1 = entries without it, 0 = an empty drop dir. */
 function witnessRank({ entries }: DropListing): 0 | 1 | 2 {
   if (entries.some(entryCarriesNonce)) return 2
@@ -477,7 +499,9 @@ function writeModeCustody(
     }),
     roundExchanges: state.exchanges.filter(x => !stages.includes(x)).map(seal),
   }
-  return sealed(custody, variant, stages, null)
+  const variantOpening = variantChain[0] ?? variant
+  const dropWatch = { rec, control: benignControl, variantOpening, variant }
+  return sealed(custody, variant, stages, null, null, dropWatch)
 }
 
 /**

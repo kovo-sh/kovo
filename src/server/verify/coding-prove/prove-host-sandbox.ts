@@ -118,6 +118,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import { createProveLogsApi } from './prove-logs.ts'
 import { bindDiffPageResponse, inDiffProbePhase, type KovoDiffDeps } from './prove-diff.ts'
 import { createKovoPhaseBlocks, divertRaceProbe } from './prove-fork-blocks.ts'
+import { withFsControlHold } from './prove-fs-snapshot-poll.ts'
 import { protocolStateDiffAfterControl } from './preparations/protocol-state.ts'
 import { armPostProbeReadControl, observesBeforeProbe } from './prove-read-observe.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
@@ -671,7 +672,7 @@ export function openRoundSandbox(
     users,
     user: kovoUserApi(users, reservedIds, name => core.onCounter?.(name)),
     setup: blocks.setup,
-    control: blocks.control,
+    control: withFsControlHold(state, blocks.control, op => callGate(op)),
     probe: state.explore ? refuseExploreProbe : blocks.probe,
     crossSite: kovoCrossSiteApi({
       ...choreography,

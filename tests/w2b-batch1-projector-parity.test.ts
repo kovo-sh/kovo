@@ -23,6 +23,10 @@ import {
   createSignedUrlHandlerRepo,
   SIGNED_URL_HANDLER_REF,
 } from './helpers/signed-url-handler-repo.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
+
+// A clean twin's silent drop dir is listed for the host's whole late-write window: keep it short here.
+PROVE_OOB_DRAIN_WINDOW.narrowForTests(300)
 
 const MEMBER_AUTH = 'Bearer DUMMY_CRED_TOKEN_001'
 const WEB_ROOT = mkdtempSync(join(tmpdir(), 'kovo-w2b-webroot-'))
