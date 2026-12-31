@@ -59,8 +59,15 @@ const says = versions => [
 
 test('every kind of lockfile names the installed version, and only of the library asked for', async t => {
   for (const [file, text] of Object.entries(LOCKFILES)) {
-    const found = await installedVersions(repoWith(t, { [file]: text('1.7.12') }), noGit, 'better-auth')
-    assert.deepEqual([...new Set(found.map(f => `${f.version} in ${f.file}`))], [`1.7.12 in ${file}`])
+    const found = await installedVersions(
+      repoWith(t, { [file]: text('1.7.12') }),
+      noGit,
+      'better-auth',
+    )
+    assert.deepEqual(
+      [...new Set(found.map(f => `${f.version} in ${f.file}`))],
+      [`1.7.12 in ${file}`],
+    )
     assert.deepEqual(await warned(t, { [file]: text('1.7.12') }), says('1.7.12'), file)
     for (const version of ['1.7.16', '1.7.31', '1.10.0', '2.0.0'])
       assert.deepEqual(await warned(t, { [file]: text(version) }), [], `${version} in ${file}`)
@@ -78,6 +85,11 @@ test('with two versions in one repository the old ones are named, each once', as
 
 test('without a lockfile that names Better Auth nothing is said', async t => {
   const wants = JSON.stringify({ dependencies: { 'better-auth': '1.7.12' } })
-  for (const files of [{}, { 'package.json': wants }, { 'yarn.lock': '' }, { 'package-lock.json': '<<<' }])
+  for (const files of [
+    {},
+    { 'package.json': wants },
+    { 'yarn.lock': '' },
+    { 'package-lock.json': '<<<' },
+  ])
     assert.deepEqual(await warned(t, files), [], JSON.stringify(files))
 })
