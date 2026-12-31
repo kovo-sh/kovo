@@ -11,6 +11,7 @@ import { FINISH_MODEL_KEY, remediation, STEP_COMMAND_RESUME } from './setup-reco
 import { shownSteps } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, SETUP_STEPS } from './setup-state.mjs'
 import { answerStatus } from './setup-status.mjs'
+import { runProgress, scanDisplay } from './scan-overview.mjs'
 import { setupDeps } from './setup-deps.mjs'
 import { stepNumber } from './setup-windows.mjs'
 import { goesOnText } from './terminal-jobs.mjs'
@@ -62,8 +63,9 @@ async function waitForTurn(ctx, home, sources, show) {
 
 /** What goes on, in a person's terminal: the lines that setup and a scan have, and one line for each thing they have to do themselves. */
 function progressLines(ctx, home, overrides) {
+  const screen = overrides.screen ?? screenOf(process.stderr, ctx)
   const lines = stepLines({
-    ...{ screen: overrides.screen ?? screenOf(process.stderr, ctx), print: ctx.err, margin: '', now: ctx.now, every: overrides.every },
+    ...{ screen, print: ctx.err, margin: '', now: ctx.now, every: overrides.every },
     goesOn: goesOnText('kovo wait'),
   })
   const shown = shownSteps({
@@ -78,18 +80,31 @@ function progressLines(ctx, home, overrides) {
   const told = new Map()
   /** @type {string | null} */
   let job = null
+  /** The overview of the scans, while they are all that a console shows. @type {ReturnType<typeof scanDisplay> | null} */
+  let scans = null
+  const endScans = () => {
+    scans?.end()
+    scans = null
+  }
   return {
     /** @param {Going[]} going */
     show(going) {
       const jobs = going.filter(one => one.job !== null)
+      const runs = screen.kind === 'console' && jobs.length === 0 ? going.flatMap(one => (one.runData === null ? [] : [one.runData])) : []
+      if (runs.length === 0) endScans()
       if (job !== null && !jobs.some(one => one.id === job)) {
         shown.end('left')
         job = null
       }
-      for (const { id, line } of going) {
-        if (line === null || told.get(id) === line) continue
+      for (const { id, line, runData } of going) {
+        if (line === null || told.get(id) === line || (runData !== null && runs.length > 0)) continue
+        endScans()
         lines.note(personText(line))
         told.set(id, line)
+      }
+      if (screen.kind === 'console' && runs.length > 0) {
+        scans ??= scanDisplay(home, screen, ctx.err)
+        scans.draw(runs)
       }
       if (jobs.length === 0) return
       job = jobs[0].id
@@ -98,6 +113,9 @@ function progressLines(ctx, home, overrides) {
     },
     /** @param {Over[]} over */
     end(over) {
+      const ended = over.flatMap(one => (one.runData === null ? [] : [one.runData]))
+      if (ended.length > 0) scans?.draw(ended)
+      endScans()
       if (job === null) return
       const own = over.find(one => one.id === job)
       shown.end(own === undefined ? 'running' : own.failed ? 'failed' : 'done')
@@ -119,18 +137,19 @@ const goingData = going => going.map(({ id, onUser, job }) => {
 })
 
 /** One scan. */
-const waitForRun = (ctx, flags, raw) =>
+const waitForRun = (ctx, flags, raw, overrides) =>
   agentCommand(ctx, flags, 'wait', async emit => {
     const runId = requireRunId(raw)
     const [home, conn] = [resolveHome(ctx, flags.dir), connect(ctx, flags)]
     let waited = false
-    const data = await runUntilTurn(ctx, conn, home, runId, flags.json ? () => {} : ctx.err, async () => void (waited = true))
+    const view = runProgress(ctx, flags, home, overrides.screen)
+    const data = await runUntilTurn(ctx, conn, home, runId, view, async () => void (waited = true))
     return answerRun(ctx, flags, emit, 'wait', conn, data, waited ? new Date(ctx.now()).toISOString() : null)
   })
 
 /** @param {object} overrides setup port overrides for hermetic tests @param {string[]} positionals a run to wait for */
 export function cmdWait(ctx, flags, overrides = {}, positionals = []) {
-  if (positionals.length > 0) return waitForRun(ctx, flags, positionals[0])
+  if (positionals.length > 0) return waitForRun(ctx, flags, positionals[0], overrides)
   return onboardingCommand(ctx, flags, 'wait', async emit => {
     const home = resolveHome(ctx, flags.dir)
     const lines = flags.json ? { show: () => {}, end: () => {} } : progressLines(ctx, home, overrides)

@@ -673,7 +673,10 @@ test('a scan whose command was cut off: `kovo wait <run-id>` gives the answer th
     assert.equal(scan.envelope.status, status, scan.stdout)
     assert.equal(again.envelope.status, status)
     const { modelKey, ...told } = again.data
-    assert.deepEqual({ ...told, export: null }, { ...scan.data, export: null })
+    // The scan has shown its end: the second answer has nothing new to show.
+    assert.deepEqual([scan.data.overviewChanged, told.overviewChanged], [true, false])
+    const own = { export: null, overviewChanged: null }
+    assert.deepEqual({ ...told, ...own }, { ...scan.data, ...own })
     assert.deepEqual(again.envelope.remediation, scan.envelope.remediation)
   }
 })

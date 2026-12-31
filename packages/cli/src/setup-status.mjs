@@ -6,6 +6,7 @@ import { withInstallBehind } from './install-behind.mjs'
 import { elsewhereWarnings } from './kovo-elsewhere.mjs'
 import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
+import { connect } from './runs.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
 import { keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
@@ -15,6 +16,8 @@ import { watchSetup } from './setup-watch.mjs'
 import { labRecorded } from './setup-revival.mjs'
 import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
+import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
+import { screenOf } from './terminal-progress.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey } from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay, stepJobStatus, unreadRestoreWarnings,
@@ -224,5 +227,9 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         ? data.next.remediation
         : [remediation('Continue setup', data.next.command), ...skippedFixes(state)]
   if (data.next.kind === 'failed') markFailureShown(home, state, data.next.step, ctx.now(), { kind: 'failure', reason: data.next.reason })
-  return emit('ok', message, data, fixes, [...labSays, ...workerSays])
+  // Setup is over: what goes on now is a scan, if anything.
+  const scans = data.complete && health?.ok ? await scansAtWork(ctx, connect(ctx, flags), home) : []
+  if (scans.length > 0 && !flags.json) ctx.out(`${scanBlock(home, scans, screenOf(process.stdout, ctx)).join('\n')}\n`)
+  const shown = flags.json ? shownScans(home, scans) : {}
+  return emit('ok', message, { ...data, ...shown }, fixes, [...labSays, ...workerSays])
 }
