@@ -247,5 +247,8 @@ test('without a witness every reader is shown the bytes it was shown before', ()
   const shown = `${projectDefenseCaseFile(doc)}\n${checkMessageOf(doc)}`
   assert.ok(!shown.includes('credentialSignIn') && !shown.includes(HEADING))
   // Recorded from the renderer as it stood before the witness existed.
-  assert.equal(createHash('sha256').update(shown).digest('hex'), '9841289f780cc7bcae29e986a0393bc9ff5cf53b2a26871edafc76fc69501591')
+  assert.equal(
+    createHash('sha256').update(shown).digest('hex'),
+    '9841289f780cc7bcae29e986a0393bc9ff5cf53b2a26871edafc76fc69501591',
+  )
 })
