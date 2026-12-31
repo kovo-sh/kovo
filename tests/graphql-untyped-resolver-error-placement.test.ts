@@ -18,7 +18,8 @@ import { rootCaller } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
 const PATH = '/graphql'
-const SCHEMA = 'type Query { invoice(id: ID): Row audit: [Row] }\ntype Mutation { pay(id: ID): Row }'
+const SCHEMA =
+  'type Query { invoice(id: ID): Row audit: [Row] }\ntype Mutation { pay(id: ID): Row }'
 const ASK = { query: '{ bill: invoice(id: "1") { id } }' }
 
 /** The operations placed on the path, and those left unplaced, after one `200` answer to `request`. */
@@ -98,7 +99,10 @@ describe('clean twin: a request that never ran the field places nothing', () => 
     ['a refusal without a path', { errors: [{ message }] }],
     ['a refusal without a path beside a null data', { data: null, errors: [{ message }] }],
     ['a refusal that names the field but has no data', { errors: [{ message, path: ['bill'] }] }],
-    ['a refusal whose path is a document path', { data: null, errors: [{ message, path: ['query', 'bill'] }] }],
+    [
+      'a refusal whose path is a document path',
+      { data: null, errors: [{ message, path: ['query', 'bill'] }] },
+    ],
     ['an error of another field', { data: null, errors: [{ message: 'boom', path: ['invoice'] }] }],
   ] as const)
     test(name, t => assert.deepEqual(placedBy(t, ASK, answer), NONE))
