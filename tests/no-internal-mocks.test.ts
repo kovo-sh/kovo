@@ -1,22 +1,23 @@
 /**
- * TEST-MOCK-POLICY TM-1: the `no-internal-mocks` static invariant flags internal `src/` / `worker/` seam mocks in
- * test files, allows the three outer-edge fakes, and holds its per-file baseline shrink-only.
+ * `scripts/static-invariants/no-internal-mocks.mts`: a change adds no new hand-made copy of our own `src/` / `worker/`
+ * code to `tests/`, helpers included, and the outside stays free to script. The cases judge one file, or a tree with a
+ * base given as files; the last block runs the real CLI over real git repos.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import {
   createRepoContext,
   loadInvariants,
   runInvariants,
+  type FixtureFiles,
 } from '../scripts/check-repo-invariants.mts'
-import {
-  INTERNAL_MOCK_BASELINE,
-  internalMockViolations,
-  scanInternalMockHits,
-  testStem,
-  type InternalMockHit,
-} from '../scripts/static-invariants/no-internal-mocks.mts'
+import { invariant, scanInternalMockHits } from '../scripts/static-invariants/no-internal-mocks.mts'
+import { blRepo, type BlRepo } from './helpers/bl-ratchet-fixture.ts'
 
 const REL = 'tests/sample.test.ts'
 const kinds = (src: string): string[] => scanInternalMockHits(src, REL).map(h => h.kind)
@@ -66,78 +67,67 @@ describe('scanInternalMockHits: banned internal mocks', () => {
   })
 })
 
-describe('scanInternalMockHits: TM-1b fake doubles and internal-class casts', () => {
-  const BROKER = "import { RequestBroker } from '../src/server/engine/request-broker.ts'\n"
-  const STORE = "import type { Store } from '../src/server/storage/store.ts'\n"
+const BROKER = "import { RequestBroker } from '../src/server/engine/request-broker.ts'\n"
+const STORE = "import type { Store } from '../src/server/storage/store.ts'\n"
 
-  test('every named internal fake double is flagged once at its declaration', () => {
-    const names = [
-      'fakeHost',
-      'fakeBroker',
-      'brokerDouble',
-      'recordingBroker',
-      'throwingBroker',
-      'stubBroker',
-      'rawCaptureBroker',
-      'makeFakeBroker',
-      'makeMockLabRunner',
-      'fakeUniverse',
-    ]
-    for (const name of names) {
-      const fn = `${BROKER}function ${name}(): RequestBroker {\n  return { executeHttp: async () => null } as never\n}\n${name}()\n`
-      assert.deepEqual(
-        scanInternalMockHits(fn, REL)
-          .filter(h => h.kind === 'fake-double')
-          .map(h => [h.target, h.line]),
-        [[name, 2]],
-        `function ${name}`,
-      )
-      const arrow = `${STORE}const ${name} = (rows: unknown[]) => ({ rows, all: () => rows }) satisfies Partial<Store>\n`
-      assert.deepEqual(kinds(arrow), ['fake-double'], `const ${name}`)
-    }
-  })
+describe('scanInternalMockHits: an object with behaviour forced into our code', () => {
+  const forced: Record<string, string> = {
+    'a method': 'const s = { all() { return [] } } as unknown as Store',
+    'a function-valued field, one cast': 'const s = { all: () => [] } as Store',
+    'an accessor': 'const s = { get db() { return null } } as unknown as Store',
+    'a mock function': 'const s = { all: mock.fn() } as unknown as Store',
+    'a named function as a field':
+      'function all() { return [] }\nconst s = { all } as unknown as Store',
+    'a variable': 'const fake = { all: () => [] }\nconst s = fake as unknown as Store',
+    'a spread': 'const part = { all: () => [] }\nconst s = { id: 1, ...part } as unknown as Store',
+    'a returned object':
+      'function make(n: number) {\n  if (n > 1) return { all: () => [n] }\n  return null\n}\nconst s = make(2) as unknown as Store',
+    'a field of a returned object':
+      'const setup = () => ({ store: { all: () => [] } })\nconst { store } = setup()\nconst s = store as unknown as Store',
+    'an object inside plain data':
+      'const s = { graph: { storage: { all: () => [] } } } as unknown as Store',
+    'a real object with one part replaced':
+      'const s = Object.assign(new RequestBroker({}), { executeHttp: async () => null }) as unknown as Store',
+    'a local class':
+      'class Fake {\n  all() { return [] }\n}\nconst s = new Fake() as unknown as Store',
+    'a part of our type': 'const s = { all: () => [] } as unknown as Partial<Store>',
+    'an alias of our type':
+      "type S = Pick<Store, 'all'>\nconst s = { all: () => [] } as unknown as S",
+    'the parameter of our function':
+      'const s = { all: () => [] } as unknown as ConstructorParameters<typeof RequestBroker>[0]',
+    'as never into our constructor': 'new RequestBroker({ store: { all: () => [] } as never })',
+    'as any into our method': 'const b = new RequestBroker({})\nb.attach({ all: () => [] } as any)',
+    'as never through a variable':
+      'const deps = { store: { all: () => [] } as never }\nnew RequestBroker(deps)',
+    'as never behind our declared type':
+      'function make(): Store {\n  return { all: () => [] } as never\n}',
+    'as any into a field of our object':
+      'const b = new RequestBroker({})\nb.store = { all: () => [] } as any',
+  }
+  for (const [what, src] of Object.entries(forced))
+    test(what, () => assert.deepEqual(kinds(BROKER + STORE + src + '\n'), ['forced-fake']))
 
-  test('a fake double declared as a variable, property or parameter impersonating an internal port', () => {
-    const src =
-      BROKER +
-      'const fakeBroker = { setReauth: () => {} } as unknown as RequestBroker\n' +
-      'class H {\n  stubBroker: Pick<RequestBroker, "executeHttp"> = { executeHttp: async () => null as never }\n}\n' +
-      'function run(throwingBroker: RequestBroker = fakeBroker) { void throwingBroker }\n' +
-      'run({ recordingBroker: fakeBroker } as never)\n'
+  test('one object is one fake, however often it is cast, at the line that writes it', () => {
+    const src = `${STORE}const fake = { all: () => [] }\nconst a = fake as unknown as Store\nconst b = fake as unknown as Store\n`
     assert.deepEqual(
-      scanInternalMockHits(src, REL).map(h => [h.kind, h.target.split(' ')[0]]),
-      [
-        ['fake-double', 'fakeBroker'],
-        ['internal-cast', '{'],
-        ['fake-double', 'stubBroker'],
-        ['fake-double', 'throwingBroker'],
-      ],
+      scanInternalMockHits(src, REL).map(h => [h.line, h.target]),
+      [[2, '{ all } forced by `as Store` (line 3)']],
     )
   })
 
-  test('as unknown as RequestBroker / Store / a *Seam* type, and a forged port handed over as never', () => {
-    const src =
-      BROKER +
-      STORE +
-      "import type { V9Option7ExecutionSeam, ProveSeamPort } from '../src/server/runtime/seam.ts'\n" +
-      "import { composeExecutionServices } from '../src/server/runtime/compose.ts'\n" +
-      'const b = {} as unknown as RequestBroker\n' +
-      'const s = { all: () => [] } as unknown as Store\n' +
-      'const v = {} as unknown as V9Option7ExecutionSeam\n' +
-      'const p = {} as unknown as ProveSeamPort\n' +
-      'const storage = { event: () => {} }\n' +
-      'composeExecutionServices({ storage: storage as never, broker: { executeHttp: async () => null } as never })\n' +
-      'new RequestBroker({ resolve: (async () => []) as never } as never)\n'
-    assert.deepEqual(kinds(src), [
-      'internal-cast',
-      'internal-cast',
-      'internal-cast',
-      'internal-cast',
-      'internal-cast',
-      'internal-cast',
-      'internal-cast',
-    ])
-  })
+  const harmless: Record<string, string> = {
+    'plain data': "const s = { status: 200, rows: [{ id: 'a' }] } as unknown as Store",
+    'a word as never into our code': "new RequestBroker('bad' as never)",
+    'a record without functions into our code': 'new RequestBroker({ mode: 1 } as never)',
+    'our real object':
+      'const s = new RequestBroker({ transport: async () => null }) as unknown as Store',
+    'another variable of the same name':
+      'function a() {\n  const s = { all: () => [] }\n  return s\n}\nfunction b() {\n  const s = { id: 1 }\n  return s as unknown as Store\n}',
+    'a type written in the test': 'const s = { all: () => [] } as unknown as { all(): Store[] }',
+    'a fake that needs no cast': 'const s: Store = { all: () => [] }',
+  }
+  for (const [what, src] of Object.entries(harmless))
+    test(`not a fake: ${what}`, () => assert.deepEqual(kinds(BROKER + STORE + src + '\n'), []))
 
   test('data-shaped casts, external types and casts outside an internal call are not internal forges', () => {
     const src =
@@ -155,7 +145,7 @@ describe('scanInternalMockHits: TM-1b fake doubles and internal-class casts', ()
   })
 })
 
-describe('scanInternalMockHits: TM-1b allowed outer edges stay clean', () => {
+describe('scanInternalMockHits: outer edges stay clean beside forced fakes', () => {
   test('a real RequestBroker over a scripted resolve / transport is the network edge, not a double', () => {
     const src =
       "import { RequestBroker } from '../src/server/engine/request-broker.ts'\n" +
@@ -240,86 +230,111 @@ describe('scanInternalMockHits: allowed outer-edge fakes', () => {
   })
 })
 
-describe('internalMockViolations: shrink-only baseline', () => {
-  const hit = (line: number): InternalMockHit => ({
-    kind: 'mock-method',
-    line,
-    target: 'X.prototype',
-  })
-  const baseline = { a: 2 }
-
-  test('holds when every file sits exactly at its pin', () => {
-    assert.deepEqual(
-      internalMockViolations(new Map([['tests/a.test.ts', [hit(1), hit(2)]]]), baseline),
-      [],
-    )
-  })
-
-  test('fails on a new file absent from the baseline', () => {
-    const out = internalMockViolations(
-      new Map([
-        ['tests/a.test.ts', [hit(1), hit(2)]],
-        ['tests/new.test.ts', [hit(9)]],
-      ]),
-      baseline,
-    )
-    assert.equal(out.length, 1)
-    assert.match(
-      out[0]!,
-      /^tests\/new\.test\.ts: 1 internal mock\(s\) \(baseline 0\): mock-method L9/,
-    )
-  })
-
-  test('fails on a count increase', () => {
-    const out = internalMockViolations(
-      new Map([['tests/a.test.ts', [hit(1), hit(2), hit(3)]]]),
-      baseline,
-    )
-    assert.match(out.join('\n'), /tests\/a\.test\.ts: 3 internal mock\(s\) \(baseline 2\)/)
-  })
-
-  test('flags a shrink (count drop or deleted file) until the pin is lowered', () => {
-    assert.match(
-      internalMockViolations(new Map([['tests/a.test.ts', [hit(1)]]]), baseline).join('\n'),
-      /shrank to 1 \(baseline 2\): lower or drop its INTERNAL_MOCK_BASELINE\['a'\] entry/,
-    )
-    assert.match(
-      internalMockViolations(new Map(), baseline).join('\n'),
-      /^tests\/a: internal mocks shrank to 0 \(baseline 2\)/,
-    )
-  })
-
-  test('a .ts / .mts pair under one stem shares one pin, keyed by testStem', () => {
-    assert.equal(testStem('tests/sub/a.test.mts'), 'sub/a')
-    const live = new Map([
-      ['tests/sub/a.test.ts', [hit(1)]],
-      ['tests/sub/a.test.mts', [hit(2)]],
-    ])
-    assert.deepEqual(internalMockViolations(live, { 'sub/a': 2 }), [])
-    assert.match(internalMockViolations(live, { 'sub/a': 1 }).join('\n'), /\(baseline 1\)/)
-  })
-
-  test('a stale TM-1b pin (fake double / cast fixed, or the file deleted) is rejected', () => {
-    const cast = (line: number): InternalMockHit => ({
-      kind: 'internal-cast',
-      line,
-      target: 'x as never',
-    })
-    const pins = { 'fakes/a': 2, 'fakes/gone': 1 }
-    const out = internalMockViolations(new Map([['tests/fakes/a.test.ts', [cast(4)]]]), pins)
-    assert.deepEqual(out.length, 2)
-    assert.match(out[0]!, /^tests\/fakes\/a\.test\.ts: internal mocks shrank to 1 \(baseline 2\)/)
-    assert.match(
-      out[1]!,
-      /^tests\/fakes\/gone: internal mocks shrank to 0 \(baseline 1\): lower or drop/,
-    )
-  })
-
-  test('the inline baseline pins only positive counts on bare test stems', () => {
-    for (const [stem, n] of Object.entries(INTERNAL_MOCK_BASELINE)) {
-      assert.equal(testStem(`tests/${stem}.test.ts`), stem)
-      assert.ok(Number.isInteger(n) && n > 0, `${stem}: ${n}`)
+describe('only what the base does not have is a violation', () => {
+  const judge = (t: TestContext, now: FixtureFiles, base: FixtureFiles = {}): readonly string[] => {
+    const root = mkdtempSync(join(tmpdir(), 'kovo-no-mocks-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    for (const [rel, text] of Object.entries(now)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true })
+      writeFileSync(join(root, rel), text)
     }
+    return invariant.check(createRepoContext(root, { kind: 'files', files: base }))
+  }
+  // Assembled, so that no fixture path counts as a suite selector.
+  const at = (stem: string) => `tests/${stem}.test.ts`
+  const HELPER = 'tests/helpers/fake-store.ts'
+  const FAKE = `${STORE}export const s = { all: () => [] } as unknown as Store\n`
+  const inHelper = (text: string) => text.replaceAll('../src', '../../src')
+
+  test('a new fake in a test, with file, line and remedy', t => {
+    const found = judge(t, { [at('a')]: FAKE })
+    assert.equal(found.length, 1)
+    assert.ok(found[0]!.startsWith(`${at('a')}:2 new forced-fake: { all } forced by \`as Store\``))
+    assert.match(found[0]!, /Use the real part and script only the outside.*real-run-store\.ts/)
+  })
+
+  test('a new fake in a helper, of every kind', t => {
+    const src =
+      "import { Store } from '../../src/server/storage/store.ts'\n" +
+      "mock.module('../../src/server/storage/store.ts', {})\nmock.method(Store.prototype, 'all')\n" +
+      "Store.prototype.all = () => []\nObject.defineProperty(Store, 'x', {})\n" +
+      'export const s = { all: () => [] } as unknown as Store\n'
+    assert.deepEqual(
+      judge(t, { [HELPER]: src }).map(v => /new ([a-z-]+):/.exec(v)?.[1]),
+      ['mock-module', 'mock-method', 'prototype-patch', 'define-property', 'forced-fake'],
+    )
+  })
+
+  test('an old fake passes, also next to other changes and in another layout', t => {
+    const now = FAKE.replace('{ all: () => [] }', '{\n  all: () => [],\n}') + 'export const n = 1\n'
+    assert.deepEqual(judge(t, { [at('a')]: now }, { [at('a')]: FAKE }), [])
+    assert.deepEqual(judge(t, { [at('a')]: FAKE }, { [at('a')]: FAKE }), [])
+  })
+
+  test('a moved file, a renamed file and a fake moved into a helper pass', t => {
+    const base = { [at('a')]: FAKE }
+    assert.deepEqual(judge(t, { [at('sub/a')]: inHelper(FAKE) }, base), [])
+    assert.deepEqual(judge(t, { [at('b')]: FAKE }, base), [])
+    const importer = "import { s } from './helpers/fake-store.ts'\nvoid s\n"
+    assert.deepEqual(judge(t, { [at('a')]: importer, [HELPER]: inHelper(FAKE) }, base), [])
+  })
+
+  test('a second copy fails, in another file and in the same one', t => {
+    const base = { [at('a')]: FAKE }
+    const other = judge(t, { ...base, [at('b')]: FAKE }, base)
+    assert.equal(other.length, 1)
+    assert.ok(other[0]!.startsWith(`${at('b')}:2 `))
+    const twice = FAKE + 'export const two = { all: () => [] } as unknown as Store\n'
+    assert.equal(judge(t, { [at('a')]: twice }, base).length, 1)
+  })
+
+  test('a changed fake is a new one, and a removed one needs no other edit', t => {
+    const base = { [at('a')]: FAKE }
+    assert.equal(judge(t, { [at('a')]: FAKE.replace('[]', '[1]') }, base).length, 1)
+    assert.deepEqual(judge(t, { [at('a')]: 'export {}\n' }, base), [])
+  })
+
+  test('a file that imports the kernel is judged for every kind but the forced one', t => {
+    const kernel = "import { x } from '../src/server/kernel/oracle.ts'\n" + FAKE
+    assert.deepEqual(judge(t, { [at('k')]: kernel }), [])
+    const patched = judge(t, { [at('k')]: `${kernel}mock.module('../src/server/a.ts', {})\n` })
+    assert.equal(patched.length, 1)
+    assert.match(patched[0]!, /new mock-module/)
+    // Its old fakes are still known: moving one out is not new, copying one is.
+    const base = { [at('k')]: kernel }
+    assert.deepEqual(judge(t, { [HELPER]: inHelper(FAKE) }, base), [])
+    assert.equal(
+      judge(t, { [at('k')]: `${kernel}void 0\n`, [HELPER]: inHelper(FAKE) }, base).length,
+      1,
+    )
+  })
+})
+
+describe('the base (real CLI, real git)', () => {
+  const RUNNER = join(import.meta.dirname, '../scripts/check-repo-invariants.mts')
+  const { KOVO_GATE_BASE_REF: _base, ...inherited } = process.env
+  const cli = (r: BlRepo, env: Record<string, string> = {}) =>
+    spawnSync(process.execPath, [RUNNER, '--root', r.dir, '--only', invariant.id], {
+      ...{ encoding: 'utf8', timeout: 30_000, env: { ...inherited, ...env } },
+    })
+  const HELPER = 'tests/helpers/fake-store.ts'
+  const FAKE =
+    "import type { Store } from '../../src/server/storage/store.ts'\n" +
+    'export const s = { all: () => [] } as unknown as Store\n'
+
+  test('a moved fake passes, a copy fails, and no readable base is a failure that says so', t => {
+    const r = blRepo(t, { [HELPER]: FAKE })
+    const root = cli(r) // agents/x = main = the root commit
+    assert.equal(root.status, 1)
+    assert.match(root.stderr, /could not judge which fakes are new: .*has no parent/)
+    r.commit({ [HELPER]: null, 'tests/helpers/moved.ts': FAKE })
+    const moved = cli(r)
+    assert.equal(moved.status, 0, moved.stderr)
+    const unknown = cli(r, { KOVO_GATE_BASE_REF: 'no-such-ref' })
+    assert.equal(unknown.status, 1)
+    assert.match(unknown.stderr, /could not judge .*no-such-ref/)
+    r.write({ [HELPER]: FAKE })
+    assert.match(cli(r).stderr, /FAIL \[no-internal-mocks\] tests\/helpers\/\S+:2 new forced-fake/)
   })
 })
 
