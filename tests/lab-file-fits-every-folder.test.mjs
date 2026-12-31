@@ -55,8 +55,7 @@ function composeConfig(args, { input, env = {} } = {}) {
     for (const path of file.include ?? [])
       Object.assign(services, read(resolve(folder, path)).services)
     for (const [name, { extends: from, ...own }] of Object.entries(file.services ?? {})) {
-      const base =
-        from === undefined ? {} : read(resolve(folder, from.file)).services[from.service]
+      const base = from === undefined ? {} : read(resolve(folder, from.file)).services[from.service]
       const service = { networks: { default: null }, ...base, ...own }
       service.environment = { ...base.environment, ...own.environment }
       if (own.build) service.build = { ...own.build, context: resolve(folder, own.build.context) }
@@ -104,7 +103,13 @@ function computer(t, files) {
           lab.up = JSON.parse(stdout).services
         }
         const row = Service => JSON.stringify({ Service, State: 'running', Health: '' })
-        return ok(args.includes('ps') ? Object.keys(lab.up ?? {}).map(row).join('\n') : '')
+        return ok(
+          args.includes('ps')
+            ? Object.keys(lab.up ?? {})
+                .map(row)
+                .join('\n')
+            : '',
+        )
       },
       docker: async args => {
         const cmd = args.join(' ')
@@ -153,7 +158,10 @@ function computer(t, files) {
   const mia = app('mia/shop')
   for (const [rel, text] of Object.entries({ '.kovo/lab.json': '{}', ...files }))
     mia.write(rel, text)
-  return { ...{ calls, mia }, copyTo: folder => (cpSync(mia.repo, join(top, folder), { recursive: true }), app(folder)) }
+  return {
+    ...{ calls, mia },
+    copyTo: folder => (cpSync(mia.repo, join(top, folder), { recursive: true }), app(folder)),
+  }
 }
 const isReady = result => assert.equal(result.kind, 'ready', JSON.stringify(result))
 const lab = (web, rest = '') =>
@@ -173,7 +181,8 @@ services:
       APP_URL: \${KOVO_APP_URL:?}
       FROM_ENV: \${API}
 `,
-  '.kovo/more.yml': "services: { my.api.test: { image: a, environment: { APP: '${KOVO_APP_URL}' } } }\n",
+  '.kovo/more.yml':
+    "services: { my.api.test: { image: a, environment: { APP: '${KOVO_APP_URL}' } } }\n",
   '.kovo/base.yml':
     "services: { base: { image: a, environment: { SELF: '${KOVO_HOST_WEB:?}' } } }\n",
   '.env': 'API=http://${KOVO_HOST_MY_API_TEST}:4000\n',
@@ -212,7 +221,10 @@ test('the same files boot in two folders, each with its own addresses, and every
         ![app, 'http://kovo-app-url.invalid'].includes(env.KOVO_APP_URL),
     )
     const early = reads.findIndex(({ env }) => env.KOVO_APP_URL === app)
-    assert.ok(reads.slice(early).every(({ env }) => env.KOVO_APP_URL === app), project)
+    assert.ok(
+      reads.slice(early).every(({ env }) => env.KOVO_APP_URL === app),
+      project,
+    )
     assert.ok(without.every(({ args }) => args.includes('--project-directory')))
     assert.ok(!readdirSync(join(repo, '.kovo')).includes('.env'), 'nothing is written there')
   }
@@ -267,7 +279,10 @@ test('an address of another folder starts nothing, and is named with the variabl
   isReady(await mia.boot())
   const tom = copyTo('tom/shop')
   const result = await tom.boot()
-  assert.deepEqual([result.kind, result.stage, result.fixBy], ['failed', 'validate', 'compose_file'])
+  assert.deepEqual(
+    [result.kind, result.stage, result.fixBy],
+    ['failed', 'validate', 'compose_file'],
+  )
   assert.equal(tom.lab.up, null)
   const at = (setting, where, has, write) =>
     `services.web.${setting} (${where}) has \`${has}\`: write \`${write}\` in its place`
@@ -275,16 +290,32 @@ test('an address of another folder starts nothing, and is named with the variabl
   assert.deepEqual(result.services[0].logTail, [
     at('environment.APP_URL', `${file} 6`, app, '${KOVO_APP_URL}'),
     at('environment.ORIGINS', `${file} 6`, app, '${KOVO_APP_URL}'),
-    at('environment.DB', `${file} 8`, `${mia.at('my.api.test')}:5432`, '${KOVO_HOST_MY_API_TEST}:5432'),
-    at('environment.SUPABASE', `${file} 9`, `http://${mia.at('supabase')}:8000`, '${KOVO_SUPABASE_URL}'),
+    at(
+      'environment.DB',
+      `${file} 8`,
+      `${mia.at('my.api.test')}:5432`,
+      '${KOVO_HOST_MY_API_TEST}:5432',
+    ),
+    at(
+      'environment.SUPABASE',
+      `${file} 9`,
+      `http://${mia.at('supabase')}:8000`,
+      '${KOVO_SUPABASE_URL}',
+    ),
     at('environment.MAIL', `${file} 6`, app, '${KOVO_APP_URL}'),
     at('build.args.HOST', `${file} 6`, mia.at('web'), '${KOVO_HOST_WEB}'),
   ])
   assert.doesNotMatch(JSON.stringify(result), /pass-word/)
   // What it says to write is all it takes.
-  tom.write(LAB_COMPOSE_FILE, lab(['APP_URL: ${KOVO_APP_URL}/', 'ORIGINS: http://localhost:3000,${KOVO_APP_URL}']))
+  tom.write(
+    LAB_COMPOSE_FILE,
+    lab(['APP_URL: ${KOVO_APP_URL}/', 'ORIGINS: http://localhost:3000,${KOVO_APP_URL}']),
+  )
   isReady(await tom.boot())
-  assert.equal(tom.lab.up.web.environment.ORIGINS, `http://localhost:3000,http://${tom.at('web')}:3000`)
+  assert.equal(
+    tom.lab.up.web.environment.ORIGINS,
+    `http://localhost:3000,http://${tom.at('web')}:3000`,
+  )
   // A restart reads the file again.
   tom.write(LAB_COMPOSE_FILE, lab([`APP_URL: ${app}`]))
   tom.lab.up = null
@@ -310,7 +341,10 @@ test('such a long name is also what the variable has', async t => {
   const folder = `mia/${'b'.repeat(40)}`
   const service = 'a-service-with-a-long-name'
   const { copyTo } = computer(t, {
-    [LAB_COMPOSE_FILE]: lab([`URL: '\${${hostVariable(service)}}'`], `  ${service}: { image: a }\n`),
+    [LAB_COMPOSE_FILE]: lab(
+      [`URL: '\${${hostVariable(service)}}'`],
+      `  ${service}: { image: a }\n`,
+    ),
   })
   const app = copyTo(folder)
   isReady(await app.boot())
@@ -340,10 +374,16 @@ test('a variable of no service, or of two, is refused in words', async t => {
   const { mia } = computer(t, { [LAB_COMPOSE_FILE]: lab(["URL: 'http://${KOVO_HOST_APPI:?}'"]) })
   const typo = await mia.boot()
   assert.equal(typo.stage, 'validate')
-  assert.match(typo.hint, /uses \$\{KOVO_HOST_APPI\}.* no service of that name.*\$\{KOVO_HOST_WEB\}/)
+  assert.match(
+    typo.hint,
+    /uses \$\{KOVO_HOST_APPI\}.* no service of that name.*\$\{KOVO_HOST_WEB\}/,
+  )
   const both = '  my.api.test: { image: a }\n  my-api-test: { image: a }\n'
   mia.write(LAB_COMPOSE_FILE, lab(["URL: 'http://${KOVO_HOST_MY_API_TEST}'"], both))
-  assert.match((await mia.boot()).hint, /my\.api\.test and my-api-test would both be \$\{KOVO_HOST_MY_API_TEST\}/)
+  assert.match(
+    (await mia.boot()).hint,
+    /my\.api\.test and my-api-test would both be \$\{KOVO_HOST_MY_API_TEST\}/,
+  )
   mia.write(LAB_COMPOSE_FILE, lab(['URL: x'], both))
   isReady(await mia.boot())
 })
@@ -372,7 +412,10 @@ test("a sign-in that leads to another folder's lab blames the lab file, and any 
   for (const kind of ['origin_not_allowed', 'redirect_not_allowed']) {
     const [fix, ...more] = fixOf(kind, others)
     assert.deepEqual([fix.command, more], ['kovo lab boot --json', []])
-    assert.match(fix.text, /do not remove the persona.*http:\/\/shop-0123abcd-web:3000.*KOVO_APP_URL/)
+    assert.match(
+      fix.text,
+      /do not remove the persona.*http:\/\/shop-0123abcd-web:3000.*KOVO_APP_URL/,
+    )
     for (const url of ['http://shop-89abcdef-api:4000/in', 'https://id.example.test/in'])
       assert.match(JSON.stringify(fixOf(kind, url)), /remove the persona|Remove the persona/)
   }

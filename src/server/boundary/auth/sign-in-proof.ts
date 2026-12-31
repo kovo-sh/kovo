@@ -35,6 +35,7 @@ export type SignInProof =
   | { readonly kind: 'provider_page' }
 
 /** `<name>-<8 hex digits>` at the start of a lab name such as `shop-0123abcd-web`: which folder's lab it is. */
+// @syntactic-regex: wire-grammar `labProjectName` of packages/cli/src/lab-engine.mjs — the form Kovo itself gives these names
 const LAB_OF_FOLDER = /-[0-9a-f]{8}(?=-)/g
 
 /**
