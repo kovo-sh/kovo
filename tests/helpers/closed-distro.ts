@@ -7,5 +7,5 @@ export const looksAtDrives = (args: readonly string[]): boolean =>
 
 export const NO_DRIVES = Object.freeze({
   ...{ code: 0, stderr: '' },
-  stdout: '/dev/sdc / ext4 rw 0 0\nKOVO_INTEROP=\n',
+  stdout: '/dev/sdc / ext4 rw 0 0\nKOVO_INTEROP=\nKOVO_CLOSED=1\n',
 })

@@ -114,7 +114,7 @@ export function liveVerifiedWriteUpsOf(
       assessmentId: row.id,
       title: clean.text(`${known?.plainTitle ?? PLAIN_TITLE} (${method} ${pathTemplate})`),
       className: known?.label ?? null,
-      cwe: cweOfJudgedClass(row.standing.vulnClass),
+      cwe: cweOfJudgedClass(row.verifiedCitedDefectClass ?? row.standing.vulnClass),
       reason: argued === undefined ? null : clean.text(argued.violationCase),
       fix: known?.remediation ?? PLAIN_FIX,
       reproduction:

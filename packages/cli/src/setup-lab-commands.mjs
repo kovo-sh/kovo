@@ -23,7 +23,7 @@ import { newsOf, tellLabNews } from './lab-news.mjs'
 import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { readLabRecord } from './lab-record.mjs'
-import { standingLab } from './lab-standing.mjs'
+import { olderFiles, standingLab } from './lab-standing.mjs'
 import { labFileOf, savedLabEntry, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
 import { labCommand, labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
@@ -304,9 +304,11 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       ? ''
       : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
     const learned = databaseNote(result.database) + buildHostsNote(result.buildHosts)
-    const notes = `${still}${openHereText(result)}${vendors}${routed}${learned}`
+    const older = standing === null ? olderFiles(ctx, home, repo) : null
+    const changed = older === null ? '' : ` ${older} \`${LAB_BOOT}\` starts it with the changes.`
+    const notes = `${changed}${still}${openHereText(result)}${vendors}${routed}${learned}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
-      remediation('Continue setup'),
+      ...(older === null ? [] : [remediation('Boot the lab with the changed files', LAB_BOOT)]), remediation('Continue setup'),
     ], labWarnings(result))
   }))
 }

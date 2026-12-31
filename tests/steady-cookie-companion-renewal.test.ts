@@ -57,8 +57,11 @@ const TOKEN = { alice: 'token-alice-51be07d2c4', bob: 'token-bob-c80f4e93a6' } a
 const VIEWS = ['summary', 'detail', 'minimal'] as const
 
 interface AppOptions {
-  /** `vulnerable`: the activity feed shows any member the notes. `signed_out_hole`: a visitor reads any record. */
-  readonly flaw: 'vulnerable' | 'signed_out_hole' | 'none'
+  /**
+   * `vulnerable`: the activity feed shows any member the notes. `signed_out_hole`: a visitor reads any record.
+   * `public_feed`: no flaw; the feed is public to whoever sends a cookie, and Bob's session ends once he read a record.
+   */
+  readonly flaw: 'vulnerable' | 'signed_out_hole' | 'public_feed' | 'none'
   /** `/api/me` renews a session too. `late`: only one that already left its vault value. */
   readonly meRenews: 'always' | 'late'
   /** The session cookie counts only beside the theme cookie: alone it is answered as a visitor's. */
@@ -113,6 +116,8 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
     const doc = docs.find(d => d.id === id)
     if (flaw === 'signed_out_hole' && user === null && doc && req.method === 'GET')
       return reply(200, { id: doc.id, notes: doc.notes })
+    if (flaw === 'public_feed' && feed && doc && req.headers.cookie !== undefined)
+      return reply(200, { id: doc.id, events: [{ kind: 'edit', notes: doc.notes }] })
     if (user === null) return reply(401, { error: 'unauthorized' })
     if (pathname === '/api/me') return reply(200, { id: `user-${user}` })
     if (pathname === '/api/docs' && req.method === 'POST') {
@@ -123,6 +128,11 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
     if (!doc) return reply(404, { error: 'not_found' })
     if (doc.owner === user) return reply(200, { id: doc.id, notes: doc.notes })
     if (flaw === 'signed_out_hole') return reply(403, { error: 'forbidden' })
+    if (flaw === 'public_feed' && user === 'bob') {
+      reply(200, { id: doc.id })
+      for (const [held, holder] of [...sessions]) if (holder === 'bob') sessions.delete(held)
+      return
+    }
     return feed && flaw === 'vulnerable'
       ? reply(200, { id: doc.id, events: [{ kind: 'edit', notes: doc.notes }] })
       : reply(200, { id: doc.id })
@@ -307,6 +317,22 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
       assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
     }
   })
+  for (const meRenews of ['always', 'late'] as const)
+    it(`clean twin: a theme that outlives the session is nobody's login (me renews ${meRenews})`, async t => {
+      const app = rollingApp({ ...ROLLING, meRenews, flaw: 'public_feed' })
+      const rt = await rig(t, app)
+      const out = await rt.kernel.runProofScript(FIELD)
+      assert.equal(out.confirmed, false, why(out))
+      const isFeed = (w: Wire) => w.line.endsWith('/activity') && w.theme === THEME.bob
+      const feeds = app.wire.filter(isFeed)
+      assert.ok(
+        feeds.some(w => w.user === null && w.status === 200),
+        'the theme alone opened the feed',
+      )
+      const open = await rt.kernel.runProofScript({ oracle: 'universal', script: crossTenant })
+      assert.equal(open.confirmed, false, why(open))
+      assert.notEqual(open.reasonCode, 'effect_policy_open', why(open))
+    })
   it('without a page that tells callers apart nothing is asked, and the leak stays unconfirmed', async t => {
     const app = rollingApp(ROLLING)
     const rt = await rig(t, app, themed, null)

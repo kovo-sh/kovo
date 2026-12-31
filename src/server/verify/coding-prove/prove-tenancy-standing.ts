@@ -276,6 +276,8 @@ export function standingTenancyCode(
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
+  // Answered once the prober's session was over, the probe shows what a visitor gets: no policy about the prober is open.
+  if (probe.sessionOver === true) return 'probe_not_ok_or_empty_data'
   if (claimsObject && !sameTenant && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'

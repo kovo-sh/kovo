@@ -217,7 +217,7 @@ export interface CompanionProofInput {
   readonly store: StoreId
   readonly ledger: Pick<
     RenewedCookieLedger,
-    'renewedOn' | 'companionStanding' | 'settleCompanion' | 'citeIdentityRead'
+    'renewedOn' | 'companionStanding' | 'settleCompanion' | 'noteNonAuthSteady' | 'citeIdentityRead'
   >
   readonly reads: Pick<PersonaIdentityReads, 'readOf' | 'namesAnyPersona'>
   readonly plan: (pathAndQuery: string) => PlannedHop
@@ -285,6 +285,8 @@ export async function settleCompanionRenewal(
   if (!rodeAlone(without.atoms, open.steady)) return
   if (!isSettledStatus(without.status) || x.reads.namesAnyPersona(runKey, store.origin, without))
     return settle('refuted', without.status)
+  // Known from here on, whatever the renewed cookie says: its session may be over already.
+  ledger.noteNonAuthSteady(store, open.cookies.steady)
   const { names } = identity
   const alone = await x.askCompanion(page, open.renewed, { rides: 'renewed', names })
   if (!rodeAlone(alone.atoms, open.renewed)) return

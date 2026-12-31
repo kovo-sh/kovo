@@ -378,6 +378,16 @@ export async function closeMachineFolders(ctx, home, runtime) {
   return closed
 }
 
+/**
+ * Does an older Kovo read its files by a way into this engine's machine that this one has closed? Only in the WSL distro.
+ * @param {string} engine
+ */
+export const olderNeedsFolders = (ctx, engine) => machineOfEngine(ctx, engine)?.kind === 'windows'
+
+/** End that machine so that its next start is as the older Kovo needs it. @param {string} home */
+export const openMachineFolders = (ctx, home) =>
+  windows.openFolders({ ...hostFor(ctx, false), homedir: () => ctx.homedir, arch: arch() }, home)
+
 /** The stack of a Kovo home without a setup runs on the system's Docker; Windows has none. @param {string} home */
 export const onSystemDocker = (ctx, home) => ctx.platform !== 'win32' && !existsSync(setupStatePath(home))
 

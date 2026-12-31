@@ -215,7 +215,7 @@ test('the boot says so, and what fits the accounts of the project it has now', t
   mkdirSync(join(home, 'labs'))
   const kept = { code: 'lab_address_added', message: 'x' }
   const result = { kind: 'ready', buildHosts: { kind: 'not_built' }, warnings: [said(true), kept] }
-  recordStanding(home, '/x/shop', { buildHosts: 'null' }, result)
+  recordStanding(home, '/x/shop', { buildHosts: 'null' }, result, { names: [], others: '' })
   const file = standingFile(home, labProjectName('/x/shop'))
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')).result.warnings, [kept])
 })

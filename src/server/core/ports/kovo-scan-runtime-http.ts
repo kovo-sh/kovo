@@ -1,4 +1,5 @@
 /** KovoScanRuntime port shapes: HTTP wire request/response, prove I/O, and surface snapshot types (re-exported by `kovo-scan-runtime.ts`). */
+import type { PersonaSessionStamp } from './persona-session-stamp.ts'
 import type { JarLineage } from './kernel-host-ports.ts'
 
 /** One in-memory `multipart/form-data` part: text `value` XOR canonical base64 `contentBase64` bytes. */
@@ -374,6 +375,8 @@ export interface RuntimeHttpResponse {
   readonly evidenceInvalid?: 'stale_generation'
   /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
   readonly sessionDoubt?: true
+  /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
 }
 
 /**

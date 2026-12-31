@@ -40,6 +40,7 @@ import { createContext } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
 import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
+import { keepStartedFiles } from './helpers/started-files.mjs'
 import { spawnDisposable } from './helpers/disposable.ts'
 
 const KEY = 'sk-or-v1-the-key-nobody-may-see'
@@ -689,6 +690,7 @@ for (const isTold of [true, false])
     const during = await h.cli(['status', '--json', '--full'])
     assert.doesNotMatch(during.stdout, /build of web failed/, 'a new boot is at work')
 
+    keepStartedFiles(h.home, h.repo, LAB_READY)
     const out = await wait(h, () => job(h, name, task, { startedAt, result: LAB_READY }))
     const status = await h.cli(['status', '--json', '--full'])
     for (const { data, stdout } of [out, status]) {

@@ -69,6 +69,7 @@ import {
 import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import { PersonaSessionStanding } from './persona-session-standing.ts'
+import { PersonaSessionWindows } from './persona-session-window.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -166,6 +167,8 @@ export class PersonaAuthCustody {
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
   private readonly standing = new PersonaSessionStanding(this.gate)
+  /** When each session was last named by its check page, and whether that page found it over. */
+  readonly sessionWindows = new PersonaSessionWindows()
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private witnessesOmitted = 0
@@ -716,6 +719,7 @@ export class PersonaAuthCustody {
   ): number {
     // Answers to the credential just replaced prove nothing about its successor.
     this.witnesses.clearWalk(x.personaKey)
+    if (via !== 'liveness_success') this.sessionWindows.renewed(x.personaKey)
     const t = { kind: 'credential_healed', at: host.now(), poolGeneration } as const
     return this.lifecycle.heal(x, via, t, host)
   }
@@ -760,6 +764,7 @@ export class PersonaAuthCustody {
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
     this.standing.disposeRun(runKey)
+    this.sessionWindows.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
