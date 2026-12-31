@@ -96,7 +96,10 @@ test('a review that has passed when the check fails is recorded, and the row is 
   assert.equal(result.mergePending, undefined)
   assert.match(log, /KERNEL_REVIEW_MEMO_RECORDED job=feat/)
   assert.match(log, /KERNEL_REVIEW_MEMO_PRESERVED job=feat/)
-  assert.match(log, /PRE_REVIEW_ABORT job=feat reason=fast-test by=check \(R3-05 review had ended\)/)
+  assert.match(
+    log,
+    /PRE_REVIEW_ABORT job=feat reason=fast-test by=check \(R3-05 review had ended\)/,
+  )
   assert.doesNotMatch(log, /KERNEL_REVIEW_CANCELLED/)
   assert.equal(checks, 1)
   rig.assertNothingLeft()

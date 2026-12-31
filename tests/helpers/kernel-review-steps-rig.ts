@@ -54,7 +54,9 @@ export interface Act {
  * second one, which the fast guard runs too. `gate`: the range gate, the first thing after a session's approval.
  */
 export type Plan = Readonly<
-  Partial<Record<'guard' | 'fuzz' | 'session' | 'suite' | 'check' | 'flip' | 'gate', readonly Act[]>>
+  Partial<
+    Record<'guard' | 'fuzz' | 'session' | 'suite' | 'check' | 'flip' | 'gate', readonly Act[]>
+  >
 >
 export const SUITE = 'tests/kernel-parity-pin.test.ts'
 

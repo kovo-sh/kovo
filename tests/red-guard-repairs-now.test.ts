@@ -164,7 +164,12 @@ for (const preFails of [false, true])
     const rig = kernelStepsRig(t, { suite: [RED], session: [session] })
     const guardRecheck = { kind: 'open', why: 'capacity-timeout' } as const
     const recheck = 'capacity-timeout'
-    const { result, log } = await rig.jobDone({ preFails, guardRecheck, recheck, pre: guardRetried })
+    const { result, log } = await rig.jobDone({
+      preFails,
+      guardRecheck,
+      recheck,
+      pre: guardRetried,
+    })
     assert.match(log, /result=open why=capacity-timeout/)
     if (preFails) assert.equal(result.detail, 'merge-failed', log)
     else assert.equal(result.mergePending, true, log)

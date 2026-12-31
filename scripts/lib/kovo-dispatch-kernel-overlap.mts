@@ -57,7 +57,11 @@ import {
   preEnqueueWarmBuildInfo,
 } from './pre-enqueue-check.mts'
 import { resolveMergeTrainQueueDir } from './kovo-state-dir.mts'
-import { preEnqueueDeferral, recordPreEnqueueVerdict, skippedResult } from './pre-enqueue-deferral.mts'
+import {
+  preEnqueueDeferral,
+  recordPreEnqueueVerdict,
+  skippedResult,
+} from './pre-enqueue-deferral.mts'
 import {
   BRANCH_TIP_SETTLE_MAX_MS,
   BRANCH_TIP_SETTLE_POLL_MS,
@@ -650,7 +654,11 @@ async function reviewBoundToHead(
       ))
   const head = () => branchHead(git, repoRoot, job.branch)
   const tag = `[kovo-dispatch] KERNEL_REVIEW_OVERLAP`
-  const { review, endedAt, head: headReview } = await s.reviewed.catch(async err => {
+  const {
+    review,
+    endedAt,
+    head: headReview,
+  } = await s.reviewed.catch(async err => {
     await settled
     throw err
   })
