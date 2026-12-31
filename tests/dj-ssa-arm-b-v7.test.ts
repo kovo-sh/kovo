@@ -23,6 +23,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-worker-slots.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { SESSION_STATIC_HEAD } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
+import { moneyLeft } from './helpers/main-part-money.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 
 interface Regime {
@@ -120,7 +121,7 @@ function sixteenSlotRoot() {
     authenticatedPersonaSends: () => [],
     personaExchanges: () => [],
     spendUsd: () => 0,
-    mainPartMoney: () => ({ kind: 'limited', leftUsd: 50, spentUsd: 0 }),
+    mainPartMoney: () => moneyLeft(50, 0),
     elapsedSec: () => 1,
     counter: () => {},
   }
