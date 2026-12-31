@@ -186,19 +186,18 @@ describe('Root prove fan-out onto unproved served routes', () => {
       servedOwners: [{ prober: 'ada', owner: { kind: 'unattested' } }],
       outstandingProofFamilies: ['authz'],
       untriedProofFamilies: ['authz'],
-      unsentParams: { names: [], unreadRequests: 0 },
-      exploredOnlyParams: [],
+      params: { kind: 'undeclared' },
     }
     const [item] = frontierItemsOf({
       ...{ open: [row], unsentMutating: [], unsentAllowed: [], unsentForms: [] },
       ...{ getOnlyPaths: [], unplacedGraphql: [], dirs: null, tracedSinks: [] },
       ...{ sibling2xxOf: () => [], personas: ['ada'], rankOf: () => null },
-      unsentParamsOf: () => ({ names: [], unreadRequests: 0 }),
+      paramsOf: () => ({ kind: 'undeclared' }),
     })
     assert.equal(
       renderFrontierItem(item!, 'open'),
       `OP\tGET /reports @${TARGET}\topen\tanswered=ada:200/403\tcoverage=single_persona_2xx\t` +
-        'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in',
+        'proveAttempts=2\toutstanding=authz\tredirectsTo=/sign-in\tparams=undeclared',
     )
   })
 

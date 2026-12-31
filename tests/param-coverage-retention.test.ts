@@ -142,7 +142,9 @@ describe('a declared parameter', () => {
     s.declare('POST /notes', ['body', 'title'])
     const page = '<form action="/notes" method="post"><input name="title"><input name="tag"></form>'
     s.explore({ path: '/new' }, 200, page)
-    assert.deepEqual(s.row('POST /notes').unsentParams.names, [
+    const { params } = s.row('POST /notes')
+    assert.ok(params.kind === 'declared')
+    assert.deepEqual(params.unsent.names, [
       { plane: 'body', name: 'title', sources: ['openapi', 'html_form'] },
       { plane: 'body', name: 'tag', sources: ['html_form'] },
     ])

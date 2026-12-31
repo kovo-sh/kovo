@@ -108,7 +108,7 @@ describe('the open work', () => {
     s.answer('GET /notes/7', 'mia', 500)
     for (const persona of ['max', ADMIN.id]) s.answer('GET /notes/7', persona, 404)
     s.answer('GET /plain', 'mia', 200)
-    assert.match(s.line('GET /items/:id'), /\tanswered=mia:200\t.*\tstateChangingSent=none$/)
+    assert.match(s.line('GET /items/:id'), /\tanswered=mia:200\t.*\tstateChangingSent=none\tparams=undeclared$/)
     assert.equal(
       s.line('GET /notes/:id'),
       `OP\tGET /notes/:id @${ORIGIN}\topen\tgetStatuses=500/404\tstateChangingSent=none`,

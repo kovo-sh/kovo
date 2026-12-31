@@ -198,7 +198,7 @@ describe('an unsent form action on the frontier', () => {
     assert.equal(claimNameOf(claimOf(row)), `POST /items/:id/archive @${A}`)
     assert.equal(
       renderFrontierItem(row, 'open'),
-      `OP\tPOST /items/:id/archive @${A}\topen\tanswered=none\tdeclared_by=form:x1`,
+      `OP\tPOST /items/:id/archive @${A}\topen\tanswered=none\tdeclared_by=form:x1\tparams=undeclared`,
     )
     s.hop('POST /items/9/archive', 403)
     assert.deepEqual(s.siblings(), [['DELETE /items/:id', 'html_form_action']])

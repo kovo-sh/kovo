@@ -211,7 +211,7 @@ describe('an operation a spec declares', () => {
     assert.deepEqual(s.cells(ITEM), ['unsentParams=header:x-trace,body:title,body:meta.tz'])
   })
 
-  it('has the row of an operation that declares none, plus what was only explored, once all were sent', async () => {
+  it('differs from an operation nothing declares only in its parameter cell, once all were sent', async () => {
     const [declared, bare] = [run(), run()]
     declared.adapter.seedDeclaredRoutes(specRows())
     bare.adapter.seedDeclaredRoutes(specRows().map(r => ({ ...r, paramSlots: [] })))
@@ -225,7 +225,11 @@ describe('an operation a spec declares', () => {
       'explored_only=query:sortBy,header:x-trace,body:title,body:sortBy,body:meta.{source,locale,tz}'
     assert.deepEqual(
       declared.rows(),
-      bare.rows().map(row => (row.split('\t')[1] === ITEM ? `${row}\t${explored}` : row)),
+      bare.rows().map(row => {
+        if (row.split('\t')[1] !== ITEM) return row
+        assert.ok(row.endsWith('\tparams=undeclared'), row)
+        return row.replace('\tparams=undeclared', `\t${explored}`)
+      }),
     )
     assert.deepEqual(declared.adapter.tally().openWork, bare.adapter.tally().openWork)
   })
