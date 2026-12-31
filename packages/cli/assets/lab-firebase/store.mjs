@@ -3,7 +3,7 @@
 // as SHA-256 hashes.
 import { createHash, randomBytes, scryptSync } from 'node:crypto'
 import { join } from 'node:path'
-import { readJsonFile, writeJsonFile } from './files.mjs'
+import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
 
 /**
  * @typedef {{ salt: string, hash: string, updatedAt: number }} Password `updatedAt` in milliseconds

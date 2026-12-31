@@ -3,12 +3,13 @@
 // its part from two files beside them: `service-account.json`, in the form Google hands out, and `web-app.json`. The app's
 // server gets the first at `accountFile` of the settings. The lab's Firestore reads the same secrets (`readKeys`), and both
 // services know a genuine token by the two readers here.
-import { createCipheriv, createDecipheriv, createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto'
+import { createPrivateKey, createPublicKey, generateKeyPairSync, randomBytes, randomInt } from 'node:crypto'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { readJsonFile, writeJsonFile } from '../lab-sign-in/files.mjs'
+import { isSignedBy, readJwt } from '../lab-sign-in/jwt.mjs'
+import { seal, unseal } from '../lab-sign-in/sealed.mjs'
 import { keyId } from './certificate.mjs'
-import { readJsonFile, writeJsonFile } from './files.mjs'
-import { fromBase64Url, isSignedBy, readJwt } from './jwt.mjs'
 
 /**
  * @typedef {{ id: string, privateKey: import('node:crypto').KeyObject, publicKey: import('node:crypto').KeyObject }} SigningKey
@@ -132,23 +133,8 @@ function labKeys(secrets, webKey) {
     idTokens,
     cookies: signingKey(secrets.cookieKey),
     account,
-    seal(purpose, value) {
-      const iv = randomBytes(12)
-      const cipher = createCipheriv('aes-256-gcm', sealKey, iv, { authTagLength: 16 }).setAAD(Buffer.from(purpose))
-      const sealed = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()])
-      return Buffer.concat([iv, cipher.getAuthTag(), sealed]).toString('base64url')
-    },
-    unseal(purpose, text) {
-      const bytes = fromBase64Url(text)
-      if (bytes === null || bytes.length < 28) return null
-      const opener = createDecipheriv('aes-256-gcm', sealKey, bytes.subarray(0, 12), { authTagLength: 16 })
-      opener.setAAD(Buffer.from(purpose)).setAuthTag(bytes.subarray(12, 28))
-      try {
-        return JSON.parse(Buffer.concat([opener.update(bytes.subarray(28)), opener.final()]).toString('utf8'))
-      } catch {
-        return null
-      }
-    },
+    seal: (purpose, value) => seal(sealKey, purpose, value),
+    unseal: (purpose, text) => unseal(sealKey, purpose, text),
     readIdToken(token) {
       const jwt = readJwt(token)
       if (jwt === null || typeof jwt.claims.iss !== 'string' || !jwt.claims.iss.startsWith(ISSUERS)) return { kind: 'other' }

@@ -34,9 +34,7 @@ export const FIRESTORE_NOT_COVERED = Object.freeze([
   'Firestore: BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
 ])
 
-const PROGRAM = [
-  'lab-firestore', ...['answers', 'certificate', 'files', 'jwt', 'keys', 'read-message'].map(name => `lab-firebase/${name}.mjs`),
-]
+const PROGRAM = ['lab-firestore', 'lab-sign-in', 'lab-firebase/certificate.mjs', 'lab-firebase/keys.mjs']
 const FOLDER = 'firestore'
 const SETTINGS_FILE = `${FOLDER}/settings.json`
 const RULES_FILE = `${FOLDER}/app.rules`
