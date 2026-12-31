@@ -48,7 +48,10 @@ import {
   type ProveWitnessKind,
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
+import {
+  mayJudgeRound,
+  settleUniversalSet,
+} from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -133,7 +136,7 @@ function facts(opts: {
 /** The universal candidate set of a round: every generated `canSettle` that holds, in index order. */
 const candidatesOf = (f: SealedRoundFacts): string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-    .filter(([, canSettle]) => canSettle(f))
+    .filter(([oracle, canSettle]) => mayJudgeRound(f, oracle) && canSettle(f))
     .map(([oracle]) => oracle)
 
 /** The per-candidate rejection list of an unconfirmed universal round's hint. */
@@ -405,12 +408,9 @@ describe('F3: C5 / C80 account-link clean twin (identity_binding)', () => {
     assert.equal(candidatesOf(f).includes('field_scope_rls'), false)
   })
 
-  it('witness: { kind: identity_binding } is what admits auth_state_machine (C80 hold)', () => {
+  it('witness: { kind: identity_binding } admits auth_state_machine alone', () => {
     const f = facts({ mints: ['victimCanary'], exchanges: selfRead, witness: 'identity_binding' })
-    const unlabelled = facts({ mints: ['victimCanary'], exchanges: selfRead })
-    const rest = candidatesOf(f).filter(o => o !== 'auth_state_machine')
-    assert.notDeepEqual(candidatesOf(f), rest)
-    assert.deepEqual(rest, candidatesOf(unlabelled))
+    assert.deepEqual(candidatesOf(f), ['auth_state_machine'])
   })
 })
 

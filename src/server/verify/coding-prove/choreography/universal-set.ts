@@ -13,6 +13,7 @@ import type { RoundExecutionResult } from '../prove-round-state.ts'
 import {
   crossSiteClaimOf,
   type ConfirmedSibling,
+  type ProveWitnessKind,
   type OracleCitation,
   type SealedRoundFacts,
   type UniversalCandidateReject,
@@ -95,12 +96,30 @@ const UNIVERSAL_NO_CANDIDATE = 'universal_no_candidate'
 const settlesUniversally = (facts: SealedRoundFacts): boolean =>
   facts.proveCalls > 0 || crossSiteClaimOf(facts) !== null
 
+/** The families still admitted by their label alone, by that label. No sealed fact yet tells their round from another. */
+const LABEL_HELD_ORACLE: Readonly<Partial<Record<ProveWitnessKind, string>>> = {
+  field_scope: 'field_scope_rls',
+  identity_binding: 'auth_state_machine',
+  protocol_state: 'protocol_state',
+}
+
+/** The one oracle a round labelled for a held family is judged by (`null`: any other round). */
+function heldOracleOf({ witnesses }: Pick<SealedRoundFacts, 'witnesses'>): string | null {
+  const [label, ...more] = witnesses
+  return label === undefined || more.length > 0 ? null : (LABEL_HELD_ORACLE[label] ?? null)
+}
+
 /**
  * Whether `oracle` may settle the round at all: every candidate reads the ONE probe a `kovo.prove` call marked, except the
- * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone.
+ * cross-site browser routes, whose claim is the recording itself. An unmarked round is theirs alone. A round labelled for a
+ * held family is that family's alone beside them: its kernel reads the whole transcript as its own runs, so a write a
+ * sibling's host arm replays there would void it.
  */
-export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean =>
-  facts.proveCalls > 0 || judgesCrossSiteRecording(oracle)
+export const mayJudgeRound = (facts: SealedRoundFacts, oracle: string): boolean => {
+  if (judgesCrossSiteRecording(oracle)) return true
+  const held = heldOracleOf(facts)
+  return facts.proveCalls > 0 && (held === null || held === oracle)
+}
 
 /** Whether `oracle` judges the round's cross-site recording, never its marked probe. */
 const judgesCrossSiteRecording = (oracle: string): boolean =>

@@ -58,6 +58,7 @@ import {
   type SealedProbe,
   type SealedRoundFacts,
 } from '../../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
+import { mayJudgeRound } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
 
 const TESTS_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -143,7 +144,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
       crossSite: NO_CROSS_SITE_SURFACE,
     }
     for (const [oracle, canSettle] of Object.entries(GENERATED_ROUTE_CAN_SETTLE))
-      if (canSettle(facts)) out.add(oracle)
+      if (mayJudgeRound(facts, oracle) && canSettle(facts)) out.add(oracle)
   }
   return [...out].sort()
 }

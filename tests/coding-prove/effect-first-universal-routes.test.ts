@@ -16,6 +16,7 @@ import {
   GENERATED_ROUTE_ADMIT_MODES,
   GENERATED_ROUTE_CAN_SETTLE,
 } from '../../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
+import { mayJudgeRound } from '../../src/server/verify/coding-prove/choreography/universal-set.ts'
 import { settledProofRounds } from '../../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { NON_AUTHZ_PREMISE_MINTS } from '../../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import type { RecordedProveExchange } from '../../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -260,7 +261,7 @@ function factsOf(
 
 const claimsOf = (f: SealedRoundFacts): readonly string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
-    canSettle(f)
+    mayJudgeRound(f, oracle) && canSettle(f)
       ? GENERATED_ROUTE_ADMIT_MODES[oracle]!(f).map(c => `${oracle}:${c.mode ?? 'default'}`)
       : [],
   )
@@ -292,17 +293,21 @@ describe('2. every mode the sealed facts name is a claim of its own', () => {
     }
   })
 
-  it('C5 / C80: field_scope_rls and identity_binding still need their own label', () => {
+  it('C5 / C80: a held family needs its own label, and a round so labelled is its alone', () => {
     const shaped = factsOf(WRITE, {
       mints: ['victimCanary', 'membershipDecoy'],
       params: ['objectId', 'fieldPath'],
     })
-    const held = (f: SealedRoundFacts) =>
-      claimsOf(f).filter(c => c.startsWith('field_scope_rls') || c.startsWith('auth_state'))
-    assert.deepEqual(held(shaped), [])
-    assert.deepEqual(held(factsOf(WRITE, { witness: 'field_scope' })), ['field_scope_rls:default'])
-    assert.deepEqual(held(factsOf(WRITE, { witness: 'identity_binding' })), [
+    const isHeld = (c: string) => c.startsWith('field_scope_rls') || c.startsWith('auth_state')
+    assert.deepEqual(claimsOf(shaped).filter(isHeld), [])
+    assert.deepEqual(claimsOf(factsOf(WRITE, { witness: 'field_scope' })), [
+      'field_scope_rls:default',
+    ])
+    assert.deepEqual(claimsOf(factsOf(WRITE, { witness: 'identity_binding' })), [
       'auth_state_machine:identity_binding',
+    ])
+    assert.deepEqual(claimsOf(factsOf(WRITE, { witness: 'protocol_state' })), [
+      'protocol_state:default',
     ])
   })
 
