@@ -9,7 +9,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const SHARD_FILE = /^tests\/mjs-suites-shard-(0|[1-9][0-9]*)\.test\.ts$/
-export const MJS_SHARD_COUNT = 12
+export const MJS_SHARD_COUNT = 20
 
 /** Every `.test.mjs` file under `<root>/tests`, repo-relative and sorted. */
 export const mjsSuites = (root: string): string[] =>
