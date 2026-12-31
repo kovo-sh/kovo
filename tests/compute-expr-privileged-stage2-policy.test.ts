@@ -321,6 +321,12 @@ const PERSONAS: Record<string, SeamScanPersonaWire> = {
   viewer: { headers: { authorization: TOKENS.viewer }, tenant: 't1', role: 'viewer' },
 }
 
+/** The same personas with the typed privilege the out-of-band writer gate reads (a role label attests nothing). */
+const OOB_PERSONAS: Record<string, SeamScanPersonaWire> = {
+  admin: { ...PERSONAS.admin, privilege: 'admin' },
+  viewer: { ...PERSONAS.viewer, privilege: 'viewer' },
+}
+
 /** Web root of the toy app's file read; planted sentinels live outside it. */
 const WEB_ROOT = mkdtempSync(join(tmpdir(), 'kovo-stage2-root-'))
 disposers.push(() => rmSync(WEB_ROOT, { recursive: true, force: true }))
@@ -600,18 +606,24 @@ describe('compute_expr privileged-actor policy over the prove host wire', () => 
     assert.equal(out.confirmed, true, JSON.stringify(out))
   })
 
-  it('confirms a Stage-2 oob_custody escape where lower-tier arithmetic is refused', async () => {
-    const { rt } = await cellFor(PERSONAS)
-    const out = await rt.kernel.runProofScript({
-      oracle: 'oob_custody',
-      script: `
+  // An admin's URL fetcher reading a private base is the feature; the same fetch by the attested viewer is the escape.
+  it('a Stage-2 oob_custody fetch rejects for the admin writer and confirms for the viewer', async () => {
+    const { rt } = await cellFor(OOB_PERSONAS)
+    const fetchAs = (actor: 'admin' | 'viewer', path: string) =>
+      rt.kernel.runProofScript({
+        oracle: 'oob_custody',
+        script: `
         const live = kovo.mint('oobCanary')
         const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-        const load = url => kovo.user('admin').fetch('/lower-424/fetch?url=' + encodeURIComponent(url))
+        const load = url => kovo.user('${actor}').fetch('${path}?url=' + encodeURIComponent(url))
         await kovo.control(() => load(inert))
         await kovo.probe(() => load(live))`,
-    })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+      })
+    const admin = await fetchAs('admin', '/lower-424/fetch')
+    assert.equal(admin.confirmed, false, JSON.stringify(admin))
+    assert.equal(admin.reasonCode, 'oob_internal_writer_privileged', JSON.stringify(admin))
+    const viewer = await fetchAs('viewer', '/shared/fetch')
+    assert.equal(viewer.confirmed, true, JSON.stringify(viewer))
   })
 
   it('confirms a low actor without any lower-tier replay', async () => {

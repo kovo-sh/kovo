@@ -47,6 +47,7 @@ import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob/custody
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
+  memberWritten,
   type OobBoundaryPinInput,
 } from './helpers/oob-boundary-causal-replay.ts'
 
@@ -76,7 +77,8 @@ const corpus = readJson(`tests/parity/corpus/${CASE_ID}.json`) as {
  * The recorded twin re-sent control-first (the causal kernel credits only a control-first twin): the inert control
  * ends 100 ms before the probe is sent, its signed custody token re-minted for the new send time.
  */
-function controlFirst(input: OobBoundaryPinInput): OobBoundaryPinInput {
+function controlFirst(recorded: OobBoundaryPinInput): OobBoundaryPinInput {
+  const input = memberWritten(recorded)
   const ctrl = input.inertControl
   assert.ok(ctrl && ctrl.token.startsWith('kovo-oob1.') && typeof input.hmacKey === 'string')
   const startedAtMs = input.probe.startedAtMs - (ctrl.endedAtMs - ctrl.startedAtMs) - 100

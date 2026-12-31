@@ -78,7 +78,7 @@ async function listen(t: Pick<TestContext, 'after'>, handle: Handler) {
 const json = (status: number, value: unknown) => [status, JSON.stringify(value)] as const
 const TOKEN = 'Bearer lkd-member-token-5550001'
 const PERSONAS = {
-  member: { tenant: 't1', role: 'member', headers: { authorization: TOKEN } },
+  member: { tenant: 't1', role: 'member', privilege: 'member', headers: { authorization: TOKEN } },
 } as const
 
 async function prove(

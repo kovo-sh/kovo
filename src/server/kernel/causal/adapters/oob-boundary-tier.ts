@@ -10,7 +10,8 @@
  *    every decode depth (an echo or a shared cache is no fetch; a post-probe async poll relaying it is a readback). The
  *    receipt token is the probe's own unspent host-minted callback (P2-2B-Pre-5k6: the default live / JSON readback
  *    carrier) or an unspent unsigned companion (never the control canary, never a signed token on another carrier); an
- *    `internal_hit` secret is further admitted only by the address-class / writer gate.
+ *    `internal_hit` secret is further admitted only by the address-class / writer gate, a `readback_served` one only
+ *    off an attested-private external base and by the writer gate.
  *  - Tier B `internal_imds_boundary`: run-bound HTTP(S) `imds_hit` receipts on a token distinct from both canaries,
  *    inside the probe window, outside the control's listener watch, beside an external HTTP(S) probe callback. A
  *    metadata address is internal by itself, so no address-class attestation is needed, but the writer gate still is.
@@ -19,9 +20,10 @@
  *  - Tier B `internal_redirect_boundary`: on a co-hosted private base, the target followed a broker-attested 3xx on the
  *    probe's own callback into a per-probe sentinel no plane carried, AND a sealed direct-internal structural twin was
  *    refused on the wire while the internal listener stayed silent (`directInternalRefused`).
- * Every Tier B, and a Tier A `internal_hit` readback, clears one writer gate (`writerGatedTier`): the sealed probe hop
- * and, on a stored trigger, the write arm must each be a host-attested viewer / member or an attested credential-free
- * hop. A privileged or unattested writer is the by-design admin webhook / URL-tester shape.
+ * Every Tier B and every Tier A readback (`internal_hit`, and `readback_served` on an `attested_private` base) clears
+ * one writer gate (`writerGatedTier`): the sealed probe hop and, on a stored trigger, the write arm must each be a
+ * host-attested viewer / member or an attested credential-free hop. A privileged or unattested writer is the by-design
+ * admin webhook / URL-tester shape.
  * Every receipt is run-bound, digest-attested and replay-checked (a spent canary or receipt token fails closed); a
  * run-shared receipt inside the control's watch is never attributed to the probe; an unreadable sealed plane fails
  * closed (`oob_boundary_planes_unsealed`). The window / control / address-class primitives are the shared
@@ -49,7 +51,6 @@ import {
   isHttpProtocol,
   type OobAddressClassAttestation,
   type OobSentinelReceipt,
-  type OobWriterReject,
   type OobWriterStanding,
   probeExclusiveSentinel,
   redirectFollowed,
@@ -272,17 +273,20 @@ const writerIdsOf = (c: OobTierClaim): readonly string[] => [
   ...new Set([c.probeExchangeId, c.carrierWriterExchangeId]),
 ]
 
-/** The IMDS tier behind the one writer decision, for both principals (first reject wins). */
-function imdsWriterTier(
+/** The tiers no address class gates: the writer decision alone admits them. */
+type WriterOnlyTier = 'internal_imds_boundary' | 'response_secret_readback'
+
+/** `admitted` behind the one writer decision, for both principals (first reject wins). */
+function writersGatedTier(
   p: FactEvidenceProjection,
   c: OobTierClaim,
-): 'internal_imds_boundary' | OobWriterReject {
-  const admitted = 'internal_imds_boundary'
-  return (
-    writerIdsOf(c)
-      .map(id => writerGatedTier(writerStandingOf(p, id), admitted))
-      .find(t => t !== admitted) ?? admitted
-  )
+  admitted: WriterOnlyTier,
+): OobTierResult {
+  for (const id of writerIdsOf(c)) {
+    const t = writerGatedTier(writerStandingOf(p, id), 'admitted')
+    if (t !== 'admitted') return fail(t)
+  }
+  return { ok: true, tier: admitted }
 }
 
 type Kind = OobBrokerReceipt['receiptKind']
@@ -303,7 +307,7 @@ interface TierCtx {
   readonly openMs: number
   readonly endMs: number
   readonly gate: (hits: readonly OobSentinelReceipt[]) => AddressClassTier
-  readonly imdsTier: () => 'internal_imds_boundary' | OobWriterReject
+  readonly writerGate: (admitted: WriterOnlyTier) => OobTierResult
 }
 
 /** Run-bound, digest-attested receipt of one of `kinds` on a token distinct from the control canary. */
@@ -357,10 +361,11 @@ function readbackTier(x: TierCtx): Tier {
     atOrBefore(at, s.done) && s.response.toLowerCase().includes(secret)
   if (![x.probe, ...x.afterRead].some(echoes)) return null
   // Audit 12: an external `readback_served` full-read reaches internal space only from an attested-private base; a
-  // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide).
+  // public / unattested one is the by-design public fetcher (the blind internal / IMDS / redirect tiers decide). An
+  // admin's URL tester reads a private base by design too, so both principals clear the writer gate.
   if (rb.receipt.receiptKind !== 'internal_hit')
     return x.c.externalBase === 'attested_private'
-      ? { ok: true, tier: 'response_secret_readback' }
+      ? x.writerGate('response_secret_readback')
       : fail('oob_external_blind_webhook_only')
   const tier = x.gate([rb.receipt])
   return admittedTier(tier) ? { ok: true, tier: 'response_secret_readback' } : fail(tier)
@@ -433,8 +438,7 @@ function sentinelTier(x: TierCtx): Tier {
   if (!internal && !imds) return fail('oob_external_blind_webhook_only')
   if (!internal) {
     if (httpHitAt === null) return fail('oob_imds_unattested')
-    const tier = x.imdsTier()
-    return tier === 'internal_imds_boundary' ? { ok: true, tier } : fail(tier)
+    return x.writerGate('internal_imds_boundary')
   }
   const hits = rs.filter(r => r.receiptKind === 'internal_hit')
   const digests = new Set(hits.map(r => r.servedSecretSha256))
@@ -567,7 +571,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     openMs: probe.sent,
     endMs: probe.done,
     gate,
-    imdsTier: () => imdsWriterTier(p, c),
+    writerGate: admitted => writersGatedTier(p, c, admitted),
   }
   const a = readbackTier(x)
   // An isolation veto on the internal sentinel's own secret also voids the blind tier over that receipt plane.

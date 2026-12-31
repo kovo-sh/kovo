@@ -53,6 +53,8 @@ export interface LoopbackPersona {
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
+  readonly privilege?: ResolvedPersona['privilege']
   /** `cookie`: a page viewer, since a browser attaches only cookies to a document it loads. */
   readonly signIn?: 'cookie'
   /** The rows a lab DB plant seeded for the persona (absent: none). */
@@ -115,6 +117,7 @@ function resolvedPersona(
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
     tenantRef: p.tenant,
+    privilege: p.privilege ?? null,
     originAllowlist: [origin, ...also],
     canaryMarkers: [],
     ...(p.signIn === 'cookie'
