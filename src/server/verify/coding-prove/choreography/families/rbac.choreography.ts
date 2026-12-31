@@ -26,7 +26,6 @@
  */
 import { EFFECT_POLICY_OPEN } from '../../../../core/ports/reject-reason-codes.ts'
 import { settleOnAuthzCore } from '../../projector/authz-core-lane.ts'
-import { settleBesideJarTakeover } from '../../prove-auth-jar-takeover.ts'
 import type { RouteSettlementContext } from '../../oracle-module-contract.ts'
 import { reconfirmRefusal } from '../refusal-reconfirm.ts'
 import { isDenialWitness } from '../../../../core/auth/persona-rank.ts'
@@ -118,12 +117,7 @@ export interface ProveRbacPersona extends TypedPersonaPrivilege {
 }
 
 /** The tenant-wide round settlement: the arm's fallback below every named / scoped sub-oracle. */
-export const choreography: JudgedChoreography = {
-  kind: 'judged',
-  // A password set for a peer of one tenant is an open policy of its own (`prove-auth-jar-takeover.ts`).
-  settle: (buffer, ctx) =>
-    settleBesideJarTakeover(buffer, ctx, 'same_tenant', () => settleRound(buffer, ctx)),
-}
+export const choreography: JudgedChoreography = { kind: 'judged', settle: settleRound }
 
 async function settleRound(
   buffer: JudgeBuffer,

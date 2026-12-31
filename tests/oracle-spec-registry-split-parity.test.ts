@@ -120,6 +120,8 @@
  * re-pinned auth_state_machine.
  * The summary and note sentences on an unlisted proxy-identity header (its bare denied control, its source review)
  * re-pinned auth_bypass, the rest of its spec byte-identical.
+ * The removal of the `password_recovery` alias and its mention in the note (a recovery hands over an account, it binds no
+ * identity) re-pinned auth_state_machine.
  * The example comment on loading a cookie or CSRF page before the first arm re-pinned xff_ratelimit_bypass.
  * The one-persona pairing (`personas: 'any'`, `confirmedPairing: 'cross_tenant'`), its summary and note, and the examples
  * with `a` as the owner re-pinned exported_artifact_download.
@@ -156,7 +158,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
   ['route:file_boundary', '75b3620e123576f2'],
-  ['route:auth_state_machine', '4bd2789a60b18323'],
+  ['route:auth_state_machine', 'd689c30816d0969f'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
   ['route:exported_artifact_download', '080e787b132f0e58'],
@@ -184,7 +186,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'bd8ebbe3676aa111574b6ca5f189d6b723600b55aae181f4fd1bfe8514afef5e'
+const PRE_SPLIT_REGISTRY_SHA256 = '2867f1571c6482b233d13c77cc220bf0218b12ea6ef8f4d54d02971da1b1e015'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -20,6 +20,7 @@ import {
   GENERATED_ARM_PREPARATIONS,
   GENERATED_ARM_SETTLEMENTS,
 } from './oracles/generated-oracle-settlements.ts'
+import { settleBesideJarTakeover } from './prove-auth-jar-takeover.ts'
 import { prepareTerminalRound } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
 import { publicServeBearingOf, resolveOracleRoute } from './prove-oracle-routing.ts'
@@ -100,10 +101,15 @@ async function runLifecycle<E>(
   return settle({ ...ctx, prepared: prepared.evidence, envelope })
 }
 
-/** Prepare a resolved plan's round on the wire, then settle it under `roles` through its arm's one settlement. */
+/**
+ * Prepare a resolved plan's round on the wire, then settle it under `roles` through its arm's one settlement, beside the
+ * account takeover its probe may show.
+ */
 export function settlePreparedArm(
   ctx: RouteSettlementContext,
   roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
-  return runLifecycle(lifecycleOf(ctx.plan.route.settlement), ctx, roles)
+  return settleBesideJarTakeover(ctx, () =>
+    runLifecycle(lifecycleOf(ctx.plan.route.settlement), ctx, roles),
+  )
 }
