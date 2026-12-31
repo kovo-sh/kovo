@@ -29,7 +29,12 @@ import {
   type ReachScope,
 } from '../scripts/lib/test-impact-opaque.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
-import { assertMjsSuitePassed, failedMjsCases, runMjsSuite } from './helpers/mjs-suite-run.ts'
+import {
+  assertMjsSuitePassed,
+  failedMjsCases,
+  runMjsSuite,
+  settleMjsSuite,
+} from './helpers/mjs-suite-run.ts'
 import { ALWAYS_ON, makeFixture, T, write } from './helpers/test-impact-fixture.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -364,4 +369,22 @@ test('a failed .test.mjs file opens with its failed cases, not with the cases th
     () => assertMjsSuitePassed(file, r),
     (e: Error) => e.message.split('\n')[1] === 'not ok 2 - broken: one is not two',
   )
+})
+
+test('a .test.mjs file that skips a case on a Mac counts as skipped there, so that Linux runs it too', async t => {
+  const root = makeFixture(t)
+  const head = "import { test } from 'node:test'\ntest('runs', () => {})\n"
+  write(root, 'tests/part.test.mjs', `${head}test('left out', { skip: 'needs Linux' }, () => {})\n`)
+  write(root, 'tests/whole.test.mjs', head)
+  const skips = async (file: string, platform: NodeJS.Platform): Promise<string[]> => {
+    const said: string[] = []
+    const r = await runMjsSuite(t, file, root)
+    settleMjsSuite({ skip: why => void said.push(why ?? '') }, file, r, platform)
+    return said
+  }
+  assert.deepEqual(await skips('tests/part.test.mjs', 'darwin'), [
+    '1 of its cases did not run on darwin',
+  ])
+  assert.deepEqual(await skips('tests/part.test.mjs', 'linux'), [])
+  assert.deepEqual(await skips('tests/whole.test.mjs', 'darwin'), [])
 })

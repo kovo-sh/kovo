@@ -82,6 +82,20 @@ export class PersonaRateLimitedError extends PersonaAuthError {
 }
 
 /**
+ * The app or its sign-in provider could not be reached when the session had to be renewed. Nobody judged the account, and a new
+ * sign-in needs the same address: the renewal is tried again, and the password stays where it is.
+ */
+export class PersonaUnreachableError extends PersonaAuthError {
+  static {
+    brandAcrossModuleCopies(this, 'PersonaUnreachableError')
+  }
+
+  constructor(message: string) {
+    super('AUTH_FAILED', message)
+  }
+}
+
+/**
  * Adapter session renewer. `recovery` tells the run refresher what a rejection leaves: `credential_login` — the
  * renewer is a distinct grant (e.g. a refresh-token POST), so a full credential login can still recover; `none` — the
  * renewer already repeats the adapter's own login/re-mint, so the rejection is surfaced without a duplicate attempt.
@@ -93,8 +107,11 @@ export type PersonaSessionRenewer = ((
   trigger?: RefreshTrigger,
 ) => Promise<void | 'unchanged'>) & {
   readonly recovery: 'credential_login' | 'none'
-  /** When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. */
-  readonly nextRenewalAtMs?: () => number
+  /**
+   * When the session has to be renewed next, asked anew after each renewal; absent: at `refreshIntervalSec`. `lookNow` is called
+   * when its page received something new before that.
+   */
+  readonly nextRenewalAtMs?: (lookNow: () => void) => number
 }
 
 export interface AuthenticateResult {

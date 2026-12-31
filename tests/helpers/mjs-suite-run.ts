@@ -61,10 +61,26 @@ export function assertMjsSuitePassed(file: string, r: SpawnAsyncResult): void {
   assert.ok(passed > 0, `${file} ran no case:\n${output}`)
 }
 
+/**
+ * Settles the case `t` of one suite. A suite that left cases out on another system than Linux is a skipped case, not a passed
+ * one: the merge gate runs a file on a Linux machine too when a Mac skipped cases of it (scripts/lib/tests-only-failures.mts),
+ * and all it sees of a suite is this one case.
+ */
+export function settleMjsSuite(
+  t: Pick<TestContext, 'skip'>,
+  file: string,
+  r: SpawnAsyncResult,
+  platform: NodeJS.Platform = process.platform,
+): void {
+  assertMjsSuitePassed(file, r)
+  const left = Number(/^# skipped (\d+)$/m.exec(r.stdout)?.[1] ?? 0)
+  if (platform !== 'linux' && left > 0) t.skip(`${left} of its cases did not run on ${platform}`)
+}
+
 export function defineMjsSuiteShard(shardFileUrl: string): void {
   const shard = relative(ROOT, fileURLToPath(shardFileUrl))
   describe(`${shard}: its .test.mjs files`, { concurrency: CONCURRENCY }, () => {
     for (const file of mjsSuitesOfShard(ROOT, shard))
-      test(file, async t => assertMjsSuitePassed(file, await runMjsSuite(t, file)))
+      test(file, async t => settleMjsSuite(t, file, await runMjsSuite(t, file)))
   })
 }

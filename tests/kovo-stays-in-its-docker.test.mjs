@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
+import { askWhere } from '../packages/cli/src/kovo-elsewhere.mjs'
 import { machineStandsStill, offSinceDown, runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
@@ -565,6 +566,60 @@ function hideThisComputer(t) {
     syncBuiltinESMExports()
   })
 }
+
+/** A disk that finds no file until `goOn`. */
+function slowDisk(t) {
+  hideThisComputer(t)
+  const { access } = fsp
+  let goOn
+  const held = new Promise(resolve => (goOn = resolve))
+  fsp.access = (...args) => held.then(() => access(...args))
+  syncBuiltinESMExports()
+  return { goOn }
+}
+
+/** Is it still open after the event loop turned a few times? */
+async function staysOpen(promise) {
+  let open = true
+  void promise.then(() => (open = false))
+  for (let turn = 0; turn < 20; turn++) await new Promise(resolve => setImmediate(resolve))
+  return open
+}
+
+for (const system of Object.keys(COMPUTERS))
+  test(`${system}: while Kovo reads its own files and has no Docker to ask, doctor does not say that it waits for one`, async t => {
+    const pc = computer(t, system, 'users')
+    const disk = slowDisk(t)
+    const where = askWhere(pc.ctx, pc.home)
+    const known = where.byNow()
+    assert.ok(await staysOpen(known))
+    disk.goOn()
+    assert.deepEqual(
+      (await known)?.map(row => row.status),
+      ['PASS'],
+    )
+    assert.deepEqual(pc.users.asked, [])
+  })
+
+for (const answers of ['late', 'at once'])
+  test(`macOS: a slow disk, and then a Docker Desktop that answers ${answers}: doctor waits for the question first`, async t => {
+    const pc = computer(t, 'macOS', 'own')
+    pc.users.hangs = answers === 'late'
+    pc.users.volumes = [VOLUME]
+    const disk = slowDisk(t)
+    const where = askWhere(pc.ctx, pc.home)
+    const known = where.byNow()
+    assert.ok(await staysOpen(known))
+    disk.goOn()
+    if (answers === 'late') {
+      assert.equal(await known, null)
+      assert.match(where.waitText(), /^Still waiting for Docker Desktop to say whether/)
+      pc.users.wake()
+    } else assert.notEqual(await known, null)
+    const [row, ...more] = await where.rows
+    assert.match(row.detail, /Docker Desktop also holds a Kovo of this home/)
+    assert.deepEqual(more, [])
+  })
 
 /** Linux with `--runtime native`: Kovo's rootless Docker, which any docker client reaches, and the system's. */
 function linux(t, record) {

@@ -35,6 +35,8 @@ const auth0Schema = z.strictObject({
         clientSecret: z.string().min(1).nullable(),
         /** Where a browser may go after signing out; absent when the lab file lists nothing, as in every older state. */
         logoutUris: z.array(z.url()).optional(),
+        /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
+        organizationUsage: z.enum(['allow', 'require', 'deny']).default('allow'),
       }),
     )
     .min(1),
@@ -53,6 +55,15 @@ const auth0Schema = z.strictObject({
     roles: z.string().min(1).nullable(),
     groups: z.string().min(1).nullable(),
   }),
+  /**
+   * The tenant's organizations; `id` is what `org_id` says. Like the other settings of organizations, absent when the lab file turns
+   * none on, as in every state saved before they existed.
+   */
+  organizations: z
+    .array(z.strictObject({ id: z.string().min(1), name: z.string().min(1) }))
+    .default([]),
+  /** Whether tokens hold `org_name` beside `org_id`. */
+  organizationNames: z.boolean().default(false),
   /** One entry per account of the lab, by its email. `id`: the user id, null to make one up from the email. */
   accounts: z.array(
     z.strictObject({
@@ -60,6 +71,8 @@ const auth0Schema = z.strictObject({
       id: z.string().min(1).nullable(),
       permissions: z.array(z.string().min(1)),
       emailVerified: z.boolean(),
+      /** The ids of the organizations it is a member of. */
+      organizations: z.array(z.string().min(1)).default([]),
     }),
   ),
 })

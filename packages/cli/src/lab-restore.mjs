@@ -36,22 +36,21 @@ import { labImageNames, recordingPulls, reviseLabImages } from './lab-image-name
 import { closeLabToHost, labNetworkNames } from './lab-host-wall.mjs'
 import { judgeKeptVolumes } from './lab-kept-volumes.mjs'
 import { askComposeVersion } from './lab-engine.mjs'
-import { labFilesOutside, readLabFile } from './lab-file-reads.mjs'
+import { labFilesOutside } from './lab-file-reads.mjs'
 import { clearCopyDue, trackLabWrites } from './lab-files.mjs'
 import { tellingStops } from './lab-mounted-files.mjs'
 import { LAB_MAIL_REPORT } from './lab-ext.mjs'
 import { dropLabModel, holdLabModel, mountAppPaths, mountsAsBefore, refusedMount } from './lab-app-mounts.mjs'
 import { linkLabExt, prepareLabExt, withCurrentExtImage } from './lab-ext-state.mjs'
 import { getOwnImage } from './lab-own-images.mjs'
+import { foreignAddresses, foreignRefusal, readNamedLab, recordedLab } from './lab-own-names.mjs'
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
   LAB_FILE, labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
-import { checkFirebaseLab, firebaseReports, recordsFirebase } from './lab-firebase.mjs'
-import { probeLabFirebase } from './lab-firebase-checks.mjs'
-import { readLabFirebase } from './lab-firebase-config.mjs'
+import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
 import { getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import { readLabSignIn, signInReports, signInRoutes } from './lab-idp.mjs'
@@ -63,6 +62,8 @@ import { probeLabSupabase } from './lab-supabase-checks.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleOnceSeeds } from './lab-seed-once.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
+import { probeSignInService } from './lab-sign-in-checks.mjs'
+import { checkServicesLab, readSignInServices, recordsSignInServices, serviceReports } from './lab-sign-in-services.mjs'
 import { engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { setStandingAside, unusualLabFile } from './lab-state.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
@@ -182,7 +183,7 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))
       return { kind: 'down', reason: `The lab port 127.0.0.1:${port} is no longer forwarded from the Kovo VM.` }
-  if (record.restore !== null && (await lostSeededData(engine, repo, record.restore)))
+  if (record.restore !== null && (await lostSeededData(engine, repo, { origin: record.origin, restore: record.restore })))
     return { kind: 'down', reason: 'Part of the lab was restarted, which emptied the data it keeps in memory.' }
   if (record.restore !== null) {
     const { root, copied, override } = record.restore
@@ -207,13 +208,12 @@ async function isApart(engine, kovoId, network) {
 /**
  * Whether a lab that answers lost what its seeds wrote: under a `restart:` policy Docker brings the whole lab back after a
  * computer restart, so without this nothing would ever restore it. When compose or the engine does not say, the answer of
- * the app stands. @param {LabEngine} engine @param {string} repo
- * @param {NonNullable<NonNullable<ReturnType<typeof readLabRecord>>['restore']>} spec
+ * the app stands. @param {LabEngine} engine @param {string} repo @param {Parameters<typeof recordedLab>[1]} record
  */
-async function lostSeededData(engine, repo, spec) {
+async function lostSeededData(engine, repo, record) {
   const project = labProjectName(repo)
-  const lab = labCompose(engine, { repo, project, args: spec.args, env: {} })
-  const config = await lab(['-f', '-', 'config', '--format', 'json'], { input: Buffer.from(spec.override) })
+  const lab = labCompose(engine, recordedLab(repo, record))
+  const config = await lab(['-f', '-', 'config', '--format', 'json'], { input: Buffer.from(record.restore.override) })
   if (config.code !== 0 || config.stdout.trim() === '') return false
   const refill = await oneShotsToRefill(engine, project, JSON.parse(config.stdout))
   return refill.kind === 'known' && refill.services.length > 0
@@ -269,8 +269,9 @@ async function restoreAndReport(ctx, input) {
   const signIn = readLabSignIn(input.repo)
   const supabase = readLabSupabase(input.repo, signIn, labAlias(labProjectName(input.repo), SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused(supabase.reason)
-  const firebase = readLabFirebase(input.repo)
-  if (firebase.kind === 'invalid') return refused(firebase.reason)
+  const standing = readSignInServices(input.repo)
+  if (standing.kind === 'invalid') return refused(standing.reason)
+  const signInServices = standing.services
   const envProblem = labEnvProblem(input.repo)
   if (envProblem !== null) return refused(envProblem)
   // Before `compose up` reads `.kovo/.env`: a public default put there since the boot is replaced, never run.
@@ -287,12 +288,12 @@ async function restoreAndReport(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [
     ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase),
-    ...firebaseReports(firebase, signInRoutes(signIn)), ...notCoveredReports(manifest.notCovered),
+    ...serviceReports(signInServices, signInRoutes(signIn)), ...notCoveredReports(manifest.notCovered),
   ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)
   const secrets = { lab: labSecretsToHide(input.repo), clerk: clerked.secrets, clerkFrom: clerked.from }
   const { result } = await blamingDeadEngine(input.engine, engine =>
-    restoreLab(ctx, { ...input, engine }, clerked, { signIn, supabase, firebase, secrets }, copyDue),
+    restoreLab(ctx, { ...input, engine }, clerked, { signIn, supabase, signInServices, secrets }, copyDue),
   )
   return scrubLabSecrets(scrubLabSecrets(result, secrets.lab, LAB_ENV_FILE), secrets.clerk, secrets.clerkFrom)
 }
@@ -301,11 +302,11 @@ async function restoreAndReport(ctx, input) {
  * @param {Clock} ctx @param {LabRestoreInput} input
  * @param {ReturnType<typeof labClerkWiring>} clerked the lab's external services and vendors, with the compose env
  * @param {Pick<import('./lab-up-failure.mjs').FailedUp, 'signIn' | 'supabase' | 'secrets'>
- *   & { firebase: import('./lab-firebase-config.mjs').LabFirebase }} config
+ *   & { signInServices: import('./lab-sign-in-services.mjs').ServiceOn[] }} config
  * @param {boolean} copyDue the engine's copy of the repo is older than `.kovo/`
  * @returns {Promise<LabBootResult>}
  */
-async function restoreLab(ctx, input, { externalServices, vendors, env }, { signIn, supabase, firebase, secrets }, copyDue) {
+async function restoreLab(ctx, input, { externalServices, vendors, env }, { signIn, supabase, signInServices, secrets }, copyDue) {
   const { engine } = input
   const project = labProjectName(input.repo)
   const record = readLabRecord(input.home, project)
@@ -318,8 +319,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   const inRepo = path => engineJoin(spec.root, path.split('/'))
   const stack = recordsSupabase(spec.override, supabase, { origin: record.origin, inRepo })
   if (stack.kind === 'changed') return fail('validate', 'compose_file', [], `${stack.what} ${REBOOT}.`)
-  const signInService = recordsFirebase(spec.override, firebase)
-  if (signInService.kind === 'changed') return fail('validate', 'compose_file', [], `${signInService.what} ${REBOOT}.`)
+  const standing = recordsSignInServices(spec.override, signInServices)
+  if (standing.kind === 'changed') return fail('validate', 'compose_file', [], `${standing.what} ${REBOOT}.`)
   const notCopied = ({ reason, remediation }) =>
     ({ ...fail('start', 'kovo', [], redactText(reason)), fixes: normalizeRemediation(remediation) })
   let { copied } = spec
@@ -350,14 +351,16 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   if (compose.kind === 'unfit') return fail('validate', 'this_computer', [], compose.hint)
   const starting = { label: 'restarting the lab', step: 1, total: /** @type {number | null} */ (null) }
   const onHelperDownload = (label, amount) => input.onProgress(withAmount({ ...starting, label }, amount))
-  const file = await readLabFile(engine, {
+  const file = await readNamedLab(engine, {
     home: input.home, bound, root: spec.root, composeFile: spec.composeFile, onDownload: onHelperDownload, clock: ctx,
     onWait: label => input.onProgress({ ...starting, label }), copyAgain: input.labSource,
-  })
+  }, { origin: record.origin, supabase: supabase.kind === 'on', appOf: () => ({ kind: 'app', origin: record.origin }) })
   if (file.kind === 'blocked') return notCopied(file)
   if (file.kind === 'not_ready') return fail('validate', file.fixBy, [], file.hint)
   // Nothing is wrong with the lab, so what runs of it goes on.
   if (file.kind === 'still_changing') return fail('validate', 'this_computer', [], file.hint)
+  if (file.kind === 'which_app' || file.kind === 'no_name')
+    return fail('validate', 'compose_file', [], file.kind === 'no_name' ? file.hint : file.reason)
   if (file.kind === 'refused') return refuse(fail('validate', file.fixBy, file.services, file.hint))
   const parseModel = normalized => {
     if (normalized.code !== 0) throw new Error(lastLine(normalized))
@@ -371,15 +374,20 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
-  const strict = checkFirebaseLab(firebase, model)
+  const strict = checkServicesLab(signInServices, model)
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
+  const foreign = foreignAddresses(model, { repo: hostRoot, project, composeFile: spec.composeFile, read: file })
+  if (foreign.length > 0) {
+    const { services, hint } = foreignRefusal(foreign)
+    return fail('validate', 'compose_file', services, hint)
+  }
   const folder = engineJoin(spec.root, spec.composeFile.split('/').slice(0, -1))
-  const held = holdLabModel(engine, input.home, bound, { folder, model, envTexts: file.envTexts })
+  const held = holdLabModel(engine, input.home, { ...bound, env: { ...env, ...file.names } }, { folder, model, envTexts: file.envTexts })
   const { lab } = held
   const volumes = await judgeKeptVolumes(engine, { project, model, root: spec.root, hostRoot })
   if (volumes.kind === 'refused') return refuse({ ...fail('validate', 'kovo', [], volumes.reason), fixes: volumes.fixes })
   const { probes } = policy.emulate
-  const total = 3 + [probes.length > 0, supabase.kind === 'on', firebase.kind === 'on'].filter(Boolean).length
+  const total = 3 + [probes.length > 0, supabase.kind === 'on'].filter(Boolean).length + signInServices.length
   starting.total = total
   input.onProgress(starting)
   // The lab's mail catcher and sign-in provider keep their records; only their image follows an updated Kovo.
@@ -555,7 +563,7 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     }
   }
   if (supabase.kind === 'on') {
-    const step = total - (firebase.kind === 'on' ? 1 : 0)
+    const step = total - signInServices.length
     input.onProgress({ label: "checking that the lab's Supabase refuses forged credentials", step, total })
     const proof = await probeLabSupabase(ctx, engine, { kovoId: kovo.id, project, deadline, ...supabaseProbe(input.repo, supabase) })
     credentialChecks.push(...proof.checks)
@@ -563,17 +571,18 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
     if (proof.kind === 'failed')
       return { ...fail('health', proof.fixBy, [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
-  if (firebase.kind === 'on') {
-    input.onProgress({ label: "checking that the lab's Firebase sign-in service refuses forged credentials", step: total, total })
-    const proof = await probeLabFirebase(ctx, engine, { project, deadline })
+  for (const [i, { entry }] of signInServices.entries()) {
+    const step = total - signInServices.length + 1 + i
+    input.onProgress({ label: `checking that the lab's ${entry.label} service refuses forged credentials`, step, total })
+    const proof = await probeSignInService(ctx, engine, entry, { project, deadline })
     credentialChecks.push(...proof.checks)
     if (proof.kind === 'failed')
       return { ...fail('health', 'kovo', [], `${redactText(proof.hint)} ${REBOOT}.${await stop()}`), credentialChecks }
-    if (firebase.firestore.kind === 'on') {
-      const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
-      if (hidden.kind !== 'hidden')
-        return { ...fail('health', 'kovo', [], `${redactText(hidden.reason)} ${REBOOT}.${await stop()}`), credentialChecks }
-    }
+  }
+  if (labFirestore(signInServices).kind === 'on') {
+    const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+    if (hidden.kind !== 'hidden')
+      return { ...fail('health', 'kovo', [], `${redactText(hidden.reason)} ${REBOOT}.${await stop()}`), credentialChecks }
   }
   const ready = readyServices(await serviceStates(lab))
   // Committed vendor-key warnings belong to `kovo lab boot`, which reads the repo; a restart reuses the booted lab. The

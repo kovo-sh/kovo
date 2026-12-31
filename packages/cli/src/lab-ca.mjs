@@ -23,7 +23,7 @@ import { writeFileDurable } from './durable-write.mjs'
  * @typedef {{ cert: string, key: string }} PemPair a PEM certificate and its PKCS#8 PEM private key
  * @typedef {{ composeService: string, hosts: string[], cert: string, key: string, files: { path: string, content: string }[] }}
  *   FakeLeaf the leaf one sidecar serves for the vendor `hosts` it fakes; `files`: what else it gets read-only beside it, for a
- *   service that is no image of its own (`lab-firebase.mjs`)
+ *   service that is no image of its own (`lab-sign-in-services.mjs`)
  * @typedef {{ kind: 'off' }
  *   | { kind: 'on', routes: FakeRoute[], caPem: string, bundlePem: string, leaves: FakeLeaf[] }} TransparentPlan
  *   `off`: no vendor is faked, so no CA is created or mounted. `bundlePem`: the public roots of the CLI's Node runtime

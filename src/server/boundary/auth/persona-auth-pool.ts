@@ -26,6 +26,7 @@ import type {
 import {
   credentialGeneration,
   PersonaRateLimitedError,
+  PersonaUnreachableError,
   UNATTRIBUTED_GENERATION,
 } from './persona-auth-types.ts'
 import { untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
@@ -472,6 +473,8 @@ export class PersonaSessionPool {
     error?: unknown,
   ): void {
     const policy = entry.policy
+    // Nobody was there to refuse it: the first request after the address is back renews the session.
+    if (error instanceof PersonaUnreachableError) return
     // A throttled refresh judged nothing: it waits as long as the server asked and never opens the circuit.
     if (error instanceof PersonaRateLimitedError) {
       const askedMs = (error.retryAfterSec ?? 0) * 1_000

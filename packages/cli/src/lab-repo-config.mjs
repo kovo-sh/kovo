@@ -43,7 +43,8 @@ import { readWrittenJson } from './written-json.mjs'
  *   (step 2 of the external-services ladder); `mode` is always `test`: live keys are never allowed in a lab
  * @typedef {{ name: string, why: string }} NotCovered a service the app uses and the lab does not have; `why`: one word
  * @typedef {{ repo: string, project: string, args: string[], env: Record<string, string> }} BoundLab `repo`: its folder on this
- *   computer; `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file
+ *   computer; `args`: `-p`, `-f` and `--env-file`, as the engine sees them; `env`: the variables Kovo itself gives the lab file,
+ *   its own names (`lab-own-names.mjs`) among them
  * @typedef {{ name: string, value: string }} LabSecret one `NAME=value` entry of `.kovo/.env`
  * @typedef {{ kind: 'unrecorded' } | { kind: 'recorded', hosts: string[] }} RecordedBuildHosts `.kovo/lab.json`
  *   `buildHosts`: hosts only the image builds may reach, never the running lab; `unrecorded` while the file has no such key

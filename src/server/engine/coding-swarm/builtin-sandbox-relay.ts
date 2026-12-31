@@ -9,8 +9,8 @@
  *     carrying any other token is refused (`workspace.relay.token_rejected`), so a replaced container's leftovers and
  *     anything else that can reach the socket file without the current lease's token are inert.
  *   - Hostile scratch: the container can rename / plant entries anywhere under the scratch, so every host write there
- *     is anchored on a `O_NOFOLLOW` directory fd (`/proc/self/fd/<fd>/...`), creates its file `O_EXCL|O_NOFOLLOW` and
- *     sets mode / owner on that fd; a planted symlink or leftover fails the write closed, never redirects it.
+ *     is anchored on a `O_NOFOLLOW` directory fd (`pinnedDirPath`), creates its file `O_EXCL|O_NOFOLLOW` and sets
+ *     mode / owner on that fd; a planted symlink or leftover fails the write closed, never redirects it.
  *   - Wire: one HTTP `POST` over the socket (the shared `listenDisposable` listener: tracked sockets, bounded close)
  *     with a JSON body `{"v":1,"token","builtin","argv","stdin"?}` answered by `{"exitCode","text"}`. A body over the
  *     registered command ceiling (`MAX_SHELL_COMMAND_BYTES`) is refused with `workspace.relay.frame_over_ceiling`,
@@ -44,6 +44,7 @@ import { MAX_SHELL_COMMAND_BYTES } from '../../core/budgets/run-safety-budgets-s
 import { unixSocketPathOverflow } from '../../core/config/unix-socket-path.ts'
 import { RunScope } from '../../core/fx/run-scope.ts'
 import { listenDisposable } from '../../runtime/disposable-handles.ts'
+import { pinnedDirPath, pinnedSocketPath } from '../../runtime/pinned-dir-path.ts'
 import { WORKER_UID } from '../../runtime/sandbox/mount-manifest.ts'
 import {
   CODING_SWARM_HOST_BUILTINS,
@@ -149,13 +150,13 @@ function grantWorkerFd(fd: number, mode: number): void {
 }
 
 /**
- * Run `use` against a container-writable directory pinned by a `O_NOFOLLOW` fd: `use` gets `/proc/self/fd/<fd>`, so a
+ * Run `use` against a container-writable directory pinned by a `O_NOFOLLOW` fd: `use` gets its `pinnedDirPath`, so a
  * symlink planted at `path` (or a rename racing the write) can never point the host's write anywhere else.
  */
 function withAnchoredDir<T>(path: string, use: (dir: string, fd: number) => T): T {
   const fd = openSync(path, fsc.O_RDONLY | fsc.O_DIRECTORY | fsc.O_NOFOLLOW)
   try {
-    return use(`/proc/self/fd/${fd}`, fd)
+    return use(pinnedDirPath(fd), fd)
   } finally {
     closeSync(fd)
   }
@@ -255,8 +256,8 @@ function parseFrame(body: Buffer): ParsedFrame {
 }
 
 /**
- * Bind path for the socket: the real path when it fits `sun_path`, else the same directory addressed through a
- * short `/proc/self/fd/<dirfd>` link (Linux) so a deep run scratch root never disables the relay.
+ * Bind path for the socket: the real path when it fits `sun_path`, else the short `pinnedSocketPath` in the same
+ * directory, so a deep run scratch root never disables the relay.
  */
 async function withBindPath<T>(
   dir: string,
@@ -267,7 +268,7 @@ async function withBindPath<T>(
   if (!unixSocketPathOverflow(direct)) return use(direct)
   const fd = openSync(dir, 'r')
   try {
-    return await use(`/proc/self/fd/${fd}/${name}`)
+    return await use(pinnedSocketPath(fd, name))
   } finally {
     closeSync(fd)
   }

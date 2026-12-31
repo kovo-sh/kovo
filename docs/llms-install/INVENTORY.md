@@ -207,7 +207,8 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-25 [ref:lab-file] Lab data resets on `kovo lab down`: memberships and roles come from the seed or migrations. «`kovo lab down` deletes all lab data» «never by hand in the app»
 - S4-20 [core] Relay vendor questions; never pick test mode. «`data.vendorQuestions`» «Never pick test mode for the user»
 - S4-21 [core] When the app has sign-in, read the test-accounts page before writing the seed. «When the app has sign-in, also read `kovo guide test-accounts`»
-- S4-23 [ref:lab-file] The app's own public URL: ask for the lab origin before the first boot and set it in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to its `data.origin`»
+- S4-23 [ref:lab-file] The app's own public URL: name the service and port before the first boot and set the URL in one pass. «kovo lab boot --plan --service web --port 3000 --json» «Set every such variable to `${KOVO_APP_URL}`»
+- S4-43 [ref:lab-file] Kovo's variables in place of written addresses, so that `.kovo/` fits every folder. «With them `.kovo/` fits every folder» «`KOVO_HOST_<SERVICE>`» «A boot that finds the address of a lab in another folder»
 - S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»
@@ -293,7 +294,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-24 [ref:supabase] Users' tokens are signed with a key pair; the one sign of an app that needs the legacy JWT secret, and its setting. «**The sign:** the app's own server code passes the JWT secret» «{ "auth": { "legacyJwtSecret": true } }»
 - SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
 - SB-25 [ref:supabase] Which missing parts the ready message names, and how to find the others in the app's code. «not the app's code» «`.channel(` is Realtime» «Do not mention a part»
-- SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
+- SB-06 [ref:supabase] One Supabase URL, `${KOVO_SUPABASE_URL}`; keys from `.kovo/.env`. «`${KOVO_SUPABASE_URL}` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»
 - SB-08 [ref:supabase] Migrations once each, seed once; an app with its own migrations. «A later boot applies only new migrations.» «`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`»
 - SB-09 [ref:supabase] A failing migration: never edit the SQL; skip it and report it. «Do not edit the app's SQL.» «`supabase.skipMigrations`»
@@ -347,10 +348,11 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-05 [ref:auth0] Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
 - AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `data.origin`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
-- AU-11 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
+- AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
+- AU-11 [ref:auth0] Organizations: one for each tenant, or the list with the ids of the app's seed; who is a member, and what a client without one does. «**When the app's seed has ids already, give the list**» «each account is a member of its own» «ask the user what production has»
 
 ## Better Auth
 

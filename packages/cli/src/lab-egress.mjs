@@ -325,9 +325,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * `kovo-ext`, `kovo-firebase` and `kovo-firestore`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab
- * network under their names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no
- * published port. Google's emulator behind `kovo-firestore` joins none.
+ * `kovo-ext` (`withLabExt`) and what else Kovo added to `aliases` to answer for faked hosts (`withSignInServices`) join every lab network
+ * under their names and get their certificates when they serve such hosts; they have no proxy, no name server of Kovo's and no published
+ * port. Google's emulator behind `kovo-firestore` answers for none and joins none.
  * The lab's Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
@@ -371,8 +371,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  const onNetworks = /** @type {const} */ ([[LAB_EXT_SERVICE, LAB_EXT_ALIASES], [FIREBASE_SERVICE, []], [FIRESTORE_SERVICE, []]])
-  for (const [name, aliases] of onNetworks) {
+  const added = leaves.map(l => l.composeService).filter(name => name !== LAB_EXT_SERVICE && !Object.hasOwn(services(model), name))
+  const onNetworks = [{ name: LAB_EXT_SERVICE, aliases: LAB_EXT_ALIASES }, ...added.map(name => ({ name, aliases: [] }))]
+  for (const { name, aliases } of onNetworks) {
     const own = out[name]
     if (own === undefined) continue
     own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases] }]))

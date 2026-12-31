@@ -27,7 +27,7 @@ import { GATE_PORT } from './lab-egress.mjs'
 import { LAB_EXT_SERVICE, LAB_OIDC_ISSUER } from './lab-ext.mjs'
 import {
   AUTH0_ACCOUNT_KEYS, AUTH0_LABEL, AUTH0_UNTESTED, auth0EnvNames, auth0ForeignSignOuts, auth0Note, auth0Spec, losesRoles, parseAuth0,
-  parseAuth0Account,
+  parseAuth0Account, planAuth0,
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
@@ -59,7 +59,7 @@ import { saveLabSecret } from './lab-vendors.mjs'
  *   | { kind: 'microsoft', client: SignInClient, tenantId: string } | IdpAuth0} IdpProvider
  * @typedef {{ clientId: string, clientSecret: string | null, redirectUris: string[], logoutUris?: string[] }} IdpAuth0Client
  *   `logoutUris`: absent when the lab file lists none
- * @typedef {Omit<Auth0Provider, 'clients'> & { clients: IdpAuth0Client[], accounts: (Auth0Account & { email: string })[] }} IdpAuth0
+ * @typedef {ReturnType<typeof planAuth0<IdpAuth0Client>>} IdpAuth0
  * @typedef {{ providers: IdpProvider[], accounts: IdpAccount[], claimNames: { roles: string, groups: string } }}
  *   LabIdpConfig `labIdpConfigSchema` on the server side
  * @typedef {{ code: 'google_sends_no_roles' | 'auth0_sends_no_roles', message: string }} SignInWarning accounts whose
@@ -238,7 +238,9 @@ export function readLabSignIn(repo) {
   let auth0 = null
   if (signIn.auth0 !== undefined) {
     const takenHosts = ONE_CLIENT_KINDS.flatMap(kind => SIGN_IN_PROVIDERS[kind].hosts)
-    const tenant = parseAuth0(signIn.auth0, signIn.claimNames, { isRedirect, isScope, takenHosts })
+    const listed = Array.isArray(signIn.accounts) ? signIn.accounts : []
+    const tenants = [...new Set(listed.map(a => a?.persona?.tenant).filter(isText))]
+    const tenant = parseAuth0(signIn.auth0, signIn.claimNames, { isRedirect, isScope, takenHosts, tenants })
     if (tenant.kind === 'wrong') return invalid(tenant.why)
     auth0 = tenant.provider
     providers.push(auth0)
@@ -332,13 +334,13 @@ export function planLabIdp(repo, signIn, origins) {
   const atOrigins = redirectUris => [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))]
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
-      const clients = provider.clients.map(({ name, clientId, public: isPublic, redirectUris, logoutUris }) => ({
+      const accounts = signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 }))
+      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
         redirectUris: atOrigins(redirectUris),
         ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
       }))
-      return { ...provider, clients, accounts: signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 })) }
     }
     const { kind, redirectUris, access } = provider
     const names = envNames(kind)

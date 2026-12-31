@@ -8,15 +8,21 @@
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "permissions": ["read:reports"] }] } }
 //
 // What the fake says and refuses is `src/server/runtime/lab/lab-idp-auth0.ts`. Leaf module: no I/O.
+import { createHash } from 'node:crypto'
 import { isHostName } from './lab-repo-config.mjs'
 
 /**
- * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], public: boolean, clientId: string | null }} Auth0Client
- *   `logoutUris`: where a browser may go after signing out; `clientId`: the one in the app's code; null: Kovo makes one up
+ * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], public: boolean, clientId: string | null,
+ *   organizationUsage: 'allow' | 'require' | 'deny' }} Auth0Client `logoutUris`: where a browser may go after signing out;
+ *   `clientId`: the one in the app's code; null: Kovo makes one up
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
+ * @typedef {{ id: string, name: string, tenant: string }} Auth0Organization `tenant`: its members are the accounts with this
+ *   `persona.tenant`
  * @typedef {{ kind: 'auth0', domain: string, clients: Auth0Client[], apis: Auth0Api[], defaultAudience: string | null,
- *   claimNames: { roles: string | null, groups: string | null } }} Auth0Provider
- * @typedef {{ id: string | null, permissions: string[], emailVerified: boolean }} Auth0Account what only Auth0 knows of an account
+ *   organizations: Auth0Organization[], organizationNames: boolean,
+ *   claimNames: { roles: string | null, groups: string | null } }} Auth0Provider `organizations`: empty when the lab file turns none on
+ * @typedef {{ id: string | null, permissions: string[], emailVerified: boolean, organizations: string[] }} Auth0Account what only
+ *   Auth0 knows of an account; `organizations`: the ids of those it is a member of
  * @typedef {{ kind: 'wrong', why: string }} Wrong `why`: goes on after `.kovo/lab.json signIn`
  */
 
@@ -24,12 +30,14 @@ import { isHostName } from './lab-repo-config.mjs'
 export const AUTH0_LABEL = 'Auth0 sign-in'
 /** What the lab's tenant does not have, for the ready message. */
 export const AUTH0_UNTESTED = Object.freeze([
-  'organizations', 'the Management API', 'tokens for a server of its own (client_credentials)',
+  'the Management API', 'tokens for a server of its own (client_credentials)',
   'sign-in inside the app\'s own form', 'sign-up, password reset and second factors',
 ])
 
-const KEYS = ['domain', 'clients', 'apis', 'defaultAudience']
-const CLIENT_KEYS = ['name', 'redirectUris', 'logoutUris', 'public', 'clientId']
+const KEYS = ['domain', 'clients', 'apis', 'defaultAudience', 'organizations', 'organizationNames']
+const CLIENT_KEYS = ['name', 'redirectUris', 'logoutUris', 'public', 'clientId', 'organizationUsage']
+const ORGANIZATION_USAGES = ['allow', 'require', 'deny']
+const ORGANIZATION_KEYS = ['tenant', 'id', 'name']
 const API_KEYS = ['audience', 'permissions', 'rbac']
 export const AUTH0_ACCOUNT_KEYS = Object.freeze(['id', 'permissions', 'emailVerified'])
 
@@ -69,13 +77,56 @@ const envPart = name => name.toUpperCase().replaceAll('-', '_')
 export const auth0EnvNames = name =>
   ({ clientId: `KOVO_AUTH0_${envPart(name)}_CLIENT_ID`, clientSecret: `KOVO_AUTH0_${envPart(name)}_CLIENT_SECRET` })
 
+/** The id of an organization the lab file gives none: it follows from the name, so every boot has the same. @param {string} name */
+const organizationId = name => `org_${createHash('sha256').update(`auth0 organization\0${name}`).digest('hex').slice(0, 16)}`
+/** A name as Auth0 takes it, and none that its libraries would take for an id. @param {unknown} v */
+const isOrganizationName = v => typeof v === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(v) && !v.startsWith('org_')
+const NAME_RULE = 'lower-case letters, digits, "-" and "_", not starting with org_'
+
+/**
+ * @param {unknown} raw `signIn.auth0.organizations`, not checked yet @param {string[]} tenants every `persona.tenant` of the accounts
+ * @returns {{ kind: 'organizations', organizations: Auth0Organization[] } | Wrong}
+ */
+function parseOrganizations(raw, tenants) {
+  if (raw === undefined || raw === false) return { kind: 'organizations', organizations: [] }
+  if (raw === true) {
+    if (tenants.length === 0)
+      return wrong('.auth0.organizations is true, but no account has a `persona.tenant` to make an organization of')
+    const unfit = tenants.find(tenant => !isOrganizationName(tenant))
+    if (unfit !== undefined) {
+      return wrong(`.auth0.organizations is true, but the tenant ${JSON.stringify(unfit)} is no name for an organization (${NAME_RULE}): ` +
+        'give a list with a `name` for each `tenant`')
+    }
+    return { kind: 'organizations', organizations: tenants.map(tenant => ({ id: organizationId(tenant), name: tenant, tenant })) }
+  }
+  if (!Array.isArray(raw) || raw.length === 0)
+    return wrong('.auth0.organizations must be true, or a list with the `tenant`, `id` and `name` of each')
+  /** @type {Auth0Organization[]} */
+  const organizations = []
+  for (const [i, entry] of raw.entries()) {
+    const at = `.auth0.organizations[${i}]`
+    if (!isObject(entry) || !tenants.includes(entry.tenant))
+      return wrong(`${at} needs the \`tenant\` that an account has in its \`persona\``)
+    const unknown = unknownKey(entry, ORGANIZATION_KEYS)
+    if (unknown !== undefined) return wrong(`${at} has "${unknown}"; an organization takes ${ORGANIZATION_KEYS.join(', ')}`)
+    const { tenant, name = tenant } = entry
+    if (!isOrganizationName(name)) return wrong(`${at} needs a \`name\` of ${NAME_RULE}`)
+    const { id = organizationId(name) } = entry
+    if (typeof id !== 'string' || !/^org_[A-Za-z0-9]+$/.test(id))
+      return wrong(`${at}.id must be the whole id, such as org_ and 16 letters and digits; leave it out and Kovo makes one up`)
+    if (organizations.some(o => o.id === id || o.name === name)) return wrong(`${at} has the id or the name of another one`)
+    organizations.push({ id, name, tenant })
+  }
+  return { kind: 'organizations', organizations }
+}
+
 /**
  * @param {any} raw `signIn.auth0`, not checked yet @param {any} claimNames `signIn.claimNames` as the file has it
- * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[] }} checks `takenHosts`: those of
- *   the other providers
+ * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[], tenants: string[] }} checks
+ *   `takenHosts`: those of the other providers; `tenants`: every `persona.tenant` of the accounts, once
  * @returns {{ kind: 'provider', provider: Auth0Provider } | Wrong}
  */
-export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts }) {
+export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, tenants }) {
   if (!isObject(raw)) return wrong('.auth0 must be an object')
   const extra = unknownKey(raw, KEYS)
   if (extra !== undefined) return wrong(`.auth0 has "${extra}"; it takes ${KEYS.join(', ')}`)
@@ -83,6 +134,13 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
   if (!isHostName(domain) || domain !== domain.toLowerCase() || !/^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*$/.test(domain))
     return wrong('.auth0.domain must be the bare host the app uses, in lower case and without https:// (such as app-a.eu.auth0.com)')
   if (takenHosts.includes(domain)) return wrong(`.auth0.domain is ${domain}, which another provider of signIn has already`)
+
+  const settled = parseOrganizations(raw.organizations, tenants)
+  if (settled.kind === 'wrong') return settled
+  const { organizations } = settled
+  const { organizationNames = false } = raw
+  if (typeof organizationNames !== 'boolean') return wrong('.auth0.organizationNames must be true or false')
+  if (organizationNames && organizations.length === 0) return wrong('.auth0.organizationNames needs `organizations` beside it')
 
   if (!Array.isArray(clients) || clients.length === 0)
     return wrong('.auth0.clients must list the apps of the tenant, each with a `name` and its `redirectUris`')
@@ -94,7 +152,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
       return wrong(`${at} needs a \`name\` of lower-case letters, digits and "-", which starts with a letter (such as web)`)
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
-    const { name, redirectUris, logoutUris = [], public: isPublic = false, clientId = null } = client
+    const { name, redirectUris, logoutUris = [], public: isPublic = false, clientId = null, organizationUsage = 'allow' } = client
     if (!Array.isArray(redirectUris) || redirectUris.length === 0 || !redirectUris.every(isRedirect))
       return wrong(`${at}.redirectUris must list the app's callback paths (such as /auth/callback) or full URLs`)
     if (!Array.isArray(logoutUris) || !logoutUris.every(uri => isRedirect(uri) && !uri.includes('*')))
@@ -102,7 +160,11 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
     if (typeof isPublic !== 'boolean') return wrong(`${at}.public must be true or false`)
     if (clientId !== null && (!isText(clientId) || clientId.trim() !== clientId))
       return wrong(`${at}.clientId must be the client id in the app's code; leave it out and Kovo makes one up`)
-    parsed.push({ name, redirectUris, logoutUris, public: isPublic, clientId })
+    if (!ORGANIZATION_USAGES.includes(organizationUsage))
+      return wrong(`${at}.organizationUsage must be one of ${ORGANIZATION_USAGES.join(', ')}`)
+    if (client.organizationUsage !== undefined && organizations.length === 0)
+      return wrong(`${at}.organizationUsage needs \`organizations\` in signIn.auth0`)
+    parsed.push({ name, redirectUris, logoutUris, public: isPublic, clientId, organizationUsage })
   }
   const twice = parsed.map(c => c.name).find(isTwice)
   if (twice !== undefined) return wrong(`.auth0.clients has two named "${twice}"`)
@@ -134,7 +196,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
   return {
     kind: 'provider',
     provider: {
-      kind: 'auth0', domain, clients: parsed, defaultAudience,
+      kind: 'auth0', domain, clients: parsed, defaultAudience, organizations, organizationNames,
       apis: apis.map(({ audience, permissions = [], rbac = false }) => ({ audience, permissions, rbac })),
       claimNames: { roles: named.roles ?? null, groups: named.groups ?? null },
     },
@@ -142,8 +204,8 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts })
 }
 
 /**
- * What only Auth0 knows of an account. @param {any} raw an entry of `signIn.accounts` @param {string} at its place in the file
- * @param {Auth0Provider | null} provider null: the lab has no Auth0 @returns {{ kind: 'account', account: Auth0Account } | Wrong}
+ * What only Auth0 knows of an account. @param {any} raw an entry of `signIn.accounts`, its `persona` checked
+ * @param {string} at its place in the file @param {Auth0Provider | null} provider null: the lab has no Auth0 @returns {{ kind: 'account', account: Auth0Account } | Wrong}
  */
 export function parseAuth0Account(raw, at, provider) {
   const set = AUTH0_ACCOUNT_KEYS.find(key => raw[key] !== undefined)
@@ -156,7 +218,27 @@ export function parseAuth0Account(raw, at, provider) {
   const rights = provider?.apis.flatMap(api => api.permissions) ?? []
   const lacking = permissions.find(right => !rights.includes(right))
   if (lacking !== undefined) return wrong(`${at}.permissions has ${JSON.stringify(lacking)}, which no API of signIn.auth0.apis lists`)
-  return { kind: 'account', account: { id, permissions, emailVerified } }
+  const organizations = provider?.organizations.filter(o => o.tenant === raw.persona?.tenant).map(o => o.id) ?? []
+  return { kind: 'account', account: { id, permissions, emailVerified, organizations } }
+}
+
+/**
+ * The tenant as `labIdpConfigSchema` on the server side takes it. A lab file that turns no organizations on says nothing of them: a
+ * service from before them refuses a setting it does not know.
+ * @template C
+ * @param {Auth0Provider} provider @param {(Auth0Account & { email: string })[]} accounts
+ * @param {(client: Auth0Client) => C} clientOf the client with its made-up values and whole addresses
+ */
+export function planAuth0({ organizations, organizationNames, clients, ...tenant }, accounts, clientOf) {
+  if (organizations.length === 0)
+    return { ...tenant, clients: clients.map(clientOf), accounts: accounts.map(({ organizations: _none, ...account }) => account) }
+  return {
+    ...tenant,
+    clients: clients.map(client => ({ ...clientOf(client), organizationUsage: client.organizationUsage })),
+    accounts,
+    organizations: organizations.map(({ id, name }) => ({ id, name })),
+    organizationNames,
+  }
 }
 
 /** The tenant as `SIGN_IN_PROVIDERS` in `lab-idp.mjs` describes a provider. @param {string} domain */
@@ -180,11 +262,13 @@ export const losesRoles = ({ claimNames }) => (/** @type {{ roles: string[], gro
   (roles.length > 0 && claimNames.roles === null) || (groups.length > 0 && claimNames.groups === null)
 
 /** @param {Auth0Provider} provider @returns {string} the ready message's sentence */
-export function auth0Note({ domain, clients }) {
+export function auth0Note({ domain, clients, organizations }) {
   const variables = clients.flatMap(({ name, clientId, public: isPublic }) => {
     const names = auth0EnvNames(name)
     return [...(clientId === null ? [names.clientId] : []), ...(isPublic ? [] : [names.clientSecret])]
   })
   const where = variables.length === 0 ? '' : `; its clients' made-up values are ${variables.join(', ')} in .kovo/.env`
-  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}`
+  const listed = organizations.map(({ id, name, tenant }) => `${name} is ${id}${tenant === name ? '' : ` (tenant ${tenant})`}`)
+  const numbers = listed.length === 0 ? '' : `; its organizations: ${listed.join(', ')}`
+  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}${numbers}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}`
 }

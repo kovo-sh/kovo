@@ -355,7 +355,9 @@ export function labIdpSubject(
 /** The app's clients at the provider: Auth0 has several, one per app of the tenant. */
 export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClient[] =>
   provider.kind === 'auth0'
-    ? provider.clients.map(({ logoutUris: _ofTheTenant, ...client }) => client)
+    ? provider.clients.map(
+        ({ logoutUris: _ofTheTenant, organizationUsage: _ofTheRules, ...client }) => client,
+      )
     : [provider.client]
 
 /** The word in `signIn.oidc.audience` that stands for the app's own client id. */

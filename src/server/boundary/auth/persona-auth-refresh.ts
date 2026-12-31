@@ -3,7 +3,11 @@
  * (see `persona-auth-pool.ts` for its single-flight refresh coordination).
  */
 
-import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
+import {
+  PersonaAuthError,
+  PersonaRateLimitedError,
+  PersonaUnreachableError,
+} from './persona-auth-types.ts'
 import type {
   AuthenticateResult,
   AfterSignIn,
@@ -226,12 +230,18 @@ export async function startPersonaRunRefreshers(
                 return null
               }
             }
+            /** What was said of an address that cannot be reached: once until the session is renewed, not at each request. */
+            let saidUnreachable: string | null = null
             const onRefreshError = (err: unknown) => {
               if (
                 err instanceof KillSwitchTrippedError ||
                 isPersonaRefreshCancellation(err, runController.signal)
               )
                 return
+              if (err instanceof PersonaUnreachableError) {
+                if (saidUnreachable === err.message) return
+                saidUnreachable = err.message
+              }
               const safeMsg = sanitizeErrorText(err instanceof Error ? err.message : String(err), [
                 persona.secret,
               ])
@@ -261,10 +271,12 @@ export async function startPersonaRunRefreshers(
                 } catch (err) {
                   // Kill-switch trips, cancellations and renewers that already ARE the login (`recovery: 'none'`)
                   // propagate: the pool emits their single persona.refresh_failed without a duplicate attempt. So does a
-                  // throttled grant: the pool waits as long as it asked, and the password never reaches that server.
+                  // throttled grant: the pool waits as long as it asked, and the password never reaches that server. And so does
+                  // an address that cannot be reached: the form needs it too.
                   if (
                     err instanceof KillSwitchTrippedError ||
                     err instanceof PersonaRateLimitedError ||
+                    err instanceof PersonaUnreachableError ||
                     isPersonaRefreshCancellation(err, runSignal) ||
                     renew.recovery === 'none'
                   )
@@ -275,6 +287,7 @@ export async function startPersonaRunRefreshers(
                   await signIn()
                 }
               }
+              saidUnreachable = null
               return reloadSession(true)
             }
             const seeded = reloadSession() ?? result.session ?? null
@@ -345,31 +358,44 @@ export async function startPersonaRunRefreshers(
                     onRefreshError(err)
                   })
               }
-              const dueAtMs = () => renewer?.nextRenewalAtMs?.()
-              if (dueAtMs() === undefined) {
-                const timer = setInterval(() => void renewByTime(), intervalMs)
+              /** Waits for the next renewal by an open page; undefined while one is under way. */
+              let timer: NodeJS.Timeout | undefined
+              const arm = (delayMs: number): void => {
+                if (runSignal.aborted) return
+                timer = setTimeout(
+                  () => {
+                    const due = dueAtMs()
+                    if (due !== undefined && due > Date.now()) arm(due - Date.now())
+                    else void renewAndArm()
+                  },
+                  Math.min(Math.max(0, delayMs), NODE_TIMER_MAX_DELAY_MS),
+                )
                 timer.unref?.()
-                timers.push(timer)
+              }
+              const renewAndArm = async (): Promise<void> => {
+                clearTimeout(timer)
+                timer = undefined
+                const due = dueAtMs()
+                await renewByTime()
+                const next = dueAtMs()
+                const now = Date.now()
+                // After a renewal that failed, the next try waits as long as it does without a page.
+                const failed = next === undefined || (next === due && next <= now)
+                arm(failed ? intervalMs : next - now)
+              }
+              const lookNow = (): void => {
+                if (timer !== undefined && !runSignal.aborted) void renewAndArm()
+              }
+              const dueAtMs = () => renewer?.nextRenewalAtMs?.(lookNow)
+              const firstDue = dueAtMs()
+              if (firstDue === undefined) {
+                const interval = setInterval(() => void renewByTime(), intervalMs)
+                interval.unref?.()
+                timers.push(interval)
               } else {
-                // The token in use says when. After a renewal that failed, the next try waits as long as it does without a page.
-                let timer: NodeJS.Timeout | undefined
-                const arm = (delayMs: number): void => {
-                  if (runSignal.aborted) return
-                  timer = setTimeout(
-                    () => void fire(),
-                    Math.min(Math.max(0, delayMs), NODE_TIMER_MAX_DELAY_MS),
-                  )
-                  timer.unref?.()
-                }
-                const fire = async (): Promise<void> => {
-                  const due = dueAtMs()
-                  if (due !== undefined && due > Date.now()) return arm(due - Date.now())
-                  await renewByTime()
-                  const next = dueAtMs()
-                  arm(next === undefined || next === due ? intervalMs : next - Date.now())
-                }
+                // The token in use says when.
                 runSignal.addEventListener('abort', () => clearTimeout(timer), { once: true })
-                arm((dueAtMs() ?? 0) - Date.now())
+                arm(firstDue - Date.now())
               }
             }
             return result

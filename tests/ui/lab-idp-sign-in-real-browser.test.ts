@@ -27,7 +27,7 @@ import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts
 import { Store } from '../../src/server/store.ts'
 import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
 import { ACCOUNT, LANDED, signInAt } from '../helpers/form-login-driver.ts'
-import { postForm, startIdpLab } from '../helpers/lab-idp-lab.ts'
+import { postForm, startIdpLab, verifiedClaims } from '../helpers/lab-idp-lab.ts'
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
 import { formPostIdp, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
 import { withEnv } from '../helpers/with-env.ts'
@@ -45,6 +45,7 @@ const chromiumGap = await launchDefaultChromium(undefined, {
 )
 
 const AUTH0_DOMAIN = 'app-a.eu.auth0.com'
+const AUTH0_KEYS = `https://${AUTH0_DOMAIN}/.well-known/jwks.json`
 const VERIFIER = 'a-code-verifier-of-the-app-that-is-long-enough'
 const PROVIDERS = {
   google: {
@@ -89,6 +90,7 @@ const LANDING_WRITE = `<script>
 async function startApp(t: TestContext) {
   let lab: IdpLab | null = null
   const signedIn: string[] = []
+  const failed: string[] = []
   const landingWrites: string[] = []
   let idToken = ''
   const clientOf = (kind: Provider) =>
@@ -130,6 +132,7 @@ async function startApp(t: TestContext) {
       return html(404, '<p>not found</p>')
     const provider = PROVIDERS[name]
     const redirectUri = `${origin}/callback/${name}`
+    const organization = url.searchParams.get('organization')
     const client = clientOf(name)
     // The app's own sign-in page: one form button, no link and no password field.
     if (area === 'login')
@@ -146,6 +149,8 @@ async function startApp(t: TestContext) {
         state: 'st-1',
         code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'),
         code_challenge_method: 'S256',
+        // As the apps of Auth0's tenants take it: from the address of the sign-in.
+        ...(organization === null ? {} : { organization }),
       })
       return res.writeHead(302, { location: `${provider.authorize}?${query}` }).end()
     }
@@ -157,18 +162,28 @@ async function startApp(t: TestContext) {
       client_secret: client.clientSecret ?? '',
       code_verifier: VERIFIER,
     })
-    if (tokens.status !== 200) return html(502, '<p>sign-in failed</p>')
-    const { access_token: bearer, id_token } = JSON.parse(tokens.body) as Record<string, string>
-    idToken = id_token ?? ''
+    if (tokens.status !== 200) {
+      failed.push(`${name} ${url.searchParams.get('error')}`)
+      return html(502, '<p>sign-in failed</p>')
+    }
+    const { access_token: bearer, id_token } = JSON.parse(tokens.body) as Record<
+      'access_token' | 'id_token',
+      string
+    >
+    idToken = id_token
+    const keys = name === 'auth0' ? JSON.parse((await lab!.ask(AUTH0_KEYS)).body) : null
+    const signedInTo = keys === null ? undefined : verifiedClaims(idToken, keys)['org_id']
     const profile = await lab!.ask(provider.profile, {
       headers: { authorization: `Bearer ${bearer}` },
     })
     const email = (JSON.parse(profile.body) as Record<string, string>)[provider.email] ?? ''
-    signedIn.push(`${name} ${email}`)
+    // The app shows its user with the organization of the token.
+    const user = [email, signedInTo].filter(v => v !== undefined).join(' ')
+    signedIn.push(`${name} ${user}`)
     return res
       .writeHead(302, {
         location: '/me',
-        'set-cookie': `sid=user-${encodeURIComponent(email)}-0123456789abcdef; Path=/; HttpOnly`,
+        'set-cookie': `sid=user-${encodeURIComponent(user)}-0123456789abcdef; Path=/; HttpOnly`,
       })
       .end()
   }
@@ -181,7 +196,7 @@ async function startApp(t: TestContext) {
     server.closeAllConnections()
     await new Promise(r => server.close(r))
   })
-  return { origin, signedIn, landingWrites, serve: (started: IdpLab) => (lab = started) }
+  return { origin, signedIn, failed, landingWrites, serve: (started: IdpLab) => (lab = started) }
 }
 
 /** Every byte of every request that reaches the app or the provider: both are servers of this process. */
@@ -215,8 +230,11 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
       google: { redirectUris: ['/callback/google'] },
       microsoft: { redirectUris: ['/callback/microsoft'] },
       oidc: { redirectUris: ['/callback/oidc'] },
-      auth0: AUTH0,
-      accounts: [ADA, MALLORY],
+      auth0: { ...AUTH0, organizations: true },
+      accounts: [
+        { ...ADA, persona: { tenant: 'org-a' } },
+        { ...MALLORY, persona: { tenant: 'org-b' } },
+      ],
     },
     [app.origin],
   )
@@ -267,21 +285,14 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
   await signIn('ada-oidc', '/login/oidc', ADA)
   await signIn('ada-auth0', '/start/auth0', ADA)
   await signIn('mallory-auth0', '/login/auth0', MALLORY)
-  // A page that offers both: each account goes to the provider it belongs to.
-  await signIn('ada-of-two', '/', ADA, 'google')
-  await signIn('mallory-of-two', '/', MALLORY, 'auth0')
   assert.deepEqual(app.signedIn, [
     `google ${ADA.email}`,
     `microsoft ${MALLORY.email}`,
     `oidc ${ADA.email}`,
     `auth0 ${ADA.email}`,
     `auth0 ${MALLORY.email}`,
-    `google ${ADA.email}`,
-    `auth0 ${MALLORY.email}`,
   ])
   assert.deepEqual(app.landingWrites, [
-    'GET /seen?refused',
-    'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
@@ -297,7 +308,25 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
     signIn('impostor-oidc', '/start/oidc', { email: ADA.email, password: MALLORY.password }),
     /no account ada@app-a\.test with this password/,
   )
-  assert.equal(app.signedIn.length, 7, 'nobody else was signed in')
+  assert.equal(app.signedIn.length, 5, 'nobody else was signed in')
+
+  // Two organizations of the Auth0 tenant, each in the address the sign-in starts at.
+  const [ofAda, ofMallory] = lab.auth0!.organizations.map(o => o.id)
+  assert.ok(ofAda !== undefined && ofMallory !== undefined)
+  const into = (organization: string) => `/start/auth0?organization=${organization}`
+  await signIn('ada-org', into(ofAda), ADA)
+  await signIn('mallory-org', into(ofMallory), MALLORY)
+  const inOrganizations = [`auth0 ${ADA.email} ${ofAda}`, `auth0 ${MALLORY.email} ${ofMallory}`]
+  assert.deepEqual(app.signedIn.slice(5), inOrganizations)
+  app.failed.length = 0
+  await assert.rejects(signIn('mallory-astray', into(ofAda), MALLORY))
+  assert.deepEqual(app.failed, ['auth0 access_denied'], 'refused at the app')
+  assert.deepEqual(app.signedIn.slice(5), inOrganizations, 'and not signed in')
+
+  // A page that offers both: each account goes to the provider it belongs to.
+  await signIn('ada-of-two', '/', ADA, 'google')
+  await signIn('mallory-of-two', '/', MALLORY, 'auth0')
+  assert.deepEqual(app.signedIn.slice(7), [`google ${ADA.email}`, `auth0 ${MALLORY.email}`])
   const got = requests()
   assert.ok(got.includes(`account=${encodeURIComponent(ADA.email)}&proof=`), 'the sign-in forms')
   for (const { password } of [ADA, MALLORY]) assert.ok(!got.includes(password), 'no password')

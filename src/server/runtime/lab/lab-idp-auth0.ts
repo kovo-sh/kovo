@@ -8,7 +8,8 @@
  *   - without an API it is a text only the tenant can read, good for its own `/userinfo`;
  *   - the ID token holds what `profile` and `email` ask for, and no role unless the tenant's own code adds one;
  *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one;
- *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut}).
+ *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut});
+ *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`).
  * What no public source settles is refused.
  */
 import { createHash } from 'node:crypto'
@@ -16,6 +17,11 @@ import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
 import { grantedScope, hasScope, OPENID_SCOPES } from './ext-oidc-tokens.ts'
 import type { OidcRequestCheck, OidcRules } from './ext-oidc-tokens.ts'
+import {
+  admitToOrganization,
+  askedOrganization,
+  organizationClaims,
+} from './lab-idp-auth0-organizations.ts'
 import type { LabIdpAccount, LabIdpAuth0Config } from './lab-idp-config.ts'
 
 /** Every address the tenant has in the lab. */
@@ -112,7 +118,6 @@ function shownClaims(subject: Claims, scope: string, iat: number): Claims {
 
 /** Parameters that would change who signs in or how the request is read, and that the lab's tenant does not have. */
 type AbsentParameter =
-  | 'organization'
   | 'invitation'
   | 'request'
   | 'request_uri'
@@ -121,7 +126,6 @@ type AbsentParameter =
   | 'authorization_details'
   | 'dpop_jkt'
 const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
-  'organization',
   'invitation',
   'request',
   'request_uri',
@@ -133,10 +137,11 @@ const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
 
 /** `connection`, `screen_hint` and `ui_locales` choose what the hosted page shows, so they change nothing here. */
 function checkAuth0Request(
-  { apis, defaultAudience }: LabIdpAuth0Config,
+  provider: LabIdpAuth0Config,
   asked: URLSearchParams,
   isPublic: boolean,
 ): OidcRequestCheck {
+  const { apis, defaultAudience } = provider
   const refused = (error: string, description: string): OidcRequestCheck => {
     return { kind: 'refused', error, description }
   }
@@ -146,6 +151,8 @@ function checkAuth0Request(
   const lacking = NOT_IN_THE_LAB.find(name => asked.has(name))
   if (lacking !== undefined)
     return refused('invalid_request', `the lab's Auth0 does not have ${lacking}`)
+  if (asked.has('organization') && provider.organizations.length === 0)
+    return refused('invalid_request', 'signIn.auth0 in .kovo/lab.json turns no organizations on')
   const challenge = asked.get('code_challenge')
   const method = asked.get('code_challenge_method')
   if ((challenge !== null || method !== null) && (!challenge || method !== 'S256'))
@@ -156,7 +163,10 @@ function checkAuth0Request(
   const audience = asked.get('audience') || defaultAudience
   if (audience !== null && !apis.some(api => api.audience === audience))
     return refused('access_denied', 'the audience is no API of signIn.auth0.apis in .kovo/lab.json')
-  return { kind: 'asks', audience, scope: asked.get('scope') ?? '' }
+  const organization = askedOrganization(provider, asked)
+  if (organization.kind === 'not_taken')
+    return refused('invalid_request', 'this client does not take the parameter organization')
+  return { kind: 'asks', audience, organization, scope: asked.get('scope') ?? '' }
 }
 
 export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
@@ -165,16 +175,20 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
   const permissionsOf = new Map(
     accounts.map(({ email, permissions }) => [subjectOf(provider, email), permissions]),
   )
+  const memberOf = new Map(
+    accounts.map(({ email, organizations }) => [subjectOf(provider, email), organizations]),
+  )
   return {
     scopes: OPENID_SCOPES,
     checkRequest: (asked, isPublic) => checkAuth0Request(provider, asked, isPublic),
+    admission: (sub, asked) => admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
     renewedScope: (given, form) => {
       const audience = form.get('audience')
       if (audience && audience !== given.audience) return null
       const asked = form.get('scope')
       return asked ? grantedScope(asked, { scopes: given.scope.split(' ') }) : given.scope
     },
-    plan: ({ clientId, sub, audience, scope: asked }, { iat, subject }) => {
+    plan: ({ clientId, sub, audience, organization, scope: asked }, { iat, subject }) => {
       const api = apis.find(a => a.audience === audience)
       if (audience !== null && api === undefined) return null
       const has = permissionsOf.get(sub) ?? []
@@ -183,7 +197,8 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
       const scope = grantedScope(asked, { scopes: [...OPENID_SCOPES, ...rights] })
       const signsIn = hasScope(scope, 'openid')
       const lifetimeSec = AUTH0_ACCESS_TOKEN_LIFETIME_SEC
-      const claims = { scope, azp: clientId }
+      const ofOrganization = organizationClaims(provider, organization)
+      const claims = { scope, azp: clientId, ...ofOrganization }
       return {
         scope,
         accessToken:
@@ -200,7 +215,10 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
                 },
               },
         idToken: signsIn
-          ? { lifetimeSec: AUTH0_ID_TOKEN_LIFETIME_SEC, claims: shownClaims(subject, scope, iat) }
+          ? {
+              lifetimeSec: AUTH0_ID_TOKEN_LIFETIME_SEC,
+              claims: { ...shownClaims(subject, scope, iat), ...ofOrganization },
+            }
           : null,
         refreshToken: hasScope(scope, 'offline_access') ? 'once' : 'never',
       }
