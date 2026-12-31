@@ -2,13 +2,16 @@
  * The share of a sharded merge gate that tests-only machines (pool-registry `testsOnly`) run. `sharded-gate-run.mts`
  * runs the gate; its verdict rests on the pool shards. A tests-only machine only takes work off their tail queue:
  *
- *   - Join: once the pool shards run, every free machine is leased as for a pre-queue test shard and gets the longest
- *     queued work it may run as its head, then pulls more (`BatchDispatch.takeLongest`). It gets files only while the
- *     pool needs longer for the rest of the queue than they take, plus a second run (`paysNow`, tests-only-work.mts): near
- *     the end of the gate that is short work, then none. A machine joins a gate once.
- *   - Plan: it is no shard, and K, the gate demand and the check lane never see it. While such machines are free when the
- *     gate starts (`freeTestsOnlyMachines`), the slow files they may run are left at the front of the queue instead of in
- *     a shard's head (gate-shard-balance.mts `leftForMachines`); without one the plan is the same as ever.
+ *   - Plan: every machine that is free when the gate is planned is leased then, as for a pre-queue test shard
+ *     (`leaseForPlan`). It is no shard, and the gate demand and the check lane never see it, but the gate starts with only
+ *     as many pool shards as it needs beside these machines, and leaves the slow files they may run at the front of the
+ *     queue (gate-shard-balance.mts `fewestShards`, `leftForMachines`). Without one the plan is the same as ever. A gate
+ *     that gets no pool node, or ends, gives them back at once.
+ *   - Join: once the pool shards run, each gets the longest queued work it may run as its head, then pulls more
+ *     (`BatchDispatch.takeLongest`). It gets files only while the pool needs longer for the rest of the queue than they
+ *     take, plus a second run (`paysNow`, tests-only-work.mts): near the end of a run that is short work, then none.
+ *   - Come back: while queued work would still pay, the gate looks for machines that ended their run or became free later.
+ *     One that left a file open, for whatever reason, does not come back to this gate.
  *   - Run: the pre-queue check's own streamed test-only shard (`treeGateArgv`, `gate-batch-dispatch.mts` markers).
  *   - Proof: `openFiles` (tests-only-failures.mts) over everything the machine was handed. A file it does not prove is
  *     open, whatever happened there. Open files go back to the head of the tail queue while a pool shard still pulls;
@@ -36,7 +39,7 @@ import {
   shardLossText,
 } from './gate-batch-dispatch.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
-import type { FreeMachines } from './gate-shard-balance.mts'
+import type { HeldMachines } from './gate-shard-balance.mts'
 import { newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
@@ -46,7 +49,7 @@ import { shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { shellQuote } from './shell-quote.mts'
 import { filesKeptOff, type OpenFile, openFiles, recordSecondRun } from './tests-only-failures.mts'
 import { nodeTrust, quoteUntrusted, sshSession } from './tests-only-trust.mts'
-import { paysNow } from './tests-only-work.mts'
+import { longestThatPays, paysNow } from './tests-only-work.mts'
 
 const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
 type Say = (line: string) => void
@@ -87,24 +90,23 @@ export const treeTestsCmd = (
 
 // --- one gate's machines --------------------------------------------------------------------------------------
 
-interface TestsOnlyNode {
+export interface TestsOnlyNode {
   readonly name: string
   readonly host: string
   readonly os: string
-  readonly leaseId: string
   /** Free cores at the pick, as of a pool shard's node. */
   readonly capacity: number
+  /** Give its lease back, which is held until then; again: nothing. */
+  release(): Promise<void>
 }
 
 /** The tests-only machines one gate may use, and how to run on them (`openTestsOnlySide`). */
 export interface TestsOnlySide {
-  /** How many machines there are: each joins at most once. */
+  /** How many machines there are. */
   readonly machines: number
   may(file: string): boolean
   /** Lease every machine outside `taken` that is free now. */
   place(taken: readonly string[]): Promise<TestsOnlyNode[]>
-  /** Hold a lease for exactly the life of `run`. */
-  hold<T>(leaseId: string, run: () => Promise<T>): Promise<T>
   argv(node: TestsOnlyNode, head: readonly string[], token: string): readonly string[]
   readonly deliver: DeliverBatch
   /** The files of `handed` that the ended run does not prove. */
@@ -120,6 +122,8 @@ export interface TestsOnlySide {
 interface GateSide {
   /** This gate's machines; null: none. */
   open(): Promise<TestsOnlySide | null>
+  /** Those the gate was planned for (`leaseForPlan`). */
+  readonly planned: readonly TestsOnlyNode[]
   readonly dispatch: Pick<BatchDispatch, 'takeLongest' | 'giveBack' | 'pending'>
   readonly logPath: string
   /** Pool shards run and batches are queued. */
@@ -140,7 +144,7 @@ interface GateSide {
   say: Say
 }
 
-/** What one machine did for the gate. */
+/** What one run of a machine did for the gate. */
 interface Share {
   readonly node: TestsOnlyNode
   readonly handed: readonly string[]
@@ -180,26 +184,32 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
   const left = new Set<string>()
   let started = 0
   let stranded = 0
+  /** Machines that run something for this gate, and those that left a file open: neither may join. */
+  const here = new Set<string>()
+  const away = new Set<string>()
   /** The machines that still take work. */
   const taking = new Set<TestsOnlyNode>()
-  /** The next work for `node`, which was handed `held` before; null: it gets none any more. */
+  const mayRun = (side: TestsOnlySide) => (f: string) => side.may(f) && !left.has(f)
+  /** What pays now on a machine of `own` slots that was handed `held` before in its run. */
+  const pays = (own: number, held: readonly string[]) =>
+    paysNow(
+      {
+        queued: gate.dispatch.pending(),
+        pool: gate.pullers(),
+        own,
+        others: [...taking].map(o => o.capacity),
+        msOf: gate.msOf,
+      },
+      held,
+    )
+  /** Some queued file would pay on one more machine; one slot is all that a single file needs. */
+  const wanted = (side: TestsOnlySide) =>
+    longestThatPays(gate.dispatch.pending(), mayRun(side), pays(1, []), gate.msOf) !== null
+  /** The next work for `node`, which was handed `held` before; null: its run gets none any more. */
   const take = (side: TestsOnlySide, node: TestsOnlyNode, held: readonly string[]) => {
     taking.delete(node)
     if (gate.over()) return null
-    const files = gate.dispatch.takeLongest(
-      f => side.may(f) && !left.has(f),
-      paysNow(
-        {
-          queued: gate.dispatch.pending(),
-          pool: gate.pullers(),
-          own: node.capacity,
-          others: [...taking].map(o => o.capacity),
-          msOf: gate.msOf,
-        },
-        held,
-      ),
-      gate.msOf,
-    )
+    const files = gate.dispatch.takeLongest(mayRun(side), pays(node.capacity, held), gate.msOf)
     if (files) taking.add(node)
     return files
   }
@@ -243,9 +253,11 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     }
     let status = -1
     try {
-      status = await side.hold(node.leaseId, run)
+      status = await run()
     } catch (err) {
       fault = errText(err)
+    } finally {
+      await node.release()
     }
     taking.delete(node)
     const [ledger] = own.ledgers
@@ -260,6 +272,7 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
         : unrun(handed, fault)
     const why = new Set(open.map(o => o.file))
     for (const f of why) left.add(f)
+    if (why.size > 0) away.add(node.name)
     const proven = handed.filter(f => !why.has(f))
     shares.push({ node, handed, proven, open, logPath: at.logPath })
     const again = lists.map(l => l.filter(f => why.has(f))).filter(l => l.length > 0)
@@ -269,28 +282,31 @@ export function startTestsOnlyShares(gate: GateSide): TestsOnlyShares {
     else if (!(await gate.rerun(again.flat(), node))) stranded++
   }
 
+  /** Run what pays on `node`, or give it back. */
+  const start = (side: TestsOnlySide, node: TestsOnlyNode) => {
+    const head = gate.live() ? take(side, node, []) : null
+    if (!head) return void node.release()
+    here.add(node.name)
+    gate.say(`TESTS_ONLY_JOIN node=${node.name} head=${head.length}`)
+    const running = share(side, node, head)
+      .catch(err => {
+        stranded++ // its files are in no account: the gate has no verdict
+        away.add(node.name)
+        gate.say(`tests-only run on ${node.name} failed: ${errText(err)}`)
+      })
+      .finally(() => here.delete(node.name))
+    runs.add(running)
+    void running.finally(() => runs.delete(running))
+  }
+
   const join = async () => {
     const side = await gate.open()
-    const taken: string[] = []
-    let dry = false // the queue only gets shorter: once it has nothing for these machines, none joins any more
-    while (side && !dry && taken.length < side.machines && gate.live()) {
-      for (const node of await side.place(taken)) {
-        taken.push(node.name)
-        const head = gate.live() ? take(side, node, []) : null
-        if (!head) {
-          dry = true
-          await side.hold(node.leaseId, async () => undefined)
-          continue
-        }
-        gate.say(`TESTS_ONLY_JOIN node=${node.name} head=${head.length}`)
-        const running = share(side, node, head).catch(err => {
-          stranded++ // its files are in no account: the gate has no verdict
-          gate.say(`tests-only run on ${node.name} failed: ${errText(err)}`)
-        })
-        runs.add(running)
-        void running.finally(() => runs.delete(running))
-      }
-      if (!dry && taken.length < side.machines) await gate.wait()
+    if (!side) return
+    for (const node of gate.planned) start(side, node)
+    while (gate.live() && away.size < side.machines) {
+      await gate.wait()
+      if (!gate.live() || here.size + away.size >= side.machines || !wanted(side)) continue
+      for (const node of await side.place([...here, ...away])) start(side, node)
     }
   }
   // Never awaited: an ended gate abandons it, and a machine leased after that is let go by the `live` check above.
@@ -393,30 +409,29 @@ const shardRuns = () => import('./pre-enqueue-shard-run.mts')
 const rowsOf = (entries: ReturnType<typeof gateMachines>) =>
   entries.map(n => ({ ...n, gateDisabled: true }))
 
-/** How many of these machines would be leased now. It leases none, and any fault counts as none. */
-export async function freeTestsOnlyMachines(say: Say): Promise<number> {
-  try {
-    const entries = leasesDisabled() ? [] : gateMachines()
-    if (entries.length === 0) return 0
-    const { preEnqueuePoolLibs, wouldPick } = await shardRuns()
-    const lib = await preEnqueuePoolLibs()
-    const { nodes } = await lib.probePool({ nodes: rowsOf(entries) })
-    return nodes.filter(n => n.online === true && wouldPick(lib, n)).length
-  } catch (err) {
-    say(`tests-only machines not counted: ${errText(err)}`)
-    return 0
-  }
+/** The machines a gate is planned for: leased, and theirs to give back. */
+export interface PlannedMachines {
+  readonly nodes: readonly TestsOnlyNode[]
+  /** What the plan reads of them; null: there is none. */
+  readonly held: HeldMachines | null
 }
 
-/** The machines a gate is planned for: `count` free ones and what they may run; null: none, or they cannot be used. */
-export async function planFor(
-  count: Promise<number>,
+/** Lease every machine that is free now; none when they cannot be used (the gate goes on without them). Never rejects. */
+export async function leaseForPlan(
   open: () => Promise<TestsOnlySide | null>,
-): Promise<FreeMachines | null> {
-  const free = await count
-  if (free === 0) return null
+  say: Say,
+): Promise<PlannedMachines> {
+  const none: PlannedMachines = { nodes: [], held: null }
   const side = await open().catch(() => null) // the join reports the same fault
-  return side && { count: free, may: side.may }
+  if (!side) return none
+  try {
+    const nodes = await side.place([])
+    if (nodes.length === 0) return none
+    return { nodes, held: { capacities: nodes.map(n => n.capacity), may: side.may } }
+  } catch (err) {
+    say(`tests-only machines not leased for the plan: ${errText(err)}`)
+    return none
+  }
 }
 
 /**
@@ -457,7 +472,12 @@ export async function openTestsOnlySide(
   const lib = await preEnqueuePoolLibs()
   /** The gate's wait for one more of these machines; its own shards run meanwhile. */
   const wait = newJobWait('pre-enqueue-check', false)
-  const hold = <T,>(leaseId: string, run: () => Promise<T>) => holdShardLease(leaseId, run, say)
+  /** Hold a lease from now on; returns how to give it back. */
+  const hold = (leaseId: string): (() => Promise<void>) => {
+    const { promise, resolve } = Promise.withResolvers<void>()
+    const held = holdShardLease(leaseId, () => promise, say)
+    return () => (resolve(), held)
+  }
   const hostOf = (n: { readonly name: string; readonly host?: string }) => n.host ?? n.name
   return {
     machines: entries.length,
@@ -479,19 +499,18 @@ export async function openTestsOnlySide(
             const os = entry?.os ?? 'linux'
             const host = entry ? hostOf(entry) : ''
             const capacity = shardPickCapacity(next.decision, 0)
-            picked.push({ name: String(name), host, os, leaseId: next.lease.id, capacity })
+            picked.push({ name: String(name), host, os, capacity, release: hold(next.lease.id) })
             if (!(capacity > 0))
               throw new Error(`pick for ${String(name)} carries no free capacity`)
             if (!entry) throw new Error(`pick leased an unknown tests-only node ${String(name)}`)
           }
         })
       } catch (err) {
-        await Promise.all(picked.map(p => hold(p.leaseId, async () => undefined)))
+        await Promise.all(picked.map(p => p.release()))
         throw err
       }
       return picked
     },
-    hold,
     argv: (node, head, token) => {
       const cmd = treeTestsCmd({ main, tip }, head, token)
       return treeGateArgv({ repo, node, main, baseRef, sha: tip, cmd, testOnly: true })

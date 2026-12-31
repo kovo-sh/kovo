@@ -25,7 +25,7 @@ import { coverageFixes, personaCoverage, personaOrigins, personaViews } from './
 import {
   checkInTurn, checkSignIn, explainNoOrganization, knownRepeat, lostAccountsAdvice, markDuplicates, silentClerkAdvice,
 } from './persona-sign-in-check.mjs'
-import { missingCallsText, missingTenantCalls } from './persona-sign-in-lab.mjs'
+import { missingCallsText, missingTenantCalls, wrongNamesSince } from './persona-sign-in-lab.mjs'
 import { nameOtherForms } from './persona-sign-in-forms.mjs'
 import { personaTestReport } from './persona-test-output.mjs'
 import { verifyTarget } from './persona-verify-request.mjs'
@@ -304,8 +304,9 @@ export function cmdPersonaTest(ctx, flags, positionals, io = PROCESS_IO) {
     const done = markDuplicates(before, after, explained, project.projectId)
     const said = personaTestReport(done, project.projectId, agentEmit === null ? 'terminal' : 'envelope', ctx)
     const missing = testedLab === null ? null : await missingTenantCalls(() => labEngine(ctx, home), testedLab, since)
+    const wrong = testedLab === null ? '' : await wrongNamesSince(() => labEngine(ctx, home), home, testedLab, since)
     const report = missing === null ? said : {
-      ...said, message: said.message + missingCallsText(missing),
+      ...said, message: said.message + missingCallsText(missing) + wrong,
       data: { ...said.data, ...(missing.kind === 'read' && missing.calls.length > 0 ? { missingTenantCalls: missing.calls } : {}) },
     }
     const record = lab === null ? null : readLabRecord(home, lab.name)

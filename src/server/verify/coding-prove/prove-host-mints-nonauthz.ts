@@ -574,8 +574,9 @@ export function mintDecoyPassword(state: RoundState): string {
 }
 
 /**
- * Refuses, before the wire, a hop that would carry a configured persona's new password to the live target: the round's
- * fork was never served, and a password changed there would lock that account out of the rest of the run.
+ * Refuses to send a configured persona's new password to the live target, where the change would lock that account out of
+ * the rest of the run. Every plane asks before the plaintext leaves the host: a fetch or jar hop, a WebSocket
+ * conversation, and a value or url handed to a page.
  */
 export function assertPasswordCanaryOnFork(
   state: RoundState,
@@ -588,7 +589,8 @@ export function assertPasswordCanaryOnFork(
   )
   if (bound === undefined) return
   throw new ProveSandboxApiMisuseError(
-    `fork_unavailable — the passwordCanary of ${bound.persona} may only be sent to a disposable fork of the target`,
+    `fork_unavailable — the passwordCanary of ${bound.persona} may only be sent to a disposable fork of the target, ` +
+      'and a page may take it only once the round runs on that fork',
     PASSWORD_CANARY_USAGE,
     'fork_unavailable',
   )

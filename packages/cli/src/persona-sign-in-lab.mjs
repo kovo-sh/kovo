@@ -5,12 +5,15 @@
 import { labProjectName } from './lab-boot.mjs'
 import { EGRESS_SERVICE, sortedUnique } from './lab-egress-gate.mjs'
 import { egressReport } from './lab-egress-report.mjs'
-import { labEngine } from './lab-engine.mjs'
+import { addressFormOf, labEngine } from './lab-engine.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { readLabFirebase } from './lab-firebase-config.mjs'
 import { readLabSignIn } from './lab-idp.mjs'
-import { lastLine, output, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { ANSI_ESCAPES, lastLine, output, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { missingCalls } from './lab-refused-calls.mjs'
+import { isReadByName, labContainers } from './lab-logs.mjs'
+import { readLabRecord } from './lab-record.mjs'
+import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { personaLab } from './persona-context.mjs'
 import { NO_LAB } from './persona-sign-in-observed.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -66,6 +69,33 @@ export async function missingTenantCalls(engineOf, { repo, name }, since) {
   if (signIn.kind !== 'on' || !signIn.providers.some(({ kind }) => kind === 'auth0')) return { kind: 'read', calls: [] }
   const log = await helperLog(engineOf(), name, LAB_EXT_SERVICE, "Kovo's sign-in provider", since)
   return log.kind === 'unread' ? log : { kind: 'read', calls: missingCalls(output(log.logs)) }
+}
+
+/**
+ * What the app's own services have logged since `since` of a secure name that leads nowhere between containers, in one sentence with a
+ * leading space; '' for nothing, and for a lab without such names.
+ * @param {() => Docker} engineOf asked for only when the lab has such names @param {string} home
+ * @param {import('./project-resolve.mjs').ProjectLab} lab @param {Date} since @returns {Promise<string>}
+ */
+export async function wrongNamesSince(engineOf, home, { name }, since) {
+  if (addressFormOf(readLabRecord(home, name)?.origin ?? '') === 'plain') return ''
+  const unread = (/** @type {string} */ reason) => ` Kovo could not read what the app logged meanwhile (${reason}).`
+  try {
+    const engine = engineOf()
+    const listed = await labContainers(engine, name)
+    if (listed.kind === 'failed') return unread(listed.reason)
+    const logs = await Promise.all(listed.containers.filter(c => !isReadByName(c.name)).map(async ({ id, name: service }) =>
+      ({ service, said: await engine.docker(['logs', '--since', since.toISOString(), id]) })))
+    const failed = logs.find(({ said }) => said.code !== 0)
+    const read = logs.filter(({ said }) => said.code === 0)
+      .map(({ service, said }) => ({ service, lines: output(said).replace(ANSI_ESCAPES, '').split(/\r?\n/) }))
+    const text = wrongNamesText(wrongNames(name, listed.containers.map(c => c.name), read))
+    return (text && ` ${text}`) + (failed === undefined ? '' : unread(lastLine(failed.said)))
+  } catch (error) {
+    // The sandbox is off or gone: the accounts' own verdicts stand without this.
+    if (!(error instanceof CliError)) throw error
+    return unread(error.message)
+  }
 }
 
 /** @param {MissingCalls} missing @returns {string} with a leading space; '' when nothing was missing */

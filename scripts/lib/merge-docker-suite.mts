@@ -5,8 +5,9 @@
  * attested exit read back), so an unplaced run or a lost transport is never the suite's verdict.
  *
  * A suite that failed or ran out of time on its node runs once more on another one, and that run decides: a pass clears it.
- * Without a result from a second node a failure stands and a timeout is no verdict (`runSuiteOnTwoNodes`). A suite that ran
- * on this host itself has one run.
+ * So does one whose node became unreachable or gave INFRA_FAULT_EXIT. Without a result from a second node a failure stands
+ * and anything else is no verdict (`runSuiteOnTwoNodes`). One run only: a suite no node took, one whose wait here ran out,
+ * and one that ran on this host itself.
  *
  * Exit: 0 the suite passed, 1 its failure stands, INFRA_FAULT_EXIT no verdict (no node, no daemon or a missing image there, a
  * usage error), SUITE_TIMED_OUT_EXIT it ran out of its own time on two nodes (the caller knows whose suite it is). The suite
@@ -208,8 +209,20 @@ type SuiteRun =
   | { readonly kind: 'failed'; readonly node: string | null; readonly why: string }
   /** `node` started the suite, which ran out of its own time there. */
   | { readonly kind: 'suite_timed_out'; readonly node: string; readonly why: string }
-  /** Never placed, transport lost, host fault, or timed out on this host, which has no second one to ask. */
-  | { readonly kind: 'no_verdict'; readonly node: string | null; readonly why: string }
+  /** `lost`: `node` took the suite, then became unreachable or gave INFRA_FAULT_EXIT; another node may still answer. */
+  | {
+      readonly kind: 'no_verdict'
+      readonly lost: true
+      readonly node: string
+      readonly why: string
+    }
+  /** Never placed, killed, the wait here ran out, or no verdict on this host, which has no second one to ask. */
+  | {
+      readonly kind: 'no_verdict'
+      readonly lost: false
+      readonly node: string | null
+      readonly why: string
+    }
 
 /** `note` from its marked line on (the last mark: the command before it holds the script), without the output around it. */
 const causeOf = (note: string): string => {
@@ -225,20 +238,51 @@ function suiteRun(out: RowToolOutcome): SuiteRun {
     out.node !== null
   )
     return { kind: 'suite_timed_out', node: out.node, why: out.detail }
-  const node = out.kind === 'unplaced' ? null : out.node
+  const node = out.kind === 'unplaced' ? out.lostNode : out.node
   const fail = toolFail(out)
   if (fail === null) return { kind: 'passed', node }
-  return fail.kind === 'violation'
-    ? { kind: 'failed', node, why: causeOf(fail.note) }
-    : { kind: 'no_verdict', node, why: fail.detail }
+  if (fail.kind === 'violation') return { kind: 'failed', node, why: causeOf(fail.note) }
+  const gone =
+    out.kind === 'unplaced' ||
+    (out.kind === 'failed' && out.exit.kind === 'exited' && out.exit.code === INFRA_FAULT_EXIT)
+  return gone && node !== null
+    ? { kind: 'no_verdict', lost: true, node, why: fail.detail }
+    : { kind: 'no_verdict', lost: false, node, why: fail.detail }
 }
 
 /** A first run that another node is asked about. */
-type Unsettled = Extract<SuiteRun, { readonly kind: 'failed' | 'suite_timed_out' }>
-type Decides = 'host_cleared' | 'failed_again' | 'first_failure' | 'timed_out_again' | 'no_verdict'
+type Lost = Extract<SuiteRun, { readonly lost: true }>
+type Unsettled = Extract<SuiteRun, { readonly kind: 'failed' | 'suite_timed_out' }> | Lost
+type Decides =
+  | 'host_cleared'
+  | 'failed_again'
+  | 'first_failure'
+  | 'second_failure'
+  | 'timed_out_again'
+  | 'no_verdict'
+
+/** After a first run that was lost the second one stands alone, and a single timeout is no verdict. */
+function settleLost(first: Lost, second: SuiteRun): readonly [Decides, SuiteRun] {
+  switch (second.kind) {
+    case 'passed':
+      return ['host_cleared', second]
+    case 'failed': {
+      const why = `on ${second.node}, no result from ${first.node}: ${second.why}`
+      return ['second_failure', { ...second, why }]
+    }
+    case 'suite_timed_out':
+    case 'no_verdict': {
+      const why = `${first.node}: ${first.why}; ${second.node ?? 'no second worker'}: ${second.why}`
+      return ['no_verdict', { kind: 'no_verdict', lost: false, node: second.node, why }]
+    }
+    default:
+      return assertNever(second)
+  }
+}
 
 /** What the two runs say together. A failure without a second result stands; a timeout without one is no verdict. */
 function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun] {
+  if (first.kind === 'no_verdict') return settleLost(first, second)
   switch (second.kind) {
     case 'passed':
       return ['host_cleared', second]
@@ -259,9 +303,10 @@ function settle(first: Unsettled, second: SuiteRun): readonly [Decides, SuiteRun
 }
 
 /**
- * The suite's run; one that failed or timed out on a pool node runs once more, on another node (`avoid`), and `settle`
- * decides. `log` gets one line about it: `DOCKER_SUITE_CROSS_HOST_RETRY suite= from= to= first= outcome= decides=`, or
- * `..._SKIPPED suite= from= first= decides= reason=` when no other node took it.
+ * The suite's run; one that failed, timed out or was lost on a pool node runs once more, on another node (`avoid`), and
+ * `settle` decides. `log` gets one line about it: `DOCKER_SUITE_CROSS_HOST_RETRY suite= from= to= first= outcome= decides=`,
+ * or `..._SKIPPED suite= from= first= decides= reason=` when no other node took it. After a lost run it says why as well
+ * (`first_reason=`).
  */
 export function runSuiteOnTwoNodes(
   suite: string,
@@ -269,21 +314,23 @@ export function runSuiteOnTwoNodes(
   log: (line: string) => void,
 ): SuiteRun {
   const first = suiteRun(run(null))
-  if (first.kind === 'passed' || first.kind === 'no_verdict' || first.node === null) return first
+  if (first.kind === 'passed' || first.node === null) return first
+  if (first.kind === 'no_verdict' && !first.lost) return first
   const second = suiteRun(run(first.node))
   const [decides, got] = settle(first, second)
   const from = `suite=${suite} from=${first.node}`
+  const why = first.kind === 'no_verdict' ? ` first_reason=${JSON.stringify(first.why)}` : ''
   if (second.kind === 'no_verdict' && second.node === null) {
     const reason = JSON.stringify(second.why)
     log(
-      `${DOCKER_SUITE_RETRY_TAG}_SKIPPED ${from} first=${first.kind} decides=${decides} reason=${reason}`,
+      `${DOCKER_SUITE_RETRY_TAG}_SKIPPED ${from} first=${first.kind} decides=${decides}${why} reason=${reason}`,
     )
     return got
   }
   const lost = second.kind === 'no_verdict' ? ` lost=${JSON.stringify(second.why)}` : ''
   log(
     `${DOCKER_SUITE_RETRY_TAG} ${from} to=${second.node ?? 'local'} first=${first.kind} ` +
-      `outcome=${second.kind} decides=${decides}${lost}`,
+      `outcome=${second.kind} decides=${decides}${why}${lost}`,
   )
   return got
 }

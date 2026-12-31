@@ -4,7 +4,7 @@
  * A file such a machine leaves open runs again on a pool node, and nobody hears of it before the machine's run ends. So
  * it gets files only while the pool shards need longer for the rest of the queue than
  *   - the machine needs for these files, plus
- *   - the second run of the longest file it was ever handed in this gate.
+ *   - the second run of the longest file it was ever handed in this run (an earlier run of it left nothing open).
  * What the pool shards run already is not counted, so the real room is larger. Files that share a node's test slots end
  * no sooner than the longest of them, and no sooner than their sum over the slots (`wallMs`).
  */
