@@ -75,6 +75,8 @@ interface Wire {
   readonly theme: string | null
   readonly status: number
   readonly minted: string | null
+  /** It carried a `sid` the app never handed out, to a member or a visitor: the host asked as an account nobody has. */
+  readonly isMadeUp: boolean
 }
 
 /**
@@ -83,6 +85,7 @@ interface Wire {
  */
 function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
   const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
+  const everIssued = new Set<string>(sessions.keys())
   const docs: { id: string; owner: User; notes: string }[] = []
   const wire: Wire[] = []
   let issued = 0
@@ -105,7 +108,9 @@ function rollingApp({ flaw, meRenews, needsBoth }: AppOptions) {
           : user === null
             ? 'sid=; Path=/; Max-Age=0'
             : null
-      wire.push({ line: `${req.method} ${pathname}`, user, sid, theme, status, minted })
+      const isMadeUp = sid !== null && !everIssued.has(sid)
+      if (minted !== null) everIssued.add(minted)
+      wire.push({ line: `${req.method} ${pathname}`, user, sid, theme, status, minted, isMadeUp })
       res.writeHead(status, {
         'content-type': 'application/json',
         ...(setCookie === null ? {} : { 'set-cookie': setCookie }),
@@ -245,9 +250,25 @@ function custodyOf(rt: Runtime) {
   return { bindings, companions, standings }
 }
 
-/** Every hop that carried a cookie, the host's own page reads aside. */
+/** Every hop that carried a cookie, the host's own page reads and its made-up reads (`assertMadeUpReads`) aside. */
 const personaHops = (wire: readonly Wire[]) =>
-  wire.filter(w => w.line !== 'GET /api/me' && (w.sid !== null || w.theme !== null))
+  wire.filter(w => w.line !== 'GET /api/me' && !w.isMadeUp && (w.sid !== null || w.theme !== null))
+
+/** The host asked for the feed as an account nobody has, once per refused cookie-less read of it, and was turned away. */
+function assertMadeUpReads(wire: readonly Wire[]): void {
+  const madeUp = wire.filter(w => w.isMadeUp)
+  const bare = wire.filter(w => w.line.endsWith('/activity') && w.sid === null && w.theme === null)
+  assert.ok(madeUp.length > 0)
+  assert.equal(madeUp.length, bare.length)
+  for (const w of madeUp) {
+    assert.match(w.line, /^GET \/api\/docs\/\w+\/activity$/)
+    assert.deepEqual([w.user, w.status], [null, 401])
+    assert.ok(
+      USERS.every(u => w.theme !== THEME[u]),
+      'no cookie of a real account rode along',
+    )
+  }
+}
 
 const plant = `const [a, b] = kovo.personas
 const r = await kovo.setup(() => kovo.user(a.id).fetch('/api/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
@@ -285,6 +306,7 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(asked.some(w => w.sid !== null && w.theme === null && w.user === 'bob'))
     const own = personaHops(app.wire)
     assert.ok(own.every(w => w.user !== null && w.theme === THEME[w.user]))
+    assertMadeUpReads(app.wire)
   })
   it('TP twin: a session renewed only from the round on is proven mid-round, across the value the proof renews', async t => {
     const app = rollingApp({ ...ROLLING, meRenews: 'late' })
@@ -426,6 +448,7 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
     assert.ok(visitors.size > 0, 'the app handed out visitor cookies')
     const own = personaHops(app.wire)
     assert.ok(own.every(w => w.user !== null && w.sid !== null && !visitors.has(w.sid)))
+    assertMadeUpReads(app.wire)
   })
 })
 
