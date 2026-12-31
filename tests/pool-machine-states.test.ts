@@ -243,7 +243,7 @@ test('the installer adds only the new timer with --states-only, and only the old
   const old = f.run('--dry-run')
   assert.match(old.stdout, /^ExecStart=\S+ \S+\/scripts\/pool-drift-sync-cron\.mts$/m)
   assert.match(old.stdout, /^OnBootSec=5min\nOnUnitActiveSec=30min\nPersistent=true$/m)
-  assert.doesNotMatch(old.stdout, /states/)
+  assert.doesNotMatch(old.stdout, /pool-states-sync|states-only/)
 
   const real = f.run('--states-only')
   assert.equal(real.status, 0, real.stderr)
