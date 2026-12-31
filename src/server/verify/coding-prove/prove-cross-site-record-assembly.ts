@@ -181,8 +181,8 @@ function protocolOpOf(exchange: CrossSiteWireExchange): string | null {
 }
 
 /** The operation `exchange` (the request `page` made to the target) names. */
-function navigatedTargetOf(
-  page: CrossSitePageRecord,
+export function navigatedTargetOf(
+  page: Pick<CrossSitePageRecord, 'session'>,
   exchange: CrossSiteWireExchange,
 ): ProofNavigatedTarget {
   const { origin, pathname } = new URL(exchange.url)

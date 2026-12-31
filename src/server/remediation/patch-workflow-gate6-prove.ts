@@ -15,6 +15,7 @@
 import type { HttpMethod } from '../../domain.ts'
 import type { Grant, RequestBroker } from '../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../boundary/transport/broker-types.ts'
+import { hostCookieCustodyBrokerFields } from '../boundary/transport/broker-host-cookie-custody.ts'
 import { brokerBodyFields } from '../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
 import type { HostFactLog } from '../host-fact-log.ts'
@@ -94,10 +95,12 @@ function brokerProveSend(
       ...brokerBodyFields(req),
       ...(anonymous ? {} : { persona }),
       ...(req.session ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
       ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.rawRateLimitProbe === true ? { rawRateLimitProbe: true } : {}),
       ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
+      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       runId: scope.runId,
       ...(scope.assignmentId ? { assignmentId: scope.assignmentId } : {}),
       followRedirects: false,

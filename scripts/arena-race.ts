@@ -280,11 +280,14 @@ export function loadPersonasForTarget(
 
 /** The ONE persona source resolution for `target` (wire map and declared `runCell` personas alike). */
 function personaSources(opts: ArenaOptions, target: string): ArenaPersonaSources {
+  const twinIndex = opts.twins.indexOf(target)
+  const app = opts.apps[twinIndex] // `--twins[i]` pairs with `--apps[i]`; a twin-only race has no app
+  const pairedApp = app === undefined ? null : { target: app, targetUrl: targetBaseUrl(opts, app) }
   return {
     personasJson: opts.personasJson,
     personasDir: opts.personasDir ?? process.env.KOVO_WARM_FARM_STATE_DIR?.trim() ?? null,
-    isTwin: opts.twins.includes(target),
-    targetUrl: opts.targetUrls[target] ?? (/^https?:\/\//.test(target) ? target : null),
+    role: twinIndex === -1 ? { kind: 'app' } : { kind: 'twin', pairedApp },
+    targetUrl: targetBaseUrl(opts, target),
   }
 }
 
@@ -687,7 +690,11 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
       if (opts.out) atomicWriteJsonSync(opts.out, doc)
       return 0
     }
-    for (const s of plan) if (s.benchCmd === null) experimentTargetUrl(opts, s.target)
+    for (const s of plan) {
+      if (s.benchCmd !== null) continue
+      experimentTargetUrl(opts, s.target)
+      loadPersonasForTarget(opts, s.target) // a persona misconfiguration stops the race before any cell spends
+    }
     const sourceDataDir = arenaRunDir.resolveArenaSourceDataDir(opts, process.env)
     const run = arenaRunDir.prepareArenaRunDir({ ...opts, sourceDataDir, env: process.env })
     opts.llmPool = run.llmPool // one snapshot, one pool: no cell opens a Store on the source data dir

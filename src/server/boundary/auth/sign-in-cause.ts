@@ -23,6 +23,7 @@ import type {
   SignInCause,
   SignInErrorResponse,
   SignInInputs,
+  SignInResponderError,
   SignInStep,
   TypedSecretAnswer,
 } from './sign-in-seen.ts'
@@ -42,6 +43,12 @@ export type SignInStop =
   | { readonly kind: 'button_off'; readonly message: string }
   /** The page sent nothing when Kovo pressed, and stood there as before: its message says so. */
   | { readonly kind: 'form_not_sent'; readonly message: string }
+  /** The app failed at the address the sign-in provider sent the browser back to. */
+  | {
+      readonly kind: 'failed_return'
+      readonly message: string
+      readonly answer: SignInResponderError | null
+    }
   | {
       readonly kind: 'rate_limited'
       readonly limit: Pick<SignInRateLimit, 'message' | 'retryAfterSec'>
@@ -123,7 +130,8 @@ const refusedHandOff = ({ accepted }: SignInFacts): boolean => {
 /** What Kovo refused of a sign-in that got no error answer: such an answer shows that it got further than that. */
 function refusedByKovo(facts: SignInFacts): SignInCause | null {
   const { blockedRequests, errorResponses, showedNone, accepted } = facts
-  if (errorResponses.length > 0 || refusedHandOff(facts)) return null
+  const failedLater = refusedHandOff(facts) || facts.stop.kind === 'failed_return'
+  if (errorResponses.length > 0 || failedLater) return null
   const stopping = blockedRequests.filter(({ needed }) => needed)
   // A page that is empty after an accepted secret is no sign-in page that lacks its controls.
   const hiding = showedNone && accepted === null ? blockedRequests.filter(mayHideControls) : []
@@ -191,6 +199,7 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  6. A rate limit that any request ran into. At a code step only one that turned away the code Kovo typed: after any other
  *     one the code itself was refused.
  *  7. A completed sign-in whose headers proved nothing, unless the app answered an error to the token they held.
+ *     An app that failed where the provider sent the browser back to: the provider had said yes by then.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
  *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
  *     its button stayed off or a press on it did nothing.
@@ -239,6 +248,8 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'headers_unproven' && (token === null || token.status < 400))
     return { kind: 'headers_unproven' }
 
+  if (stop.kind === 'failed_return')
+    return { kind: 'no_session_after_provider', returned: stop.answer }
   const answer = facts.errorResponses.at(-1)
   if (answer?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: answer }
   if (token?.responder === 'kovo_proxy') return { kind: 'request_unanswered', request: token }
@@ -251,7 +262,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (stop.kind === 'button_off' || stop.kind === 'form_not_sent')
     return { kind: stop.kind, ...missedScripts(facts.blockedRequests) }
   if (provider === 'accepted' && step === 'completion' && code !== null)
-    return { kind: 'no_session_after_provider' }
+    return { kind: 'no_session_after_provider', returned: null }
   if (facts.whereabouts.kind === 'at_provider' && step === 'completion' && !stillAsks(facts))
     return { kind: 'no_way_back_from_provider', address: facts.whereabouts.address }
   if (facts.accepted !== null)

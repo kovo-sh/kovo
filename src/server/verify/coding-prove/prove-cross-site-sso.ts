@@ -34,12 +34,18 @@ import type {
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../core/ports/browser-witness.ts'
+import type { ProofNavigatedTarget } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { callbackMessagesOf } from './cross-site-callback-messages.ts'
 import { unseenSinceOf, witnessedExchangesOf } from './cross-site-wire-log.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { CrossSiteKernelJudge } from './prove-cross-site-round-records.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import {
+  callbackCitationOf,
+  citableMinterOf,
+  type CallbackMinter,
+} from './prove-cross-site-sso-citation.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
@@ -68,6 +74,8 @@ export interface SsoJudgedOutcome {
   readonly judgement: CrossSiteSsoJudgement
   readonly path: string | null
   readonly exchangeIds: readonly string[]
+  /** The request the finding names when no cited exchange is it (`null`: a cited exchange is). */
+  readonly navigatedTarget: ProofNavigatedTarget | null
 }
 
 /**
@@ -475,6 +483,7 @@ export function judgeCrossSiteSso3A(
                 redeem.recorded.exchangeId,
                 ...exchangeIds,
               ],
+              navigatedTarget: null,
             }
             if (v.reasonCode === 'sso_baseline_leaks_canary') {
               leaked = true
@@ -573,8 +582,7 @@ interface AttackerCallbackCandidate {
   readonly callbackUrl: string
   /** `location`: a `Location` answer named the URL; `visited`: the context only requested it. */
   readonly minted: 'location' | 'visited'
-  /** The recorded round exchange whose `Location` minted the callback (`null`: minted in a Chromium page). */
-  readonly exchangeId: string | null
+  readonly minter: CallbackMinter
 }
 
 function collectAttackerCallbacks(
@@ -589,23 +597,24 @@ function collectAttackerCallbacks(
     rawUrl: string,
     base: string,
     minted: AttackerCallbackCandidate['minted'],
-    exchangeId: string | null,
+    minter: CallbackMinter,
   ): void => {
     const resolved = URL.parse(rawUrl, base)
     if (resolved === null || resolved.origin !== targetOrigin) return
     const key = `${browserContextId}\0${minted}\0${resolved.href}`
     if (seen.has(key)) return
     seen.add(key)
-    out.push({ browserContextId, callbackUrl: resolved.href, minted, exchangeId })
+    out.push({ browserContextId, callbackUrl: resolved.href, minted, minter })
   }
   for (const page of pages) {
     if (!page.session.authenticated) continue
+    const minter: CallbackMinter = { kind: 'page', persona: page.session.persona }
     for (const entry of witnessedExchangesOf(page.session.wireLog())) {
       const ex = entry.exchange
       for (const loc of headerValuesCI(ex.responseHeaders, 'location')) {
-        push(page.session.browserContextId, loc, ex.url, 'location', null)
+        push(page.session.browserContextId, loc, ex.url, 'location', minter)
       }
-      push(page.session.browserContextId, ex.url, targetOrigin, 'visited', null)
+      push(page.session.browserContextId, ex.url, targetOrigin, 'visited', minter)
     }
   }
   for (const ex of state.exchanges) {
@@ -618,7 +627,9 @@ function collectAttackerCallbacks(
     const loc = Object.entries(ex.responseHeaders).find(
       ([k]) => k.toLowerCase() === 'location',
     )?.[1]
-    if (loc !== undefined) push(ctxId, loc.trim(), base, 'location', ex.exchangeId)
+    if (loc !== undefined) {
+      push(ctxId, loc.trim(), base, 'location', { kind: 'exchange', exchangeId: ex.exchangeId })
+    }
   }
   return out
 }
@@ -669,7 +680,7 @@ export function judgeCrossSiteSso3B(
     )
 
     for (const cb of cbCandidates) {
-      const attacker = attackerCallbacks.find(a => a.callbackUrl === cb.url)
+      const attacker = citableMinterOf(attackerCallbacks.filter(a => a.callbackUrl === cb.url))
       if (attacker === undefined) continue
       const cbUrl = URL.parse(cb.url)
       const preCandidates = rpGets.filter(ex => ex.hostSpan.done < cb.hostSpan.sent)
@@ -760,7 +771,7 @@ export function judgeCrossSiteSso3B(
                   reason: v.reason,
                 },
                 path: cbUrl?.pathname ?? null,
-                exchangeIds: attacker.exchangeId === null ? [] : [attacker.exchangeId],
+                ...callbackCitationOf(attacker.minter, state.exchanges, canary, ownerPage, cb),
               }
               if (outcome.judgement.confirmed) return outcome
               rejectCodes.add(v.reasonCode)

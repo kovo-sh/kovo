@@ -14,7 +14,9 @@ const cli = (file: string) =>
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
 const { FIREBASE }: any = await cli('lab-firebase.mjs')
 const { signInObservationFix }: any = await cli('persona-sign-in-observed.mjs')
-const { hostsRefusedToApp }: any = await cli('persona-sign-in-lab.mjs')
+const { hostsRefusedToApp, signInLab }: any = await cli('persona-sign-in-lab.mjs')
+const { labProjectName }: any = await cli('lab-engine.mjs')
+const { recordPath }: any = await cli('lab-record.mjs')
 
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1', id: 'ada' }
 
@@ -134,4 +136,28 @@ test("what the app's own server asked in vain is read from the lab's gate, since
   assert.match(own, /^Firebase accepted the password, so do not change the secret/)
   assert.deepEqual(fixes(answer).length, 2)
   assert.match(fixes(answer)[0], /why the app answered POST \/api\/session with HTTP 401/)
+})
+
+test('the service whose log says why the app failed is the one the lab was booted for', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-sign-in-lab-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const [repo, home] = [join(root, 'shop'), join(root, 'home')]
+  for (const dir of [join(repo, '.kovo'), join(home, 'labs')]) mkdirSync(dir, { recursive: true })
+  const project = labProjectName(repo)
+  const projectId = '11111111-1111-4111-8111-111111111111'
+  const origin = 'http://shop-web:3000'
+  const paths = { override: 'o', network: 'n', alias: 'a', root: repo, composeFile: 'c' }
+  const record = { projectId, origin, restore: { args: [], service: 'web', ...paths } }
+  writeFileSync(recordPath(home, project), JSON.stringify(record), { mode: 0o600 })
+  const ctx = { cwd: repo, platform: 'linux', env: {}, homedir: root, now: () => 0 }
+  const serviceFor = async (at: string) => {
+    const returned = { method: 'GET', url: `${at}/callback`, status: 500 }
+    const seen = { cause: { kind: 'no_session_after_provider', returned } }
+    const lab = await signInLab(ctx, { dir: home }, { projectId }, seen, new Date(0))
+    assert.equal(lab.project, project)
+    const [fix] = signInObservationFix(seen, ['ada'], projectId, null, undefined, lab)
+    return [lab.service, /`kovo lab logs [^`]*`/.exec(fix.text)?.[0]]
+  }
+  assert.deepEqual(await serviceFor(origin), ['web', '`kovo lab logs web --json`'])
+  assert.deepEqual(await serviceFor('http://shop-api:4000'), [null, '`kovo lab logs --json`'])
 })

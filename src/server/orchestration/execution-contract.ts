@@ -47,6 +47,7 @@ export type ExecutionContext = Pick<
   | 'workerSessionClones'
   | 'actors'
   | 'timedOutActors'
+  | 'lastActorRunId'
   | 'disposingRuns'
   | 'livenessEmittedByRun'
   | 'maintenanceTasks'

@@ -32,13 +32,13 @@ import { assertNever } from './util.mjs'
  * @typedef {{ text: string, command: string | null }} Fix
  * @typedef {{ kind: 'read', hosts: string[] } | { kind: 'unread', reason: string }} RefusedToApp the outside
  *   hosts the lab's gate refused to the app's own server while Kovo signed in
- * @typedef {{ project: string | null, firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `project`: the lab's compose project,
- *   null without a lab; `firebase`: Google's sign-in addresses lead to Kovo's
+ * @typedef {{ project: string | null, service: string | null, firebase: boolean, refusedToApp: RefusedToApp }} SignInLab `project`: the
+ *   lab's compose project, null without a lab; `service`: the one of the lab that failed the sign-in, null when Kovo does not know it; `firebase`: Google's sign-in addresses lead to Kovo's
  *   service, and only inside the lab
  */
 
 /** Of a project without a lab, or one whose cause does not ask. @type {SignInLab} */
-export const NO_LAB = Object.freeze({ project: null, firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
+export const NO_LAB = Object.freeze({ project: null, service: null, firebase: false, refusedToApp: Object.freeze({ kind: 'read', hosts: [] }) })
 
 const STEPS = /** @type {const} */ (['open_sign_in', 'provider_control', 'identifier', 'password', 'mail', 'one_time_code', 'completion'])
 const PAGE_LOADS = /** @type {const} */ (['finished', 'timed_out', 'failed'])
@@ -151,7 +151,10 @@ const CAUSE_READERS = {
     const answer = readAnswer(raw)
     return answer === null ? null : { ...answer, returnTo: typeof raw.returnTo === 'string' ? raw.returnTo : null }
   },
-  no_session_after_provider: readNothing,
+  no_session_after_provider: ({ returned }) => {
+    const answer = parseErrorResponse(returned)
+    return { returned: answer === null || answer.responder === 'kovo_proxy' ? null : answer }
+  },
   no_way_back_from_provider: ({ address }) => ({ address: typeof address === 'string' ? address : null }),
   app_did_not_finish: readUnfinished,
   no_account_at_provider: readNothing,
@@ -609,12 +612,19 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
           + "wrong address or client id. Boot the lab, then test again",
         command: 'kovo lab boot --json',
       }]
-    case 'no_session_after_provider':
+    case 'no_session_after_provider': {
+      const { returned } = cause
+      const log = `\`${kovoCommand(['lab', 'logs', ...(lab.service === null ? [] : [lab.service]), '--json'], ctx)}\``
+      const next = returned === null
+        ? "Do what the message says; the app's log (`kovo lab logs`) may say why"
+        : `It answered its own callback address, ${requestText(returned)}, with HTTP ${returned.status}: `
+          + `${lab.project === null ? "read the app's own log" : `look at ${log}`} for the reason, and correct that in the app`
       return [{
         text: "The lab's sign-in provider accepted the account, so the account and its secret are not the problem: the app kept no "
-          + "session after it. Do what the message says; the app's log (`kovo lab logs`) may say why. Then test again",
+          + `session after it. ${next}. Then test again`,
         command: again,
       }]
+    }
     case 'no_way_back_from_provider':
       return [{
         text: 'The identity provider took what Kovo typed without an error, so do not change the secret: the sign-in then stopped at '

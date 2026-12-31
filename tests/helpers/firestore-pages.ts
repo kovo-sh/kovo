@@ -10,6 +10,11 @@ export type Library = keyof typeof LIBRARIES
 /** The browser files of both versions, as npm has them. */
 export type LibraryFiles = Readonly<Record<`${Library}/${'app' | 'auth' | 'firestore'}`, string>>
 
+/**
+ * Chromium's own word for a request that it dropped because a network interface of this computer came or went, as when other tests start
+ * and stop containers. Kovo's sign-in browser goes by the same word (`sign-in-network-change.ts`).
+ */
+const NETWORK_CHANGED = 'net::ERR_NETWORK_CHANGED'
 const APP = 'https://app-a.example.test'
 const COMMON = `
   const seen = []
@@ -66,7 +71,10 @@ export async function startPages(t: TestContext, { files, config, portOf }: Sett
     ],
   })
   t.after(() => browser.close())
+  let signedInAgain = 0
   return {
+    /** How often a page signed in again because the network of this computer had changed. */
+    signedInAgain: () => signedInAgain,
     /** One page of a person of its own, in a browser of its own. */
     async open(library: Library) {
       const context = await browser.newContext({ ignoreHTTPSErrors: true })
@@ -85,12 +93,18 @@ export async function startPages(t: TestContext, { files, config, portOf }: Sett
       const page = await context.newPage()
       await page.goto(APP)
       await page.waitForFunction('window.app !== undefined')
-      return pageActions(page)
+      return pageActions(page, () => signedInAgain++)
     },
   }
 }
 
-function pageActions(page: Page) {
+function pageActions(page: Page, onSignInAgain: () => void) {
+  /** What the browser says of each request that got no answer. The library calls every one of them `network-request-failed`. */
+  const lost: { readonly to: string; readonly why: string }[] = []
+  page.on('requestfailed', request => {
+    const { host, pathname } = new URL(request.url())
+    lost.push({ to: host + pathname, why: request.failure()?.errorText ?? 'no reason given' })
+  })
   /** Calls one of the page's functions; a refusal gives its code. */
   const call = (name: string, ...values: unknown[]): Promise<any> =>
     page.evaluate(
@@ -106,8 +120,19 @@ function pageActions(page: Page) {
     )
   return {
     signIn: async (email: string, password: string): Promise<void> => {
-      const answer = await call('signIn', email, password)
-      if (typeof answer === 'string') throw new Error(`the page did not sign in: ${answer}`)
+      // Each further sign-in needs a further change of the network, so there is nothing to count.
+      for (;;) {
+        lost.length = 0
+        const answer = await call('signIn', email, password)
+        if (typeof answer !== 'string') return
+        if (lost.length === 0 || lost.some(({ why }) => why !== NETWORK_CHANGED)) {
+          const told = lost.map(({ to, why }) => `${to}: ${why}`).join(', ') || 'none'
+          throw new Error(
+            `the page did not sign in: ${answer} (requests without an answer: ${told})`,
+          )
+        }
+        onSignInAgain()
+      }
     },
     watch: (path: string) => call('watch', path),
     read: (path: string) => call('read', path),

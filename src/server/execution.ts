@@ -275,6 +275,8 @@ export class Execution {
   readonly ownsLabRunner: boolean
   readonly actors = new Map<string, RunActor>()
   readonly timedOutActors = new Map<string, RunActor>()
+  /** The run the newest actor was made for, kept after its disposal: `stop()` records its teardown steps there. */
+  lastActorRunId: string | null = null
   readonly disposingRuns = new Map<string, Promise<RunDrainReport | null>>()
   readonly livenessEmittedByRun = new Map<string, Set<string>>()
   readonly maintenanceTasks = new Set<Promise<unknown>>()

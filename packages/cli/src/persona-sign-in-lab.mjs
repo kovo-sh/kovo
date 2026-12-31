@@ -106,6 +106,9 @@ export function missingCallsText(missing) {
       + 'fails in the lab; `kovo guide auth0` says what the lab has.'
 }
 
+/** The app's own service, when `url` is at the address its last boot gave it. @param {import('./lab-record.mjs').LabRecord | null} record @param {string} url */
+const serviceAt = (record, url) => (record !== null && record.origin === URL.parse(url)?.origin ? record.restore?.service ?? null : null)
+
 /**
  * What the lab of `project` adds to a failed sign-in that began at `since`.
  * @param {any} ctx @param {{ dir?: string }} flags @param {import('./persona-context.mjs').PersonaProject} project
@@ -118,6 +121,9 @@ export async function signInLab(ctx, flags, project, signIn, since) {
   if (lab === null) return NO_LAB
   const firebase = readLabFirebase(lab.repo).kind === 'on'
   const name = labProjectName(lab.repo)
-  if (signIn.cause?.kind !== 'app_did_not_finish') return { ...NO_LAB, project: name, firebase }
-  return { project: name, firebase, refusedToApp: await hostsRefusedToApp(labEngine(ctx, home), name, since) }
+  const { cause } = signIn
+  const failed = cause?.kind === 'no_session_after_provider' ? cause.returned?.url ?? null : null
+  const service = failed === null ? null : serviceAt(readLabRecord(home, name), failed)
+  if (cause?.kind !== 'app_did_not_finish') return { ...NO_LAB, project: name, service, firebase }
+  return { project: name, service, firebase, refusedToApp: await hostsRefusedToApp(labEngine(ctx, home), name, since) }
 }

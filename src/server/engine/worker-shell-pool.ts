@@ -80,21 +80,29 @@ interface SharedWaiter {
   readonly wake: (handed: SharedSession | null) => void
 }
 
+/** Sessions rest and lanes wait only in an open pool. An open in flight can still report a slow start after `close()`. */
+type PoolState =
+  | {
+      readonly phase: 'open'
+      readonly idle: SharedSession[]
+      readonly waiters: SharedWaiter[]
+      readonly slowStartSaid: boolean
+    }
+  | { readonly phase: 'closed'; readonly slowStartSaid: boolean }
+
 /** A session serves a lease that needs no plane, or exactly the plane it mounts. */
 const serves = (s: SharedSession, plane: string | null): boolean =>
   plane === null || s.plane === plane
 
 export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerShellPool {
   const capacity = Math.max(1, Math.floor(options.capacity))
-  const idle: SharedSession[] = []
-  const waiters: SharedWaiter[] = []
   const dedicated = new Set<WorkerShellLease>()
   const closing = new AbortController()
   let live = 0
   let created = 0
-  let closed = false
-  let slowStartSaid = false
+  let state: PoolState = { phase: 'open', idle: [], waiters: [], slowStartSaid: false }
 
+  const closedError = () => new Error('Worker shell pool is closed.')
   const dispose = (session: Pick<WorkerShellSession, 'close'>): Promise<void> =>
     session.close().catch((error: unknown) => options.onCloseFailed(error))
   const open = async (
@@ -111,8 +119,8 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
         ...(mounts?.kind === 'sticky' ? { scratchDir: mounts.scratchDir } : {}),
         ...(mounts ? { sharedDir: mounts.sharedDir } : {}),
         onSlowStart: () => {
-          if (slowStartSaid) return
-          slowStartSaid = true
+          if (state.slowStartSaid) return
+          state = { ...state, slowStartSaid: true }
           options.onSlowStart()
         },
       },
@@ -142,7 +150,7 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
   /** Free one capacity slot whose session is gone and let the next waiter open its own. */
   const freeSlot = (): void => {
     live -= 1
-    waiters.shift()?.wake(null)
+    if (state.phase === 'open') state.waiters.shift()?.wake(null)
   }
   const sharedLease = (held: SharedSession): WorkerShellLease => {
     let released = false
@@ -151,13 +159,15 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
       async release(broken = false) {
         if (released) return
         released = true
-        const next = waiters.findIndex(w => serves(held, w.plane))
-        // A session no parked waiter can use gives its slot up, or those waiters would starve beside an idle one.
-        if (broken || closed || (next < 0 && waiters.length > 0)) {
-          await dispose(held.session)
-          freeSlot()
-        } else if (next >= 0) waiters.splice(next, 1)[0]!.wake(held)
-        else idle.push(held)
+        if (state.phase === 'open' && !broken) {
+          const { idle, waiters } = state
+          const next = waiters.findIndex(w => serves(held, w.plane))
+          if (next >= 0) return waiters.splice(next, 1)[0]!.wake(held)
+          if (waiters.length === 0) return void idle.push(held)
+          // A session no parked waiter can use gives its slot up, or those waiters would starve beside an idle one.
+        }
+        await dispose(held.session)
+        freeSlot()
       },
     }
   }
@@ -171,6 +181,7 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
     return lease
   }
   const waitForSession = (
+    waiters: SharedWaiter[],
     signal: AbortSignal,
     plane: string | null,
   ): Promise<SharedSession | null> =>
@@ -193,14 +204,15 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
 
   const pool: WorkerShellPool = {
     async acquire(signal, mounts) {
-      if (closed) throw new Error('Worker shell pool is closed.')
+      if (state.phase === 'closed') throw closedError()
+      const { idle, waiters } = state
       // A pre-aborted signal never fires 'abort' again: refuse up front instead of parking a waiter forever.
       if (signal.aborted) throw new Error('Worker shell acquire aborted.')
       if (mounts?.kind === 'sticky') {
         const session = await open(AbortSignal.any([signal, closing.signal]), mounts)
-        if (!closed) return dedicatedLease(session)
+        if (state.phase === 'open') return dedicatedLease(session)
         await dispose(session)
-        throw new Error('Worker shell pool is closed.')
+        throw closedError()
       }
       const plane = mounts?.sharedDir ?? null
       const warm = idle.findLastIndex(s => serves(s, plane))
@@ -217,22 +229,26 @@ export function createWorkerShellPool(options: WorkerShellPoolOptions): WorkerSh
           throw error
         }
       }
-      const handed = await waitForSession(signal, plane)
+      const handed = await waitForSession(waiters, signal, plane)
       return handed ? sharedLease(handed) : pool.acquire(signal, mounts)
     },
     stats: () => ({
       live,
-      idle: idle.length,
-      waiting: waiters.length,
+      idle: state.phase === 'open' ? state.idle.length : 0,
+      waiting: state.phase === 'open' ? state.waiters.length : 0,
       created,
       dedicated: dedicated.size,
     }),
     async close() {
-      closed = true
-      closing.abort(new Error('Worker shell pool is closed.'))
-      for (const waiter of waiters.splice(0)) waiter.wake(null)
-      const sessions = idle.splice(0)
-      live -= sessions.length
+      const sessions: SharedSession[] = []
+      if (state.phase === 'open') {
+        const { idle, waiters, slowStartSaid } = state
+        state = { phase: 'closed', slowStartSaid }
+        closing.abort(closedError())
+        for (const waiter of waiters.splice(0)) waiter.wake(null)
+        sessions.push(...idle.splice(0))
+        live -= sessions.length
+      }
       await Promise.allSettled([
         ...sessions.map(s => dispose(s.session)),
         ...[...dedicated].map(l => l.release()),

@@ -65,6 +65,7 @@ import {
 } from './sign-in-observation.ts'
 import { shownPageError } from './sign-in-page-error.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
+import { FailedReturnError } from './sign-in-return.ts'
 import type {
   FormChoice,
   ProviderRefusal,
@@ -251,6 +252,8 @@ function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
     return { kind: 'change_unanswered', message: error.message }
   if (error instanceof CoveredFormError) return { kind: 'covered', message: error.message }
   if (error instanceof FormNotSentError) return { kind: error.why, message: error.message }
+  if (error instanceof FailedReturnError)
+    return { kind: 'failed_return', message: error.message, answer: error.answer }
   if (error instanceof PersonaAuthError)
     return { kind: 'told', code: error.code, message: error.message }
   // The browser's own error may quote the page.

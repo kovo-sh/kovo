@@ -606,7 +606,10 @@ async function openTunnel(guard: BrowserRequestGuard, origin: string): Promise<b
   }
 }
 
-/** One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. */
+/**
+ * One page `fetch` write through the real WireTap and broker; the broker's transport dials the live target. As Chromium
+ * does, the page repeats the write at the target of a 307 / 308 it is handed, through the WireTap again.
+ */
 async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path: string) {
   const broker = new SealedRunBroker({
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
@@ -618,10 +621,12 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
       return { status: res.status, headers, body, bodyBytes: Buffer.byteLength(body) }
     },
   })
-  const out = { fulfilled: false, aborted: false }
+  let out = { fulfilled: false, aborted: false }
+  let url = `${origin}${path}`
+  let next: string | null = null
   const route: WireTapRoute = {
     request: () => ({
-      url: () => `${origin}${path}`,
+      url: () => url,
       method: () => 'PATCH',
       headers: () => ({ 'content-type': 'text/plain' }),
       postData: () => 'x',
@@ -630,7 +635,11 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
       frame: () => ({ parentFrame: () => null }),
     }),
     abort: async () => void (out.aborted = true),
-    fulfill: async () => void (out.fulfilled = true),
+    fulfill: async ({ status, headers }) => {
+      out.fulfilled = true
+      const location = headers?.location
+      if ((status === 307 || status === 308) && location) next = new URL(location, url).href
+    },
   }
   const site: WireTapSite = {
     ...{ broker, tier: 3, allowLocalLab: true, assetScope: undefined, pageOrigin: origin },
@@ -649,6 +658,12 @@ async function pageFetch(requestGuard: BrowserRequestGuard, origin: string, path
   const classify = classifyBrowserHttpRequest
   const deps = { classify, resolvePersona: resolvePersonaForBrowserRequest }
   await interceptBrowserRequest(route, context, deps, site)
+  while (next !== null) {
+    url = next
+    next = null
+    out = { fulfilled: false, aborted: false }
+    await interceptBrowserRequest(route, context, deps, site)
+  }
   return out
 }
 

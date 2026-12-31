@@ -372,6 +372,7 @@ export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClie
           loginUri: _ofItsInvitations,
           organizationUsage: _ofTheRules,
           management: _ofTheRulesToo,
+          webOrigins: _ofTheAnswers,
           ...client
         }) => client,
       )

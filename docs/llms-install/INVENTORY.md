@@ -400,6 +400,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-17 [ref:workos] An app that fills its tables from WorkOS's events: how to know it, the block, what the boot says. «Look in the app's code for `webhooks.constructEvent`» «Pass it to the service in the lab file» «Fix it and boot again: Kovo sends those once more.»
 - WO-18 [ref:workos] The wrong address after the sign-in: how one sees it, and the way without a change of the app. «the last address in the browser is `0.0.0.0` or `localhost`» «npx next start -H ${KOVO_HOST_WEB}»
 - WO-19 [ref:workos] The address of a second app service, for every folder. «An address of a second app service has the name the lab file gives it»
+- WO-20 [ref:workos] Whose pages may call WorkOS from the browser, how a refused one shows, and that a reload may ask again. «`webOrigins` is WorkOS's list under "Configure CORS"» «has a line with `origin_not_listed`» «a page that is loaded anew may ask for the sign-in again»
 
 ## Auth0
 
@@ -416,6 +417,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-15 [ref:auth0] The page that shows who is signed in, for each library. «`/auth/profile` for `@auth0/nextjs-auth0` 4» «`/api/auth/session` for Auth.js»
 - AU-16 [ref:auth0] Organizations and invitations through the Management API: roles of a member, where the link leads, and who can take it. «**The `roles` of an account that is in an organization are its roles there, as a member**» «`loginUri` is Auth0's "Application Login URI"» «**The lab has no sign-up, so the invited address needs an account in `accounts`**» «**Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors**»
 - AU-17 [ref:auth0] An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
+- AU-18 [ref:auth0] Whose pages may read the tenant's answers, how a refused one shows, and that a reload may ask again. «`webOrigins` is Auth0's "Allowed Web Origins"» «`refused (204 origin_not_listed)`» «a page that is loaded anew may ask for the sign-in again»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused» «`data.missingTenantCalls`»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts-more] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
