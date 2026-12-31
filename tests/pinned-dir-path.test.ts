@@ -18,11 +18,12 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { unixSocketPathOverflow } from '../src/server/core/config/unix-socket-path.ts'
+import { RunScope } from '../src/server/core/fx/run-scope.ts'
+import { listenDisposable } from '../src/server/runtime/disposable-handles.ts'
 import { pinnedDirPath, pinnedSocketPath } from '../src/server/runtime/pinned-dir-path.ts'
 
 /** Opens `<root>/<name>`, then moves it away and puts a symlink to another folder in its place. */
@@ -55,17 +56,13 @@ test('a write through the path lands in the renamed folder, not behind the symli
 test('a socket whose plain path is over the limit binds in the renamed folder', async t => {
   const { fd, opened, moved, victim } = swappedFolder(t, 'd'.repeat(120))
   assert.ok(unixSocketPathOverflow(join(opened, 's.sock')))
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(pinnedSocketPath(fd, 's.sock'), resolve)
+  const scope = new RunScope()
+  t.after(() => scope.dispose())
+  await listenDisposable(scope, (_req, res) => res.end(), {
+    socketPath: pinnedSocketPath(fd, 's.sock'),
   })
-  try {
-    assert.equal(existsSync(join(moved, 's.sock')), true)
-    assert.deepEqual(readdirSync(victim), [])
-  } finally {
-    await new Promise(resolve => server.close(resolve))
-  }
+  assert.equal(existsSync(join(moved, 's.sock')), true)
+  assert.deepEqual(readdirSync(victim), [])
   // A name that breaks the limit even below the short path is refused, never cut.
   assert.throws(() => pinnedSocketPath(fd, 's'.repeat(120)), /socket path .* the limit is 10[37]/)
 })

@@ -81,11 +81,7 @@ export function reapedChildCpuMs(io: Metrology, platform: string = process.platf
   const read = (bin: string, args: string[]) =>
     io.execFileSync(bin, args, { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C' } })
   // 24 MHz on Apple silicon, 1 GHz on Intel.
-  const [hz] = wholeNumbers(
-    'hw.tbfrequency',
-    read('/usr/sbin/sysctl', ['-n', 'hw.tbfrequency']),
-    1,
-  )
+  const [hz] = wholeNumbers('hw.tbfrequency', read('/usr/sbin/sysctl', ['-n', 'hw.tbfrequency']), 1)
   const rusage = read('/usr/bin/perl', ['-e', MAC_REAPED_CPU_PERL, String(process.pid)])
   const [own, user, system] = wholeNumbers('proc_pid_rusage answer', rusage, 3)
   // A running process has used CPU itself: a zero there is a buffer nobody filled.
