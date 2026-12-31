@@ -497,6 +497,7 @@ describe('write-side guard basis', () => {
   const READ = offerOf(LABELS, {
     operation: { kind: 'decoded', effect: 'read' },
     effectPlane: 'state',
+    authorityRaised: false,
     conflictingDenials: [],
   })
   const reasonOf = (args: object, offer = WRITE): string => {

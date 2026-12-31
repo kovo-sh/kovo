@@ -106,6 +106,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
     premise: {
       operation: { kind: 'decoded', effect: 'read' },
       effectPlane: 'state',
+      authorityRaised: false,
       conflictingDenials: [],
     },
     intakeCommitSha: 'c'.repeat(40),

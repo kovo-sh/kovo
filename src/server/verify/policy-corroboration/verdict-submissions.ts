@@ -171,6 +171,11 @@ function gapQuestionOf(gap: AcquittalGap, checks: readonly SpanVerification[]): 
         'executedBranchPolicy authorized_by_role_or_scope rests on a grant, and acquittalGrant does not say what ' +
           'violationCase claims (claim) and what the cited check decides (decides). Read that check, then state both.',
       ]
+    case 'acquittal_privilege_ceiling_unverified':
+      return [
+        `the observed increase in access needs a cited privilege_ceiling check. Look for ${settlingCheckOf('privilege_ceiling')}.`,
+        'If you find it, cite the executable lines and set both claim and decides in acquittalGrant to privilege_ceiling.',
+      ]
     case 'acquittal_grant_off_claim':
       return [
         `violationCase claims ${gap.claim}, but the check you cite decides ${gap.decides}: ` +

@@ -181,8 +181,14 @@ describe('the probe of a span-claim check', () => {
     const { system, user } = messagesOf(input)
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)
     assert.match(system, /states a status, field or value that\s+no PROBE exchange/)
-    const { hostMints: _own, credentialSignIn, mintedCredential, ...shown } = input.review.probe
-    assert.deepEqual([credentialSignIn, mintedCredential], ['none', 'none'])
+    const {
+      hostMints: _own,
+      credentialSignIn,
+      mintedCredential,
+      authorityGain,
+      ...shown
+    } = input.review.probe
+    assert.deepEqual([credentialSignIn, mintedCredential, authorityGain], ['none', 'none', 'none'])
     assert.ok(user.endsWith(`\nPROBE\n${JSON.stringify(shown, null, 2)}`))
     assert.match(system, /literally contradicted by the CITED SPANS or the PROBE:\n/)
   })
