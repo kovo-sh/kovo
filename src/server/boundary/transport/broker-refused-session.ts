@@ -9,8 +9,8 @@
  * - it names none: after such a refusal, the page the persona was last served, as an account nobody has
  *   (`made-up-account.ts`), and then once more as the persona. Only a page that tells the two apart shows a living session.
  *   What that leaves open (a write, which nobody repeats) the refused page may settle: an app that answers the stranger with
- *   another status than the persona knew the persona. A page that no account was ever served says nothing of a session, so
- *   its refusal leaves everything as it was.
+ *   another status than the persona knew the persona. Only where no served page gave an answer, the refusal of a page that
+ *   no account was ever served leaves everything as it was: it turns everybody away for all the host knows.
  *
  * One rule covers the rest: serves the answer does not show alive (a refusal, a throttle, a server error, no answer, no page
  * to ask) count for nobody ({@link PersonaSessionWindows.voidUnverified}). The check of a refusal runs after the refused hop
@@ -113,10 +113,11 @@ type RoundHop = Omit<AskedHop, 'signal' | 'proveRenewal' | 'refusedAt'>
 type RoundLogins = Map<string, RoundHop | 'ended_by_round'>
 
 /**
- * What becomes of serves the app's answers leave open. `unverified`: they count for nobody. `to_anonymous_control`: the page
+ * What becomes of serves the app's answers leave open. `unanswered`: no served page could be asked, or it only failed.
+ * `unverified`: the app answered and did not show the session alive. Both count for nobody. `to_anonymous_control`: the page
  * is open to all, which the round's own control says by name. `not_in_doubt`: the refusal was no sign of a session's end.
  */
-type Undecided = 'unverified' | 'to_anonymous_control' | 'not_in_doubt'
+type Undecided = 'unanswered' | 'unverified' | 'to_anonymous_control' | 'not_in_doubt'
 
 /** What a round's end found of one login: which of its hops count for nobody. */
 export type RoundSessionGaps = Pick<PersonaSessionStamp, 'login' | 'gaps'>
@@ -214,15 +215,15 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     const windows = this.authCustody.sessionWindows
     const serves = windows.unverifiedServes(x)
     if (serves === null) return
-    let left: Undecided = 'unverified'
+    let left: Undecided = 'unanswered'
     try {
       hop.signal.throwIfAborted()
       if (personaVerifyPathOn(x.persona, requireCanonicalOrigin(x.origin)) !== null)
         await this.#askCheckPage(hop)
       else {
         if (serves.get !== null) left = await this.#askServedPage(hop, serves.get)
-        if (left === 'unverified' && windows.unverifiedServes(x) !== null)
-          left = await this.#askRefusedPage(hop)
+        if (left !== 'to_anonymous_control' && windows.unverifiedServes(x) !== null)
+          left = await this.#askRefusedPage(hop, left)
       }
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err
@@ -232,7 +233,8 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
         { persona: x.handle, status: x.status, errorClass: reauthErrorClass(err) },
       )
     } finally {
-      if (left === 'unverified') windows.voidUnverified(x, serves.span.until)
+      if (left === 'unanswered' || left === 'unverified')
+        windows.voidUnverified(x, serves.span.until)
     }
   }
 
@@ -265,12 +267,12 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
    * asks for no login at all tells a dead session from a living one as little, but then a read of it on a living one proves
    * nothing either: the round's own anonymous control answers it by name.
    */
-  async #askServedPage(hop: AskedHop, get: ServedGet): Promise<Undecided> {
+  async #askServedPage(hop: AskedHop, get: ServedGet): Promise<Exclude<Undecided, 'not_in_doubt'>> {
     const { x } = hop
     const stranger = this.#strangerOf(hop, get)
-    if (stranger === null) return 'unverified'
+    if (stranger === null) return 'unanswered'
     const madeUp = await stranger.madeUp()
-    if (!isSettledStatus(madeUp.status)) return 'unverified'
+    if (!isSettledStatus(madeUp.status)) return 'unanswered'
     const windows = this.authCustody.sessionWindows
     const opensToAnyLogin = isHttp2xxStatus(madeUp.status)
     if (opensToAnyLogin) {
@@ -291,13 +293,16 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
     return 'unverified'
   }
 
-  /** The refused page, as an account nobody has. */
-  async #askRefusedPage(hop: AskedHop): Promise<Undecided> {
+  /** The refused page, as an account nobody has: another status than the persona's shows that the app knew the persona. */
+  async #askRefusedPage(
+    hop: AskedHop,
+    servedPage: 'unanswered' | 'unverified',
+  ): Promise<'unverified' | 'not_in_doubt'> {
     const { x, req, refusedAt } = hop
     if (refusedAt === null || x.method.toUpperCase() !== 'GET') return 'unverified'
-    const { sessionWindows, witnesses } = this.authCustody
-    // An address no account was ever served turns everybody away for all the host knows.
-    if (!witnesses.servedAnyone(x.runKey, x)) return 'not_in_doubt'
+    const { sessionWindows, servedAddresses } = this.authCustody
+    // A served page that did not show the session alive is a doubt of its own, whatever address refused it later.
+    if (servedPage === 'unanswered' && !servedAddresses.servedAnyone(x)) return 'not_in_doubt'
     const page = { pathAndQuery: x.pathAndQuery, headers: req.headers }
     const madeUp = await this.#strangerOf(hop, page)?.madeUp()
     if (madeUp === undefined || !isSettledStatus(madeUp.status)) return 'unverified'
