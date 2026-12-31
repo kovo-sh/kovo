@@ -29,6 +29,7 @@ import { GATE_JOB_KINDS } from './pool-headroom.mjs'
 import { sshExec } from './pool-node-probe.mts'
 import type { SshExec } from './pool-node-probe.mts'
 import { PoolConfigError, loadPoolConfig } from './pool-registry.mts'
+import { copyIndex } from './worktree-snapshot.mts'
 import {
   REMOTE_GATE_SLOT_RELEASE_LINES,
   REMOTE_WORKTREE_CLEANUP_FAILED,
@@ -91,7 +92,14 @@ export async function computeDirtyPatch(
 ): Promise<DirtyPatch> {
   const tmpIndex = join(localTmp, 'tmp.idx')
   const gitEnv = { ...env, GIT_INDEX_FILE: tmpIndex }
-  const readTree = await execCmd('git', ['-C', repoDir, 'read-tree', 'HEAD'], { env: gitEnv })
+  try {
+    copyIndex(repoDir, env, tmpIndex)
+  } catch (err) {
+    return { hasPatch: false, error: String((err as Error)?.message ?? err) }
+  }
+  const readTree = await execCmd('git', ['-C', repoDir, 'read-tree', '--reset', 'HEAD'], {
+    env: gitEnv,
+  })
   if (readTree.code !== 0) {
     return { hasPatch: false, error: readTree.stderr || readTree.error }
   }
