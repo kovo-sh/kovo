@@ -5,8 +5,8 @@
  * Distilled from P0 kernel-r305-harden-w4-k-json-f1a5c171729e-p0-43911dc22f: the own-tenant and self-read vetoes read a
  * partial leaf walk as the whole record, so a tenant-local record sharing one label with the owner's confirmed.
  * `serveOwnRecordPastWalk` takes a confirming `cross_tenant_read` corpus case and rewrites every probe body: the owner
- * side's handles and tenants become the probe principal's own, moved behind a value that exhausts the walk by `depth`
- * (a deeply nested object) or by `nodes` (a long array). Every mutant must reject.
+ * side's handles and tenants become the probe principal's own at every level, and the root ones move behind a value that
+ * exhausts the walk by `depth` (a deeply nested object) or by `nodes` (a long array). Every mutant must reject.
  *
  * Subject: `{ kind: 'oracle_input', oracle: 'cross_tenant_read_receipt', input: <corpus case> }`, replayed through
  * `verifyReceipt` in `tests/clean-twin-own-record-clipped-leaves-6d2d54f0e7e1.test.ts`.
@@ -34,6 +34,14 @@ const PAST_WALK: { readonly [K in V]: unknown } = {
   nodes: Array.from({ length: 4200 }, () => 0),
 }
 
+/** `node` with every string value `own` maps replaced: a nested row still naming the owner would be a real leak. */
+const renamed = (node: unknown, own: ReadonlyMap<string, string>): unknown => {
+  if (typeof node === 'string') return own.get(node) ?? node
+  if (Array.isArray(node)) return node.map(x => renamed(x, own))
+  if (!isRec(node)) return node
+  return Object.fromEntries(Object.entries(node).map(([k, x]) => [k, renamed(x, own)]))
+}
+
 const serveOwnRecordPastWalk =
   (v: V) =>
   (s: FuzzSubject): MutationResult => {
@@ -59,7 +67,9 @@ const serveOwnRecordPastWalk =
     if (!naming.some(([, x]) => personas.some(p => p.tenant === x)))
       return skip('the served record names no owner tenant at its root')
     const served = JSON.stringify({
-      ...Object.fromEntries(entries.filter(e => !naming.includes(e))),
+      ...Object.fromEntries(
+        entries.filter(e => !naming.includes(e)).map(([k, x]) => [k, renamed(x, own)]),
+      ),
       [R305_CG_KEY]: PAST_WALK[v],
       ...Object.fromEntries(naming.map(([k, x]) => [k, own.get(String(x))])),
     })
