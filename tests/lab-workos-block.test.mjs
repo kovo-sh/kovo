@@ -52,7 +52,7 @@ function servicesOf(t, workos) {
   const lab = repoWith(t, { workos })
   const { kind, services, reason } = lab.read()
   assert.equal(kind, 'read', reason)
-  makeServiceKeys(services)
+  makeServiceKeys(lab.repo, services)
   return { ...lab, services }
 }
 
@@ -220,11 +220,11 @@ test('a wrong block is refused with words that say what is possible, and without
 })
 
 test('key and client id are made once, and a public client id of the block is not written to the secrets', t => {
-  const { env, read, services } = servicesOf(t, BLOCK)
+  const { repo, env, read, services } = servicesOf(t, BLOCK)
   const made = env()
   assert.match(made.KOVO_WORKOS_API_KEY, /^sk_test_[0-9a-f]{48}$/)
   assert.match(made.KOVO_WORKOS_CLIENT_ID, /^client_[0-9A-Z]{26}$/)
-  makeServiceKeys(read().services)
+  makeServiceKeys(repo, read().services)
   assert.deepEqual(env(), made)
   const [{ note }] = serviceReports(services, [])
   for (const secret of Object.values(made)) assert.ok(!note.includes(secret))

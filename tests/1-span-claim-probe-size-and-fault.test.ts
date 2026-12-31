@@ -74,7 +74,8 @@ const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckIn
 })
 
 /** The probe without the host's own list of planted values, which the check never sees. */
-const listed = ({ hostMints: _own, ...rest }: SpanClaimProbe) => rest
+const listed = ({ hostMints: _own, credentialSignIn, ...rest }: SpanClaimProbe) =>
+  credentialSignIn === 'none' ? rest : { ...rest, credentialSignIn }
 
 /** The check's prompt, what the model reads as its probe, and its size inside a JSON request. */
 function askedOf(input: SpanClaimCheckInput) {

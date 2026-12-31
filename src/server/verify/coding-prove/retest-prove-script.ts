@@ -10,6 +10,8 @@
  * The refutation also needs same-persona liveness: every credentialed persona the target answered `401` also got a
  * `2xx` (an accepted WebSocket upgrade) of its own, and no hop was throttled (`429`); else `retest_persona_unanswered`
  * / `retest_rate_limited` (a dead session or a rate limiter is never a fix).
+ * A universal proof's finding is judged on the claims it holds (`settledClaims`): a sibling claim's confirmation never
+ * reproduces it.
  * An SQL round the retest could not re-probe for statement containment (no DB statement journal in a trial lab) was
  * judged by its response windows alone: its refutation is `retest_statement_journal_unavailable` unless those same windows
  * confirmed the finding (`queryEvidence`) or the unpatched baseline reproduced under them (a blind sink confirmed by its
@@ -26,6 +28,7 @@ import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { isProbeRefusalCode } from '../../core/coverage/prove-outcome-classifier.ts'
 import type { ProofScriptOutcome } from '../../core/ports/kovo-scan-runtime.ts'
+import type { SettledProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   classifyKernelRejectCode,
@@ -50,6 +53,7 @@ import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-
 import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { ProveSessionEnd } from './prove-host-ports.ts'
@@ -444,11 +448,38 @@ function roleBindingDrift(
   return null
 }
 
-function classifySettled(outcome: ProofScriptOutcome): {
+const isSameClaim = (a: SettledProofClaim, b: SettledProofClaim): boolean => {
+  if (a.oracle !== b.oracle) return false
+  if (a.settledAs.kind === 'mode' && b.settledAs.kind === 'mode')
+    return a.settledAs.mode === b.settledAs.mode
+  return a.settledAs.kind === b.settledAs.kind
+}
+
+/** A confirmed retest reproduces the finding only through a claim the finding holds (a named oracle claims one alone). */
+function classifyConfirmed(
+  outcome: ProofScriptOutcome,
+  { oracle, settledClaims }: PersistedProveArtifact,
+): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
+  const reproduced = { verdict: 'reproduced', reasonCode: 'prove_script_reproduced' } as const
+  if (!isUniversalProveOracle(oracle)) return reproduced
+  if (settledClaims.length === 0)
+    return { verdict: 'inconclusive', reasonCode: 'retest_claim_unrecorded' }
+  const confirmed = [outcome, ...(outcome.additionalConfirmations ?? [])]
+  return confirmed.some(
+    ({ settledClaim: c }) => c !== undefined && settledClaims.some(held => isSameClaim(held, c)),
+  )
+    ? reproduced
+    : { verdict: 'inconclusive', reasonCode: 'retest_confirmed_another_claim' }
+}
+
+function classifySettled(
+  outcome: ProofScriptOutcome,
+  artifact: PersistedProveArtifact,
+): {
   verdict: ProveScriptRetestVerdict
   reasonCode: string
 } {
-  if (outcome.confirmed) return { verdict: 'reproduced', reasonCode: 'prove_script_reproduced' }
+  if (outcome.confirmed) return classifyConfirmed(outcome, artifact)
   if (outcome.errorClass) {
     return { verdict: 'inconclusive', reasonCode: `retest_${outcome.errorClass}` }
   }
@@ -595,6 +626,7 @@ export async function retestProveScript(
       ? { rolePremise: artifact.roleBindings.rolePremise }
       : {}),
     ...(artifact.args ? { args: artifact.args } : {}),
+    ...(artifact.settledClaims.length > 0 ? { onlyClaims: artifact.settledClaims } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
   })
   if (vaultPoolExhausted) {
@@ -604,7 +636,11 @@ export async function retestProveScript(
       settled: outcome,
     })
   }
-  const live = admitLiveRefutation(classifySettled(outcome), horizon.liveness(), deps.onCounter)
+  const live = admitLiveRefutation(
+    classifySettled(outcome, artifact),
+    horizon.liveness(),
+    deps.onCounter,
+  )
   const verdict = admitRequiredLabPlanes(
     admitRefutation(live, horizon.openHorizons(), deps.positiveControl, deps.onCounter),
     missingLabPlanes(artifact, statementProbeUnjournaled),

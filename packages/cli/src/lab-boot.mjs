@@ -119,7 +119,9 @@ import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
-import { checkServicesLab, serviceReports, withServiceFiles, withServiceRoutes, withSignInServices } from './lab-sign-in-services.mjs'
+import {
+  checkServicesLab, serviceDownloads, serviceReports, withServiceFiles, withServiceRoutes, withSignInServices,
+} from './lab-sign-in-services.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
 import { forgetStanding, savedLabEntry, saveLabEntry, wantedLabEntry } from './lab-state.mjs'
@@ -130,7 +132,7 @@ import {
 import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
 import { saveFirestore } from './lab-firestore-save.mjs'
-import { EMULATOR_ADDRESS, getFirestoreEmulator, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
+import { EMULATOR_ADDRESS, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
   pullSupabaseImages, supabaseProbe, supabaseReports, withLabSupabase,
   supabaseGateway, withSupabaseCallback,
@@ -380,7 +382,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const downloads = toDownload.length > 0 ? 1 : 0
   const checks = [emulate.probes.length > 0, signInFile.kind === 'on'].filter(Boolean).length + signInServices.length
   const firestore = labFirestore(signInServices)
-  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + (firestore.kind === 'on' ? 1 : 0)
+  const shared = serviceDownloads(signInServices)
+  const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + shared.length
   let step = 1
   const stage = label => {
     const progress = { label, step: ++step, total }
@@ -427,21 +430,16 @@ async function bootLab(ctx, input, secrets, egress) {
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const appHosts = Object.keys(model.services).map(service => labHost(naming, service))
   const leading = planTransparentMode(input.home, project, routes, ctx.now())
-  const appOrigins = targets.map(({ origin }) => origin)
-  const transparent = withServiceFiles(leading, signInServices, {
-    appHosts,
-    appOrigins,
-    signIn: signInFile,
-  })
+  const transparent = withServiceFiles(leading, signInServices, { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile })
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labHosts(naming, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
   const full = withLabSupabase(standIns, model, supabase, own)
   const aliases = withSignInServices(withLabExt(full.aliases, full.model, extPlace.place, idp), model, signInServices, transparent)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
-  if (firestore.kind === 'on') {
-    stage("checking Google's Firestore emulator")
-    const ready = await getFirestoreEmulator(engine, recorded, onDownload)
+  for (const { what, get } of shared) {
+    stage(`checking ${what}`)
+    const ready = await get(engine, recorded, onDownload)
     if (ready.kind === 'failed') return failed('start', ready.fixBy, [], ready.reason)
   }
   const place = { root: labRoot, hostRoot: repoDir, platform: process.platform, copied: source.kind !== 'host' }

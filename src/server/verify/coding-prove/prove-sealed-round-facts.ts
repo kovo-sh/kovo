@@ -24,6 +24,10 @@ import type { SettleOutcome, SettleSeriesRecord } from './prove-settle-poll.ts'
 import type { BurstRelease } from './prove-burst.ts'
 import { ledgerArmsOf } from './prove-exported-artifact-ledger-arms.ts'
 import type { ProveWitnessKind } from './prove-block-option-shape.ts'
+import type {
+  ClaimSettlement,
+  SettledProofClaim,
+} from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostSensorDigest } from '../../core/ports/host-sensor-digest.ts'
 import type { ScopedCrossCandidateVeto } from './scoped-candidate-veto.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
@@ -563,8 +567,7 @@ export interface OracleCitation {
 }
 
 /** A kernel confirmation of a universal set beside its first one: the candidate that settled it, and its own receipt. */
-export interface ConfirmedSibling {
-  readonly oracle: string
+export interface ConfirmedSibling extends SettledProofClaim {
   readonly result: RoundExecutionResult
 }
 
@@ -578,6 +581,7 @@ export type UniversalSettlement =
       readonly kind: 'settled'
       /** The first confirmation in menu order: the verdict's own receipt. */
       readonly oracle: string
+      readonly settledAs: ClaimSettlement
       /** Every other distinct confirmation, in menu order. */
       readonly alsoConfirmed: readonly ConfirmedSibling[]
       /** The probe the round's one `kovo.probe` call marked (`null`: none, or several calls). */
