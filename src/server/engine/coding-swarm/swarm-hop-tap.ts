@@ -44,6 +44,7 @@ import {
   sightingUniverseOf,
   type AttestedSightingUniverse,
   type GraphqlErrorReading,
+  type RequestAuthCarrier,
 } from '../../core/coverage/surface-ledger-types.ts'
 import {
   responseCredentialIssuance,
@@ -119,6 +120,8 @@ export interface RouteHop {
   readonly status: number
   /** Where a `3xx` answer's `Location` points, scrubbed (`null`: no redirect, or no `Location`). */
   readonly redirectTarget: RedirectTargetFact | null
+  /** What signed the request in, off the broker's own record of the hop. */
+  readonly requestAuth: RequestAuthCarrier
   /** How the answer handed its caller a credential, never its value. */
   readonly credentialIssued: CredentialIssuance
   /** The methods a `405` / `OPTIONS` answer's `Allow` header names (`allowedMethodsOf`; `[]`: it declared none). */
@@ -222,6 +225,7 @@ export interface AnsweredHop {
   readonly pageUrl: string
   readonly responseBody: string
   readonly exchangeId: string
+  readonly requestAuth: RequestAuthCarrier
   readonly operationKeyOf: (exchangeId: string) => string | null
   readonly servedIdParamsOf: ServedIdParamsOf
 }
@@ -503,6 +507,7 @@ function tappedHopOf(h: AnsweredHop, bump: (name: string) => void): RouteHop | n
       redirect,
       part => scrubWireRoute(part, mints) ?? UNROUTABLE_EXPLORE_ROUTE,
     ),
+    requestAuth: h.requestAuth,
     credentialIssued: responseCredentialIssuance({
       ...{ method, status, headers: h.responseHeaders },
       ...{ body: h.responseBody, undatedAtMs: Date.now() },

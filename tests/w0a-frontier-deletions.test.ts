@@ -103,6 +103,7 @@ async function fixture(t: TestContext, clean: boolean) {
     const { status } = response
     const hop = routeHopOf(
       {
+        requestAuth: 'unattested',
         persona,
         status,
         exchangeId,

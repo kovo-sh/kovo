@@ -261,6 +261,7 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       status,
       exchangeId: `ex-${n}`,
       redirectTarget: null,
+      requestAuth: 'unattested',
       credentialIssued: 'none',
       allowedMethods: [],
       formActions: [],

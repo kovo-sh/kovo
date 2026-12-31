@@ -57,17 +57,19 @@ export const hopSpellingOf = (hop: RouteHop): OperationSpelling => ({
   path: hop.surfacePath,
 })
 
-/** What a tapped hop's answer showed beside its status and `Location` template. */
+/** What a tapped hop showed beside its answer's status and `Location` template. */
 export function answerFactsOf(
   hop: RouteHop | undefined,
 ): Pick<
   SurfaceAnswer,
-  'locationCarriesValue' | 'redirectTarget' | 'credentialIssued' | 'graphqlErrors'
+  'locationCarriesValue' | 'redirectTarget' | 'credentialIssued' | 'requestAuth' | 'graphqlErrors'
 > {
   const graphqlErrors = graphqlErrorsOf(hop)
   const credentialIssued = hop?.credentialIssued ?? 'none'
+  const requestAuth = hop?.requestAuth ?? 'unattested'
   return {
     ...redirectFactsOf(hop),
+    ...(requestAuth === 'unattested' ? {} : { requestAuth }),
     ...(credentialIssued === 'none' ? {} : { credentialIssued }),
     ...(graphqlErrors === null ? {} : { graphqlErrors }),
   }
