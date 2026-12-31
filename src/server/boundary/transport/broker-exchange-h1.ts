@@ -57,7 +57,7 @@ import {
   isDocumentNavigation,
 } from './broker-document-navigation.ts'
 import { stagedWithVaultAtom } from './broker-vault-atom.ts'
-import { carriedJarCookieCount, carriedLoginHeaders } from './broker-token-alone.ts'
+import { carriedJarCookieCount, carriedLoginHeaders, loginRideOf } from './broker-token-alone.ts'
 import { atomOmissionRefusal, withheldAtomsOf, withoutOmittedQuery } from './broker-omit-atom.ts'
 import { wireCredentialAtomsOf } from './wire-auth-atoms.ts'
 import { redeemedHeaderNamesOf } from './broker-redeemed-admission.ts'
@@ -324,12 +324,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           s.extraSecrets,
           options.raceBurst,
         )
-        const held = carriedLoginHeaders(
-          req,
-          s.effectivePersona.personaHeaders,
-          grant.personas?.get(s.personaHandle ?? ''),
-          s.effectivePersona,
-        )
+        const persona = grant.personas?.get(s.personaHandle ?? '')
+        const login = s.effectivePersona.personaHeaders
+        const held = carriedLoginHeaders(req, login, persona, s.effectivePersona)
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
         if (!req.hostTokenAlone)
@@ -347,8 +344,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         s.activeHeaders = { ...s.cleanHeaders }
         const jarred = carriedJarCookieCount(req, s.jar?.cookies.values(), s.url)
         // A cross-site request may present the persona's jar though none of its vault cookies rides.
-        const signedIn = req.hostCrossSite ? s.effectivePersona.personaHeaders : held
-        s.includePersona = hopSpeaksForPersona(signedIn, s.personaHeaders, jarred)
+        const signedIn = req.hostCrossSite ? login : held
+        s.loginRide = loginRideOf(req, login, held, persona, jarred.leavesOut)
+        s.includePersona = hopSpeaksForPersona(signedIn, s.personaHeaders, jarred.carried)
         const partial = req.hostTokenAlone ?? req.hostCrossSite
         if (partial !== undefined && !s.includePersona) s.personaHandle = undefined
       },

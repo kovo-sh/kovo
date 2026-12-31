@@ -4,6 +4,9 @@
  * comparison with Chromium itself is in `ui/scan-browser-cors-credentials-mode.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import {
   attachedCookiesOf,
@@ -43,6 +46,10 @@ async function signedIn(t: TestContext) {
       const attribute = level === 'omitted' ? '' : `; SameSite=${level}`
       return `set_${level}=${VALUE}; Path=/${attribute}${level === 'None' ? '; Secure' : ''}`
     })
+    if (req.url === '/fresh') {
+      const lines = [`fresh=${FRESH}; Path=/; SameSite=Lax`]
+      return void res.writeHead(200, { 'set-cookie': lines }).end(`started ${FRESH} for you`)
+    }
     res.writeHead(200, req.url === '/enter' ? { 'set-cookie': levels } : {}).end('ok')
   })
   const viewer = {
@@ -58,8 +65,8 @@ async function signedIn(t: TestContext) {
   const grant = makeLabGrant(origin, { tier: 3, personas: new Map([['viewer', viewer]]) }) as Grant
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
-  const send = async (pathAndQuery: string, hostCrossSite?: BrokerHttpRequest['hostCrossSite']) => {
-    await broker.executeHttp(
+  const exchange = (pathAndQuery: string, hostCrossSite?: BrokerHttpRequest['hostCrossSite']) =>
+    broker.executeHttp(
       {
         ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-cross-site' },
         ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
@@ -68,9 +75,11 @@ async function signedIn(t: TestContext) {
       grant,
       AbortSignal.timeout(4_000),
     )
+  const send = async (...hop: Parameters<typeof exchange>) => {
+    await exchange(...hop)
     return arrivals.at(-1)!
   }
-  return { send }
+  return { send, exchange }
 }
 
 const held = (...levels: string[]) => levels.map(level => `held_${level}`).sort()
@@ -100,6 +109,90 @@ describe('cookies on a request from another site', () => {
     await linked.send('/enter', 'navigation')
     assert.equal(setOf((await linked.send('/items')).cookies).length, LEVELS.length)
     assert.deepEqual(setOf((await linked.send('/items', 'subresource')).cookies), ['set_None'])
+  })
+
+  test('the value of a cookie it may not store is masked in its answer like that of a stored one', async t => {
+    for (const reach of ['navigation', 'subresource'] as const) {
+      const { exchange } = await signedIn(t)
+      const { body } = await exchange('/fresh', reach)
+      assert.match(body, /^started .* for you$/)
+      assert.ok(!body.includes(FRESH), `${reach}: ${body}`)
+    }
+  })
+})
+
+const FRESH = 'crossSiteFresh7Kq'
+
+/** One hop to an app where only the renewed login (`…2`) is signed in, for a persona with `cookies` and maybe a token. */
+async function expired(
+  t: TestContext,
+  login: { readonly cookies: readonly { name: string; sameSite: string }[]; readonly token: boolean },
+  hostCrossSite: BrokerHttpRequest['hostCrossSite'],
+) {
+  const arrivals: string[] = []
+  const { origin } = await listenDisposable(t, (req, res) => {
+    const { cookie = '', authorization = '' } = req.headers
+    arrivals.push([authorization, cookie].filter(part => part !== '').join(' + '))
+    const known = login.token ? authorization === 'Bearer renewed2' : cookie.includes('renewed2')
+    res.writeHead(known ? 200 : 401).end('answer')
+  })
+  const sessionOf = (value: string) => ({
+    ...{ headerType: 'cookie', adapterUsed: 'browser_session' },
+    value: login.cookies.map(({ name }) => `${name}=${value}`).join('; '),
+    bundle: {
+      cookies: login.cookies.map(({ name, sameSite }) => ({
+        ...{ name, value, sameSite, issuedSameSite: sameSite, secure: sameSite === 'None' },
+        ...{ domain: '127.0.0.1', path: '/' },
+      })),
+      headers: login.token ? { Authorization: `Bearer ${value}` } : {},
+    },
+  })
+  const dir = mkdtempSync(join(tmpdir(), 'kccs-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const sessionPath = join(dir, 'session.json')
+  const viewer = {
+    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [], sessionPath },
+    ...{ authKind: 'login', headerName: null, secret: '', session: sessionOf('expired1') },
+  } as unknown as ResolvedPersona
+  const grant = makeLabGrant(origin, { tier: 3, personas: new Map([['viewer', viewer]]) }) as Grant
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
+  t.after(() => broker.closeTransport())
+  let renewals = 0
+  broker.setReauth(async () => {
+    renewals += 1
+    writeFileSync(sessionPath, JSON.stringify(sessionOf('renewed2')), { mode: 0o600 })
+    return { kind: 'refreshed' }
+  })
+  const { status } = await broker.executeHttp(
+    {
+      ...{ origin, method: 'GET', pathAndQuery: '/items', persona: 'viewer', runId: 'run-expired' },
+      ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
+      ...{ hostCrossSite },
+    },
+    grant,
+    AbortSignal.timeout(4_000),
+  )
+  return { status, renewals, arrivals }
+}
+
+describe('an expired login on a request from another site', () => {
+  const sid = { name: 'sid', sameSite: 'None' }
+  const strict = { name: 'own', sameSite: 'Strict' }
+
+  test('is renewed when its token or every cookie rode', async t => {
+    assert.deepEqual(await expired(t, { cookies: [strict], token: true }, 'subresource'), {
+      ...{ status: 200, renewals: 1, arrivals: ['Bearer expired1', 'Bearer renewed2'] },
+    })
+    assert.deepEqual(await expired(t, { cookies: [sid], token: false }, 'subresource'), {
+      ...{ status: 200, renewals: 1, arrivals: ['sid=expired1', 'sid=renewed2'] },
+    })
+  })
+
+  test('is left alone when a cookie stayed out: that one may be the session', async t => {
+    assert.deepEqual(await expired(t, { cookies: [sid, strict], token: false }, 'subresource'), {
+      ...{ status: 401, renewals: 0, arrivals: ['sid=expired1'] },
+    })
   })
 })
 

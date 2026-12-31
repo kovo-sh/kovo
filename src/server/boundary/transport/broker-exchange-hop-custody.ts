@@ -56,7 +56,7 @@ import {
   type HopJarLineageFacts,
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
-import { carriedJarCookies } from './broker-token-alone.ts'
+import { carriedJarCookies, type LoginRide } from './broker-token-alone.ts'
 import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
@@ -98,6 +98,8 @@ export interface ExchangeHopState {
   discardResponseCookies: boolean
   /** `BrokerHttpRequest.hostCrossSite`: the jar absorbs only the cookies such an answer may set (`null`: every one). */
   crossSite: NonNullable<BrokerHttpRequest['hostCrossSite']> | null
+  /** How much of the persona's login the exchange carries. */
+  loginRide: LoginRide
   includePersona: boolean
   addresses: PublicAddress[]
   outboundHeaders: StagedOutboundHeaders

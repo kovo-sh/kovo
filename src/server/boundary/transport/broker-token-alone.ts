@@ -10,7 +10,7 @@ import { ridesAt } from '../auth/credential-place.ts'
 import type { CustodyCookie } from '../custody/persona-session-snapshot.ts'
 import { attachedSameSite } from '../custody/session-snapshot-codec.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { cookieHeaderPairs, selectEligibleJarCookies } from './broker-hop-cookies.ts'
 import { loginCookieScopes, type VaultCookieCredential } from './broker-hop-cookie-merge.ts'
 import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
@@ -107,17 +107,40 @@ export function carriedJarCookies(
   return held.filter(({ cookie, heldSince }) => ridesCrossSite(cookie, heldSince, reach))
 }
 
-/** How many of the jar's cookies `req` presents at `url`. */
+/** How many of the jar's cookies `req` presents at `url`, and whether it leaves out any that belong there. */
 export function carriedJarCookieCount(
   req: HostCookieFields & Pick<BrokerHttpRequest, 'method'>,
   held: Iterable<JarCookieEntry> | undefined,
   url: URL,
-): number {
+): { readonly carried: number; readonly leavesOut: boolean } {
   const jarred = [...(held ?? [])]
-  if (req.hostCrossSite === undefined) return jarred.length
-  const cookies = carriedJarCookies(req, jarred)
-  const at = { url, isCrossSiteHop: true, activeMethod: req.method }
-  return selectEligibleJarCookies({ cookies, ...at }).size
+  if (req.hostCrossSite === undefined) return { carried: jarred.length, leavesOut: false }
+  const countOf = (cookies: readonly JarCookieEntry[], isCrossSiteHop: boolean) =>
+    selectEligibleJarCookies({ cookies, url, isCrossSiteHop, activeMethod: req.method }).size
+  const carried = countOf(carriedJarCookies(req, jarred), true)
+  return { carried, leavesOut: carried < countOf(jarred, false) }
+}
+
+/**
+ * How much of its login a hop carried: all of it, its token without every cookie, or some cookies alone. Only the last
+ * may have left out what signs the persona in, so its refusal says nothing about the session.
+ */
+export type LoginRide = 'whole' | 'token' | 'cookies_in_part'
+
+/** `login`: the headers of the whole login; `carried`: those of them the hop presents. */
+export function loginRideOf(
+  req: HostCookieFields,
+  login: HeaderBag,
+  carried: HeaderBag,
+  persona: ResolvedPersona | undefined,
+  jarLeavesOut: boolean,
+): LoginRide {
+  if (req.hostTokenAlone) return 'token'
+  if (req.hostCrossSite === undefined) return 'whole'
+  const cookiesOf = (headers: HeaderBag) =>
+    cookieHeaderPairs(headerCI(headers ?? {}, 'cookie')).length
+  if (!jarLeavesOut && cookiesOf(carried) === cookiesOf(login)) return 'whole'
+  return tokenAloneHeaders(carried, persona) === undefined ? 'cookies_in_part' : 'token'
 }
 
 /** Whether the answer to a cross-site request sets `None` cookies only. A window's navigation is no subresource's. */
@@ -135,27 +158,30 @@ function setsNoneAlone(crossSite: BrokerHttpRequest['hostCrossSite'] | null): bo
   }
 }
 
-/** `headers` with the `Set-Cookie` lines Chromium stores. */
-export function storedResponseHeaders(
+/** The `Set-Cookie` lines of `headers` by whether Chromium stores them, each as headers of their own. */
+export function splitResponseCookies(
   crossSite: BrokerHttpRequest['hostCrossSite'] | null,
   headers: IncomingHttpHeaders,
   url: URL,
-): IncomingHttpHeaders {
+): { readonly stored: IncomingHttpHeaders; readonly refused: IncomingHttpHeaders } {
   const lines = headers['set-cookie']
-  if (!setsNoneAlone(crossSite) || lines === undefined) return headers
-  const stored = lines.filter(line =>
+  if (!setsNoneAlone(crossSite) || lines === undefined) return { stored: headers, refused: {} }
+  const isNone = (line: string) =>
     parseSetCookieHeaderEntries({ 'set-cookie': [line] }, url).some(
       ({ entry }) => attachedSameSite(entry.cookie) === 'None',
-    ),
-  )
-  return { ...headers, 'set-cookie': stored }
+    )
+  return {
+    stored: { ...headers, 'set-cookie': lines.filter(isNone) },
+    refused: { 'set-cookie': lines.filter(line => !isNone(line)) },
+  }
 }
 
 /** What a hop of `req` presents of the shared session's copy on a fork. */
 export function forkRideOf(
-  req: HostCookieFields & Pick<BrokerHttpRequest, 'authMutation'>,
+  req: Pick<BrokerHttpRequest, 'authMutation'>,
   isolatedKey: string | null,
+  ride: LoginRide,
 ): ForkRide {
   if (isolatedKey !== null || req.authMutation) return 'own'
-  return req.hostTokenAlone || req.hostCrossSite ? 'part' : 'shared'
+  return ride === 'whole' ? 'shared' : 'part'
 }

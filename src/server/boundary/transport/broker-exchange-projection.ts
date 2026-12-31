@@ -11,7 +11,7 @@ import {
 } from './broker-vault-cookie-samesite.ts'
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
-import { storedResponseHeaders } from './broker-token-alone.ts'
+import { splitResponseCookies } from './broker-token-alone.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -112,7 +112,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       }
       const host = this.jarCaptureHost()
       const { jar, url, vaultCookies } = s
-      const stored = storedResponseHeaders(s.crossSite, s.response.headers, url)
+      const { stored, refused } = splitResponseCookies(s.crossSite, s.response.headers, url)
+      s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
       const vaultAt = personaVaultCookiesAtPath(s, grant)
       captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)

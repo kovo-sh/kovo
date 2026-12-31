@@ -518,7 +518,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         : {
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
-            rode: forkRideOf(req, s.effectivePersona.isolatedKey),
+            rode: forkRideOf(req, s.effectivePersona.isolatedKey, s.loginRide),
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
     // after a redirected write may be the answer to somebody signed out.
@@ -544,7 +544,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         req.disableAutoReauth !== true &&
         !reauthAttempted &&
         !req.authMutation &&
-        !req.hostCrossSite, // it may have left the session cookie out
+        s.loginRide !== 'cookies_in_part',
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
         // Session custody reads the captured text knowingly: a broker-cut prefix still names a login wall / 401 body.
@@ -719,7 +719,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return {
       wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
-      ...{ discardResponseCookies: false, crossSite: null },
+      ...{ discardResponseCookies: false, crossSite: null, loginRide: 'whole' },
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,

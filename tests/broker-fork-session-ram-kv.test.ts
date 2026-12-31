@@ -434,6 +434,23 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(carries(), ['undecided', 'carried'])
   })
 
+  for (const [name, ride] of [
+    ['from another site', { hostCrossSite: 'subresource' }],
+    ['with the token alone', { hostTokenAlone: true }],
+  ] as const)
+    it(`TP twin: a sign-out ${name} is its own fork's, and a sibling still decides`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', verifyPath: '/home' })
+      const fork = await startSoft(t, [ALICE])
+      await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1', ...ride })
+      assert.equal(fork.seen[0], 'POST /logout 200')
+      const revoked = await send('fork-1', fork, '/api/items')
+      assert.deepEqual([revoked.status, revoked.evidenceInvalid], [401, undefined])
+      const served = await send('fork-2', await startSoft(t, [ALICE]), '/api/items')
+      assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined])
+      assert.deepEqual([carries().at(-1), alerts], ['carried', []])
+      assert.ok(!carries().some(c => c.startsWith('lost')), carries().join())
+    })
+
   for (const logoutTo of ['/', '/login'])
     it(`TP twin: a sign-out redirected to ${logoutTo} is its own fork's, and a sibling stays evidence`, async t => {
       const { send, carries, alerts } = await openRun(t, { login: 'static', loginPath: '/login' })
