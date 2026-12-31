@@ -25,7 +25,10 @@ import {
   refutedReadingOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { Store } from '../src/server/store.ts'
-import { CITED_DEFECT_QUOTE_KEY } from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
+import {
+  CITED_DEFECT_QUOTE_KEY,
+  verifiedCitedDefectClassOf,
+} from '../src/server/verify/policy-corroboration/cited-defect-class.ts'
 import { SENSITIVE_QUOTE_KEY } from '../src/server/verify/policy-corroboration/effect-data-class.ts'
 import {
   decodeSpanClaimReport,
@@ -221,6 +224,7 @@ describe('the defect class of the cited source', () => {
   for (const [name, submitted, report] of [
     ['the check quotes nothing', INJECTION, {}],
     ['the quote is in no cited line', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'exec(req.body)' }],
+    ['the quote is one letter', INJECTION, { [CITED_DEFECT_QUOTE_KEY]: 'e' }],
     ['the taxonomy has no such class', { citedDefectClass: 'odd_defect' }, QUOTED],
     ['the reviewer named none', {}, QUOTED],
   ] as const)
@@ -232,6 +236,22 @@ describe('the defect class of the cited source', () => {
       if (submitted !== INJECTION) assert.doesNotMatch(bodies[1]!, /DEFECT CLASS/)
       assert.deepEqual(cwes, everywhere(LEAD_CWE))
     })
+
+  it('counts a short defect line, and no quote of one word that any source holds', () => {
+    const executableText = 'const run = (input) => {\n  eval(input)\n  db.query(input)\n}'
+    const span = { path: 'src/run.js', startLine: 1, endLine: 4 }
+    const checks = [{ kind: 'verified', span, executableText }] as unknown as Parameters<
+      typeof verifiedCitedDefectClassOf
+    >[1]
+    const attested = (citedDefectQuote: string) =>
+      verifiedCitedDefectClassOf({ citedDefectClass: 'sqli' }, checks, {
+        ...{ kind: 'consistent', citedDefectQuote },
+      })
+    for (const quote of ['eval(input)', '2|   eval(input)', 'db.query(input)'])
+      assert.equal(attested(quote), 'sqli', quote)
+    for (const quote of ['', '}', 'e', 'input', 'db.query', '2| input', 'input [string literal]'])
+      assert.equal(attested(quote), undefined, quote)
+  })
 
   it('is read from a conviction alone, and an unknown one never rejects the call', () => {
     const { kind, ...submitted } = CONVICTS
