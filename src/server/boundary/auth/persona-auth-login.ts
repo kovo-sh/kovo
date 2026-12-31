@@ -764,7 +764,7 @@ export async function browserLoginStrategy(
     deps.finishSession(persona.sessionPath, session, persist)
     if (afterSignIn.kind === 'use_page') {
       assertNotContained()
-      writes.beginOperatorStep()
+      signInBrowser.beginOperatorStep()
       await afterSignIn.run(page)
     }
     // An interval that the operator set means a new sign-in at each one.

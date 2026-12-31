@@ -49,6 +49,8 @@ export interface OriginQuiesceHop {
   /** Idempotent; a mutating hop (blocking every exclusive drain) or `PASSIVE_READ` hop (blocking an `exclusive_burst`
    * drain) counts as in flight until released. */
   release(): void
+  /** The hop goes on when its lease ends, so that end never retires it: the next exclusive drain waits for it. */
+  outliveLease(): void
 }
 
 export interface OriginQuiesceCounters {
@@ -148,7 +150,11 @@ interface Lane {
   epoch: number
   holder: LeaseState | null
   readonly queue: Waiter[]
-  readonly liveMutations: Set<{ readonly token: string; uncertain: boolean }>
+  readonly liveMutations: Set<{
+    readonly token: string
+    uncertain: boolean
+    outlivesLease: boolean
+  }>
   /** In-flight `PASSIVE_READ` hops (one record per hop, deleted on its release); `retired` = a stalled drain gave up. */
   readonly liveReads: Set<{ readonly token: string; retired: boolean }>
   readonly leases: Set<LeaseState>
@@ -319,7 +325,7 @@ class OriginQuiesceBarrier {
     const lane = lease.lane
     let retired = 0
     for (const record of lane.liveMutations) {
-      if (record.token !== lease.token || record.uncertain) continue
+      if (record.token !== lease.token || record.uncertain || record.outlivesLease) continue
       record.uncertain = true
       lane.uncertainLive += 1
       retired += 1
@@ -425,12 +431,16 @@ class OriginQuiesceBarrier {
       const release = () => {
         if (lane.liveReads.delete(read) && !this.#disposed) this.#pump(lane)
       }
-      return { epoch: lane.epoch, mutating, release }
+      return { epoch: lane.epoch, mutating, release, outliveLease: () => undefined }
     }
-    if (!mutating) return { epoch: lane.epoch, mutating, release: () => undefined }
+    if (!mutating)
+      return {
+        ...{ epoch: lane.epoch, mutating },
+        ...{ release: () => undefined, outliveLease: () => undefined },
+      }
     lane.epoch += 1
     lease.own += 1
-    const record = { token: lease.token, uncertain: false }
+    const record = { token: lease.token, uncertain: false, outlivesLease: false }
     lane.liveMutations.add(record)
     return {
       epoch: lane.epoch,
@@ -439,6 +449,9 @@ class OriginQuiesceBarrier {
         if (!lane.liveMutations.delete(record)) return
         if (record.uncertain) lane.uncertainLive -= 1
         if (!this.#disposed) this.#pump(lane)
+      },
+      outliveLease: () => {
+        record.outlivesLease = true
       },
     }
   }

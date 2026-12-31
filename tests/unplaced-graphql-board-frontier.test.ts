@@ -111,17 +111,17 @@ describe('GQL rows of kovo-board open', () => {
     h.adapter.seedDeclaredGraphql(rowsOf({ [FILE]: SDL }))
     typename(h, '/refused', 404)
     assert.match(h.gql()[0]!, /\tgraphqlSeenAt=none\t/)
-    typename(h, '/api/graphql')
-    typename(h, '/api/graphql')
+    typename(h, '/api/graphql/')
+    typename(h, '/api/graphql/')
     assert.equal(h.gql().length, 3)
     assert.equal(
       h.gql()[0],
-      `GQL\t${UPDATE}\topen\tgraphqlSeenAt=POST /api/graphql @${B}\t${UPDATE_ARGS}`,
+      `GQL\t${UPDATE}\topen\tgraphqlSeenAt=POST /api/graphql/ @${B}\t${UPDATE_ARGS}`,
     )
     typename(h, '/v2/graphql')
     assert.match(
       h.gql()[0]!,
-      /graphqlSeenAt=POST \/api\/graphql @http:\/\/app-b\.test,POST \/v2\/graphql @http:\/\/app-b\.test\t/,
+      /graphqlSeenAt=POST \/api\/graphql\/ @http:\/\/app-b\.test,POST \/v2\/graphql @http:\/\/app-b\.test\t/,
     )
   })
 
@@ -222,7 +222,12 @@ describe('a schema whose path is known has no GQL row', () => {
     }
     const text = JSON.stringify({ data: { __schema: schema } })
     const origin = toCanonicalOrigin(B)!
-    assert.equal(h.adapter.foldHostIntrospection({ origin, path: '/api/graphql', text }), 3)
+    assert.equal(h.adapter.foldHostIntrospection({ origin, path: '/api/graphql/', text }), 3)
+    const update = h.adapter
+      .coverage()
+      .operations.find(o => o.op === 'POST /api/graphql#gql:mutation:updateItem')
+    assert.deepEqual(update?.sources, ['served_spec', 'declared_spec'])
+    assert.equal(update?.liveExemplar, '/api/graphql/')
     assert.deepEqual(filesOf(h), new Set([OTHER_FILE]))
   })
 })

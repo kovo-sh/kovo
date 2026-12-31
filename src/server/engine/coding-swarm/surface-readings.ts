@@ -38,6 +38,7 @@ interface OpenWireRows {
   /** `openOperationsOf`: each family's counts are read off it, whatever another family's verdict was. */
   readonly open: readonly OpenOperationRow[]
   readonly unsentMutating: MethodSiblings['unsentMutating']
+  readonly unsentSourceReads: MethodSiblings['unsentSourceReads']
   readonly unplacedGraphql: readonly DeclaredGraphqlRow[]
 }
 
@@ -54,6 +55,7 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
   return {
     untriedWritesCount: untriedCount('authz'),
     unsentMutatingCount: r.unsentMutating.length,
+    unsentSourceReadsCount: r.unsentSourceReads.length,
     unsettledWritesCount: writes,
     unprovedReadsCount: access.length - writes,
     unprovedRedirectsCount: owing(redirected, 'authz').length,
@@ -99,6 +101,7 @@ export function surfaceTallyOf({
     openWork: openWorkCountsOf({
       open,
       unsentMutating: siblings.unsentMutating,
+      unsentSourceReads: siblings.unsentSourceReads,
       unplacedGraphql: unplaced,
     }),
   }

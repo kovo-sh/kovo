@@ -422,7 +422,7 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
   }
 
   /** C47: enter the run's origin quiesce barrier for one hop (explicit `leaseToken` on its own origin only). */
-  protected enterOriginQuiesceHop(
+  protected async enterOriginQuiesceHop(
     req: BrokerHttpRequest,
     grant: Grant,
     hop: { readonly url: URL; readonly initialOrigin: string },
@@ -430,13 +430,15 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
     signal: AbortSignal,
   ): Promise<QuiesceHopGrant> {
     const origin = hop.url.origin
-    return this.originQuiesce.enterHop({
+    const admitted = await this.originQuiesce.enterHop({
       ...{ runKey: this.resolveScopeRunKey(req, grant), origin, workerId: quiesceWorkerId(req) },
       leaseToken:
         req.leaseToken !== undefined && origin === hop.initialOrigin ? req.leaseToken : null,
       mutating: this.isMutatingMethod(method, req.body),
       ...{ signal, forkDial: req.forkDial ?? null },
     })
+    if (req.askedBy) admitted.outliveLease()
+    return admitted
   }
 
   protected refreshPersonaHeadersForRetry(params: {

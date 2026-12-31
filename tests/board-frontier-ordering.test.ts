@@ -141,16 +141,20 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     assert.deepEqual(s.root().unprovedNonAuthzOps, [])
   })
 
-  it('names a write whose attempt left its input open, and drops it with a verdict', () => {
+  it('names served writes before and after attempts, and drops each settled family', () => {
     const s = surface()
     s.answer('POST /hooks', 'ada', 201)
     s.answer('POST /quiet', 'ada', 201)
-    assert.deepEqual(s.root().unprovedNonAuthzOps, [])
+    const both = [`POST /hooks ${FAMILIES}`, `POST /quiet ${FAMILIES}`]
+    assert.deepEqual(s.root().unprovedNonAuthzOps, both)
     s.judge('POST /hooks', 'xss_stored', 'sandbox_api_misuse', UNARMED)
-    assert.deepEqual(s.root().unprovedNonAuthzOps, [`POST /hooks ${FAMILIES}`])
+    assert.deepEqual(s.root().unprovedNonAuthzOps, both)
     s.bound('POST /hooks')
     s.judge('POST /hooks', 'xss_stored', REFUTED)
-    assert.deepEqual(s.root().unprovedNonAuthzOps, ['POST /hooks (header_contract)'])
+    assert.deepEqual(s.root().unprovedNonAuthzOps, [
+      'POST /hooks (header_contract)',
+      `POST /quiet ${FAMILIES}`,
+    ])
   })
 
   it('keeps a write one silent callback round did not answer for every declared parameter', () => {
@@ -176,12 +180,14 @@ describe('unprovedNonAuthzOps on the Root frontier', () => {
     const write = s.answer('POST /notes', 'ada', 201)
     const page = s.answer('GET /notes', 'bob')
     const names = () => s.root().unprovedNonAuthzOps
-    assert.deepEqual(names(), [`PATCH /api/me ${FAMILIES}`, `GET /notes ${FAMILIES}`])
-    s.land([write, page])
-    assert.deepEqual(names(), [
+    const expected = [
       `PATCH /api/me ${FAMILIES}`,
       `POST /notes ${FAMILIES}`,
       `GET /notes ${FAMILIES}`,
-    ])
+    ]
+    assert.deepEqual(names(), expected)
+    s.land([write, page])
+    assert.deepEqual(names(), expected)
+    assert.deepEqual(s.traced(), ['POST /notes', 'GET /notes'])
   })
 })

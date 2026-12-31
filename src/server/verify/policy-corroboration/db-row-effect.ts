@@ -1,10 +1,9 @@
 /**
  * What the capsule's own DB bracket shows the probe did (`causal.dbRowDiff`), as the sensor fact `settleDbEffect` weighs.
  *
- * One fact only, `db_row_mutation`: a bracket row, which the host attests as another principal's before the probe, changed
- * in a cell that is no clock, or was deleted. The judged row speaks first; any other one (the stock a checkout took from a
- * counterparty's product) speaks when that one did not move. A row the actor holds, one whose owner the host cannot attest,
- * and one the write appended (nobody held it before) say nothing of the claim.
+ * One fact only, `db_row_mutation`: another principal's bracket row changed in a non-clock cell or was deleted, or a row
+ * that predated the round and whose declared owner reference was explicitly empty was deleted. The judged row speaks
+ * first. A row the actor holds, one with unknown ownership, and one the write appended say nothing of the claim.
  *
  * A bracket that saw nothing move is no fact either: it reads the judged row and one hop around it, never the whole
  * database, so the write may have landed on a row it never looked at (a record nested two hops below a planted one).
@@ -14,6 +13,7 @@
  * anything that moved before the probe or after it.
  */
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { SealedDbEffectFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { DbMutatedRow } from '../../host-db-snapshot-log.ts'
 import { holds, norm } from '../../kernel/causal/db-row-diff-parties.ts'
@@ -24,15 +24,44 @@ import { comparableBracketOf, unmovedBetween, type BracketReads } from './fronti
 
 const sha256 = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 
-/** The row was, before the probe, a recorded principal's other than the probe's actor. */
-function isAnothersRow(
-  { s1 }: BracketReads,
-  { table, pk }: DbMutatedRow,
+type RowOwnership = 'owned' | 'attested_unowned_s0' | 'owner_unknown'
+
+/** Whether the bracket shows another principal's row or a pre-existing row with an explicitly empty owner reference. */
+function rowOwnershipOf(
+  { s0, s1, s2 }: BracketReads,
+  { table, pk, mutation }: DbMutatedRow,
   { actorPersona }: KisFact,
-): boolean {
-  const held = s1.rows.get(rowKey(table, pk))?.row
-  if (held?.owner.kind !== 'owned' || !actorPersona) return false
-  return !holds(held, { principal: norm(actorPersona), tenant: '' }, 'principal_only')
+): RowOwnership {
+  const key = rowKey(table, pk)
+  const held = s1.rows.get(key)?.row
+  if (held?.presence !== 'present' || !actorPersona) return 'owner_unknown'
+  if (held.owner.kind === 'owned') {
+    return holds(held, { principal: norm(actorPersona), tenant: '' }, 'principal_only')
+      ? 'owner_unknown'
+      : 'owned'
+  }
+  if (held.owner.kind !== 'owner_fk_unproven' || mutation !== 'deleted') return 'owner_unknown'
+  if (s0.rows.get(key)?.row.presence !== 'present' || s2.rows.get(key)?.row.presence !== 'absent')
+    return 'owner_unknown'
+
+  const { capture, linkCatalog } = s1.fact
+  const fks = linkCatalog?.tables.find(t => t.table === table)?.foreignKeys
+  if (capture.kind !== 'complete' || !fks?.length) return 'owner_unknown'
+  // Signed FK declarations and witnessed principal rows identify an owner column. A blank unrelated cell proves nothing.
+  const principalTables = new Set(
+    [...capture.rows, ...(capture.links ?? [])]
+      .filter(r => r.presence === 'present' && r.owner.kind === 'owned')
+      .map(r => r.table),
+  )
+  const cells = new Map(held.cells.map(c => [c.column, c.value]))
+  const empty = (column: string): boolean => {
+    const value = cells.get(column)
+    return value?.kind === 'null' || (value?.kind === 'text' && value.spelling === '')
+  }
+  return fks.every(fk => fk.columns.length > 0 && fk.columns.every(empty)) &&
+    fks.some(fk => principalTables.has(fk.refTable))
+    ? 'attested_unowned_s0'
+    : 'owner_unknown'
 }
 
 /** The counterparty row the probe changed or deleted (module doc). */
@@ -59,9 +88,19 @@ function rowEffectOf(
   if (before.kind !== 'complete' || after.kind !== 'complete') return null
   const isJudged = (r: DbMutatedRow): boolean =>
     r.table === bracket.targetTable && r.pk === bracket.targetPk
-  const theirs = bracketMutationsOf(before, after).filter(
-    r => r.changedCells.length > 0 && isCredited(r) && isAnothersRow(reads, r, probe),
-  )
+  const theirs = bracketMutationsOf(before, after).filter(r => {
+    if (r.changedCells.length === 0 || !isCredited(r)) return false
+    const ownership = rowOwnershipOf(reads, r, probe)
+    switch (ownership) {
+      case 'owned':
+      case 'attested_unowned_s0':
+        return true
+      case 'owner_unknown':
+        return false
+      default:
+        return assertNever(ownership, 'RowOwnership')
+    }
+  })
   const changed = theirs.find(isJudged) ?? theirs[0]
   if (changed === undefined) return null
   const { table, pk } = changed

@@ -4,6 +4,7 @@
  * (`confirmed` / operation-scoped `not_applicable`, fed solely by `proveDispositionOf`) retires the anomalies in its
  * scope; a prove that settled nothing (a gap, a refused actor, a transient failure) retires nothing.
  */
+import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
 import { isServedAnswer, type SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
@@ -60,7 +61,8 @@ export interface WireAnomaly {
  */
 export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
-export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write'
+/** The anonymous status fact is shown in the round notes only. */
+export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write' | 'anon_2xx_write'
 
 /** A GraphQL `2xx` that served no field asked for is an answer of its own kind, never the bucket of a served one. */
 const answerBucketOf = (a: SurfaceAnswer): string =>
@@ -258,11 +260,22 @@ export function differentialsOf(
 ): OperationDifferential[] {
   return [...answersByUniverse(answers)].flatMap(([universe, drawn]) => {
     const writes = multiPersonaWritesOf(identity, drawn, personaCount)
+    const anonymous2xx = isStateChangingMethod(identity.operation.method)
+      ? drawn.filter(
+          a =>
+            !a.authenticated &&
+            canonicalPersonaId(a.persona) === ANONYMOUS_PERSONA &&
+            statusBucketOf(a.status) === '2xx',
+        )
+      : []
     return [
       ...statusSplitsOf(drawn).map(({ kind, split }) => ({ kind, universe, sightings: split })),
       ...(writes === null
         ? []
         : [{ kind: 'multi_persona_write' as const, universe, sightings: writes }]),
+      ...(anonymous2xx.length === 0
+        ? []
+        : [{ kind: 'anon_2xx_write' as const, universe, sightings: anonymous2xx }]),
     ]
   })
 }

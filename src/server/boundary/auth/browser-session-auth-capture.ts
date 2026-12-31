@@ -20,6 +20,8 @@ import {
 } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { browserSessionPorts, openAuthBrowserSession } from './auth-browser-session.ts'
+import { ASKED_BY_HOST, serverSignInMarks } from './sign-in-marks.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
 import {
@@ -44,7 +46,6 @@ import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import { buildObservedHeaderMaps, createAuthWireObserver } from './auth-wire-observer.ts'
 import type { AuthWireObservation } from './auth-wire-observer.ts'
 import type {
-  CaptureSessionState,
   CaptureStreamEvent,
   InteractiveCaptureMetadata,
   InteractiveLoginCaptureSession,
@@ -76,6 +77,30 @@ interface InteractiveCaptureGeometry {
   readonly jpegQuality: number
   readonly ttlMs: number
 }
+
+/** What the page last showed. A navigation still under way when the capture ends may change it afterwards. */
+interface ShownPage {
+  readonly url: string
+  readonly title: string
+  /** None until the screencast sent its first one. */
+  readonly frame: ScreencastFrame | null
+  /** Why the last navigation failed, if it did; whether there is a frame says nothing about it. */
+  readonly error: string | null
+}
+
+/** An ended capture never becomes active again, and how it ended never changes. */
+type CapturePhase = { readonly shown: ShownPage } & (
+  | { readonly state: 'active' }
+  | ({ readonly closing: 'not_begun' | Promise<void> } & (
+      | { readonly state: 'canceled' | 'expired' }
+      | {
+          readonly state: 'completed'
+          /** None while the session is being read, and when that failed. */
+          readonly meta: InteractiveCaptureMetadata | null
+          readonly secondSignIn: SignInGeneration | null
+        }
+    ))
+)
 
 function createVisitedUrlRecorder(
   visitedDocOrigins: Set<string>,
@@ -383,6 +408,9 @@ async function runInteractiveLoginCapture(
       launchBrowser: options.launchBrowser,
       resolveHost: options.resolveHost,
       timeoutMs: undefined,
+      // No lab fork confines this browser: it reaches the live target.
+      beginWrites: origins =>
+        serverSignInMarks().begin(origins, egressUniverseOf(null), ASKED_BY_HOST),
     }),
     ...{ policy: cell.current, extraHosts: [], contextOptions: { viewport }, observer },
     // The operator ends a capture (`dispose`), and a person needs no quiet window.
@@ -391,27 +419,29 @@ async function runInteractiveLoginCapture(
   const { context, page } = browserSession
   let cdp: CaptureCdpSession | undefined
 
-  let state: CaptureSessionState = 'active'
-  let latestFrame: ScreencastFrame | null = null
-  let lastKnownUrl = targetUrl.toString()
-  let lastTitle = ''
-  let lastNavigationError: string | null = null
-  let completedMeta: InteractiveCaptureMetadata | null = null
-  let secondSignIn: SignInGeneration | null = null
+  let phase: CapturePhase = {
+    state: 'active',
+    shown: { url: targetUrl.toString(), title: '', frame: null, error: null },
+  }
+  const show = (news: Partial<ShownPage>): void => {
+    phase = { ...phase, shown: { ...phase.shown, ...news } }
+  }
   let anonymous: { status: number; fingerprint: string | null } | undefined
   const { listeners, emit } = createCaptureEmitter()
-  let disposing: Promise<void> | null = null
 
-  const cleanupResources = async (nextState: CaptureSessionState, reason?: string) => {
-    if (disposing) return disposing
-    if (state === 'active') state = nextState
+  /** Ends the capture as `ending`, unless it has ended already, and closes its browser. */
+  const cleanupResources = async (ending: 'canceled' | 'expired', reason?: string) => {
+    if (phase.state === 'active')
+      phase = { state: ending, closing: 'not_begun', shown: phase.shown }
+    else if (phase.closing !== 'not_begun') return phase.closing
     clearTimeout(ttlTimer)
-    emit({ type: 'status', state, ...(reason ? { reason } : {}) })
+    emit({ type: 'status', state: phase.state, ...(reason ? { reason } : {}) })
     listeners.clear()
-    options.onClosed?.(id, state)
+    options.onClosed?.(id, phase.state)
 
-    disposing = closeInteractiveCaptureResources(cdp, browserSession)
-    await disposing
+    const closing = closeInteractiveCaptureResources(cdp, browserSession)
+    phase = { ...phase, closing }
+    await closing
   }
 
   const ttlTimer = setTimeout(() => {
@@ -420,20 +450,20 @@ async function runInteractiveLoginCapture(
   ttlTimer.unref?.()
 
   page.on?.('framenavigated', (frame?: unknown) => {
-    if (state !== 'active' || !page) return
+    if (phase.state !== 'active') return
     if (frame !== undefined && typeof page.mainFrame === 'function' && frame !== page.mainFrame())
       return
     const nextUrl = page.url()
     if (nextUrl) {
       if (isHttpPageUrl(nextUrl)) {
         recordVisitedUrl(nextUrl)
-        if (lastNavigationError) {
-          lastNavigationError = null
+        if (phase.shown.error) {
+          show({ error: null })
           emit({ type: 'error', message: '' })
         }
       }
-      if (nextUrl !== lastKnownUrl) {
-        lastKnownUrl = nextUrl
+      if (nextUrl !== phase.shown.url) {
+        show({ url: nextUrl })
         emit({ type: 'url', url: nextUrl })
       }
     }
@@ -443,17 +473,18 @@ async function runInteractiveLoginCapture(
     cdp = session
   }
   await openInteractiveScreencast(context, page, geometry, bindCdpSession, (payload, data) => {
-    if (state !== 'active') return
-    const url = page?.url() || lastKnownUrl
+    if (phase.state !== 'active') return
+    const url = page.url() || phase.shown.url
     if (url) {
       recordVisitedUrl(url)
-      if (url !== lastKnownUrl) {
-        lastKnownUrl = url
+      if (url !== phase.shown.url) {
+        show({ url })
         emit({ type: 'url', url })
       }
     }
-    const frame = buildScreencastFrame(payload, data, viewport, lastKnownUrl, lastTitle)
-    latestFrame = frame
+    const { shown } = phase
+    const frame = buildScreencastFrame(payload, data, viewport, shown.url, shown.title)
+    show({ frame })
     emit({ type: 'frame', frame })
   })
 
@@ -461,15 +492,13 @@ async function runInteractiveLoginCapture(
   // instead of silently swallowing it into a blank canvas.
   try {
     const initialRes = await page.goto(targetUrl.toString(), CAPTURE_NAVIGATION_OPTIONS)
-    lastNavigationError = await detectInteractiveProxyResponseError(
-      initialRes,
-      targetUrl.toString(),
-    )
+    const error = await detectInteractiveProxyResponseError(initialRes, targetUrl.toString())
+    show({ error })
     const response = initialRes as BrowserDocumentResponse | null
     const status = response?.status?.()
     // Only the initial navigation of the empty context can attest an anonymous observation.
     if (
-      !lastNavigationError &&
+      !error &&
       response?.url?.() === targetUrl.href &&
       page.url() === targetUrl.href &&
       status !== undefined &&
@@ -482,24 +511,25 @@ async function runInteractiveLoginCapture(
       if (page.url() === targetUrl.href) anonymous = { status, fingerprint }
     }
   } catch (err) {
-    lastNavigationError = formatInteractiveNavigationError(err, targetUrl.toString())
+    show({ error: formatInteractiveNavigationError(err, targetUrl.toString()) })
   }
   const initialPageUrl = page.url()
   if (initialPageUrl && isHttpPageUrl(initialPageUrl)) {
-    lastKnownUrl = initialPageUrl
+    show({ url: initialPageUrl })
     recordVisitedUrl(initialPageUrl)
   } else {
-    lastKnownUrl = targetUrl.toString()
+    show({ url: targetUrl.toString() })
   }
   if (typeof page.title === 'function') {
-    lastTitle = (await page.title().catch(reportCustodyFailure('page_title'))) ?? ''
+    const title = (await page.title().catch(reportCustodyFailure('page_title'))) ?? ''
+    show({ title })
   }
 
   const computeMetadata = (
     storageState?: PlaywrightStorageState,
     custodyManifest?: ObservedCustodyManifest,
   ): InteractiveCaptureMetadata => {
-    const current = state === 'active' && page ? page.url() || lastKnownUrl : lastKnownUrl
+    const current = (phase.state === 'active' && page.url()) || phase.shown.url
     recordVisitedUrl(current)
     return classifyInteractiveCapturedOrigins({
       targetOrigin: targetUrl.origin,
@@ -514,8 +544,8 @@ async function runInteractiveLoginCapture(
   }
 
   const assertActive = () => {
-    if (state !== 'active') {
-      throw new Error(`Interactive login capture session is no longer active (${state}).`)
+    if (phase.state !== 'active') {
+      throw new Error(`Interactive login capture session is no longer active (${phase.state}).`)
     }
   }
 
@@ -527,40 +557,40 @@ async function runInteractiveLoginCapture(
     expiresAt,
     viewport,
     get state() {
-      return state
+      return phase.state
     },
     currentUrl() {
-      if (state === 'active' && page) {
+      if (phase.state === 'active') {
         const u = page.url()
         if (u && isHttpPageUrl(u)) {
-          lastKnownUrl = u
+          show({ url: u })
           recordVisitedUrl(u)
         }
       }
-      return lastKnownUrl
+      return phase.shown.url
     },
     lastError() {
-      return lastNavigationError
+      return phase.shown.error
     },
     latestFrame() {
-      return latestFrame
+      return phase.shown.frame
     },
     captureMetadata() {
-      return completedMeta ?? computeMetadata()
+      return (phase.state === 'completed' ? phase.meta : null) ?? computeMetadata()
     },
     subscribe(listener) {
-      if (state !== 'active') {
-        listener({ type: 'status', state })
+      if (phase.state !== 'active') {
+        listener({ type: 'status', state: phase.state })
         return () => {}
       }
       listeners.add(listener)
-      if (latestFrame) {
-        listener({ type: 'frame', frame: latestFrame })
+      if (phase.shown.frame) {
+        listener({ type: 'frame', frame: phase.shown.frame })
       } else {
-        listener({ type: 'url', url: lastKnownUrl })
+        listener({ type: 'url', url: phase.shown.url })
       }
-      if (lastNavigationError) {
-        listener({ type: 'error', message: lastNavigationError, url: lastKnownUrl })
+      if (phase.shown.error) {
+        listener({ type: 'error', message: phase.shown.error, url: phase.shown.url })
       }
       return () => {
         listeners.delete(listener)
@@ -584,27 +614,31 @@ async function runInteractiveLoginCapture(
         const navRes = await page.goto(parsed.toString(), CAPTURE_NAVIGATION_OPTIONS)
         const proxyErr = await detectInteractiveProxyResponseError(navRes, parsed.toString())
         if (proxyErr) {
-          lastNavigationError = proxyErr
+          show({ error: proxyErr })
           emit({ type: 'error', message: proxyErr, url: parsed.toString() })
           throw new Error(proxyErr)
         }
-        lastNavigationError = null
+        show({ error: null })
         emit({ type: 'error', message: '' })
       } catch (err) {
         const msg = interactiveNavigationFailureMessage(err, parsed.toString())
-        lastNavigationError = msg
+        show({ error: msg })
         emit({ type: 'error', message: msg, url: parsed.toString() })
         throw new Error(msg)
       }
       const afterUrl = page.url()
-      lastKnownUrl = afterUrl && isHttpPageUrl(afterUrl) ? afterUrl : parsed.toString()
-      recordVisitedUrl(lastKnownUrl)
-      emit({ type: 'url', url: lastKnownUrl })
-      return { url: lastKnownUrl }
+      const url = afterUrl && isHttpPageUrl(afterUrl) ? afterUrl : parsed.toString()
+      show({ url })
+      recordVisitedUrl(url)
+      emit({ type: 'url', url })
+      return { url }
     },
     async completeCapture(): Promise<CaptureSnapshot> {
       assertActive()
-      state = 'completed'
+      phase = {
+        ...{ state: 'completed', closing: 'not_begun', shown: phase.shown },
+        ...{ meta: null, secondSignIn: null },
+      }
       try {
         const { state: rawState, unread } = await readContextStorageState(context, page)
         // The saved session lacks a plane the page may have used: the operator is told before the capture closes.
@@ -621,7 +655,7 @@ async function runInteractiveLoginCapture(
           observer.snapshot().interceptedBearers,
         )
         const meta = computeMetadata(storageState, custodyManifest)
-        completedMeta = meta
+        phase = { ...phase, meta }
         const capturedDocument = observer.snapshot().latestDocument
         const calibration =
           `${meta.verifyOrigin}${meta.verifyPath}` === targetUrl.href &&
@@ -638,7 +672,7 @@ async function runInteractiveLoginCapture(
             ? { kind: 'second', first: options.firstSignIn }
             : { kind: 'first' },
         })
-        secondSignIn = issued.needsSecondSignIn
+        phase = { ...phase, secondSignIn: issued.needsSecondSignIn }
         if (issued.notice !== null) emit({ type: 'error', message: issued.notice })
         const bundle = buildCapturedBrowserBundle(
           keepRefreshableOriginStorage(storageState, meta, [
@@ -654,15 +688,15 @@ async function runInteractiveLoginCapture(
         assertNoSessionLostToSecureCookie(bundle, meta, capture.exchanges, cell.current)
         return bundle
       } finally {
-        await cleanupResources('completed')
+        await cleanupResources('canceled') // it ended as completed above, and stays so
       }
     },
-    needsSecondSignIn: () => secondSignIn,
+    needsSecondSignIn: () => (phase.state === 'completed' ? phase.secondSignIn : null),
     async cancelCapture(): Promise<void> {
       await cleanupResources('canceled', 'Capture session canceled by operator.')
     },
     async dispose(): Promise<void> {
-      await cleanupResources(state === 'active' ? 'canceled' : state)
+      await cleanupResources('canceled')
     },
   }
 }

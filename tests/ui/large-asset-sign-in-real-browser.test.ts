@@ -8,6 +8,7 @@
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
 import type { TestContext } from 'node:test'
@@ -114,7 +115,7 @@ after(async () => {
 /** The production manager's strategy dependencies (launcher, egress proxy, credential-target checks). */
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 

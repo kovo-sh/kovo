@@ -1,0 +1,4 @@
+{
+  "id": "r305-oob-stored-control-first-planes-fp",
+  "signature": "oob_custody/causal_boundary_uncontrolled:control_twin_unordered+causal_effect_unwitnessed:oob_internal_control_overlap+causal_effect_unwitnessed:oob_internal_writer_privileged+causal_effect_unwitnessed:oob_internal_writer_unattested"
+}

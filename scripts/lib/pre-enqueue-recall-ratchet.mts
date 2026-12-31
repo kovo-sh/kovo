@@ -31,7 +31,7 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 
 export const RECALL_RATCHET_TAG = 'PRE_ENQUEUE_RECALL_RATCHET'
-/** Liveness bound of the grader (~4s offline, base-pinned): an overrun is `inconclusive('timeout')`. */
+/** Liveness bound of the grader (~4s offline, base-pinned) without its waits for a core: an overrun is `inconclusive('timeout')`. */
 export const RECALL_RATCHET_BUDGET_MS = 15_000
 const GRADER_MAX_BUFFER_BYTES = 64 << 20
 /** scripts/eval-tier2-judged-replay.mts's exit contract: 0 pass, 1 failures; 2 (usage / runtime throw) is no verdict. */
@@ -45,6 +45,8 @@ const TIER2_REPLAY = { entry: 'scripts/eval-tier2-judged-replay.mts', args: ['--
 export interface PreEnqueueRecallRatchetResult {
   readonly ok: boolean
   readonly elapsedMs: number
+  /** The grader's own clock, which `budgetMs` bounds: `elapsedMs` less its waits for a core; null: it said none. */
+  readonly clockMs: number | null
   /** `pass`, or the failing grader's `node <entry>@<base> <args> -> exit <n>` line plus its output tail. */
   readonly detail: string
 }
@@ -55,7 +57,7 @@ export interface RecallRatchetInput {
   /** Full commit sha whose graders run. */
   readonly base: string
   readonly env: Env
-  /** Wall bound of the grader (default RECALL_RATCHET_BUDGET_MS). */
+  /** Bound of the grader's own clock (default RECALL_RATCHET_BUDGET_MS). */
   readonly budgetMs?: number
   readonly spawn?: SpawnText
   readonly now?: () => number
@@ -91,6 +93,7 @@ export function runPreEnqueueRecallRatchet(
   return conclusive({
     ok,
     elapsedMs: now() - started,
+    clockMs: r.clockMs,
     detail: ok ? 'pass' : [line, outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)].join('\n'),
   })
 }

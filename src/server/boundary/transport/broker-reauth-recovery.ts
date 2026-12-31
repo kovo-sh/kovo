@@ -14,6 +14,7 @@ import {
   type ServedIsolatedLogin,
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
+import { ASKED_BY_HOST } from '../auth/sign-in-marks.ts'
 import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
 import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
@@ -158,7 +159,7 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
       { runId, sessionKey: isolatedKey, personaHandle, origin: initialOrigin },
       // An exchange with no known login of its own never vouches for a cached one.
       params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
-      loginIn(mintIsolatedSession, params.universe),
+      loginIn(mintIsolatedSession, params.universe, ASKED_BY_HOST),
       callerSignal,
     )
     // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.

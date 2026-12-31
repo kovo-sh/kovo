@@ -169,12 +169,12 @@ async function harness(t: TestContext, gate: number) {
       return { workerId: name, leaseToken: a.leaseToken }
     }
     const windowOf = (own: readonly RecordedProveExchange[]) => {
-      const scope = roundQuiesceScopeOf(core, name)
+      const scope = roundQuiesceScopeOf(core, name, 'none')
       const w = proveOriginQuiesceWindow(core.evidence, own, judgedQuiesceSpan(own), scope)
       assert.ok(w.kind === 'run_window' && w.proof.kind === 'broker_origin_quiesced')
       return w.proof
     }
-    const scope = () => roundQuiesceScopeOf(core, name)
+    const scope = () => roundQuiesceScopeOf(core, name, 'none')
     return { admit, windowOf, scope, end: () => releaseRoundQuiesce(core, name) }
   }
   return { origin, factLog, forkDials, hits, send, round }

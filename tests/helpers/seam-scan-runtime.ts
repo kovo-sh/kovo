@@ -63,6 +63,8 @@ export interface SeamScanPersonaWire {
   readonly role?: string | null
   /** The operator's typed privilege the host attests on every hop; absent = a role label only (unattested). */
   readonly privilege?: InProcessPersonaConfig['privilege']
+  /** How the persona gets a new credential when its session ended; absent = it cannot. */
+  readonly mint?: Extract<InProcessPersonaConfig['reauth'], { kind: 'remint' }>['mint']
   /** The operator-declared identity a static credential stands for; absent = the host attests none. */
   readonly principalIdentifier?: string
   /** The page the persona's sign-in is checked on (`--verify-path`); absent = none. */
@@ -194,6 +196,7 @@ function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaC
       ? { principalIdentifier: wire.principalIdentifier }
       : {}),
     ...(wire.verifyPath !== undefined ? { verifyPath: wire.verifyPath } : {}),
+    ...(wire.mint !== undefined ? { reauth: { kind: 'remint' as const, mint: wire.mint } } : {}),
   } as const
   if (cookies.length > 0)
     return {

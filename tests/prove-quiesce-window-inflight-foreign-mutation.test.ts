@@ -33,6 +33,7 @@ import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
   type ProveQuiesceWindow,
+  NO_SIGN_IN_CREDIT,
 } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -180,6 +181,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     const inFlight = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -197,6 +199,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     const afterLanding = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -221,6 +224,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     const clean = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -233,6 +237,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
       proofOf(
         proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: HOP_LEASE,
         }),
       ),
@@ -244,6 +249,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
       proofOf(
         proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
           inScopeOrigins: new Set(),
+          signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: HOP_LEASE,
         }),
       ),
@@ -280,6 +286,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -297,6 +304,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
         inScopeOrigins: new Set(),
+        signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
