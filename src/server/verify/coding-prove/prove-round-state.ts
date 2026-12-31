@@ -48,6 +48,7 @@ import type { ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts
 import type { ProveCallRecord, UniversalSettlement } from './prove-sealed-round-facts.ts'
 import { newRoundPhaseLedger, type RoundPhaseLedger } from './prove-phase-ledger.ts'
 import type { EarlierRound } from './prove-own-earlier-round.ts'
+import type { BracketedPostRead } from './prove-post-read-bracket.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HostOnlyVaultAtom } from '../../boundary/transport/broker-types.ts'
 import { roundReadbackJarSessionKey } from '../../broker-session-isolation.ts'
@@ -359,6 +360,8 @@ export interface RoundState {
   readonly retryAfter: RoundRetryAfterPolicy
   /** The round's own lab DB brackets (`prove-db-bracket-ledger.ts`; never a sub-round's). */
   readonly dbRowSnapshots: DbBracketLedger
+  /** The round's `POST` readbacks its fork's databases show to be reads (`prove-post-read-bracket.ts`; never a sub-round's). */
+  readonly postReads: BracketedPostRead[]
   /**
    * P5C: the round's `kovo.fork` / race twin ledger (`prove-fork-universe.ts`): where new hops dial and which
    * recorded exchanges dialed a fork. A ledger only: the fork port itself is `ProveHostCore.forkUniverse`.
@@ -529,6 +532,7 @@ export const newRoundExecLedgers = (): Pick<
   | 'phases'
   | 'settleSeries'
   | 'dbRowSnapshots'
+  | 'postReads'
   | 'fork'
   | 'preProbeObserve'
   | 'bracketPeer'
@@ -554,6 +558,7 @@ export const newRoundExecLedgers = (): Pick<
   phases: newRoundPhaseLedger(),
   settleSeries: [],
   dbRowSnapshots: newDbBracketLedger(),
+  postReads: [],
   fork: newSharedRoundForkLedger(),
   preProbeObserve: 'unsent',
   bracketPeer: 'deferrable',
@@ -591,6 +596,7 @@ export function subRoundOf(
       measuredLimits: parent.choreography.measuredLimits,
     },
     dbRowSnapshots: newDbBracketLedger(),
+    postReads: [],
   }
   Object.defineProperty(sub, 'seq', {
     get: () => parent.seq,

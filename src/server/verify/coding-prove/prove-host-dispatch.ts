@@ -90,7 +90,8 @@ import {
   type NonceRecipient,
   type NonceRelease,
 } from './prove-handle-subst.ts'
-import { brokerHopPreWindow, sealDbBracketOnProbeArrival } from './prove-host-dispatch-db.ts'
+import { brokerHopPreWindow, sealDbBracketsOnArrival } from './prove-host-dispatch-db.ts'
+import { openPostReadBracket, type PostReadBracket } from './prove-post-read-bracket.ts'
 import type { PreparedExchange, SentExchange } from './prove-prepared-exchange.ts'
 import { commitRoundExchange } from './prove-round-exchange-ledger.ts'
 import { claimDiffProbeHop } from './prove-diff.ts'
@@ -157,6 +158,7 @@ export async function dispatchPreparedExchange(
   prepared: PreparedExchange,
 ): Promise<RecordedRoundExchange> {
   let sent: SentExchange
+  let postRead: PostReadBracket
   try {
     // A proof hop rides its round's exclusive origin quiesce lease (acquired on the round's first hop there); an
     // explore hop carries none, so the transport admits it on its own per-hop barrier lease (yielding to proof holds).
@@ -190,6 +192,7 @@ export async function dispatchPreparedExchange(
       },
       (name, delta) => core.onCounter?.(name, delta),
     )
+    postRead = await openPostReadBracket(core, state, prepared)
     sent = await sendPreparedExchange(core, state, prepared, admission)
   } catch (err) {
     throw proveSendFailureOf(err, 'http')
@@ -200,7 +203,7 @@ export async function dispatchPreparedExchange(
       ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
       : prepared.persona
   const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
-  await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
+  await sealDbBracketsOnArrival(core, state, prepared, recorded, postRead)
   const subset = temporalSubsetBaselineOf(state, prepared, recorded)
   if (subset !== null) await dispatchPreparedExchange(core, state, subset)
   return recorded

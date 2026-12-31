@@ -23,13 +23,18 @@ import type {
   KisClaims,
   KisFact,
   KisSnapshotEnvelope,
-  KisWriteCaptureMeta,
+  KisReadbackCaptureMeta,
 } from './kernel-input-snapshot.ts'
 import {
   jarTakeoverListOf,
   withJarTakeovers,
   type KisJarTakeoverPlane,
 } from './kis-takeover-db-codecs.ts'
+import {
+  withZeroMutationPosts,
+  zeroMutationPostListOf,
+  type KisZeroMutationPostPlane,
+} from './kis-zero-mutation-post-codec.ts'
 
 /**
  * Why a rejected round has no replayable kernel input:
@@ -148,7 +153,7 @@ export interface RejectedRoundGap extends HostGapRound {
   readonly openClaims: readonly string[]
   /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
   readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
-  readonly custody: CapsuleCustody & KisJarTakeoverPlane
+  readonly custody: CapsuleCustody & KisJarTakeoverPlane & KisZeroMutationPostPlane
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]
 }
@@ -156,29 +161,39 @@ export interface RejectedRoundGap extends HostGapRound {
 /** A round the host rejected before any kernel oracle ran. */
 export const captureHostGapSnapshot = (
   round: HostGapRound,
-  meta: KisWriteCaptureMeta = {},
+  meta: KisReadbackCaptureMeta = {},
 ): KisHostGapSnapshotV1 =>
-  withJarTakeovers(sealRound('host_gap', round, meta, capturedCustodyOf(meta)), meta)
+  sealWithPlanes('host_gap', round, meta)
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
   round: HostGapRound,
-  meta: KisWriteCaptureMeta = {},
+  meta: KisReadbackCaptureMeta = {},
 ): KisHostGapSnapshotV1 =>
-  withJarTakeovers(sealRound('kernel_direct', round, meta, capturedCustodyOf(meta)), meta)
+  sealWithPlanes('kernel_direct', round, meta)
 
 /** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
-  meta: KisWriteCaptureMeta = {},
+  meta: KisReadbackCaptureMeta = {},
 ): KisHostGapSnapshotV1 =>
-  withJarTakeovers(sealRound('kernel_capsule_lost', round, meta, capturedCustodyOf(meta)), meta)
+  sealWithPlanes('kernel_capsule_lost', round, meta)
+
+/** One non-codec round under every plane its host attested. */
+function sealWithPlanes(
+  custody: NonCodecCustody,
+  round: HostGapRound,
+  meta: KisReadbackCaptureMeta,
+): KisHostGapSnapshotV1 {
+  const sealed = sealRound(custody, round, meta, capturedCustodyOf(meta))
+  return withZeroMutationPosts(withJarTakeovers(sealed, meta), meta)
+}
 
 function sealRound(
   custody: NonCodecCustody,
   round: HostGapRound,
-  meta: Pick<KisWriteCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
-  plane: Pick<KisSnapshotEnvelope, 'runGrantCustody' | 'jarTakeovers'>,
+  meta: Pick<KisReadbackCaptureMeta, 'opId' | 'failedStage' | 'personas'>,
+  plane: Pick<KisSnapshotEnvelope, 'runGrantCustody' | 'jarTakeovers' | 'zeroMutationPostReads'>,
 ): KisHostGapSnapshotV1 {
   const { oracle, reasonCode, reason, missingFact, facts, claims, canaries } = round
   return {
@@ -228,6 +243,8 @@ export function parseHostGapCapsule(
   // By shape here; the capsule reader resolves the cited exchanges once every fact passed its gate.
   const takeovers = jarTakeoverListOf(v.jarTakeovers)
   if (takeovers.kind === 'malformed') return null
+  const postReads = zeroMutationPostListOf(v.zeroMutationPostReads)
+  if (postReads.kind === 'malformed') return null
   const gap = sealRound(
     custody,
     { oracle, reasonCode, reason, missingFact, facts, claims, canaries },
@@ -235,6 +252,7 @@ export function parseHostGapCapsule(
     {
       ...(held.kind === 'recorded' ? { runGrantCustody: held.plane } : {}),
       ...(takeovers.kind === 'recorded' ? { jarTakeovers: takeovers.facts } : {}),
+      ...(postReads.kind === 'recorded' ? { zeroMutationPostReads: postReads.reads } : {}),
     },
   )
   return isDeepStrictEqual(gap, v) ? gap : null

@@ -3,7 +3,7 @@
  * (`prove-host-dispatch.ts`). Before the wire, {@link brokerHopPreWindow} runs the hop's host pre-probe arms inside the
  * DB bracket's pre-window (the write bracket's `s0PreControl` / `s1PreProbe`; the read bracket runs the arms first,
  * then opens the round's lease, the broker's seq cursor and `sPre`). The moment a `probe` hop lands,
- * {@link sealDbBracketOnProbeArrival} reads the write bracket's `s2PostProbe` and the read bracket's `sPost` (seam edge
+ * {@link sealDbBracketsOnArrival} reads the write bracket's `s2PostProbe` and the read bracket's `sPost` (seam edge
  * E8), so no later host send sits between the probe and its post-read.
  * A fork-dialed hop runs its arms and opens no bracket (`snapshotPortOn`: the lab DB port reads the live DB only).
  * Never branches on a route, table or column.
@@ -19,6 +19,7 @@ import {
 import type { HopDial, HopDialSource } from './prove-fork-universe.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { hostPreProbeLanes } from './prove-host-dispatch.ts'
+import { sealPostReadBracket, type PostReadBracket } from './prove-post-read-bracket.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
 import type { HopPlantProvenance } from './prove-quiet-window.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -47,14 +48,17 @@ export async function brokerHopPreWindow(
 
 /**
  * E8: a landed `probe` hop, or (P27-KU1) the untagged write that opened the round's write bracket on itself, seals the
- * open DB bracket's post-probe read at once (every other hop reads nothing).
+ * open DB bracket's post-probe read at once. An explicit `POST` observation closes its own bracket (`postRead`); every
+ * other hop reads nothing.
  */
-export async function sealDbBracketOnProbeArrival(
+export async function sealDbBracketsOnArrival(
   core: ProveHostCore,
   state: RoundState,
   prepared: Pick<PreparedExchange, 'hopRole' | 'signal' | 'dbPreWindow'>,
   recorded: RecordedProveExchange,
+  postRead: PostReadBracket,
 ): Promise<void> {
+  await sealPostReadBracket(core, state, postRead, recorded, prepared.signal)
   if (prepared.hopRole === 'probe' || prepared.dbPreWindow === 'opened_on_hop')
     await captureRoundDbSnapshot(core, state, 's2PostProbe', prepared.signal)
   if (prepared.hopRole !== 'probe') return

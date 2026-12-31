@@ -45,6 +45,10 @@ import {
   type KernelInputSnapshotV1,
   type KisFact,
 } from '../replay/kernel-input-snapshot.ts'
+import {
+  attestsPostRead,
+  type KisZeroMutationPostPlane,
+} from '../replay/kis-zero-mutation-post-codec.ts'
 import { clockOf } from './counterparty-witness.ts'
 import { comparableReadWith, ranOnForeignFork } from './fork-universe-scope.ts'
 import { completeBinaryOf } from './opaque-mint-carrier.ts'
@@ -79,18 +83,60 @@ import {
 } from './wire-facts.ts'
 
 /**
+ * A `POST` the host saw change nothing: every database of its fork had one digest right before and right after it. The
+ * wire codec still reads it as a write; only this sealed fact makes it a read.
+ */
+export const isZeroMutationPostRead = (
+  { zeroMutationPostReads = [] }: KisZeroMutationPostPlane,
+  f: KisFact,
+): boolean => zeroMutationPostReads.some(read => attestsPostRead(read, f))
+
+/** `f` changed no state: a read by its protocol, or one the host attested. */
+const isStateRead = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  decodedRequestOf(f).isReadOperation || isZeroMutationPostRead(snapshot, f)
+
+/**
  * What one read asked, as a key: two reads share it only when they show the same view of the same state to one
- * principal (path and query; on a multiplexed endpoint the operation, its arguments and its document, never a request
- * id). `null`: the request cannot be decoded in full.
+ * principal (path and query, and the whole body of a `POST`; on a multiplexed endpoint the operation, its arguments and
+ * its document, never a request id). `null`: the request cannot be decoded in full.
  */
 function readTargetOf(f: KisFact): string | null {
   const decoded = decodedRequestOf(f)
   const base = [f.actorPersona, f.method, f.path]
-  if (decoded.transport === 'rest') return JSON.stringify([...base, f.queryPairs ?? f.query ?? {}])
+  if (decoded.transport === 'rest') {
+    const asked = [...base, f.queryPairs ?? f.query ?? {}]
+    return f.method === 'POST' ? postTargetOf(f, decoded, asked) : JSON.stringify(asked)
+  }
   const args = objectArgsOf(f, decoded)
   const documents = decoded.transport === 'graphql' ? graphqlDocumentsOf(f) : []
   if (args === null || documents === null) return null
   return stableCanonicalJson([...base, decoded.opId, args, documents])
+}
+
+/** The key of a REST `POST` read: what it `asked` by path and query, with its body. `null`: a body no key can hold whole. */
+function postTargetOf(
+  f: KisFact,
+  decoded: Extract<DecodedRequest, { readonly transport: 'rest' }>,
+  asked: readonly unknown[],
+): string | null {
+  const { bodyRead } = decoded
+  switch (bodyRead.kind) {
+    case 'none':
+      return stableCanonicalJson([...asked, bodyRead.kind])
+    case 'fields':
+    case 'document': {
+      // A repeated key keeps one of its values alone, and a body parsed before it was recorded may have lost one.
+      const { kind } = wireBodyOf(f.requestBody)
+      if (kind === 'json_duplicate_key' || kind === 'pre_parsed_lossy') return null
+      // The arguments keep every numeral by its wire text, and hold a document whole.
+      const args = objectArgsOf(f, decoded)
+      return args === null ? null : stableCanonicalJson([...asked, bodyRead.kind, args])
+    }
+    case 'unread':
+      return null
+    default:
+      return assertNever(bodyRead, 'RestBodyRead')
+  }
 }
 
 /** The concrete ids a path names, each with its position; its query names none. */
@@ -245,7 +291,7 @@ function isHeldByActedContainer(
       inRound(w) &&
       w.origin === probe.origin &&
       comparableReadWith(probe, w) &&
-      !decodedRequestOf(w).isReadOperation &&
+      !isStateRead(snapshot, w) &&
       outcomeIsOk(foldStatus(w.status)) &&
       precedes(w, probe) &&
       containerPathOf(w) === container &&
@@ -524,7 +570,7 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
       f.origin === probe.origin &&
       inRound(f) &&
       comparableReadWith(probe, f) &&
-      decodedRequestOf(f).isReadOperation &&
+      isStateRead(snapshot, f) &&
       !isAnonymousKisFact(snapshot, f),
   )
   const writes = snapshot.facts.filter(
@@ -532,7 +578,7 @@ export function readWindowsOf(snapshot: KernelInputSnapshotV1, probe: KisFact): 
       f !== probe &&
       f.origin === probe.origin &&
       statusMayHaveLanded(f.status) &&
-      !decodedRequestOf(f).isReadOperation &&
+      !isStateRead(snapshot, f) &&
       !isBouncedControl(snapshot, f, probe) &&
       // Every read kept above shares the probe's universe, so a write foreign to the probe is foreign to them all.
       !ranOnForeignFork(f, [probe]) &&
@@ -607,7 +653,7 @@ function quietAppendOf(
       f !== probe &&
       f.origin === probe.origin &&
       !ranOnForeignFork(f, [probe]) &&
-      !decodedRequestOf(f).isReadOperation,
+      !isStateRead(snapshot, f),
   )
   const quiet = (first: KisFact, last: KisFact): boolean =>
     writes.every(w => precedes(w, first) || precedes(last, w))
