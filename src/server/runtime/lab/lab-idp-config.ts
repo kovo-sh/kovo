@@ -26,7 +26,16 @@ export type LabIdpAccount = z.infer<typeof accountSchema>
 const providerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('google'), client }),
   z.strictObject({ kind: z.literal('microsoft'), client, tenantId: z.uuid() }),
-  z.strictObject({ kind: z.literal('oidc'), client }),
+  z.strictObject({
+    kind: z.literal('oidc'),
+    client,
+    /**
+     * `signIn.oidc.audience` and `.scopes`, absent when the lab file sets neither: a lab booted before they existed reads
+     * this config back from the shared state file, and refuses a key it does not know.
+     */
+    audience: z.array(z.string().min(1)).optional(),
+    scopes: z.array(z.string().min(1)).optional(),
+  }),
 ])
 export type LabIdpProviderConfig = z.infer<typeof providerSchema>
 /** A provider answering on a vendor's real hosts; the plain `oidc` one answers on the lab's own issuer. */
