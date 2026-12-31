@@ -26,7 +26,7 @@ node scripts/kovo-dispatch.mjs --stream <slug> --model neon-low|neon-medium|neon
 
 - **Effort per alias:** `neon-low|neon-medium|neon|neon-xhigh` = `gemini-4-neon` at `low|medium|high|xhigh`; `carbon` = `gemini-4-carbon` `high`; any `gemini-*` ID passes through at `high`.
 - **Claude-hosted agent-docs delegation:** Neon `implement` `--dag` jobs per [`agent-docs-authorship.md`](agent-docs-authorship.md).
-- **`agy` execution:** `agy … --print=<prompt>` (`research`: default mode + read-only `--settings`; `ops`/`implement`/`review`: `--mode auto --dangerously-skip-permissions`), placed by `scripts/lib/agy-node-registry.mts` (session pin → signed-in remote node with most Gemini quota → local); no Claude quota lane; Claude-only `--effort` is rejected.
+- **`agy` execution:** `agy … --print=<prompt>` (`research`: default mode + read-only `--settings`; `ops`/`implement`/`review`: `--mode auto --dangerously-skip-permissions`), placed by `scripts/lib/agy-node-registry.mts` (a pinned session waits only for its own node; a new one waits for every signed-in remote node whose account keeps its quota buffer, and the first with room takes it, in machine order, then quota order; the pin is written only then; local when no remote node qualifies); no Claude quota lane; Claude-only `--effort` is rejected.
 - **Mode rules & implement guardrail:** see [`gemini-workers.md`](gemini-workers.md).
 
 ## Rush / fast-lane (operator in a rush or pushing for speed)

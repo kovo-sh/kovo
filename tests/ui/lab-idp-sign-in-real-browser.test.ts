@@ -1,12 +1,13 @@
 /**
  * UI tier (real Chromium): the production sign-in browser signs personas in to a loopback app whose only sign-in is
- * Google, Microsoft or the lab's own OpenID Connect issuer (plain HTTP). The app sends the browser to the provider's name, the lab gate and the vendor relay bring it to
+ * Google, Microsoft, an Auth0 tenant or the lab's own OpenID Connect issuer (plain HTTP). The app sends the browser to the provider's name, the lab gate and the vendor relay bring it to
  * Kovo's fake provider, the browser proves the persona there without sending its password, and the app's own server
- * exchanges the code through the same gate and links the account by email.
+ * exchanges the code through the same gate and links the account by email. No request holds a persona's password.
  */
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { subscribe, unsubscribe } from 'node:diagnostics_channel'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -24,8 +25,11 @@ import {
 import { registerLabVendorRoutes } from '../../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona } from '../../src/server/boundary/custody/vault.ts'
 import { Store } from '../../src/server/store.ts'
+import { labIdpProof } from '../../src/server/core/auth/lab-idp-challenge.ts'
+import { ACCOUNT, LANDED, signInAt } from '../helpers/form-login-driver.ts'
 import { postForm, startIdpLab } from '../helpers/lab-idp-lab.ts'
 import type { IdpLab } from '../helpers/lab-idp-lab.ts'
+import { formPostIdp, signInFlowApp } from '../helpers/sign-in-flow-app.ts'
 import { withEnv } from '../helpers/with-env.ts'
 
 const ADA = { email: 'ada@app-a.test', password: 'real-idp-pass-ada-7c1' }
@@ -40,6 +44,8 @@ const chromiumGap = await launchDefaultChromium(undefined, {
   (error: unknown) => `no Playwright Chromium on this node: ${String(error)}`,
 )
 
+const AUTH0_DOMAIN = 'app-a.eu.auth0.com'
+const VERIFIER = 'a-code-verifier-of-the-app-that-is-long-enough'
 const PROVIDERS = {
   google: {
     authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
@@ -59,6 +65,13 @@ const PROVIDERS = {
     profile: `${LAB_OIDC_ISSUER}/userinfo`,
     email: 'email',
   },
+  // As such an app does it: every address follows from its `AUTH0_DOMAIN`.
+  auth0: {
+    authorize: `https://${AUTH0_DOMAIN}/authorize`,
+    token: `https://${AUTH0_DOMAIN}/oauth/token`,
+    profile: `https://${AUTH0_DOMAIN}/userinfo`,
+    email: 'email',
+  },
 } as const
 type Provider = keyof typeof PROVIDERS
 
@@ -73,7 +86,10 @@ async function startApp(t: TestContext) {
   let lab: IdpLab | null = null
   const signedIn: string[] = []
   const landingWrites: string[] = []
-  const clientOf = (kind: Provider) => lab!.config.providers.find(p => p.kind === kind)!.client
+  const clientOf = (kind: Provider) =>
+    kind === 'auth0'
+      ? lab!.auth0!.clients[0]!
+      : lab!.config.providers.find(p => p.kind === kind)!.client
   const answer = async (req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = new URL(req.url ?? '/', origin)
     const [, area, name] = url.pathname.split('/')
@@ -89,7 +105,7 @@ async function startApp(t: TestContext) {
       const user = /sid=user-([^;]+)-0123456789abcdef/.exec(String(req.headers.cookie ?? ''))?.[1]
       return html(user === undefined ? 401 : 200, `<p>${user ?? 'signed out'}</p>${LANDING_WRITE}`)
     }
-    if (name !== 'google' && name !== 'microsoft' && name !== 'oidc')
+    if (name !== 'google' && name !== 'microsoft' && name !== 'oidc' && name !== 'auth0')
       return html(404, '<p>not found</p>')
     const provider = PROVIDERS[name]
     const redirectUri = `${origin}/callback/${name}`
@@ -107,6 +123,8 @@ async function startApp(t: TestContext) {
         response_type: 'code',
         scope: 'openid email profile',
         state: 'st-1',
+        code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'),
+        code_challenge_method: 'S256',
       })
       return res.writeHead(302, { location: `${provider.authorize}?${query}` }).end()
     }
@@ -115,7 +133,8 @@ async function startApp(t: TestContext) {
       code: url.searchParams.get('code') ?? '',
       redirect_uri: redirectUri,
       client_id: client.clientId,
-      client_secret: client.clientSecret,
+      client_secret: client.clientSecret ?? '',
+      code_verifier: VERIFIER,
     })
     if (tokens.status !== 200) return html(502, '<p>sign-in failed</p>')
     const { access_token: bearer } = JSON.parse(tokens.body) as { access_token: string }
@@ -143,8 +162,22 @@ async function startApp(t: TestContext) {
   return { origin, signedIn, landingWrites, serve: (started: IdpLab) => (lab = started) }
 }
 
-test('personas sign in to the app through Google, Microsoft and the lab issuer on the lab fake', async t => {
+/** Every byte of every request that reaches the app or the provider: both are servers of this process. */
+function recordRequests(t: TestContext): () => string {
+  const seen: string[] = []
+  const onRequest = (message: unknown): void => {
+    const { request } = message as { request: http.IncomingMessage }
+    seen.push(`${request.method} ${request.url} ${request.rawHeaders.join('\n')}`)
+    request.on('data', chunk => seen.push(String(chunk)))
+  }
+  subscribe('http.server.request.start', onRequest)
+  t.after(() => unsubscribe('http.server.request.start', onRequest))
+  return () => seen.join('\n')
+}
+
+test('personas sign in to the app through Google, Microsoft, Auth0 and the lab issuer on the lab fake', async t => {
   if (chromiumGap !== null) return t.skip(chromiumGap)
+  const requests = recordRequests(t)
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-idp-ui-'))
@@ -160,6 +193,10 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
       google: { redirectUris: ['/callback/google'] },
       microsoft: { redirectUris: ['/callback/microsoft'] },
       oidc: { redirectUris: ['/callback/oidc'] },
+      auth0: {
+        domain: AUTH0_DOMAIN,
+        clients: [{ name: 'web', redirectUris: ['/callback/auth0'] }],
+      },
       accounts: [ADA, MALLORY],
     },
     [app.origin],
@@ -203,12 +240,18 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
   await signIn('ada', '/start/google', ADA)
   await signIn('mallory', '/login/microsoft', MALLORY)
   await signIn('ada-oidc', '/login/oidc', ADA)
+  await signIn('ada-auth0', '/start/auth0', ADA)
+  await signIn('mallory-auth0', '/login/auth0', MALLORY)
   assert.deepEqual(app.signedIn, [
     `google ${ADA.email}`,
     `microsoft ${MALLORY.email}`,
     `oidc ${ADA.email}`,
+    `auth0 ${ADA.email}`,
+    `auth0 ${MALLORY.email}`,
   ])
   assert.deepEqual(app.landingWrites, [
+    'GET /seen?refused',
+    'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
     'GET /seen?refused',
@@ -216,11 +259,76 @@ test('personas sign in to the app through Google, Microsoft and the lab issuer o
 
   await assert.rejects(
     signIn('impostor', '/start/google', { email: ADA.email, password: MALLORY.password }),
-    /no account ada@app-a\.test with this password/,
+    /no account ada@app-a\.test with this password.* under `signIn\.accounts`/,
   )
   await assert.rejects(
     signIn('impostor-oidc', '/start/oidc', { email: ADA.email, password: MALLORY.password }),
     /no account ada@app-a\.test with this password/,
   )
-  assert.equal(app.signedIn.length, 3, 'nobody else was signed in')
+  assert.equal(app.signedIn.length, 5, 'nobody else was signed in')
+  const got = requests()
+  assert.ok(got.includes(`account=${encodeURIComponent(ADA.email)}&proof=`), 'the sign-in forms')
+  for (const { password } of [ADA, MALLORY]) assert.ok(!got.includes(password), 'no password')
+})
+
+/** The host of the page in {@link signInWithRoutes}, and another one. */
+const [PAGE_HOST, OTHER_HOST] = ['idp.example.test', 'auth.example.test']
+
+/**
+ * One sign-in to an app that sends the browser to the same page and fields each time, on `PAGE_HOST`, in a lab whose routes
+ * give each host of `vendors` to that vendor. `accepts`: the page takes the account.
+ */
+async function signInWithRoutes(t: TestContext, vendors: Record<string, string>, accepts = true) {
+  const idp = await formPostIdp(t, origin =>
+    accepts
+      ? { status: 302, headers: { location: `${origin}/callback?code=c-1` } }
+      : { status: 401, body: '<p>No account</p>' },
+  )
+  assert.equal(new URL(idp.signInUrl).hostname, PAGE_HOST)
+  const app = await signInFlowApp(t, {
+    'GET /login': { status: 302, headers: { location: idp.signInUrl } },
+    'GET /callback': LANDED,
+  })
+  idp.returnTo(app.origin)
+  assert.ok(idp.routes.kind === 'gate')
+  const hosts = Object.entries(vendors).map(([host, vendor]) => ({ host, vendor, label: vendor }))
+  const vendorRoutes = { ...idp.routes, hosts }
+  const ended = await signInAt(app.origin, { vendorRoutes, timeoutMs: 2_000 })
+  const requests = [...idp.arrived, ...app.arrived].map(text => Buffer.from(text))
+  const holding = (text: string) => requests.filter(bytes => bytes.includes(text)).length
+  const written = Buffer.from(ACCOUNT.password)
+  const asked = { origin: `https://${PAGE_HOST}`, request: 'r-1' }
+  const forms = (['utf8', 'base64', 'base64url', 'hex'] as const).map(e => written.toString(e))
+  return {
+    ended,
+    reached: idp.arrived.length,
+    proofs: holding(labIdpProof(ACCOUNT.password, asked, ACCOUNT.email)),
+    passwords: forms.reduce((sum, form) => sum + holding(form), 0),
+  }
+}
+
+test("a proof goes only to a listed vendor's page on its own host, and the password to none", async t => {
+  if (chromiumGap !== null) return t.skip(chromiumGap)
+  const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
+  t.after(() => env[Symbol.dispose]())
+  for (const vendor of ['mock-idp', 'workos']) {
+    const { ended, proofs, passwords } = await signInWithRoutes(t, { [PAGE_HOST]: vendor })
+    assert.ok(!(ended instanceof Error), `${vendor}: ${String(ended)}`)
+    assert.deepEqual({ proofs, passwords }, { proofs: 1, passwords: 0 }, vendor)
+  }
+  for (const [what, vendors, isServed] of [
+    ['a vendor that is not listed', { [PAGE_HOST]: 'vendor-a' }, true],
+    ['beside a listed one', { [PAGE_HOST]: 'vendor-a', [OTHER_HOST]: 'workos' }, true],
+    ['a host that is no route', { [OTHER_HOST]: 'workos' }, false],
+  ] as const) {
+    const { ended, reached, proofs, passwords } = await signInWithRoutes(t, vendors)
+    assert.ok(ended instanceof Error, what)
+    assert.equal(reached > 0, isServed, `${what}: the page was shown`)
+    assert.deepEqual({ proofs, passwords }, { proofs: 0, passwords: 0 }, what)
+  }
+  const { ended } = await signInWithRoutes(t, { [PAGE_HOST]: 'workos' }, false)
+  assert.match(
+    String(ended),
+    /no account alice@lab\.test .* under `workos\.accounts` in \.kovo\/lab\.json/,
+  )
 })

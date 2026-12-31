@@ -96,6 +96,7 @@ export function sanitizeBodyText(
   if (!isJson && isFormBody(declared, text)) return redactFormText(text, seal)
   return seal.rewrite({ kind: 'body', declared: JSON.stringify(declared) }, text, own => {
     const sealed = sealDeclaredFields(text, declared, own)
+    // Every token the scrub would cut out behind a label is sealed by now (`labelledTokensOf`), so it stays comparable.
     // A sealed member holds no credential byte: kept whole, `redact()` cannot cut its name and break the document.
     return own.redact(sealed, isJson ? jsonStringMembers(sealed, isKisCredentialKey) : [])
   })

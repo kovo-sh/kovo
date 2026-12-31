@@ -458,6 +458,8 @@ export interface OpenedExploreRound {
   readonly clock: ProveRoundClock
   readonly scope: VmRejectionScope
   readonly roundAbort: AbortController
+  /** Read what the pages the script left open show (never rejects; bounded per page), before `roundAbort` closes them. */
+  readonly readOpenPages: () => Promise<void>
   readonly deferred: Array<() => unknown>
   /** The round's `afterEach` cleanup failures (filled by its cleanup phase). */
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
@@ -613,6 +615,7 @@ export async function runExploreRound(
         ? timedOut(err)
         : failed(err, deps.errorClassOf(err), deps.reasonCodeOf(err))
   } finally {
+    await round.readOpenPages()
     round.roundAbort.abort(new Error('explore script phase ended'))
   }
   let settled: SettledRead

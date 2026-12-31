@@ -125,8 +125,11 @@ export function projectReportFindingsView(ctx: ReportExportContext) {
   const hydratedFindings = body.findings.map(item => {
     const row = findingRowsById.get(item.id)
     const decoded = row ? FindingCodec.fromRow(row) : undefined
+    const securityPolicyDisclaimer =
+      item.securityPolicyDisclaimer ?? decoded?.securityPolicyDisclaimer
     return {
       ...item,
+      ...(securityPolicyDisclaimer ? { securityPolicyDisclaimer } : {}),
       verificationTier: item.verificationTier ?? row?.verificationTier ?? undefined,
       verificationStatus: decoded?.verificationStatus ?? row?.verificationClass ?? undefined,
       provenance: decoded?.provenance ?? row?.provenance ?? undefined,

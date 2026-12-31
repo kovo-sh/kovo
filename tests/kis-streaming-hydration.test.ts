@@ -368,6 +368,7 @@ test('3. the Judged pass hydrates only its leads snapshots (zero reads for an un
           method: 'post',
           pathTemplate: '/api/orgs/{id}/api-keys/rotate',
           operationKey: 'POST /api/orgs/:id/api-keys/rotate',
+          vulnClass: 'access_control',
           kisSnapshotId: 'kis-lead',
           evidence: {},
         },

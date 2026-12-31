@@ -7,7 +7,7 @@
 // the agent lists it in `unmapped`, and the envelope reports it as untested. Migrations are read from the app's
 // `supabase` folder, seed files from there or from the repo's `.kovo` folder, schema files and mail templates from anywhere in
 // the repo. They are only named here; they run inside the lab.
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { readSeed } from './lab-emulate.mjs'
 import { entryOrigin } from './lab-entry.mjs'
@@ -15,7 +15,7 @@ import { SUPABASE_PROVIDERS } from './lab-idp.mjs'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
 import { readEmailTemplates } from './lab-supabase-mail.mjs'
-import { nearestVersions } from './lab-supabase-migrations.mjs'
+import { nearestVersions, setsUpRealtime } from './lab-supabase-migrations.mjs'
 import { containment, repoFile } from './path-containment.mjs'
 
 /**
@@ -167,11 +167,26 @@ const LAB_FOLDER = '.kovo'
 const SEED_FILE = /^[A-Za-z0-9_][A-Za-z0-9_./-]*\.sql$/
 const SEED_FOLDERS = "the supabase folder or the repo's .kovo folder"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-/** Parts of a hosted Supabase project the lab does not run. */
-const NOT_RUN = Object.freeze(['storage-image-transformation', 'realtime', 'edge-functions'])
+/** The CLI's own rule for an Edge Function's name, which is its folder's; `_shared` is none. */
+const FUNCTION_NAME = /^[A-Za-z][A-Za-z0-9_-]*$/
 
 const isFile = path => existsSync(path) && statSync(path).isFile()
 const isFolder = path => existsSync(path) && statSync(path).isDirectory()
+
+/**
+ * The parts of Supabase the lab does not run that the app's `supabase` folder and schema files show it uses. The app's code can use them
+ * without a trace there, which Kovo does not read: the guide lists what no lab has.
+ * @param {string} root the folder, on the host @param {string[]} sqlFiles every SQL file that makes the schema, on the host
+ */
+function shownNotRun(root, sqlFiles) {
+  const functions = join(root, 'functions')
+  const hasFunction = isFolder(functions) &&
+    readdirSync(functions, { withFileTypes: true }).some(entry => entry.isDirectory() && FUNCTION_NAME.test(entry.name))
+  return [
+    ...(sqlFiles.filter(isFile).some(file => setsUpRealtime(readFileSync(file, 'utf8'))) ? ['realtime'] : []),
+    ...(hasFunction ? ['edge-functions'] : []),
+  ]
+}
 
 /** Every leaf of one of the block's {@link SECTIONS}, by dotted path; a handled path is one leaf. */
 function leaves(value, path, known) {
@@ -298,7 +313,7 @@ export function readLabSupabase(repo, signIn, alias) {
     kind: 'on', block, url: supabaseOrigin(alias), alias, postgres, folder, schemaFiles: sql.schemaFiles, migrations: sql.migrations,
     skipped: sql.skipped, seeds: sql.seeds, templates: mails.templates,
     settings, env, signing, redirectPaths, adminEmail, external, hooks, accounts: accounts.accounts, buckets: buckets.buckets,
-    untested: [...new Set([...NOT_RUN, ...unmapped, ...sql.untested])], notes: sql.notes,
+    untested: [...new Set([...unmapped, ...sql.untested])], notes: sql.notes,
   }
 }
 
@@ -486,6 +501,7 @@ function readSql(repo, dir, { schemaFiles, migrationsAfter, seed, skipMigrations
   const skipped = due.filter(m => skip.includes(m.version))
   const count = `${files.length} file${files.length === 1 ? '' : 's'}`
   const untested = [
+    ...shownNotRun(root, [...files.map(f => join(from, f)), ...schema.files.map(f => join(repo, f))]),
     ...(unrun && files.length > 0
       ? [
         `the migrations folder (${count}, the last ${files.at(-1)}), as supabase.schemaFiles makes the schema: a migration ` +

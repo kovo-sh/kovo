@@ -4,6 +4,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { SERVER_FN_PREFIX } from '../../src/server/app/rbac.ts'
 import { openTeamRequest, teamRequestActor } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { TeamAuthOptions, TeamRequest } from '../../src/server/app/rpc/pro-license-team.ts'
 import type { Store } from '../../src/server/store.ts'
@@ -24,7 +25,9 @@ const POLL_PATH = '/_kovo/auth/team/poll'
 interface AdmitInput {
   readonly req: IncomingMessage
   readonly res: ServerResponse
+  /** `path` and `decodable` come from `readRequestPath`. */
   readonly path: URL
+  readonly decodable: boolean
   readonly method: string
   readonly origin: string
   readonly store: Store
@@ -62,7 +65,7 @@ export function teamAdmitsWithoutLocalSession(input: Omit<AdmitInput, 'res' | 'o
 }
 
 export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
-  const { req, res, path, method, origin, store, options } = input
+  const { req, res, path, decodable, method, origin, store, options } = input
   // The sign-in page's own calls are the device flow, whatever their path.
   if (isSignInCall(path.pathname)) {
     await handleSignInCall(input)
@@ -73,15 +76,16 @@ export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
     options,
     method,
     pathname: path.pathname,
+    decodable,
     origin,
     cookieHeader: req.headers.cookie,
   })
   if (request.denial === null) return { kind: 'admitted', request }
 
   req.resume()
-  const status = request.actor.kind === 'anonymous' ? 401 : 403
+  const { status, message } = request.denial
   // TanStack Start turns a plain-text error response into the message the page shows.
-  if (path.pathname.startsWith('/_serverFn/')) reject(res, status, request.denial)
+  if (status === 400 || path.pathname.startsWith(SERVER_FN_PREFIX)) reject(res, status, message)
   else if (status === 401 && method === 'GET' && !shouldReturnJsonAuthError(path.pathname)) {
     // Member cookies issued before they became SameSite=Lax are Strict and last 30 days. The browser withholds those on a
     // link from another site, so reload from Kovo's own origin before asking anyone to sign in.
@@ -89,20 +93,21 @@ export async function admitTeamRequest(input: AdmitInput): Promise<Admission> {
     else sendSameOriginHop(res, path, origin)
   } else
     sendJson(res, status, {
-      error: request.denial,
+      error: message,
       code: status === 401 ? 'SIGN_IN_REQUIRED' : 'ROLE_FORBIDDEN',
     })
   return { kind: 'handled' }
 }
 
 async function handleSignInCall(input: AdmitInput): Promise<void> {
-  const { req, res, path, method, origin, store, options } = input
+  const { req, res, path, decodable, method, origin, store, options } = input
   if (method !== 'POST') return reject(res, 405, 'Method not allowed.')
   const { actor, signIn, cookies } = openTeamRequest({
     store,
     options,
     method: 'GET',
     pathname: path.pathname,
+    decodable,
     origin,
     cookieHeader: req.headers.cookie,
   })

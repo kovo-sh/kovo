@@ -116,6 +116,7 @@ function openRound() {
       clock: new ProveRoundClock(liveHostRuntime),
       scope: openVmRejectionScope(vmContext),
       roundAbort: new AbortController(),
+      readOpenPages: async () => undefined,
       deferred: [],
       cleanupWarnings: [],
       notes: new Map(),

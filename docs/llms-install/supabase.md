@@ -74,6 +74,12 @@ List every other setting the app turns on in `unmapped`, by its `config.toml` na
 without it and Kovo reports it as untested: tell the user. **Not in the lab yet:** Realtime, Edge Functions, Storage image
 transformations, bucket files (`objects_path`) and HTTP Auth hooks.
 
+Kovo reads the `supabase` folder and the schema files, not the app's code. So the ready message names Realtime only when the SQL sets it
+up, and Edge Functions only when `functions/` has one. **Look in the app's code for the rest:** `.channel(` is Realtime,
+`functions.invoke(` an Edge Function, and `transform:` in a Storage call an image transformation. List each one it uses under
+`notCovered` in `.kovo/lab.json` (see "Name what the lab does not have" in the lab-file page), and tell the user. Do not mention a part
+that the app does not use.
+
 ## Point the app at it
 
 Tell Kovo which service and port the app is before the first boot (see "The app's own public URL" in the lab-file page):

@@ -2,6 +2,8 @@
  * The recorded outcome of a persona's last sign-in check (`PersonaSignInCheck`): account coverage counts only accounts
  * whose last check was `ok`, whichever client (CLI or dashboard) ran it.
  */
+import { join } from 'node:path'
+import { kovoCredentialsDir } from '../../core/config/kovo-paths.ts'
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
   isPrintablePath,
@@ -11,6 +13,8 @@ import {
 } from '../../../domain.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import type { PersonaRow } from '../../core/ports/storage-boundary-ports.ts'
+import { dropMintedSession, sessionPathOf } from './session-snapshot-store.ts'
+import { sessionFileStamp } from './vault-credential-files.ts'
 import { collectProjectScopeAnchorOrigins } from './vault-scope-anchors.ts'
 
 export type { PersonaCheckRequest } from '../../../domain.ts'
@@ -157,6 +161,34 @@ export function forgetUndecidedChecks(storage: Store, projectId: string): void {
     const { undecided: _settled, ...check } = signInCheck
     recordPersonaSignInCheck(storage, projectId, id, check)
   }
+}
+
+/**
+ * `kovo lab down` deleted the lab's data, and with it every session at the app: forget those Kovo holds for the project's
+ * accounts, and what their last sign-in checks said. A token can still pass, since the lab keeps its signing key, but its
+ * renewal would fail in the middle of a scan. The accounts, their passwords and the request a check sends stay.
+ */
+export function forgetLabSignIns(
+  storage: Store,
+  input: { readonly requestId: string; readonly projectId: string },
+): { id: string; sessions: number } {
+  return storage.operate(input, () => {
+    const project = storage.project(input.projectId)
+    if (project.environment !== 'local-lab')
+      throw new Error('Only the sessions of a local-lab project go with the data of its lab.')
+    let sessions = 0
+    for (const { id, credentialId } of storage.boundaryRows.listProjectPersonaRows(project.id)) {
+      const credentialPath = join(kovoCredentialsDir(storage.directory), credentialId)
+      if (sessionFileStamp(sessionPathOf(credentialPath)) !== null) sessions += 1
+      dropMintedSession(credentialPath)
+      storage.boundaryRows.updateProjectPersona(project.id, id, { signInCheck: null })
+    }
+    storage.event(null, 'project.lab_sessions_forgotten', "Sessions went with the lab's data.", {
+      projectId: project.id,
+      sessions,
+    })
+    return { id: project.id, sessions }
+  })
 }
 
 /**

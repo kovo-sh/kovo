@@ -530,10 +530,51 @@ describe('the lab file', () => {
     assert.deepEqual(from['auth.email.confirm'], ['hosted-default', true])
     assert.deepEqual(from['postgres'], ['cli-default', 17])
     assert.equal(report.url, URL_)
-    for (const left of ['storage-image-transformation', 'realtime', 'auth.sms.twilio']) {
-      assert.ok(report.untested.includes(left), left)
-      assert.ok(report.note.includes(left), left)
+    assert.deepEqual(report.untested, ['auth.sms.twilio'])
+    assert.match(
+      report.note,
+      /Not in the lab, so untested: auth\.sms\.twilio\. `kovo guide supabase`/,
+    )
+  })
+
+  test('names a part that no lab has only for an app whose supabase folder or schema files show it', t => {
+    const of = (files, more) => supabaseReports(lab(t, block(more), files).read())[0]
+    const sql = text => ({ ...MIGRATIONS, 'supabase/migrations/003_c.sql': text })
+    // The dump of any hosted project has the publication, and a comment uses nothing.
+    const dump =
+      'create publication supabase_realtime;\nalter publication "supabase_realtime" owner to "postgres";'
+    const own = 'create table realtime (id int); select realtime.id from realtime;'
+    const without = {
+      'supabase/functions/_shared/cors.ts': '',
+      'supabase/functions/deno.json': '{}',
+      ...sql(`${dump}\n${own}\n-- alter publication supabase_realtime add table notes;`),
     }
+    for (const files of [{}, MIGRATIONS, without]) {
+      const report = of(files)
+      assert.deepEqual(report.untested, [])
+      assert.doesNotMatch(report.note, /untested|realtime|edge|image/i)
+      assert.match(report.note, /\. `kovo guide supabase` lists what no lab has of Supabase$/)
+    }
+
+    for (const text of [
+      'alter publication supabase_realtime add table public.notes;',
+      'ALTER PUBLICATION "supabase_realtime" ADD TABLE ONLY "public"."notes";',
+      "do $$ begin execute 'x'; alter publication supabase_realtime add table notes; end $$;",
+      'create policy "in" on realtime.messages for select using (true);',
+      'create function f() returns trigger as $$ begin perform realtime.send(null, 1, 2); end $$;',
+    ]) {
+      const report = of(sql(text))
+      assert.deepEqual(report.untested, ['realtime'], text)
+      assert.match(report.note, /Not in the lab, so untested: realtime\. /)
+    }
+    // Also in a migration that the lab leaves out, and in a schema file.
+    const adds = 'alter publication supabase_realtime add table notes;'
+    const skipped = of(sql(adds), { skipMigrations: ['003'] })
+    assert.deepEqual(skipped.untested, ['realtime', 'skipped migration 003_c.sql'])
+    const file = of({ 'db/schema.sql': adds }, { schemaFiles: ['../db/schema.sql'] })
+    assert.deepEqual(file.untested, ['realtime'])
+    const calls = of({ ...MIGRATIONS, 'supabase/functions/send-mail/index.ts': '' })
+    assert.deepEqual(calls.untested, ['edge-functions'])
   })
 
   test('refuses what the lab cannot run, naming the fix', t => {

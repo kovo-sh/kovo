@@ -36,5 +36,5 @@ export function accountReadText(read) {
 export const accountReadFixes = (read, ctx, again, persona, others) =>
   (read?.kind === 'page'
     ? [{ text: 'Test with the request that named the account',
-      command: kovoCommand([...again, ...originArgs(read.origin, persona), ...verifyArgs(read)], ctx) }]
+      command: kovoCommand([...again, ...originArgs(read.origin, persona, read.kind), ...verifyArgs(read)], ctx) }]
     : others(read === null ? null : new URL(read.url).origin))

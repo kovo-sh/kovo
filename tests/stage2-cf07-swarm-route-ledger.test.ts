@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import { after, describe, test } from 'node:test'
 
 import { openBrowserScratchVisit } from '../src/server/boundary/browser/har-scratch-sink.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 import { proveDispositionOf } from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
 import type { WireAnomaly } from '../src/server/engine/coding-swarm/seam-surface-anomaly.ts'
@@ -114,13 +115,16 @@ function frame(
   body: string | null = null,
   contentType = 'application/json',
 ): WireTapCapturedFrame {
+  const url = `${TARGET}${path}`
+  const headers = new Map([['content-type', contentType]])
   return {
+    ...wireFrameOperationOf({ origin: TARGET, method, url, headers, body }),
     method,
-    url: `${TARGET}${path}`,
+    url,
     origin: TARGET,
     resourceType: 'fetch',
     persona: 'alice',
-    requestHeaders: new Map([['content-type', contentType]]),
+    requestHeaders: headers,
     requestBody: body,
     requestBodyTruncated: false,
     status: 200,

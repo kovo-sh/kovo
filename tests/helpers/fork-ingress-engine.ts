@@ -17,8 +17,9 @@ import type { DockerRunner } from '../../src/server/lab-proxy.ts'
 import { listenDisposableStream } from '../../src/server/runtime/disposable-handles.ts'
 import { LAB_FORK_SOCKET_FILE } from '../../src/server/runtime/lab/lab-proxy-relay.ts'
 import { LAUNCHED_FORK_FORMAT } from '../../src/server/runtime/lab/lab-fork-launch-pipeline.ts'
+import { FORK_OOB_PEER_FORMAT } from '../../src/server/runtime/lab/lab-fork-oob-peers.ts'
 import { assertSandboxRuleArgv } from '../../src/server/runtime/lab/sandbox-rule.ts'
-import { flagValues } from './pg-fork-server-engine.ts'
+import { flagValues, idOf } from './pg-fork-server-engine.ts'
 import { freezableEngine } from './whole-inspect.ts'
 
 /** What answers behind every fork's target address: a canned `200`, or an app listening on a host loopback port. */
@@ -136,6 +137,14 @@ export function withForkIngress(
       if (run === undefined) throw new Error(`No such container: ${args[5] ?? ''}`)
       return bootAnswer(run)
     }
+    if (args[0] === 'inspect' && args[4] === FORK_OOB_PEER_FORMAT)
+      return args
+        .slice(5)
+        .map(name => {
+          if (!launched.has(name)) throw new Error(`No such container: ${name}`)
+          return `${idOf(name)}\n`
+        })
+        .join('')
     if (args[0] === 'network' && (args.at(-1) ?? '').startsWith('kovo-lab-attachhold-')) {
       if (args[1] === 'create') holders.add(args.at(-1) ?? '')
       if (args[1] === 'rm') holders.delete(args.at(-1) ?? '')

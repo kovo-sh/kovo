@@ -348,6 +348,7 @@ class FrozenLab {
     const universe: LaunchedForkUniverse = {
       ...{ forkId, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
       containerName: `${forkId}-app`,
+      oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
       fsSentinel: { kind: 'not_armed' },
       statementJournal: { kind: 'unavailable', reason: 'gate_copy_has_no_engine' },
       witness: { kind: 'unavailable', reason: 'no_lab' },

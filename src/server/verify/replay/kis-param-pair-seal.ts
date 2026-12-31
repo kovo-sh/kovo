@@ -66,7 +66,7 @@ function redactParams(
   })
   // A sealed pair holds no credential byte: shielding it (before the canaries it may embed) keeps it from `redact()`.
   const text = `${shield.sealText(head)}${kept.join('&')}${shield.sealText(tail)}`
-  return shield.redact(sealedCredentialText(text), sealed)
+  return shield.redact(sealedCredentialText(text), sealed, 'cut')
 }
 
 /** A urlencoded body, secret-free and decodable exactly when it was. */

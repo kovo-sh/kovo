@@ -24,7 +24,7 @@ import { programFiles } from './lab-program-files.mjs'
 /**
  * @typedef {import('./lab-firebase-config.mjs').FirebaseOn} FirebaseOn
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {{ code: 'lab_firestore_empty', message: string }} FirestoreEmptyWarning
+ * @typedef {{ code: 'lab_firestore_empty' | 'lab_firestore_older', message: string }} FirestoreEmptyWarning
  */
 
 /** The variable that makes Google's libraries for servers ask an emulator, as `owner`. */
@@ -34,9 +34,7 @@ export const FIRESTORE_NOT_COVERED = Object.freeze([
   'Firestore: BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
 ])
 
-const PROGRAM = [
-  'lab-firestore', ...['answers', 'certificate', 'files', 'jwt', 'keys', 'read-message'].map(name => `lab-firebase/${name}.mjs`),
-]
+const PROGRAM = ['lab-firestore', 'lab-sign-in', 'lab-firebase/certificate.mjs', 'lab-firebase/keys.mjs']
 const FOLDER = 'firestore'
 const SETTINGS_FILE = `${FOLDER}/settings.json`
 const RULES_FILE = `${FOLDER}/app.rules`
@@ -126,8 +124,8 @@ export async function stopHalfFirestore(engine, project, override) {
 }
 
 /**
- * The warning that the lab's Firestore started without the data it had: nothing was saved for this project, or the emulator could not
- * read what was. A boot runs the lab's seeds, a restart does not.
+ * The warning that the lab's Firestore started without the data it had, or without the last of it: nothing was saved for this project,
+ * the emulator could not read what was, or the last save was cut off. A boot runs the lab's seeds, a restart does not.
  * @param {LabEngine} engine
  * @param {{ project: string, override: string, attempt: 'boot' | 'restart', before: import('./lab-boot-diagnostics.mjs').ContainerStops }}
  *   lab `before`: the lab's containers just before this start @returns {Promise<FirestoreEmptyWarning[]>}
@@ -144,6 +142,12 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
     return container.kind === 'found' ? emulatorStart(engine, container.id) : { kind: 'unknown' }
   }
   const start = await asked()
+  if (start.kind === 'loaded_older') {
+    const message =
+      `What was changed in the lab's Firestore since ${start.savedAt.toISOString()} is lost: saving it took longer than the lab had to ` +
+      'stop. The lab has the data of that time, from the last whole save.'
+    return [{ code: 'lab_firestore_older', message }]
+  }
   const isFirst = before.kind === 'known' && !before.rows.some(row => row.service === FIRESTORE_EMULATOR_SERVICE)
   const why = whyEmpty(start, isFirst)
   if (why === null) return []
@@ -154,13 +158,20 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
   return [{ code: 'lab_firestore_empty', message: `${why} ${holds}.` }]
 }
 
-/** @param {import('./lab-firestore-save.mjs').EmulatorStart} start @param {boolean} isFirst no emulator of this lab was there before */
+/**
+ * @param {Exclude<import('./lab-firestore-save.mjs').EmulatorStart, { kind: 'loaded_older' }>} start
+ * @param {boolean} isFirst no emulator of this lab was there before
+ */
 function whyEmpty(start, isFirst) {
   switch (start.kind) {
     case 'loaded':
       return null
     case 'empty':
       return isFirst ? null : "The lab's Firestore started empty: no data was saved for this `projectId`."
+    case 'empty_cut':
+      return (
+        "The lab's Firestore started empty: saving its data took longer than the lab had to stop, and there was no whole save before that."
+      )
     case 'unreadable':
       return (
         "The lab's Firestore started empty, because Google's emulator could not read the data that Kovo saved. Kovo keeps that data in " +

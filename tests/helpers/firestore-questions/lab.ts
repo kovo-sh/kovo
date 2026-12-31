@@ -29,6 +29,8 @@ export interface FirestorePlace {
   }
   /** The place's time, in seconds since 1970. */
   readonly now: () => number
+  /** So long a page waits for more once it has heard something, in milliseconds: a service far away takes longer. */
+  readonly quietMs: number
   /** Lets the place's time pass until this second: by waiting, or by moving its clock. */
   readonly passUntil: (second: number) => Promise<void>
 }

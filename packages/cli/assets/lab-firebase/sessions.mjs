@@ -2,7 +2,7 @@
 // nothing about it is stored: a session ends when its sign-in time lies before the user's `validSince`. Both are whole
 // seconds, as in the real service, so a sign-in within the second of the change counts as after it.
 import { Refusal } from './answers.mjs'
-import { signJwt } from './jwt.mjs'
+import { signJwt } from '../lab-sign-in/jwt.mjs'
 
 /**
  * @typedef {import('./store.mjs').User} User

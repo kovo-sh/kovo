@@ -194,7 +194,10 @@ export async function startIdpLab(t: TestContext, signIn: unknown, origins: stri
   const settings = labExtConfigSchema.parse(
     JSON.parse(environment.KOVO_LAB_EXT.replaceAll('$$', '$')),
   )
-  const config: LabIdpConfig = settings.signIn ?? assert.fail('the lab file turns sign-in on')
+  const all: LabIdpConfig = settings.signIn ?? assert.fail('the lab file turns sign-in on')
+  // Auth0's tenant has several clients, so it stands apart from the providers with one.
+  const config = { ...all, providers: all.providers.filter(p => p.kind !== 'auth0') }
+  const auth0 = all.providers.find(p => p.kind === 'auth0') ?? null
   const faked: HostRow[] = labIdpCli.signInRoutes(file)
   const issuers: HostRow[] = labIdpCli.labIssuerHosts(file)
   const vendorRoutes = [...faked, ...issuers]
@@ -234,6 +237,7 @@ export async function startIdpLab(t: TestContext, signIn: unknown, origins: stri
     ports: service.ports,
     plan,
     config,
+    auth0,
     routes,
     edge,
     ask: (href: string, init?: Parameters<typeof askThroughGate>[2]) =>
@@ -264,7 +268,7 @@ export async function signInAt(
   assert.notEqual(request, '', `expected the sign-in page, got ${page.href}`)
   return postForm(lab, page.href, {
     account: account.email,
-    proof: labIdpProof(account.password, request, account.email),
+    proof: labIdpProof(account.password, { origin: page.origin, request }, account.email),
   })
 }
 

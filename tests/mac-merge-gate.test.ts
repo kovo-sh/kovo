@@ -19,6 +19,7 @@ import {
   HEADS,
   MAC_HEAD,
   macGateRig,
+  SECONDS,
 } from './helpers/mac-gate-rig.ts'
 import {
   FILES,
@@ -78,12 +79,12 @@ const healthRows = (rig: Rig): string[] => {
 }
 
 describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
-  test('it proves its batches, from the short end: they run nowhere else and the gate passes', async t => {
+  test('it proves its batches, the longest it can take first: they run nowhere else and the gate passes', async t => {
     const rig = macGateRig(t)
     const g = await rig.gate(pool('mac-started'))
     green(g)
     const mac = ranOn(g.runs, MAC)
-    assert.deepEqual(mac.slice(0, 2), MAC_HEAD, 'the last queued batch is its first')
+    assert.deepEqual(mac.slice(0, 2), MAC_HEAD, 'the longest files that pay are its first')
     assert.deepEqual([...provenIn(g)].sort(), [...mac].sort())
     assert.deepEqual(share(g), { node: MAC, handed: mac.length, proven: mac.length, open: 0 })
     assert.equal(g.r.host, `sharded:${PRIMARY}+${LINUX}`, 'it is no shard of the gate')
@@ -242,17 +243,46 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.doesNotMatch(g.log, /MAC_/)
   }
 
-  test('a batch that touches the kernel lane, by its folder or by the manifest: none', async t => {
-    const rig = macGateRig(t)
+  test('a batch that touches the kernel lane, by its folder or by the manifest: its kernel tests stay on Linux', async t => {
     for (const file of ['src/server/kernel/a.ts', 'src/server/verdict.ts']) {
-      rig.batch({ [file]: 'export const a = 1\n' })
-      const g = await rig.gate({})
-      alone(g)
-      assert.match(
-        g.stderr,
-        new RegExp(`TESTS_ONLY_GATE_SKIPPED reason=kernel_branch files=${file}`),
-      )
+      const rig = macGateRig(t)
+      const from = (path: string) => `import { a } from '${path}'\nexport const b = a\n`
+      rig.batch({
+        [file]: 'export const a = 1\n',
+        'tests/helper.ts': from(`../${file}`),
+        [FILES[9]!]: from(`../${file}`),
+        [FILES[7]!]: from('./helper.ts'),
+        // Nobody can tell what this one loads.
+        [FILES[6]!]: "const name = process.argv[2] ?? ''\nawait import(name)\n",
+      })
+      const g = await rig.gate(pool('mac-gone'))
+      green(g)
+      const mac = ranOn(g.runs, MAC)
+      assert.deepEqual(mac.slice(0, 2), [FILES[8], FILES[5]], 'ordinary files still go there')
+      for (const i of [6, 7, 9]) assert.ok(!mac.includes(FILES[i]!), `f${i}`)
+      assert.match(g.stderr, new RegExp(`TESTS_ONLY_KERNEL_GATE clear=7/10 files=${file}`))
     }
+  })
+
+  test('a kernel batch whose test dependencies cannot be read: none', async t => {
+    const rig = macGateRig(t)
+    const file = 'src/server/kernel/a.ts'
+    const skipped = (why: string) =>
+      new RegExp(
+        `TESTS_ONLY_GATE_SKIPPED reason=kernel_reach_unknown files=\\S*${file}\\S* \\(.*${why}`,
+      )
+    rig.batch({ [file]: 'export const a = 1\n' })
+    const g = await rig.gate({}, { kernelReach: 'missing' })
+    alone(g)
+    assert.match(g.stderr, skipped('the plan does not say'))
+    // The selection itself gives up on a diff like this one.
+    rig.batch({ [file]: 'export const a = 2\n', 'src/server/execution.ts': 'export {}\n' })
+    rig.change({
+      'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/execution.ts'] }),
+    })
+    const full = await rig.gate({})
+    alone(full)
+    assert.match(full.stderr, skipped('execution hub'))
   })
 
   test('files that name Docker, KVM or the kernel corpus never go there', async t => {
@@ -319,21 +349,22 @@ describe('who joins', { concurrency: 4 }, () => {
   })
 })
 
-test('the queue: the short end goes out without barred files, and what comes back is next', async () => {
+test('the queue: the longest goes out without barred files, and what comes back is next', async () => {
   const d = createBatchDispatch([], BATCHES, async () => true)
-  const may = (f: string) => f !== FILES[9] && f !== FILES[7]
+  const may = (f: string) => ![FILES[9], FILES[7], FILES[2], FILES[3]].includes(f)
+  const msOf = (f: string) => SECONDS[f] ?? 0
   assert.equal(
-    d.takeShort(may, () => false),
+    d.takeLongest(may, () => false, msOf),
     null,
   )
   assert.deepEqual(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     [FILES[8]],
   )
   assert.deepEqual(d.pending().at(-1), [FILES[9]], 'the barred file stays queued')
   assert.equal(d.sideBatches(), 0)
   assert.deepEqual(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     [FILES[6]],
   )
   assert.equal(d.sideBatches(), -1)
@@ -342,7 +373,7 @@ test('the queue: the short end goes out without barred files, and what comes bac
   assert.deepEqual(d.pending()[0], [FILES[6]])
   d.stop()
   assert.equal(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     null,
   )
 })

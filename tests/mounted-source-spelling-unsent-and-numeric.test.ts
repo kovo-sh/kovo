@@ -5,8 +5,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
+import type { ObservedMountKind } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { isMountRedirect, observedNumericMountOf } from '../src/server/core/url/mount-prefix.ts'
 import { MethodSiblingFrontier } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
+import type { EgressUniverse } from '../src/server/core/ids/exchange-universe.ts'
 import { mountedSpellingsOf } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
 
 const APP = 'http://app-a.test'
@@ -27,9 +29,14 @@ function app() {
       if (handler !== null)
         assert.equal(ledger.recordSourceHandler(spelling, handler).kind, 'recorded')
     },
-    mount: (path: string) =>
-      assert.equal(ledger.recordMount({ kind: 'served_spec', origin: APP, path }).kind, 'recorded'),
-    send: (op: string, status: number, locationTemplate: string | null = null) => {
+    mount: (path: string, kind: ObservedMountKind = 'served_spec') =>
+      assert.equal(ledger.recordMount({ kind, origin: APP, path }).kind, 'recorded'),
+    send: (
+      op: string,
+      status: number,
+      locationTemplate: string | null = null,
+      universe: EgressUniverse = { kind: 'canonical' },
+    ) => {
       const id = `x${++exchanges}`
       const { method, path } = splitOp(op)
       const out = ledger.recordExchange({
@@ -37,7 +44,7 @@ function app() {
         ...{ locationTemplate, wireObservedServedIdParams: [], attestedOwners: [] },
         ...{ exchangeId: id, workerId: 'w1', roundId: id },
         liveExemplar: status >= 200 && status < 300 ? path : null,
-        universe: { kind: 'canonical' },
+        universe,
       })
       assert.equal(out.kind, 'recorded')
     },
@@ -51,6 +58,10 @@ function app() {
       const { operations, mounts } = ledger.snapshot()
       const { unsentMutating } = new MethodSiblingFrontier().read(operations, mounts)
       return unsentMutating.map(r => [r.op, r.sibling2xxPersonas])
+    },
+    reads: () => {
+      const { operations, mounts } = ledger.snapshot()
+      return new MethodSiblingFrontier().read(operations, mounts).unsentSourceReads.map(r => r.op)
     },
   }
 }
@@ -157,5 +168,105 @@ describe('a numeric mount', () => {
     for (const leaf of ['import_leads', 'users', 'orders'])
       a.send(`GET /${leaf}`, 302, `/en/:id/${leaf}`)
     assert.deepEqual(a.spellings('GET /import_leads'), ['GET /en/:id/import_leads'])
+  })
+})
+
+describe('a mount the whole origin showed, on a route nobody asked for beneath it', () => {
+  const READ = 'GET /import_items'
+  const numeric = (a: ReturnType<typeof app>) => {
+    for (const leaf of ['users', 'orders', 'notes']) a.send(`GET /en/123/${leaf}/`, 200)
+  }
+
+  it('spells an unasked read and write beneath the invariant number', () => {
+    const a = app()
+    for (const op of [READ, 'POST /import_items', 'DELETE /items/:id']) a.source(op)
+    numeric(a)
+    assert.deepEqual(a.spellings(READ), ['GET /en/:id/import_items'])
+    assert.deepEqual(a.reads(), ['GET /en/:id/import_items'])
+    assert.deepEqual(a.unsent(), [
+      ['POST /en/:id/import_items', []],
+      ['DELETE /en/:id/items/:id', []],
+    ])
+    // A `404` as spelled keeps it there; the mounted read, once sent, stands for the bare one.
+    a.send('GET /import_items', 404)
+    assert.deepEqual(a.spellings('POST /import_items'), ['POST /en/:id/import_items'])
+    a.send('GET /en/123/import_items', 200)
+    assert.deepEqual(a.reads(), [])
+  })
+
+  for (const [kind, path] of [
+    ['served_spec', '/ctx'],
+    ['root_redirect', '/ctx/'],
+  ] as const)
+    for (const bare of ['unasked', '404'] as const)
+      it(`spells a route (${bare} as spelled) beneath a live ${kind}`, () => {
+        const a = app()
+        a.source(READ)
+        a.mount(path, kind)
+        if (bare === '404') a.send(READ, 404)
+        assert.deepEqual(a.spellings(READ), [], 'nothing answered beneath the mount yet')
+        a.send('GET /ctx/users', 404)
+        assert.deepEqual(a.spellings(READ), [], 'only a 404 beneath it')
+        a.send('GET /ctx/orders', 200)
+        assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])
+        a.send('POST /ctx/import_items', 404)
+        assert.deepEqual(a.spellings(READ), [], 'the app has no such path there')
+      })
+
+  it('needs one mount: two that spell it differently, or a spec at the root, name none', () => {
+    const two = app()
+    two.source(READ)
+    for (const at of ['/a', '/b']) {
+      two.mount(at)
+      two.send(`GET ${at}/users`, 200)
+    }
+    assert.deepEqual(two.spellings(READ), [])
+    two.send('POST /b/import_items', 403) // an answer on the path itself still settles which
+    assert.deepEqual(two.spellings(READ), ['GET /b/import_items'])
+
+    const root = app()
+    root.source(READ)
+    numeric(root)
+    root.mount('/')
+    assert.deepEqual(root.spellings(READ), [])
+  })
+
+  it('leaves a route spelled with one live mount out of the other', () => {
+    const a = app()
+    a.source('GET /api/items')
+    a.mount('/api')
+    a.mount('/ctx')
+    a.send('GET /ctx/users', 200)
+    assert.deepEqual(a.spellings('GET /api/items'), [])
+  })
+
+  it('takes no page for a mount: a sign-in path, or a root redirect to a leaf', () => {
+    for (const kind of ['auth_path', 'root_redirect'] as const) {
+      const a = app()
+      a.source(READ)
+      a.mount('/login', kind)
+      a.send('GET /login/help', 200)
+      assert.deepEqual(a.spellings(READ), [], kind)
+    }
+  })
+
+  it('leaves a route the root itself answers, and one without a literal segment', () => {
+    const a = app()
+    for (const op of [READ, 'GET /:id']) a.source(op)
+    a.mount('/ctx')
+    a.send('GET /ctx/users', 200)
+    a.send('POST /import_items', 403)
+    for (const op of [READ, 'GET /:id']) assert.deepEqual(a.spellings(op), [], op)
+  })
+
+  it('pairs a 404 as spelled only with a mount live in the same universe', () => {
+    const a = app()
+    a.source(READ)
+    a.mount('/ctx')
+    a.send(READ, 404)
+    a.send('GET /ctx/users', 200, null, { kind: 'fork', forkId: 'f1' })
+    assert.deepEqual(a.spellings(READ), [])
+    a.send('GET /ctx/users', 200)
+    assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])
   })
 })

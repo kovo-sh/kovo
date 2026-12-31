@@ -5,7 +5,7 @@
 import { CliError } from './util.mjs'
 
 /**
- * @typedef {'openrouter' | 'deepinfra' | 'fireworks' | 'together'} ProviderId
+ * @typedef {'openrouter' | 'deepinfra' | 'fireworks' | 'together' | 'parasail'} ProviderId
  * @typedef {'any' | 'us'} Region
  * @typedef {{ provider: ProviderId, region: Region }} ModelPlace where the model runs; `us`: only on hosts in the United States
  * @typedef {{ id: ProviderId, name: string, endpoint: string, model: string, protocol: 'responses' | 'chat-completions',
@@ -62,6 +62,17 @@ export const MODEL_PROVIDERS = Object.freeze([
     hasUs: true,
     tested: false,
   },
+  {
+    id: 'parasail',
+    name: 'Parasail',
+    endpoint: 'https://api.parasail.io/v1',
+    model: 'parasail-deepseek-v41-flash-1017',
+    protocol: 'chat-completions',
+    keysUrl: 'https://platform.parasail.io/api-keys',
+    variables: ['PARASAIL_API_KEY'],
+    hasUs: false,
+    tested: false,
+  },
 ])
 
 /** Every variable that can hold a key: no background process gets one. */
@@ -70,8 +81,10 @@ export const KEY_VARIABLES = Object.freeze(MODEL_PROVIDERS.flatMap(({ variables 
 /** @type {ModelPlace} */
 export const OPENROUTER_PLACE = Object.freeze({ provider: 'openrouter', region: 'any' })
 
+const OTHER_NAMES = new Intl.ListFormat('en-GB', { type: 'disjunction' })
+  .format(MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter').map(({ name }) => name))
 /** Said once, where setup asks for the OpenRouter key. */
-export const OTHER_PROVIDERS = 'Kovo also works with DeepInfra, Fireworks or Together: tell your agent if you prefer one.'
+export const OTHER_PROVIDERS = `Kovo also works with ${OTHER_NAMES}: tell your agent if you prefer one.`
 
 /** @param {ModelPlace} place @returns {Provider} */
 export function providerAt({ provider }) {

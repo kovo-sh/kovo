@@ -8,6 +8,7 @@ import { labProjectName, LAB_COMPOSE_FILE } from './lab-boot.mjs'
 import { failed, notCoveredNote } from './lab-boot-result.mjs'
 import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
+import { forgetEndedSessions } from './lab-down.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
 import { forgottenUsersNote } from './lab-clerk-events.mjs'
 import { keptText, lostByStop } from './lab-stop-loses.mjs'
@@ -34,8 +35,9 @@ import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
 import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
-import { remediation, WAIT_FIX } from './setup-recovery.mjs'
+import { localConnection, remediation, WAIT_FIX } from './setup-recovery.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
+import { appendSetupLog } from './setup-log.mjs'
 import {
   bootFlags, bootSource, dropEndedRestore, dropOutdatedReady, dropQuestion, dropReadyOfDownLab, JOB_WAIT_MS, keepYes, keptStart,
   labBootEntry, labBootTask, labData, labJobName, labOutcome, pollLabTask, progressText, readQuestion, runningJobData, throwQuestion,
@@ -342,11 +344,28 @@ export async function cmdLabStop(caller, flags, overrides = {}) {
   })
 }
 
+/**
+ * The sessions at the app ended with the lab's data. When Kovo's server does not run, or refuses, the next start of the lab sees to it.
+ * @param {string | null} projectId the Kovo project of the lab, null when nothing here names it any more
+ * @returns {Promise<string>} what to tell the user
+ */
+async function endSessions(ctx, home, deps, project, projectId) {
+  if (projectId === null || !(await deps.checkHealth(ctx, localConnection(ctx, home))).ok) return ''
+  const forgot = await forgetEndedSessions(deps.labRpc(ctx, home, deps), home, project, projectId)
+  if (forgot.kind === 'failed') {
+    appendSetupLog(home, `lab_down sessions=kept reason=${JSON.stringify(redactText(forgot.reason))}`)
+    return ''
+  }
+  if (forgot.sessions === 0) return ''
+  return ' The sessions of its test accounts went with its data, so Kovo signs in again after the next boot. The accounts stay.'
+}
+
 export async function cmdLabDown(caller, flags, overrides = {}) {
   return onboardingCommand(caller, flags, 'lab down', async plainEmit => {
     const deps = { ...setupDeps, ...overrides }
     const home = resolveHome(caller)
-    const lab = await resolveLabRepo(caller, home, flags, deps, loadSetupState(home, caller.now()))
+    const state = loadSetupState(home, caller.now())
+    const lab = await resolveLabRepo(caller, home, flags, deps, state)
     const { repo } = lab
     const ctx = { ...caller, takesDown: repo }
     const emit = labCommandEmit(plainEmit, lab, { command: 'down', flags, positionals: [], folderFlag: '--repo' })
@@ -355,9 +374,13 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     // A boot or restore under way holds the lab (its background job): stop it before removing what it is using.
     const stop = await deps.stopLabJob(home, repo)
     if (stop.kind === 'failed') return emit('error', stop.reason, {}, retry)
+    // Removing the lab deletes its record.
+    const projectId = readLabRecord(home, project)?.projectId ?? labProjectId(state, repo)
+    let sessions = ''
     const { result, offAgain, warnings } = await leavingMachineAsFound(ctx, home, async () => {
       const down = await deps.labDown(deps.labEngine(ctx, home), home, project, flags.purge ? 'remove' : 'keep')
       await dropEndedStarts(ctx, home, project)
+      if (down.kind === 'down') sessions = await endSessions(ctx, home, deps, project, projectId)
       return down
     })
     if (result.kind === 'failed') return emit('error', `${redactText(result.reason)}${offAgain}`, result, retry, warnings)
@@ -370,7 +393,7 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
     const removed = result.removed.length
       ? `Removed the lab (${result.removed.join(', ')}).`
       : stopped === '' ? 'No lab was running for this app.' : 'It had started no lab containers yet.'
-    const message = `${stopped}${removed}${offAgain}`
+    const message = `${stopped}${removed}${sessions}${offAgain}`
     if (!flags.purge) return emit('ok', message, result, [], warnings)
     // The keys of the Clerk development app Kovo created for the lab (`lab-clerk.mjs`); a plain down keeps them for reuse.
     const purged = purgeLabClerk(home, project)

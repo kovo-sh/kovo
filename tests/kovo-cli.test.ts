@@ -366,7 +366,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
     'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'listModels', 'listProviders', 'toggleModelProfile',
     'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
-    'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
+    'registerLabVendorRoutes', 'registerLabGateway', 'forgetLabSignIns', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
   // Every module + method is pinned to the real `export const <name> = createServerFn({ method })` in source.
   for (const [name, { module, method }] of Object.entries(wire.SERVER_FNS) as Array<[string, { module: string; method: string }]>) {

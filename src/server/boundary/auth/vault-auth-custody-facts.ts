@@ -119,6 +119,12 @@ export function deriveVaultSessionLifecycleRoutes(
   return { loginRoutes, sessionEndRoutes }
 }
 
+/** Every persona sign-in capture's same-origin redirect targets. No login target: a redirect alone mints no credential. */
+export const vaultAuthRedirectTargets = (
+  personas: ReadonlyMap<string, Pick<ResolvedPersona, 'custodyManifest'>>,
+): readonly AuthCustodyRoute[] =>
+  [...personas.values()].flatMap(p => p.custodyManifest?.redirectTargets ?? [])
+
 /**
  * C50: custody identifiers carried by vault credentials: the login identifier plus the RFC 7519 `sub` of each JWT
  * credential value (an optional `Bearer ` scheme is stripped). Opaque credentials attest no identity.

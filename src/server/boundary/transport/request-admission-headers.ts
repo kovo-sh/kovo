@@ -159,7 +159,8 @@ function redeemedTokenHint(value: string, options: ValidateCallerHeadersOptions)
   return (
     ` No redeemed token matches this credential for this round and origin. If a login of this round returned it as ` +
     `JSON, let the host send it: const jar = kovo.jar({ bearer: '/access_token' }), then jar.fetch the login and the ` +
-    `protected read with no Authorization header. For a redemption proof, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
+    `protected read with no Authorization header. If a POST of any user of this round minted it, keep that response: ` +
+    `const jar = kovo.jar({ bearer: '/access_token', from: resp }), then jar.fetch as that token. For a redemption proof, declare that response leaf with kovo.probe(fn, { params: { credentialPath: '/access_token' } }) ` +
     `(or send that request as kovo.control('redeem', fn)) before sending the anonymous Authorization probe.`
   )
 }

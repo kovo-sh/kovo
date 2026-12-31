@@ -10,8 +10,8 @@
 // links lead. `accountFile`: a copy of the service account key for the app's server. `googleStandIn`: gets what is
 // asked at Google's shared hosts (`hosts.mjs`) and is not this service's. Only `project`, `dataDir` and `listen` must
 // be there. `accounts` counts at a lab's first start only.
-import { isObject } from './answers.mjs'
-import { readJsonFile } from './files.mjs'
+import { readJsonFile } from '../lab-sign-in/files.mjs'
+import { isObject } from '../lab-sign-in/jwt.mjs'
 
 /**
  * @typedef {'password' | 'emailLink' | 'google'} SignInMethod

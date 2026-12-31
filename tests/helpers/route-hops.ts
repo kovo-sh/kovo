@@ -27,6 +27,8 @@ export interface HopSpec {
   readonly wireRoute?: string | null
   /** The answer's `Location` header (default: none). */
   readonly location?: string
+  /** The answer's `Set-Cookie` header (default: none). */
+  readonly setCookie?: string
   /** The answer's `Allow` header (default: none). */
   readonly allow?: string
   /** The HTML page it answered with (default: no body). */
@@ -62,6 +64,7 @@ export function tapHop(h: HopSpec, bump: (name: string) => void = () => {}): Rou
       status,
       responseHeaders: {
         ...(h.location === undefined ? {} : { location: h.location }),
+        ...(h.setCookie === undefined ? {} : { 'set-cookie': h.setCookie }),
         ...(h.allow === undefined ? {} : { Allow: h.allow }),
         ...(h.html === undefined ? {} : { 'content-type': 'text/html; charset=utf-8' }),
       },

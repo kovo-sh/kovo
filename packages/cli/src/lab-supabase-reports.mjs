@@ -103,7 +103,8 @@ export async function diagnoseSupabaseStart(ctx, states, logTail, facts) {
 export function supabaseReports(supabase) {
   if (supabase.kind !== 'on') return []
   const { url, postgres, untested, notes, settings } = supabase
+  const left = untested.length === 0 ? '' : `Not in the lab, so untested: ${untested.join(', ')}. `
   const note = `Supabase: Kovo runs Postgres ${postgres}, Auth, Storage and PostgREST at ${url}; its keys are ` +
-    `KOVO_SUPABASE_* in .kovo/.env. ${notes.map(n => `${n}. `).join('')}Not in the lab, so untested: ${untested.join(', ')}`
+    `KOVO_SUPABASE_* in .kovo/.env. ${notes.map(n => `${n}. `).join('')}${left}\`kovo guide supabase\` lists what no lab has of Supabase`
   return [{ vendor: SUPABASE_NAME, use: 'fake', decidedBy: 'kovo', untested, note, routes: [], url, settings }]
 }

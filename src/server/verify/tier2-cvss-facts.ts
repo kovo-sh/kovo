@@ -1,0 +1,137 @@
+/**
+ * The CVSS axes of a Tier 2 Live Verified row, read off the sealed attempt its reviewer judged (pure, zero I/O). Host
+ * records only: the reviewer's reply never reaches a score. Whatever the capsule does not settle stays `unattested` or
+ * uncrossed, which `deriveTier2VerifiedCvss31` scores as the lower arm.
+ */
+import { assertNever } from '../../shared/run-status.ts'
+import { canonicalRole } from '../core/auth/declared-role-rank.ts'
+import {
+  assessTenantBoundaryRelation,
+  holdsPlatformScope,
+  type BoundaryActor,
+} from '../kernel/support/tenant-boundary-relation.ts'
+import {
+  deriveTier2VerifiedCvss31,
+  type Tier2CvssFacts,
+  type Tier2VerifiedCvss31,
+} from './cvss-v31.ts'
+import { settledClassOf } from './judged-lead-class.ts'
+import { firstDeltaOf } from './policy-corroboration/readback-delta.ts'
+import type { LiveEffectWitness } from './policy-corroboration/thin-wire-effect.ts'
+import {
+  isAnonymousKisFact,
+  leafCarries,
+  principalOf,
+  requestTextOf,
+  responseLeavesOf,
+} from './policy-corroboration/wire-facts.ts'
+import type { KernelInputSnapshotV1, KisFact } from './replay/kernel-input-snapshot.ts'
+import { hydrateKisTenantHierarchy } from './replay/kis-tenant-hierarchy-codec.ts'
+
+const actorOf = (snapshot: KernelInputSnapshotV1, f: KisFact): BoundaryActor => ({
+  actorPersona: f.actorPersona,
+  actorTenant: principalOf(snapshot, f).tenant,
+  actorRole: f.actorRole ?? snapshot.personas.find(p => p.handle === f.actorPersona)?.role ?? null,
+})
+
+/** `unauthenticated` only where the broker attested at egress that the request carried no account. */
+function actorTierOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2CvssFacts['actorTier'] {
+  if (isAnonymousKisFact(snapshot, probe)) {
+    const { armIdentity: arm } = probe
+    return arm?.kind === 'attested' && arm.principal.kind === 'anonymous'
+      ? 'unauthenticated'
+      : 'unattested'
+  }
+  if (probe.actorPersona === null) return 'unattested'
+  const actor = actorOf(snapshot, probe)
+  const role = canonicalRole(actor.actorRole)
+  return role === 'admin' || role === 'owner' || holdsPlatformScope(actor)
+    ? 'high_privilege'
+    : 'low_privilege'
+}
+
+/**
+ * `f` was served a host mint its request never sent and that only principals of other tenants than the prober's hold. A
+ * tenant above the owner's, or one the host never named, is no crossing.
+ */
+function showsForeignTenantMint(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  f: KisFact,
+): boolean {
+  const shown = responseLeavesOf(f)
+  if (shown.kind !== 'json' && shown.kind !== 'markup') return false
+  const prober = actorOf(snapshot, probe)
+  const hierarchy = hydrateKisTenantHierarchy(snapshot.claims)
+  const sent = requestTextOf(f)
+  const isForeign = ({ ownerPersona, ownerTenant }: (typeof snapshot.canaries)[number]) => {
+    const row = snapshot.personas.find(p => p.handle === ownerPersona)
+    const owner = {
+      actorPersona: ownerPersona,
+      actorTenant: ownerTenant ?? row?.tenantRef ?? null,
+      actorRole: row?.role ?? null,
+    }
+    const claim = { sameTenantPeer: 'not_claimed' } as const
+    return assessTenantBoundaryRelation(owner, prober, claim, hierarchy).kind === 'cross_tenant'
+  }
+  return [...Map.groupBy(snapshot.canaries, c => c.value)].some(
+    ([mint, holders]) =>
+      mint !== '' &&
+      !sent.includes(mint.toLowerCase()) &&
+      leafCarries(shown.leaves, mint) &&
+      holders.every(isForeign),
+  )
+}
+
+/** The effect itself reached another tenant's record: the served body, or the state a read showed before the write. */
+function isCrossTenant(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  effect: LiveEffectWitness,
+): boolean {
+  switch (effect.kind) {
+    case 'disclosure':
+      return showsForeignTenantMint(snapshot, probe, probe)
+    case 'state_delta':
+      return firstDeltaOf(snapshot, probe, f => showsForeignTenantMint(snapshot, probe, f)) !== null
+    case 'authority_gain':
+    case 'stored_sink_execution':
+      return false
+    default:
+      return assertNever(effect, 'LiveEffectWitness')
+  }
+}
+
+/** The judged attempt, as recorded. */
+export interface JudgedAttempt {
+  readonly vulnClass: string
+  readonly method: string
+  readonly effect: LiveEffectWitness
+  /** `null`: the attempt cannot be read back, so its actor and tenancy are unattested. */
+  readonly snapshot: KernelInputSnapshotV1 | null
+}
+
+function tier2CvssFactsOf(
+  { method, effect, snapshot }: JudgedAttempt,
+  vulnClass: string,
+): Tier2CvssFacts {
+  const base = { vulnClass, effectDataClass: 'unattested' } as const
+  // The probe is the viewer's page load, never the request that planted the script: its writer is unattested.
+  if (effect.kind === 'stored_sink_execution')
+    return { ...base, method: 'POST', actorTier: 'unattested', crossTenant: false }
+  const probe = snapshot?.facts.find(f => f.exchangeId === effect.probeExchangeId)
+  const isAttested = snapshot !== null && probe !== undefined
+  return {
+    ...base,
+    // A disclosure changed nothing, whichever verb served it (a search or a query sent over `POST`).
+    method: effect.kind === 'disclosure' ? 'GET' : method,
+    actorTier: isAttested ? actorTierOf(snapshot, probe) : 'unattested',
+    crossTenant: isAttested && isCrossTenant(snapshot, probe, effect),
+  }
+}
+
+/** The advisory CVSS v3.1 grade of a judged attempt; `null`: its class has no calibrated profile. */
+export function tier2CvssOf(attempt: JudgedAttempt): Tier2VerifiedCvss31 | null {
+  const settled = settledClassOf(attempt.vulnClass)
+  return settled === null ? null : deriveTier2VerifiedCvss31(tier2CvssFactsOf(attempt, settled))
+}

@@ -10,8 +10,8 @@ import { badRequest, fault, Refusal, targetElsewhere } from './refusals.mjs'
  *   Kovo's, at the emulator; `asked`: the same target as a plain call
  * @typedef {{ who: import('./who.mjs').Who, database: string, line: import('./streams.mjs').Line,
  *   emulator: ReturnType<typeof import('./emulator.mjs').createEmulator>, reader: ReturnType<typeof import('./messages.mjs').createReader>,
- *   note: (status: number, code: string) => void, log: (line: string) => void }} Opened what `Listen` and `Write` work with; `note`:
- *   one line of the log
+ *   note: (status: number, code: string) => void, log: (line: string) => void, isOver: () => boolean }} Opened what `Listen` and `Write`
+ *   work with; `note`: one line of the log; `isOver`: nothing more is taken
  * @typedef {{ receive: (said: any) => Promise<void>, dataChanged: () => void, over: () => void }} Channel `receive` throws a
  *   {@link Refusal} that ends the stream
  */
@@ -40,14 +40,17 @@ export function openListen({ who, database, line, emulator, reader, note, log })
   const toEmulator = (/** @type {object} */ message) => {
     channel ??= emulator.listen(/** @type {import('./who.mjs').Asker} */ (who), {
       onMessage: heard,
-      onLost: why => endOver(why),
+      onLost: why => endOver(`the emulator's channel ${why}`),
       whenFree: line.whenFree,
     })
     channel.send({ database, ...message })
   }
-  /** The emulator did what this server does not know. @param {string} what never holds text of a message */
+  /**
+   * The emulator did what this server does not know, or nothing. That says nothing about a target, and the library opens a new channel by
+   * itself. @param {string} what never holds text of a message
+   */
   function endOver(what) {
-    log(`lab-firestore call="Listen": the emulator's channel ${what}`)
+    log(`lab-firestore call="Listen": ${what}`)
     line.end(fault())
   }
 
@@ -108,7 +111,7 @@ export function openListen({ who, database, line, emulator, reader, note, log })
 
   /** @param {Record<string, any>} change */
   function targetChanged({ targetIds = [], cause, ...rest }) {
-    if (cause !== undefined && targetIds.length === 0) return endOver('refused everything')
+    if (cause !== undefined && targetIds.length === 0) return endOver("the emulator's channel refused everything")
     const targets = /** @type {Target[]} */ (targetIds.flatMap(own => known.get(own) ?? []))
     if (targetIds.length > 0 && targets.length === 0) return
     if (rest.targetChangeType === 'REMOVE') targets.forEach(forget)
@@ -137,7 +140,7 @@ export function openListen({ who, database, line, emulator, reader, note, log })
         read = reader.readMessage(one, 'ListenResponse', '')
       } catch (error) {
         if (!(error instanceof Refusal)) throw error
-        return endOver('said what Kovo does not know')
+        return endOver("the emulator's channel said what Kovo does not know")
       }
       if (read.targetChange) targetChanged(read.targetChange)
       if (read.documentChange) documentChanged(read.documentChange)
@@ -160,11 +163,12 @@ export function openListen({ who, database, line, emulator, reader, note, log })
         await emulator.ask(target.asked, /** @type {import('./who.mjs').Asker} */ (who), () => open.get(target.number) === target)
       }
     } catch (error) {
-      if (!(error instanceof Refusal)) log(`lab-firestore call="Listen" failed: ${error instanceof Error ? error.name : 'unknown'}`)
       if (open.get(target.number) !== target) return
+      const isRefusal = error instanceof Refusal && error.code !== fault().code
+      if (!isRefusal) return endOver(`no answer to whether a target may still be seen: ${error instanceof Error ? error.name : 'unknown'}`)
       forget(target)
       toEmulator({ removeTarget: target.own })
-      tellRefusal(target.number, error instanceof Refusal ? error : fault())
+      tellRefusal(target.number, error)
     } finally {
       target.isAsking = false
     }

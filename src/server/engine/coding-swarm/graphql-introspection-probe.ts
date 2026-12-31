@@ -3,8 +3,9 @@
  * code-first API (no schema document in the repo) still puts its operations on the run's surface. Only an observed answer
  * triggers it, at the exact path that gave it: no path is ever guessed. Discovery only: it confirms nothing.
  *
- * The query goes out signed out first. Only an authentication refusal (HTTP `401` / `403`, or a typed GraphQL error code)
- * is followed by one send as the persona whose request showed the path. Every other answer is final.
+ * The query goes out signed out first. A refusal (HTTP `401` / `403`, or GraphQL errors without a schema, whatever their
+ * code: many servers refuse a signed-out caller in words alone) is followed by one send as the run's highest-ranked
+ * signed-in persona. Every other answer is final.
  */
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -43,7 +44,7 @@ export interface GraphqlIntrospectionProbeDeps {
 
 /** Run-scoped; bounded by the distinct paths the target answered as GraphQL. */
 export interface GraphqlIntrospectionProbe {
-  /** Note a path the live target answered as GraphQL. The first persona seen there is the one a refusal falls back to. */
+  /** Note a path the live target answered as GraphQL. `persona`: who a refusal is asked again as. */
   observe(origin: CanonicalOrigin, concretePath: string, persona: string): void
   /** An agent already read this path's schema: never ask for it again. */
   markIntrospected(origin: CanonicalOrigin, concretePath: string): void
@@ -79,43 +80,56 @@ const INTROSPECTION_QUERY = `query IntrospectionQuery {
   }
 }`
 
-/** Whether a GraphQL answer without a schema refuses it by a typed authorization code (its message text is never read). */
-function refusesByCode(json: unknown): boolean {
-  if (!isRecord(json) || !Array.isArray(json.errors)) return false
-  if (isRecord(json.data) && (json.data['__schema'] ?? null) !== null) return false
-  return json.errors.some(
-    (err: unknown) =>
+/** The errors of a GraphQL answer that carries no schema (`[]`: it has none, or it is no such answer). */
+function schemalessErrorsOf(json: unknown): readonly unknown[] {
+  if (!isRecord(json) || !Array.isArray(json.errors)) return []
+  return isRecord(json.data) && (json.data['__schema'] ?? null) !== null ? [] : json.errors
+}
+
+/** Whether one of the errors is a typed authorization code (its message text is never read). */
+const refusesByCode = (errors: readonly unknown[]): boolean =>
+  errors.some(
+    err =>
       isRecord(err) &&
       isRecord(err.extensions) &&
       classifyErrorCode(err.extensions['code']) === 'denied',
   )
+
+/** `isRefusal`: a signed-in caller may still be shown the schema. */
+interface Answered {
+  readonly outcome: IntrospectionOutcome
+  readonly isRefusal: boolean
 }
+
+const final = (outcome: IntrospectionOutcome): Answered => ({ outcome, isRefusal: false })
 
 function outcomeOf(
   res: HostIntrospectHttpResult,
   { origin, path }: Endpoint,
   fold: GraphqlIntrospectionProbeDeps['fold'],
-): IntrospectionOutcome {
+): Answered {
   switch (res.kind) {
     case 'denied':
-      return 'policy_denied'
+      return final('policy_denied')
     case 'truncated':
-      return 'truncated'
+      return final('truncated')
     case 'transport_error':
-      return 'transport_error'
+      return final('transport_error')
     case 'complete': {
       const { status, text } = res
-      if (status === 401 || status === 403) return 'auth_refused'
-      if (status < 200 || status >= 300) return 'disabled'
+      if (status === 401 || status === 403) return { outcome: 'auth_refused', isRefusal: true }
+      const isOk = status >= 200 && status < 300
       let json: unknown
       try {
         json = JSON.parse(text)
       } catch {
-        return 'unparsable'
+        return final(isOk ? 'unparsable' : 'disabled')
       }
-      if (parseGraphqlIntrospectionOperations(json).length > 0)
-        return fold({ origin, path, text }) > 0 ? 'folded' : 'unparsable'
-      return refusesByCode(json) ? 'auth_refused' : 'disabled'
+      if (isOk && parseGraphqlIntrospectionOperations(json).length > 0)
+        return final(fold({ origin, path, text }) > 0 ? 'folded' : 'unparsable')
+      const errors = schemalessErrorsOf(json)
+      const outcome = isOk && refusesByCode(errors) ? 'auth_refused' : 'disabled'
+      return { outcome, isRefusal: errors.length > 0 }
     }
     default:
       return assertNever(res, 'HostIntrospectHttpResult')
@@ -131,7 +145,7 @@ export function createGraphqlIntrospectionProbe(
   const keyOf = (origin: CanonicalOrigin, path: string): string => `${origin} ${path}`
 
   const ask = async (send: Sender, at: Endpoint): Promise<IntrospectionOutcome> => {
-    const as = async (auth: HostPassiveIntrospectAuth): Promise<IntrospectionOutcome> => {
+    const as = async (auth: HostPassiveIntrospectAuth): Promise<Answered> => {
       const { origin, path: concretePath } = at
       return outcomeOf(
         await send({ origin, concretePath, auth, query: INTROSPECTION_QUERY }),
@@ -140,9 +154,9 @@ export function createGraphqlIntrospectionProbe(
       )
     }
     const signedOut = await as({ kind: 'anonymous' })
-    if (signedOut !== 'auth_refused' || canonicalPersonaId(at.persona) === ANONYMOUS_PERSONA)
-      return signedOut
-    return as({ kind: 'frozen_persona', persona: at.persona })
+    if (!signedOut.isRefusal || canonicalPersonaId(at.persona) === ANONYMOUS_PERSONA)
+      return signedOut.outcome
+    return (await as({ kind: 'frozen_persona', persona: at.persona })).outcome
   }
 
   return {
