@@ -52,8 +52,8 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 const EMAIL = 'member@app-a.example.test'
 const PASSWORD = 'correct-horse-battery-7'
@@ -174,9 +174,6 @@ function formLoginApp(twin: Twin) {
 
 /** The production prove stack over one loopback origin and one run fact log (bound auth custody). */
 function liveProveCore(t: TestContext, origin: string) {
-  const of = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 })
-  const { broker, run, stored } = of
-  const runId = run.id
   const factLog = new HostFactLog({
     authCustodyFacts: freezeObservedAuthCustodyFacts({
       verifiedLoginTargets: [{ origin, method: 'POST', path: '/login' }],
@@ -187,9 +184,13 @@ function liveProveCore(t: TestContext, origin: string) {
       publicRoutes: [{ origin, method: 'GET', path: '/login' }],
     }),
   })
-  const { transport, seam, st, counters } = realSeamRun(of, factLog, {
+  const reports = ['broker.session_jar.lazy_skipped', 'broker.csrf.body_spliced']
+  const watched = watchedRun(t, { origins: [origin], maxRpsPerOrigin: 200 }, { reports, factLog })
+  const { broker, stored, assignmentId } = watched.run
+  const runId = watched.run.run.id
+  const { transport, seam, st, counters } = realSeamRun(watched, {
     onEvent: () => {},
-    v9ProveRoundBroker: { workerId: of.assignmentId, broker },
+    v9ProveRoundBroker: { workerId: assignmentId, broker },
   })
   const bump = st.bump
   const { proveSend } = createSeamSend(st, new Set(), () => {}, transport)

@@ -18,8 +18,8 @@ import { after, before, test } from 'node:test'
 
 import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -46,8 +46,12 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
+/** What the broker reports of a binary body it keeps. */
+const reports = ['broker.response.binary_secret_scrub_checked', 'broker.response.binary_preserved']
+
 test('engine response projects broker header custody and never the binary body custody', async t => {
-  const run = realGrant(t, { origins: [origin] })
+  const watched = watchedRun(t, { origins: [origin] }, { reports })
+  const { run } = watched
   const { broker: sender } = run
   // Reads along what the real broker returned; every request still goes through it unchanged.
   const seen: BrokerExchangeResult[] = []
@@ -57,7 +61,7 @@ test('engine response projects broker header custody and never the binary body c
     seen.push(res)
     return res
   }
-  const { transport } = realSeamRun(run)
+  const { transport } = realSeamRun(watched)
   const res = await transport({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
@@ -83,7 +87,7 @@ test('engine response projects broker header custody and never the binary body c
 })
 
 test("the seam's prove send keeps the header custody on the runtime response", async t => {
-  const { transport, st } = realSeamRun(realGrant(t, { origins: [origin] }))
+  const { transport, st } = realSeamRun(watchedRun(t, { origins: [origin] }, { reports }))
   const { proveSend } = createSeamSend(st, new Set(), () => {}, transport)
   const res = await proveSend(
     'anonymous',

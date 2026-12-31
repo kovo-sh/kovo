@@ -26,8 +26,7 @@ import {
 } from '../src/server/boundary/transport/broker-request-send.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -149,7 +148,7 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
   })
 
   function fixture(t: TestContext) {
-    const run = realGrant(t, {
+    const { run, egress } = watchedRun(t, {
       origins: [origin],
       personas: [
         {
@@ -161,7 +160,6 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     })
     const persona = run.personas.get('principal_a')
     assert.ok(persona)
-    const egress = realEgressContext(run)
     return { persona, factLog: egress.factLog, transport: createV9BrokerTransport(egress) }
   }
 

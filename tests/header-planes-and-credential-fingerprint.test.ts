@@ -29,8 +29,7 @@ import {
 } from '../src/server/core/http/header-planes.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -211,7 +210,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
 
   it('re-login rotation splits the digest; a revoked-token replay matches the original', async t => {
     const [original, relogin] = [token(), token()]
-    const run = realGrant(t, {
+    const { run, egress } = watchedRun(t, {
       origins: [origin],
       personas: [
         { handle: 'principal_a', tenantRef: 'branch-a', authKind: 'bearer', secret: original },
@@ -219,7 +218,6 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     })
     const secretPath = run.personas.get('principal_a')?.secretPath
     assert.ok(secretPath)
-    const egress = realEgressContext(run)
     const { factLog, recordedExchanges, exchangeMeta } = egress
     const transport = createV9BrokerTransport(egress)
     const send = async (secret: string) => {

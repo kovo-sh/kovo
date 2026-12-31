@@ -21,8 +21,7 @@ import { buildOracleFactGraph } from '../src/server/kernel/support/share-grant-v
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { sealFactCustodyView } from '../src/server/kernel/support/scoped-capability-lattice.ts'
 import { provePriorRunGrantsWithCustody } from './helpers/prior-grant-custody.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -87,11 +86,15 @@ function recordXls(log: HostFactLog, exchangeId: string, body: string): void {
 test('a complete 5,120-octet non-UTF-8 download records exactly its declared octets and reads whole', async t => {
   // A bearer persona: prior-run grants keep only persona-attributed hops (a sibling worker's explore download).
   const sibling = { handle: PERSONA, tenantRef: 'tenant-a', secret: 'tok-sibling-3e7a91' }
-  const run = realGrant(t, {
-    origins: [origin],
-    personas: [{ ...sibling, authKind: 'bearer' }],
-  })
-  const egress = realEgressContext(run)
+  const reports = [
+    'broker.response.binary_secret_scrub_checked',
+    'broker.response.binary_preserved',
+  ]
+  const { egress } = watchedRun(
+    t,
+    { origins: [origin], personas: [{ ...sibling, authKind: 'bearer' }] },
+    { reports },
+  )
   const log = egress.factLog
   const res = await createV9BrokerTransport(egress)({
     round: { kind: 'no_round', reason: 'test' },

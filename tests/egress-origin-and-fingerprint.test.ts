@@ -34,8 +34,7 @@ import {
   factCredentialCustodyOf,
   factCredentialFingerprintOf,
 } from '../src/server/verify/fact-credential-custody.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -80,13 +79,19 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
+/** What the broker reports of a binary body: one it had to cut, and one it could mask. */
+const BINARY_REPORTS: Readonly<Record<string, readonly string[]>> = {
+  '/blob': ['broker.response.binary_secret_scrub_checked'],
+  '/plain-blob': ['broker.response.binary_secret_scrub_checked', 'broker.response.binary_masked'],
+}
+
 async function sendOnce(t: TestContext, path: string, originKind: ExchangeOriginKind | undefined) {
   // `SECRET` is the credential of an account of the run; the hop itself is anonymous.
-  const run = realGrant(t, {
-    origins: [origin],
-    personas: [{ handle: 'holder', authKind: 'bearer', secret: SECRET }],
-  })
-  const egress = realEgressContext(run)
+  const { run, egress } = watchedRun(
+    t,
+    { origins: [origin], personas: [{ handle: 'holder', authKind: 'bearer', secret: SECRET }] },
+    { reports: BINARY_REPORTS[path] ?? [] },
+  )
   const res = await createV9BrokerTransport(egress)({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',

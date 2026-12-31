@@ -30,8 +30,8 @@ import {
 } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { EXCHANGE_ID_HEADER } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import { type HostExchangeFactInput, HostFactLog } from '../src/server/host-fact-log.ts'
-import { realGrant } from './helpers/real-grant.ts'
 import { realSeamRun } from './helpers/real-seam-run.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -113,8 +113,9 @@ const REFUTED = [
 ] as const
 
 function run(t: TestContext) {
-  const of = realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 })
-  const { transport, factLog, st } = realSeamRun(of)
+  const { transport, factLog, st } = realSeamRun(
+    watchedRun(t, { origins: [origin], maxRpsPerOrigin: 200 }),
+  )
   const ledger = new RunSurfaceLedger()
   const adapter = new RunSurfaceAdapter({
     target: origin,

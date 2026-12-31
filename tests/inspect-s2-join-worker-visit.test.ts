@@ -28,8 +28,8 @@ import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-t
 import type { RuntimeRoundCaller } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { brokerExchanges } from '../src/server/storage/schema.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant, type RealGrant } from './helpers/real-grant.ts'
+import type { RealGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -70,9 +70,9 @@ const worker = (workerId: string): RuntimeRoundCaller => ({
 
 describe('live egress: per-worker worker_id attribution', () => {
   test('concurrent distinct workers each record their own worker_id; the run session keeps its own', async t => {
-    const run = realGrant(t, { origins: [origin] })
+    const { run, egress } = watchedRun(t, { origins: [origin] })
     const SESSION = run.assignmentId
-    const send = createV9BrokerTransport(realEgressContext(run))
+    const send = createV9BrokerTransport(egress)
     const results = await Promise.all([
       send({
         round: { kind: 'no_round', reason: 'test' },
@@ -124,8 +124,7 @@ describe('live egress: per-worker worker_id attribution', () => {
   })
 
   test('a held quiesce lease hop is attributed to the lease worker', async t => {
-    const run = realGrant(t, { origins: [origin] })
-    const ctx = realEgressContext(run)
+    const { run, egress: ctx } = watchedRun(t, { origins: [origin] })
     const holder = `${run.assignmentId}::w:w-9`
     const leaseToken = await ctx.host.broker.acquireQuiesceLease(
       { runId: ctx.run.id, assignmentId: holder, origin },

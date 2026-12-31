@@ -14,8 +14,7 @@ import { after, before, describe, test } from 'node:test'
 import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { isWireTypedEnvelopeDenial } from '../src/server/verify/inline/live-wire-typed-denial.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 import { isWireAuthzDenial } from '../src/server/verify/inline/role-denial-witness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -36,7 +35,7 @@ describe('live egress fact-log host clock stamp', () => {
   })
 
   test('every recorded exchange carries a positive, monotonic timestampMs equal to its hop start', async t => {
-    const egress = realEgressContext(realGrant(t, { origins: [origin] }))
+    const { egress } = watchedRun(t, { origins: [origin] })
     const { factLog } = egress
     const transport = createV9BrokerTransport(egress)
     const ids: string[] = []

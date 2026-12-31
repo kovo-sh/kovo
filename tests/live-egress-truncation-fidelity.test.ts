@@ -17,8 +17,7 @@ import { defaultMaxBodyBytes } from '../src/server/boundary/transport/broker-typ
 import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { realEgressContext } from './helpers/real-egress-context.ts'
-import { realGrant } from './helpers/real-grant.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -46,9 +45,15 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-async function sendOnce(t: TestContext, body: string) {
+/** A run whose target answers a read with `body`; only of a body it cut may the broker report a cut token scan. */
+function runAgainst(t: TestContext, body: string) {
   answer = body
-  const ctx = realEgressContext(realGrant(t, { origins: [origin] }))
+  const reports = body === LONG ? ['broker.ephemeral_tokens.truncated'] : []
+  return watchedRun(t, { origins: [origin] }, { reports })
+}
+
+async function sendOnce(t: TestContext, body: string) {
+  const { egress: ctx } = runAgainst(t, body)
   const res = await createV9BrokerTransport(ctx)({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
@@ -111,9 +116,8 @@ test('clean twin: a whole body carries no truncation mark and seals as complete'
 
 test('a cut list read stops a later 200 find-or-create from binding a row as run-created', async t => {
   const attest = async (body: string) => {
-    answer = body
-    const run = realGrant(t, { origins: [origin] })
-    const send = createV9BrokerTransport(realEgressContext(run))
+    const { run, egress } = runAgainst(t, body)
+    const send = createV9BrokerTransport(egress)
     const hop = {
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',
