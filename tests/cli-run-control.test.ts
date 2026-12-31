@@ -354,6 +354,8 @@ test('kovo runs inspect reports the hold, pending approvals and next commands', 
     ],
   )
   assert.deepEqual(held.env.data.autoApproved, [])
+  assert.ok(!('dashboardLink' in held.env.data), 'a run still at work gets no link')
+  assert.doesNotMatch(held.env.data.message, /Open the full results|kovo login/)
 })
 
 test('kovo runs inspect lists the requests Kovo approved itself with decidedBy and risk', async t => {
@@ -398,4 +400,14 @@ test('kovo runs inspect of an ended run points at kovo runs export', async t => 
   const done = await call('inspect', RUN_ID)
   assert.deepEqual(done.env.data.hold, { kind: 'none' })
   assert.deepEqual(commandsOf(done.env), [`kovo runs export ${RUN_ID} --json`])
+
+  // This server makes no link: the rest of the answer stands, and names the command that makes one, never the bare address.
+  const stopped = await call('stop', RUN_ID)
+  for (const { code, env } of [done, stopped]) {
+    assert.equal(code, 0)
+    assert.equal(env.data.dashboardLink, null)
+    const command = `Open the full results: run \`kovo login --run ${RUN_ID}\` for a link (none could be made now: `
+    assert.ok(env.data.message.includes(command), env.data.message)
+    assert.ok(!JSON.stringify(env).includes(`/runs/${RUN_ID}`))
+  }
 })

@@ -140,7 +140,6 @@ test('column widths', async t => {
     const table = (await grid.boundingBox())!
     near(moved.y, table.y, 'the guide starts at the top of the table')
     near(moved.height, table.height, 'the guide is as high as the table')
-    await checkLayout('widths-dragging')
     const changedRows = await page.evaluate(() => {
       const { seen, observer } = window as unknown as {
         seen: string[]
@@ -150,6 +149,8 @@ test('column widths', async t => {
       return seen.length
     })
     assert.equal(changedRows, 0)
+    // Resizes the window, which rightly draws the bars' marks again: only after the rows were watched.
+    await checkLayout('widths-dragging')
     assert.equal(await saved(page, TIMELINE_KEY), null, 'nothing is kept before the end')
     await page.mouse.up()
 
@@ -170,8 +171,9 @@ test('column widths', async t => {
     await page.mouse.move(x, y)
     await grid.evaluate(el => {
       const styles: (string | null)[] = []
-      const read = () => styles.push(el.getAttribute('style'))
-      new MutationObserver(read).observe(el, { attributes: true })
+      new MutationObserver(() => styles.push(el.getAttribute('style'))).observe(el, {
+        attributes: true,
+      })
       Object.assign(window, { styles })
     })
     const styles = () =>

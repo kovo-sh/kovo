@@ -116,8 +116,23 @@ function jsonValues(
   })
 }
 
+/** A link or a button, with the texts in it. */
+interface Pressable {
+  readonly name: string
+  readonly texts: string[]
+}
+
+interface PageText {
+  readonly text: string
+  /** The link or button it stands in. */
+  readonly within: Pressable | null
+}
+
 /** A text of a page, or a table or list in it: what each row or item holds. */
-type PageNode = string | { readonly entries: PageNode[][] }
+type PageNode = PageText | { readonly entries: PageNode[][] }
+
+// @syntactic-regex: lexer HTML Standard 4.5.1 and 4.10.6 — the link and button elements
+const PRESSABLES: ReadonlySet<string> = new Set(['a', 'button'])
 
 /** HTML's elements with entries, and their entries: `true` for those of a table, `false` for those of a list. */
 // @syntactic-regex: lexer HTML Standard 4.9 and 4.4 — the table and list elements
@@ -145,10 +160,13 @@ function pageNodes(html: string): PageNode[] {
     readonly around: PageNode[]
   }[] = []
   let into = page
+  let within: Pressable | null = null
   const add = (raw: string) => {
     for (const part of raw.split('\n')) {
       const text = decodeHtmlCharRefs(part, 'text').trim()
-      if (text !== '') into.push(text)
+      if (text === '') continue
+      into.push({ text, within })
+      within?.texts.push(text)
     }
   }
   for (const token of htmlDomTokens(html).tokens) {
@@ -158,6 +176,11 @@ function pageNodes(html: string): PageNode[] {
       if (token.name === 'title') add(token.text)
     } else {
       const isStart = token.kind === 'startTag'
+      if (PRESSABLES.has(token.name)) {
+        if (isStart) within = { name: token.name, texts: [] }
+        else if (within?.name === token.name) within = null
+        continue
+      }
       const list = LISTS.get(token.name)
       if (list !== undefined && isStart) {
         const entries: PageNode[][] = []
@@ -168,6 +191,7 @@ function pageNodes(html: string): PageNode[] {
       const inner = open.at(-1)
       if (inner === undefined || inner.isTable !== (list ?? ENTRIES.get(token.name))) continue
       into = inner.around
+      within = null
       if (list !== undefined) open.pop()
       else if (isStart) inner.entries.push((into = []))
     }
@@ -175,26 +199,58 @@ function pageNodes(html: string): PageNode[] {
   return page
 }
 
-const textsOf = (nodes: readonly PageNode[]): string[] =>
-  nodes.flatMap(node => (typeof node === 'string' ? [node] : node.entries.flatMap(textsOf)))
+const textsOf = (nodes: readonly PageNode[]): PageText[] =>
+  nodes.flatMap(node => ('text' in node ? [node] : node.entries.flatMap(textsOf)))
+
+/**
+ * Whether `entry` has links or buttons like `pressable`, but none that says the same. "Edit" stands in each row; the role of a
+ * member, in a button that changes it, does not.
+ */
+function differsIn(entry: readonly PageText[], pressable: Pressable | null): boolean {
+  const alike = entry.flatMap(({ within }) =>
+    within !== null && within.name === pressable?.name ? [within.texts.join(' ')] : [],
+  )
+  return alike.length > 0 && !alike.includes(pressable?.texts.join(' ') ?? '')
+}
+
+/** Whether `text` is what an avatar shows for `name`: "O" or "OL" for "Olga Lovelace". It is no label. */
+function isInitials(text: string, name: string): boolean {
+  const letters = spaced(name)
+    .trim()
+    .split(' ')
+    .map(([letter = '']) => letter)
+  return letters.join('').startsWith(spaced(text).trim())
+}
 
 /**
  * Every text of a page. Where one row or item of a table or list names the account and says more of it, such as its role, the
  * others are strangers; where none names it, all of them are once two have an address. A row or item with only the account's
  * name, or a label and that ("Email", then its address), leaves the role to the others: they are about the account too, unless
- * they have an address of their own.
+ * they have an address of their own. A link or a button beside a label and the name ("Edit") is something to press and says
+ * nothing of the account; beside the name alone it may be the role, see `differsIn`.
  */
 function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
   return nodes.flatMap(node => {
-    if (typeof node === 'string') return [{ path: null, text: node, of }]
+    if ('text' in node) return [{ path: null, text: node.text, of }]
     const { entries } = node
     if (of !== null) return entries.flatMap(entry => pageValues(entry, names, of))
     const texts = entries.map(textsOf)
-    const named = texts.map(entry => entry.some(names))
+    const named = texts.map(entry => entry.some(({ text }) => names(text)))
     const people = texts.map(
-      (entry, at) => !named[at] && entry.some(text => oneLine(text).split(' ').some(isAddress)),
+      (entry, at) =>
+        !named[at] && entry.some(({ text }) => oneLine(text).split(' ').some(isAddress)),
     )
-    const onlyNamesIt = texts.every(([, ...rest], at) => !named[at] || rest.every(names))
+    const onlyNamesIt = texts.every((entry, at) => {
+      if (!named[at]) return true
+      const isBeside = ({ within }: PageText) => within !== null && !within.texts.some(names)
+      const [first = '', ...rest] = entry.filter(text => !isBeside(text)).map(({ text }) => text)
+      if (!rest.every(names)) return false
+      const hasLabel = !names(first) && !rest.some(name => isInitials(first, name))
+      return (
+        hasLabel ||
+        !entry.some(text => isBeside(text) && texts.some(other => differsIn(other, text.within)))
+      )
+    })
     const hasOwn = named.includes(true)
     const othersAreStrangers = hasOwn ? !onlyNamesIt : people.filter(Boolean).length > 1
     return entries.flatMap((entry, at) => {

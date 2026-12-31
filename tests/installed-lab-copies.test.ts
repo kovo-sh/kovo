@@ -310,7 +310,7 @@ test('a copy whose app is not up yet is waited for', async t => {
   let early = 3
   gate.copiesAnswer((req, res, data) => {
     if (early-- > 0) return void res.writeHead(503).end('starting')
-    plainAnswer(req, res, data)
+    plainAnswer(req, res, data, null)
   })
   forked(await copies.portFor('run-a', gate.at).fork(never, FRESH))
   assert.ok(early < 0)

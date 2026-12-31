@@ -90,6 +90,7 @@ import {
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
+import { type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { byPlacementTier, type TieredNode } from './pool-placement-tier.mts'
@@ -442,6 +443,7 @@ interface PoolLibs {
   isTransientWait(d: PickDecision): boolean
   JOB_PROFILES: Record<string, { cores: number; ramGb: number; containers: number }>
   transactPlacement(o: {
+    wait?: JobWait | null
     jobKind: string
     now: number
     trackGateDemand: boolean
@@ -523,6 +525,8 @@ async function placeHeadlessNodes(
     readonly fullLane: boolean
     readonly limit: number
     readonly idle: readonly ShardNode[] | null
+    /** The gate's wait for one more shard node, kept across its probes; null: it asks once. */
+    readonly wait: JobWait | null
   },
 ): Promise<ShardPlacement> {
   let nodes: PoolNode[]
@@ -551,15 +555,15 @@ async function placeHeadlessNodes(
   const limit = Math.min(free.length, o.limit)
   const picked: ShardNode[] = []
   try {
-    const { idle } = o
-    const demand = placeInto(lib, free, picked, { track, held: held.length, limit, idle })
+    const { idle, wait } = o
+    const demand = placeInto(lib, free, picked, { track, held: held.length, limit, idle, wait })
     // Every lane: a busy eligible node still takes a shard (kovo-gates.slice outweighs worker load; the tail queue
     // balances it), so K is the eligible node count, not the instantaneous CPU-headroom count (a floor place clears
     // the demand).
     const heldNames = held.map(h => h.name)
     const floor =
       picked.length < limit
-        ? placeFloorInto(lib, free, picked, { limit, headless, heldNames, idle })
+        ? placeFloorInto(lib, free, picked, { limit, headless, heldNames, idle, wait })
         : 0
     const placed = new Set(picked.map(p => p.name))
     const unplaced = pool.filter(n => !placed.has(n.name)).map(n => n.name)
@@ -617,7 +621,13 @@ function placeInto(
   lib: PoolLibs,
   headless: readonly PoolNode[],
   picked: ShardNode[],
-  o: { track: boolean; held: number; limit: number; idle: readonly ShardNode[] | null },
+  o: {
+    track: boolean
+    held: number
+    limit: number
+    idle: readonly ShardNode[] | null
+    wait: JobWait | null
+  },
 ): boolean {
   while (picked.length < Math.min(o.limit, headless.length)) {
     const now = Date.now()
@@ -625,6 +635,7 @@ function placeInto(
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
+      wait: o.wait,
       trackGateDemand: tracked,
       select: s => {
         const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
@@ -708,6 +719,7 @@ function placeFloorInto(
     headless: readonly PoolNode[]
     heldNames: readonly string[]
     idle: readonly ShardNode[] | null
+    wait: JobWait | null
   },
 ): number {
   let placed = 0
@@ -721,6 +733,7 @@ function placeFloorInto(
     const { decision, lease } = lib.transactPlacement({
       jobKind: 'merge-gate',
       now,
+      wait: o.wait,
       trackGateDemand: false,
       select: s => {
         const { lastPlacedAt, leases, inflightByNode } = othersLeases(lib, s, o.idle, now)
@@ -1153,21 +1166,23 @@ export function spawnShardProcess(
  * rejection there would kill the batch before landing.
  */
 export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs): ShardedGateDeps {
+  const wait = newJobWait('merge-gate', false)
   return {
     placeNodes: async (lane, maxShards, held) =>
       placeHeadlessNodes(await libs(), held, () => true, {
         fullLane: lane === 'full',
         limit: maxShards,
         idle: null,
+        wait,
       }),
     attachNode: async (held, open) => {
       // One node per probe: each attach fills the next late-join slot.
-      const o = { fullLane: false, limit: 1, idle: null }
+      const o = { fullLane: false, limit: 1, idle: null, wait }
       const p = await placeHeadlessNodes(await libs(), held, open, o)
       return { node: p.nodes[0] ?? null, demand: p.demand }
     },
     idleNode: async (busy, idle, open) => {
-      const o = { fullLane: false, limit: 1, idle }
+      const o = { fullLane: false, limit: 1, idle, wait: null }
       return (await placeHeadlessNodes(await libs(), busy, open, o)).nodes[0] ?? null
     },
     attachPollMs: async () =>

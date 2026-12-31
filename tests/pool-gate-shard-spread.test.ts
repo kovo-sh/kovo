@@ -29,6 +29,7 @@ import {
   createBaseCheckClassifier,
   makeRerunChecksOnBase,
 } from '../scripts/lib/merge-batch-main-red-checks.mts'
+import { newJobWait } from '../scripts/lib/pool-critical-waiter.mts'
 import { shardFloorStragglerCheck } from '../scripts/lib/pool-headroom-straggler.mts'
 import { placementRankPenalty } from '../scripts/lib/pool-placement-spread.mts'
 import { shardPickCapacity } from '../scripts/lib/pool-shard-floor-foreign.mts'
@@ -392,8 +393,14 @@ describe('shard floor counts load that does not yield to kovo-gates.slice', () =
         transact(() => pre.selectNode(nodes, o.job, {}, { minHeadroom: 2 }) as { action: string }),
     } as unknown as PreLib
     const lines: string[] = []
-    const { picks, unplaced } = await placePreEnqueuePeers(lib, [], [W(1)], 4, ownLine(), l =>
-      lines.push(l),
+    const { picks, unplaced } = await placePreEnqueuePeers(
+      lib,
+      [],
+      [W(1)],
+      4,
+      ownLine(),
+      l => lines.push(l),
+      checkWait(),
     )
     assert.deepEqual(picks, [], lines.join('\n'))
     assert.equal(unplaced, 1)
@@ -412,6 +419,7 @@ const { createMemoryLeaseStore, transactPlacement } = (await import(
 }
 /** A shard line no other check stands in. */
 const ownLine = (board = memoryBoard()) => joinShardLine(board, {}, () => {})
+const checkWait = () => newJobWait('pre-enqueue-check', false)
 /** A 32-core node with `cores` of measured load; its idle workers' leases leave the headroom pass nothing to give. */
 const loaded = (name: string, cores: number): Row =>
   node(name, { load1: cores, load5: cores, pressure: { cpuBusyRatio: cores / 32 } })
@@ -444,7 +452,9 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
       )
     const lines: string[] = []
     const one = (line = ownLine()) =>
-      placePreEnqueuePeers(lib, [], [], 1, line, l => lines.push(l)).then(p => p.picks[0]?.node)
+      placePreEnqueuePeers(lib, [], [], 1, line, l => lines.push(l), checkWait()).then(
+        p => p.picks[0]?.node,
+      )
     return { lib, store, seed, checksOn, one, lines }
   }
   const CHECK = 'pre-enqueue-check'
@@ -477,7 +487,15 @@ describe('pre-queue checks spread, then wait, instead of stacking', () => {
     const p = await pool([0, 1, 2].map(i => loaded(W(i), 3)))
     for (const i of [0, 1, 2])
       for (let k = 0; k < 40; k++) p.seed(W(i), 'coding-worker', 0.5, Date.now() - AGED_MS)
-    const { picks, unplaced } = await placePreEnqueuePeers(p.lib, [], [], 9, ownLine(), () => {})
+    const { picks, unplaced } = await placePreEnqueuePeers(
+      p.lib,
+      [],
+      [],
+      9,
+      ownLine(),
+      () => {},
+      checkWait(),
+    )
     assert.deepEqual(picks.map(x => x.node).sort(), [W(0), W(1), W(2)])
     assert.equal(unplaced, 0)
   })

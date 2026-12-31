@@ -99,6 +99,7 @@ export function runHeavyScript(o: HeavyScriptRun): HeavyScriptOutcome {
     writes: o.writes,
     jobKind: o.jobKind,
     requiredCap: null,
+    wait: null,
     timeoutMs: o.timeoutMs,
     env: o.env,
     scheduler: o.scheduler,

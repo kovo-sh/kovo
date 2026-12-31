@@ -4,6 +4,7 @@
 // messages ONLY; every diagnostic goes to stderr. Tools are thin wrappers over Kovo's real
 // production Web-RPC server functions (see rpc.mjs) and every tool result is secret-redacted.
 import { createInterface } from 'node:readline'
+import { dashboardLink } from './dashboard-link.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED, LIVE_VERIFIED_MEANS } from './finding-levels.mjs'
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified } from './live-verified.mjs'
 import { reproductionOf } from './report-steps.mjs'
@@ -197,11 +198,13 @@ function runFindings(data, runId) {
   return { unread: { runId, level: LEVEL_NAMES.tier_1_proved, reason: 'The server gave no list.', hint: null } }
 }
 
-/** What to do about lists that were not read. @param {any} conn @param {UnreadList[]} unread */
-function unreadAdvice(conn, unread) {
-  const runs = [...new Set(unread.map(list => `${conn.origin}/runs/${list.runId}`))]
+/** What to do about lists that were not read, with one link: to the run, or to the start page for several. @param {UnreadList[]} unread */
+async function unreadAdvice(ctx, conn, unread) {
+  const runs = [...new Set(unread.map(list => list.runId))]
   const hints = [...new Set(unread.flatMap(list => list.hint ?? []))]
-  return [`Try again, or look in the dashboard: ${runs.join(' , ')}`, ...hints].join('\n')
+  const { address } = await dashboardLink(ctx, conn, runs.length === 1 ? runs[0] : null)
+  const which = runs.length === 1 ? 'run' : 'runs'
+  return [`Try again, or look at ${which} ${runs.join(', ')} in the dashboard: ${address}`, ...hints].join('\n')
 }
 
 /** @param {UnreadList[]} unread */
@@ -237,12 +240,12 @@ async function findingInRun(ctx, conn, findingId, runId) {
 }
 
 /** The error for a finding that no list held: "not found" only when every list was read. @param {UnreadList[]} unread */
-function noFindingError(conn, findingId, where, unread, advice = '') {
+async function noFindingError(ctx, conn, findingId, where, unread, advice = '') {
   if (unread.length === 0) return new ToolError(`Finding ${findingId} was not found in ${where}${advice}.`)
   const runs = new Set(unread.map(list => list.runId)).size
   return new ToolError(
     `Kovo cannot say whether finding ${findingId} is in ${where}; it may well exist. In ${runs} run(s), ${unreadReasons(unread)}`,
-    unreadAdvice(conn, unread),
+    await unreadAdvice(ctx, conn, unread),
   )
 }
 
@@ -251,7 +254,7 @@ async function loadAnyFinding(ctx, conn, findingId, runId) {
   if (runId) {
     const found = await findingInRun(ctx, conn, findingId, runId)
     if (found.kind === 'finding' || found.kind === 'live_verified') return found
-    throw noFindingError(conn, findingId, `run ${runId}`, found.kind === 'unread' ? found.unread : [])
+    throw await noFindingError(ctx, conn, findingId, `run ${runId}`, found.kind === 'unread' ? found.unread : [])
   }
   const ws = await listWorkspace(ctx, conn)
   // Default run selection keys on `confirmedCount` (runs with confirmed findings first); `findings`
@@ -266,7 +269,7 @@ async function loadAnyFinding(ctx, conn, findingId, runId) {
     if (found.kind === 'finding' || found.kind === 'live_verified') return found
     if (found.kind === 'unread') unread.push(...found.unread)
   }
-  throw noFindingError(conn, findingId, `the ${FIND_RUN_SEARCH_LIMIT} most recent runs`, unread, '; pass runId')
+  throw await noFindingError(ctx, conn, findingId, `the ${FIND_RUN_SEARCH_LIMIT} most recent runs`, unread, '; pass runId')
 }
 
 /** Load `{ runId, data, finding }` for a tool that replays or triages: only a finding with a replay or a triage status. */
@@ -287,7 +290,7 @@ async function toolListFindings(ctx, conn, raw) {
   const runId = await resolveRunId(ctx, conn, { runId: optUuid(a.runId, 'runId'), projectId: optUuid(a.projectId, 'projectId') })
   const data = await getRunData(ctx, conn, runId)
   const own = runFindings(data, runId)
-  if ('unread' in own) throw new ToolError(`Run ${runId}: ${unreadReasons([own.unread])}`, unreadAdvice(conn, [own.unread]))
+  if ('unread' in own) throw new ToolError(`Run ${runId}: ${unreadReasons([own.unread])}`, await unreadAdvice(ctx, conn, [own.unread]))
   const threshold = minSeverity ? SEVERITY_RANK[minSeverity] : -1
   const rank = f => SEVERITY_RANK[findingProjection(f).effectiveSeverity]
   const matching = own.rows
@@ -311,7 +314,7 @@ async function toolListFindings(ctx, conn, raw) {
   const seenLive = (live.kind === 'given' ? live.findings : [])
     .map(f => `- [${LIVE_VERIFIED}, not proven] ${f.title} — ${f.endpoint} (id ${f.id})`)
   const unread = live.kind === 'given' ? [] : [{ runId, level: LIVE_VERIFIED, reason: live.reason, hint: live.hint }]
-  const whyUnread = unread.length === 0 ? '' : `${unreadReasons(unread)}\n${unreadAdvice(conn, unread)}`
+  const whyUnread = unread.length === 0 ? '' : `${unreadReasons(unread)}\n${await unreadAdvice(ctx, conn, unread)}`
   const more = liveVerifiedCount(live) === 0
     ? ''
     : `\n\n${liveVerifiedSentence(live, 'liveVerified.findings')}\n${seenLive.join('\n')}${whyUnread}`

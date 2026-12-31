@@ -55,7 +55,12 @@ const FAILURES = {
 }
 
 /** `list(runId)` answers for the second level; `runData` is what a run says of itself. */
-function kovo({ list, runData = { findings: [], reviewedLeads: { judged: 1 } }, runs = [RUN] }) {
+function kovo({
+  list,
+  runData = { findings: [], reviewedLeads: { judged: 1 } },
+  runs = [RUN],
+  link = 'made',
+}) {
   const handlers = {
     workspaceData: () => ({ result: { projects: [], recentRuns: runs.map(id => ({ id })) } }),
     runData: ({ runId }) => ({
@@ -67,6 +72,10 @@ function kovo({ list, runData = { findings: [], reviewedLeads: { judged: 1 } }, 
   const names = new Map(Object.keys(wire.SERVER_FNS).map(name => [wire.serverFnId(name), name]))
   const request = async (url, { body } = {}) => {
     const { pathname, searchParams } = new URL(url)
+    if (pathname === '/_kovo/auth/pairing-link' && link === 'none')
+      throw new CliError(`Request to ${KOVO} timed out after 10s.`)
+    if (pathname === '/_kovo/auth/pairing-link')
+      return answer(200, JSON.stringify({ url: `${KOVO}/?bootstrap=${TOKEN}`, expiresAt: null }))
     const handler = handlers[names.get(pathname.split('/').at(-1))]
     if (handler === undefined) return answer(404, 'Not Found')
     const { data } = wire.decodePayload(JSON.parse(searchParams.get('payload') ?? body))
@@ -96,13 +105,21 @@ function kovo({ list, runData = { findings: [], reviewedLeads: { judged: 1 } }, 
   return { tool, cli }
 }
 
+/** The one address in it: a link that signs in, to the run, or to the start page for several. */
+function hasOneLink(text, runs) {
+  const page = runs.length === 1 ? `runs/${runs[0]}` : ''
+  const links = text.match(new RegExp(`${KOVO}/[^\\s"]*`, 'g'))
+  assert.deepEqual(links, [`${KOVO}/${page}?bootstrap=${TOKEN}`], text)
+}
+
 function saysUnread({ isError, text }, why, runs) {
   assert.equal(isError, true, text)
   assert.doesNotMatch(text, /not found in/, text)
   assert.ok(text.includes(LIVE) && text.includes('could not read'), text)
   assert.match(text, why)
   assert.match(text, /Try again/)
-  for (const run of runs) assert.ok(text.includes(`${KOVO}/runs/${run}`), text)
+  for (const run of runs) assert.ok(text.includes(run), text)
+  hasOneLink(text, runs)
 }
 
 for (const [name, { list, why }] of Object.entries(FAILURES)) {
@@ -119,10 +136,18 @@ for (const [name, { list, why }] of Object.entries(FAILURES)) {
     const listed = await tool('kovo_list_findings', { runId: RUN })
     assert.equal(listed.isError, false, 'the proved findings were read')
     assert.match(listed.text, why)
-    assert.ok(listed.text.includes(`${KOVO}/runs/${RUN}`), listed.text)
+    hasOneLink(listed.text, [RUN])
     assert.match(await cli('runs', 'inspect', RUN), /Kovo could not read the list: /)
   })
 }
+
+test('when no link can be made, the advice names the command that makes one, and no bare address', async () => {
+  const { tool } = kovo({ list: undefined, link: 'none' })
+  const { text } = await tool('kovo_get_finding', { findingId: FINDING, runId: RUN })
+  assert.ok(text.includes(`run \`kovo login --run ${RUN}\` for a link`), text)
+  assert.match(text, /Request to Kovo timed out/)
+  assert.ok(!text.includes(KOVO), text)
+})
 
 test('both lists were read: a finding in neither is not found', async () => {
   const { tool } = kovo({ list: () => ({ result: listOf(row) }) })

@@ -1,11 +1,13 @@
 /**
- * The model providers Kovo knows by name, and what the dashboard and the server agree on about OpenRouter: which
- * addresses are OpenRouter, its sign-in, and how many hosts a choice of prompt storage and region leaves.
+ * The model providers Kovo knows by name: their addresses, their names and prices for Kovo's default model, and what
+ * their refusals mean. The dashboard, its setup and the budget read this one table. Also what the dashboard and the server
+ * agree on about OpenRouter: its addresses, its sign-in, and how many hosts a choice of prompt storage and region leaves.
  */
 import { z } from 'zod'
 import { id } from './primitives.ts'
 import {
   DEFAULT_PROVIDER,
+  hostRegions,
   isOpenRouterOrigin,
   providerProtocols,
   type HostRegion,
@@ -13,6 +15,27 @@ import {
   type ProviderKeyCheck,
   type ProviderProtocol,
 } from './provider.ts'
+
+/** USD per million tokens. */
+export interface ModelPrice {
+  readonly inputCostPerMtok: number
+  readonly cachedInputCostPerMtok: number
+  readonly outputCostPerMtok: number
+}
+
+/** Kovo's default model at one address: the provider's own name for it, and what a call there costs at most. */
+interface ServedModel {
+  readonly model: string
+  readonly price: ModelPrice
+}
+
+/** What an HTTP status of a provider means where its documentation says more than the status itself. */
+export interface KnownRefusal {
+  readonly means: 'refused_key' | 'no_money' | 'no_model' | 'not_in_region'
+  /** For the user. */
+  readonly says: string
+}
+type KnownRefusals = Readonly<Partial<Record<number, KnownRefusal>>>
 
 export interface KnownProvider {
   readonly id: string
@@ -23,9 +46,47 @@ export interface KnownProvider {
   readonly keysUrl: string
   /** Whether it stores prompts, by its own documentation (`source`). */
   readonly promptStorage: { readonly says: string; readonly source: string }
+  readonly serving:
+    /** Passes each call to a host, and that host sets the price and the region. */
+    | { readonly kind: 'routed'; readonly model: string }
+    /** Runs the model itself, at its listed price: no request can name a highest one. */
+    | {
+        readonly kind: 'own'
+        readonly anywhere: ServedModel
+        /** `null`: it offers no choice of region. */
+        readonly us:
+          | (ServedModel & { readonly endpoint: string; readonly refusals: KnownRefusals })
+          | null
+        /** The day the prices were read. */
+        readonly pricesReadOn: string
+      }
+  readonly refusals: KnownRefusals
 }
 
-/** A provider is added here after a test with a real account; any other one is "another address". */
+const served = (
+  model: string,
+  input: number,
+  cachedInput: number,
+  output: number,
+): ServedModel => ({
+  model,
+  price: {
+    inputCostPerMtok: input,
+    cachedInputCostPerMtok: cachedInput,
+    outputCostPerMtok: output,
+  },
+})
+
+/** Kovo's default model under each provider's name for it. A new default changes these lines and nothing else here. */
+const DEFAULT_MODEL_AT = {
+  openRouter: DEFAULT_PROVIDER.model,
+  deepInfra: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.098, 0.00294, 0.294),
+  fireworks: served('accounts/fireworks/models/deepseek-v4p1-flash-1017', 0.3, 0.006, 1.2),
+  fireworksUs: served('accounts/fireworks/routers/deepseek-v4p1-flash-1017-us', 0.45, 0.009, 1.8),
+}
+/** https://api.deepinfra.com/v1/openai/models and https://docs.fireworks.ai/serverless/pricing */
+const PRICES_READ_ON = '2026-12-30'
+
 export const knownProviders: readonly KnownProvider[] = [
   {
     id: 'openrouter',
@@ -39,13 +100,150 @@ export const knownProviders: readonly KnownProvider[] = [
         'and you choose per model whether those may store them.',
       source: 'https://openrouter.ai/docs/guides/privacy/data-collection',
     },
+    serving: { kind: 'routed', model: DEFAULT_MODEL_AT.openRouter },
+    refusals: {},
+  },
+  {
+    id: 'deepinfra',
+    name: 'DeepInfra',
+    endpoint: 'https://api.deepinfra.com/v1/openai',
+    protocol: 'chat-completions',
+    keysUrl: 'https://deepinfra.com/dash/api_keys',
+    promptStorage: {
+      says: 'DeepInfra does not store prompts or answers of this model, and does not train on them.',
+      source: 'https://docs.deepinfra.com/account/data-privacy',
+    },
+    serving: {
+      kind: 'own',
+      anywhere: DEFAULT_MODEL_AT.deepInfra,
+      us: null,
+      pricesReadOn: PRICES_READ_ON,
+    },
+    refusals: {
+      402: {
+        means: 'no_money',
+        says: 'The DeepInfra account has no money left, or it reached the spending limit set there.',
+      },
+      // https://docs.deepinfra.com/account/authentication: a key only does what its scopes allow.
+      403: {
+        means: 'refused_key',
+        says: 'This DeepInfra key may not run models. Give it the "inference" scope, or make a new key.',
+      },
+      404: {
+        means: 'no_model',
+        says: 'DeepInfra has no model with this ID that your account may use.',
+      },
+    },
+  },
+  {
+    id: 'fireworks',
+    name: 'Fireworks',
+    endpoint: 'https://api.fireworks.ai/inference/v1',
+    // Its Responses API keeps an answer for up to 30 days unless told not to; Chat Completions keeps none.
+    protocol: 'chat-completions',
+    keysUrl: 'https://app.fireworks.ai/settings/users/api-keys',
+    promptStorage: {
+      says: 'Fireworks does not store prompts or answers of open models like this one.',
+      source: 'https://docs.fireworks.ai/guides/security_compliance/data_handling',
+    },
+    serving: {
+      kind: 'own',
+      anywhere: DEFAULT_MODEL_AT.fireworks,
+      us: {
+        ...DEFAULT_MODEL_AT.fireworksUs,
+        endpoint: 'https://us.api.fireworks.ai/inference/v1',
+        // https://docs.fireworks.ai/serverless/us-only-serverless: 403 instead of a host outside the US.
+        refusals: {
+          403: {
+            means: 'not_in_region',
+            says:
+              'Fireworks does not run this model in the United States for your account. ' +
+              'You can change the region under Settings, Models.',
+          },
+        },
+      },
+      pricesReadOn: PRICES_READ_ON,
+    },
+    // https://docs.fireworks.ai/guides/inference-error-codes
+    refusals: {
+      402: {
+        means: 'no_money',
+        says: 'The Fireworks account has no credit left, or it reached its spending limit.',
+      },
+      412: {
+        means: 'no_money',
+        says: 'The Fireworks account is suspended: it has no credit left, reached its spending limit, or a payment failed.',
+      },
+      404: {
+        means: 'no_model',
+        says: 'Fireworks has no model with this ID that your account may use.',
+      },
+    },
   },
 ]
 
 const bareEndpoint = (endpoint: string): string => endpoint.trim().replace(/\/+$/, '')
 
+/** The address of a provider's hosts in the United States, where it has one of its own. */
+const usAddressOf = ({ serving }: KnownProvider) => (serving.kind === 'own' ? serving.us : null)
+
 export function knownProviderAt(endpoint: string): KnownProvider | undefined {
-  return knownProviders.find(known => known.endpoint === bareEndpoint(endpoint))
+  const at = bareEndpoint(endpoint)
+  return knownProviders.find(known => known.endpoint === at || usAddressOf(known)?.endpoint === at)
+}
+
+/** Kovo's default model under `known`'s own name for it. */
+export const defaultModelAt = ({ serving }: KnownProvider): string =>
+  serving.kind === 'own' ? serving.anywhere.model : serving.model
+
+/** Where a model runs. An absent `region` is `any`. */
+interface ModelPlace {
+  readonly endpoint: string
+  readonly model: string
+  readonly region?: HostRegion | undefined
+}
+
+/** The regions a user can choose from at `endpoint`; one alone is no choice. */
+export function regionsAt(endpoint: string): readonly HostRegion[] {
+  if (isOpenRouterEndpoint(endpoint)) return hostRegions
+  const known = knownProviderAt(endpoint)
+  const choice = known?.endpoint === bareEndpoint(endpoint) && usAddressOf(known) !== null
+  return choice ? ['any', 'us'] : ['any']
+}
+
+/**
+ * `profile` with the address and model name its calls really use: a provider with its own US hosts has another address for
+ * them, and another name for Kovo's default model. That address refuses any other model it does not run in the US.
+ */
+export function inItsRegion<T extends ModelPlace>(profile: T): T {
+  const known = knownProviderAt(profile.endpoint)
+  if (profile.region !== 'us' || known?.serving.kind !== 'own' || known.serving.us === null)
+    return profile
+  const { anywhere, us } = known.serving
+  const model = profile.model.trim() === anywhere.model ? us.model : profile.model
+  return { ...profile, endpoint: us.endpoint, model }
+}
+
+/** What a provider with its own prices charges for Kovo's default model there; `null` for every other model or address. */
+export function listedPrice(place: ModelPlace): ModelPrice | null {
+  const known = knownProviderAt(place.endpoint)
+  if (known?.serving.kind !== 'own') return null
+  const { anywhere, us } = known.serving
+  const { endpoint, model } = inItsRegion(place)
+  const name = model.trim()
+  if (us !== null && name === us.model) return us.price
+  if (name !== anywhere.model) return null
+  return us !== null && bareEndpoint(endpoint) === us.endpoint ? us.price : anywhere.price
+}
+
+/** What `status` means at `endpoint`, where the provider's documentation says so. */
+export function knownRefusal(endpoint: string, status: number): KnownRefusal | null {
+  const known = knownProviderAt(endpoint)
+  if (known === undefined) return null
+  const us = usAddressOf(known)
+  const there =
+    us !== null && us.endpoint === bareEndpoint(endpoint) ? us.refusals[status] : undefined
+  return there ?? known.refusals[status] ?? null
 }
 
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai'

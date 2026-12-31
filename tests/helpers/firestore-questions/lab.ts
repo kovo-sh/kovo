@@ -5,7 +5,7 @@
 import type { KeyObject } from 'node:crypto'
 import type { ClientHttp2Session } from 'node:http2'
 import { createChannels } from './channel.ts'
-import type { Channels } from './channel.ts'
+import type { Channels, StreamForm } from './channel.ts'
 import { createGrpc } from './grpc.ts'
 import type { Grpc } from './grpc.ts'
 import { dataOf, errorOf, fieldsOf, idOf, kindsOf, sorted } from './values.ts'
@@ -365,7 +365,11 @@ export function createCalls(place: FirestorePlace, wants: (id: string) => boolea
 export type Calls = ReturnType<typeof createCalls>
 export type Lab = Calls & Channels & Grpc
 
-export function createLab(place: FirestorePlace, wants: (id: string) => boolean): Lab {
+export function createLab(
+  place: FirestorePlace,
+  wants: (id: string) => boolean,
+  form: StreamForm,
+): Lab {
   const calls = createCalls(place, wants)
-  return { ...calls, ...createChannels(calls), ...createGrpc(calls) }
+  return { ...calls, ...createChannels(calls, form), ...createGrpc(calls) }
 }

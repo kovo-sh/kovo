@@ -8,6 +8,7 @@ import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueCpuLane } from './pool-scheduler-priority.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { newJobWait } from './pool-critical-waiter.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
@@ -357,7 +358,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
       pick: async (candidates, label) => {
         if (openToAll() || candidates.some(n => n.testsOnly !== true))
           return pickRetryNode(lib, candidates, label, stopped.signal, id => pendingLeases.add(id))
-        const mac = await takeMac(turns.turn('files of a lost shard'), candidates, places)
+        const mac = await takeMac(turns.turn('files of a lost shard'), candidates, places())
         line.leave()
         return mac
           ? { action: 'place', ...mac }
@@ -477,10 +478,12 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
   const pollMs = lib.placementTunables().pollSec * 1000
   /** The stream wants no more nodes: only the checks step may still wait in `line`. */
   let queueOver = false
-  const places = macPlaces<(typeof nodes)[number]>({
-    ...{ lib, line, say, pollMs, pending: pendingLeases },
-    queueOver: () => queueOver,
-  })
+  /** The places for one piece of work, which keeps one wait of its own. */
+  const places = () =>
+    macPlaces<(typeof nodes)[number]>({
+      ...{ lib, line, say, pollMs, pending: pendingLeases },
+      queueOver: () => queueOver,
+    })
 
   try {
     const macs = nodes.filter(n => n.testsOnly === true)
@@ -498,7 +501,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             nodes: macs,
             req,
             turn: turns.turn('the checks step'),
-            places,
+            places: places(),
             run: async pick => {
               pendingLeases.delete(pick.leaseId)
               const tree = await onShardLease(pick.leaseId, () => run(pick, 'checks'))
@@ -535,7 +538,7 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
         : planFirst({
             nodes: macs,
             turn: turns.turn('the plan'),
-            places,
+            places: places(),
             run: pick => {
               const log = join(dir, `plan-${pick.node}.log`)
               const { done } = spawnTree(pick, { kind: 'plan' }, log)
@@ -600,7 +603,9 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
     const taken = first ? [first.planner.node] : []
     const kept = first && keptOff.size ? runKeptOff([...keptOff]) : null
     if (kept) work.push(kept)
-    const placed = await placePreEnqueuePeers(lib, peers(), taken, spread.length - 1, line, say)
+    const shardWait = newJobWait('pre-enqueue-check', false)
+    const limit = spread.length - 1
+    const placed = await placePreEnqueuePeers(lib, peers(), taken, limit, line, say, shardWait)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     const earlyFailure = failedWith(selected, 1, clock)
     if (earlyFailure) return earlyFailure
@@ -645,7 +650,8 @@ async function dispatchPreEnqueue(req: UnplacedRequest, from: Primary): Promise<
             // The checks step is the longest single piece of work: a machine it waits for is not for tests.
             const open = peers().filter(n => !early.waitsFor(n.name))
             if (!open.length) return null
-            const next = (await placePreEnqueuePeers(lib, open, held, 1, line, say)).picks[0]
+            const got = await placePreEnqueuePeers(lib, open, held, 1, line, say, shardWait)
+            const next = got.picks[0]
             if (!next) return null
             pendingLeases.add(next.leaseId)
             return { node: { node: next.node, host: next.host }, leaseId: next.leaseId }

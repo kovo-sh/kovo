@@ -1,4 +1,5 @@
 /** The leased picks of one pre-queue check among tests-only machines, for the turns of pre-enqueue-mac-wait.mts. */
+import { newJobWait } from './pool-critical-waiter.mts'
 import type { MacPlaces } from './pre-enqueue-mac-wait.mts'
 import type { ShardLine } from './pre-enqueue-shard-line.mts'
 import {
@@ -20,18 +21,22 @@ export const macPlaces = <N extends Rows[number]>(o: {
   readonly queueOver: () => boolean
   readonly pollMs: number
   readonly say: (line: string) => void
-}): MacPlaces<PeerPick, N> => ({
-  pollMs: o.pollMs,
-  pick: async nodes => {
-    const { picks, soon } = await placePreEnqueuePeers(o.lib, nodes, [], 1, o.line, o.say)
-    const pick = picks[0]
-    if (!pick) return soon ? 'busy' : 'none'
-    o.pending.add(pick.leaseId)
-    if (o.queueOver()) o.line.leave()
-    return pick
-  },
-  release: async pick => {
-    o.pending.delete(pick.leaseId)
-    await holdShardLease(pick.leaseId, async () => undefined, o.say)
-  },
-})
+}): MacPlaces<PeerPick, N> => {
+  // It never stands on the admission board: only a check that waits for a Linux worker does (post-job-placement.mts).
+  const wait = newJobWait('pre-enqueue-check', false)
+  return {
+    pollMs: o.pollMs,
+    pick: async nodes => {
+      const { picks, soon } = await placePreEnqueuePeers(o.lib, nodes, [], 1, o.line, o.say, wait)
+      const pick = picks[0]
+      if (!pick) return soon ? 'busy' : 'none'
+      o.pending.add(pick.leaseId)
+      if (o.queueOver()) o.line.leave()
+      return pick
+    },
+    release: async pick => {
+      o.pending.delete(pick.leaseId)
+      await holdShardLease(pick.leaseId, async () => undefined, o.say)
+    },
+  }
+}

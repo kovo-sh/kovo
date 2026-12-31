@@ -554,6 +554,60 @@ test('the role stays beside an item or row with only the account, however that o
     assert.ok(readOf(page).facts.includes('Owner'), page)
 })
 
+test('the role stays in an account table with links or buttons to change each value', () => {
+  const press = ['<a href="/edit">Edit</a>', '<button>Change</button>']
+  const row = (...cells: string[]) => `<tr>${cells.map(cell => `<td>${cell}</td>`).join('')}</tr>`
+  for (const end of [...press, press.join(' '), press.join('</td><td>')]) {
+    for (const rows of [
+      row('Name', 'olga', end) + row('Role', 'Owner', end),
+      row(end, 'olga') + row(end, 'Owner'),
+      // The name is a link too, and HTML lets a link end where the row does.
+      row('Name', '<a href="/me">olga</a>', end) + row('Role', 'Owner', '<a href="/edit">Edit'),
+    ]) {
+      const { facts } = readOf(`<table>${rows}</table>`)
+      assert.ok(facts.includes('Owner'), rows)
+    }
+    // Several people: a row that says the role of the account itself, also where the whole of it is one link.
+    const own = readOf(`<table>${row('max', 'Manager', end)}${row('olga', 'Owner', end)}</table>`)
+    assert.ok(own.facts.includes('Owner') && !own.facts.includes('Manager'), end)
+    const link = (name: string, role: string) => `<a href="/u"><b>${name}</b> <i>${role}</i></a>`
+    const linked = readOf(items(link('max', 'Manager') + end, link('olga', 'Owner') + end))
+    assert.ok(linked.facts.includes('Owner') && !linked.facts.includes('Manager'), end)
+  }
+})
+
+test('a role that is itself a button or link tells the account from the other members', () => {
+  const cell = (text: string) => `<td>${text}</td>`
+  const table = (...rows: string[][]) =>
+    `<table><tr><th>Name<th>Role</tr>${rows.map(row => `<tr>${row.map(cell).join('')}</tr>`).join('')}</table>`
+  const list = (...rows: string[][]) => items(...rows.map(row => row.join(' ')))
+  const button = (role: string) => `<button><span>${role}</span></button>`
+  const link = (role: string) => `<a href="/role">${role}</a>`
+  for (const show of [table, list])
+    for (const press of [button, link])
+      for (const end of [[], ['<button>Remove</button>']]) {
+        const row = (name: string, role: string) => [`<b>${name}</b>`, press(role), ...end]
+        // Somebody else may have the same role.
+        const [max, olga, pia] = [row('max', 'Cook'), row('olga', 'Cook'), row('pia', 'Owner')]
+        const initials = [max, olga, pia].map(([name = '', ...rest], at) => [
+          ...[`<i>${'MOP'[at]}</i>`, name, ...rest],
+        ])
+        for (const rows of [[max, olga, pia], [olga, pia], initials]) {
+          const page = show(...rows)
+          const { facts } = readOf(page)
+          assert.ok(facts.includes('olga') && facts.includes('Cook'), page)
+          for (const other of ['max', 'pia', 'Owner']) assert.ok(!facts.includes(other), page)
+        }
+      }
+  // Where a label says what the value is, each value may have a button of its own.
+  const own = table(
+    ['Name', 'olga', button('Edit name')],
+    ['Password', button('Change password')],
+    ['Role', 'Owner'],
+  )
+  assert.ok(readOf(own).facts.includes('Owner'))
+})
+
 test('beside an item with only the account, somebody with an address is still left out', () => {
   const single = items('max@app-a.test (Manager)', 'olga@app-a.test', 'Owner')
   assert.deepEqual(readOf(single).facts, ['olga', 'Owner'])

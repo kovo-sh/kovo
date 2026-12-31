@@ -2,9 +2,12 @@
 // pacman, zypper), and uninstall can undo it. Commands and files are fakes: nothing is installed, no root, no real home.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const RUNTIME = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src', 'runtime')
 const load = file => import(pathToFileURL(join(RUNTIME, file)).href)
@@ -134,6 +137,39 @@ for (const { manager, osRelease, uidmap, install, remove, hint } of MANAGERS) {
     })
   }
 }
+
+test('the script that undoes the changes says it when it did not get to its end, and stays to be run again', async t => {
+  const { ctx, files, p } = fakeHost(['sudo'])
+  const profile = '/etc/apparmor.d/kovo-rootlesskit'
+  const module = '/etc/modules-load.d/kovo-nf_tables.conf'
+  for (const file of [profile, module]) files.set(file, '')
+  const { leftovers } = await writeRootUninstall(ctx)
+  assert.deepEqual(leftovers, [profile, module])
+  const text = files.get(p.uninstallRootScript)
+  for (const { parser, status, isLeft } of [
+    { parser: ':', status: 0, isLeft: false },
+    { parser: 'kill -INT 0; sleep 1', status: 130, isLeft: true },
+    // A file that cannot be removed: a folder with its name.
+    { parser: 'rm "$2"; mkdir "$2"', status: 1, isLeft: true },
+  ]) {
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-undo-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    for (const folder of ['bin', 'etc/apparmor.d', 'etc/modules-load.d'])
+      mkdirSync(join(dir, folder), { recursive: true })
+    for (const file of leftovers) writeFileSync(join(dir, file), '')
+    writeFileSync(join(dir, 'bin/apparmor_parser'), `#!/bin/sh\n${parser}\n`, { mode: 0o755 })
+    const script = join(dir, '.kovo-uninstall-root.sh')
+    writeFileSync(script, text.replaceAll('/etc/', `${dir}/etc/`).replaceAll('/fake-home', dir))
+    const ran = await spawnAsync(t, '/bin/sh', [script], {
+      ...{ cwd: dir, env: { PATH: `${dir}/bin:/usr/bin:/bin` }, signal: t.signal },
+    })
+    assert.equal(ran.status, status, ran.stderr)
+    assert.equal(existsSync(script), isLeft)
+    assert.equal(existsSync(join(dir, module)), isLeft)
+    assert.equal(/^Kovo: done\./m.test(ran.stdout), !isLeft)
+    assert.equal(/^Kovo: not all .* Run this script again\.$/m.test(ran.stderr), isLeft)
+  }
+})
 
 test('the Arch install never refreshes the package list without a full upgrade', async () => {
   const { ctx } = fakeHost(['pacman'], 'ID=arch\n')

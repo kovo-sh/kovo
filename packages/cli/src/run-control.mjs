@@ -1,7 +1,8 @@
 // `kovo runs approvals|approve|deny|stop|pause|resume|budget`: steer a live run over the dashboard's own `commandRun`
 // server function. Every command prints one `kovo.agent/v1` envelope with --json, naming the exact next commands.
 import { randomUUID } from 'node:crypto'
-import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
+import { dashboardLink, openResults, viewLine } from './dashboard-link.mjs'
+import { approvalLine, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn, suggestedBudgetUsd, MAX_BUDGET_USD } from './run-hold.mjs'
 import { rpcCall } from './rpc.mjs'
 import { agentCommand, connect, requireRunId } from './runs.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -23,12 +24,17 @@ async function reportRun(ctx, conn, emit, runId, message, extra = {}) {
   const next = nextCommands(runId, status, hold)
   const question = holdQuestion(runId, hold)
   const text = `${message} Run ${runId} is ${status} (phase ${data?.run?.phase}).${question ? ` ${question}` : ''}`
+  const link = runTurn(data).kind === 'over' ? await dashboardLink(ctx, conn, runId) : null
   if (emit) {
-    const payload = { runId, ...extra, status, phase: data?.run?.phase, hold, pendingApprovals: pendingApprovals(data), nextCommands: next }
-    return emit('ok', text, payload, next)
+    const payload = {
+      runId, ...extra, status, phase: data?.run?.phase, hold, pendingApprovals: pendingApprovals(data), nextCommands: next,
+      ...(link === null ? {} : { dashboardLink: link.dashboardLink }),
+    }
+    return emit('ok', link === null ? text : text + openResults(link), payload, next)
   }
   ctx.out(text)
   for (const fix of next) ctx.out(`  ${fix.text}: ${fix.command}`)
+  if (link !== null) ctx.out(viewLine(link))
   return 0
 }
 

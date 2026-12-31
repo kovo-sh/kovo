@@ -129,8 +129,8 @@ export async function runPreProbeSpine(
   const spine: Spine = { core, state, hop, decoded, intent, lanes, onCounter }
   if (intent.kind !== 'tenancy') return runRbacSpine(spine)
   if (intent.mode !== 'read') return runTenancyWriteSpine(spine, intent.mode)
-  await readPrgCreatedLocation(core, state, lanes.round, onCounter)
-  await readNonEchoingCreate(core, state, hop, lanes.round, onCounter)
+  await readPrgCreatedLocation(state, lanes.round, onCounter)
+  await readNonEchoingCreate(state, hop, lanes.round, onCounter)
   await sendArms(spine, attackerBaselineArm(core, state, hop, decoded), lanes.hop)
 }
 
@@ -210,7 +210,7 @@ async function controlFirstAnchorOf(
     anchor.reason === 'baseline_missing' &&
     (canaryless || !ownerReadTarget(state, hop, anchor.owner))
   ) {
-    const read = await readMissingBaseline(core, state, hop, anchor, lanes.round, onCounter)
+    const read = await readMissingBaseline(state, hop, anchor, lanes.round, onCounter)
     if (canaryless) anchor = read
   }
   const unarmed = served ? 'victim_canary_round' : anchor.kind === 'none' ? anchor.reason : null
@@ -230,7 +230,7 @@ async function controlFirstSetOf(
   mode: TenancyWriteMode,
   { owner, baseline }: HeldAnchor,
 ): Promise<ControlFirstSet | null> {
-  const demandKey = controlDemandKeyOf(core, state, decoded.operationKey, hop.resolvedHref)
+  const demandKey = controlDemandKeyOf(state, decoded.operationKey, hop.resolvedHref)
   const ownerTenant = liveTenantOf(core.personaMap, owner)
   const proberTenant = liveTenantOf(core.personaMap, hop.persona)
   const peer =
@@ -378,7 +378,6 @@ function addressedBeyond(
  * read (`adopt_get_fallback`). The kernel alone decides whether the read binds.
  */
 async function readNonEchoingCreate(
-  core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
   dispatch: ArmDispatch<CausalArm>,
@@ -404,7 +403,7 @@ async function readNonEchoingCreate(
     e => e.actorPersona === owner && isReplaySafeReadMethod(e.method) && isHttp2xx(e.status),
   )
   if (ownerReads.some(e => servesValue(e, probed) !== 'absent')) return
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  if (dbBracketWindowOpen(state)) return
   const method = canonicalMethod(hop.method)
   const url = hop.resolvedHref
   const headers = withRecordedNegotiation({}, hop.resolvedHeaders, isProactiveNegotiationHeader)
@@ -429,7 +428,6 @@ async function readNonEchoingCreate(
  *    carries its own controls.
  */
 async function readMissingBaseline(
-  core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
   missing: Extract<OwnerReadAnchor, { readonly reason: 'baseline_missing' }>,
@@ -446,7 +444,7 @@ async function readMissingBaseline(
   )
   const [create] = creates
   if (create === undefined || creates.length > 1) return missing
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return missing
+  if (dbBracketWindowOpen(state)) return missing
   const location = custodiedCreatedLocation(create)?.target.href ?? null
   if (!isHttp2xx(create.status) && location === null) return missing
   const accept = headerCI(create.requestHeaders, 'accept')
@@ -470,7 +468,11 @@ async function readMissingBaseline(
   return missing
 }
 
-/** The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). */
+/**
+ * The round's DB write bracket sits between its `s0PreControl` and `s1PreProbe` reads (this hop's own pre-window). Read off
+ * the round's ledger alone: only the port of the round's own universe opens a scope, and on an installed lab that is its
+ * copy's port while the run's canonical one is `unavailable`.
+ */
 const dbBracketWindowOpen = ({ dbRowSnapshots: { scope, snapshots } }: RoundState): boolean =>
   scope !== null && !snapshots.some(s => s.phase === 's1PreProbe')
 
@@ -482,7 +484,6 @@ export const PRG_OWNER_READBACK_COUNTER = 'coding_prove.prg_owner_readback.sent'
  * is counted by the sandwich and never blocks the probe: the kernel judges a missing readback fail-closed.
  */
 async function readPrgCreatedLocation(
-  core: ProveHostCore,
   state: RoundState,
   dispatch: ArmDispatch<CausalArm>,
   onCounter: CounterSink,
@@ -501,7 +502,7 @@ async function readPrgCreatedLocation(
   )
   const url = custodiedCreatedLocation(create)?.target.href ?? null
   if (!seeded || url === null || state.exchanges.some(e => prgCreateLocationRead(create, e))) return
-  if (core.dbSnapshots.kind === 'bound' && dbBracketWindowOpen(state)) return
+  if (dbBracketWindowOpen(state)) return
   const accept = headerCI(create.requestHeaders, 'accept')
   const arm: CausalArm = {
     code: 'owner_prg_readback',

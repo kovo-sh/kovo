@@ -66,6 +66,7 @@ import {
 } from '../../core/ports/fork-entropy.ts'
 import { pinCanonicalRound } from './prove-auto-fork.ts'
 import { FORK_COUNTER } from './prove-fork-checkout.ts'
+import type { SecondOriginHops } from './prove-fork-round-ledger.ts'
 import { forkNeedOf } from './prove-sensor-clone-reach.ts'
 import { countHostSensors } from './prove-host-sensor-digest.ts'
 import { countForkIsolation, type AttestedForkIsolation } from './prove-fork-isolation.ts'
@@ -167,8 +168,8 @@ export interface ProveRoundOut {
   forkIsolation: AttestedForkIsolation | null
   /** What the round had come to need of its forks when it ended. */
   forkNeed: ForkNeed
-  /** A race met on the round's own fork needs the whole-round replay on two fresh forks (`prove-twin-race.ts`). */
-  raceTwinsDemanded: boolean
+  /** A race needs the whole-round replay on fresh forks (`prove-twin-race.ts`), its second-origin hops as named. */
+  raceTwinsDemanded: SecondOriginHops | null
   /** Every finished attempt of the proof through this one, oldest first (what its next round may have re-run). */
   attempts: readonly EarlierRound[]
   /** The tag-free probe the round's settlement adjudicated (`null`: none). */
@@ -207,7 +208,7 @@ const pendingRoundOut = (): ProveRoundOut => ({
   served: [],
   forkIsolation: null,
   forkNeed: { kind: 'fresh_state' },
-  raceTwinsDemanded: false,
+  raceTwinsDemanded: null,
   attempts: [],
   probeAdjudication: null,
   preProbeObserve: 'unsent',
@@ -233,10 +234,11 @@ export const roundRecordOf = (
 
 /**
  * Where a proof round's HTTP hops run (`hops`): its own fork wherever one can be checked out, pinned to the live target,
- * or its whole script once per race twin, each on that twin's own fresh fork. `boot`: which forks may serve it.
+ * or its whole script once per race twin, each on that twin's own fresh fork (`race_twins_second_origin`: with its hops to
+ * a second approved origin live). `boot`: which forks may serve it.
  */
 interface RoundUniversePlan {
-  readonly hops: 'auto_fork' | 'canonical' | 'race_twins'
+  readonly hops: 'auto_fork' | 'canonical' | 'race_twins' | 'race_twins_second_origin'
   readonly boot: RoundState['fork']['boot']
 }
 
@@ -248,8 +250,11 @@ function applyUniversePlan({ hops, boot }: RoundUniversePlan, fork: RoundState['
     case 'canonical':
       return pinCanonicalRound(fork)
     case 'race_twins':
-      fork.raceTwins = { kind: 'replaying', pass: null, runs: [], plan: null }
+    case 'race_twins_second_origin': {
+      const secondOrigin = hops === 'race_twins' ? 'refused' : 'live'
+      fork.raceTwins = { kind: 'replaying', secondOrigin, pass: null, runs: [], plan: null }
       return
+    }
     default:
       return assertNever(hops, 'RoundUniversePlan')
   }
@@ -392,7 +397,8 @@ async function runIsolatedRound(
     roundOut.canonicalDemanded = state.fork.canonicalDemanded
     roundOut.served = state.fork.served
     roundOut.forkNeed = forkNeedOf(state)
-    roundOut.raceTwinsDemanded = state.fork.raceTwins.kind === 'demanded'
+    const { raceTwins } = state.fork
+    roundOut.raceTwinsDemanded = raceTwins.kind === 'demanded' ? raceTwins.secondOrigin : null
     if (releaseQuietWindow(core, state.session))
       countShortCircuit(core, round, 'lazy_quiesce_unacquired')
     releaseRoundQuiesce(core, state.session)
@@ -481,7 +487,7 @@ export async function runRoundInQuietWindow(
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on an independent boot when
  * its mints need a host-bound sensor that never reached the template clone it ran on, unless it already demanded the live
  * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
- * fork); one on two fresh forks (burst twin, serial twin) when it met a race on its own fork; and one quiet-window replay,
+ * fork); one on fresh forks, one per race twin, when it met a race only those can run; and one quiet-window replay,
  * under an `exclusive_burst` hold when another worker's traffic voided a burst window the first attempt held no such lease for.
  */
 async function quietWindowAttempt(
@@ -534,9 +540,12 @@ async function quietWindowAttempt(
     universe = replayPlanOf('canonical', first.out)
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
-  if (!first.result.confirmed && first.out.raceTwinsDemanded && !cancel?.aborted) {
+  const secondOrigin = first.out.raceTwinsDemanded
+  if (!first.result.confirmed && secondOrigin !== null && !cancel?.aborted) {
     core.onCounter?.('coding_prove.fork.race_twin_replay')
-    universe = replayPlanOf('race_twins', first.out)
+    const live = secondOrigin === 'live'
+    if (live) core.onCounter?.('coding_prove.fork.race_twin_replay.second_origin_live')
+    universe = replayPlanOf(live ? 'race_twins_second_origin' : 'race_twins', first.out)
     first = supersedeAttempt(first, await attempt(first.out.attempts))
   }
   if (first.result.confirmed || cancel?.aborted) return first

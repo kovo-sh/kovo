@@ -45,6 +45,7 @@ import {
   heartbeatLease,
   releaseLease,
 } from './pool-daemon.mjs'
+import { endJobWait, newJobWait, noteWaitAnswer, standJobWait } from './lib/pool-critical-waiter.mts'
 import { forceLocalLease, isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { artifactExit, pullLocalArtifacts } from './lib/pool-artifact-pull.mjs'
 import { MIRROR_ENV, ensureMirror } from './lib/oss-mirror-cache.mjs'
@@ -149,21 +150,28 @@ export async function runPoolExec({
 
   let lease = null
   const deadline = Date.now() + Math.max(0, waitSec) * 1000
-  for (;;) {
-    // --no-daemon still records a pool-leases lease (direct ledger placement); there is no lease-less path.
-    lease = await acquireFn({ ...leaseOpts, useDaemon })
-    if (lease?.ok) break
-    if (Date.now() >= deadline) {
-      return {
-        ok: false,
-        exitCode: WAIT_EXIT_CODE,
-        action: 'wait',
-        reason: lease?.reason ?? 'pool_saturated',
-        bestNode: lease?.bestNode ?? null,
-        bestHeadroom: lease?.bestHeadroom ?? null,
+  const wait = newJobWait(job, true)
+  try {
+    for (;;) {
+      // --no-daemon still records a pool-leases lease (direct ledger placement); there is no lease-less path.
+      lease = await acquireFn({ ...leaseOpts, useDaemon, wait })
+      noteWaitAnswer(wait, lease)
+      if (lease?.ok) break
+      if (Date.now() >= deadline) {
+        return {
+          ok: false,
+          exitCode: WAIT_EXIT_CODE,
+          action: 'wait',
+          reason: lease?.reason ?? 'pool_saturated',
+          bestNode: lease?.bestNode ?? null,
+          bestHeadroom: lease?.bestHeadroom ?? null,
+        }
       }
+      standJobWait(wait, { env })
+      await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(50, deadline - Date.now()))))
     }
-    await new Promise((r) => setTimeout(r, Math.min(1000, Math.max(50, deadline - Date.now()))))
+  } finally {
+    endJobWait(wait, { env })
   }
 
   const leaseRef = { via: lease.via, host: daemonHost, port: daemonPort, env }

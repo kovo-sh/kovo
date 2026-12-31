@@ -113,6 +113,7 @@ export function syncKernelManifestPreReview(
     writes: [KERNEL_MANIFEST_SYNC_PATH],
     jobKind: 'tsc',
     requiredCap: null,
+    wait: null,
     timeoutMs: KERNEL_REVIEW_CHILD_TIMEOUT_MS,
     env: process.env,
     runLocal: (argv, cwd) => args.runCmd(argv[0]!, argv.slice(1), { cwd }),

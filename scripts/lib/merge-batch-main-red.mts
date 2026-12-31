@@ -177,6 +177,7 @@ async function rerunOnPoolNode(
       baseRef: req.baseSha,
       jobKind: 'merge-gate',
       requiredCap: null,
+      wait: null,
     }
     const argv = ['bash', '-c', remoteRerunCmd(present)]
     const via = { scheduler, env: ensureKovoTmpEnv(), say: io.say }

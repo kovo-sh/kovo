@@ -12,7 +12,7 @@ import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { describeFilledForm, LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { liesUnder } from './sign-in-cover.ts'
-import { seeing, type Sought } from './sign-in-fields.ts'
+import { OTP_INPUT, seeing, type Sought } from './sign-in-fields.ts'
 import type { FormChoice, SeenForm } from './sign-in-seen.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
@@ -70,6 +70,8 @@ interface FormField {
   readonly place: number
   /** The places of the fields of its form that a person would have to fill in: shown, empty and for a text or a choice. */
   readonly open: readonly number[]
+  /** Those of `open` that the form cannot be sent without: when it marks any of its fields as required, only the marked ones. */
+  readonly needed: readonly number[]
 }
 
 /** Runs in the page: whose form each field belongs to, whether that asks for a password, and what is still to be filled in there. */
@@ -101,6 +103,9 @@ function describeFields(fields: Element[], shown: (element: Element) => boolean)
       one =>
         one.form === form && one.matches(`:is(${takes}):enabled`) && one.value === '' && shown(one),
     )
+    const required = ':is(:required, [aria-required="true" i])'
+    const marks = controls.some(one => one.form === form && one.matches(required))
+    const needed = marks ? open.filter(one => one.matches(required)) : open
     const told = ['id', 'name', 'action'].map(name => form?.getAttribute(name)?.split('?')[0] ?? '')
     return {
       ...{ at, name, shown: shown(field), form: form === null ? -1 : forms.indexOf(form) },
@@ -111,6 +116,7 @@ function describeFields(fields: Element[], shown: (element: Element) => boolean)
       key: JSON.stringify([...told, ...inputs.map(({ type, name }) => [type, name])]),
       place: all.indexOf(field),
       open: open.map(one => all.indexOf(one)),
+      needed: needed.map(one => all.indexOf(one)),
     }
   })
 }
@@ -171,6 +177,8 @@ interface ShownFields {
   readonly all: readonly FormField[]
   /** The fields for a one-time code, when the account has one. */
   readonly codes: readonly FormField[]
+  /** The fields for a one-time code, whether or not the account has one. */
+  readonly anyCodes: readonly FormField[]
 }
 
 /** The first of `others` in the form of `field`: of fields without a form, rather one that stands in the same box. */
@@ -183,6 +191,15 @@ const besideOf = (field: FormField, others: readonly FormField[]): FormField | u
 const asksMore = (field: FormField, { addresses, secrets, codes }: ShownFields): boolean => {
   const filled = [besideOf(field, addresses), besideOf(field, secrets), ...codes]
   return field.open.some(place => !filled.some(one => one?.place === place))
+}
+
+/**
+ * Whether Kovo cannot send the form of `field`, one with a password: it needs something else. A one-time code does not count, as
+ * a sign-in may show that field to every account.
+ */
+const needsMore = (field: FormField, { addresses, secrets, anyCodes }: ShownFields): boolean => {
+  const known = [besideOf(field, addresses), besideOf(field, secrets), ...anyCodes]
+  return field.needed.some(place => !known.some(one => one?.place === place))
 }
 
 /** Selects the form of `field`, when the page shows one of `others` that does not belong to it. */
@@ -232,7 +249,8 @@ export class SignInForms {
     const secrets = await seenBy(this.#password)
     const passwords = this.#password === any ? secrets : [...secrets, ...(await seenBy(any))]
     const codes = this.#code === null ? [] : await seenBy(this.#code)
-    return { addresses, secrets, passwords, all: [...addresses, ...passwords], codes }
+    const anyCodes = this.#code === OTP_INPUT ? codes : await seenBy(OTP_INPUT)
+    return { addresses, secrets, passwords, all: [...addresses, ...passwords], codes, anyCodes }
   }
 
   #typesInto(form: FormField, { all, passwords }: ShownFields) {
@@ -309,7 +327,8 @@ export class SignInForms {
   /**
    * The form to type the address into: one that shows the account's password field, or holds it out of sight, or shows none;
    * then one whose password field has another name, and last one for a new password. Of several that show both fields, the first
-   * one that somebody could reach. A form that asks for more than Kovo has comes after one that does not. Without a field for an
+   * one that somebody could reach. A form that asks for more than Kovo has comes after one that does not; but one for an address
+   * alone, which may be a mailing list's, comes first only when Kovo can send none with a password. Without a field for an
    * address, the password is the first one the page shows.
    */
   async addressForm(): Promise<AddressForm> {
@@ -324,10 +343,9 @@ export class SignInForms {
       own.filter(({ password }) => password === 'shown'),
     )
     const alone = shownBy(own, ['hidden', 'none'])
+    const fields = both.some(field => !needsMore(field, seen)) ? both : [...both, ...alone]
     const form =
-      (await this.#firstComplete(this.#identifier, [...both, ...alone], seen)) ??
-      forOne[0] ??
-      seen.addresses[0]
+      (await this.#firstComplete(this.#identifier, fields, seen)) ?? forOne[0] ?? seen.addresses[0]
     const secret =
       form === undefined
         ? (seen.secrets.find(({ setsPassword }) => !setsPassword) ?? seen.secrets[0])

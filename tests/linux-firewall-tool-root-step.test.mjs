@@ -109,7 +109,7 @@ for (const [manager, install] of [
   ['dnf', ['dnf install -y nftables']],
   [
     'apt-get',
-    ['apt-get update', 'apt-get install -y -o DPkg::Lock::Timeout=-1 nftables', 'trap - EXIT'],
+    ['apt-get update', 'apt-get install -y -o DPkg::Lock::Timeout=-1 nftables', "kovo_hint=''"],
   ],
 ]) {
   test(`no iptables and no nft on a ${manager} host: the root script installs nftables and uninstall names it`, async t => {
@@ -126,7 +126,8 @@ for (const [manager, install] of [
 
     const script = contents.get(p.enableScript)
     assert.ok(script.includes(`${install.join('\n')}\n`), script)
-    if (manager === 'apt-get') assert.match(script, /trap 'rc=.*could not install package nftables/)
+    if (manager === 'apt-get')
+      assert.match(script, /^kovo_hint='.*could not install package nftables/m)
     assert.equal(spawnSync('sh', ['-n'], { input: script }).status, 0, 'the script parses')
 
     assert.equal(contents.get(p.rootLedger), '', 'an offer records nothing')
