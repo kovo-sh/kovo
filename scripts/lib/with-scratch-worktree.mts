@@ -2,6 +2,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -71,14 +72,17 @@ function readOwner(lock: string): string | null {
   }
 }
 
+/** This process as an owner record: `<host>\t<pid>\t<holder token>\t<boot identity JSON>`. */
+const ownerRecord = () =>
+  `${hostname()}\t${process.pid}\t${nonce()}\t${JSON.stringify(bootIdentity(process.pid))}\n`
+
 /**
  * Atomic acquire: rename a fully written owner dir onto the lock path (fails while the lock is held). The owner
- * record `<host>\t<pid>\t<holder token>\t<boot identity JSON>` is this acquisition's identity; returns it, or null
- * while held.
+ * record is this acquisition's identity; returns it, or null while held.
  */
 function tryLock(lock: string): string | null {
   const staged = `${lock}.${process.pid}.${nonce()}`
-  const owner = `${hostname()}\t${process.pid}\t${nonce()}\t${JSON.stringify(bootIdentity(process.pid))}\n`
+  const owner = ownerRecord()
   mkdirSync(staged)
   writeFileSync(join(staged, 'owner'), owner)
   try {
@@ -152,6 +156,36 @@ function clearSlot(git: Git, repoRoot: string, worktree: string): void {
   rmSync(worktree, { recursive: true, force: true })
 }
 
+const SLOT_LOCK_RE = /^(gate-slot-\d+)\.lock$/
+
+/**
+ * Remove the scratch checkouts that the ended processes `pids` of this host still own: a killed process never reaches
+ * the cleanup of `withScratchWorktree`. A live owner's, another process's and an already taken slot stay untouched.
+ */
+export function dropScratchWorktreesOf(
+  pids: readonly number[],
+  { repoRoot, env, git }: { repoRoot: string; env: Env; git: Git },
+): void {
+  const tmp = resolveKovoTmpDir(ensureKovoTmpEnv(env))
+  for (const entry of readdirSync(tmp, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const dir = join(tmp, entry.name)
+    const owner = readOwner(dir)
+    if (owner === null || lockHolderAlive(owner)) continue
+    if (!pids.includes(Number(owner.split('\t')[1]))) continue
+    const slot = SLOT_LOCK_RE.exec(entry.name)?.[1]
+    if (!slot) {
+      clearSlot(git, repoRoot, join(dir, 'wt'))
+      rmSync(dir, { recursive: true, force: true })
+      continue
+    }
+    const held = reclaimIfStale(dir) ? tryLock(dir) : null
+    if (held === null) continue // its next holder drops the checkout
+    clearSlot(git, repoRoot, join(tmp, slot, 'wt'))
+    releaseLock(dir, held)
+  }
+}
+
 /** Run a synchronous check at a detached commit with the source checkout's installed dependencies. */
 export function withScratchWorktree<T>(
   {
@@ -177,6 +211,7 @@ export function withScratchWorktree<T>(
   const scratch = slot ? null : mkdtempSync(join(tmp, prefix))
   const worktree = slot ? slot.worktree : join(scratch!, 'wt')
   try {
+    if (scratch) writeFileSync(join(scratch, 'owner'), ownerRecord()) // for `dropScratchWorktreesOf`
     // A slot left behind by a killed holder (we hold its lock, so the path is ours): drop its checkout.
     if (slot && existsSync(worktree)) clearSlot(git, repoRoot, worktree)
     const add = () =>
