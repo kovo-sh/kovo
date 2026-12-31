@@ -47,6 +47,7 @@ describe('A. a tenant-wide readback reads as the owner, then as a superior', () 
     ({
       ...{ exchangeId: `x${seq}`, seq, origin: ORIGIN, method, path, pathAndQuery: path, status },
       ...{ query: {}, rawRequestUrl: path, rawRequestHeaders: {}, requestHeaders: {} },
+      ...{ rawRequestBody: undefined, requestBody: undefined, requestJson: undefined },
       responseHeaders: { 'content-type': 'application/json' },
       ...{ responseBody: '{"id":7}', responseJson: { id: 7 } },
       ...{ actorPersona: who, actorTenant: null, actorRole: null, usedHandles: [] },
