@@ -5,7 +5,10 @@
  * failure is counted (`RoundProjections`), never a lost verdict. `LedgeredSwarmRuntime` is only built here, so a lane
  * that requires one cannot be handed the raw kernel.
  */
-import { attemptDispositionOf, circuitOutcomeOfProve } from '../../core/coverage/prove-outcome-classifier.ts'
+import {
+  attemptDispositionOf,
+  circuitOutcomeOfProve,
+} from '../../core/coverage/prove-outcome-classifier.ts'
 import type { MinimalSwarmRuntime } from './worker-loop.ts'
 import { anchoredDirShareOf, unvisitedRootsOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { OriginLivenessMonitor } from './origin-liveness.ts'

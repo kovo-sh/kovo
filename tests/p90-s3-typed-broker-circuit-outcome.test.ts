@@ -95,7 +95,10 @@ describe('a prove on an origin that drops connections and recovers', () => {
     target.recover()
     const next = await prove(host, sending('POST', '/next'))
     assert.match(next.hint ?? '', /answered 200/, JSON.stringify(next))
-    assert.ok((counters.get('broker.circuit_open_wait') ?? 0) >= 1, 'the open circuit was waited out')
+    assert.ok(
+      (counters.get('broker.circuit_open_wait') ?? 0) >= 1,
+      'the open circuit was waited out',
+    )
     assert.equal(target.hits('POST /next'), 1, 'the refused request reached the target once')
     assert.equal(target.hits('POST /write'), 1, 'recovery never replays the dropped write')
   })
@@ -117,7 +120,11 @@ describe('a prove on an origin that drops connections and recovers', () => {
     for (const script of [`throw new Error('my bug')`, `kovo.mint('noSuchKind')`]) {
       const misuse = await prove(host, script)
       assert.equal(circuitOutcomeOfProve(misuse), null)
-      assert.match(attemptDispositionOf(misuse), /^(runtime|preflight)_misuse$/, JSON.stringify(misuse))
+      assert.match(
+        attemptDispositionOf(misuse),
+        /^(runtime|preflight)_misuse$/,
+        JSON.stringify(misuse),
+      )
     }
     const thrown = await prove(host, `throw new Error('my bug')`)
     assert.deepEqual(gapSlotsOf(thrown), ['script_error'])
