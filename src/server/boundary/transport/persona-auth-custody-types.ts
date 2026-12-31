@@ -30,7 +30,12 @@ export interface RunPersonaCustodyBinding {
   readonly reauth: ReadonlyMap<string, PersonaReauth>
   readonly pool: Pick<
     PersonaSessionPool,
-    'has' | 'session' | 'rotate' | 'noteSuccess' | 'observeRotations'
+    | 'has'
+    | 'session'
+    | 'rotate'
+    | 'noteSuccess'
+    | 'observeRotations'
+    | 'observeBeforePeriodicRefresh'
   >
 }
 

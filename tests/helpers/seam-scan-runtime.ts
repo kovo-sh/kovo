@@ -105,6 +105,8 @@ export interface SeamScanRuntimeOptions {
 
 export interface SeamScanRuntime extends SeamCodingSwarmRuntime {
   readonly cell: InProcessExecutionSeam
+  /** The cell's session pool, which a hosted run's renewal clock drives. */
+  readonly sessions: PersonaAuthManager['sessions']
   /** Bridge counters merged over the cell's `seam.in_process.*` counters (live until `dispose()`). */
   counters(): Readonly<Record<string, number>>
   /** Close the bridge, then the cell, its broker, Store and data dir (idempotent). */
@@ -248,6 +250,7 @@ async function bindSeamScanRuntime(
   env: Disposable,
 ): Promise<SeamScanRuntime> {
   const { storage, canaryBroker, release: removeStore } = await cellHost(choice, opts.canaryBroker)
+  const personaAuth = new PersonaAuthManager()
   let cell: InProcessExecutionSeam
   // Caller-composed (not cell-owned): the warm pooled Chromium lives until this runtime closes it.
   let browser: ScopedBrowser | null = null
@@ -259,7 +262,6 @@ async function bindSeamScanRuntime(
       resolve: opts.resolve ?? (async () => [{ address: '127.0.0.1', family: 4 }]),
       ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     })
-    const personaAuth = new PersonaAuthManager()
     // As `Execution` wires its own broker: every re-login goes through the pool.
     broker.setReauth(poolReauthOf(personaAuth))
     cell = await createInProcessExecutionSeam({
@@ -327,6 +329,7 @@ async function bindSeamScanRuntime(
         broker.send(persona, { ...req, url: new URL(req.url, opts.target).href }),
     } satisfies SeamCodingSwarmRuntime['broker'],
     cell,
+    sessions: personaAuth.sessions,
     counters: () => ({ ...cell.counters(), ...bridge.snapshot().counters }),
     dispose,
   }) as SeamScanRuntime

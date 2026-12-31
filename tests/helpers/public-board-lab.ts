@@ -117,6 +117,9 @@ export function boardApp(options: AppOptions) {
           docs.push({ id: `d${docs.length + 101}`, owner: null, notes: 'news of the day' })
       return
     }
+    // The same notes for anybody, whether or not the board asks for a session.
+    if (pathname === '/lobby')
+      return reply(200, { items: docs.map(({ id, notes }) => ({ id, notes })) })
     if (pathname === '/me' && isNewsRead && checkFails !== undefined)
       return reply(checkFails, { error: 'unavailable' })
     if (user === null) return reply(refuse, { error: 'unauthorized' })

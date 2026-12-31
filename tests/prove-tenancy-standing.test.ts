@@ -69,6 +69,19 @@ const round = (over: Partial<TenancyStandingRound>): TenancyStandingRound => {
 const code = (over: Partial<TenancyStandingRound>): TenancyStandingCode =>
   standingTenancyCode(round(over))
 
+describe('a probe answered once the session of the prober was over', () => {
+  const over = probe({ ...holds(SECRET), sessionOver: true })
+  const besideAnon = (anon: Partial<RecordedProveExchange>) =>
+    code({ probe: over, exchanges: [OWNER, over, ex('anon', { seq: 4, ...ANON, ...anon })] })
+  it('leaves no policy open', () => {
+    assert.equal(code({ probe: over }), 'probe_not_ok_or_empty_data')
+    assert.equal(besideAnon({ status: 401 }), 'probe_not_ok_or_empty_data')
+    assert.equal(besideAnon(holds('another value')), 'probe_not_ok_or_empty_data')
+  })
+  it('still names an object that an anonymous caller was served as public', () =>
+    assert.equal(besideAnon(holds(SECRET)), 'public_route_or_anon_canary_leak'))
+})
+
 describe('a served foreign effect is an open policy', () => {
   it('a read that shows the owner value', () => assert.equal(code({}), 'effect_policy_open'))
   it('a write whose value the owner readback shows', () => {

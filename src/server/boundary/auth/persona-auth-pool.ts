@@ -81,6 +81,12 @@ function entrySlot(handle: string, runId: string | undefined): string {
   return JSON.stringify([runId ?? null, handle])
 }
 
+/** Asked before the clock replaces the login of `handle`; `signal`: a request waits for the renewal by now. */
+type BeforePeriodicRefresh = (ev: {
+  readonly handle: string
+  readonly signal: AbortSignal
+}) => Promise<void>
+
 interface PersonaSessionPoolEntry {
   key: string
   runId?: string
@@ -99,6 +105,8 @@ interface PersonaSessionPoolEntry {
   renewingFor: RefreshTrigger['kind'] | null
   /** Announces a committed renewal to the run's observers. */
   announce: (rotation: PersonaPoolRotation) => void
+  /** Lets the run's observers ask about the current login before the clock replaces it. */
+  beforePeriodic: (signal: AbortSignal) => Promise<void>
   refreshCount: number
   lastRefreshedAt: number
   consecutiveFailures: number
@@ -278,6 +286,9 @@ export class PersonaSessionPool {
   /** Rotation observers by run (`observeRotations`). */
   private readonly observers = new Map<string, Set<(rotation: PersonaPoolRotation) => void>>()
 
+  /** Who asks about a login before the clock replaces it, by run (`observeBeforePeriodicRefresh`). */
+  private readonly periodicHooks = new Map<string, Set<BeforePeriodicRefresh>>()
+
   constructor(options: PersonaSessionPoolOptions = {}) {
     this.policy = {
       minRefreshIntervalMs: Math.max(
@@ -323,6 +334,20 @@ export class PersonaSessionPool {
     }
   }
 
+  /**
+   * Await `hook` before every renewal of `runId`'s entries that only the clock asked for, while the old login still stands;
+   * returns the unsubscribe. No other renewal waits for it: those replace a login that was refused or had expired.
+   */
+  observeBeforePeriodicRefresh(runId: string | undefined, hook: BeforePeriodicRefresh): () => void {
+    const scope = normalizePoolRunId(runId) ?? ''
+    const run = this.periodicHooks.get(scope) ?? new Set()
+    this.periodicHooks.set(scope, run.add(hook))
+    return () => {
+      run.delete(hook)
+      if (run.size === 0 && this.periodicHooks.get(scope) === run) this.periodicHooks.delete(scope)
+    }
+  }
+
   register(handle: string, registration: PersonaSessionRegistration, runId?: string): void {
     const effectiveRunId = normalizePoolRunId(runId ?? registration.runId)
     const slot = entrySlot(handle, effectiveRunId)
@@ -357,6 +382,16 @@ export class PersonaSessionPool {
       renewingFor: null,
       announce: rotation => {
         for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
+      },
+      beforePeriodic: async signal => {
+        for (const hook of [...(this.periodicHooks.get(effectiveRunId ?? '') ?? [])])
+          try {
+            await hook({ handle, signal })
+          } catch (err) {
+            // What the hook could not show alive stays unverified, and the renewal voids it.
+            if (err instanceof KillSwitchTrippedError) throw err
+            reportCustodyFailure('refresh_listener')(err)
+          }
       },
       generation: 1,
       ...(registration.refresh ? { refresh: registration.refresh } : {}),
@@ -580,6 +615,11 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
+      if (trigger.kind === 'forced_remint' && trigger.reason === 'periodic_cadence') {
+        await entry.beforePeriodic(entry.requestAsks.signal)
+        const replaced = superseded()
+        if (replaced) return replaced
+      }
       const next = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
       if (stale) return stale
