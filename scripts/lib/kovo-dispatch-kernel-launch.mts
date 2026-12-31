@@ -37,16 +37,11 @@ export const isKernelJob = (
 const leaseHoldsParity = (lease: readonly string[]): boolean =>
   lease.some(g => leaseGlobsOverlap(g, PARITY_GLOB))
 
-/** The kernel-lane files `lease` names literally: a glob or a directory names no file. */
-export function literalKernelFiles(
-  lease: readonly string[],
-  manifest: ReadonlySet<string>,
-): string[] {
-  const literal = lease
+/** The files `lease` names literally: a glob or a directory names no file. */
+export const literalLeaseFiles = (lease: readonly string[]): string[] =>
+  lease
     .map(g => g.trim().replace(/^\.\//, ''))
     .filter(g => !GLOB_CHARS_RE.test(g) && !g.endsWith('/'))
-  return kernelLaneFilesTouched(literal, manifest)
-}
 
 /** Refuse every unflagged kernel lease of a dispatch; note each kernel job that could not land a parity pin. */
 export function assertKernelLeaseFlags(
@@ -87,7 +82,10 @@ export function assertKernelLeaseFlags(
     )
   }
   const hits = unflagged
-    .map(({ stream, lease }) => ({ stream, files: literalKernelFiles(lease, manifest) }))
+    .map(({ stream, lease }) => ({
+      stream,
+      files: kernelLaneFilesTouched(literalLeaseFiles(lease), manifest),
+    }))
     .filter(h => h.files.length > 0)
   if (!hits.length) return
   refuse(

@@ -65,6 +65,7 @@ test('a repair plan job enqueues its derived lease as derived, never as the owne
   }
   mkdirSync(dir)
   git('init', '-q', '-b', 'main')
+  commit('scripts/kernel-manifest.json', '{"files":["src/kernel.ts"]}') // every launch reads it
   const base = commit('README.md')
   git('checkout', '-q', '-b', BRANCH)
   const a = commit('src/a.ts')

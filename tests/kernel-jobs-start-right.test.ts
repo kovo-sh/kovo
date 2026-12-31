@@ -1,7 +1,8 @@
 /**
  * A kernel job learns at launch what would fail it after its coding: the guard suites and the parity-pin rule in its
  * prompt (also when the brief is too long for the lease section), and a kernel file leased without a kernel flag is
- * refused before any session starts. The real CLI runs over a scratch repo; plans come from `--dry-run --json`.
+ * refused before any session starts. The refusal runs the real CLI over a scratch repo;
+ * prompts are read back from the worker command of the real plan.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -9,9 +10,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
-// @ts-expect-error untyped script module
-import { MAX_PROMPT_BYTES, buildDispatchPlan, resolveRepoContext } from '../scripts/kovo-dispatch.mjs'
 import { parseDispatchArgs } from '../scripts/lib/kovo-dispatch-args.mts'
+import { buildDispatchPlan } from '../scripts/lib/kovo-dispatch-plan.mts'
+import { resolveRepoContext } from '../scripts/lib/kovo-dispatch-repo-context.mts'
+import { MAX_PROMPT_BYTES } from '../scripts/lib/kovo-dispatch-usage.mts'
 import { KERNEL_GUARD_SUITES } from '../scripts/lib/pre-enqueue-guard-suites.mts'
 import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
@@ -42,7 +44,10 @@ function rig(t: TestContext) {
   const dag = join(root, 'jobs.json')
   /** Parse one DAG job (the launch's own validator): its options, notices and refusal. */
   const launch = (job: Fields, flags: string[] = []) => {
-    writeFileSync(dag, JSON.stringify([{ stream: 'k1', promptFile: brief, mode: 'implement', ...job }]))
+    writeFileSync(
+      dag,
+      JSON.stringify([{ stream: 'k1', promptFile: brief, mode: 'implement', ...job }]),
+    )
     const notices: string[] = []
     try {
       const at = { env, cwd: repo, notice: (l: string) => void notices.push(l) }
