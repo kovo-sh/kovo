@@ -108,7 +108,7 @@ export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput>
       return {
         system: SPAN_CLAIM_SYSTEM_PROMPT,
         user,
-        tools: spanClaimToolsOf(input.effectDataClass),
+        tools: spanClaimToolsOf(input.effectDataClass, input.citedDefectClass),
         quotable: () => quotableTextsOf(input.citedSpans, probeJson),
         decode: decodeSpanClaimReport,
       }

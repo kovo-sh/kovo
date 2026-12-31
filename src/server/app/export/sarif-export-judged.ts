@@ -73,7 +73,7 @@ export function buildPolicyCorroboratedSarifResult(
         pathTemplate: assessment.pathTemplate,
         operationKey: assessment.operationKey,
         label: assessment.label,
-        cwe: cweOfJudgedClass(assessment.standing.vulnClass),
+        cwe: cweOfJudgedClass(assessment.verifiedCitedDefectClass ?? assessment.standing.vulnClass),
         steelmanDefense: redact(assessment.steelmanDefense, secrets),
         ...judgedGradeFieldsOf(assessment),
         packetSha256: assessment.packetSha256,

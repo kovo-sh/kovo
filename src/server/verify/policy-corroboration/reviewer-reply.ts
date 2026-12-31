@@ -66,6 +66,11 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly primaryEntity: PrimaryEntity
   /** What the call claims its effect reached; a score reads only what the host attests of it (`attestedDataClassOf`). */
   readonly effectDataClass: EffectDataClass
+  /**
+   * The taxonomy id of the defect its cited source shows (absent: it proposed none). Exported only once the host attests it
+   * (`verifiedCitedDefectClassOf`).
+   */
+  readonly citedDefectClass?: string
   readonly label: DefenseAttorneyLabel
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
