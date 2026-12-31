@@ -277,18 +277,18 @@ export interface ConfirmedFindingRow {
 
 /** The confirmed findings the run page and the reports count: none of an earlier goal revision of the run. */
 export function confirmedFindingRows(client: DatabaseSync, runId: string): ConfirmedFindingRow[] {
+  const run = client.prepare('SELECT goal_revision FROM runs WHERE id = ?').get(runId)
+  const runGoalRevision = nullableNumber(run?.goal_revision)
   return client
     .prepare(
-      `SELECT fingerprint_hash, finding, goal_revision,
-         (SELECT goal_revision FROM runs WHERE id = findings.run_id) AS run_goal_revision
-       FROM findings
+      `SELECT fingerprint_hash, finding, goal_revision FROM findings
        WHERE run_id = ? AND status = 'confirmed' AND ${COUNTED_FINDING_FILTER} ORDER BY id`,
     )
     .all(runId)
     .filter(row =>
       isCurrentGoalRevisionFinding(
         { goalRevision: nullableNumber(row.goal_revision) },
-        nullableNumber(row.run_goal_revision),
+        runGoalRevision,
       ),
     )
     .map(row => ({
