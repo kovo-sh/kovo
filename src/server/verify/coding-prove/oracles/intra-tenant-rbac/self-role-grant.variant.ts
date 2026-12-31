@@ -392,10 +392,9 @@ async function settleSelfGrantSlots(
   if (twinSource === 'host_synthesized') {
     const synth = await synthesizeSelfGrantTwin(core, state, {
       ...{ probe: s('probe'), deniedBefore: s('deniedBefore'), grantedAfter: s('grantedAfter') },
-      ...{ aliveBefore: s('aliveBefore'), fieldPath, readPath, carrier },
+      ...{ aliveBefore: s('aliveBefore'), fieldPath, readPath, carrier, slot },
     })
     if (synth.kind === 'gap') return reject(SLOT_GAP, 'host_twin_unbound', synth.hint)
-    for (const [role, ex] of synth.slots) slot.set(role, ex)
     skeletonCommit = synth.skeletonCommit
     twinArms = synth.sent
   } else if (
