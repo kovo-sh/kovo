@@ -1,5 +1,5 @@
 /**
- * Which declared catch-all routes (`GET /dav/*path`) the open-work lists leave out: the ones nobody sent as spelled, once
+ * Which declared catch-all routes (`GET /dav/*`) the open-work lists leave out: the ones nobody sent as spelled, once
  * the app showed a route on a concrete path beneath them (`GET /dav/a/b.txt`). No client ever requests the wildcard itself,
  * so its row would stay open for good while the concrete rows hold the work.
  * Display only: no ledger record is re-keyed or changed. An answer that shows no route (`404`, `429`, `5xx`) hides nothing,
@@ -47,9 +47,8 @@ function isSettled({ phase, verdict }: SurfaceProof): boolean {
 }
 
 /**
- * Whether a template ends in a catch-all below some literal segment. `/*` and `/:id/*path` take nearly every path of the
- * site, so one answer elsewhere says nothing of them. The ledger spells `[...path]` and `:path+` as `:id`, so of its
- * templates only the `*` / `*path` ones are told apart.
+ * Whether a template ends in its one catch-all, below some literal segment. `/*` and `/:id/*path` take nearly every path of the
+ * site, so one answer elsewhere says nothing of them.
  */
 export function isMatchableCatchAllTemplate(template: string): boolean {
   const segments = template.split('/').filter(Boolean)
@@ -57,12 +56,10 @@ export function isMatchableCatchAllTemplate(template: string): boolean {
   return (
     tail !== undefined &&
     routeSegmentOf(tail).kind === 'catch_all' &&
+    segments.every(s => routeSegmentOf(s).kind !== 'catch_all') &&
     segments.some(s => routeSegmentOf(s).kind === 'literal')
   )
 }
-
-/** What a catch-all is mounted under, whatever its parameter is called. */
-const prefixOf = (template: string): string => template.slice(0, template.lastIndexOf('/'))
 
 const isBare = ({ identity: { operation } }: SurfaceOperationRecord): boolean =>
   operation.dispatch === '' && operation.opId === ''
@@ -99,9 +96,9 @@ export function catchAllProjectionOf(
       const { template } = o.identity.operation
       const route = routeOf(template)
       if (route.kind !== 'unique' || !isMatchableCatchAllTemplate(route.template)) continue
-      if (!declared.some(d => isMountRedirect(d, template))) reached.add(prefixOf(route.template))
+      if (!declared.some(d => isMountRedirect(d, template))) reached.add(route.template)
     }
-    for (const o of unsent) if (reached.has(prefixOf(o.identity.operation.template))) hidden.add(o)
+    for (const o of unsent) if (reached.has(o.identity.operation.template)) hidden.add(o)
   }
   return { hides: o => hidden.has(o) }
 }

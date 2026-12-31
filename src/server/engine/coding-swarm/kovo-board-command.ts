@@ -6,7 +6,8 @@
  * {@link KOVO_BOARD_USAGE} into the `bash` tool schema.
  */
 import type { MutatedInput } from '../../core/dedup/finding-fingerprint.ts'
-import { isExactOperation } from '../../core/url/exact-operation.ts'
+import { isExactOperation, isHttpMethod } from '../../core/url/exact-operation.ts'
+import { isMatchableCatchAllTemplate } from './catch-all-projection.ts'
 import {
   parseSourceOperationKey,
   splitLeadOperationKey,
@@ -146,10 +147,12 @@ function postBoardLead(
       `kovo-board lead: missing --route before the text: ${LEAD_ROUTE_HINT}, ` +
         'or anchor the lead with --at <file:line> alone; nothing was posted',
     )
-  const wildcard = routes.find(r => !isOneEndpoint(r))
+  // No request names a catch-all, so only the source line that declares it (`--at`) makes one a route.
+  const wildcard = routes.find(r => !isOneEndpoint(r) && !(ats.length > 0 && isCatchAllRoute(r)))
   if (wildcard !== undefined)
     return boardUsageError(
-      `kovo-board lead: --route '${wildcard}' is not one endpoint: ${LEAD_ROUTE_HINT}; nothing was posted`,
+      `kovo-board lead: --route '${wildcard}' is not one endpoint: ${LEAD_ROUTE_HINT}` +
+        `${isCatchAllRoute(wildcard) ? ', or anchor the catch-all with --at <file:line>' : ''}; nothing was posted`,
     )
   const packets = new Map<string, SourceAnchorPacket>()
   for (const at of ats) {
@@ -201,6 +204,12 @@ const droppedParamNote = (input: LeadInput, param: MutatedInput | null): string 
 const isOneEndpoint = (route: NonNullable<LeadAnchor['route']>): boolean => {
   const { method, path } = splitLeadOperationKey(route)
   return isExactOperation(method, path)
+}
+
+/** Whether `route` is a catch-all a source line may declare (`POST /files/*`), never the whole site. */
+const isCatchAllRoute = (route: NonNullable<LeadAnchor['route']>): boolean => {
+  const { method, path } = splitLeadOperationKey(route)
+  return isHttpMethod(method) && isMatchableCatchAllTemplate(path)
 }
 
 const anchorTextOf = ({ path, line }: SourceAnchorPacket): string => `${path}:${line}`
