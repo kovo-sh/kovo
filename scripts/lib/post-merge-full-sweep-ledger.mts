@@ -24,10 +24,11 @@
  *   The covered set (reachable from the conclusive heads) is therefore unchanged by compaction.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withFileLockSync } from './file-lock.mts'
+import { appendJsonlRows, readJsonlRows } from './jsonl-torn-tail.mts'
 import { assertNever, childVerdict, closeExit } from './merge-infra-verdict.mts'
 
 const LEDGER_FILE = 'post-merge-full-sweep.jsonl'
@@ -79,8 +80,11 @@ type ConclusiveBody = Extract<
 /** `<state>/post-merge-full-sweep.jsonl`. */
 export const sweepLedgerPath = (stateDir: string) => join(stateDir, LEDGER_FILE)
 const ledgerOf = sweepLedgerPath
-const rowLine = (sha: string, body: RecordBody) =>
-  `${JSON.stringify({ at: new Date().toISOString(), sha, ...body })}\n`
+const rowOf = (sha: string, body: RecordBody): SweepRecord => ({
+  at: new Date().toISOString(),
+  sha,
+  ...body,
+})
 
 function withLedgerLock<T>(stateDir: string, fn: () => T): T {
   return withFileLockSync(ledgerOf(stateDir), fn, {
@@ -92,26 +96,19 @@ function withLedgerLock<T>(stateDir: string, fn: () => T): T {
   })
 }
 
+/** Rows in append order; a row cut short mid-write is skipped and reported, any other malformed line throws. */
 function readRows(stateDir: string): SweepRecord[] {
-  const file = ledgerOf(stateDir)
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(l => l.trim())
-    .map((l, n) => {
-      const row = JSON.parse(l) as SweepRecord
-      if (typeof row?.sha !== 'string' || typeof row.event !== 'string')
-        throw new Error(`${file}:${n + 1}: not a sweep record`)
-      return row
-    })
+  return readJsonlRows(ledgerOf(stateDir), (raw, at) => {
+    const row = raw as SweepRecord
+    if (typeof row?.sha !== 'string' || typeof row.event !== 'string')
+      throw new Error(`${at}: not a sweep record`)
+    return row
+  })
 }
 
 /** Append one row under the ledger lock. */
 export function appendSweepRow(stateDir: string, sha: string, body: RecordBody): void {
-  withLedgerLock(stateDir, () => {
-    const file = ledgerOf(stateDir)
-    writeFileSync(file, rowLine(sha, body), { flag: 'a' })
-  })
+  withLedgerLock(stateDir, () => appendJsonlRows(ledgerOf(stateDir), [rowOf(sha, body)]))
 }
 
 const git = (repo: string, args: readonly string[]) =>
@@ -213,8 +210,8 @@ export function readSweepLedger(repo: string, stateDir: string): SweepRecord[] {
     const now = readRows(stateDir)
     const missing = isRetirable(now)
     if (!missing.length) return now
-    const lines = missing.map(sha => rowLine(sha, { event: 'retired', reason: 'missing_object' }))
-    writeFileSync(ledgerOf(stateDir), lines.join(''), { flag: 'a' })
+    const retired = missing.map(sha => rowOf(sha, { event: 'retired', reason: 'missing_object' }))
+    appendJsonlRows(ledgerOf(stateDir), retired)
     for (const sha of missing) sayRetired(sha)
     return readRows(stateDir)
   })
@@ -232,7 +229,7 @@ export function appendConclusiveSweepRow(
 ): void {
   withLedgerLock(stateDir, () => {
     const file = ledgerOf(stateDir)
-    writeFileSync(file, rowLine(sha, body), { flag: 'a' })
+    appendJsonlRows(file, [rowOf(sha, body)])
     const rows = readRows(stateDir)
     const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
     const missing = new Set(missingObjects(repo, liveShas(rows)))
