@@ -12,9 +12,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { doneItems, generatedBrief, mutateBacklog, readBacklog } from '../scripts/lib/coord-backlog.mts'
+import {
+  doneItems,
+  generatedBrief,
+  mutateBacklog,
+  readBacklog,
+} from '../scripts/lib/coord-backlog.mts'
 import { dispatchOpenP0s } from '../scripts/lib/post-merge-p0-dispatch.mts'
-import { type P0RetryTimerDeps, createP0RetryTimer } from '../scripts/lib/post-merge-p0-retry-timer.mts'
+import {
+  type P0RetryTimerDeps,
+  createP0RetryTimer,
+} from '../scripts/lib/post-merge-p0-retry-timer.mts'
 import { collectP0Status } from '../scripts/lib/post-merge-p0-status.mts'
 import {
   appendLedger,

@@ -20,7 +20,10 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import { STREAM_BRANCH_PREFIX } from './merge-train-stream-key.mts'
 import { backlogPathForLedger } from './pmr-backlog-reconcile.mts'
 import { foldLedger, readLedger } from './post-merge-review-ledger.mts'
-import { POST_MERGE_P0_KERNEL_REFUSAL, REPEAT_PATCH_TRIPWIRE_TRIGGERED } from './repeat-patch-tripwire.mts'
+import {
+  POST_MERGE_P0_KERNEL_REFUSAL,
+  REPEAT_PATCH_TRIPWIRE_TRIGGERED,
+} from './repeat-patch-tripwire.mts'
 
 const FALLBACK_ROOM = 'coordinator'
 /** The room of a run started without a room id: nobody to address. */
