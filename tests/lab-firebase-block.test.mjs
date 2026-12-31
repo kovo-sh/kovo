@@ -12,6 +12,7 @@ import { planTransparentMode } from '../packages/cli/src/lab-ca.mjs'
 import { egressOverride, egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { FIREBASE } from '../packages/cli/src/lab-firebase.mjs'
 import { readLabFirebase } from '../packages/cli/src/lab-firebase-config.mjs'
+import { helperNames } from '../packages/cli/src/lab-helpers.mjs'
 import { signInReports, signInRoutes } from '../packages/cli/src/lab-idp.mjs'
 import {
   checkServicesLab,
@@ -384,20 +385,39 @@ test('a restart knows a block that changed since the boot, was added or was take
   assert.match(edited.what, /or its rules file config\/firestore\.rules, changed since/)
 })
 
-test("no lab file may take the service's name or the name of its volume", () => {
-  const problems = model => egressViolations({ networks: {}, ...model }, '').map(v => v.problem)
-  assert.match(problems({ services: { 'kovo-firebase': {} } })[0], /answers as kovo-firebase/)
+test('no lab file may take a name of its services and volumes', t => {
+  const refusals = model => egressViolations({ networks: {}, ...model }, '')
+  const says = model => refusals(model).map(({ problem, fix }) => `${problem}. ${fix}`)
+  const signIn =
+    'answers as kovo-firebase, a name Kovo gives the Firebase sign-in service it runs. Remove the service and turn on `firebase` ' +
+    'in .kovo/lab.json if the app signs in with Firebase, or rename it.'
+  const firestore = name =>
+    `answers as ${name}, a name Kovo gives the Firestore it runs. Remove the service and turn on \`firebase.firestore\` in ` +
+    '.kovo/lab.json if the app needs Firestore, or rename it.'
+  const names = ['kovo-firebase', 'kovo-firestore', 'kovo-firestore-emulator']
+  const services = Object.fromEntries(names.map(name => [name, {}]))
+  assert.deepEqual(says({ services }), [signIn, ...names.slice(1).map(firestore)])
+  assert.deepEqual(helperNames().slice(2, 5), names)
   const alias = { web: { networks: { default: { aliases: ['Kovo-Firebase'] } } } }
-  assert.match(problems({ services: alias })[0], /answers as kovo-firebase/)
-  for (const name of ['kovo-firestore', 'kovo-firestore-emulator'])
-    assert.match(
-      problems({ services: { [name]: {} } })[0],
-      new RegExp(`answers as ${name}, a name`),
-    )
-  for (const name of ['kovo-firebase-data', 'kovo-firestore-emulator', 'kovo-firestore-data']) {
-    const [problem] = problems({ services: {}, volumes: { [name]: {} } })
-    assert.match(problem, new RegExp(`uses the volume name ${name}`))
+  assert.deepEqual(says({ services: alias }), [signIn])
+  const volumes = {
+    'kovo-firebase-data': 'the accounts of its Firebase sign-in service',
+    'kovo-firestore-emulator': "Google's Firestore emulator",
+    'kovo-firestore-data': 'the saved data of its Firestore',
   }
+  assert.deepEqual(
+    says({ services: {}, volumes }),
+    Object.entries(volumes).map(
+      ([name, what]) => `uses the volume name ${name}, which Kovo gives ${what}. Rename the volume.`,
+    ),
+  )
+
+  // Whatever Kovo adds to such a lab has a name that is refused.
+  const lab = started(t, withFirestore(t), NO_SIGN_IN)
+  for (const name of Object.keys(lab.services).filter(name => !Object.hasOwn(MODEL.services, name)))
+    assert.notDeepEqual(refusals({ services: { [name]: {} } }), [], name)
+  for (const name of Object.keys(lab.volumes))
+    assert.notDeepEqual(refusals({ services: {}, volumes: { [name]: {} } }), [], name)
 })
 
 test("a service that points Google's library at an emulator is refused, an empty setting is not", t => {

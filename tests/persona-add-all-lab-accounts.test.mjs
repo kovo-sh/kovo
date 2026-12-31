@@ -15,6 +15,7 @@ import { readLabSupabase } from '../packages/cli/src/lab-supabase-config.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
+import { withMimic } from './helpers/lab-mimic-sign-in.mjs'
 
 const PROJECT = '11111111-1111-4111-8111-111111111111'
 const APP = 'http://app-a-web:3000'
@@ -43,7 +44,10 @@ const LAB = {
   },
 }
 
-/** A booted lab whose file is `lab`; `refuse` maps a handle to the server's words when it is registered. */
+/**
+ * A booted lab whose file is `lab`; `refuse` maps a handle to the server's words when it is registered. `add(flags, json, one)`: `one` is
+ * the only account to add, by its own address and password.
+ */
 async function labOf(t, lab, refuse = new Map()) {
   const root = mkdtempSync(join(tmpdir(), 'kovo-all-accounts-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -74,15 +78,16 @@ async function labOf(t, lab, refuse = new Map()) {
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(wire.encodePayload(answer).t))
   })
-  const add = async (flags = [], json = true) => {
+  const add = async (flags = [], json = true, one = null) => {
     const at = ['--url', url, '--token', 'a'.repeat(64), '--dir', home, ...(json ? ['--json'] : [])]
-    const argv = ['persona', 'add', '--all-lab-accounts', ...flags, ...at]
+    const which = one === null ? ['--all-lab-accounts'] : ['--kind', 'login', '--email', one.email, '--secret-stdin']
+    const argv = ['persona', 'add', ...which, ...flags, ...at]
     let out = ''
     const code = await runCli(argv, {
       ...{ env: {}, homedir: home, cwd: repo, sleep: async () => {} },
       ...{ stdout: s => (out += s), stderr: s => (out += s) },
       personaIo: {
-        readStdin: async () => assert.fail('no password is read'),
+        readStdin: async () => one?.password ?? assert.fail('no password is read'),
         prompt: async () => assert.fail('no password is asked for'),
         fetch: async () => assert.fail('no other service is called'),
       },
@@ -221,7 +226,11 @@ test('a flag of one account, an empty lab file and a wrong `persona` add nothing
   const lab = await labOf(t, {})
   const none = await lab.add()
   assert.equal(none.code, 8)
-  assert.match(none.out, /lists no accounts/)
+  assert.equal(
+    none.env.data.message,
+    '.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, `supabase.accounts` and ' +
+      '`firebase.accounts`. Add any other account by itself.',
+  )
   const one = await lab.add(['--tenant', 'org-a'])
   assert.equal(one.code, 8)
   assert.match(one.out, /--tenant is about one account/)
@@ -267,4 +276,60 @@ test('the accounts of the firebase block are added as password accounts; a disab
   assert.deepEqual([bob.secret, bob.loginConfig.signInVia], [BOB, undefined])
   lab.write({ firebase: { ...firebase, accounts: [{ ...accounts[0], persona: { boss: true } }] } })
   assert.match((await lab.add()).out, /firebase\.accounts\[0\]\.persona has \\?"boss/)
+})
+
+test('the accounts of a second sign-in service are added, for the own form of the app or for the page of the lab', async t => {
+  const accounts = [
+    { email: 'Ada@app-a.test', password: ADA, persona: { tenant: 'org-a', privilege: 'admin' } },
+    { email: 'bob@app-a.test', password: BOB, persona: { tenant: 'org-a', privilege: 'member' } },
+  ]
+  for (const [signInVia, stored, ada] of [
+    ['form', undefined, EVE],
+    ['sso', 'sso', ADA],
+  ])
+    await t.test(signInVia, async t => {
+      withMimic(t, signInVia)
+      // An address that another block lists too: the page of the lab goes first, with the password it knows.
+      const supabase = { accounts: [{ email: 'ada@app-a.test', password: EVE }] }
+      const lab = await labOf(t, { supabase, mimic: { host: 'api.mimic.test', accounts } })
+      const { code, env, rows } = await lab.add()
+      assert.equal(code, 0, env.data.message)
+      assert.deepEqual(
+        rows.map(({ handle, result, tenantRef, privilege }) => [
+          ...[handle, result, tenantRef, privilege],
+        ]),
+        [
+          ['ada', 'added', 'org-a', 'admin'],
+          ['bob', 'added', 'org-a', 'member'],
+        ],
+      )
+      assert.deepEqual(
+        lab.registered.map(({ secret, loginConfig }) => [secret, loginConfig.signInVia]),
+        [
+          [ada, stored],
+          [BOB, stored],
+        ],
+      )
+
+      // One added by itself signs in there too, unless the command says otherwise.
+      lab.personas.length = 0
+      const one = { email: 'BOB@app-a.test', password: BOB }
+      const alone = await lab.add(['--handle', 'bob'], true, one)
+      assert.equal(alone.code, 0, alone.out)
+      assert.equal(lab.registered.at(-1).loginConfig.signInVia, stored)
+      const because = /sign-in provider, because `mimic\.accounts` in \.kovo\/lab\.json lists it/
+      assert.equal(because.test(alone.env.data.message), signInVia === 'sso')
+      const byForm = ['--handle', 'bob-form', '--sign-in-via', 'form']
+      assert.equal((await lab.add(byForm, true, one)).code, 0)
+      assert.equal(lab.registered.at(-1).loginConfig.signInVia, undefined)
+
+      lab.write({})
+      assert.match((await lab.add()).out, /`supabase\.accounts`, `firebase\.accounts` and `mimic\.accounts`\./)
+      lab.write({ mimic: { accounts: 'x' } })
+      const before = lab.registered.length
+      assert.match((await lab.add()).out, /mimic\.accounts must be a list/)
+      const unread = await lab.add(['--handle', 'bob-again'], true, one)
+      assert.equal(/mimic\.accounts must be a list/.test(unread.out), signInVia === 'sso')
+      assert.equal(lab.registered.length, signInVia === 'sso' ? before : before + 1)
+    })
 })

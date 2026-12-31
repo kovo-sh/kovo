@@ -33,8 +33,9 @@ import { idleSandbox } from '../helpers/idle-sandbox.ts'
 
 const SRC = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'src')
 const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
-const { FIREBASE: ENTRY }: any = await cli('lab-firebase.mjs')
+// The table first: its entry alone cannot be loaded before it.
 const services: any = await cli('lab-sign-in-services.mjs')
+const { FIREBASE: ENTRY }: any = await cli('lab-firebase.mjs')
 const { readLabFirebase }: any = await cli('lab-firebase-config.mjs')
 const { probeSignInService }: any = await cli('lab-sign-in-checks.mjs')
 const { signInRoutes }: any = await cli('lab-idp.mjs')
