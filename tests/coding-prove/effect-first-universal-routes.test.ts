@@ -337,7 +337,7 @@ function factsOf(
     [],
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
-    { paramNames: new Set(params), ownerCanaryServedIn: new Set() },
+    { paramNames: new Set(params), ownerCanaryServedIn: new Set(), signedInJar: null },
     SILENT_HOST_SENSORS,
   )
 }

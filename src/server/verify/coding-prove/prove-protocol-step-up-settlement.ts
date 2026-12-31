@@ -30,7 +30,7 @@ import {
   type StepUpFactorTag,
 } from '../inline/step-up-factor-twin.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
-import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
+import { wireAtomsFingerprint, type JarCeremony } from './prove-auth-jar-atom-algebra.ts'
 import {
   roundAuthJarIdOf,
   sealAuthJarTransition,
@@ -47,6 +47,9 @@ import {
   quiesceWindowReject,
   roundQuiesceScopeOf,
 } from './prove-prior-run-grants.ts'
+import { preProbeJarStandingOf } from './prove-pre-probe-jar-standing.ts'
+import { jarHopCustodyOf, roundJarHopsOf } from './prove-round-sign-in-jar.ts'
+import { wasDenied } from './prove-sealed-round-facts.ts'
 import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
 import {
   CROSS_OP_FACTOR_GUARD_GAP,
@@ -68,7 +71,8 @@ import { issuedFactorCodes } from './prove-step-up-factor-mint.ts'
  * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
  * `enrollmentWitness` and `afterRead` serve the vault-attested identity and the credential-free `beforeRead` does not.
  * Finally, it needs a host-attested `kovo.jar()` transition: `beforeRead -> probe -> afterRead` on ONE jar, with the
- * probe minting the fresh session `afterRead` carries: a cookie, or the token of a `kovo.jar({ bearer })`.
+ * login (the probe and any other hop of the jar between the two reads) minting the fresh session `afterRead` carries: a
+ * cookie, or the token of a `kovo.jar({ bearer })`.
  * A missing piece is named exactly in the rejection.
  */
 export const STEP_UP_IN_SESSION_ARMS = [
@@ -468,6 +472,53 @@ function loginCodeContrastOf(
 const HOST_CODE_CONTRAST_COUNTER = 'coding_prove.step_up.host_code_contrast_attested'
 
 /**
+ * Every hop the jar sent between `before` and `after`, in jar order: a login may take several requests. The probe alone when
+ * the arms do not frame it on one jar, so the seal names that gap.
+ */
+function loginCeremonyOf(
+  state: RoundState,
+  before: RecordedRoundExchange,
+  probe: RecordedRoundExchange,
+  after: RecordedRoundExchange,
+): JarCeremony<RecordedRoundExchange> {
+  const hops = roundJarHopsOf(state, before.exchangeId)
+  const [from, to] = [before, after].map(x => hops.findIndex(h => h.exchangeId === x.exchangeId))
+  const [first, ...rest] = hops.slice(from! + 1, Math.max(to!, 0))
+  const isFramed = [first, ...rest].some(h => h?.exchangeId === probe.exchangeId)
+  return first !== undefined && isFramed ? [first, ...rest] : [probe]
+}
+
+/**
+ * Why a jar that did more than one credential-free login request may not have been signed out before it (`null`: it was).
+ * The one-request login keeps its password: `wrongFactor` sends that same password and is refused. Session cookies held
+ * before the login, or further hops of it, have no such control, so no hop of that jar may carry a vault secret.
+ */
+function preProbeJarGap(
+  core: ProveHostCore,
+  state: RoundState,
+  { ceremonyExchangeIds, afterExchangeId }: AuthCredentialTransitionFact,
+  before: RecordedRoundExchange,
+): string | null {
+  const held = jarHopCustodyOf(core, before)
+  const atoms = held.custody?.wireCredentialAtoms ?? []
+  if (atoms.length === 0 && ceremonyExchangeIds.length === 1) return null
+  const jar = roundJarHopsOf(state, before.exchangeId)
+  const hops = jar.slice(0, jar.findIndex(h => h.exchangeId === afterExchangeId) + 1)
+  const standing = preProbeJarStandingOf(
+    atoms,
+    hops.map(h => jarHopCustodyOf(core, h)),
+    wasDenied(before) ? [held] : [],
+  )
+  if (standing === null)
+    return (
+      'pre_probe_jar_not_credential_free: a jar that held a cookie before the login, or signed in over several requests, ' +
+      'must have beforeRead refused (401 / 403) under those cookies and send no user.secret() value on any request'
+    )
+  core.onCounter?.(`coding_prove.step_up.pre_probe_jar.${standing.kind}`)
+  return null
+}
+
+/**
  * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthCredentialTransitionFact` custody.
  * Fails closed whenever no verified `kovo.jar()` transition seals `beforeRead -> probe -> afterRead`, when
  * any of the 7 arms or `params.identityPath` is missing (each named exactly:
@@ -513,11 +564,23 @@ function shapeSessionElevation(
     throw new TypeError(
       'session_elevation: a receipt resolved unbound after every arm was found bound',
     )
-  const sealed = sealAuthJarTransition(core, state, { before, ceremony: [probe], after })
+  const sealed = sealAuthJarTransition(core, state, {
+    before,
+    ceremony: loginCeremonyOf(state, before, probe, after),
+    after,
+  })
   if (sealed.kind === 'unattested') {
     return {
       reasonCode: 'step_up_bypass_jar_transition_unattested',
       gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.reason}: ${sealed.detail}${identityGap}`,
+      subGap: identitySubGap,
+    }
+  }
+  const jarGap = preProbeJarGap(core, state, sealed.fact, before)
+  if (jarGap !== null) {
+    return {
+      reasonCode: 'step_up_bypass_jar_transition_unattested',
+      gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${jarGap}${identityGap}`,
       subGap: identitySubGap,
     }
   }
