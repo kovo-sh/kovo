@@ -259,6 +259,91 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
     assert.equal(bound(pair, 'my-item'), false)
   })
 
+  describe('one row under several names binds under all of them or none', () => {
+    const uuid = '3f2b8c1e-5d4a-4c6b-9e8f-7a6b5c4d3e2f'
+    const mint = 'kovo_canary1234abcd'
+    const read = (ledger: RunDisposableObjectLedger, pathAndQuery: string, json: unknown) =>
+      ledger.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery, status: 200 },
+        response: decodedIdReading(json),
+      })
+    const isRunCreated = (ledger: RunDisposableObjectLedger, at: string) => {
+      const target = ledger.lookup(LAB, at)
+      const { approved } = exploreWrite('DELETE', at, target)
+      assert.equal(approved, target.kind === 'disposable_run_created', at)
+      return approved
+    }
+
+    it('a seeded, listed or addressed row never becomes the run own under its other name (pmr-105fa1b2ed89)', () => {
+      const knownBy: [string, (ledger: RunDisposableObjectLedger) => void][] = [
+        ['seeded', ledger => ledger.seedBaseline(LAB, ['7'])],
+        ['listed', ledger => read(ledger, '/api/items', [{ id: 7 }])],
+        ['addressed', ledger => read(ledger, '/items/7', { title: 't' })],
+      ]
+      const answers: [string, unknown, Parameters<typeof create>[3]][] = [
+        ['two IDs', { id: 7, uuid }, { status: 200 }],
+        ['two IDs, 201', { data: { uuid, id: 7 } }, {}],
+        ['Location beside the body', { id: 7 }, { location: `/api/items/${uuid}` }],
+        ['ID beside the Location', { uuid }, { location: '/api/items/7' }],
+        ['uid of a found row', { id: uuid, uid: 7 }, { status: 200 }],
+      ]
+      for (const [how, know] of knownBy) {
+        for (const [what, json, extra] of answers) {
+          const ledger = new RunDisposableObjectLedger()
+          know(ledger)
+          create(ledger, '/api/items', json, extra)
+          // The refused answer tied the two names together: showing one alone changes nothing.
+          create(ledger, '/api/items', { uuid }, { status: 200 })
+          for (const id of ['7', uuid])
+            assert.equal(isRunCreated(ledger, `/api/items/${id}`), false, `${how}, ${what}: ${id}`)
+        }
+        const minted = new RunDisposableObjectLedger()
+        know(minted)
+        create(minted, '/api/items', { id: 7, uuid: mint }, { status: 200, mints: [mint] })
+        assert.equal(isRunCreated(minted, `/api/items/${mint}`), false, how)
+      }
+    })
+
+    it('a name no path can carry, a rounded one, or one in the POST route refuses the others too', () => {
+      const slashed = new RunDisposableObjectLedger()
+      read(slashed, '/api/items', [{ id: 'org/7' }])
+      create(slashed, '/api/items', { id: 'org/7', uuid }, { status: 200 })
+      assert.equal(isRunCreated(slashed, `/api/items/${uuid}`), false)
+
+      const rounded = new RunDisposableObjectLedger()
+      const location = `/api/items/${uuid}`
+      create(rounded, '/api/items', { id: 2 ** 60 }, { status: 200, location })
+      assert.equal(isRunCreated(rounded, location), false)
+
+      const parent = new RunDisposableObjectLedger()
+      create(parent, '/api/items/7/archive', { id: 7, uuid }, { status: 200 })
+      assert.equal(isRunCreated(parent, `/api/items/7/archive/${uuid}`), false)
+    })
+
+    it('a baseline ID seeded later refuses every name of the object', () => {
+      const ledger = new RunDisposableObjectLedger()
+      create(ledger, '/api/items', { id: 9876, uuid })
+      assert.equal(isRunCreated(ledger, `/api/items/${uuid}`), true)
+      ledger.seedBaseline(LAB, ['9876'])
+      assert.equal(isRunCreated(ledger, `/api/items/${uuid}`), false)
+    })
+
+    it('the run keeps both names of its own row, also when a number repeats (pmr-37897a181acb)', () => {
+      const ledger = new RunDisposableObjectLedger()
+      read(ledger, '/api/me', { id: 3 })
+      read(ledger, '/items/1/edit', {})
+      create(ledger, '/api/boards', { id: 7 })
+      read(ledger, '/api/boards/7', { id: 7 })
+      create(ledger, '/api/cards', { id: 7, uuid, uid: 3 })
+      create(ledger, '/api/items', { id: 8 }, { location: '/api/items/8/edit' })
+      create(ledger, '/api/tags', { id: mint, uid: 3 }, { status: 200, mints: [mint] })
+      const own = ['boards/7', 'cards/7', `cards/${uuid}`, 'items/8', `tags/${mint}`]
+      for (const at of own) assert.equal(isRunCreated(ledger, `/api/${at}`), true, at)
+      // Its owner's ID is no name of the card.
+      assert.equal(isRunCreated(ledger, '/api/cards/3'), false)
+    })
+  })
+
   it('fails closed on globs, nested concrete IDs and parent IDs named by the POST route', () => {
     const ledger = new RunDisposableObjectLedger()
     create(ledger, '/api/items', { id: 9876 })
