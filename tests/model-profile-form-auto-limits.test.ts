@@ -100,8 +100,8 @@ test('another region brings its listed price, and leaves every other price alone
 })
 
 test('another provider drops the window and prices of the previous one, and brings its listed prices', () => {
-  const [deepInfra, together] = ['deepinfra', 'together'].map(
-    id => knownProviders.find(known => known.id === id)!,
+  const [deepInfra, together] = ['deepinfra', 'together'].map(id =>
+    knownProviders.find(known => known.id === id)!,
   )
   const defaults = { ...editedProfile, ...defaultModelSetup(deepInfra!) }
   const at = (endpoint: string, touched: string[] = []) =>
