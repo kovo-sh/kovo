@@ -464,6 +464,7 @@ export async function runIsolatedVisit(
           url,
           behindSubresourceGate(subresourceGate, handler),
           wsPermits.markers,
+          () => initialOrigin,
         ),
       ...(addCookies ? { addCookies: addCookies.bind(context) } : {}),
       ...(clearCookies ? { clearCookies: clearCookies.bind(context) } : {}),

@@ -65,7 +65,7 @@ export interface BrowserWsFrameTap {
  * permit for, so nothing else in the context may dial one. `refused`: no `wss:` socket is connected at all, because the
  * proxy cannot tell its tunnel from a page load's. Under both, the context's pages lose their Workers, whose sockets no
  * route sees. `open`: the proxy judges tunnels by itself, for the stated reason. `unjudged`: a visit that judges no
- * request; a socket takes no permit, but leaves without the host's marker cookies, as under `permitted`.
+ * request; a `wss:` socket takes no permit, but leaves without the host's marker cookies, as under `permitted`.
  */
 export type BrowserWsDialCustody =
   | { readonly kind: 'permitted'; readonly permits: WsConnectPermits }
@@ -133,21 +133,35 @@ function socketDisplayUrl(raw: string): string {
   return `${url.origin}${url.pathname}`
 }
 
+/** Whether a routed page socket has ended: its page closed it, or the socket's frame or page went away. */
+export interface PageSocketEnd {
+  readonly ended: boolean
+}
+
+/**
+ * Watch `page` for its end. Playwright reports it once and to nobody who asks later, so whoever is handed a socket calls
+ * this before it waits for anything; {@link relayTappedWebSocket} takes over from here.
+ */
+export function watchPageSocketEnd(page: TappableWebSocketRoute): PageSocketEnd {
+  const watched = { ended: false }
+  page.onClose(() => void (watched.ended = true))
+  return watched
+}
+
 /** Take what the socket's dial needs: the result spends it, however the socket ends. Rejects when it may not dial. */
 async function dialCustodyOf(dial: BrowserWsDialCustody, upgradeUrl: URL): Promise<() => void> {
-  // A plaintext socket needs no permit: the proxy reads its tunnel itself.
-  const plaintext = upgradeUrl.protocol !== 'https:'
+  // The proxy reads a plaintext socket's tunnel itself: it needs no permit, and the proxy takes the markers out of it.
+  if (upgradeUrl.protocol !== 'https:') return () => undefined
   switch (dial.kind) {
     case 'open':
       return () => undefined
     case 'refused':
-      if (plaintext) return () => undefined
       throw new Error(`wss: socket refused: ${dial.reason}`)
     case 'unjudged':
       return dial.permits.markers.putAway(upgradeUrl)
     case 'permitted': {
-      const spend = plaintext ? () => undefined : await dial.permits.take(upgradeUrl)
       const putBack = await dial.permits.markers.putAway(upgradeUrl)
+      const spend = await dial.permits.take(upgradeUrl)
       return () => {
         putBack()
         spend()
@@ -161,12 +175,13 @@ async function dialCustodyOf(dial: BrowserWsDialCustody, upgradeUrl: URL): Promi
 /**
  * Connect `page` to its server and relay both directions through `relay`. Each message is recorded BEFORE it is
  * forwarded; a tap failure is reported and never drops or reorders the relayed frame. `refusedReason` closes the socket
- * of a refused message.
+ * of a refused message. A socket that `end` saw end before it could dial is never connected.
  */
 export async function relayTappedWebSocket(
   page: TappablePageWebSocketRoute,
   relay: BrowserWsRelay,
   refusedReason: string,
+  end: PageSocketEnd = watchPageSocketEnd(page),
 ): Promise<void> {
   const { tap, dial } = relay
   const upgradeUrl = httpEquivalentOf(new URL(page.url()))
@@ -183,6 +198,11 @@ export async function relayTappedWebSocket(
   }
   const socket = { upgradeUrl, negotiatedSubprotocol: assuredSubprotocolOf(page.protocols()) }
   const spendPermit = await dialCustodyOf(dial, upgradeUrl)
+  if (end.ended) {
+    spendPermit()
+    // RFC 6455 §7.1.5: how a page that is still there sees the socket it closed before it was open.
+    return void (await page.close({ code: 1006 }))
+  }
   observe(() => tap.open({ connectionId, url }))
   let seq = 0
   let refused = false

@@ -11,6 +11,7 @@ import {
   markerCookiesOf,
   withoutMarkers,
 } from '../src/server/boundary/browser/browser-credentials-mode.ts'
+import { CookiesUnknown } from '../src/server/boundary/browser/cors-fulfill-parity.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -102,6 +103,32 @@ describe('cookies on a request from another site', () => {
   })
 })
 
+describe('a form another site posts to a window', () => {
+  const setOf = (cookies: string[]) => cookies.filter(name => name.startsWith('set_'))
+
+  test('carries `None` cookies, and its answer stores every one', async t => {
+    const { send } = await signedIn(t)
+    const posted = await send('/enter', 'post_navigation')
+    assert.deepEqual(posted, { cookies: held('None'), authorization: TOKEN })
+    assert.equal(setOf((await send('/items')).cookies).length, LEVELS.length)
+  })
+
+  test('carries a cookie without `SameSite` for its first two minutes, however often the app repeats it', async t => {
+    const { send } = await signedIn(t)
+    const clock = { now: Date.now() }
+    t.mock.method(Date, 'now', () => clock.now)
+    const carried = async () => setOf((await send('/items', 'post_navigation')).cookies)
+    await send('/enter')
+    assert.deepEqual(await carried(), ['set_None', 'set_omitted'])
+    clock.now += 119_000
+    await send('/enter')
+    assert.deepEqual(await carried(), ['set_None', 'set_omitted'])
+    clock.now += 2_000
+    assert.deepEqual(await carried(), ['set_None'], 'the same value again made it no younger')
+    assert.deepEqual(setOf((await send('/items', 'subresource')).cookies), ['set_None'])
+  })
+})
+
 describe("the host's marker cookies", () => {
   const HOST = 'app-b.test'
   const headerOf = (...levels: string[]) =>
@@ -113,7 +140,7 @@ describe("the host's marker cookies", () => {
     ...{ url: () => `https://${HOST}/items`, method: () => 'GET', headers: () => headers },
     ...{ resourceType: () => resourceType, isNavigationRequest: () => false },
     frame: () => ({ url: () => 'https://app-a.test/' }),
-    redirectedFrom: () => null,
+    redirectedFrom: (): object | null => null,
   })
   const origin = 'https://app-a.test'
   const attached = (cookie: string, type?: string, headers: Record<string, string> = { origin }) =>
@@ -177,6 +204,90 @@ describe("the host's marker cookies", () => {
       false,
     )
     assert.equal(await markers.mustAskAgain(request({}, 'document') as never), false)
+  })
+
+  test('a request paused while they are away is unknown, never cookie-less', async () => {
+    const { markers } = await marked()
+    const url = new URL(`https://${HOST}/items`)
+    const cookiesOf = (paused: ReturnType<typeof request>) =>
+      attachedCookiesOf(paused as never, url, origin)
+    const before = request({ origin })
+    markers.read(before, before.headers())
+    assert.equal(cookiesOf(before), 'none')
+    const release = await markers.putAway(socket)
+    for (const type of ['document', 'xhr']) {
+      const paused = request({ origin }, type)
+      markers.read(paused, paused.headers())
+      assert.throws(() => cookiesOf(paused), CookiesUnknown, type)
+      // Asked again by a redirect to its own URL, which any CORS mode follows and which keeps its method and body.
+      const back = markers.sendBack(paused)
+      release()
+      assert.deepEqual(await back, {
+        status: 307,
+        headers: {
+          ...{ location: url.href, 'access-control-allow-origin': origin },
+          'access-control-allow-credentials': 'true',
+        },
+      })
+      const followed = { ...request({ origin }, type), redirectedFrom: () => paused }
+      markers.read(followed, followed.headers())
+      assert.equal(cookiesOf(followed), 'none', 'the markers were in, so no marker says none')
+      assert.equal(await markers.sendBack(followed), null)
+      // A socket that dialed in between leaves it open again.
+      ;(await markers.putAway(socket))()
+      markers.read(followed, followed.headers())
+      assert.throws(() => cookiesOf(followed), CookiesUnknown)
+    }
+  })
+
+  test('markers Chromium does not take back leave every later reading unknown', async t => {
+    t.mock.method(console, 'warn', () => undefined)
+    const markers = new CredentialMarkers()
+    let closed = false
+    const grant = { canRead: () => true, scopePolicy: { targetOrigins: [`https://${HOST}`] } }
+    await markers.mark(
+      {
+        addCookies: async () => {
+          if (closed) throw new Error('refused')
+        },
+        clearCookies: async () => undefined,
+      },
+      grant as unknown as Grant,
+    )
+    const release = await markers.putAway(socket)
+    closed = true
+    release()
+    const paused = request({ origin })
+    assert.equal(await markers.mustAskAgain(paused), false)
+    assert.equal(await markers.sendBack(paused), null)
+    assert.throws(
+      () => attachedCookiesOf(paused as never, new URL(paused.url()), origin),
+      CookiesUnknown,
+    )
+  })
+
+  test("a window's navigation is told from a frame's", () => {
+    const at = (frame: () => object) =>
+      attachedCookiesOf(
+        {
+          ...request({ origin, cookie: headerOf('None') }, 'document'),
+          ...{ isNavigationRequest: () => true, frame },
+        } as never,
+        new URL(`https://${HOST}/items`),
+        origin,
+      )
+    assert.equal(
+      at(() => ({ parentFrame: () => null })),
+      'cross_site_post_navigation',
+    )
+    assert.equal(
+      at(() => ({ parentFrame: () => ({}) })),
+      'cross_site',
+    )
+    const popup = () => {
+      throw new Error('no frame yet')
+    }
+    assert.equal(at(popup), 'cross_site_post_navigation')
   })
 
   test('never pass the proxy: it admits the dial of a relayed socket and nothing else to a marked host', async () => {

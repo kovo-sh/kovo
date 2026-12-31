@@ -59,6 +59,7 @@ function jarWith(
         key: c.name,
         origin: HOST,
         setAt: Date.now(),
+        heldSince: Date.now(),
         rotatedFromResponse: false,
         liveSeeded: false,
       },

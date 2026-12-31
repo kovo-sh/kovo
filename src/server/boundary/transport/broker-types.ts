@@ -226,10 +226,11 @@ export interface BrokerHttpRequest {
   readonly hostTokenAlone?: true
   /**
    * Host-only (the browser wire tap; never on the caller plane): Chromium sends the request from another site, as the
-   * `navigation` of a window or as a `subresource`. It carries, and its answer sets, only the cookies whose `SameSite`
-   * allows that (`broker-token-alone.ts`).
+   * `navigation` of a window that reads, as one that posts a form (`post_navigation`), or as a `subresource`. It carries
+   * only the cookies whose `SameSite` allows that; the answer to a window's navigation sets every cookie, the one to a
+   * subresource only those the like request would carry (`broker-token-alone.ts`).
    */
-  readonly hostCrossSite?: 'navigation' | 'subresource'
+  readonly hostCrossSite?: 'navigation' | 'post_navigation' | 'subresource'
   probeClass?: string
   cacheVerify?: boolean
   traceId?: string

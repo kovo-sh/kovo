@@ -46,6 +46,32 @@ export function corsFulfillHeaders(
   return { ...headers, 'access-control-allow-origin': NO_PERMITTED_ORIGIN }
 }
 
+/** A redirect of `request` to its own `url` that no CORS rule stops, whoever asks: it permits exactly this request. */
+export function corsSelfRedirectHeaders(
+  request: Pick<CorsRequestFacts, 'headers'>,
+  url: string,
+): NonNullable<HeaderBag> {
+  const origin = headerCI(request.headers(), 'origin')
+  if (origin === '') return { location: url }
+  return {
+    location: url,
+    'access-control-allow-origin': origin,
+    'access-control-allow-credentials': 'true',
+  }
+}
+
+/** Nothing says whether Chromium attaches cookies to a request, so the host neither sends nor withholds them. */
+export class CookiesUnknown extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'CookiesUnknown')
+  }
+
+  constructor() {
+    super('cookies_unknown: the browser never showed which cookies this request carries')
+    this.name = 'CookiesUnknown'
+  }
+}
+
 /** The app did not permit a cross-origin request in its preflight answer: Chromium never sends it. */
 export class CorsPreflightRefused extends Error {
   static {

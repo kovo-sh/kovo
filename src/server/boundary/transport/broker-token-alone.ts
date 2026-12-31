@@ -42,11 +42,19 @@ export function tokenAloneHeaders(
 }
 
 /**
+ * How long Chromium sends a cookie without a `SameSite` attribute with a form another site posts to a window, counted from
+ * when the cookie got its value: "Lax-allow-unsafe" (RFC 6265bis §5.6.7.2), which sign-in providers' callbacks rely on.
+ */
+const LAX_ALLOW_UNSAFE_MAX_AGE_MS = 120_000
+
+/**
  * Whether Chromium sends `cookie` with a cross-site request. Without an attribute it counts as `Lax`; one whose attribute
  * nobody recorded might be `Strict`, and a partitioned one belongs to another page's partition: neither rides.
+ * `heldSince`: when the cookie got its value (`null`: before anybody watched, at the sign-in).
  */
 function ridesCrossSite(
   { sameSite, partition }: Pick<CustodyCookie, 'sameSite' | 'partition'>,
+  heldSince: number | null,
   reach: NonNullable<BrokerHttpRequest['hostCrossSite']>,
 ): boolean {
   if (sameSite.kind === 'unknown') return false
@@ -54,6 +62,10 @@ function ridesCrossSite(
   switch (reach) {
     case 'navigation':
       return level !== 'Strict'
+    case 'post_navigation':
+      if (attachedSameSite({ sameSite }) === undefined && heldSince !== null)
+        return Date.now() - heldSince <= LAX_ALLOW_UNSAFE_MAX_AGE_MS
+      return level === 'None' && partition.kind === 'none'
     case 'subresource':
       return level === 'None' && partition.kind === 'none'
     default:
@@ -72,7 +84,9 @@ export function carriedLoginHeaders(
   const { hostCrossSite: reach } = req
   if (!headers) return undefined
   if (reach === undefined) return stageOutboundHeaders(headers)
-  const riding = loginCookieScopes(persona, login).filter(cookie => ridesCrossSite(cookie, reach))
+  const riding = loginCookieScopes(persona, login).filter(cookie =>
+    ridesCrossSite(cookie, null, reach),
+  )
   const cookies = Object.entries(headers)
     .filter(([name]) => name.toLowerCase() === 'cookie')
     .flatMap(([, value]) => cookieHeaderPairs(value))
@@ -89,7 +103,8 @@ export function carriedJarCookies(
   held: readonly JarCookieEntry[],
 ): readonly JarCookieEntry[] {
   const { hostCrossSite: reach } = req
-  return reach === undefined ? held : held.filter(({ cookie }) => ridesCrossSite(cookie, reach))
+  if (reach === undefined) return held
+  return held.filter(({ cookie, heldSince }) => ridesCrossSite(cookie, heldSince, reach))
 }
 
 /** How many of the jar's cookies `req` presents at `url`. */
@@ -105,14 +120,29 @@ export function carriedJarCookieCount(
   return selectEligibleJarCookies({ cookies, ...at }).size
 }
 
-/** `headers` with the `Set-Cookie` lines Chromium stores: an answer to a cross-site subresource sets `None` ones only. */
+/** Whether the answer to a cross-site request sets `None` cookies only. A window's navigation is no subresource's. */
+function setsNoneAlone(crossSite: BrokerHttpRequest['hostCrossSite'] | null): boolean {
+  switch (crossSite) {
+    case undefined:
+    case null:
+    case 'navigation':
+    case 'post_navigation':
+      return false
+    case 'subresource':
+      return true
+    default:
+      return assertNever(crossSite, 'BrokerHttpRequest.hostCrossSite')
+  }
+}
+
+/** `headers` with the `Set-Cookie` lines Chromium stores. */
 export function storedResponseHeaders(
   crossSite: BrokerHttpRequest['hostCrossSite'] | null,
   headers: IncomingHttpHeaders,
   url: URL,
 ): IncomingHttpHeaders {
   const lines = headers['set-cookie']
-  if (crossSite !== 'subresource' || lines === undefined) return headers
+  if (!setsNoneAlone(crossSite) || lines === undefined) return headers
   const stored = lines.filter(line =>
     parseSetCookieHeaderEntries({ 'set-cookie': [line] }, url).some(
       ({ entry }) => attachedSameSite(entry.cookie) === 'None',

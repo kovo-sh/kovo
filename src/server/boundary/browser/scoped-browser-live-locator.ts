@@ -14,7 +14,7 @@ import type {
 import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-types.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { tappedBodyOf } from './wire-tap-resource-types.ts'
-import { withoutMarkers } from './browser-credentials-mode.ts'
+import { isSentBack, withoutMarkers } from './browser-credentials-mode.ts'
 import type {
   CapturedLiveRequestCustody,
   LiveContinueOverrides,
@@ -173,6 +173,30 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
     )
   }
   return view
+}
+
+/**
+ * Playwright `page.waitForResponse` for the answers of apps: the host's own one, by which it has Chromium show a request
+ * once more (`CredentialMarkers.sendBack`), stands for the answer to the request that follows it.
+ */
+export async function waitForAppResponse(
+  page: Pick<Page, 'waitForResponse'>,
+  matcher: Parameters<Page['waitForResponse']>[0],
+  options: LiveTimeoutOptions | undefined,
+): Promise<Response> {
+  let response = await page.waitForResponse(matcher, options)
+  while (isSentBack(response.request())) {
+    const asked = response.request()
+    const next = page.waitForResponse(r => r.request().redirectedFrom() === asked, options)
+    // It may have been answered before anybody waited for it.
+    const answered =
+      asked
+        .redirectedTo()
+        ?.response()
+        .then(r => r ?? next) ?? next
+    response = await Promise.race([next, answered])
+  }
+  return response
 }
 
 /** Playwright `page.waitForRequest` over a live page: every request a matcher or the script sees is a scrubbed view. */

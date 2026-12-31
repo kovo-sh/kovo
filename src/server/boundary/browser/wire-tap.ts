@@ -51,7 +51,7 @@ import {
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
 import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
-import { attachedCookiesOf, brokerCookieFieldsOf, withoutMarkers } from './browser-credentials-mode.ts'
+import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
 import { openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
@@ -743,7 +743,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const persona = allowed ? deps.resolvePersona({
     persona: site.persona, pageOrigin: site.pageOrigin, targetOrigin: url.origin, grant, assetHydration,
     // With the markers: a request Chromium attaches cookies to speaks for the persona, whatever loads it.
-    resourceType: req.resourceType, requestHeaders: request.headers(), validatedFetch: site.validatedFetch ?? null,
+    resourceType: req.resourceType, requestHeaders: shownHeadersOf(request), validatedFetch: site.validatedFetch ?? null,
   }) : undefined
   let denyReason = allowed ? null : (decision.reason ?? 'denied')
   if (!denyReason && persona && site.readOnlyPrivileged && url.href !== site.readOnlyPrivileged.primaryHref) {
