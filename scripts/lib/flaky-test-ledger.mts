@@ -173,20 +173,51 @@ const KINDS = new Set([
   'flaky_hatcheted',
 ])
 
+/**
+ * Ends the line of a row whose write was cut short (ENOSPC, process death). It goes on the fragment's own line, before
+ * the newline, so a cut inside the marker leaves an unterminated line again. JSON rows end with `}`, never with this.
+ */
+const TORN_ROW_MARK = '#torn-row'
+
+const parses = (line: string): boolean => {
+  try {
+    JSON.parse(line)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** What must precede the next append so that it starts on its own line ('' for a cleanly terminated ledger). */
+function tailTerminator(file: string): string {
+  if (!existsSync(file)) return ''
+  const text = readFileSync(file, 'utf8')
+  const tail = text.slice(text.lastIndexOf('\n') + 1)
+  if (tail === '') return ''
+  if (parses(tail)) return '\n' // only the newline was lost: the row is whole
+  process.stderr.write(`FLAKY_LEDGER_TORN_ROW file=${file} fragment=${JSON.stringify(tail)}\n`)
+  return `${TORN_ROW_MARK}\n`
+}
+
 export function appendFlakyRows(stateDir: string, rows: readonly FlakyRow[]): void {
   if (!rows.length) return
   const file = flakyLedgerPath(stateDir)
   mkdirSync(dirname(file), { recursive: true })
-  appendFileSync(file, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  appendFileSync(file, tailTerminator(file) + rows.map(r => `${JSON.stringify(r)}\n`).join(''))
 }
 
-/** Rows in append order. A malformed line throws (fail closed: dedupe never runs on a corrupt ledger). */
+/**
+ * Rows in append order. A row cut short mid-write is skipped: the unterminated last line, or one a later append marked
+ * `TORN_ROW_MARK` (and reported). Any other malformed line throws (fail closed: dedupe never runs on a corrupt ledger).
+ */
 export function readFlakyRows(stateDir: string): FlakyRow[] {
   const file = flakyLedgerPath(stateDir)
   if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(l => l.trim())
+  const lines = readFileSync(file, 'utf8').split('\n')
+  const tail = lines.at(-1) ?? ''
+  if (tail.trim() && !parses(tail)) lines.pop()
+  return lines
+    .filter(l => l.trim() && !l.endsWith(TORN_ROW_MARK))
     .map((l, i) => {
       const row = JSON.parse(l) as FlakyRow
       if (!row || !KINDS.has(row.kind) || typeof row.test !== 'string')
