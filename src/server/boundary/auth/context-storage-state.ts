@@ -70,9 +70,11 @@ const FIRESTORE_STORE = 'firestore/'
  */
 const withoutDocuments = (state: PlaywrightStorageState): PlaywrightStorageState => ({
   ...state,
-  origins: state.origins.map(({ indexedDB = [], ...entry }) => {
-    const kept = indexedDB.filter(({ name }) => !String(name).startsWith(FIRESTORE_STORE))
-    return kept.length === 0 ? entry : { ...entry, indexedDB: kept }
+  origins: state.origins.map(entry => {
+    if (entry.indexedDB === undefined) return entry
+    const isKept = ({ name }: { name?: unknown }): boolean =>
+      !String(name).startsWith(FIRESTORE_STORE)
+    return { ...entry, indexedDB: entry.indexedDB.filter(isKept) }
   }),
 })
 

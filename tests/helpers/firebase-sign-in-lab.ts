@@ -105,7 +105,11 @@ export async function startFirebaseLab<Data extends 'no_data' | 'firestore' = 'n
   const firestore = (
     data === 'firestore' ? await startFirestore(t, rig) : null
   ) as Data extends 'firestore' ? LabFirestore : null
-  const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore: { kind: 'on' } }
+  const block = {
+    kind: 'on',
+    authDomain: 'app-a.firebaseapp.com',
+    firestore: { kind: firestore === null ? 'off' : 'on' },
+  }
   const firebase = FIREBASE.routes(block, []) as {
     host: string
     vendor: string

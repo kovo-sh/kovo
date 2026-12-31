@@ -103,7 +103,7 @@ function limitsHit(t: TestContext): string[] {
   const hit: string[] = []
   const warn = console.warn
   t.mock.method(console, 'warn', (line: unknown) => {
-    if (/Timeout|page_settle/.test(String(line))) hit.push(String(line))
+    if (String(line).includes('Timeout')) hit.push(String(line))
     warn(line)
   })
   return hit

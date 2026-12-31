@@ -120,6 +120,41 @@ describe('what the sign-in page is still doing', () => {
     await settled
   })
 
+  test('the request in which a page waits for Firestore is silence, begun or ended; the ones around it are not', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const { activity, tell } = observed()
+    const at = 'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?VER=8'
+    const channel = (query: string, method = 'GET'): RoutedSignInRequest => ({
+      ...{ url: () => at + query, method: () => method, resourceType: () => 'xhr' },
+    })
+    const waits = channel('&SID=its-id&RID=rpc&AID=0&CI=0')
+    const state = { done: false }
+    const quiet = activity
+      .quiet(new AbortController().signal, 60_000)
+      .then(() => void (state.done = true))
+    // News come all the time, and each answer is followed by the next question.
+    for (let i = 0; i < 4; i++) {
+      tell('request', waits)
+      t.mock.timers.tick(100)
+      tell('requestfinished', waits)
+    }
+    assert.equal(activity.sentAnything(), false)
+    t.mock.timers.tick(100)
+    await quiet
+    const asks = channel('&SID=its-id&RID=2', 'POST')
+    tell('request', asks)
+    const second = { done: false }
+    const settled = activity
+      .quiet(new AbortController().signal, 60_000)
+      .then(() => void (second.done = true))
+    t.mock.timers.tick(5_000)
+    await Promise.resolve()
+    assert.equal(second.done, false, 'what the page asks for is under way')
+    tell('requestfinished', asks)
+    t.mock.timers.tick(500)
+    await settled
+  })
+
   test('a navigation that opens no document leaves the page as loaded as it was', async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] })
     const answered = (request: RoutedSignInRequest, status: number, disposition = '') => ({

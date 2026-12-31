@@ -173,6 +173,25 @@ describe('an IndexedDB read that fails for the whole context', () => {
     ])
   })
 
+  it('a saved session leaves out what Firestore keeps in the browser, and nothing else', async () => {
+    const origin = (databases: object) => ({
+      origin: APP,
+      localStorage: local('new'),
+      ...databases,
+    })
+    const readWith = async (names: readonly string[]) => {
+      const indexedDB = names.flatMap(db)
+      const storageState = async () => ({ cookies: [], origins: [origin({ indexedDB })] })
+      return (await readContextStorageState({ storageState }, page)).state.origins
+    }
+    const documents = 'firestore/[DEFAULT]/app-a/main'
+    const session = ['firebaseLocalStorageDb', 'my-firestore/x']
+    assert.deepEqual(await readWith([documents, ...session]), [
+      origin({ indexedDB: session.flatMap(db) }),
+    ])
+    assert.deepEqual(await readWith([documents]), [origin({ indexedDB: [] })])
+  })
+
   it('clean twin: databases that were read as gone stay gone', async () => {
     assert.deepEqual(carryUnreadPlanes(await read(true), prior, APP).origins, [
       { origin: APP, localStorage: local('new') },

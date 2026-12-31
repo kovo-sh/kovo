@@ -313,8 +313,8 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     assert.equal((await send(renews(refreshToken))).status, 200)
   })
 
-  test("no browser of Kovo's asks the lab's Firestore anything, with a token or without", async t => {
-    const lab = await startFirebaseLab(t)
+  test("no browser but the one that signs in asks the lab's Firestore anything, with a token or without", async t => {
+    const lab = await startFirebaseLab(t, 'firestore')
     const { body } = await lab.rig.signIn(ADA.email, ADA.password)
     const documents =
       'https://firestore.googleapis.com/v1/projects/app-a/databases/(default)/documents'
@@ -327,7 +327,6 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
     const token = { authorization: `Bearer ${body.idToken}` }
     for (const browser of [
       { kind: 'no_account' },
-      { kind: 'sign_in', typed: () => TYPED },
       { kind: 'scan', passwords: () => [ADA.password] },
     ] satisfies FirebaseBrowser[])
       for (const one of asked)
@@ -335,7 +334,7 @@ describe("the lab's Firebase sign-in service, from each of Kovo's browsers", () 
           const ask = browserOf(lab, browser, [ADA.password, body.idToken])
           assert.equal((await ask({ ...one, headers })).status, 0, `${browser.kind} ${one.url}`)
         }
-    assert.deepEqual(lab.arrived, [])
+    assert.deepEqual([...lab.arrived, ...lab.firestore.arrived], [])
   })
 
   test("the same names are an outside company's when the lab's route does not say Firebase", async t => {

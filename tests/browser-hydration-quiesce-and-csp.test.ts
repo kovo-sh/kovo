@@ -127,6 +127,10 @@ describe('structural hydration quiescence', () => {
       if (cycle === 1) {
         cdp.emit('Network.requestWillBeSent', { requestId: 'r1', type: 'Fetch' })
         cdp.emit('Network.requestWillBeSent', { requestId: 's1', type: 'EventSource' })
+        const url =
+          'https://firestore.googleapis.com/google.firestore.v1.Firestore/Listen/channel?SID=a&RID=rpc'
+        const request = { method: 'GET', url }
+        cdp.emit('Network.requestWillBeSent', { requestId: 's2', type: 'XHR', request })
       }
       if (cycle === 3) cdp.emit('Network.loadingFinished', { requestId: 'r1' })
     })
@@ -136,7 +140,7 @@ describe('structural hydration quiescence', () => {
     assert.equal(
       report.quiescence.cycles,
       3,
-      'cycles 1-2 saw r1 in flight; the EventSource never counted',
+      'cycles 1-2 saw r1 in flight; the EventSource and the wait for Firestore never counted',
     )
   })
 
