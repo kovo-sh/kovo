@@ -40,6 +40,7 @@ import type {
   RenderSweepBudget,
   SweptRender,
 } from './prove-browser-render-sweep.ts'
+import { isHttp2xx } from './prove-request-targets.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import type { StoredTwinParityDrift, TwinRequestFingerprint } from './prove-reject-facts-types.ts'
 
@@ -355,10 +356,19 @@ export function sameWireDocument(
   return withoutFragment(a.documentLoad.finalUrl) === withoutFragment(b.documentLoad.finalUrl)
 }
 
+/** A page seen settled without one binding call that answered no `2xx`: an error page, silent about the real one. */
+const silentErrorPage = (rec: BrowserAttestationRecord): boolean =>
+  rec.callbackCount === 0 &&
+  rec.rejectedAttempts === 0 &&
+  !silentUnsettled(rec) &&
+  rec.documentLoad != null &&
+  !isHttp2xx(rec.documentLoad.status)
+
 /**
  * The host pre-write twin of a manual or live `probe`, captured before the probe's planting write for that writer /
- * viewer pair: the render of the probe's own WireTap document, else a same-template render of the probe's viewer at
- * full B3 parity (`storedTwinParityDrift`). Among those stand-ins a fired one always wins, so a silent sibling never
+ * viewer pair: the render of the probe's own WireTap document (one that fired first), else a same-template render of the
+ * probe's viewer at full B3 parity (`storedTwinParityDrift`). An own document that was a silent error page (a `404` before
+ * the upload) also yields to such a stand-in, when that one was served `2xx` or called the binding. Among those stand-ins a fired one always wins, so a silent sibling never
  * masks a page that attests without the plant; next one whose silence proves nothing (rejected binding calls, or
  * never observed settled), which then fails closed. `null` = none.
  */
@@ -380,8 +390,16 @@ export function prewriteTwinForProbe(
   const doc = withoutFragment(load.finalUrl)
   // Keyed by the probe's own viewer: another persona's render of the same document never pairs.
   const renders = [...set.of(probe.persona).values()]
-  const exact = renders.find(t => withoutFragment(t.documentLoad.finalUrl) === doc)
-  if (exact !== undefined) return sweptRecordOf(state, exact, CLEAN_TWIN_TAG)
+  const own = renders
+    .filter(t => withoutFragment(t.documentLoad.finalUrl) === doc)
+    .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
+  const exact =
+    own.find(t => t.callbackCount > 0) ??
+    own.find(t => t.rejectedAttempts > 0) ??
+    own.find(t => !silentErrorPage(t)) ??
+    own[0] ??
+    null
+  if (exact !== null && !silentErrorPage(exact)) return exact
   const standIns = set
     .standInsOf(probe.persona)
     .map(t => sweptRecordOf(state, t, CLEAN_TWIN_TAG))
@@ -389,9 +407,25 @@ export function prewriteTwinForProbe(
   return (
     standIns.find(t => t.callbackCount > 0) ??
     standIns.find(t => t.rejectedAttempts > 0 || silentUnsettled(t)) ??
+    standIns.find(t => !silentErrorPage(t)) ??
+    exact ??
     standIns[0] ??
     null
   )
+}
+
+/**
+ * The clean twin of a live probe whose `own` document the host rendered before the write: that render, unless it was a
+ * silent error page and the script's recorded `control` visit, at full B3 parity, was served `2xx` or called the binding.
+ */
+export function ownDocumentTwinOrControl(
+  probe: BrowserAttestationRecord,
+  own: BrowserAttestationRecord,
+  control: BrowserAttestationRecord | null,
+): BrowserAttestationRecord {
+  if (control === null || control.documentLoad == null) return own
+  const parity = storedTwinParityDrift(probe, control, probe.attestationNonce) === null
+  return silentErrorPage(own) && parity && !silentErrorPage(control) ? control : own
 }
 
 /**

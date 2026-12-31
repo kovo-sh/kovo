@@ -3,7 +3,10 @@
  * witness selection, render-sweep twin capture and the untouched kernel; only the Chromium page and the attestor binding
  * are doubles (the external browser process edge).
  */
-import type { RuntimeBrowserBindingAttachment } from '../../src/server/core/ports/kovo-scan-runtime.ts'
+import type {
+  RuntimeBrowserBindingAttachment,
+  RuntimeBrowserHydration,
+} from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import { liveHostRuntime } from '../../src/server/core/fx/host-runtime.ts'
 import type { PlaywrightLivePage } from '../../src/server/boundary/browser/launch.ts'
 import type {
@@ -92,7 +95,7 @@ export interface PriorHop {
   readonly answer?: WireAnswer
 }
 
-function recorded(
+export function recorded(
   state: RoundState,
   persona: string,
   method: string,
@@ -146,6 +149,8 @@ export interface RenderedAt {
   readonly doc?: string
   /** Path of `page.url()` after the page's own `history.replaceState` / `pushState`. */
   readonly client?: string
+  /** Status the document answered (absent: `200`). */
+  readonly status?: number
 }
 
 /**
@@ -174,7 +179,7 @@ export function silentSweep(
       return {
         kind: 'loaded',
         hydration: QUIESCED_HYDRATION,
-        documentLoad: { finalUrl: served, status: 200 },
+        documentLoad: { finalUrl: served, status: at.status ?? 200 },
         startedAtMs: now,
         endedAtMs: now,
         wire: [],
@@ -187,7 +192,7 @@ export function silentSweep(
             twinCalls > 0 ? { frameOrigin: ORIGIN, attestedAtMs: now, frameUrl: served } : null,
           callbackCount: twinCalls,
           callbacks: fired,
-          documentLoad: sealedLoad(served, `doc-${idPrefix}-${visits.length}`),
+          documentLoad: sealedLoad(served, `doc-${idPrefix}-${visits.length}`, at.status),
           rejectedAttempts: 0,
           armedNonceRefused: 0,
           shortAlias: { status: 'intact' },
@@ -433,6 +438,14 @@ export async function liveRound(
     readonly viewerArm?: 'probe'
     /** `unavailable`: no browser is left to sweep with when the round settles. */
     readonly settleSweep?: 'unavailable'
+    /**
+     * The page asks for something only the live-write seal admits, so every sweep visit after the write fails and the
+     * host's settled visit of a live page's URL is the only render: what its binding heard and how it settled.
+     */
+    readonly settledVisit?: {
+      readonly calls: number
+      readonly hydration?: RuntimeBrowserHydration
+    }
   } = {},
 ) {
   const credentialOf = opts.credentialOf ?? ownCredential
@@ -532,13 +545,26 @@ export async function liveRound(
       )
     await (opts.viewerArm === 'probe' ? inArm('probe', state.exchanges.at(-1)!, open) : open())
   }
+  const { settledVisit } = opts
+  const revisit = silentSweep(credentialOf, settledVisit?.calls, personas, {}, 'revisit')
+  const settledPort: RenderSweepBrowserPort = {
+    visit: async req => {
+      if (req.guard.kind === 'consult') return { kind: 'failed', reason: 'refused_in_test' }
+      const visit = await revisit.port.visit(req)
+      const hydration = settledVisit?.hydration ?? QUIESCED_HYDRATION
+      return visit.kind === 'loaded'
+        ? { ...visit, hydration, attestation: { ...visit.attestation, hydration } }
+        : visit
+    },
+  }
+  const settleSweep = settledVisit === undefined ? sweep : { ...revisit.sweep, port: settledPort }
   const out = await settleBrowserExecRoundWithRenderSweep(
     state,
     { oracle: 'xss_stored', script: '' },
     browserExecTestHost(credentialOf),
     opts.settleSweep === 'unavailable'
       ? { kind: 'unavailable', reason: 'browser_closed_in_test' }
-      : sweep,
+      : settleSweep,
     () => 'low',
   )
   return { out, visits }

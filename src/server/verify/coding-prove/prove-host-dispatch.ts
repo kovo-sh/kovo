@@ -384,7 +384,7 @@ async function prepareHop(
   // lab DB's bracket pre-window (`prove-host-dispatch-db.ts`).
   const plant = hopPlantOf(state.canaries, urlHandles, usedHandles)
   const dbPreWindow = await brokerHopPreWindow(core, state, pre, signal, plant, dial)
-  // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
+  // C94 M1: the viewers' clean twins render before the round's first state change, and again before its nonce write.
   await captureRenderSweepTwinsBeforeWrite(state, pre, () => roundRenderSweepOf(core, state))
   // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates. A session-ending round's post-end hops
   // disable auto re-auth in its round send view (`prove-session-lifecycle-custody.ts` `sessionEndingAutoReauth`).
