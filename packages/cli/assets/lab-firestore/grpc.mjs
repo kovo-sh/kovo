@@ -5,7 +5,7 @@
 // The two libraries send the calls of {@link CALL_OF}. What sends another one: `BulkWriter` and `recursiveDelete` (BatchWrite),
 // `getPartitions` (PartitionQuery) and pipelines (ExecutePipeline).
 import { CALLS, checkNames, readAddress, readAsked } from './calls.mjs'
-import { readMessageBody } from '../lab-firebase/read-message.mjs'
+import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { messageBytes, readMessage } from './protobuf.mjs'
 import { badRequest, notInLab } from './refusals.mjs'
 import { writeInParts } from './write-in-parts.mjs'

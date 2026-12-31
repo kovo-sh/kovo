@@ -5,60 +5,33 @@
 // First what must work: an account of Kovo's own signs in, its token is accepted and renewed. Else a refusal proves
 // nothing. Then what must be refused. The account goes at the end, and one that a stopped check left goes at the start.
 // Start: `node check.mjs <settings.json>`, with `{ gate: { host, port }, caFile, timeoutMs }` on standard input. It prints one
-// {@link Report} as JSON.
+// `Report` (`lab-sign-in/boot-check.mjs`) as JSON.
 import { generateKeyPairSync, randomBytes, verify, X509Certificate } from 'node:crypto'
 import { readFileSync, realpathSync } from 'node:fs'
-import http from 'node:http'
-import tls from 'node:tls'
 import { fileURLToPath } from 'node:url'
+import { bootCheck, NotWorking, throughGate } from '../lab-sign-in/boot-check.mjs'
+import { readJsonFile } from '../lab-sign-in/files.mjs'
+import { readJwt, signJwt } from '../lab-sign-in/jwt.mjs'
 import { TOKEN_ADDRESSES } from './administrator.mjs'
 import { wrongAdministrator, wrongWebKey } from './answers.mjs'
-import { readJsonFile } from './files.mjs'
-import { readJwt, signJwt } from './jwt.mjs'
 import { accountEmailOf, keysFile, signingKey } from './keys.mjs'
 import { CLOCK_SECONDS } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { CHECK_ACCOUNT } from './users.mjs'
 
-/**
- * @typedef {{ host: string, method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string }} Question
- * @typedef {{ status: number, body: any }} Reply `status` 0: no answer; `body`: null when it is no JSON
- * @typedef {(question: Question) => Promise<Reply>} Ask
- * @typedef {{ tried: string, result: 'refused' | 'accepted' | 'unproven', said: string, answered: boolean }} Check `said`: the
- *   answer's status and code; `answered`: false when there was none, or one of a server in trouble
- * @typedef {{ kind: 'asked', checks: Check[] } | { kind: 'not_working', tried: string, said: string, answered: boolean }
- *   | { kind: 'account_left', said: string }} Report
- */
-
 const TOOLKIT = 'identitytoolkit.googleapis.com'
 const TOKEN_AUDIENCE = 'https://identitytoolkit.googleapis.com/google.identity.identitytoolkit.v1.IdentityToolkit'
 const JWT_BEARER = 'urn:ietf:params:oauth:grant-type:jwt-bearer'
 
-/** The word an answer says no with, never more of it. @param {Reply} reply */
+/** The word an answer says no with, never more of it. @param {import('../lab-sign-in/boot-check.mjs').Reply} reply */
 const codeOf = ({ body }) => {
   const said = typeof body?.error === 'string' ? body.error : body?.error?.message
   return typeof said === 'string' ? said.split(' : ')[0] : null
 }
-/** @param {Reply} reply */
-const answerText = reply => {
-  const code = codeOf(reply)
-  return reply.status === 0 ? 'gave no answer' : `answered ${reply.status}${code === null ? '' : ` ${code}`}`
-}
-/** @param {Reply} reply */
-const isAnswer = ({ status }) => status !== 0 && status < 500
-const isSuccess = ({ status }) => status >= 200 && status < 300
-
-/** What must work did not. */
-class NotWorking extends Error {
-  /** @param {string} tried @param {Reply} reply @param {string} [said] */
-  constructor(tried, reply, said = answerText(reply)) {
-    super(tried)
-    this.report = /** @type {const} */ ({ kind: 'not_working', tried, said, answered: isAnswer(reply) })
-  }
-}
 
 /**
- * @param {{ settings: import('./settings.mjs').Settings, ask: Ask, now?: () => number }} lab @returns {Promise<Report>}
+ * @param {{ settings: import('./settings.mjs').Settings, ask: import('../lab-sign-in/boot-check.mjs').Ask, now?: () => number }} lab
+ * @returns {Promise<import('../lab-sign-in/boot-check.mjs').Report>}
  */
 export async function checkService({ settings, ask, now = Date.now }) {
   const { project, signInMethods } = settings
@@ -68,6 +41,7 @@ export async function checkService({ settings, ask, now = Date.now }) {
   const [idTokenKey, accountKey] = [signingKey(secrets.idTokenKey), signingKey(secrets.accountKey)]
   const seconds = () => Math.floor(now() / 1000)
   const madeUp = () => randomBytes(27).toString('base64url')
+  const { must, refuses, report } = bootCheck(codeOf)
 
   /** @param {string} host @param {string} path @param {object} body @param {Record<string, string>} [headers] */
   const post = (host, path, body, headers = {}) =>
@@ -97,22 +71,6 @@ export async function checkService({ settings, ask, now = Date.now }) {
     const account = accountEmailOf(project)
     const claims = { iss: account, sub: account, aud: TOKEN_AUDIENCE, iat: seconds(), exp: seconds() + 3600, uid: CHECK_ACCOUNT.localId }
     return signJwt({ typ: 'JWT' }, claims, key)
-  }
-
-  /** @param {string} tried @param {Promise<Reply>} asked @returns {Promise<any>} the answer's body */
-  const must = async (tried, asked) => {
-    const reply = await asked
-    if (!isSuccess(reply) || reply.body === null) throw new NotWorking(tried, reply)
-    return reply.body
-  }
-  /** @type {Check[]} */
-  const checks = []
-  /** @param {string} tried @param {Promise<Reply>} asked @param {number} status @param {string} code the one right refusal */
-  const refuses = async (tried, asked, status, code) => {
-    const reply = await asked
-    const isRefusal = reply.status === status && codeOf(reply) === code
-    const result = isSuccess(reply) ? 'accepted' : isRefusal ? 'refused' : 'unproven'
-    checks.push({ tried, result, said: answerText(reply), answered: isAnswer(reply) })
   }
 
   /** The access token of the lab's service account. @type {string | null} */
@@ -146,11 +104,13 @@ export async function checkService({ settings, ask, now = Date.now }) {
   }
 
   async function askAll() {
+    administrator = (await must("the lab's own service account", accessToken(accountKey.privateKey))).access_token
+    await removeAccount()
     const { idToken, refreshToken } = await signIn()
     // Made once the service has answered: a check that is made again until it does costs no key each time.
     const strangersKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
     const jwt = readJwt(idToken)
-    if (jwt === null) throw new NotWorking('an account signing in', { status: 200, body: null }, 'got no token')
+    if (jwt === null) throw new NotWorking('an account signing in', 'got no token')
     const { header, claims } = jwt
     const lookup = (token, key = webKey) => call('lookup', { idToken: token }, key)
     await must('the token of a signed-in account', lookup(idToken))
@@ -162,10 +122,7 @@ export async function checkService({ settings, ask, now = Date.now }) {
     const isSigned =
       typeof certificate === 'string' &&
       verify('sha256', Buffer.from(jwt.signedPart), new X509Certificate(certificate).publicKey, jwt.signature)
-    if (!isSigned) {
-      const said = 'do not fit the token of a signed-in account'
-      throw new NotWorking('the published token keys', { status: 200, body: null }, said)
-    }
+    if (!isSigned) throw new NotWorking('the published token keys', 'do not fit the token of a signed-in account')
     await must('the renewal of a session', renew(refreshToken))
     // The expired token below differs from this one in its time alone.
     const signed = (changes, key = idTokenKey.privateKey) => signJwt(header, { ...claims, ...changes }, key)
@@ -210,75 +167,10 @@ export async function checkService({ settings, ask, now = Date.now }) {
     await refuses('a token of an account that the administrator signed out', lookup(idToken), 400, 'TOKEN_EXPIRED')
   }
 
-  /** @type {Report} */
-  let report
-  try {
-    administrator = (await must("the lab's own service account", accessToken(accountKey.privateKey))).access_token
-    await removeAccount()
-    await askAll()
-    report = { kind: 'asked', checks }
-  } catch (error) {
-    if (!(error instanceof NotWorking)) throw error
-    // An acceptance counts, whatever failed after it.
-    report = checks.some(({ result }) => result === 'accepted') ? { kind: 'asked', checks } : error.report
-  }
-  // Nothing was made without it, and nothing can be removed.
-  if (administrator === null) return report
-  try {
-    await removeAccount()
-  } catch (error) {
-    if (!(error instanceof NotWorking)) throw error
-    if (report.kind === 'asked' && checks.every(({ result }) => result === 'refused'))
-      return { kind: 'account_left', said: `${error.report.tried} ${error.report.said}` }
-  }
-  return report
-}
-
-/**
- * Ask through the lab's gate, as Kovo's browsers do. @param {{ gate: { host: string, port: number }, caFile: string,
- *   timeoutMs: number }} way @returns {Ask}
- */
-export function throughGate({ gate, caFile, timeoutMs }) {
-  const ca = readFileSync(caFile, 'utf8')
-  return ({ host, method, path, headers, body }) =>
-    new Promise(resolve => {
-      const none = () => resolve({ status: 0, body: null })
-      const tunnel = http.request({ ...gate, method: 'CONNECT', path: `${host}:443`, timeout: timeoutMs, agent: false })
-      tunnel.on('error', none).on('timeout', () => tunnel.destroy(new Error('timeout')))
-      tunnel.on('response', none)
-      tunnel.on('connect', (opened, socket) => {
-        if (opened.statusCode !== 200) {
-          socket.destroy()
-          return none()
-        }
-        const secure = tls.connect({ socket, servername: host, ca: [ca] }, () => {
-          const length = { 'content-length': String(Buffer.byteLength(body)) }
-          const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
-          const asked = http.request({ ...options, timeout: timeoutMs }, async answer => {
-            try {
-              const chunks = []
-              for await (const chunk of answer) chunks.push(chunk)
-              resolve({ status: answer.statusCode ?? 0, body: jsonOrNull(Buffer.concat(chunks).toString('utf8')) })
-            } catch {
-              none() // cut short: no answer
-            }
-          })
-          asked.on('error', none).on('timeout', () => asked.destroy(new Error('timeout')))
-          asked.end(body)
-        })
-        secure.on('error', none)
-      })
-      tunnel.end()
-    })
-}
-
-/** @param {string} text */
-function jsonOrNull(text) {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return null // a page or nothing: the caller goes by the status
-  }
+  // Without the administrator nothing was made, and nothing can be removed.
+  return report(askAll, async () => {
+    if (administrator !== null) await removeAccount()
+  })
 }
 
 if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
