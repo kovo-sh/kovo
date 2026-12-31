@@ -47,14 +47,29 @@ test('combined and single-unit durations add up to milliseconds on every healthc
 
 test('malformed, negative, zero and empty durations reject with the field path', () => {
   const rejected = [
-    '', ' ', '10', 's', '-10s', '1m-30s', '1m30', '1m 30s', '1mm30s', '1m30x', '30sm', '1M30S', '1..5s', '0s', '0m0s',
+    '',
+    ' ',
+    '10',
+    's',
+    '-10s',
+    '1m-30s',
+    '1m30',
+    '1m 30s',
+    '1mm30s',
+    '1m30x',
+    '30sm',
+    '1M30S',
+    '1..5s',
+    '0s',
+    '0m0s',
     `${'9'.repeat(400)}h`,
   ]
   for (const [field] of FIELDS) {
     for (const duration of rejected) {
       assert.throws(
         () => parseField(field, duration),
-        (err: unknown) => err instanceof ComposeParseError && err.message.includes(`healthcheck.${field}`),
+        (err: unknown) =>
+          err instanceof ComposeParseError && err.message.includes(`healthcheck.${field}`),
         `${field}: ${JSON.stringify(duration)}`,
       )
     }
