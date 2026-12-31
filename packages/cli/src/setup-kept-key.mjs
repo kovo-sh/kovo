@@ -1,10 +1,13 @@
-// The model keys setup does not have to ask for (again).
+// The key step of setup, also while the server that will save the key does not run yet (`keyAhead`), and the model keys setup does not
+// have to ask for (again).
 // - The key the user just typed or piped is kept at once, before the server that saves it runs.
 // - After a reinstall: a plain uninstall keeps the data of the Kovo server, and the model key is in it, so setup asks the
 //   server that runs on that data before it asks the user. The server never gives the key itself back.
 // - One that is on this computer (`found-model-key.mjs`): in the environment, or saved by another tool.
 // - After a change of provider: the one before stays in the server, switched off, so going back to it needs no key (`model-in-use.mjs`).
+import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { findModelKey, keyEnding, keyMark } from './found-model-key.mjs'
+import { redactText } from './fix-prompt.mjs'
 import { noteKeyLine, noteKeyRefused } from './key-line.mjs'
 import { creditWarning } from './model-credit.mjs'
 import { savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
@@ -16,13 +19,13 @@ import {
 import { typedKeyRequest } from './openrouter-auth.mjs'
 import { dropPendingKey, pendingKeyPlace, pendingKeyRecord, readSignInState } from './openrouter-signin.mjs'
 import { confirm } from './setup-host.mjs'
+import { emitRunning, runningJobData, runningText } from './setup-job-report.mjs'
 import {
   completed, FINISH_MODEL_KEY, liveSignInUrl, localConnection, modelKeySource, modelOutcome, needsHuman, remediation, saveKeptKey,
-  STEP_COMMAND_RESUME,
+  STEP_COMMAND_RESUME, WAIT_FIX,
 } from './setup-recovery.mjs'
-import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
+import { isPassed, loadSetupState, saveSetupState, stoppedData } from './setup-state.mjs'
 import { failedProvider } from './signin-failure.mjs'
-import { CliError } from './util.mjs'
 
 /**
  * Check the key this call was given (typed or piped) with its provider, and keep it until the model_key step saves it. This needs
@@ -177,11 +180,11 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  * @param {Record<string, unknown>} flags @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @param {{ sink: import('./openrouter-signin.mjs').SignInSink, command: string, inChat: boolean,
  *   ask: ((question: string, onLeft: () => void) => Promise<string>) | null,
- *   show: (source: ReturnType<typeof modelKeySource>) => void, say: (text: string) => void }} how `sink`: `stage` before a Windows
- *   restart, when no server can save a key; `command`: the call that takes the key up; `inChat`: the user's coding agent, not this
+ *   show: (source: ReturnType<typeof modelKeySource>) => void, say: (text: string) => void }} how `sink`: `stage` while no server
+ *   runs that can save a key; `command`: the call that takes the key up; `inChat`: the user's coding agent, not this
  *   call, explains what the user has to do; `ask`: the terminal of a person; `say`: what goes into the answer besides the outcome
- * @returns {Promise<{ kind: 'staged' } | { kind: 'after_restart' }
- *   | { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome>, note: string | null }>} `after_restart`: only the server
+ * @returns {Promise<{ kind: 'staged' } | { kind: 'once_kovo_runs' }
+ *   | { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome>, note: string | null }>} `once_kovo_runs`: only the server
  *   can tell whether it has the kept key; `question`: Kovo found a key that it may only use once the user has agreed; `note`: what the
  *   final message says besides, and nothing before it
  */
@@ -251,7 +254,7 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   if (found.kind !== 'kept') show(modelKeySource(home, flags, found))
   for (; found.kind !== 'none'; found = await look()) {
     if (found.kind === 'kept') {
-      if (sink === 'stage') return { kind: 'after_restart' }
+      if (sink === 'stage') return { kind: 'once_kovo_runs' }
       const outcome = await keptKeyOutcome(ctx, home, state, deps, say)
       if (outcome !== null) {
         deps.stopSignInListener(home)
@@ -316,8 +319,55 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
   })
   if (signed.kind === 'remote') noteKeyLine(home, ctx.now())
   if (signed.kind !== 'staged') return ends(signed)
-  if (sink === 'save') throw new CliError('Unexpected staged OpenRouter sign-in.')
+  // The link was from before the server ran, and the user has just used it.
+  if (sink === 'save') return takeModelKey(ctx, home, state, flags, deps, { sink, command, inChat, ask, show, say })
   return { kind: 'staged' }
+}
+
+/**
+ * The key step before its turn: Kovo's server does not run yet, because Kovo works in the background or Windows has to restart, and the
+ * user has time now. The key is kept until the step saves it.
+ * @param {Pick<Parameters<typeof modelKeyStep>[5], 'ask' | 'show'>} how
+ * @returns {Promise<{ said: string[], asks: { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome> } | null }>}
+ *   `said`: which key Kovo has found, or does not use; `asks`: null when there is nothing to ask the user for
+ */
+export async function keyAhead(ctx, home, state, flags, deps, { ask, show }) {
+  /** @type {string[]} */
+  const said = []
+  if (isPassed(state.steps.model_key) || keyReceived(home) || flags['skip-model-key']) return { said, asks: null }
+  const taken = await modelKeyStep(ctx, home, state, flags, deps, {
+    ...{ sink: 'stage', command: STEP_COMMAND_RESUME, inChat: false, ask, show, say: text => said.push(text) },
+  })
+  if (!('outcome' in taken)) return { said, asks: null }
+  return { said, asks: { ...taken, outcome: { ...taken.outcome, reason: redactText(taken.outcome.reason) } } }
+}
+
+/**
+ * Kovo works in the background, and the same answer asks for the key.
+ * @param {Function} emit @param {import('./setup-state.mjs').SetupState} state
+ * @param {Parameters<typeof emitRunning>[2]} step @param {Parameters<typeof emitRunning>[3]} poll
+ * @param {Awaited<ReturnType<typeof keyAhead>>['asks']} asks
+ */
+export function emitRunningAndKey(emit, state, step, poll, asks) {
+  if (asks === null) return emitRunning(emit, state, step, poll)
+  const { kind, outcome } = asks
+  const progress = runningText(step, poll)
+  const job = runningJobData(poll)
+  const running = { ...stoppedData(state, { kind: 'running', step, command: WAIT_COMMAND }), job }
+  if (outcome.kind !== 'needs_human') {
+    // The key step tries it again, so nothing has failed yet.
+    const text = `${progress} ${outcome.reason} ${WAIT_UNTIL_OVER}`
+    return emit('ok', text, running, [WAIT_FIX, ...outcome.remediation.filter(fix => fix.command !== STEP_COMMAND_RESUME)])
+  }
+  const { reason, action, fixes } = outcome
+  const { next: _, ...data } = outcome.data
+  const message = `${progress}\n\n${reason}`
+  if (kind === 'question') {
+    // The user answers in the chat, so the agent has nothing to wait for.
+    const stopped = stoppedData(state, { kind: 'needs_human', step: 'model_key', reason, action, command: STEP_COMMAND_RESUME })
+    return emit('needs_human', message, { ...stopped, job, ...data }, fixes)
+  }
+  return emit('needs_human', message, { ...running, ...data }, fixes.map(fix => (fix.command === WAIT_COMMAND ? WAIT_FIX : fix)))
 }
 
 /**

@@ -413,6 +413,73 @@ test('before Kovo runs: the wait for a front-loaded key ends once no other setup
   )
 })
 
+test('a link given while Kovo starts: the wait ends with the key or with the start, whichever is first, and misses neither', async t => {
+  const started = { result: { kind: 'ready', origin: URL_, note: null } }
+  const RECEIVED = /^Your OpenRouter key was received; Kovo saves it as soon as it runs\. /
+  const given = async () => {
+    const h = harness(t)
+    const user = signIn(t, h)
+    stateAt(h, 'start')
+    job(h, 'start', { kind: 'start' })
+    let now = Date.now()
+    const clock = { now: () => now, sleep: async ms => void (now += ms) }
+    const asked = await h.cli(['setup', '--json', '--full'], clock)
+    assert.ok(asked.data.signInUrl, asked.stdout)
+    return { h, user }
+  }
+
+  const keyFirst = await given()
+  const key = await wait(keyFirst.h, look => look === 2 && keyFirst.user.approve())
+  assert.match(key.data.message, RECEIVED)
+  assert.match(key.data.message, /Kovo setup is running \(step: start\)/)
+  assert.equal(key.data.next.command, WAIT, 'the start goes on')
+  const start = await wait(
+    keyFirst.h,
+    look => look === 3 && job(keyFirst.h, 'start', { kind: 'start' }, started),
+  )
+  assert.equal(start.looks, 3, 'the key is no news any more')
+  assert.match(start.data.message, /^Starting Kovo is done\. /)
+  assert.equal(start.data.next.command, SETUP)
+
+  const startFirst = await given()
+  const done = await wait(startFirst.h, () => job(startFirst.h, 'start', { kind: 'start' }, started))
+  assert.match(done.data.message, /^Starting Kovo is done\. .*Not over yet: the user's OpenRouter key\./)
+  assert.equal(done.data.next.command, SETUP)
+  const then = await wait(startFirst.h, () => startFirst.user.approve())
+  assert.match(then.data.message, RECEIVED)
+
+  const both = await given()
+  const at = await wait(both.h, async () => {
+    await both.user.approve()
+    job(both.h, 'start', { kind: 'start' }, started)
+  })
+  assert.match(at.data.message, RECEIVED)
+  assert.match(at.data.message, /Starting Kovo is done\./)
+  assert.match((await wait(both.h)).data.message, /^There is nothing to wait for now\. /)
+
+  // The user has to do it again: setup gives the link, and the wait would only wait for the start.
+  for (const [ends, said] of [
+    [user => user.approve(null), /sign-in was cancelled/],
+    [
+      (_user, h) => {
+        const open = JSON.parse(readFileSync(signInFile(h.home), 'utf8'))
+        writeFileSync(signInFile(h.home), JSON.stringify({ ...open, expiresAt: 0 }))
+      },
+      /link ended before it was used/,
+    ],
+  ]) {
+    const { h, user } = await given()
+    const over = await wait(h, () => ends(user, h))
+    assert.match(over.data.message, said)
+    assert.match(over.data.message, /Kovo setup is running \(step: start\)/)
+    assert.doesNotMatch(over.data.message, /Run `kovo wait/)
+    assert.equal(over.data.next.command, SETUP)
+    assert.equal(over.envelope.remediation[0].command, SETUP)
+    job(h, 'start', { kind: 'start' }, started)
+    assert.match((await wait(h)).data.message, /^Starting Kovo is done\. /)
+  }
+})
+
 test('a new sign-in after the key step has passed: the wait names the call that takes it up', async t => {
   const h = harness(t)
   signIn(t, h)

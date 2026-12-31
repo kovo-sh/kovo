@@ -21,7 +21,9 @@ import { assertNever, CliError } from './util.mjs'
  * @typedef {{ kind: 'working', step: SetupStep, since: number | null, amount: Amount | null } | { kind: 'person', step: SetupStep }
  *   | { kind: 'failed', step: SetupStep } | { kind: 'next', step: SetupStep } | { kind: 'done' }} Standing the step setup is about now.
  *   `since`: when the work on it began, null when nothing says so; `person`: it waits for the user; `next`: nothing works on it
- * @typedef {{ state: SetupState, standing: Standing }} Overview
+ * @typedef {import('./model-key-state.mjs').ModelKeyState['kind']} KeyKind
+ * @typedef {{ state: SetupState, standing: Standing, key: KeyKind }} Overview `key`: where the model key stands, which can be before
+ *   setup comes to its step
  */
 
 /**
@@ -67,8 +69,11 @@ export function setupOverview(ctx, home, command, status, data) {
   if (standing === null) return null
   const isIdle = standing.kind !== 'working' && standing.kind !== 'person'
   if (isIdle && (!existsSync(setupStatePath(home)) || (command !== 'setup' && nextStep(state) === null))) return null
-  return { state, standing }
+  return { state, standing, key: data.modelKey.kind }
 }
+
+/** What stands beside the key step before its turn. @type {Partial<Record<KeyKind, string>>} */
+const KEY_NOTES = Object.freeze({ waiting: 'waits for you', received: 'received', skipped: 'skipped' })
 
 /** The steps that are done: not the one that Kovo works on again. @param {Overview} overview */
 const passedSteps = ({ state, standing }) =>
@@ -108,7 +113,7 @@ function standingNote({ state, standing }, now, barSize) {
  * @returns {string[]}
  */
 export function overviewLines(overview, { now, columns, marks }) {
-  const { state, standing } = overview
+  const { state, standing, key } = overview
   const { width, headBar, rowBar } = blockRoom(columns)
   const passed = passedSteps(overview)
   const rows = SETUP_STEPS.map(step => {
@@ -118,7 +123,7 @@ export function overviewLines(overview, { now, columns, marks }) {
     if (standing.kind !== 'done' && standing.step === step) {
       return { mark: standing.kind === 'failed' ? marks.failed : marks.open, title, note: standingNote(overview, now, rowBar) }
     }
-    if (!passed.includes(step)) return { mark: '', title, note: usual }
+    if (!passed.includes(step)) return { mark: '', title, note: (step === 'model_key' && KEY_NOTES[key]) || usual }
     const took = record.tookMs === undefined ? '' : elapsedText(record.tookMs)
     return { mark: marks.done, title, note: record.status === 'skipped' ? 'skipped' : took }
   })

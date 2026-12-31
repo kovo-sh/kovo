@@ -220,12 +220,15 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     ...ended.filter(one => !message.includes(one.core ?? one.said)).map(one => one.said),
     ...open,
   ].join(' ')
-  // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key.
+  // A sign-in after the key step has passed (an account without credit, a skipped key): a plain setup would not look for its key. Before
+  // that step a plain one asks for the key again, also while Kovo is at work.
   const key = ended.find(one => one.id === MODEL_KEY)
   const passed = isPassed(loadSetupState(home, ctx.now()).steps.model_key)
   const saved = key !== undefined && !key.failed && signInNow(home, ctx.now())?.kind === 'saved'
   const redo = { step: 'model_key', text: 'Finish the key step', command: FINISH_MODEL_KEY }
-  const own = passed && (saved || key?.failed) ? redo : labToGoOn(ended)
+  const askAgain = { step: 'model_key', text: 'Go on with the model key', command: STEP_COMMAND_RESUME }
+  const isAtWork = going.some(one => one.id === 'setup')
+  const own = passed && (saved || key?.failed) ? redo : key?.failed && isAtWork ? askAgain : labToGoOn(ended)
   if (!flags.json) {
     const next = ended.length === 0 ? '' : ` Next: ${own?.command ?? STEP_COMMAND_RESUME}`
     nameAll()
@@ -235,7 +238,9 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     return await answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], more = []) => {
       // The answer itself is about the job that goes on.
       const apart = data.next?.kind === 'running' ? going.filter(one => one.id !== 'setup') : going
-      const text = `${`${leadTo(message)} ${message}`.trimStart()}${restText(apart, message)}`
+      // That wait comes after the command that is next.
+      const shown = own === askAgain ? message.replace(` ${WAIT_UNTIL_OVER}`, '') : message
+      const text = `${`${leadTo(shown)} ${shown}`.trimStart()}${restText(apart, message)}`
       const all = { ...data, stillGoingOn: goingData(going) }
       const isNamed = fixes.some(fix => fix.command === WAIT_COMMAND)
       const steps = [...fixes, ...scans.map(waitForScan), ...(apart.length > 0 && !isNamed ? [WAIT_ON] : [])]
