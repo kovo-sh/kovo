@@ -194,6 +194,8 @@ export interface CaseCredentialSignIn {
   /** The same write without credentials. */
   readonly refusedAnonymousWrite: CaseReadAnswer
   readonly priorAccess: PriorAccountAccess
+  /** Present only where the write's own answer issued the value: the refused sign-in then sent another one. */
+  readonly valueFrom?: 'answer'
 }
 
 /** Where the bearer token the probe rode was minted, as the host attests it, in the case file's own tokens. */
@@ -541,6 +543,7 @@ function caseDocOf(
       accountRead: answerOf(signedIn.accountRead),
       refusedAnonymousWrite: answerOf(signedIn.refusedAnonymousWrite),
       priorAccess: signedIn.priorAccess,
+      ...(signedIn.valueFrom === 'answer' ? { valueFrom: 'answer' as const } : {}),
     }
   }
   const mintedCredentialOf = (): CaseMintedCredential => {

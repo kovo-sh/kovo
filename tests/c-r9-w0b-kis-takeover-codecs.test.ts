@@ -192,6 +192,20 @@ describe('KIS jarTakeovers codec', () => {
     ['a mistyped exchange id', [{ ...TAKEOVER, probeExchangeId: 7 }]],
     ['an unknown mechanism', [{ ...TAKEOVER, authMechanism: 'basic' }]],
     ['an unknown incumbency', [{ ...TAKEOVER, incumbencyKind: 'assumed' }]],
+    ['an unknown boundary', [{ ...TAKEOVER, boundary: 'same_tenant' }]],
+    [
+      'an unauthenticated write without its token control',
+      [{ ...TAKEOVER, boundary: 'unauthenticated' }],
+    ],
+    [
+      'a token control of a signed-in write',
+      [{ ...TAKEOVER, wrongTokenDeniedExchangeId: 'anon_write' }],
+    ],
+    [
+      'a token control that is another arm',
+      [{ ...TAKEOVER, boundary: 'unauthenticated', wrongTokenDeniedExchangeId: 'anon_write' }],
+    ],
+    ['an unknown secret origin', [{ ...TAKEOVER, secretOrigin: 'guessed' }]],
     ['an inherited name as a tag', [{ ...TAKEOVER, incumbencyKind: 'toString' }]],
     ['an unknown member', [{ ...TAKEOVER, bearer: BEARER }]],
     ['one exchange cited for two arms', [{ ...TAKEOVER, actorMeExchangeId: 'owner_me' }]],

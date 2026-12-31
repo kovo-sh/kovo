@@ -224,6 +224,11 @@ export class JarBearerCustody {
     return this.#provenance
   }
 
+  /** Whether `value` is the token this jar holds. */
+  holds(value: string): boolean {
+    return this.#held?.token === value
+  }
+
   /** Read the leaf of one answered hop, and mask every token this jar was served out of its response. */
   readAnswer(status: number, res: HopResponseCarriers): HopResponseCarriers {
     const reading = this.#readLeaf(status, res)

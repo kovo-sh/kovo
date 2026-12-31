@@ -12,7 +12,8 @@ import { isNumericSegment } from '../../core/url/id-segment-shape.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 
-function identitiesOf(snapshot: KernelInputSnapshotV1, handle: string): ReadonlySet<string> {
+/** The identities the host attests for `handle`, case-folded (empty: none, or the capsule withholds them). */
+export function identitiesOf(snapshot: KernelInputSnapshotV1, handle: string): ReadonlySet<string> {
   const sealed = snapshot.runGrantCustody?.personaIdentities?.find(p => p.persona === handle)
   const identities = sealed?.kind === 'attested' ? sealed.identities : []
   return new Set(identities.map(selfIdNorm).filter(v => v !== ''))

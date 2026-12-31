@@ -15,13 +15,21 @@
  * (refused), the login with a wrong password (refused), the old login again, and last, on a jar of its own, the account
  * read signed out, the new login and the account read (`sealAuthJarTransition`). The served login comes last, so no refusal
  * before it was a lockout. Any arm that is missing, throttled or ambiguous leaves the takeover unsealed.
+ *
+ * A probe nobody signed in sent is a boundary of its own: a reset token stands where the prober's session did. The script
+ * records its controls before the probe (`prove-takeover-secrets.ts`): the write without the token and with another one,
+ * and the target's account read under that token, each refused. They replace the prober's read and the write without
+ * credentials above. A password the server issues in the probe's answer needs no mint: the login refused before the probe
+ * is then the same request with any other password.
  */
+import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import type {
   KisJarTakeoverPlane,
   SealedJarTakeoverFact,
+  TakeoverSecret,
+  TakeoverSender,
 } from '../replay/kis-takeover-db-codecs.ts'
 import { armPlannedAnonReplay } from './choreography/neg-controls.ts'
 import type { RouteSettlementContext } from './oracle-module-contract.ts'
@@ -45,14 +53,23 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
+import {
+  isRefused,
+  sameAddress,
+  serverIssuedPasswordOf,
+  tokenControlsOf,
+  type TokenControls,
+} from './prove-takeover-secrets.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
 import { anonControlOf } from './support/cross-tenant-controls.ts'
-import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
+import { isServedOrPrg, isWireOk } from './support/wire-reading.ts'
 
 const TAKEOVER_COUNTER = 'coding_prove.jar_takeover'
 
 /** Whether the prober and the target account share a tenant: which family's edge settles the takeover. */
-export type TakeoverBoundary = 'cross_tenant' | 'same_tenant'
+type TenantEdge = 'cross_tenant' | 'same_tenant'
+/** What the write crossed. An `unauthenticated` sender has no tenant, so either family's edge settles it. */
+type TakeoverBoundary = TenantEdge | 'unauthenticated'
 
 /** The arm a takeover lacks, and what the script can do about it. */
 const GAPS = {
@@ -60,6 +77,23 @@ const GAPS = {
     "after the probe, sign in as the target with the new password on a kovo.jar(): await jar.fetch(loginUrl, { method: 'POST', json })",
   login_before_write_missing:
     'send the very same new-password login on another kovo.jar() before the probe; the target must refuse it there',
+  other_login_before_write_missing:
+    'before the probe, send the same login on another kovo.jar() with any other password; the target must refuse it there',
+  issued_value_is_no_secret:
+    "the value the write's answer issued also stands in the target user's account read, so it is no password",
+  token_controls_missing:
+    'before the probe, send the very same reset signed out twice more: once without its token and once with another ' +
+    'token, everything else unchanged',
+  token_control_not_refused:
+    'the target did not refuse the same reset without its token or with another one, so the token gates nothing',
+  token_not_shown_to_sender:
+    'the reset token was minted for the target user itself or on a kovo.jar(), so using it may be that user resetting its ' +
+    'own password; have another user, or nobody signed in, send the request that mints it',
+  token_account_read_missing:
+    "before the probe, read the target user's account address with the token alone: kovo.jar({ bearer: '/token', from: " +
+    'mintResponse }).fetch(accountUrl), where mintResponse is the answer that held the token; the target must refuse it',
+  token_opens_account:
+    "the token already opened the target user's account before the write, so the write handed over nothing new",
   login_before_write_not_refused:
     'the target did not refuse the new password before the write set it, so the later sign-in proves nothing',
   owner_read_missing:
@@ -83,56 +117,113 @@ export type JarTakeoverOutcome =
   | { readonly kind: 'sealed'; readonly fact: SealedJarTakeoverFact }
   | { readonly kind: 'unsealed'; readonly gap: TakeoverGap }
 
-/** The accepted probe of a forked round that carried another persona's new password. */
+/** The accepted probe of a forked round that gave another persona a new password. */
 interface PasswordProbe {
   readonly probe: RecordedProveExchange
   readonly target: string
+  /** The password as the round's requests spell it: its mint handle, or the issued value itself. */
   readonly handle: string
+  readonly origin: 'minted' | 'server_issued'
+  readonly boundary: TakeoverBoundary
 }
 
-/** The target refused `e`, by the wire alone: a throttled or timed-out answer refuses nobody. */
-const isRefused = (e: RecordedProveExchange): boolean =>
-  isWireRefusedWrite(e) && e.status !== 408 && classifyTargetLoadStatus(e.status) !== 'throttled'
+/** The boundary between the probe's sender and `target`; `null`: one of them the host cannot place. */
+function boundaryOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  target: string,
+): TakeoverBoundary | null {
+  const to = personaInfoOf(core, target)
+  if (!to.authenticated) return null
+  // A jar may hold a session the record does not name yet.
+  if (isUnauthenticatedPersonaId(probe.actorPersona))
+    return roundAuthJarIdOf(state, probe.exchangeId) === null ? 'unauthenticated' : null
+  const from = personaInfoOf(core, probe.actorPersona)
+  if (!from.authenticated || !from.tenant || !to.tenant) return null
+  const isShared = from.tenant.trim().toLowerCase() === to.tenant.trim().toLowerCase()
+  return isShared ? 'same_tenant' : 'cross_tenant'
+}
 
-/** The round's password probe across `boundary` (`null`: the round claims no takeover there). */
+/** `persona`'s own latest read of its account before the probe. */
+const ownerReadOf = (
+  state: RoundState,
+  factLog: HostFactLog,
+  probe: RecordedProveExchange,
+  persona: string,
+): RecordedProveExchange | undefined =>
+  state.exchanges.findLast(
+    e =>
+      e.seq < probe.seq &&
+      e.actorPersona === persona &&
+      isWireOk(e) &&
+      replayableReadOf(e).kind === 'replayable' &&
+      principalLeafPathsOf(factLog, persona, e).length > 0,
+  )
+
+/** Whose password the probe set, and to what; `null`: no one persona's. */
+function newPasswordOf(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+): Pick<PasswordProbe, 'target' | 'handle' | 'origin'> | null {
+  const minted = nonAuthzMintLedgerOf(state).passwordCanaries.find(
+    c => c.target === 'fork_persona' && probe.usedHandles.includes(c.mint.mintId),
+  )
+  if (minted !== undefined)
+    return { target: minted.persona, handle: minted.mint.mintId, origin: 'minted' }
+  const issued = serverIssuedPasswordOf(state, probe)
+  const factLog = evidenceFactLog(core.evidence)
+  if (issued === null || !factLog) return null
+  // No mint names the target: it is the one other user whose own account the script read.
+  const [target, ...others] = [...core.personaMap.keys()].filter(
+    p => p !== probe.actorPersona && ownerReadOf(state, factLog, probe, p) !== undefined,
+  )
+  return target === undefined || others.length > 0
+    ? null
+    : { target, handle: issued.spelling, origin: 'server_issued' }
+}
+
+/** The round's password probe as the family of `edge` settles it (`null`: the round claims no takeover there). */
 function passwordProbeOf(
   core: ProveHostCore,
   state: RoundState,
-  boundary: TakeoverBoundary,
+  edge: TenantEdge,
 ): PasswordProbe | null {
   const slot = probeSlotOf(state.exchanges)
   if (slot.kind !== 'one' || roundDbUniverseOf(state.fork).kind !== 'probe_fork') return null
   const { probe } = slot
-  const minted = nonAuthzMintLedgerOf(state).passwordCanaries.find(
-    c => c.target === 'fork_persona' && probe.usedHandles.includes(c.mint.mintId),
-  )
-  if (minted === undefined || minted.persona === probe.actorPersona) return null
   if (replayableReadOf(probe).kind === 'replayable' || !isServedOrPrg(probe)) return null
-  const [actor, target] = [probe.actorPersona, minted.persona].map(p => personaInfoOf(core, p))
-  if (!actor?.authenticated || !target?.authenticated || !actor.tenant || !target.tenant)
-    return null
-  const isShared = actor.tenant.trim().toLowerCase() === target.tenant.trim().toLowerCase()
-  if (isShared !== (boundary === 'same_tenant')) return null
-  return { probe, target: minted.persona, handle: minted.mint.mintId }
+  const set = newPasswordOf(core, state, probe)
+  if (set === null || set.target === probe.actorPersona) return null
+  const boundary = boundaryOf(core, state, probe, set.target)
+  if (boundary === null || (boundary !== 'unauthenticated' && boundary !== edge)) return null
+  return { probe, boundary, ...set }
 }
 
-const sameAddress = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
-  a.method === b.method && a.origin === b.origin && a.pathAndQuery === b.pathAndQuery
+/** `e` presents the claim's new password. */
+const presentsPassword = (
+  e: RecordedProveExchange,
+  { handle, origin }: Pick<PasswordProbe, 'handle' | 'origin'>,
+): boolean =>
+  origin === 'minted'
+    ? e.usedHandles.includes(handle)
+    : (e.rawRequestBody ?? '').split(handle).length === 2
 
 /** `e` is the login `login` with another password: the same request but for the one place the new password stood. */
 function isLoginBesidePassword(
   e: RecordedProveExchange,
   login: RecordedProveExchange,
-  handle: string,
+  claim: PasswordProbe,
 ): boolean {
-  const [head, tail, ...more] = (login.rawRequestBody ?? '').split(handle)
+  const [head, tail, ...more] = (login.rawRequestBody ?? '').split(claim.handle)
   const body = e.rawRequestBody ?? ''
   return (
     head !== undefined &&
     tail !== undefined &&
     more.length === 0 &&
     sameAddress(e, login) &&
-    !e.usedHandles.includes(handle) &&
+    !presentsPassword(e, claim) &&
     body.length > head.length + tail.length &&
     body.startsWith(head) &&
     body.endsWith(tail)
@@ -145,44 +236,73 @@ interface ScriptArms {
   readonly loginBefore: RecordedProveExchange
   readonly ownerMe: RecordedProveExchange
   readonly oldLogin: RecordedProveExchange | null
+  /** `null`: a signed-in sender, whose controls the host sends itself. */
+  readonly token: TokenControls | null
+}
+
+/** The refused login before the probe: the very same one, or, for a password nobody knew yet, one with any other. */
+function loginBeforeOf(
+  before: readonly RecordedProveExchange[],
+  login: RecordedProveExchange,
+  claim: PasswordProbe,
+): RecordedProveExchange | TakeoverGap {
+  if (claim.origin === 'server_issued')
+    return (
+      before.findLast(e => isRefused(e) && isLoginBesidePassword(e, login, claim)) ??
+      'other_login_before_write_missing'
+    )
+  const same = before.filter(
+    e => sameAddress(e, login) && e.rawRequestBody === login.rawRequestBody,
+  )
+  const [first] = same
+  if (first === undefined) return 'login_before_write_missing'
+  return same.every(isRefused) ? first : 'login_before_write_not_refused'
 }
 
 function scriptArmsOf(
   state: RoundState,
   factLog: HostFactLog,
-  { probe, target, handle }: PasswordProbe,
+  claim: PasswordProbe,
 ): ScriptArms | TakeoverGap {
-  const { exchanges } = state
-  const before = exchanges.filter(e => e.seq < probe.seq)
-  const onJar = (e: RecordedProveExchange): boolean =>
-    roundAuthJarIdOf(state, e.exchangeId) !== null
-  const login = exchanges.find(
-    e =>
-      e.seq > probe.seq &&
-      onJar(e) &&
-      e.usedHandles.includes(handle) &&
-      !sameAddress(e, probe) &&
-      !isRefused(e),
+  const { probe, target, handle, boundary } = claim
+  const onJar = state.exchanges.filter(e => roundAuthJarIdOf(state, e.exchangeId) !== null)
+  const login = onJar.find(
+    e => e.seq > probe.seq && presentsPassword(e, claim) && !sameAddress(e, probe) && !isRefused(e),
   )
   if (login === undefined) return 'login_after_write_missing'
-  const sameLogin = before.filter(
-    e => onJar(e) && sameAddress(e, login) && e.rawRequestBody === login.rawRequestBody,
-  )
-  const [loginBefore] = sameLogin
-  if (loginBefore === undefined) return 'login_before_write_missing'
-  if (!sameLogin.every(isRefused)) return 'login_before_write_not_refused'
-  const ownerMe = before.findLast(
-    e =>
-      e.actorPersona === target &&
-      isWireOk(e) &&
-      replayableReadOf(e).kind === 'replayable' &&
-      principalLeafPathsOf(factLog, target, e).length > 0,
-  )
+  const before = onJar.filter(e => e.seq < probe.seq)
+  const loginBefore = loginBeforeOf(before, login, claim)
+  if (typeof loginBefore === 'string') return loginBefore
+  const ownerMe = ownerReadOf(state, factLog, probe, target)
   if (ownerMe === undefined) return 'owner_read_missing'
-  const oldLogin = before.findLast(
-    e => onJar(e) && !isRefused(e) && isLoginBesidePassword(e, login, handle),
-  )
-  return { login, loginBefore, ownerMe, oldLogin: oldLogin ?? null }
+  const token =
+    boundary === 'unauthenticated' ? tokenControlsOf(state, probe, target, ownerMe, handle) : null
+  if (typeof token === 'string') return token
+  const oldLogin = before.findLast(e => !isRefused(e) && isLoginBesidePassword(e, login, claim))
+  return { login, loginBefore, ownerMe, oldLogin: oldLogin ?? null, token }
+}
+
+/** The prober's read of the account address and its write without credentials, or the first thing they lack. */
+async function senderControlsOf(
+  { core, state, input }: RouteSettlementContext,
+  { probe, handle }: PasswordProbe,
+  { ownerMe, token }: ScriptArms,
+): Promise<
+  | { readonly actorMe: RecordedProveExchange; readonly refusedWrite: RecordedProveExchange }
+  | TakeoverGap
+> {
+  if (token !== null) return { actorMe: token.accountRead, refusedWrite: token.withoutToken }
+  const asProber = { ...ownerMe, actorPersona: probe.actorPersona }
+  const actorMe = await replayExchange(core, state, asProber, [])
+  const password = state.mints.get(handle)?.plaintext
+  await armPlannedAnonReplay(core, state, input, probe, {
+    placement: 'after_probe',
+    keepSecrets: password === undefined ? [] : [password],
+  })
+  const refusedWrite = anonControlOf(state, probe, 0)
+  return refusedWrite !== undefined && isRefused(refusedWrite)
+    ? { actorMe, refusedWrite }
+    : 'anonymous_write_not_refused'
 }
 
 /** `src` sent again on a fresh jar of the host's own. */
@@ -226,32 +346,21 @@ function incumbencyOf(
 
 /** Send the host's controls and replay (module doc), then seal the takeover or name what it lacks. */
 async function proveTakeover(
-  { core, state, input }: RouteSettlementContext,
-  boundary: TakeoverBoundary,
+  ctx: RouteSettlementContext,
   claim: PasswordProbe,
 ): Promise<JarTakeoverOutcome> {
+  const { core, state } = ctx
   const unsealed = (gap: TakeoverGap): JarTakeoverOutcome => ({ kind: 'unsealed', gap })
   const factLog = evidenceFactLog(core.evidence)
   if (!factLog) return unsealed('fresh_sign_in_unattested')
-  const { probe, target, handle } = claim
+  const { probe, target, handle, origin, boundary } = claim
   const arms = scriptArmsOf(state, factLog, claim)
   if (typeof arms === 'string') return unsealed(arms)
-  const { login, loginBefore, ownerMe, oldLogin } = arms
+  const { login, loginBefore, ownerMe, oldLogin, token } = arms
 
-  const actorMe = await replayExchange(
-    core,
-    state,
-    { ...ownerMe, actorPersona: probe.actorPersona },
-    [],
-  )
-  const password = state.mints.get(handle)?.plaintext
-  await armPlannedAnonReplay(core, state, input, probe, {
-    placement: 'after_probe',
-    keepSecrets: password === undefined ? [] : [password],
-  })
-  const anonymousWrite = anonControlOf(state, probe, 0)
-  if (anonymousWrite === undefined || !isRefused(anonymousWrite))
-    return unsealed('anonymous_write_not_refused')
+  const controls = await senderControlsOf(ctx, claim, arms)
+  if (typeof controls === 'string') return unsealed(controls)
+  const { actorMe, refusedWrite } = controls
   const wrong = await replayOnFreshJar(core, state, login, [[handle, mintDecoyPassword(state)]])
   if (!isRefused(wrong)) return unsealed('wrong_password_not_refused')
   const isRevoked =
@@ -278,9 +387,16 @@ async function proveTakeover(
     ),
   )
   if (!isTargets) return unsealed('account_unbound')
+  if (origin === 'server_issued' && enrolledMe.responseBody.includes(handle))
+    return unsealed('issued_value_is_no_secret')
   const incumbencyKind = incumbencyOf(state, claim, arms, isRevoked, enrolledMe)
   if (incumbencyKind === 'none' && boundary === 'cross_tenant')
     return unsealed('incumbency_unproven')
+  const sender: TakeoverSender =
+    token === null
+      ? {}
+      : { boundary: 'unauthenticated', wrongTokenDeniedExchangeId: token.wrongToken.exchangeId }
+  const secret: TakeoverSecret = origin === 'minted' ? {} : { secretOrigin: 'server_issued' }
   const fact: SealedJarTakeoverFact = Object.freeze({
     probeExchangeId: probe.exchangeId,
     targetPersona: target,
@@ -289,42 +405,50 @@ async function proveTakeover(
     preLoginDeniedExchangeId: loginBefore.exchangeId,
     postLoginExchangeId: postLogin.exchangeId,
     enrolledMeExchangeId: enrolledMe.exchangeId,
-    unauthWriteDeniedExchangeId: anonymousWrite.exchangeId,
+    unauthWriteDeniedExchangeId: refusedWrite.exchangeId,
     authMechanism: seal.fact.kind === 'minted_bearer' ? 'bearer' : 'cookie',
     incumbencyKind,
+    ...sender,
+    ...secret,
   })
   return { kind: 'sealed', fact }
 }
 
-/** The takeovers the host sealed in this round, as every capsule of the round records them. */
+/**
+ * The takeovers the host sealed in this round, as every capsule of the round records them. A round the host ran again keeps
+ * its ledger but not the exchanges of the earlier run, so a takeover of that run is no longer the round's.
+ */
 export function jarTakeoverPlaneOf(state: RoundState): KisJarTakeoverPlane {
+  const recorded = new Set(state.exchanges.map(e => e.exchangeId))
   const outcomes = [...nonAuthzMintLedgerOf(state).jarTakeovers.values()]
-  const facts = outcomes.flatMap(o => (o.kind === 'sealed' ? [o.fact] : []))
+  const facts = outcomes.flatMap(o =>
+    o.kind === 'sealed' && recorded.has(o.fact.probeExchangeId) ? [o.fact] : [],
+  )
   return facts.length === 0 ? {} : { jarTakeovers: facts }
 }
 
 /**
- * Settle the round through `settle`, its family's own settlement, beside the takeover its probe may show across
- * `boundary`. The takeover's arms are sent first and once per probe, so every capsule of the round holds its fact. A sealed
+ * Settle the round through `settle`, its family's own settlement, beside the takeover its probe may show across the
+ * family's `edge`, or from nobody signed in. The takeover's arms are sent first and once per probe, so every capsule of the round holds its fact. A sealed
  * takeover leaves the round `effect_policy_open`, unless the family's own kernels confirm the write on evidence of their
  * own; an unsealed one only adds what it lacks to the family's rejection.
  */
 export async function settleBesideJarTakeover(
   buffer: JudgeBuffer,
   ctx: RouteSettlementContext,
-  boundary: TakeoverBoundary,
+  edge: TenantEdge,
   settle: () => Promise<RoundExecutionResult>,
 ): Promise<RoundExecutionResult> {
   const { core, state, input } = ctx
-  const claim = passwordProbeOf(core, state, boundary)
+  const claim = passwordProbeOf(core, state, edge)
   if (claim === null) return settle()
   const { jarTakeovers } = nonAuthzMintLedgerOf(state)
   const { exchangeId } = claim.probe
   let outcome = jarTakeovers.get(exchangeId)
   if (outcome === undefined) {
-    outcome = await proveTakeover(ctx, boundary, claim)
+    outcome = await proveTakeover(ctx, claim)
     jarTakeovers.set(exchangeId, outcome)
-    const what = outcome.kind === 'sealed' ? boundary : outcome.gap
+    const what = outcome.kind === 'sealed' ? claim.boundary : outcome.gap
     core.onCounter?.(`${TAKEOVER_COUNTER}.${outcome.kind}.${what}`)
   }
   const standing = await settle()

@@ -9,6 +9,7 @@
  * the application lets this actor reset that password is the reviewer's question.
  */
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { CredentialTakeoverWitness } from '../../core/ports/sealed-effect-witness.ts'
 import {
   authDenialOf,
@@ -17,11 +18,13 @@ import {
   outcomeIsClientRejection,
   outcomeIsOk,
 } from '../../protocol/wire-outcome.ts'
+import { isJarAccountPersona } from '../coding-prove/persona-aliases.ts'
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { SealedJarTakeoverFact } from '../replay/kis-takeover-db-codecs.ts'
 import { comparableReadWith } from './fork-universe-scope.ts'
 import { surelyBefore } from './grant-candidates.ts'
+import { identitiesOf } from './shared-account.ts'
 import {
   claimReferencedIds,
   decodedRequestOf,
@@ -42,6 +45,10 @@ interface Ceremony {
   readonly login: KisFact
   readonly enrolledMe: KisFact
   readonly refusedWrite: KisFact
+  readonly sender:
+    | { readonly kind: 'signed_in' }
+    /** `wrongToken`: the write with another token. `actorMe` is then the target's account read under the probe's token. */
+    | { readonly kind: 'unauthenticated'; readonly wrongToken: KisFact }
 }
 
 function ceremonyOf(
@@ -57,14 +64,17 @@ function ceremonyOf(
   const enrolledMe = factOf(takeover.enrolledMeExchangeId)
   const refusedWrite = factOf(takeover.unauthWriteDeniedExchangeId)
   if (!ownerMe || !actorMe || !refusedLogin || !login || !enrolledMe || !refusedWrite) return null
-  return { probe, ownerMe, actorMe, refusedLogin, login, enrolledMe, refusedWrite }
+  const arms = { probe, ownerMe, actorMe, refusedLogin, login, enrolledMe, refusedWrite }
+  if (takeover.boundary === undefined) return { ...arms, sender: { kind: 'signed_in' } }
+  const wrongToken = factOf(takeover.wrongTokenDeniedExchangeId)
+  return wrongToken ? { ...arms, sender: { kind: 'unauthenticated', wrongToken } } : null
 }
 
 const isDenied = (f: KisFact): boolean =>
   authDenialOf(foldOutcome(outcomeExchangeOf(f))).kind === 'denied'
 
-/** The sign-in itself was turned down. A throttled one says nothing of the secret. */
-function isRefusedSignIn(f: KisFact): boolean {
+/** The secret or token a request presented was turned down. A throttled answer says nothing of either. */
+function isRefusedSecret(f: KisFact): boolean {
   const wire = foldStatus(f.status)
   return isDenied(f) || (outcomeIsClientRejection(wire) && wire.kind !== 'throttled')
 }
@@ -124,19 +134,75 @@ function isAnothersAccount(
   )
 }
 
-function isWitnessed(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): boolean {
-  const { probe, refusedLogin, login, refusedWrite } = steps
+/** The fresh session was shown an identity the host attests for the target, where the target's own read shows it. */
+function readsAttestedAccount(
+  snapshot: KernelInputSnapshotV1,
+  { ownerMe, enrolledMe }: Ceremony,
+  target: string,
+): boolean {
+  if (!isSameOperation(ownerMe, enrolledMe, null)) return false
+  const [own, shown] = [ownerMe, enrolledMe].map(servedLeavesOf)
+  if (!own || !shown) return false
+  const identities = identitiesOf(snapshot, target)
+  return [...shown].some(([path, v]) => identities.has(v) && own.get(path) === v)
+}
+
+/**
+ * Nobody signed in sent the write, and the token it presented is what let it through: before it, the same write was refused
+ * without a token and with another one, and that token did not open the target's account by itself.
+ */
+function isTokenGatedWrite(
+  snapshot: KernelInputSnapshotV1,
+  { probe, ownerMe, actorMe, enrolledMe, refusedWrite }: Ceremony,
+  wrongToken: KisFact,
+  target: string,
+): boolean {
+  const controls = [refusedWrite, wrongToken]
+  const isBefore = (f: KisFact): boolean =>
+    comparableReadWith(probe, f) && !surelyBefore(probe, f, true)
   return (
-    isAnothersAccount(snapshot, steps, target) &&
-    isAnonymousKisFact(snapshot, refusedWrite) &&
-    isSameOperation(refusedWrite, probe, snapshot.opId) &&
-    isDenied(refusedWrite) &&
+    [probe, ...controls].every(f => isAnonymousKisFact(snapshot, f)) &&
+    (isAnonymousKisFact(snapshot, actorMe) || isJarAccountPersona(actorMe.actorPersona ?? '')) &&
+    controls.every(f => isSameOperation(f, probe, snapshot.opId) && isRefusedSecret(f)) &&
+    isSameOperation(actorMe, ownerMe, null) &&
+    isDenied(actorMe) &&
+    [actorMe, ...controls].every(isBefore) &&
+    ownerMe.actorPersona === target &&
+    enrolledMe.actorPersona !== target
+  )
+}
+
+/** The write crossed from its sender to `target`, and the fresh session it opened is the target's. */
+function isHandedOver(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): boolean {
+  const { probe, refusedWrite, sender } = steps
+  switch (sender.kind) {
+    case 'signed_in':
+      return (
+        isAnothersAccount(snapshot, steps, target) &&
+        isAnonymousKisFact(snapshot, refusedWrite) &&
+        isSameOperation(refusedWrite, probe, snapshot.opId) &&
+        isDenied(refusedWrite) &&
+        readsTargetAccount(steps)
+      )
+    case 'unauthenticated':
+      return (
+        isTokenGatedWrite(snapshot, steps, sender.wrongToken, target) &&
+        readsAttestedAccount(snapshot, steps, target)
+      )
+    default:
+      return assertNever(sender, 'TakeoverSender')
+  }
+}
+
+function isWitnessed(snapshot: KernelInputSnapshotV1, steps: Ceremony, target: string): boolean {
+  const { refusedLogin, login } = steps
+  return (
     isSameOperation(refusedLogin, login, null) &&
-    isRefusedSignIn(refusedLogin) &&
+    isRefusedSecret(refusedLogin) &&
     !decodedRequestOf(login).isReadOperation &&
     mayHaveLandedWrite(outcomeExchangeOf(login)) &&
     isOneSequence(snapshot, steps) &&
-    readsTargetAccount(steps)
+    isHandedOver(snapshot, steps, target)
   )
 }
 
@@ -165,5 +231,6 @@ export function credentialTakeoverEffectOf(
     enrolledMeExchangeId: takeover.enrolledMeExchangeId,
     unauthWriteDeniedExchangeId: takeover.unauthWriteDeniedExchangeId,
     incumbencyKind: takeover.incumbencyKind,
+    ...(takeover.secretOrigin === undefined ? {} : { secretOrigin: takeover.secretOrigin }),
   }
 }
