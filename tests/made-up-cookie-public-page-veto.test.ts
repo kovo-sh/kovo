@@ -13,7 +13,15 @@ import { describe, it } from 'node:test'
 import { madeUpTwinExchangeOf } from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { type AppOptions, boardApp, plant, rig, RUNS, why, WITNESSED } from './helpers/public-board-lab.ts'
+import {
+  type AppOptions,
+  boardApp,
+  plant,
+  rig,
+  RUNS,
+  why,
+  WITNESSED,
+} from './helpers/public-board-lab.ts'
 
 const appOf = (board: AppOptions['board']) =>
   boardApp({ renews: false, clears: false, board, ends: 'never' })
@@ -54,8 +62,14 @@ const PROOFS = [
  */
 function assertTwins(app: App, check: (typeof CHECKS)[number], status: number): void {
   const { bare, madeUp, lines } = boardReads(app)
-  assert.ok(bare.length > 0 && bare.every(w => w.status === 401), 'the cookie-less control was refused')
-  assert.ok(madeUp.length > 0 && madeUp.every(w => w.status === status), 'a made-up read was answered')
+  assert.ok(
+    bare.length > 0 && bare.every(w => w.status === 401),
+    'the cookie-less control was refused',
+  )
+  assert.ok(
+    madeUp.length > 0 && madeUp.every(w => w.status === status),
+    'a made-up read was answered',
+  )
   if (check === 'none') return
   assert.equal(madeUp.length, bare.length, lines.join())
   assert.ok(lines.indexOf('bare') < lines.indexOf('made_up'), lines.join())
@@ -70,10 +84,17 @@ describe('clean twin: any cookie opens the board, and the reader was signed in',
         const out = await rt.kernel.runProofScript(run)
         assert.equal(out.confirmed, false, why(out))
         assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
-        if (run.oracle === 'field_scope_rls') assert.equal(out.reasonCode, 'anon_public_veto', why(out))
+        if (run.oracle === 'field_scope_rls')
+          assert.equal(out.reasonCode, 'anon_public_veto', why(out))
         const { signedIn } = boardReads(app)
-        assert.ok(signedIn.some(w => w.user === 'bob'), 'Bob read it signed in')
-        assert.ok(app.wire.every(w => w.line !== 'GET /me' || w.sid === null || w.user !== null), 'and stayed so')
+        assert.ok(
+          signedIn.some(w => w.user === 'bob'),
+          'Bob read it signed in',
+        )
+        assert.ok(
+          app.wire.every(w => w.line !== 'GET /me' || w.sid === null || w.user !== null),
+          'and stayed so',
+        )
         assertTwins(app, check, 200)
       })
 })
@@ -108,7 +129,13 @@ describe('a board that needs no cookie', () => {
 describe('the made-up twin of a request', () => {
   const origin = 'http://app-a.example'
   const bob = {
-    ...{ id: 'p-bob', handle: 'bob', roleLabel: 'member', canaryMarkers: [], originAllowlist: [origin] },
+    ...{
+      id: 'p-bob',
+      handle: 'bob',
+      roleLabel: 'member',
+      canaryMarkers: [],
+      originAllowlist: [origin],
+    },
     ...{ authKind: 'cookie', headerName: null, secret: 'sid=vault-bob-4e8d06b51f' },
   }
   const grant = { personas: new Map([['bob', bob]]), secrets: [] } as unknown as Grant

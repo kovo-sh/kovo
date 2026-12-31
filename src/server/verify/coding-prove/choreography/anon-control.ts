@@ -69,6 +69,7 @@ import type { ProveHostCore } from '../prove-host-core.ts'
 import type { ProveHttpRequest } from '../prove-sandbox-api.ts'
 import { ProveHttpTransportError } from '../prove-transport-error.ts'
 import { replayProveWireBody } from '../prove-recorded-wire-body.ts'
+import { responseShows } from '../prove-tenancy-standing.ts'
 import { ownerReadAnchorOf } from '../support/prove-armer-helpers.ts'
 import {
   proveOperationKeyOf,
@@ -348,7 +349,8 @@ function anonCallsOf(
  * A page that turns away a visitor without a cookie may still open to any cookie, a made-up one included: what a signed-in
  * persona reads there is public. So a read the persona was served and every cookie-less call was refused is sent once more
  * with the persona's credentials made up. It carries no role tag and never stands in for the cookie-less control. One twin
- * answers for every candidate of the round.
+ * answers for every candidate of the round. Only a read that shows the owner's planted value is asked again: no other
+ * claim turns on who else is served it, and a revocation or CORS proof counts the anonymous reads of its surface.
  */
 async function sendMadeUpTwin(
   core: ProveHostCore,
@@ -360,6 +362,10 @@ async function sendMadeUpTwin(
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
     return
   if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return
+  // A declared `tenancy_canary` round is not covered: a page any cookie opens still reads as an open policy there.
+  if (state.settlementIntent.kind === 'tenancy') return
+  const planted = state.canaries.flatMap(c => (c.kind === 'victimCanary' ? [c.plaintext] : []))
+  if (![...planted, ...plan.keepSecrets].some(value => responseShows(probe, value))) return
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
   if (calls.length === 0 || calls.some(e => isMadeUpTwin(e) || is2xx(e))) return
   const req: ProveHttpRequest = {
