@@ -40,6 +40,7 @@ type RowlessFamily = Exclude<
 function cweOfQuestion({ kind }: SettledQuestion): CweId {
   switch (kind) {
     case 'access_control':
+    case 'credential_check':
       return 'CWE-284'
     case 'defect':
       return 'CWE-20'
