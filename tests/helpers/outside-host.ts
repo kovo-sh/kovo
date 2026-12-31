@@ -27,6 +27,9 @@ export interface OutsideHost {
   readonly cookies: string[]
   /** How a sign-in reaches it, for `signInAt`. */
   readonly drive: Pick<DriveOptions, 'upstreams' | 'resolveHost' | 'launchBrowser'>
+  /** From now on nobody answers there, until `comeBack`. */
+  readonly goAway: () => Promise<void>
+  readonly comeBack: () => Promise<void>
 }
 
 /** `files` by path, or a redirect to another path; each answer sets a cookie that any site's page would send back. */
@@ -67,6 +70,16 @@ export async function outsideHost(
   } as const
   return {
     ...{ origin: `https://${host}`, asked, cookies },
+    goAway: async () => {
+      const closed = once(server, 'close')
+      server.close()
+      server.closeAllConnections()
+      await closed
+    },
+    comeBack: async () => {
+      server.listen(port, '127.0.0.1')
+      await once(server, 'listening')
+    },
     drive: {
       upstreams: new Map([
         [`https://${host}:443`, { host: '127.0.0.1', port, allowConnect: true }],

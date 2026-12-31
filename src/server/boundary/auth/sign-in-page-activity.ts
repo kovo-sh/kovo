@@ -35,6 +35,10 @@ export interface SignInResponse {
   request(): RoutedSignInRequest
   status(): number
   headers(): Record<string, string>
+  /** With the ones that only the network process of the browser knows, such as `Set-Cookie`. */
+  allHeaders?(): Promise<Record<string, string>>
+  /** Resolves once the whole answer is there. */
+  finished?(): Promise<unknown>
 }
 
 /** The page whose main frame `request` navigates; null for a frame's navigation or a popup that has no frame yet. */

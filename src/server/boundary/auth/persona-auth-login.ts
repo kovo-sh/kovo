@@ -28,7 +28,7 @@ import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { chooseSubmitControl, LOGIN_AFFORDANCES } from './login-affordances.ts'
-import { hiddenValues, hideValues, logDerivedSignIn } from './login-observation.ts'
+import { hiddenValues, hideValues, isAnswered, logDerivedSignIn } from './login-observation.ts'
 import { isOriginInScope } from './persona-auth-cookies.ts'
 import { unreadPlanesNote } from './context-storage-state.ts'
 import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
@@ -768,6 +768,7 @@ export async function browserLoginStrategy(
           ...{ browser: signInBrowser, loginUrl: validatedLoginUrl },
           session: new SignedInSession(signedIn, held),
           isProvider: origin => responderOf(origin) === 'identity_provider',
+          answered: capture.exchanges.filter(isAnswered).map(({ url }) => new URL(url).origin),
         },
         session.headerCustody === undefined ? 'none' : 'proven',
       )
