@@ -91,9 +91,11 @@ function unannotatedFindingsOf({ graph, run }: Tier2JudgedSession): readonly Con
   const all: ConfirmedFinding[] = []
   for (;;) {
     const page = graph.storage.queryFindings(run.id, {
-      ...{ status: 'confirmed', verificationClass: 'runtime_confirmed', offset: all.length },
+      ...{ verificationClass: 'runtime_confirmed', offset: all.length },
     })
-    if (page.length === 0) return all.filter(f => !f.securityPolicyDisclaimer)
+    if (page.length === 0) {
+      return all.filter(f => f.status === 'confirmed' && !f.securityPolicyDisclaimer)
+    }
     all.push(...page)
   }
 }
