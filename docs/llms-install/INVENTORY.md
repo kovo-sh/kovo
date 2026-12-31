@@ -116,12 +116,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-65 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
 - S2-66 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
 - S2-67 [cli:setup-kept-key.mjs] A refused key is named. «refused the key »
-- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with DeepInfra, Fireworks or Together: tell your agent if you prefer one.»
+- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with » «: tell your agent if you prefer one.»
 - S2-69 [core] Another provider: only when the user prefers one; the key is typed in their own terminal. «Do not ask about it yourself.» «`kovo setup --json --model-provider deepinfra`» «`--model-region us` keeps the model on computers in the United States» «The key never goes into the chat.»
 - S2-70 [ref:troubleshooting] A change of provider after setup, and the way back. «Until the new key is saved, Kovo goes on with the old one.» «needs no new key»
-- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other three, and when it asks. «when only one of these three providers has a key, it asks whether to use it»
+- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other four, and when it asks. «when only one of these four providers has a key, it asks whether to use it»
 - S2-72 [ref:troubleshooting] No credit warning for them; the scan says what the provider said. «so setup gives no warning about credit»
 - S2-73 [cli:model-providers.mjs] A provider nobody tested with a real account: the answer that saves its key says so. «Nobody has tested Kovo with a real »
+- S2-74 [ref:troubleshooting] Parasail: which key, who makes it, and what a card is charged. «only an owner of the organization there can make a key» «"Inference-only" is enough for Kovo» «adding a card charges 25 dollars at once» «when 5 dollars are left Parasail charges the card again by itself, up to 25»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»

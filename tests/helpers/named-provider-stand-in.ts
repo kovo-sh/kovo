@@ -1,15 +1,15 @@
 /**
- * DeepInfra, Fireworks and Together on this machine: their model lists and Chat Completions, with the refusals they give.
+ * DeepInfra, Fireworks, Together and Parasail on this machine: their model lists and Chat Completions, with the refusals they give.
  * `openrouter-stand-in-preload.mjs` sends the requests for their hosts here.
  */
 import { once } from 'node:events'
 import { createServer } from 'node:http'
 
-/** What the provider answers instead of serving, on the model list too when `everywhere`. */
+/** What the provider answers instead of serving: `calls` of a model, its model `list`, or both. */
 export interface StandInRefusal {
   readonly status: number
   readonly body: unknown
-  readonly everywhere?: boolean
+  readonly on: 'calls' | 'list' | 'both'
 }
 
 export interface StandInCall {
@@ -58,7 +58,7 @@ export async function startNamedProviderStandIn(
     calls.push({ host: String(req.headers.host), route, headers: req.headers, body })
     const refusal = refusals[String(req.headers.authorization).replace('Bearer ', '')]
     const lists = req.method === 'GET'
-    if (refusal && (!lists || refusal.everywhere))
+    if (refusal && (refusal.on === 'both' || (refusal.on === 'list') === lists))
       return res
         .writeHead(refusal.status, { 'content-type': 'application/json' })
         .end(JSON.stringify(refusal.body))

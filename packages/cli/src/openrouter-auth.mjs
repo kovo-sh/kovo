@@ -11,7 +11,7 @@
 //   - Balance: `GET /api/v1/credits` -> `{ data: { total_credits, total_usage } }` answers only owner/admin keys
 //     (403 otherwise). `GET /api/v1/key` answers any key: `{ data: { limit_remaining, is_free_tier, … } }` (the
 //     per-key cap, never the account balance).
-// DeepInfra, Fireworks and Together have no such sign-in and tell no balance. Each refuses a wrong key with 401 at `GET <address>/models`
+// The other providers have no such sign-in and tell no balance. Each refuses a wrong key with 401 at `GET <address>/models`
 // (measured 2026-12-30), which is all the CLI asks; the server makes the test call when it saves the key.
 //
 // The key is never written to disk here, never put on argv, and never printed: it goes to the running Kovo server through
