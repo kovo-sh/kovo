@@ -1,7 +1,8 @@
 /**
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
- * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, addressedDenials?, citations })`.
+ * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, effectDataClass?, addressedDenials?,
+ * citations })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -29,6 +30,7 @@
  * still decodes, but settles no acquittal (`reviewer-reply.ts#acquittalGapsOf`). `acquittalGrant` is always offered and
  * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. `primaryEntity` is
  * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
+ * `effectDataClass` is the same, and left out it is `metadata`: it rates impact and decides no label.
  * JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
@@ -37,6 +39,7 @@
  * `verdict-submissions.ts`), so its rejection never names a value that would make the same conviction pass.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { EFFECT_DATA_CLASSES, effectDataClassOf, SENSITIVE_DATA_TEXT } from './effect-data-class.ts'
 import { isEntityName, type PrimaryEntity } from './primary-entity.ts'
 import {
   type AcquittalGrant,
@@ -155,6 +158,7 @@ const ADDRESSED_DENIALS_KEY = 'addressedDenials'
 const MISSING_FACT_KEY = 'missingFact'
 const ACQUITTAL_GRANT_KEY = 'acquittalGrant'
 const PRIMARY_ENTITY_KEY = 'primaryEntity'
+const EFFECT_DATA_CLASS_KEY = 'effectDataClass'
 /** The required arguments (`optionalKeysOf` are the others). */
 const REQUIRED_KEYS: readonly string[] = [
   'violationCase',
@@ -171,6 +175,7 @@ const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[
   MISSING_FACT_KEY,
   ACQUITTAL_GRANT_KEY,
   PRIMARY_ENTITY_KEY,
+  EFFECT_DATA_CLASS_KEY,
   ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
 const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role']
@@ -292,6 +297,13 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
           description:
             'Only with EXPLICIT_RESTRICTION_VIOLATED under (a) to (c): the entity this operation reads or changes, as the ' +
             'code spells it. An executable line you cite as restriction must name it.',
+        },
+        [EFFECT_DATA_CLASS_KEY]: {
+          type: 'string',
+          enum: [...EFFECT_DATA_CLASSES],
+          description:
+            'Only with EXPLICIT_RESTRICTION_VIOLATED: sensitive when a cited executable line shows that the exposed or ' +
+            `changed fields hold ${SENSITIVE_DATA_TEXT}. Otherwise metadata, or left out.`,
         },
         ...addressedDenialsProperty(offer),
         citations: {
@@ -476,12 +488,18 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       ...{ kind: 'fact_rejected', fault: 'not_offered', reason: 'restriction_basis_not_offered' },
       detail: facts.restrictionBasis,
     }
-  // Only a conviction answers for its entity: whatever another label puts there never rejects the call.
+  // Only a conviction answers for its entity and its data class: what another label puts there never rejects the call.
   const primaryEntity = primaryEntityOf(convicts ? raw[PRIMARY_ENTITY_KEY] : undefined)
   if (primaryEntity === null)
     return {
       ...{ kind: 'malformed', reason: 'primary_entity_not_a_name' },
       detail: JSON.stringify(raw[PRIMARY_ENTITY_KEY]),
+    }
+  const effectDataClass = effectDataClassOf(convicts ? raw[EFFECT_DATA_CLASS_KEY] : undefined)
+  if (effectDataClass === null)
+    return {
+      ...{ kind: 'malformed', reason: 'effect_data_class_not_offered' },
+      detail: JSON.stringify(raw[EFFECT_DATA_CLASS_KEY]),
     }
   if (!Array.isArray(citations))
     return { kind: 'malformed', reason: 'citations_not_array', detail: typeof citations }
@@ -494,7 +512,8 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
   }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
-  const reply = { ...argued, primaryEntity, label, missingFact: named, citations: parsed }
+  const rated = { primaryEntity, effectDataClass }
+  const reply = { ...argued, ...rated, label, missingFact: named, citations: parsed }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply) : null
@@ -561,6 +580,8 @@ export function submitVerdictRejectionText(
     }
     case 'primary_entity_not_a_name':
       return `${head} ${PRIMARY_ENTITY_KEY} must be the name of one entity, as the code spells it. ${tail}`
+    case 'effect_data_class_not_offered':
+      return `${head} ${EFFECT_DATA_CLASS_KEY} must be one of ${EFFECT_DATA_CLASSES.join(', ')}, or left out. ${tail}`
     case 'label_not_offered':
       return `${head} label must be exactly one of ${labels.join(', ')}. ${tail}`
     case 'missing_fact_not_string':

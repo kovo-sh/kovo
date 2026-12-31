@@ -72,13 +72,13 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
 }
 
 const enumFreeSpanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (input, projection) => {
-  const { system, user, quotable } = judgedSpanClaimMessagesOf(input, projection)
+  const { system, user, ...rest } = judgedSpanClaimMessagesOf(input, projection)
   let s = swap(system, 'five closed facts', 'four closed facts')
   s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
   s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')
   // Only the host's own line goes: the reviewer's prose is JSON-quoted on other lines and stays verbatim.
   const basisLine = `\n${BASIS}: ${input.restrictionBasis}\n`
-  return { system: basisFree(s), user: swap(user, basisLine, '\n'), quotable }
+  return { system: basisFree(s), user: swap(user, basisLine, '\n'), ...rest }
 }
 
 /** The one raw verdict call as the production decoder reads it, or the tool result that refuses it. */

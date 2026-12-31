@@ -1,6 +1,7 @@
 /**
  * The CVSS axes of a Tier 2 Live Verified row, read off the sealed attempt its reviewer judged (pure, zero I/O). Host
- * records only: the reviewer's reply never reaches a score. Whatever the capsule does not settle stays `unattested` or
+ * records only: of the reviewer's reply, only the data class the host attested against cited source reaches a score
+ * (`policy-corroboration/effect-data-class.ts`). Whatever the capsule does not settle stays `unattested` or
  * uncrossed, which `deriveTier2VerifiedCvss31` scores as the lower arm.
  */
 import { assertNever } from '../../shared/run-status.ts'
@@ -107,15 +108,16 @@ export interface JudgedAttempt {
   readonly vulnClass: string
   readonly method: string
   readonly effect: LiveEffectWitness
+  readonly effectDataClass: Tier2CvssFacts['effectDataClass']
   /** `null`: the attempt cannot be read back, so its actor and tenancy are unattested. */
   readonly snapshot: KernelInputSnapshotV1 | null
 }
 
 function tier2CvssFactsOf(
-  { method, effect, snapshot }: JudgedAttempt,
+  { method, effect, effectDataClass, snapshot }: JudgedAttempt,
   vulnClass: string,
 ): Tier2CvssFacts {
-  const base = { vulnClass, effectDataClass: 'unattested' } as const
+  const base = { vulnClass, effectDataClass }
   // The probe is the viewer's page load, never the request that planted the script: its writer is unattested.
   if (effect.kind === 'stored_sink_execution')
     return { ...base, method: 'POST', actorTier: 'unattested', crossTenant: false }

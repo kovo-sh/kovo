@@ -158,6 +158,7 @@ async function runTrial(
       executedBranchPolicy: reply.executedBranchPolicy,
       restrictionBasis: reply.restrictionBasis,
       requirementBasis: reply.requirementBasis,
+      effectDataClass: reply.effectDataClass,
       citedSpans: argued.spans.map((span, i) => ({
         path: span.path,
         startLine: span.startLine,
