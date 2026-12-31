@@ -170,6 +170,7 @@ function round(t: Twin = {}) {
     servedBefore: at(2),
     deniedAfter: at(4),
     anonControl: at(6),
+    restartBoundary: null,
     revocationScope: t.strict
       ? {
           kind: 'credential_revoke',

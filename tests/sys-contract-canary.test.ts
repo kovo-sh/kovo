@@ -2213,6 +2213,7 @@ const KOVO_SANDBOX_MEMBERS = [
   ...['args', 'bindFromHop', 'chain', 'fetchPageBundles', 'hop'],
   ...['personas', 'settle', 'state', 'targetLogs', 'ws'],
   ...['setup', 'control', 'probe'], // the phase blocks (`prove-fork-blocks.ts`)
+  ...['coldRestart'], // the round's own fork, stopped and started (`prove-cold-restart.ts`)
   ...['fork'], // P5C: live lab fork universes (`ProveHostCore.forkUniverse`); race twins are `kovo.probe(() => kovo.sync([..]))`
 ].sort()
 

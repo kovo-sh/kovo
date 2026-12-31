@@ -274,10 +274,23 @@ function applyUniversePlan({ hops, boot }: RoundUniversePlan, fork: RoundState['
  */
 const replayPlanOf = (hops: RoundUniversePlan['hops'], out: ProveRoundOut): RoundUniversePlan => ({
   hops,
-  boot: out.forkNeed.kind === 'independent_boot' ? 'independent_only' : 'by_need',
+  boot: replayBootOf(out.forkNeed),
 })
 
-/** Whether the round came to need an independent boot after it was served a template clone. */
+function replayBootOf(need: ForkNeed): RoundUniversePlan['boot'] {
+  switch (need.kind) {
+    case 'fresh_state':
+      return 'by_need'
+    case 'independent_boot':
+      return 'independent_only'
+    case 'cold_restart_container':
+      return 'restartable_container'
+    default:
+      return assertNever(need, 'ForkNeed')
+  }
+}
+
+/** Whether the round came to need more of its fork than one it was served can give (a boot, or a container, of its own). */
 const outgrewClone = ({ served, forkNeed }: ProveRoundOut): boolean =>
   served.some(entropy => !entropyServes(entropy, forkNeed))
 
@@ -549,7 +562,8 @@ export async function runRoundInQuietWindow(
 
 /**
  * One round attempt plus its replays (unpaired: the caller pairs Round 2 with Round 1): one on an independent boot when
- * its mints need a host-bound sensor that never reached the template clone it ran on, unless it already demanded the live
+ * its mints need a host-bound sensor that never reached the template clone it ran on, or it restarts its fork and that one
+ * has no container of its own, unless it already demanded the live
  * target; one on the live target when the auto-forked round needed a plane no fork serves (its writes went with the
  * fork); one on fresh forks, one per race twin, when it met a race only those can run; and one quiet-window replay,
  * under an `exclusive_burst` hold when another worker's traffic voided a burst window the first attempt held no such lease for.

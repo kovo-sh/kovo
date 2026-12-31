@@ -63,6 +63,8 @@ export type ForkNeedRound = Pick<RoundState, 'round' | 'mints' | 'oobMints'> & {
  * auto-fork, but an explicit `kovo.fork()` still checks one out: no clone serves it.
  */
 export function forkNeedOf({ round, mints, oobMints, fork }: ForkNeedRound): ForkNeed {
+  // Asked first: such a container is an independent boot too, so it serves Round 2.
+  if (fork.boot === 'restartable_container') return { kind: 'cold_restart_container' }
   if (round === 2) return { kind: 'independent_boot', why: 'round_two' }
   return fork.boot === 'independent_only' || oobMints.length > 0 || mintsNeedHost(mints)
     ? { kind: 'independent_boot', why: 'host_bound_sensor_or_fs_sentinel' }

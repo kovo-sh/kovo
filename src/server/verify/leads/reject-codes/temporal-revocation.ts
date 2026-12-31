@@ -103,6 +103,8 @@ export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
     // scrubbed or unrecorded wire credential, or a kernel relay without a machine code; never judged (never a refutation).
     missing_revocation_kind: 'inconclusive',
     missing_temporal_revocation_arms: 'inconclusive',
+    // `prove-cold-restart.ts`: the host cannot attest that the restart the round asked for completed.
+    temporal_cold_restart_unfinished: 'inconclusive',
     temporal_revocation_credential_plane_scrubbed: 'inconclusive',
     // C104a W1: broker custody shows one persona riding different credentials behind one vault-scrubbed plane.
     temporal_revocation_credential_binding_diverged: 'inconclusive',
