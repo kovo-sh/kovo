@@ -6,7 +6,7 @@ import { searchSecrets } from '../egress/secret-search.ts'
 import type { SignInRequest } from './sign-in-write-surface.ts'
 
 /** A proof, and the origin of the page it was made for. */
-export interface HeldProof {
+interface HeldProof {
   readonly proof: string
   readonly origin: string
 }
