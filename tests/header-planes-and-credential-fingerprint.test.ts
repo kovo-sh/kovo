@@ -13,37 +13,26 @@
  *
  * Defensive QA verification only: benign GETs to a host-owned loopback fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
 import {
   asScrubbedOutboundHeaders,
   singleHeaderValue,
   toLosslessHeaderList,
 } from '../src/server/core/http/header-planes.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { NamedSecret } from '../src/server/redact.ts'
-import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
-const brokerStore = primedEventStore('header-planes-and-credential-fingerprint', after)
+process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const repoFile = (rel: string): string =>
   readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8')
@@ -220,64 +209,21 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
 
-  it('re-login rotation splits the digest; a revoked-token replay matches the original', async () => {
+  it('re-login rotation splits the digest; a revoked-token replay matches the original', async t => {
     const [original, relogin] = [token(), token()]
-    const persona: ResolvedPersona = {
-      id: 'p-principal_a',
-      handle: 'principal_a',
-      roleLabel: 'principal_a',
-      tenantRef: 'branch-a',
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: null,
-      secret: original,
-      canaryMarkers: [],
-    }
-    const builder = createSecretNeedleBuilder()
-    builder.addPersona(persona, { refreshFromDisk: false })
-    builder.addPersona({ ...persona, secret: relogin }, { refreshFromDisk: false })
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      maxRpsPerOrigin: 300,
-      allowLocalLab: true,
-      canRead: o => o === origin,
-      isStateChangeApproved: () => ({ kind: 'approved' as const }),
-      audit: () => {},
-      personas: new Map([[persona.handle, persona]]),
-    }
-    const factLog: HostFactLog = createHostFactLog()
-    let n = 0
-    const recordedExchanges: unknown[] = []
-    const exchangeMeta = new Map<string, { credentialFingerprint: string | null }>()
-    const ctx = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        broker: new SealedRunBroker({
-          rejectUnauthorized: false,
-          storage: brokerStore,
-        }),
-        storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-        exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-        trace: { count: () => {} },
-      },
-      run: { id: 'run-credential-fingerprint', scopeRevision: 1 },
-      assignmentId: 'asg-credential-fingerprint',
-      grant,
-      factLog,
-      secrets: builder.build(),
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      recordedExchanges,
-      exchangeMeta,
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      principalTiers: new Map(),
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    } as unknown as V9EgressCtx
-    const transport = createV9BrokerTransport(ctx)
+    const run = realGrant(t, {
+      origins: [origin],
+      personas: [
+        { handle: 'principal_a', tenantRef: 'branch-a', authKind: 'bearer', secret: original },
+      ],
+    })
+    const secretPath = run.personas.get('principal_a')?.secretPath
+    assert.ok(secretPath)
+    const egress = realEgressContext(run)
+    const { factLog, recordedExchanges, exchangeMeta } = egress
+    const transport = createV9BrokerTransport(egress)
     const send = async (secret: string) => {
-      persona.secret = secret
+      writeFileSync(secretPath, secret) // the run reads the credential file again before each send
       const res = await transport({
         round: { kind: 'no_round', reason: 'test' },
         hopCustody: 'isolated_prove',
@@ -285,7 +231,7 @@ describe('loopback: live-egress carries the pre-redaction fingerprint', () => {
         method: 'GET',
         path: '/account',
         headers: { accept: 'application/json' },
-        principalId: persona.handle,
+        principalId: 'principal_a',
       })
       assert.equal(res.status, 200)
       assert.equal(seen.at(-1)?.authorization, `Bearer ${secret}`, 'precondition: wire carried it')

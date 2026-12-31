@@ -12,38 +12,22 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` with a run `HostFactLog`, against one
  * host-owned HTTP fixture. Defensive QA verification only: benign GETs to a loopback fixture.
  */
-import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, type TestContext } from 'node:test'
 
-import {
-  createSecretNeedleBuilder,
-  personaRoutingHeaders,
-} from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
+import { personaRoutingHeaders } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import {
   attestedAnonReplayHeaders,
   factRequestHeadersWithDeclaredRouting,
   preWireAnonReplayHeaders,
 } from '../src/server/boundary/transport/broker-request-send.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import { AUTH_OR_BYPASS_HEADER_RE } from '../src/server/proof-kernel/reflection.ts'
-import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('anon-control-routing-headers', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -164,63 +148,25 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     await new Promise<void>(resolve => server.close(() => resolve()))
   })
 
-  function fixture() {
-    const persona: ResolvedPersona = {
-      id: 'p-principal_a',
-      handle: 'principal_a',
-      roleLabel: 'principal_a',
-      tenantRef: 'branch-a',
-      originAllowlist: [origin],
-      authKind: 'bearer',
-      headerName: null,
-      secret: `tok_${randomBytes(16).toString('hex')}`,
-      canaryMarkers: [],
-      routingHeaders: custodyHeaderMap({ [ROUTING]: 'default' }),
-    }
-    const builder = createSecretNeedleBuilder()
-    builder.addPersona(persona, { refreshFromDisk: false })
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      maxRpsPerOrigin: 300,
-      allowLocalLab: true,
-      canRead: o => o === origin,
-      isStateChangeApproved: () => ({ kind: 'approved' as const }),
-      audit: () => {},
-      personas: new Map([[persona.handle, persona]]),
-    }
-    const factLog: HostFactLog = createHostFactLog()
-    let n = 0
-    const ctx = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        broker: new SealedRunBroker({
-          rejectUnauthorized: false,
-          storage: brokerStore,
-        }),
-        storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-        exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-        trace: { count: () => {} },
-      },
-      run: { id: 'run-anon-routing', scopeRevision: 1 },
-      assignmentId: 'asg-anon-routing',
-      grant,
-      factLog,
-      secrets: builder.build(),
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      recordedExchanges: [],
-      exchangeMeta: new Map(),
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      principalTiers: new Map(),
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    } as unknown as V9EgressCtx
-    return { persona, factLog, transport: createV9BrokerTransport(ctx) }
+  function fixture(t: TestContext) {
+    const run = realGrant(t, {
+      origins: [origin],
+      personas: [
+        {
+          ...{ handle: 'principal_a', tenantRef: 'branch-a', authKind: 'bearer' },
+          secret: `tok_${randomBytes(16).toString('hex')}`,
+          routingHeaders: { [ROUTING]: 'default' },
+        },
+      ],
+    })
+    const persona = run.personas.get('principal_a')
+    assert.ok(persona)
+    const egress = realEgressContext(run)
+    return { persona, factLog: egress.factLog, transport: createV9BrokerTransport(egress) }
   }
 
-  it('records the routing header without credentials and replays it on the anon control', async () => {
-    const { persona, factLog, transport } = fixture()
+  it('records the routing header without credentials and replays it on the anon control', async t => {
+    const { persona, factLog, transport } = fixture(t)
     const probeHeaders = { accept: 'application/json' }
     const probe = await transport({
       round: { kind: 'no_round', reason: 'test' },
@@ -268,8 +214,8 @@ describe('loopback: persona probe fact feeds the anonymous control', () => {
     assert.equal(anonWire.cookie, undefined)
   })
 
-  it('the anonymous fact never gains routing headers it did not send', async () => {
-    const { factLog, transport } = fixture()
+  it('the anonymous fact never gains routing headers it did not send', async t => {
+    const { factLog, transport } = fixture(t)
     const res = await transport({
       round: { kind: 'no_round', reason: 'test' },
       hopCustody: 'isolated_prove',

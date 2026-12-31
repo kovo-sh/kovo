@@ -11,28 +11,15 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` (and `createSeamSend`) against one
  * host-owned HTTP fixture. Defensive QA verification only: one benign GET to a loopback fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, test } from 'node:test'
 
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import {
-  createSeamSend,
-  type SeamBridgeState,
-} from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('live-egress-engine-response-wire-custody', after)
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
+import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { realSeamRun } from './helpers/real-seam-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -59,54 +46,18 @@ after(async () => {
   await new Promise<void>(resolve => server.close(() => resolve()))
 })
 
-function egressCtx(seen: BrokerExchangeResult[]): V9EgressCtx {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  const broker = new SealedRunBroker({
-    rejectUnauthorized: false,
-    storage: brokerStore,
-  })
-  const executeHttp = broker.executeHttp.bind(broker)
-  broker.executeHttp = async (...args: Parameters<typeof executeHttp>) => {
+test('engine response projects broker header custody and never the binary body custody', async t => {
+  const run = realGrant(t, { origins: [origin] })
+  const { broker: sender } = run
+  // Reads along what the real broker returned; every request still goes through it unchanged.
+  const seen: BrokerExchangeResult[] = []
+  const executeHttp = sender.executeHttp.bind(sender)
+  sender.executeHttp = async (...args: Parameters<typeof executeHttp>) => {
     const res = await executeHttp(...args)
     seen.push(res)
     return res
   }
-  let n = 0
-  return {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-engine-wire-custody', scopeRevision: 1 },
-    assignmentId: 'asg-engine-wire-custody',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-  } as unknown as V9EgressCtx
-}
-
-test('engine response projects broker header custody and never the binary body custody', async () => {
-  const seen: BrokerExchangeResult[] = []
-  const transport = createV9BrokerTransport(egressCtx(seen))
+  const { transport } = realSeamRun(run)
   const res = await transport({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
@@ -124,27 +75,16 @@ test('engine response projects broker header custody and never the binary body c
   assert.equal(broker.headerTruncated, true)
 
   assert.equal(res.status, 200)
-  assert.equal(res.exchangeId, 'bx-1')
+  assert.equal(run.stored.store.getExchange(run.run.id, res.exchangeId).pathAndQuery, '/asset.png')
   assert.deepEqual(res.headerCustody, { locationCount: 2, headerTruncated: true })
   for (const key of ['rawResponseBodyBase64', 'locationCount', 'headerTruncated']) {
     assert.equal(Object.hasOwn(res, key), false, `engine response must not carry ${key}`)
   }
 })
 
-test("the seam's prove send keeps the header custody on the runtime response", async () => {
-  const counters = new Map<string, number>()
-  const st: SeamBridgeState = {
-    runId: 'run-engine-wire-custody',
-    seam: {
-      hostRuntime: liveHostRuntime,
-      v9Transport: createV9BrokerTransport(egressCtx([])),
-    } as unknown as V9Option7ExecutionSeam,
-    counters,
-    refusals: new Map(),
-    visited: new Set(),
-    bump: (name, delta = 1) => void counters.set(name, (counters.get(name) ?? 0) + delta),
-  }
-  const { proveSend } = createSeamSend(st, new Set(), () => {}, st.seam.v9Transport!)
+test("the seam's prove send keeps the header custody on the runtime response", async t => {
+  const { transport, st } = realSeamRun(realGrant(t, { origins: [origin] }))
+  const { proveSend } = createSeamSend(st, new Set(), () => {}, transport)
   const res = await proveSend(
     'anonymous',
     {
