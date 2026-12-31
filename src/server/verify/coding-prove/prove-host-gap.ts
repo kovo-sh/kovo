@@ -48,7 +48,7 @@ import { settlesProtocolState } from './prove-protocol-state-contracts.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { mintedLocationSegmentsOf } from './prove-redirect-create.ts'
 import { sealedDeliveriesOf } from './prove-send-order-ports.ts'
-import type { ConfirmedClaimVerdict } from './prove-confirmed-claims.ts'
+import type { SettledClaim } from './prove-confirmed-claims.ts'
 import { type OpenPolicyClaims, openPolicyClaimsOf } from './scoped-candidate-veto.ts'
 import { rejectingOracleOf, type RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -82,13 +82,13 @@ export interface DecisiveProof {
   readonly probeExchangeId: string | null
   readonly hostGap: RejectedRoundGap | null
   /** Every other claim a confirmed proof stands on (`[]`: a rejection, or one claim). */
-  readonly additional: readonly ConfirmedClaimVerdict[]
+  readonly additional: readonly SettledClaim[]
 }
 /** The driver's running {@link DecisiveProof} facts: the last standing rejection wins. */
 export interface DecisiveSlot {
   probe: string | null
   hostGap: RejectedRoundGap | null
-  additional: readonly ConfirmedClaimVerdict[]
+  additional: readonly SettledClaim[]
 }
 
 /**

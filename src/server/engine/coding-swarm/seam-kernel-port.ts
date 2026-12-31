@@ -48,7 +48,7 @@ import {
   type CodingProvePersonaInfo,
 } from '../../verify/coding-prove/index.ts'
 import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-host.ts'
-import type { ConfirmedClaimVerdict } from '../../verify/coding-prove/prove-confirmed-claims.ts'
+import type { SettledClaim } from '../../verify/coding-prove/prove-confirmed-claims.ts'
 import {
   buildPersistedProveArtifact,
   type PersistedProveArtifact,
@@ -445,9 +445,9 @@ export function createSeamKernelPort(
    */
   function settleAdditionalClaims(
     input: ProofScriptInput,
-    claims: readonly ConfirmedClaimVerdict[],
+    claims: readonly SettledClaim[],
     ownReceiptId: string | null,
-  ): readonly ConfirmedClaimVerdict[] {
+  ): readonly SettledClaim[] {
     const held = new Set(ownReceiptId === null ? [] : [ownReceiptId])
     return claims.flatMap(({ outcome, probeExchangeId }) => {
       const settled = settleProofScriptOutcome(input, outcome, probeExchangeId)
@@ -471,14 +471,14 @@ export function createSeamKernelPort(
   }
 
   /** A further confirmed claim's own verdict row: run forensics read one per finding. */
-  function reportAdditionalClaim({ outcome, probeExchangeId }: ConfirmedClaimVerdict): void {
-    const { oracle, reasonCode, receiptId } = outcome
+  function reportAdditionalClaim({ outcome, probeExchangeId }: SettledClaim): void {
+    const { confirmed, oracle, reasonCode, receiptId } = outcome
     reportSeamVerdict(
       verdicts,
       'two_round',
       'agent_prove',
       {
-        ...{ confirmed: true, oracle, reasonCode: reasonCode ?? null },
+        ...{ confirmed, oracle, reasonCode: reasonCode ?? null },
         ...{ failedStage: 'kernel_prove', findingId: receiptId ?? null, witnessKind: null },
       },
       { kind: 'kernel', probeExchangeId },

@@ -18,7 +18,7 @@ export interface ConfirmedRound {
 }
 
 /** One confirmed claim and the probe exchange its receipt decided on (`null`: it cites none). */
-export interface ConfirmedClaimVerdict {
+export interface SettledClaim {
   readonly outcome: ConfirmedProofClaim
   readonly probeExchangeId: string | null
 }
@@ -49,11 +49,11 @@ export function confirmedClaimsOf(
   runId: string,
   first: ConfirmedRound,
   second: ConfirmedRound | null,
-): readonly [ConfirmedClaimVerdict, ...ConfirmedClaimVerdict[]] {
+): readonly [SettledClaim, ...SettledClaim[]] {
   const { attempt, record } = second ?? first
   const in1 = confirmationsOf(first.result)
   const in2 = second === null ? null : confirmationsOf(second.result)
-  const verdictOf = (at: number): ConfirmedClaimVerdict => {
+  const claimAt = (at: number): SettledClaim => {
     const r1 = in1[at]!
     const deciding = in2 === null ? r1 : in2[at]!
     const { result } = deciding
@@ -89,5 +89,5 @@ export function confirmedClaimsOf(
       },
     }
   }
-  return [verdictOf(0), ...in1.slice(1).map((_, i) => verdictOf(i + 1))]
+  return [claimAt(0), ...in1.slice(1).map((_, i) => claimAt(i + 1))]
 }
