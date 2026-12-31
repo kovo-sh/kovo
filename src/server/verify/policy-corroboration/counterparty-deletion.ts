@@ -25,6 +25,7 @@ import {
   actedObjectOf,
   flipped,
   isGone,
+  isStateRead,
   pathIdsOf,
   readWindowsOf,
   servedStateOf,
@@ -33,13 +34,7 @@ import {
   type ReadWindow,
 } from './readback-delta.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
-import {
-  decodedRequestOf,
-  isSameOperation,
-  outcomeExchangeOf,
-  probeReachOf,
-  type ProbeReach,
-} from './wire-facts.ts'
+import { isSameOperation, outcomeExchangeOf, probeReachOf, type ProbeReach } from './wire-facts.ts'
 
 type StateDelta = Extract<SealedEffectWitness, { kind: 'state_delta' }>
 
@@ -59,8 +54,8 @@ function namesObjectOf(
 
 /**
  * Another exchange of the window that may have deleted the object as well as the probe. A status acquits none here, as it
- * does not acquit the probe: only an authentication or authorization denial does. Where the probe is a read, so may be its
- * rival: the owner's own `GET /items/7/remove`.
+ * does not acquit the probe: only an authentication or authorization denial does. A read (`isStateRead`: a `POST` the host
+ * attested counts) is one only on the probe's own operation: the owner's own `GET /items/7/remove`.
  */
 function isRivalOf(
   snapshot: KernelInputSnapshotV1,
@@ -72,7 +67,7 @@ function isRivalOf(
     f.origin === probe.origin &&
     !ranOnForeignFork(f, [probe]) &&
     wireAuthDenialOf(outcomeExchangeOf(f)).kind !== 'denied' &&
-    (!decodedRequestOf(f).isReadOperation || isSameOperation(f, probe, snapshot.opId)) &&
+    (!isStateRead(snapshot, f) || isSameOperation(f, probe, snapshot.opId)) &&
     reach.object(f)
 }
 
