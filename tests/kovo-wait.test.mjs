@@ -619,6 +619,13 @@ for (const isTold of [true, false])
     assert.deepEqual(h.calls, [], 'nothing was started again')
     assert.equal((await h.cli(['status', '--json'])).data.next.command, SETUP)
 
+    // After a restore setup goes on itself, and the failure before it is just as old.
+    stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
+    job(h, name, { kind: 'lab_restore', repo: h.repo }, { startedAt, result: LAB_READY })
+    const restored = await h.cli(['status', '--json', '--full'])
+    assert.doesNotMatch(restored.stdout, /✗|Old\./)
+    assert.equal(restored.data.next.step, 'lab_boot')
+
     // The other way round: a failure is the last one's, not the one before it.
     stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
     job(h, name, task, { startedAt: startedAt + 1, result: BLOCKED })

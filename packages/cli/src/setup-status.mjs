@@ -78,12 +78,12 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const received = keyReceived(home)
   // The browser sign-in has saved it already, and the next setup takes that up.
   const saved = !isPassed(recorded.steps.model_key) && modelKeyState(ctx, home).kind === 'saved'
-  const { state, unread } = withLastStart(home, received || saved ? withReceivedKey(recorded) : recorded)
+  const { state, bootUnread } = withLastStart(home, received || saved ? withReceivedKey(recorded) : recorded)
   // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
   const lab = labReturn(ctx, home, state, ctx.now())
   const known = statusData(state, lab)
   // The command that started the boot reads its end: it says where the lab is, and what to know of it.
-  const next = unread === 'lab_boot' && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
+  const next = bootUnread && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
   const data = { ...known, next, server: serverStatus(ctx, home) }
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
   if (run && work?.kind === 'running') {
@@ -216,7 +216,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   }
   const message = data.complete
     ? 'Kovo setup is complete.'
-    : `${unread === null ? '' : `${LAB_STARTED} `}${
+    : `${bootUnread ? `${LAB_STARTED} ` : ''}${
       data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`)}`
   if (state.restartPending) {
     // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.

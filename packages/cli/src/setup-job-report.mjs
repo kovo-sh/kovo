@@ -136,27 +136,26 @@ export const labJobResult = poll =>
 
 /**
  * Setup as the last start of its app's lab left it. Until `kovo lab boot` or `kovo setup` reads how a start ended, only the record of its
- * job says so, and what the setup state still has of the lab step is of an earlier start: that one counts for nothing any more. A start
- * that ended well has done the step. One at work, or that failed, tells its own end, so the step is only open. A start that asked
- * something first has started nothing. Pure: nothing is written.
+ * job says so, and what the setup state still has of the lab step is of an earlier start: that one counts for nothing any more. A boot
+ * that ended well has done the step. After any other start it is only open: one at work, or that failed, tells its own end, and with a
+ * restore setup goes on itself. A start that asked something first has started nothing. Pure: nothing is written.
  * @param {string} home @param {SetupState} state
- * @returns {{ state: SetupState, unread: 'lab_boot' | 'lab_restore' | null }} `unread`: a start that ended well did the step, and no
- *   command has read its end yet
+ * @returns {{ state: SetupState, bootUnread: boolean }} `bootUnread`: a boot that ended well did the step, and no command has read its
+ *   end yet
  */
 export function withLastStart(home, state) {
-  const same = { state, unread: null }
+  const same = { state, bootUnread: false }
   const repo = appRepo(state)
   if (repo === null || nextStep(state) !== 'lab_boot') return same
   const job = readJob(home, labJobName(repo))
   const { lab_boot: told } = state.steps
   if (job === null || ('at' in told && job.startedAt <= Date.parse(told.at))) return same
-  if (job.kind !== 'finished' || job.result.kind !== 'ready') {
-    if (job.kind === 'finished' && isAsking(job.result)) return same
-    return { state: applyOutcome(state, 'lab_boot', { kind: 'pending' }, job.startedAt), unread: null }
-  }
+  if (job.kind === 'finished' && isAsking(job.result)) return same
+  if (job.kind !== 'finished' || job.result.kind !== 'ready' || job.task.kind !== 'lab_boot')
+    return { state: applyOutcome(state, 'lab_boot', { kind: 'pending' }, job.startedAt), bootUnread: false }
   const endedAt = job.finishedAt ?? job.startedAt
   const done = applyOutcome(state, 'lab_boot', { kind: 'done', details: {} }, endedAt, Math.max(0, Math.floor(endedAt - job.startedAt)))
-  return { state: done, unread: job.task.kind === 'lab_restore' ? 'lab_restore' : 'lab_boot' }
+  return { state: done, bootUnread: true }
 }
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */
