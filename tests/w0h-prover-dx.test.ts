@@ -62,10 +62,10 @@ test('Fetch omits an undefined header and refuses unsupported options before dis
   for (const [init, code, hint] of [
     [
       '{"role":"probe"}',
-      'sandbox_api_misuse',
+      'misuse_legacy_role_option',
       'no role option: send the request inside kovo.probe(fn)',
     ],
-    ['{"methd":"GET"}', 'sandbox_api_misuse', 'unknown option key(s): methd'],
+    ['{"methd":"GET"}', 'misuse_unknown_fetch_option', 'unknown option key(s): methd'],
   ] as const) {
     const result = await prove(`JSON.parse(${JSON.stringify(init)})`)
     assert.equal(result.confirmed, false)

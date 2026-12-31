@@ -167,8 +167,10 @@ export function normalizeFetchInit(
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))
-    throw misuse(
-      "no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+    throw new ProveSandboxApiMisuseError(
+      "user.fetch: no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+      KOVO_HTTP_USAGE,
+      'misuse_legacy_role_option',
     )
   if (isRealmBodyStream(rest['body']))
     throw new TypeError(
@@ -184,7 +186,12 @@ export function normalizeFetchInit(
     redirect,
   }
   const unknownKeys = Object.keys(normalized).filter(key => !KOVO_HTTP_OPTION_KEYS.has(key))
-  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
+  if (unknownKeys.length > 0)
+    throw new ProveSandboxApiMisuseError(
+      `user.fetch: unknown option key(s): ${unknownKeys.join(', ')}`,
+      KOVO_HTTP_USAGE,
+      'misuse_unknown_fetch_option',
+    )
   return normalized
 }
 
