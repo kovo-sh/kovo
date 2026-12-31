@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 
+import { labHelperRunLabels } from '../src/server/runtime/lab/lab-labels.ts'
 import { LAB_LABELS, buildLabProxyRunArgs } from '../src/server/lab-proxy.ts'
 import type { LabProxyRunArgsInput } from '../src/server/lab-proxy.ts'
 import { ContainerSupervisor } from '../src/server/runtime/sandbox/container-supervisor.ts'
@@ -92,7 +93,7 @@ function fakeDocker() {
         .map(([name]) => name)
         .join('\n')
     }
-    if (args[0] === 'inspect' && args[2]?.endsWith('{{.Created}}')) {
+    if (args[0] === 'inspect' && args[2]?.includes('{{.Created}}')) {
       return args
         .slice(3)
         .map(name => {
@@ -104,6 +105,7 @@ function fakeDocker() {
             label(LAB_OWNER_PID_NS_LABEL),
             label(LAB_OWNER_START_TIME_LABEL),
             c?.created,
+            label(LAB_LABELS.role),
           ].join('\t')
         })
         .join('\n')
@@ -165,5 +167,26 @@ describe('lab proxy owner labels', () => {
       ['run-dead'],
     )
     assert.deepEqual([...containers.keys()], ['kovo-lab-proxy-run-live'])
+  })
+
+  test('sibling recoverAll takes no SQLite helper for an orphan, but reaps those of a dead run', async t => {
+    const { containers, docker } = fakeDocker()
+    const helper = (runId: string) =>
+      docker(['run', '--name', `helper-${runId}`, ...labHelperRunLabels(runId, 'sqlite-helper')])
+    const dead = ownerSupervisor(t, DEAD_OWNER_PID)
+    await docker(buildLabProxyRunArgs(proxyInput('run-dead', dead.ownerExtraLabels())))
+    // `run-attached` reads an attached stack: its helper is all it has on the engine.
+    for (const runId of ['run-dead', 'run-attached']) await helper(runId)
+
+    const input = { docker, env: {}, ownerPid: SIBLING_PID, ownerPidNs: LOCAL_NS }
+    const sibling = new ContainerSupervisor({
+      ...{ ...input, stateDir: stateDir(t) },
+      ...{ isPidAlive: () => false, readPidStartTime: () => null },
+    })
+    const reaped = (await sibling.recoverAll()).map(r => r.runId)
+    assert.deepEqual(reaped, ['run-dead'])
+    assert.deepEqual([...containers.keys()], ['helper-run-attached'])
+    await sibling.recoverAll(undefined, { includeLiveOwners: true })
+    assert.deepEqual([...containers.keys()], [])
   })
 })

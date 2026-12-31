@@ -322,7 +322,7 @@ async function composeContainers(
 /**
  * Every server database a lab container's metadata names, plus the SQLite files found in it (`findSqlite`); a MySQL / MariaDB
  * server whose env names no database yields every database its catalog lists (none listed: a gap). Each is verified later by
- * catalog introspection. `notes` go to the log here, too. `runId`: the run that booted the container, if one did.
+ * catalog introspection. `notes` go to the log here, too. `runId`: the run that asks, if one does.
  */
 export async function candidateConnections(
   meta: ContainerMeta,
@@ -458,13 +458,15 @@ export type LabDbConnections =
 
 /**
  * Detect every candidate lab DB connection of `scope` (the ONE discovery path of plant and seed adoption).
- * `excludeContainerIds`: host-attested bridge sidecars a DSN alias never anchors (`dsnAliasAnchors`).
+ * `excludeContainerIds`: host-attested bridge sidecars a DSN alias never anchors (`dsnAliasAnchors`). `runId`: the run
+ * that asks, whose labels its SQLite helpers then carry; a plant outside any run has none.
  */
 export async function labDbConnections(
   exec: DbPlantExecutor,
   scope: LabDbScope,
   signal: AbortSignal,
   excludeContainerIds: ReadonlySet<string> = new Set(),
+  runId?: string,
 ): Promise<LabDbConnections> {
   if (scope.kind === 'outside_lab')
     return { kind: 'skipped', reason: 'outside_lab_provenance', detail: scope.reason }
@@ -480,7 +482,9 @@ export async function labDbConnections(
   const conns: DbConnection[] = []
   const metas = [...found.metas, ...found.anchored]
   // Every container's candidates are discovered concurrently, then merged in container order (deterministic).
-  const discovered = await Promise.all(metas.map(meta => candidateConnections(meta, exec, signal)))
+  const discovered = await Promise.all(
+    metas.map(meta => candidateConnections(meta, exec, signal, runId)),
+  )
   for (const [i, meta] of metas.entries()) {
     const candidates = discovered[i]!
     conns.push(...candidates.conns)

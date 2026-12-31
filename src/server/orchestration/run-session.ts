@@ -186,6 +186,7 @@ export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): Sea
  * host-attested sidecars) are no database of the lab: discovery never anchors one, as the attach fork's does not.
  */
 function runDbSnapshotBinding(
+  runId: string,
   lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
   origin: string,
   bridgePeerIds: ReadonlySet<string>,
@@ -197,7 +198,7 @@ function runDbSnapshotBinding(
     lab !== undefined
       ? { kind: 'kovo_lab', runId: lab.labRunId } // the label its containers carry, also when the run adopted it
       : isAttachableOrigin(origin)
-        ? { kind: 'attach_origin', origin }
+        ? { kind: 'attach_origin', runId, origin }
         : null
   if (scope === null) return { kind: 'unavailable', reason: 'run_no_lab_db' }
   const engine = createLabDbExecutor(env, prewarmSignal)
@@ -498,6 +499,7 @@ export function openRunSession(
   // Lab DB discovery + introspection prewarm for the run's lifetime (overlaps the prove scripts); aborted on close.
   const dbPrewarm = new AbortController()
   const dbSnapshot = runDbSnapshotBinding(
+    run.id,
     labRunner?.oobPeerTopologyFor(run.id),
     primaryOrigin,
     labRunner?.attachBridgePeersOf(run.id) ?? new Set(),
