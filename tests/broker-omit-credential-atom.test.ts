@@ -20,7 +20,7 @@ import {
   roundSessionBrokerHandle,
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
-import { hostCookieCustodyBrokerFields } from '../src/server/engine/live-egress-cookie-custody.ts'
+import { hostCookieCustodyBrokerFields } from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
 import {
   dispatchPreparedExchange,
   prepareExchange,

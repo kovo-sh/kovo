@@ -96,10 +96,8 @@ import {
 import { projectExactScrubbedWireView } from './live-wire-body.ts'
 import { attestBinaryUpload } from '../verify/coding-prove/support/binary-upload-attestation.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../broker-session-isolation.ts'
-import {
-  factRequestHeadersWithRawCookie,
-  hostCookieCustodyBrokerFields,
-} from './live-egress-cookie-custody.ts'
+import { hostCookieCustodyBrokerFields } from '../boundary/transport/broker-host-cookie-custody.ts'
+import { factRequestHeadersWithRawCookie } from './live-egress-cookie-custody.ts'
 import { currentWireSecrets } from '../boundary/transport/broker-exact-wire-view.ts'
 import type { GridPrincipal } from './proxy-grid.ts'
 import type { WireTemplateCatalog } from './wire-template-catalog.ts'
