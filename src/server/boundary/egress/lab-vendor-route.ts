@@ -266,7 +266,9 @@ export class LabVendorSession {
     const before = names.flatMap(name => this.#turnOf.get(name) ?? [])
     if (names.length > 0 && before.length === names.length) {
       const turns = await Promise.all(before)
-      return turns.find(({ kind }) => kind === 'refused') ?? { kind: 'begun', over: () => undefined }
+      return (
+        turns.find(({ kind }) => kind === 'refused') ?? { kind: 'begun', over: () => undefined }
+      )
     }
     const turn = this.#turns.begin(call.change, AbortSignal.any([signal, this.#closing.signal]))
     for (const name of names) this.#turnOf.set(name, turn)
@@ -413,17 +415,18 @@ export class LabVendorSession {
       ...this.#firebase.issued(),
     ]
     const scan = searchSecrets(leaving?.searched.address ?? req.url.href, headers, sent, hidden)
-    if (scan === 'secret')
-      return own !== null
-        ? refused(
-            'sign_in_service_refused',
-            "it had a password or a token outside the one place where the lab's " +
-              `${own.at === 'firestore' ? 'Firestore' : 'Firebase sign-in service'} reads one`,
-          )
-        : refused(
-            'persona_secret_in_request',
-            `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
-          )
+    if (scan === 'secret') {
+      if (own === null)
+        return refused(
+          'persona_secret_in_request',
+          `Kovo refused to send a persona credential to the faked vendor host ${match.host}.`,
+        )
+      const reason =
+        "it had a password or a token outside the one place where the lab's " +
+        `${own.at === 'firestore' ? 'Firestore' : 'Firebase sign-in service'} reads one`
+      if (own.at === 'firestore' && own.call.change !== null) this.#firestore.changeHeldBack(reason)
+      return refused('sign_in_service_refused', reason)
+    }
     if (scan === 'undecodable')
       return refused(
         'request_undecodable',

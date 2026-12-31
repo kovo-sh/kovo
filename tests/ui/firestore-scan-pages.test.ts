@@ -82,7 +82,8 @@ const login = (then = '') => `<!doctype html><form id="login"><input name="email
   })
 </script>`
 /** As many apps do: the account's own record is written at every sign-in. */
-const LOGIN_WITH_RECORD = login(`await fetch('https://firestore.googleapis.com/v1/${DATABASE}/documents:commit', { method: 'POST',
+const LOGIN_WITH_RECORD =
+  login(`await fetch('https://firestore.googleapis.com/v1/${DATABASE}/documents:commit', { method: 'POST',
       headers: { authorization: 'Bearer ' + idToken },
       body: JSON.stringify({ writes: [{ update: { name: '${DATABASE}/documents/kc_signed/' + localId, fields: { t: { stringValue: email } } } }] }) })`)
 const LIST = `<!doctype html><ul id="list"></ul>`
@@ -290,7 +291,9 @@ async function buttonsSave({ run, app, task, told }: Run): Promise<void> {
   assert.deepEqual(heldBack, [])
   const marks = run.marks()
   assert.equal(marks.length, 3)
-  assert.ok(marks.every(({ method, settledAfterSeq }) => method === 'POST' && settledAfterSeq !== null))
+  assert.ok(
+    marks.every(({ method, settledAfterSeq }) => method === 'POST' && settledAfterSeq !== null),
+  )
   assert.ok(!run.factLog.orderedExchanges().some(({ origin }) => origin.includes('googleapis')))
 }
 
@@ -383,7 +386,10 @@ test("a visit that may write nothing writes nothing, and Bob's page changes noth
   assert.deepEqual(await told(1), ['not add'])
   await page.close()
   assert.deepEqual(asked, [`POST ${labGateway.origin}/v1/${DATABASE}/documents:commit`])
-  assert.match(heldBack.join(), /in kc_signed in Firestore: this visit does not allow it\. A button/)
+  assert.match(
+    heldBack.join(),
+    /in kc_signed in Firestore: this visit does not allow it\. A button/,
+  )
 
   const nonce = 'scanPagesNonce0123456789abcdefABCDEF'
   const swept = await scopedRenderSweepPort(
@@ -490,25 +496,29 @@ const ACTS = `const tell = text => fetch('/seen?' + encodeURIComponent(text))
       document.getElementById(id).onclick = () => act().then(() => tell(id), error => tell('not ' + id + ' ' + error.code))
   })`
 
-test('the pages of an app with the unchanged library show and save the same', { skip: SKIP }, async t => {
-  const library = await firebaseLibraries(t, VERSIONS)
-  for (const version of VERSIONS)
-    await t.test(`firebase ${version}`, async t => {
-      const script = (body: string) => () => ({
-        headers: { 'content-type': 'text/javascript' },
-        body,
+test(
+  'the pages of an app with the unchanged library show and save the same',
+  { skip: SKIP },
+  async t => {
+    const library = await firebaseLibraries(t, VERSIONS)
+    for (const version of VERSIONS)
+      await t.test(`firebase ${version}`, async t => {
+        const script = (body: string) => () => ({
+          headers: { 'content-type': 'text/javascript' },
+          body,
+        })
+        const page = (html: string, code: string) => () => ({ body: html + loaded(version, code) })
+        const routes: AppRoutes = {
+          'GET /lib/app.js': script(library[version].app),
+          'GET /lib/auth.js': script(library[version].auth),
+          'GET /lib/firestore.js': script(library[version].firestore),
+          'GET /login': page(LIBRARY_LOGIN, SIGNS_IN),
+          'GET /reads': page(LIST, `${SHOW}; onUser(user => once(find(user), show))`),
+          'GET /listens': page(LIST, `${SHOW}; onUser(user => watch(find(user), show))`),
+          'GET /tasks': page(BUTTONS, ACTS),
+        }
+        await showsToEach(t, await startScan(t, routes))
+        await buttonsSave(await startRun(t, routes))
       })
-      const page = (html: string, code: string) => () => ({ body: html + loaded(version, code) })
-      const routes: AppRoutes = {
-        'GET /lib/app.js': script(library[version].app),
-        'GET /lib/auth.js': script(library[version].auth),
-        'GET /lib/firestore.js': script(library[version].firestore),
-        'GET /login': page(LIBRARY_LOGIN, SIGNS_IN),
-        'GET /reads': page(LIST, `${SHOW}; onUser(user => once(find(user), show))`),
-        'GET /listens': page(LIST, `${SHOW}; onUser(user => watch(find(user), show))`),
-        'GET /tasks': page(BUTTONS, ACTS),
-      }
-      await showsToEach(t, await startScan(t, routes))
-      await buttonsSave(await startRun(t, routes))
-    })
-})
+  },
+)

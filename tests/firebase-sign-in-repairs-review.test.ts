@@ -42,9 +42,11 @@ const RIGHT = JSON.stringify({ email: ADA.email, password: ADA.password, returnS
 const OAUTH2 = 'https://oauth2.googleapis.com/token'
 const SECRET: SignInStepIntent = { kind: 'secret', typed: ADA.password, account: ADA.email }
 const signInBrowser = (lab: Pick<ReviewLab, 'routes'>, password = ADA.password) =>
-  vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password, account: ADA.email }) }, [
-    password,
-  ])
+  vendorBrowser(
+    lab,
+    { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password, account: ADA.email }) },
+    [password],
+  )
 
 /** The production route with its signal and its session in the hands of the test. */
 function sending({ routes }: Pick<ReviewLab, 'routes'>, body: string) {
@@ -101,7 +103,11 @@ describe('the moment a request leaves', () => {
     const match = matchLabVendorHost(lab.routes, url)
     assert.ok(match.kind === 'vendor')
     const headers = asRawCallerHeaders({})
-    const session = new LabVendorSession({ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => gate.typedPassword() })
+    const session = new LabVendorSession({
+      kind: 'sign_in',
+      turns: OUTSIDE_SCAN,
+      typed: () => gate.typedPassword(),
+    })
     let stepOver = false
     const { outcome } = await gate.withSubmit(SECRET, 5, async () => {
       const request = await readSignInRequest({

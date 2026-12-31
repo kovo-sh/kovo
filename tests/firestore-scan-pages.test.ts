@@ -130,10 +130,7 @@ describe("the pages of a scan at the lab's Firestore", () => {
       ['kc_signed/a,kc_signed/b 3', post(`${DOCUMENTS}:commit`, { writes: batch }, by)],
       ['kc_signed/n 1', post(`${DOCUMENTS}/kc_signed?documentId=n`, { fields }, by)],
       ['kc_signed 1', post(`${DOCUMENTS}/kc_signed`, { fields }, by)],
-      [
-        'kc_signed/p 1',
-        { ...post(`${DOCUMENTS}/kc_signed/p`, { fields }, by), method: 'PATCH' },
-      ],
+      ['kc_signed/p 1', { ...post(`${DOCUMENTS}/kc_signed/p`, { fields }, by), method: 'PATCH' }],
       ['kc_signed/gone 1', { ...get(`${DOCUMENTS}/kc_signed/gone`, by), method: 'DELETE' }],
     ]
     for (const [what, asked] of forms) {
@@ -150,9 +147,14 @@ describe("the pages of a scan at the lab's Firestore", () => {
     assert.equal(emulator.fieldsOf('kc_signed/gone'), null)
 
     // In a channel the request is answered before the change is made: the turn lasts until the server says so.
-    const inWrite = (asked: Asked): Asked => ({ ...asked, url: asked.url.replace('/Listen/', '/Write/') })
+    const inWrite = (asked: Asked): Asked => ({
+      ...asked,
+      url: asked.url.replace('/Listen/', '/Write/'),
+    })
     const greeting = JSON.stringify({ database: DATABASE })
-    const id = idIn((await page.send(inWrite(opens({ inForm: [line(ada)], message: greeting })))).text)
+    const id = idIn(
+      (await page.send(inWrite(opens({ inForm: [line(ada)], message: greeting })))).text,
+    )
     said.length = 0
     const change = JSON.stringify({ streamToken: 'MA==', writes: batch.slice(0, 1) })
     const form = new URLSearchParams({ count: '1', ofs: '1', req0___data__: change })
@@ -166,7 +168,10 @@ describe("the pages of a scan at the lab's Firestore", () => {
     assert.deepEqual(said, ['waits kc_signed/a 1'])
     for (let seen = 0; said.length === 1;) {
       const { text } = await page.send(inWrite(waits(id, seen)))
-      seen = Math.max(seen, ...[...text.matchAll(/\[(\d+),\[/g)].map(([, number]) => Number(number)))
+      seen = Math.max(
+        seen,
+        ...[...text.matchAll(/\[(\d+),\[/g)].map(([, number]) => Number(number)),
+      )
       await new Promise(done => setImmediate(done))
     }
     assert.equal(said.at(-1), 'over')
@@ -317,6 +322,26 @@ describe("the pages of a scan at the lab's Firestore", () => {
     assert.equal(told.length, changes.length, 'a change of another site is none of the app')
     for (const [i, [what]] of changes.entries()) assert.match(told[i] ?? '', change(what))
     t.diagnostic(`${count} requests refused`)
+
+    // A change that is refused for its token, or for a password in it, is one that the scan hears of too.
+    told.length = 0
+    const secret = {
+      writes: [{ update: { name: NOTE, fields: { t: { stringValue: password } } } }],
+    }
+    const both = [
+      post(`${DOCUMENTS}:commit`, writes, bearer(bob)),
+      post(`${DOCUMENTS}:commit`, secret, bearer(ada)),
+    ]
+    for (const asked of both) assert.equal((await send(asked)).status, 0)
+    assert.deepEqual(
+      told.map(
+        reason =>
+          /^Kovo did not send a change .* in Firestore: (it had|the token)/.exec(reason)?.[1],
+      ),
+      ['the token', 'it had'],
+    )
+    assert.ok(!told.some(reason => reason.includes(password)))
+    assert.equal(arrived.length, before)
 
     // Without an account there is no token that a page may come with.
     const visitor = pages([])

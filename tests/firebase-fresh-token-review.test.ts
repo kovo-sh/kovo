@@ -165,7 +165,11 @@ describe('whose renewal token it is', () => {
     lab.came.length = 0
     const others: readonly FirebaseBrowser[] = [
       SIGN_IN_BROWSER,
-      { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password: BOB.password, account: BOB.email }) },
+      {
+        kind: 'sign_in',
+        turns: OUTSIDE_SCAN,
+        typed: () => ({ password: BOB.password, account: BOB.email }),
+      },
       scanBrowser(() => [ADA.password]),
       { kind: 'no_account' },
     ]

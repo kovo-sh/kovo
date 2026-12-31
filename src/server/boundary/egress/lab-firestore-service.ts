@@ -80,7 +80,7 @@ import {
   type PageMessage,
   type WrongWords,
 } from './lab-firestore-listening.ts'
-import type { AskedChange, WhyNoTurn } from './lab-firestore-turns.ts'
+import { whyNoTurn, type AskedChange, type WhyNoTurn } from './lab-firestore-turns.ts'
 
 type PlainRead = 'get' | 'list' | 'runQuery' | 'batchGet' | 'runAggregationQuery'
 type ChannelKind = 'Listen' | 'Write'
@@ -123,25 +123,6 @@ const NO_FAULT = 'and that is no fault of the app'
 const unknownInScan = (what: string): string =>
   `Kovo lets a page change documents in Firestore during a scan, and this was a change that it does not know (${what}): it was not ` +
   `sent, ${NO_FAULT}`
-
-function whyNoTurn(why: WhyNoTurn): string {
-  switch (why) {
-    case 'no_address':
-      return 'the project has no address at which a scan asks for this data'
-    case 'visit':
-      return 'this visit does not allow it'
-    case 'not_allowed':
-      return "the scan may not make it at the address of the lab's Firestore"
-    case 'shared_account':
-      return 'it is about an account that every test of the scan uses'
-    case 'no_turn':
-      return 'a test of the scan held the data for too long'
-    case 'over':
-      return 'the page was closed before that'
-    default:
-      return assertNever(why)
-  }
-}
 
 function refusedIn(browser: AskingBrowser, { kind, what }: Never): Refusal {
   const isScan = browser === 'scan'
@@ -204,7 +185,13 @@ function askOf(method: string, { pathname, searchParams }: URL): FirestoreAsk | 
   const below = [project, database, ...ids]
   const plain = (name: PlainRead) => ({ kind: 'plain', name, below }) as const
   const change = (name: PlainChange['name']) =>
-    ({ kind: 'change', name, below, ids, database: `projects/${project}/databases/${database}` }) as const
+    ({
+      kind: 'change',
+      name,
+      below,
+      ids,
+      database: `projects/${project}/databases/${database}`,
+    }) as const
   switch (method) {
     case 'GET':
       if (ids.length === 0) return UNKNOWN
@@ -407,6 +394,8 @@ export class LabFirestoreCustody implements FirestoreListening {
   readonly #changing = new Set<FirestoreCall>()
   /** The waits for news that left and have no answer yet. */
   readonly #waiting = new Set<FirestoreCall>()
+  /** The refusals that the scan was told of in words of their own. */
+  readonly #told = new WeakSet<Refusal>()
   /** One of the changes left, and nobody will ever hear what became of it. */
   #lost = false
   /** `closing`: no new change leaves, and each that was on its way still does. `over`: nothing changes any more. */
@@ -420,7 +409,7 @@ export class LabFirestoreCustody implements FirestoreListening {
 
   /** Whether a request may leave, and as what. It changes nothing. `hidden`: whether a text holds a secret. */
   admit(
-    { method, url, headers, body }: FirestoreRequest,
+    request: FirestoreRequest,
     hidden: (text: string) => boolean,
     asking: Asking,
   ): FirestoreAdmission {
@@ -429,10 +418,32 @@ export class LabFirestoreCustody implements FirestoreListening {
       return refuse(
         "only a page that Kovo signs in with and the app's pages in a scan read at the lab's Firestore",
       )
-    const { kind } = browser
-    const lines = Object.entries(headers)
+    const lines = Object.entries(request.headers)
     if (browser.kind === 'scan' && !originOf(lines).some(([, origin]) => browser.isApp(origin)))
       return refuse(OTHER_SITE)
+    const admission = this.#read(browser.kind, request, hidden, asking)
+    if (admission.kind === 'admitted' || this.#told.has(admission)) return admission
+    const ask = askOf(request.method, request.url)
+    if (!isNever(ask) && changeIn(ask) !== null) this.changeHeldBack(admission.reason)
+    return admission
+  }
+
+  /** Tells the scan of a change of the app's page that does not leave, for a reason that would stop a read too. */
+  changeHeldBack(reason: string): void {
+    if (this.#browser.kind === 'scan')
+      this.#browser.onHeldBack(
+        `Kovo did not send a change that the page wanted to make in Firestore: ${reason}`,
+      )
+  }
+
+  /** {@link admit} for a browser and a page that may ask at all. */
+  #read(
+    kind: AskingBrowser,
+    { method, url, headers, body }: FirestoreRequest,
+    hidden: (text: string) => boolean,
+    asking: Asking,
+  ): FirestoreAdmission {
+    const lines = Object.entries(headers)
     const ask = askedBy(kind, askOf(method, url))
     if (isNever(ask)) return this.#never(ask)
     if (changeIn(ask) !== null && !this.#mayChange(asking))
@@ -502,12 +513,15 @@ export class LabFirestoreCustody implements FirestoreListening {
   notBegun(told: string, why: WhyNoTurn): Refusal {
     const browser = this.#browser
     if (browser.kind !== 'scan')
-      return refuse(`${whyNoTurn(why)}, so the change${told} was not sent; the page may be waiting for it`)
+      return refuse(
+        `${whyNoTurn(why)}, so the change${told} was not sent; the page may be waiting for it`,
+      )
     const refusal = refuse(
       `Kovo did not send a change that the page wanted to make${told} in Firestore: ${whyNoTurn(why)}. A button that ` +
         `makes it does nothing here, ${NO_FAULT}`,
     )
     browser.onHeldBack(refusal.reason)
+    this.#told.add(refusal)
     return refusal
   }
 
@@ -515,7 +529,10 @@ export class LabFirestoreCustody implements FirestoreListening {
   #never(never: Never): Refusal {
     const browser = this.#browser
     const refusal = refusedIn(browser.kind === 'scan' ? 'scan' : 'sign_in', never)
-    if (browser.kind === 'scan' && never.kind === 'other_change') browser.onHeldBack(refusal.reason)
+    if (browser.kind === 'scan' && never.kind === 'other_change') {
+      browser.onHeldBack(refusal.reason)
+      this.#told.add(refusal)
+    }
     return refusal
   }
 
@@ -763,7 +780,9 @@ function plainCall(
     if (why !== null) return why
   }
   const change =
-    ask.kind === 'change' ? knownChange(readPlainChange(ask, url.searchParams, asked, hidden)) : null
+    ask.kind === 'change'
+      ? knownChange(readPlainChange(ask, url.searchParams, asked, hidden))
+      : null
   if (change !== null && 'kind' in change) return change
   const search = String(withBlock(query, '$httpHeaders', null))
   const address = search === '' ? '' : `?${search}`

@@ -3,6 +3,7 @@
  * data, and is marked for as long as it may be made. Who waits and marks, and at which address: `boundary/browser/lab-data-turns.ts`.
  * When the turn of a change begins and ends: `lab-vendor-route.ts`.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 
 /** Whatever form it came in, the one `commit` that makes the same change. */
 export interface AskedChange {
@@ -26,6 +27,26 @@ export type WhyNoTurn =
   | 'shared_account'
   | 'no_turn'
   | 'over'
+
+/** The same in words, as the end of a sentence. */
+export function whyNoTurn(why: WhyNoTurn): string {
+  switch (why) {
+    case 'no_address':
+      return 'the project has no address at which a scan asks for this data'
+    case 'visit':
+      return 'this visit does not allow it'
+    case 'not_allowed':
+      return "the scan may not make it at the address of the lab's Firestore"
+    case 'shared_account':
+      return 'it is about an account that every test of the scan uses'
+    case 'no_turn':
+      return 'a test of the scan held the data for too long'
+    case 'over':
+      return 'the page was closed before that'
+    default:
+      return assertNever(why)
+  }
+}
 
 export type ChangeTurn =
   | { readonly kind: 'refused'; readonly why: WhyNoTurn }

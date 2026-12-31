@@ -787,7 +787,10 @@ describe('a page of a scan', () => {
     await noneArrives(page, arrived, { goodbye: goodbye(theirs), wait: hears(theirs) })
     assert.deepEqual(changed(), [])
     for (const reason of told)
-      assert.ok(!reason.replace(' in kc_signed ', ' ').includes('kc_') && !reason.includes('ada'), reason)
+      assert.ok(
+        !reason.replace(' in kc_signed ', ' ').includes('kc_') && !reason.includes('ada'),
+        reason,
+      )
     assert.equal((await page.send(get(`${HOST}/v1/${NOTE}`, bearer(token)))).status, 200)
   })
 

@@ -86,7 +86,11 @@ export const idIn = (opening: string): string =>
   /"c","([^"]+)"/.exec(opening)?.[1] ?? assert.fail(opening)
 
 const SIGNS_ADA_IN: FirebaseBrowser = {
-  ...{ kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => ({ password: ADA.password, account: ADA.email }) },
+  ...{
+    kind: 'sign_in',
+    turns: OUTSIDE_SCAN,
+    typed: () => ({ password: ADA.password, account: ADA.email }),
+  },
 }
 
 export async function startLab(t: TestContext) {
