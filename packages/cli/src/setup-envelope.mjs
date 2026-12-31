@@ -3,13 +3,14 @@ import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
 import { WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
-import { withModelKey } from './model-key-state.mjs'
+import { nameKeyTurn, withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
 import { isNewOverview, overviewLines, setupOverview } from './setup-overview.mjs'
 import { isReadByPerson, personFix, personText } from './setup-person.mjs'
 import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
 import { CHAT_MARKS, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
+import { answersWith, keepTold } from './told.mjs'
 
 /**
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
@@ -87,6 +88,8 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const home = resolveHome(ctx, flags.dir)
     const { message: said, ...key } = withModelKey(ctx, home, message, flags.json ? 'agent' : 'person')
     const text = withShowFirst(said)
+    // What the user reads in their own terminal, the agent has not heard.
+    if (flags.json && key.modelKey.kind !== 'unknown') nameKeyTurn(ctx, home, text)
     const all = { ...data, ...key }
     // `kovo status --url` is about a server, and an answer with a run about a scan; setup has its own display for a person, and a
     // person's wait says one sentence.
@@ -106,9 +109,17 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const above = overviewLines(overview, { now: ctx.now(), ...view })
     return emitOnboarding(ctx, flags, command, started, status, text, all, fixes, warnings, above)
   }
+  const code = await answered(emit, run, error => answersWith(ctx, error))
+  await keepTold(ctx)
+  return code
+}
+
+/** The answer of `run`, else that its error is. @param {(error: any) => void} onError */
+async function answered(emit, run, onError) {
   try {
     return await run(emit)
   } catch (error) {
+    onError(error)
     if (error?.status === 'needs_human') {
       const fixes = error.remediation.map(fix => remediation(fix.message, fix.command))
       return emit('needs_human', redactText(error.message, { max: Number.POSITIVE_INFINITY }), {}, fixes)

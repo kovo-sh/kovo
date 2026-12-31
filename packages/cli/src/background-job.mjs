@@ -20,6 +20,7 @@ import { runDir } from './openrouter-signin.mjs'
 import { MUST_LAND_MS, readPrivateFile, retryWhileOpen, writePrivateFile } from './private-file.mjs'
 import { HOST_PROCESSES, identityOf, isSameProcess } from './process-identity.mjs'
 import { acquireLockFile, lockRecord } from './setup-lock.mjs'
+import { nameEnd } from './told.mjs'
 
 export const JOB_SCHEMA = 'kovo.job/v1'
 /** How long the call that starts a job waits on it before reporting progress (agent tool calls time out at ~2 min). */
@@ -42,8 +43,8 @@ export const JOB_POLL_MS = 500
  *   record an older CLI wrote
  * @typedef {JobOwner & { kind: 'running', progress: JobProgress, read?: true }} RunningRecord
  * @typedef {JobOwner & { kind: 'finished', result: JobResult, finishedAt?: number, read?: true }} FinishedRecord `finishedAt`: absent in
- *   one that an older Kovo wrote, and for a job that did not run to its end. `read`: the user already knows
- *   this end ({@link markRead}); a record without it is unread. A `running` record has it only once its job crashed,
+ *   one that an older Kovo wrote, and for a job that did not run to its end. `read`: a command has given this end in full
+ *   ({@link markRead}), so the next one need not; a record without it is unread. A `running` record has it only once its job crashed,
  *   and what that job was starting still has to come back
  * @typedef {RunningRecord | FinishedRecord} JobRecord
  * @typedef {{ kind: 'absent' } | { kind: 'running', record: RunningRecord } | { kind: 'crashed', record: RunningRecord }
@@ -206,19 +207,24 @@ export function takeOutdatedReady(home, name, now) {
 
 /** @typedef {(end: Exclude<JobPoll, { kind: 'running' }>) => boolean} EndTest which ends of a job a caller means */
 
+/** This very end of job `name`, for `told.mjs`. @param {string} name @param {JobRecord} record @returns {import('./told.mjs').End} */
+export const endOf = (name, { kind, pid, startedAt }) => ({ thing: `job:${name}`, mark: `${kind} ${pid} ${startedAt}` })
+
 /**
- * The caller has told the user the end of job `name`, if it is one `told` accepts: that end counts as read. The record stays
- * for a reader that polls the job; {@link dropRead} forgets it. Any other end is untouched: nobody has seen it.
- * While another caller holds the claim, that caller is the one taking the end.
- * @param {string} home @param {string} name @param {number} now @param {EndTest} told
+ * The answer of the caller gives the end of job `name` in full, if it is one `which` accepts: that end counts as read, and as told once
+ * the answer is out. The record stays for a reader that polls the job; {@link dropRead} forgets it. Any other end is untouched: nobody
+ * has seen it. While another caller holds the claim, that caller is the one taking the end.
+ * @param {{ now: () => number } & import('./told.mjs').Names} ctx @param {string} home @param {string} name @param {EndTest} which
  */
-export function markRead(home, name, now, told) {
-  const release = claim(home, name, now)
+export function markRead(ctx, home, name, which) {
+  const release = claim(home, name, ctx.now())
   if (release === null) return
   try {
     const view = viewJob(home, name)
-    if ((view.kind === 'finished' || view.kind === 'crashed') && told(jobEnd(view)))
+    if ((view.kind === 'finished' || view.kind === 'crashed') && which(jobEnd(view))) {
       publishJob(home, name, { ...view.record, read: true })
+      nameEnd(ctx, home, endOf(name, view.record))
+    }
   } finally {
     release()
   }
@@ -354,11 +360,15 @@ function jobNames(home) {
 /** The jobs at work now. @param {string} home @param {number} now @returns {string[]} */
 export const runningJobs = (home, now) => jobNames(home).filter(name => viewJob(home, name).kind === 'running')
 
-/** The jobs that have ended without anybody having read how. @param {string} home @param {number} now @returns {string[]} */
-export const unreadJobs = (home, now) =>
-  jobNames(home).filter(name => {
+/**
+ * The jobs that have ended, and how. @param {string} home
+ * @returns {{ name: string, end: import('./told.mjs').End, poll: Exclude<JobPoll, { kind: 'running' }>, isRead: boolean }[]}
+ */
+export const endedJobs = home =>
+  jobNames(home).flatMap(name => {
     const view = viewJob(home, name)
-    return (view.kind === 'finished' || view.kind === 'crashed') && view.record.read !== true
+    if (view.kind !== 'finished' && view.kind !== 'crashed') return []
+    return [{ name, end: endOf(name, view.record), poll: jobEnd(view), isRead: view.record.read === true }]
   })
 
 /** How often {@link endJob} re-checks that the job process is gone. */

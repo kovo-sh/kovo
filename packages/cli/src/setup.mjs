@@ -65,6 +65,7 @@ import {
   windowOutput,
   withChat,
 } from './setup-windows.mjs'
+import { goesOnAfterUser } from './user-steps.mjs'
 import {
   asksToSignIn, nextCallFlags, otherWays, personText, setUpByPerson, SIGN_IN_ENDED, signInOver, waitsForSignIn,
 } from './setup-person.mjs'
@@ -444,6 +445,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
     state = { ...state, restart: { ...state.restart, choice: 'later' } }
     saveSetupState(home, state)
   }
+  goesOnAfterUser(ctx, home, state)
   state = chatIsBack(home, surface, state)
   dropShownFailures(home, state, ctx.now())
   // A revival that runs a step's job shows that step, like the step machine below does.

@@ -2,21 +2,23 @@
 // carries it (`setup-envelope.mjs`), so an agent sees at once that a key arrived, also while Kovo itself cannot run yet.
 import { existsSync } from 'node:fs'
 import { keyLineGivenAt } from './key-line.mjs'
-import { listenerFailure, pendingKeyFile, signInNow } from './openrouter-signin.mjs'
-import { activeSetupRun } from './setup-lock.mjs'
-import { isPassed, loadSetupState } from './setup-state.mjs'
+import { listenerFailure, pendingKeyFile, signInNow, signInStatePath } from './openrouter-signin.mjs'
+import { activeSetupRun, mtimeOrNull } from './setup-lock.mjs'
+import { isPassed, loadSetupState, setupStatePath } from './setup-state.mjs'
 import { settleSkippedSignIn, signInFailureMessage } from './signin-failure.mjs'
+import { nameEnd, toldMark } from './told.mjs'
 import { assertNever, CliError } from './util.mjs'
 
 /**
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
+ * @typedef {import('./told.mjs').End} End
  * @typedef {{ kind: 'missing' } | { kind: 'waiting' } | { kind: 'received' } | { kind: 'saved' } | { kind: 'skipped' }
  *   | { kind: 'earlier_install' } | { kind: 'refused', failure: SignInFailure } | { kind: 'unknown' }} ModelKeyState
  *   `waiting`: a sign-in link is open; `received`: OpenRouter accepted the key, and Kovo keeps it until its server can save it;
  *   `earlier_install`: the kept data of an earlier install has one, which setup looks for once Kovo runs; `refused`: the last key
  *   given did not get into Kovo, and `failure` says where and why; `unknown`: the setup state cannot be read
- * @typedef {{ kind: 'waiting' } | { kind: 'received' } | { kind: 'saved' } | { kind: 'failed', failure: SignInFailure }
+ * @typedef {{ kind: 'waiting' } | { kind: 'received' | 'saved', end: End } | { kind: 'failed', failure: SignInFailure, end: End }
  *   | { kind: 'nothing' }} KeyTurn whose turn it is with the key. `waiting`: the user's (a link is open, or they were given the line for
  *   a typed key), or a setup is taking the key; `failed`: refused, cancelled, or the link has ended; `nothing`: no key is
  *   asked for
@@ -24,6 +26,9 @@ import { assertNever, CliError } from './util.mjs'
 
 /** The sentence that goes with `received`, in the terminal and for an agent. */
 export const KEY_RECEIVED = 'Your OpenRouter key was received; Kovo saves it as soon as it runs.'
+
+/** The key, as `told.mjs` knows it. */
+export const MODEL_KEY = 'model_key'
 
 /** The stages at which there was a key. Before them only a sign-in ended, so the key is still missing. */
 const KEY_STAGES = Object.freeze(['key_input', 'key_check', 'key_save'])
@@ -64,6 +69,22 @@ export function modelKeyState(ctx, home) {
   return { kind: state.keptKey === undefined ? 'missing' : 'earlier_install' }
 }
 
+/** @param {string} kind @param {string | number | null} at when @returns {End} */
+const keyEnd = (kind, at) => ({ thing: MODEL_KEY, mark: `${kind} ${at}` })
+
+/**
+ * An answer to the agent, with `text`, says where the key stands. That none is there yet is told as well: only an agent that has heard of
+ * the key hears that it is saved.
+ * @param {{ now: () => number } & import('./told.mjs').Names} ctx @param {string} home @param {string} text
+ */
+export function nameKeyTurn(ctx, home, text) {
+  const turn = keyTurn(ctx, home, false)
+  if (turn.kind === 'waiting' || turn.kind === 'nothing') {
+    // Before setup has begun nobody asks for one, and a look at it leaves no file behind.
+    if (existsSync(setupStatePath(home)) && toldMark(home, MODEL_KEY) === null) nameEnd(ctx, home, { thing: MODEL_KEY, mark: 'open' })
+  } else if (turn.kind !== 'failed' || text.includes(turn.failure.reason)) nameEnd(ctx, home, turn.end)
+}
+
 /**
  * Whose turn it is with the key, for `kovo wait` and for an answer that could name it.
  * @param {{ now: () => number }} ctx @param {string} home
@@ -74,19 +95,27 @@ export function keyTurn(ctx, home, waited) {
   const { steps: { model_key: step } } = loadSetupState(home, ctx.now())
   const key = modelKeyState(ctx, home)
   // The setup that took it goes on for some seconds, and no other one can start before that.
-  if (key.kind === 'received') return { kind: activeSetupRun(home) === null ? 'received' : 'waiting' }
+  if (key.kind === 'received') {
+    if (activeSetupRun(home) !== null) return { kind: 'waiting' }
+    return { kind: 'received', end: keyEnd('received', mtimeOrNull(pendingKeyFile(home))) }
+  }
   const signIn = signInNow(home, ctx.now())
   // Of a new sign-in after the step has passed, too: the key of before still counts then.
   const ended = signIn && listenerFailure(signIn)
-  if (ended) return { kind: 'failed', failure: ended }
+  if (ended) return { kind: 'failed', failure: ended, end: keyEnd('failed', ended.at) }
   // Whatever the step says: it may not be next yet, or have passed. One that passed after the line was given has settled it.
   const passedAt = step.status === 'done' || step.status === 'skipped' ? Date.parse(step.at) : 0
   const line = keyLineGivenAt(home)
   if (line !== null && line >= passedAt) return { kind: 'waiting' }
   // A key was refused since setup last asked: setup asks again. Its `needs_human` is newer than the refusal.
-  if (key.kind === 'refused' && step.status !== 'needs_human') return { kind: 'failed', failure: key.failure }
+  if (key.kind === 'refused' && step.status !== 'needs_human')
+    return { kind: 'failed', failure: key.failure, end: keyEnd('failed', key.failure.at) }
   if (signIn?.kind === 'waiting') return { kind: 'waiting' }
-  if (key.kind === 'saved') return { kind: 'saved' }
+  if (key.kind === 'saved') {
+    // The browser sign-in has saved it, and no setup has taken that up yet.
+    const isBySignIn = signIn?.kind === 'saved'
+    return { kind: 'saved', end: keyEnd('saved', isBySignIn ? mtimeOrNull(signInStatePath(home)) : passedAt) }
+  }
   return { kind: waited && activeSetupRun(home) !== null ? 'waiting' : 'nothing' }
 }
 

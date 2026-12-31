@@ -37,7 +37,7 @@ import { assertNever, CliError, isQuestion } from './util.mjs'
 /**
  * @typedef {import('./app-folder.mjs').Folder} Folder
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
- * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string }} Ctx
+ * @typedef {{ now: () => number, sleep: (ms: number) => Promise<void>, platform: string } & import('./told.mjs').Names} Ctx
  * @typedef {{ project: string, repo: string, at: Folder, way: Folder[] }} Lab `way`: every folder on the way to it
  * @typedef {'apart' | 'same' | 'inside' | 'around'} Lies
  * @typedef {import('./lab-folders.mjs').SameApp} SameApp
@@ -289,7 +289,7 @@ export async function labsLeftOffWarnings(ctx, engineOf, home) {
     return [{ code, message: `Kovo could not check which labs run: ${reasonOf(error)}.` }]
   }
   return failed.filter(({ lab }) => stands.get(lab.project)?.kind === 'rests').map(({ lab: { project, repo }, why }) => {
-    markRead(home, labJobOf(project), ctx.now(), end => end.kind === 'finished')
+    markRead(ctx, home, labJobOf(project), end => end.kind === 'finished')
     const command = namedLabBoot(ctx, repo, labFileOf(home, repo))
     return { code, message: `Kovo could not bring back the lab of ${repo}, which stays off until it is started with \`${command}\`: ${why}` }
   })

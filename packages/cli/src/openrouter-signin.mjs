@@ -54,7 +54,7 @@ const LISTENER_START_MS = 10_000
 
 /** `<kovoHome>/run`: pid, lock and progress files of background Kovo processes. */
 export const runDir = home => join(home, 'run')
-const statePath = home => join(runDir(home), STATE_FILE)
+export const signInStatePath = home => join(runDir(home), STATE_FILE)
 const pidPath = home => join(runDir(home), PID_FILE)
 /**
  * The one accepted key that waits here until the Kovo server can save it: DPAPI-encrypted on Windows, elsewhere a file only the
@@ -90,14 +90,14 @@ export function isPidAlive(pid) {
 
 function writeState(home, state) {
   mkdirSync(runDir(home), { recursive: true, mode: 0o700 })
-  writePrivateFile(statePath(home), `${JSON.stringify(state)}\n`)
+  writePrivateFile(signInStatePath(home), `${JSON.stringify(state)}\n`)
 }
 
 /** @returns {ListenerState | null} */
 export function readSignInState(home) {
   let parsed
   try {
-    parsed = JSON.parse(readPrivateFile(statePath(home)))
+    parsed = JSON.parse(readPrivateFile(signInStatePath(home)))
   } catch {
     return null
   }
@@ -155,7 +155,7 @@ export function stopSignInListener(home, port = osProcessPort) {
       // Already gone between the liveness check and the signal.
     }
   }
-  rmSync(statePath(home), { force: true })
+  rmSync(signInStatePath(home), { force: true })
   rmSync(pidPath(home), { force: true })
   forgetKeyLine(home)
 }
