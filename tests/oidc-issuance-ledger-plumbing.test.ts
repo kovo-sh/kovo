@@ -229,7 +229,7 @@ function settleBoth(planeCaptures: ProvePlaneCapturePort): string[] {
     probe,
   }
   const custody = { probeJwsSha256: null, servedJwsDigests: [] }
-  const jwt = settleJwtOauthBypassCausal(core, state, arms, custody, 'alg_none')
+  const jwt = settleJwtOauthBypassCausal(core, state, arms, custody)
   assert.deepEqual(jwt, { kind: 'unarmed', reason: 'header_name_repeated' })
   return counters.filter(c => c.includes('.idp_issuance.'))
 }

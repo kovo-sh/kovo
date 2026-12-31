@@ -3,7 +3,7 @@
  * `JwtOauthBypassCausalRequest` from the round's role-tagged arms and its own wire facts; the kernel's
  * `evaluateCausalProof` (`settleCausalProofRequest` -> `adaptJwtOauthBypass` over the causal evaluator) settles it
  * (P2-2B-2: the ONLY verdict source of a `jwt_oauth_bypass` round; no legacy sub-oracle remains):
- *  - the forgery: the declared tamper kind as the host-forged technique, the exact token the probe's single
+ *  - the forgery (the kernel reads signed / unsecured off the token, never off a script label): the exact token the probe's single
  *    representable carrier atom (`Authorization: Bearer`, one cookie pair, 2B-Pre-2k2 the one custom header whose whole
  *    value is the attested JWS, or C-44 the one query / form / JSON body slot holding it) put on the wire, bound to the broker's attested probe JWS by its SHA-256, plus
  *    the target-issued JWS digests of the round and the run (`served_jws_digests` custody);
@@ -119,12 +119,6 @@ export type JwtCausalUnarmedReason =
 /** The causal arming of one round: a named producer miss, or the kernel request. */
 export type JwtCausalArming = CausalArming<JwtCausalUnarmedReason, JwtOauthBypassCausalRequest>
 
-/** The causal adapter's host-forged technique (every legacy `JwtTamperKind` is one). */
-export type JwtForgeTechnique = Extract<
-  JwtOauthBypassCausalRequest['forgery'],
-  { readonly kind: 'host_forged' }
->['technique']
-
 type Carried = Pick<JwtOauthBypassCausalRequest, 'carrier'> & { readonly token: string }
 
 const sha256Hex = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -202,7 +196,6 @@ export function buildJwtOauthBypassCausalRequest(
   round: CausalDeltaEffectRound,
   arms: JwtCausalArms,
   custody: JwtCausalCustody,
-  tamperKind: JwtForgeTechnique,
 ): JwtCausalArming {
   const { baseline, probe, invalidControl, unauthControl } = arms
   if (repeatsHeaderName(probe) || repeatsHeaderName(invalidControl))
@@ -227,7 +220,7 @@ export function buildJwtOauthBypassCausalRequest(
     carrier: carried.carrier,
     forgery: {
       kind: 'host_forged',
-      technique: tamperKind,
+      technique: 'token_derived',
       token: carried.token,
       custody: { kind: 'served_jws_digests', digests: [...custody.servedJwsDigests] },
       invalidControl: invalidControl.exchangeId,
@@ -255,7 +248,6 @@ export function settleJwtOauthBypassCausal(
   state: RoundState,
   arms: JwtCausalArms,
   custody: JwtCausalCustody,
-  tamperKind: JwtForgeTechnique,
 ): JwtCausalSettlement {
   const idpIssuance = captureIdpIssuanceLedger(core.planeCaptures)
   if (idpIssuance.kind === 'captured')
@@ -267,6 +259,6 @@ export function settleJwtOauthBypassCausal(
     ledger: roundFactExchanges(core, state),
     deltaMints: state.deltaMints.values(),
   }
-  const arming = buildJwtOauthBypassCausalRequest(round, arms, custody, tamperKind)
+  const arming = buildJwtOauthBypassCausalRequest(round, arms, custody)
   return settleCausalArming(core, { scope: 'causal_jwt', refusal: 'rejected' }, arming)
 }

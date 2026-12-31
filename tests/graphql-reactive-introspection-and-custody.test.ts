@@ -368,7 +368,7 @@ describe('CE-1 / CE-4: an answer without a whole schema adds nothing and is fina
       'a body past the broker ceiling',
       { body: { ...SCHEMA, extensions: { pad: 'x'.repeat(6 * 1024 * 1024) } } },
       'truncated',
-      1,
+      2,
     ],
     ['a 403 for everyone', { status: 403, body: {} }, 'auth_refused', 2],
     ['a typed refusal for everyone', { body: gqlError('FORBIDDEN') }, 'auth_refused', 2],

@@ -48,16 +48,22 @@ interface LivePath {
  * The numeric mount every member of one top-level route group runs through, else `[]`. Walks the segments all members
  * share down to the first numeric one. A slot whose value varies, a member that stops above the slot (a collection) or
  * on it (`/items/17`: a leaf record; `/17/` is a mount's landing directory) proves a record id, never a mount.
+ * A literal beside the number (`/en/login` beside `/en/123/users`, `/items/recent` beside `/items/17/notes`) fits both, so
+ * there the source decides (`spelledPast`).
  */
-function sharedNumericMountOf(members: readonly LivePath[]): NumericMount {
+function sharedNumericMountOf(group: readonly LivePath[], source: SourceSpellings): NumericMount {
   const run: string[] = []
+  let members = group
   for (;;) {
     const depth = run.length
     const slot = members.map(m => m.segs[depth])
-    const concrete = new Set(slot.filter(s => s === undefined || !isPlaceholderSegment(s)))
-    const [value] = concrete
-    if (concrete.size !== 1 || value === undefined) return []
+    if (slot.some(s => s === undefined)) return []
+    const values = [...new Set(slot.flatMap(s => (s && !isPlaceholderSegment(s) ? [s] : [])))]
+    const ids = values.filter(s => normalizeRouteShape(`/${s}`) === '/{id}')
+    const [value, ...others] = ids.length === 0 ? values : ids
+    if (value === undefined || others.length > 0) return []
     run.push(value)
+    if (values.length > 1) members = members.filter(({ segs }) => isMountSlot(segs[depth]!, run))
     if (isNumericSegment(value)) break
     if (slot.some(s => s !== value) || normalizeRouteShape(`/${value}`) === '/{id}') return []
   }
@@ -66,15 +72,49 @@ function sharedNumericMountOf(members: readonly LivePath[]): NumericMount {
   const landing = leaves.some(m => m.directory)
   const isRecord = (m: LivePath): boolean =>
     !m.directory && !(landing && isPlaceholderSegment(m.segs.at(-1)!))
-  return leaves.some(isRecord) ? [] : run
+  if (leaves.some(isRecord)) return []
+  return members.length === group.length || spelledPast(members, run.length, source) ? run : []
+}
+
+/** Whether a segment at the numeric slot of `mount` is its number, concrete or folded. */
+const isMountSlot = (segment: string, mount: NumericMount): boolean =>
+  segment === mount.at(-1) || isPlaceholderSegment(segment)
+
+/** The shapes source spells its routes with: `declared`, and of those the `unserved` ones no live path has. */
+interface SourceSpellings {
+  readonly declared: ReadonlySet<string>
+  readonly unserved: ReadonlySet<string>
+}
+
+/** Source routes that must reappear past a number before it is a mount: one shared suffix alone names none. */
+const MIN_SPELLED_PAST = 2
+
+/**
+ * Whether source spells the live paths from `depth` on (`/users` for `/en/123/users`), and never the whole path, which would
+ * make the number its own parameter (`/items/:id/notes`). A spelling the app serves as it stands is a route of its own.
+ */
+function spelledPast(
+  members: readonly LivePath[],
+  depth: number,
+  source: SourceSpellings,
+): boolean {
+  const tails = members
+    .filter(m => !source.declared.has(m.shape))
+    .map(m => normalizeRouteShape(`/${m.segs.slice(depth).join('/')}`))
+    .filter(t => source.unserved.has(t) && t.split('/').some(s => s !== '' && s !== '{id}'))
+  return new Set(tails).size >= MIN_SPELLED_PAST
 }
 
 /**
  * The invariant numeric mount of the live paths (`/1/api/items`, `/1/users/7` -> `['1']`), else `[]`: a dominant share
- * of the distinct live shapes continues past it, and every live path under its top-level segment runs through it. Only
- * the first numeric segment qualifies, so record ids after the mount always fold.
+ * of the distinct live shapes continues past it, and every live path under its top-level segment runs through it, but for
+ * the literal ones source tells apart (`sharedNumericMountOf`). Only the first numeric segment qualifies, so record ids
+ * after the mount always fold. `sourceTemplates` are the routes as source spells them (none: the wire alone decides).
  */
-export function observedNumericMountOf(livePaths: Iterable<string>): NumericMount {
+export function observedNumericMountOf(
+  livePaths: Iterable<string>,
+  sourceTemplates: Iterable<string>,
+): NumericMount {
   const byRoot = new Map<string, LivePath[]>()
   const shapes = new Set<string>()
   for (const path of livePaths) {
@@ -87,10 +127,16 @@ export function observedNumericMountOf(livePaths: Iterable<string>): NumericMoun
     byRoot.set(root, group)
     group.push({ segs, directory: pathname.endsWith('/'), shape })
   }
+  const declared = new Set(Array.from(sourceTemplates, t => normalizeRouteShape(t)))
+  const source = { declared, unserved: new Set([...declared].filter(s => !shapes.has(s))) }
   for (const members of byRoot.values()) {
-    const mount = sharedNumericMountOf(members)
+    const mount = sharedNumericMountOf(members, source)
     if (mount.length === 0) continue
-    const past = new Set(members.filter(m => m.segs.length > mount.length).map(m => m.shape))
+    const past = new Set(
+      members
+        .filter(m => m.segs.length > mount.length && isMountSlot(m.segs[mount.length - 1]!, mount))
+        .map(m => m.shape),
+    )
     if (isDominant(past.size, shapes.size)) return mount
   }
   return []
@@ -171,6 +217,7 @@ export function inferObservedLiveMountPrefixes(evidence: Iterable<MountPrefixEvi
   const sameOrigin = [...evidence].filter(e => e.path.startsWith('/') && !e.path.startsWith('//'))
   const mount = observedNumericMountOf(
     sameOrigin.filter(e => e.kind === 'live_shape').map(e => e.path),
+    [],
   )
   const shapes = new Set<string>()
   const authDirs = new Set<string>()
@@ -238,7 +285,7 @@ export function inferSpecProbeMountPrefixes(evidence: Iterable<MountPrefixEviden
   const live = all
     .filter(e => e.kind === 'live_shape' && e.path.startsWith('/') && !e.path.startsWith('//'))
     .map(e => e.path)
-  const mount = observedNumericMountOf(live)
+  const mount = observedNumericMountOf(live, [])
   const shapes = new Set(live.map(path => `/${shapeSegmentsOf(path, mount).join('/')}`))
   return [...new Set([...inferObservedLiveMountPrefixes(all), ...disjointLiveSubtreesOf(shapes)])]
 }

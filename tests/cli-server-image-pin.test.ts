@@ -189,7 +189,9 @@ test('exact pin: kovo up runs sha-<7 hex> and accepts a server whose revision is
   )
   assert.equal(r.out.schemaVersion, 'kovo.agent/v1', 'kovo up --json success is one agent envelope')
   assert.equal(r.out.status, 'ok')
-  const inspects = r.calls.filter(c => c.args[0] === 'inspect').map(c => c.args)
+  const inspects = r.calls
+    .filter(c => c.args[0] === 'inspect' && c.args.includes('{{json .Config.Labels}}'))
+    .map(c => c.args)
   assert.deepEqual(inspects, [
     [
       'inspect',

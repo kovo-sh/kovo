@@ -6,20 +6,12 @@
  * cookie atoms: one jar seals one deterministic identity across arms (vulnerable twin confirms), a jar the app rotates
  * mid-round seals a second identity (rejects), and a socket-keyed limiter never lets the spoofed header open a bucket.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { createServer, type RequestListener } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -31,11 +23,8 @@ import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-h
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
-import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('prove-xff-ratelimit-live-egress', after)
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const PATH = '/api/search?q=kovo'
 const LIMIT = 6
@@ -93,49 +82,14 @@ interface LiveRound {
  * Drive one untagged priming hop (the app issues the anonymous jar) and then the six anonymous arms through the real
  * broker on one round-isolated session jar.
  */
-async function liveRound(app: RequestListener): Promise<LiveRound> {
+async function liveRound(t: TestContext, app: RequestListener): Promise<LiveRound> {
   const server = createServer(app)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   try {
-    const grant: Grant = {
-      origin,
-      tier: 3,
-      maxRpsPerOrigin: 300,
-      allowLocalLab: true,
-      canRead: o => o === origin,
-      isStateChangeApproved: () => ({ kind: 'approved' as const }),
-      audit: () => {},
-      personas: new Map(),
-    }
-    const factLog = createHostFactLog()
-    let n = 0
-    const ctx = {
-      host: {
-        runtime: liveHostRuntime,
-        signal: new AbortController().signal,
-        broker: new SealedRunBroker({
-          rejectUnauthorized: false,
-          storage: brokerStore,
-        }),
-        storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-        exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-        trace: { count: () => {} },
-      },
-      run: { id: `run-xff-live-${randomBytes(4).toString('hex')}`, scopeRevision: 1 },
-      assignmentId: 'asg-xff-live',
-      grant,
-      factLog,
-      secrets: createSecretNeedleBuilder().build(),
-      metrics: { terminationReason: 'completed', probesSent: 0 },
-      recordedExchanges: [],
-      exchangeMeta: new Map(),
-      disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-      principalTiers: new Map(),
-      deadlineMs: Date.now() + 60_000,
-      breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    } as unknown as V9EgressCtx
-    const transport = createV9BrokerTransport(ctx)
+    const egress = realEgressContext(realGrant(t, { origins: [origin], maxRpsPerOrigin: 200 }))
+    const { factLog } = egress
+    const transport = createV9BrokerTransport(egress)
     const exchanges: RecordedProveExchange[] = []
     const session = 'xff-anon-round'
     await transport({
@@ -223,8 +177,8 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable twin: every arm carries projected jar cookie atoms + egress, and the kernel confirms', async () => {
-    const { factLog, exchanges, settled } = await liveRound(limiter(true))
+  it('vulnerable twin: every arm carries projected jar cookie atoms + egress, and the kernel confirms', async t => {
+    const { factLog, exchanges, settled } = await liveRound(t, limiter(true))
     for (const e of exchanges) {
       const atoms = factLog.getExchange(e.exchangeId)?.wireAuthCustody?.wireCredentialAtoms ?? []
       assert.deepEqual(atoms.map(a => `${a.carrier}:${a.name}`).sort(), [
@@ -236,15 +190,15 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     assert.equal(settled.confirmed, true, JSON.stringify(settled))
   })
 
-  it('a jar the app rotates mid-round seals a second identity and the kernel rejects', async () => {
+  it('a jar the app rotates mid-round seals a second identity and the kernel rejects', async t => {
     // Hop 1 primes; hop 4 (the third baseline) carries the old jar and receives a rotated anon_sid for hop 5 onwards.
-    const { settled } = await liveRound(limiter(true, 4))
+    const { settled } = await liveRound(t, limiter(true, 4))
     assert.equal(settled.confirmed, false, JSON.stringify(settled))
     assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
   })
 
-  it('clean twin: a socket-keyed limiter never confirms', async () => {
-    const { settled } = await liveRound(limiter(false))
+  it('clean twin: a socket-keyed limiter never confirms', async t => {
+    const { settled } = await liveRound(t, limiter(false))
     assert.equal(settled.confirmed, false, JSON.stringify(settled))
     assert.notEqual(settled.reasonCode, 'xff_arm_unattested', JSON.stringify(settled))
   })

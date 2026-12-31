@@ -14,14 +14,14 @@
  * row belongs in that one call.
  *
  * These rows never block:
- *   - track `recall`: a missed finding is lost recall, no fault of a release. The two fuzzers file their false positives
- *     there too, so those rows count all the same (`isFalsePositive`), and the check says how many others it left out;
+ *   - a row of track `recall` that says `missed_finding`: lost recall is no fault of a release. The check names each one it
+ *     left out. Only the row's own statement counts, never who filed it or its words: a `wrong_confirmation` blocks like
+ *     any other P0, and so does a row that does not say (`defect_not_said`), until `coord-backlog.mts defect` says it;
  *   - follow-up work on findings the ledger already has (`LEDGER_REFS`).
  */
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { FP_INCIDENT_REF_PREFIX } from './c103-recall-fuzzer-triage.mts'
-import { type BacklogItem, readBacklog } from './coord-backlog.mts'
+import { type BacklogItem, DEFECTS, mustSayDefect, readBacklog } from './coord-backlog.mts'
 import { gateGitProbe } from './gate-git.mts'
 import {
   type CloseRecord,
@@ -31,8 +31,6 @@ import {
 } from './post-merge-review-ledger.mts'
 import { type ClosedFinding, resolveCommit } from './post-merge-review-release-scope.mts'
 
-/** The `source` of the rows scripts/post-merge-kernel-fp-fuzz.mts files. */
-export const KERNEL_FP_FUZZ_SOURCE = 'post-merge-kernel-fp-fuzz'
 /** The `ref` of a row whose writer read its P0 from the ledger. */
 const LEDGER_REFS = [
   'post-merge-reviews:',
@@ -43,12 +41,19 @@ const LEDGER_REFS = [
 /** The review id of the findings filed from backlog row `rowId`. */
 const filedReviewId = (rowId: string): string => `backlog-${rowId}`
 
-/** A row of track `recall` that a fuzzer filed for a false positive, not for a missed finding. */
-const isFalsePositive = (row: BacklogItem): boolean =>
-  row.source === KERNEL_FP_FUZZ_SOURCE || row.ref?.startsWith(FP_INCIDENT_REF_PREFIX) === true
+/** A row that says it is lost recall. Outside track `recall` a P0 blocks whatever it says. */
+const isMissedFinding = (row: BacklogItem): boolean =>
+  row.track === 'recall' && row.defect === 'missed_finding'
 
-/** Why a row blocks. `fix_not_in_release` depends on the release, the others hold for every one. */
-type BacklogP0Reason = 'unfinished' | 'no_fix_named' | 'fix_not_in_release'
+/** The command that says which defect row `id` is about. */
+const defectCommand = (id: string, is = DEFECTS.join('|')): string =>
+  `node scripts/coord-backlog.mts defect ${id} --is ${is}`
+
+/**
+ * Why a row blocks. `fix_not_in_release` depends on the release, the others hold for every one. `defect_not_said`: an
+ * unfinished row of track `recall` that may be a missed finding or a wrong confirmation.
+ */
+type BacklogP0Reason = 'unfinished' | 'defect_not_said' | 'no_fix_named' | 'fix_not_in_release'
 
 /** One P0 only the backlog names. */
 export interface BacklogP0 {
@@ -56,6 +61,8 @@ export interface BacklogP0 {
   readonly source: string
   readonly summary: string
   readonly reason: BacklogP0Reason
+  /** The row, done or not, must still say which defect it is: as a missed finding it would not block. */
+  readonly defectUnsaid: boolean
 }
 /** A done row, with the commit it names as its fix. */
 type FixedRow = Omit<BacklogP0, 'reason'> & { readonly fix: string }
@@ -65,40 +72,67 @@ export interface UnfiledBacklogP0s {
   readonly blocking: readonly BacklogP0[]
   /** Block a release without their fix. */
   readonly fixed: readonly FixedRow[]
-  /** Unfinished rows of track `recall` left out as missed findings. */
-  readonly missedFindings: readonly string[]
+  /** Unfinished rows left out because they say `missed_finding`. */
+  readonly missedFindings: readonly Pick<BacklogP0, 'id' | 'summary'>[]
 }
 
 /**
- * The P0 rows of the backlog `file` that no finding of `records` was filed from. A missing file or a bad line throws: it
- * must never read as a backlog without a P0.
+ * The P0 rows of the backlog `file` that no finding of `records` was filed from, missed findings included. A missing file
+ * or a bad line throws: it must never read as a backlog without a P0.
  */
-export function unfiledBacklogP0s(
-  file: string,
-  records: readonly LedgerRecord[],
-): UnfiledBacklogP0s {
+function unfiledRows(file: string, records: readonly LedgerRecord[]): BacklogItem[] {
   if (!existsSync(file))
     throw new UnreadableLedgerError(
       `coordinator backlog ${file} does not exist: nothing here proves that it names no P0`,
     )
   const filed = new Set(records.flatMap(r => (r.kind === 'finding' ? [r.reviewId] : [])))
-  const rows = readBacklog(file).filter(
+  return readBacklog(file).filter(
     row =>
       row.priority === 'p0' &&
       !LEDGER_REFS.some(prefix => row.ref?.startsWith(prefix)) &&
       !filed.has(filedReviewId(row.id)),
   )
-  const isMissed = (row: BacklogItem) => row.track === 'recall' && !isFalsePositive(row)
+}
+
+/** The rows of `unfiledRows` as the release check judges them. */
+export function unfiledBacklogP0s(
+  file: string,
+  records: readonly LedgerRecord[],
+): UnfiledBacklogP0s {
+  const rows = unfiledRows(file, records)
   const blocking: BacklogP0[] = []
   const fixed: FixedRow[] = []
-  for (const row of rows.filter(r => !isMissed(r))) {
+  for (const row of rows.filter(r => !isMissedFinding(r))) {
     const { id, source, summary, status, landedSha } = row
-    if (status !== 'done') blocking.push({ id, source, summary, reason: 'unfinished' })
-    else if (landedSha === undefined) blocking.push({ id, source, summary, reason: 'no_fix_named' })
-    else fixed.push({ id, source, summary, fix: landedSha })
+    const p0 = { id, source, summary, defectUnsaid: mustSayDefect(row) }
+    if (status !== 'done')
+      blocking.push({ ...p0, reason: p0.defectUnsaid ? 'defect_not_said' : 'unfinished' })
+    else if (landedSha === undefined) blocking.push({ ...p0, reason: 'no_fix_named' })
+    else fixed.push({ ...p0, fix: landedSha })
   }
-  const missedFindings = rows.filter(r => isMissed(r) && r.status !== 'done').map(r => r.id)
+  const missedFindings = rows
+    .filter(r => isMissedFinding(r) && r.status !== 'done')
+    .map(({ id, summary }) => ({ id, summary }))
   return { blocking, fixed, missedFindings }
+}
+
+/** The report lines of the release check: one per row that blocks, then one per row left out, with its first sentence. */
+export function backlogP0Lines(
+  blocking: readonly BacklogP0[],
+  missedFindings: UnfiledBacklogP0s['missedFindings'],
+): string[] {
+  return [
+    ...blocking.map(
+      p =>
+        `BLOCKING ${p.id} only_in_backlog (${p.reason}): P0 of ${p.source} with no finding that names its commits; ` +
+        (p.defectUnsaid ? `say which defect it is with ${defectCommand(p.id)}, or ` : '') +
+        `file it with --file ${p.id} --findings <json file>`,
+    ),
+    ...missedFindings.map(
+      m =>
+        `LEFT_OUT ${m.id} missed finding: ${m.summary.replace(/\s+/g, ' ').split(/[.;] /, 1)[0]}`,
+    ),
+  ]
 }
 
 /**
@@ -168,6 +202,11 @@ export function filedRecords(
   { root, backlog, rowId, json }: Record<'root' | 'backlog' | 'rowId' | 'json', string>,
   records: readonly LedgerRecord[],
 ): { findings: FindingRecord[]; closes: CloseRecord[] } {
+  if (unfiledRows(backlog, records).some(row => row.id === rowId && isMissedFinding(row)))
+    throw new Error(
+      `${rowId} says missed_finding, which blocks no release; if it is a wrong confirmation, say so first: ` +
+        defectCommand(rowId, 'wrong_confirmation'),
+    )
   const { blocking, fixed } = unfiledBacklogP0s(backlog, records)
   const done = fixed.find(row => row.id === rowId)
   if (!done && !blocking.some(row => row.id === rowId))

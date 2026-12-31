@@ -437,8 +437,11 @@ function round(arms: readonly Arm[], params: Readonly<Record<string, unknown>>, 
     ]),
     onCounter: undefined,
   } as unknown as ProveHostCore
+  // The recorded round has no wire: the host's made-up read of each hop was already asked and refused.
+  const refused = { kind: 'settled', exchangeId: 'made-up' } as const
+  const madeUpTwins = new Map(exchanges.map(e => [e.exchangeId, refused]))
   const state = {
-    choreography: newRoundChoreographyState(),
+    choreography: { ...newRoundChoreographyState(), madeUpTwins },
     hostClock: newRoundOrderClock(),
     round: 1,
     exchanges,

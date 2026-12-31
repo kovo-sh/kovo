@@ -22,9 +22,10 @@ export const FORK_MEMBER: SdkMemberSpec = {
 export const COLD_RESTART_MEMBER: SdkMemberSpec = {
   type: '() => Promise<void>',
   doc: [
-    "Stop and start the app of this proof's own copy of the target; its databases keep their rows. Once per round, only in",
-    'a `temporal_revocation` `same_surface_reuse` proof: does a revoked credential the app refused work again after a',
-    'restart? After it no user is signed in again, so every read shows what the restarted app does with the credential it',
+    "Stop and start the app of this proof's own copy of the target; its databases keep their rows. Once per round, in a",
+    'proof that names no oracle (or `temporal_revocation` `same_surface_reuse`): does a revoked credential the app refused',
+    'work again after a restart? Bind the slots with `kovo.control`, and the revocation or last replay with `kovo.probe`.',
+    'After it no user is signed in again, so every read shows what the restarted app does with the credential it',
     'already had. Rejects with `fork_unavailable` on the live target or a copy that cannot restart.',
   ],
   optional: false,

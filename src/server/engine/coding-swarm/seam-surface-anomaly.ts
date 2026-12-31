@@ -21,7 +21,7 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
-import { isAttestedPrgWrite } from './unproved-operations.ts'
+import { actedBasisOf } from './unproved-operations.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -241,7 +241,10 @@ function multiPersonaWritesOf(
   personaCount: number,
 ): SurfaceAnswer[] | null {
   if (personaCount < 2 || !isStateChangingMethod(operation.method)) return null
-  const writes = answers.filter(a => isServedAnswer(a) || isAttestedPrgWrite(a, operation))
+  const writes = answers.filter(a => {
+    const { kind } = actedBasisOf(a, operation)
+    return kind === 'served_2xx' || kind === 'prg_write_3xx'
+  })
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 

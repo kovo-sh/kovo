@@ -24,7 +24,7 @@ import {
   type MintIsolatedSessionInput,
 } from '../../broker-session-isolation.ts'
 import { readCompleteBrokerBody } from './broker-response-custody.ts'
-import { madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
+import { jarCookieHeaderOf, madeUpTwinExchangeOf } from './broker-host-cookie-custody.ts'
 import { createCustodyHost, type CustodyHost } from './persona-auth-custody.ts'
 import type {
   OriginQuiesceBarrier,
@@ -680,7 +680,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   async executeHttp(req: BrokerHttpRequest, grant: Grant, signal: AbortSignal): Promise<BrokerExchangeResult> {
     if (req.hostMadeUpTwinOf === undefined)
       return this.executePreparedHttp(null, req, grant, signal, { bypassConcurrency: false })
-    const twin = madeUpTwinExchangeOf(req, grant, (real, url) => this.credentialPlaceAt(real, req.method, url))
+    const { persona: _persona, personaHandle: _handle, ...anonymous } = req
+    const twin = madeUpTwinExchangeOf(req, grant, {
+      placeAt: (real, url) => this.credentialPlaceAt(real, req.method, url),
+      jarCookieHeaderAt: (session, url) =>
+        jarCookieHeaderOf(this.sessionJars.get(resolveJarKey({ ...anonymous, session }, grant).jarKey)?.cookies.values(), url),
+    })
     const options = { bypassConcurrency: false, reauthAttempted: true, madeUpTwin: true }
     return this.executePreparedHttp(null, twin.req, twin.grant, signal, options)
   }

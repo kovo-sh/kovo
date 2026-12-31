@@ -245,3 +245,28 @@ test('status does not call setup complete while the server is still the one from
   assert.deepEqual(out.data.next, { kind: 'run', step: 'start', command: SETUP })
   assert.match(out.data.message, /An update of Kovo is not finished: its server is still v0\.0\.1/)
 })
+
+test('status names the update whose server refused to start, why, and what goes on with it', async t => {
+  const h = await finishedSetup(t)
+  Object.assign(h.world, { kovo: false, lab: 'down' })
+  const refusal = 'The disk got full.'
+  writeState(h.home, { refusal, formerServers: { from: 7, byForm: {} } })
+  const out = await h.status()
+  assert.deepEqual(out.data.next, { kind: 'run', step: 'start', command: SETUP })
+  assert.ok(
+    out.data.message.startsWith(
+      `An update of Kovo is not finished: its new server did not start. ${refusal} Once this is solved, \`${SETUP}\` goes on.`,
+    ),
+    out.data.message,
+  )
+  writeState(h.home, { formerServers: { from: null, byForm: {} } })
+  assert.match(
+    (await h.status()).data.message,
+    /^Kovo is not running: its server did not start\. The disk got full\./,
+  )
+  writeState(h.home, { refusal: null })
+  assert.match(
+    (await h.status()).data.message,
+    /^Kovo is not running \(for example after a restart\)/,
+  )
+})

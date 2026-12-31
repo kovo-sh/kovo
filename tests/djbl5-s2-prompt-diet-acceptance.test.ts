@@ -269,12 +269,9 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
       untriedServedWrites: ['POST /a'],
       untriedFamilyWrites: [],
       unprovedServedReads: [],
-      unsentMutatingOps: ['POST /e'],
-      unsentSourceReads: [],
       unsentForms: [],
       unsentAllowed: [],
       unprovedRedirectOps: [],
-      unplacedGraphqlOps: [],
       unprovedNonAuthzOps: [],
     },
   }
