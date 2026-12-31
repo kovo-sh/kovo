@@ -41,6 +41,7 @@ import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { carryDeliverableCheck } from './deliverable-check-carry.mts'
 import { RAW_FACTS_SCOPE_DIRS, withGeneratedRawFactsLine } from './raw-facts-justification.mts'
 import { repairDeliverableCheck } from './repair-deliverable-check.mts'
+import { shellQuote } from './shell-quote.mts'
 
 const require = createRequire(import.meta.url)
 
@@ -65,6 +66,8 @@ export interface RepairPromptArgs {
   readonly summary: string
   /** The failed pre-queue check's warning lines (pre-enqueue-slow-tests.mts); absent = none. */
   readonly slowTests?: readonly string[]
+  /** Every test file the failed pre-queue check named; absent / [] = it failed on something else. */
+  readonly failedTests?: readonly string[]
   readonly phaseTails: string
   readonly rebase: { readonly conflict: boolean; readonly note: string }
   readonly attempt: number
@@ -85,6 +88,7 @@ export function buildRepairPrompt({
   reason,
   summary,
   slowTests,
+  failedTests,
   phaseTails,
   rebase,
   attempt,
@@ -116,6 +120,16 @@ export function buildRepairPrompt({
     summary || '(no summary lines captured)',
     '```',
     '',
+    ...(failedTests?.length
+      ? [
+          'Test files that failed the pre-queue check. All of them must pass before you commit: one file can hold',
+          'more than one failure, and the summary above shows only the first.',
+          '```',
+          `node --test ${failedTests.map(shellQuote).join(' ')}`,
+          '```',
+          '',
+        ]
+      : []),
     ...(slowTests?.length
       ? [
           'Slow test files of this branch (a warning, not the failure):',

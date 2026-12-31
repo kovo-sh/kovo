@@ -20,6 +20,8 @@
  *   - a row that could not be READ (EACCES, EMFILE, EIO, ...) is no fact about the head: the ledger is left untouched
  *     (a standing FAIL survives) and the head is not admitted (`ENQUEUE_REFUSED_PRE_ENQUEUE_UNREADABLE`, logged with
  *     the error): a re-enqueue re-reads it.
+ * Beside the row, the branch's one open failure record (pre-enqueue-open-failures.mts) keeps the test files of its last
+ * failed check until a check passes: the branch's next self-check and pre-enqueue check always run them.
  * Rows of the retired append-only `pre-enqueue-verdicts.jsonl` carried no main: they are not read (their heads
  * re-check).
  */
@@ -30,9 +32,12 @@ import { dirname, join } from 'node:path'
 import { parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { redact } from './log-redact.mts'
+import { readRedLock } from './main-red-lock-ownership.mts'
 import type { InfraFault } from './merge-infra-verdict.mts'
 import { assertNever } from './merge-infra-verdict.mts'
+import { namedReds, parseRedLock } from './merge-train-red-lock.mts'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
+import { clearOpenCheckFailure, writeOpenCheckFailure } from './pre-enqueue-open-failures.mts'
 
 const INCONCLUSIVE_SKIP = 'infra-inconclusive:'
 
@@ -340,6 +345,54 @@ function ledgerVerdict(
   writeRow(queueDir, { at: now().toISOString(), branch, sha, main, verdict })
 }
 
+/**
+ * The failing test files of a `fast-test` FAIL that are the branch's own: all of them while main is green, else those the
+ * held main-red.lock does not name. A lock that names no test (or cannot be read) may own every one of them, the rule
+ * the auto-repair hold applies too (kovo-dispatch-red-main.mts `attributeLockedBounce`).
+ */
+function ownFailedTests(queueDir: string, verdict: PreEnqueueFailedVerdict): readonly string[] {
+  if (verdict.reason !== 'fast-test') return []
+  const file = join(queueDir, 'main-red.lock')
+  let onMain: readonly string[]
+  try {
+    const lock = readRedLock(file)
+    if (lock === null) return verdict.failedFiles
+    onMain = namedReds(parseRedLock(lock.text)).tests
+  } catch (err) {
+    process.stderr.write(
+      `merge-train-queue: RED_LOCK_UNREADABLE lock=${file} error=${(err as Error).message} (held, naming no test)\n`,
+    )
+    onMain = []
+  }
+  return onMain.length > 0 ? verdict.failedFiles.filter(f => !onMain.includes(f)) : []
+}
+
+/** Move the branch's open failure record along with a check's verdict (pre-enqueue-open-failures.mts module doc). */
+function settleOpenFailure(
+  queueDir: string,
+  head: { readonly branch: string; readonly sha: string },
+  verdict: PreEnqueueVerdict,
+  anchor: MainAnchor,
+  at: string,
+): void {
+  switch (verdict.kind) {
+    case 'passed':
+      return clearOpenCheckFailure(queueDir, head.branch)
+    case 'inconclusive':
+      return
+    case 'failed': {
+      const failedTests = ownFailedTests(queueDir, verdict)
+      const main = anchor.kind === 'main' ? anchor.sha : null
+      const { branch, sha } = head
+      if (failedTests.length > 0)
+        writeOpenCheckFailure(queueDir, { at, branch, sha, main, failedTests })
+      return
+    }
+    default:
+      return assertNever(verdict)
+  }
+}
+
 /** Ledger `result`'s final verdict on `branch` @ `sha` in the queue dir (a plain skip records nothing). */
 export function recordPreEnqueueVerdict(
   queueDir: string,
@@ -348,8 +401,12 @@ export function recordPreEnqueueVerdict(
   now: () => Date = () => new Date(),
 ): void {
   const verdict = preEnqueueVerdictOf(row.result)
-  if (verdict !== null)
-    ledgerVerdict(queueDir, row, verdict, verdictAnchor(queueDir, row.result), now)
+  if (verdict === null) return
+  const { branch, sha } = row
+  const anchor = verdictAnchor(queueDir, row.result)
+  ledgerVerdict(queueDir, { branch, sha }, verdict, anchor, now)
+  if (sha !== null)
+    settleOpenFailure(queueDir, { branch, sha }, verdict, anchor, now().toISOString())
 }
 
 /** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */
@@ -382,6 +439,7 @@ export function recordFlakeRecheckOutcome(
   // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
   // replaces exactly the FAIL it re-examined.
   writeRow(queueDir, { ...cur.row, at: now().toISOString(), verdict: final })
+  clearOpenCheckFailure(queueDir, head.branch) // either outcome withdraws the FAIL the record was written from
   return { kind: 'ledgered' }
 }
 
