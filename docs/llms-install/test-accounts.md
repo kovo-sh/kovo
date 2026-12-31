@@ -377,11 +377,12 @@ A real secret (password, cookie, token) is never an argument, and never ask for 
 - Form behind a button: on a local lab it needs no `--login-url`. Kovo presses the page's controls and uses the one that opens
   the form. If several open different forms, Kovo names them and types nothing: pass the address that shows the right form, or
   use `--storage-state <file>`. When the message names an element that takes the click, turn that window off for the lab.
-- Several forms on the sign-in page, such as one that makes an account beside one that signs in: Kovo takes the one on top, else the
-  one with nothing left to fill in beside the account's email and password (a form that also asks for a name comes later), else the
-  first that asks for both. When the password is refused, the message describes the forms and says into which one Kovo typed. If that is the wrong one, name the fields of the right one by their `name` in the page:
-  `--email-field login --password-field secret`. When the page asks for the email alone first, `--password-field` is the field of the
-  page after it, and `--email-field` is often enough. `remediation` has the command. Kovo keeps both with the account.
+- Several forms on the sign-in page, such as one that makes an account beside one that signs in: Kovo takes the one on top, else
+  the one with nothing left to fill in beside the account's email and password (a form that also asks for a name comes later),
+  else the first that asks for both. When the password is refused, the message describes the forms and says into which one Kovo
+  typed. If that is the wrong one, name the fields of the right one by their `name` in the page:
+  `--email-field login --password-field secret`. When the page asks for the email alone first, `--password-field` is the field
+  of the page after it, and `--email-field` is often enough. `remediation` has the command. Kovo keeps both with the account.
 - Sign-in through SSO, OAuth or MFA: ask the user to sign in once in their own browser and export Playwright's
   `storageState.json`, then run `kovo persona add --handle bob --tenant org-b --storage-state <file> --json`.
 
