@@ -25,6 +25,7 @@ import {
   type RolePremiseGap,
 } from '../ports/reject-reason-codes.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import { circuitOutcomeOfFact, type BrokerCircuitOutcome } from './broker-circuit-outcome.ts'
 import type { NonceReflection } from './nonce-reflection.ts'
 import type { ProofSettlementState } from './surface-ledger-types.ts'
 
@@ -53,11 +54,11 @@ export interface ProveOutcomeEvidence {
 }
 
 /**
- * Structural codes of a brokered send the run's broker refused because the target ORIGIN was out (breaker open /
- * timeout quarantine, as the seam refusal or the raw broker error carries them; `ws_` = the same over `kovo.ws`):
- * a transport outage, never a target answer the kernel could judge.
+ * Structural codes of a brokered send an open circuit refused or cut (an origin's or one route's breaker, a timeout
+ * quarantine; `ws_` = the same over `kovo.ws`): never a target answer the kernel could judge. The code does not say
+ * which circuit it was: `circuitOutcomeOfProve` does.
  */
-const ORIGIN_OUTAGE_REASON_CODES: Readonly<Record<string, true>> = {
+const CIRCUIT_REFUSAL_REASON_CODES: Readonly<Record<string, true>> = {
   BROKER_CIRCUIT_OPEN: true,
   HOST_QUARANTINED: true,
   ws_BROKER_CIRCUIT_OPEN: true,
@@ -117,7 +118,7 @@ export function socketLossOf(err: unknown): SocketLossPhase | null {
 
 /**
  * A verdict no kernel round produced — a `dryRun` registry contract (`PROVE_DRY_RUN_STAGE`: `dry_run_ready` /
- * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an origin outage, a socket loss (a
+ * `dry_run_contract_gaps`), a preflight refusal, or a round cut short by an open circuit, a socket loss (a
  * transient target restart the seam's recovery wait did not outlast: transport-indeterminate) or a host store fault on
  * a brokered send (host-indeterminate) — is never an
  * attempt: recording one would count a round the kernel never ran on the operation.
@@ -129,7 +130,7 @@ export function reachedNoProveRound(evidence: ProveOutcomeEvidence): boolean {
   return (
     evidence.errorClass === 'http_error' &&
     typeof code === 'string' &&
-    (Object.hasOwn(ORIGIN_OUTAGE_REASON_CODES, code) ||
+    (Object.hasOwn(CIRCUIT_REFUSAL_REASON_CODES, code) ||
       sendCodeOf(code) === HOST_STORE_FAULT_CODE ||
       socketLossPhaseOf(code) !== null)
   )
@@ -344,6 +345,10 @@ function witnessFactOf(outcome: ProveOutcomeEvidence): Readonly<Record<string, u
   return typeof fact === 'object' ? (fact as Readonly<Record<string, unknown>> | null) : null
 }
 
+/** The open circuit that cut the prove, read from its typed fact (`null`: none did, or the verdict predates the fact). */
+export const circuitOutcomeOfProve = (outcome: ProveOutcomeEvidence): BrokerCircuitOutcome | null =>
+  circuitOutcomeOfFact(witnessFactOf(outcome))
+
 /**
  * The `probe_silence` fact of a browser round whose binding nobody called; a missing or malformed one is `unattested`. It
  * never changes the outcome (`open`): only whether the shared reject lattice may read the code as a safe target.
@@ -477,6 +482,7 @@ export type ProveGapKind = 'no_round' | 'host_unarmed' | 'kernel_open'
  *   - `setup_rejected`    the setup the round stands on was refused or cannot carry the claim;
  *   - `canary_missing`    no owner-sent, tenant-attributed canary reached the probe;
  *   - `throttled`         a rate limit cut the round;
+ *   - `origin_outage`     the target origin's circuit was open: the target was down, and neither script nor setup is at fault;
  *   - `env_failure`       the host, the lab or the transport failed or lacks the capability;
  *   - `settled`           none of these: the round reached its judgement, whatever that was.
  */
@@ -487,6 +493,7 @@ export type AttemptDisposition =
   | 'setup_rejected'
   | 'canary_missing'
   | 'throttled'
+  | 'origin_outage'
   | 'env_failure'
   | 'settled'
 
@@ -630,7 +637,8 @@ function hostPremiseCauseOf(evidence: ProveOutcomeEvidence): AttemptCause | null
 
 /**
  * The disposition of one attempt, read only from its typed verdict fields and exact codes, never from `hint` prose. The
- * most specific fact wins: the reason code, then the error class, the host premise stage and the failed stage.
+ * most specific fact wins: an open origin circuit, then the reason code, the error class, the host premise stage and the
+ * failed stage.
  */
 export function attemptDispositionOf(evidence: ProveOutcomeEvidence): AttemptDisposition {
   if (evidence.preflightRefused === true) {
@@ -642,6 +650,7 @@ export function attemptDispositionOf(evidence: ProveOutcomeEvidence): AttemptDis
   // A `confirmed` claim without its host receipt: the host attested nothing.
   if (evidence.confirmed)
     return classifyProveOutcome(evidence) === 'confirmed' ? 'settled' : 'env_failure'
+  if (circuitOutcomeOfProve(evidence)?.scope === 'origin') return 'origin_outage'
   return (
     codeCauseOf(evidence.reasonCode) ??
     errorClassCauseOf(evidence.errorClass) ??

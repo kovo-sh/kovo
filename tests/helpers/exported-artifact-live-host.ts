@@ -28,13 +28,15 @@ import { SealedRunBroker } from './sealed-run-broker.ts'
 
 /**
  * The real prove stack (broker -> live egress -> fact log -> prove host) over one origin: one bearer persona per
- * `tenantOf` key (its handle and host persona id), each of its tenant. `ports` binds a tap the round's kernel feeds.
+ * `tenantOf` key (its handle and host persona id), each of its tenant. `ports` binds a tap the round's kernel feeds;
+ * `brokerOptions` tunes the real broker (its circuit thresholds and backoff).
  */
 export function exportedArtifactLiveHost<Who extends string>(
   origin: string,
   tenantOf: Readonly<Record<Who, string>>,
   secretOf: Readonly<Record<Who, string>>,
   ports: Partial<Pick<CodingProveHostOptions, 'kernelSnapshots'>> = {},
+  brokerOptions: ConstructorParameters<typeof SealedRunBroker>[0] = {},
 ) {
   const TENANT = tenantOf
   const runId = `ku4-live-${randomUUID()}`
@@ -65,7 +67,7 @@ export function exportedArtifactLiveHost<Who extends string>(
   const counters = new Map<string, number>()
   const bump = (name: string, delta = 1) =>
     void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
+  const broker = new SealedRunBroker({ rejectUnauthorized: false, ...brokerOptions })
   const factLog = new HostFactLog()
   let n = 0
   const egress = {

@@ -4,6 +4,7 @@
  */
 import type { JwtOauthBypassCausalRequest } from '../../kernel/index.ts'
 import type { ProtocolStateOracleRequest } from '../../kernel/oracles/protocol-state.ts'
+import type { BrokerCircuitGap } from '../../core/coverage/broker-circuit-outcome.ts'
 import type { CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import type { SettlementPhaseEndedGap } from './prove-settlement-clock.ts'
 
@@ -58,7 +59,7 @@ export interface SessionCookieCustodyGapFacts {
   readonly attestedCookies: number
 }
 
-/** A missing control leg, the registered budget / timing boundary the round hit, or the settlement clock's end. */
+/** A missing control leg, the registered budget / timing boundary the round hit, the settlement clock's end, or an open circuit. */
 type ControlOrBudgetGap =
   | { readonly gap: 'missing_leg'; readonly leg: 'anon' | 'outsider' | 'control' }
   | {
@@ -69,6 +70,7 @@ type ControlOrBudgetGap =
     }
   | { readonly gap: 'timing_window'; readonly windowMs: number; readonly observedMs: number }
   | SettlementPhaseEndedGap
+  | BrokerCircuitGap
 
 export interface ControlOrBudgetGapFacts {
   readonly kind: 'control_or_budget_gap'
