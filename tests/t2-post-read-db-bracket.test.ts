@@ -275,7 +275,15 @@ describe('B. two POST reads of one target', () => {
     assert.equal(deltaOf(roundOf([asks, { ...asks, docId: 42 }])), null)
     assert.equal(deltaOf(roundOf([undefined, {}])), null, 'no body is not an empty one')
     const deep = (n: number): unknown => (n === 0 ? 41 : { next: deep(n - 1) })
-    assert.equal(deltaOf(roundOf([{ docId: 41, at: deep(12) }, { docId: 41, at: deep(12) }])), null)
+    assert.equal(
+      deltaOf(
+        roundOf([
+          { docId: 41, at: deep(12) },
+          { docId: 41, at: deep(12) },
+        ]),
+      ),
+      null,
+    )
     const unread = roundOf([asks, asks])
     const facts = unread.facts.map(f =>
       f.path === '/rpc/getDoc' ? { ...f, requestBody: '{"docId":41,"docId":42}' } : f,
@@ -338,7 +346,11 @@ describe('the round state behind the plane', () => {
   })
 
   test('CLEAN: a write that overlaps the bracket, a hidden exchange, and the probe itself', () => {
-    for (const span of [[9, 11], [11, 14], [9, 14]] as const)
+    for (const span of [
+      [9, 11],
+      [11, 14],
+      [9, 14],
+    ] as const)
       assert.deepEqual(planeOf({ method: 'POST', span }), {})
     assert.deepEqual(planeOf(null), {})
     assert.deepEqual(planeOf({ method: 'POST', span: [7, 9] }, 'read'), {})

@@ -19,7 +19,6 @@ import {
 } from '../replay/kis-zero-mutation-post-codec.ts'
 import { snapshotPortOn } from './prove-db-universe-port.ts'
 import { inDiffReadback } from './prove-diff.ts'
-import { queryRecordOf } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import type { PreparedExchange } from './prove-prepared-exchange.ts'
@@ -62,7 +61,8 @@ const isProtocolRead = (hop: PreparedExchange): boolean =>
     origin: hop.resolvedUrl.origin,
     method: hop.method,
     path: hop.resolvedUrl.pathname,
-    query: queryRecordOf(hop.resolvedUrl),
+    // A `POST` states its operation in the body; one named by its query alone is bracketed like any other.
+    query: {},
     requestHeaders: hop.resolvedHeaders,
     requestBody: hop.resolvedBody,
     requestJson: tryParseJson(hop.resolvedBody),
@@ -125,9 +125,7 @@ function isUndisturbed(
   return [...state.hostClock.byId].every(([id, { sentOrder, doneOrder }]) => {
     if (id === read.exchangeId) return true
     const isApart =
-      sentOrder !== null &&
-      doneOrder !== null &&
-      (doneOrder < openedAt || sentOrder > closedAt)
+      sentOrder !== null && doneOrder !== null && (doneOrder < openedAt || sentOrder > closedAt)
     const other = shown.get(id)
     return isApart || (other !== undefined && isReadOperationRequest(other))
   })

@@ -41,6 +41,7 @@ test('newRoundExecLedgers builds no hard-wired detached port', () => {
     'nonceEgress',
     'openWsSockets',
     'phases',
+    'postReads',
     'preProbeObserve',
     'probeAdjudication',
     'proveCalls',

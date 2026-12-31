@@ -162,22 +162,19 @@ export interface RejectedRoundGap extends HostGapRound {
 export const captureHostGapSnapshot = (
   round: HostGapRound,
   meta: KisReadbackCaptureMeta = {},
-): KisHostGapSnapshotV1 =>
-  sealWithPlanes('host_gap', round, meta)
+): KisHostGapSnapshotV1 => sealWithPlanes('host_gap', round, meta)
 
 /** A round a codec-less kernel oracle judged and rejected. */
 export const captureKernelDirectSnapshot = (
   round: HostGapRound,
   meta: KisReadbackCaptureMeta = {},
-): KisHostGapSnapshotV1 =>
-  sealWithPlanes('kernel_direct', round, meta)
+): KisHostGapSnapshotV1 => sealWithPlanes('kernel_direct', round, meta)
 
 /** A round a kernel oracle judged and rejected, whose own capsule the store did not keep. */
 export const captureKernelCapsuleLostSnapshot = (
   round: HostGapRound,
   meta: KisReadbackCaptureMeta = {},
-): KisHostGapSnapshotV1 =>
-  sealWithPlanes('kernel_capsule_lost', round, meta)
+): KisHostGapSnapshotV1 => sealWithPlanes('kernel_capsule_lost', round, meta)
 
 /** One non-codec round under every plane its host attested. */
 function sealWithPlanes(
