@@ -29,6 +29,7 @@ import type {
   SettledProofClaim,
 } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostSensorDigest } from '../../core/ports/host-sensor-digest.ts'
+import type { PreProbeJarStanding } from './prove-pre-probe-jar-standing.ts'
 import type { ScopedCrossCandidateVeto } from './scoped-candidate-veto.ts'
 import { isJarAccountPersona } from './persona-aliases.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
@@ -187,11 +188,14 @@ export interface RoundClaimFacts {
   readonly paramNames: ReadonlySet<string>
   /** The recorded exchanges whose response served one of the round's owner canaries. */
   readonly ownerCanaryServedIn: ReadonlySet<string>
+  /** What the `kovo.jar()` the probe signed in held before it (`null`: the probe signed in no such jar). */
+  readonly signedInJar: PreProbeJarStanding | null
 }
 
 export const NO_CLAIM_FACTS: RoundClaimFacts = Object.freeze({
   paramNames: new Set<string>(),
   ownerCanaryServedIn: new Set<string>(),
+  signedInJar: null,
 })
 
 /** The digest of a round no physical sensor watched. */

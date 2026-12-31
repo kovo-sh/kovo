@@ -50,10 +50,13 @@ await kovo.probe(() => anon.fetch('/fixture-a/items/' + id))`,
 
 /**
  * Universal `kovo-run --prove` candidate (auto): an unauthenticated probe, never beside a cross-site recording (its
- * credential-free redemption of a leaked artifact is `browser_sso`'s).
+ * credential-free redemption of a leaked artifact is `browser_sso`'s). A probe that signed in a jar already holding a
+ * session cookie was not credential-free: it is a sign-in, which this kernel could only refuse as `probe_not_anonymous`.
  */
 export const canSettle: RouteCanSettle = f =>
-  crossSiteClaimOf(f) === null && singleProbe(f)?.authenticated === false
+  crossSiteClaimOf(f) === null &&
+  singleProbe(f)?.authenticated === false &&
+  f.signedInJar?.kind !== 'unprivileged_pre_auth_jar'
 
 /** A served read claims a `read`; a refused one disclosed nothing, so its default mode names the denial. */
 export const admitModes: RouteAdmitModes = f => {
