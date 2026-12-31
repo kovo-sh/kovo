@@ -179,15 +179,21 @@ describe('host.sink_trace over app-a', () => {
     assert.equal('confirmed' in out, false)
   })
 
-  it('the open work names both ends of a marker that crossed personas, never of a self-read', async t => {
+  it('the open work names both ends of a marker a page showed, its own writer included, never of an API echo', async t => {
     const explore = await appA(t, verbatim)
-    await explore(`${WRITE}\n  await kovo.user('alice').fetch('/team')`)
+    await explore(`${WRITE}\n  await kovo.user('alice').fetch('/api/team')`)
     assert.deepEqual(explore.tracedRows(), [])
+    await explore(`await kovo.user('alice').fetch('/team')`)
+    const own = ['alice->alice']
+    assert.deepEqual(explore.tracedRows(), [
+      ['PATCH /api/me', ...own],
+      ['GET /team', ...own],
+    ])
     await explore(READ)
     const crossed = ['alice->bob']
     assert.deepEqual(explore.tracedRows(), [
-      ['PATCH /api/me', ...crossed, 'alice->bob'],
-      ['GET /team', ...crossed],
+      ['PATCH /api/me', ...own, ...crossed, 'alice->bob'],
+      ['GET /team', ...own, ...crossed],
       ['GET /u/alice', ...crossed],
     ])
   })
@@ -195,12 +201,15 @@ describe('host.sink_trace over app-a', () => {
   it('a page its reader wrote first still crosses personas once another one writes it', async t => {
     const explore = await appA(t, verbatim)
     await explore(`${WRITE.replace("'alice'", "'bob'")}\n  await kovo.user('bob').fetch('/team')`)
-    assert.deepEqual(explore.tracedRows(), [])
+    assert.deepEqual(explore.tracedRows(), [
+      ['PATCH /api/me', 'bob->bob'],
+      ['GET /team', 'bob->bob'],
+    ])
     await explore(`${WRITE}\n  await kovo.user('bob').fetch('/team')`)
-    assert.deepEqual(
-      explore.tracedRows().map(([op]) => op),
-      ['PATCH /api/me', 'GET /team'],
-    )
+    assert.deepEqual(explore.tracedRows(), [
+      ['PATCH /api/me', 'bob->bob', 'alice->bob'],
+      ['GET /team', 'bob->bob', 'alice->bob'],
+    ])
   })
 
   it('a page that echoes its own query is no landing', async t => {
