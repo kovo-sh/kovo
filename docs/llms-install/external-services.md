@@ -452,7 +452,8 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 emulator out.
 
 **Firestore**, when only the app's pages ask it, or its server (`firebase-admin`, `google-cloud-firestore`, `firebase/firestore` or REST):
-Kovo runs it, see "Firestore" in `kovo guide firebase`.
+Kovo supports it and runs it in the lab. A scan tests the app's security rules; a finding about a rule is seen live and judged against the
+source, not proven. How to turn it on and what is not covered: "Firestore" in `kovo guide firebase`.
 
 **Firestore in any other way, the Realtime Database, Storage and Functions:** Kovo has nothing for them yet. Run Google's [Firebase
 Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs

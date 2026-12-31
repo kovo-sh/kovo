@@ -21,7 +21,7 @@
 - Every service such a seed writes to has a named volume; a label names the volumes when Kovo cannot tell. «Every service the seed writes to needs a named volume for its data folder» «sh.kovo.one-shot-data: 'db-data'»
 - A seed that waits for the app carries the one-shot label. «`sh.kovo.one-shot: 'true'`»
 - The lab lives in `.kovo/`: what is committed and what never is. «`.env.example`: the variable names from `.env` with empty values» «**Never committed.**»
-- Secrets only in `.kovo/.env`, test-mode keys only. «Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`» «Use test-mode keys only»
+- Secrets only in `.kovo/.env`, test-mode keys only. «Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`» «Use test-mode keys only» «does not start: Kovo names the variable»
 - Where lab variables come from; never the host environment. «Kovo never passes the host's environment to the lab»
 - Boot writes `.kovo/.gitignore`. «writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing»
 - Reports redact `.kovo/.env` values. «`[NAME from .kovo/.env]`»

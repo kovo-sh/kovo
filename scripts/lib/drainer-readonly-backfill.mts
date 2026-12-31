@@ -13,7 +13,7 @@
  * `--record-bl-audit`, a hunt succeeded only when it advanced the council ledger itself; a run that did neither holds
  * its cluster / hunt until `HEAD` moves.
  */
-import { execFile, spawn } from 'node:child_process'
+import { type ChildProcess, execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -233,6 +233,14 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
   /** The last non-spawning gate answer and the gate inputs it was computed from. */
   let memo: { key: string; outcome: BackfillOutcome; retryAtMs: number | null } | null = null
 
+  /** The last run this process started, tracked from the moment it has a pid. */
+  let child: ChildProcess | null = null
+  /** That run's pid while it lives. The claim alone cannot tell: a failed hand-over leaves it naming this process. */
+  const runningPid = (): number | null =>
+    child !== null && child.exitCode === null && child.signalCode === null
+      ? (child.pid ?? null)
+      : null
+
   const gate = async (args: string[]) => {
     const { stdout } = await run(node, [gateScript, ...args], {
       cwd: repoDir,
@@ -279,27 +287,39 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
   ): Promise<number> => {
     const { sha, outPath, logPath } = at
     const log = openSync(logPath, 'a', 0o600)
-    let child
+    let started: ChildProcess
     try {
-      child = spawn(node, args, { cwd: repoDir, env, detached: true, stdio: ['ignore', log, log] })
+      started = spawn(node, args, {
+        cwd: repoDir,
+        env,
+        detached: true,
+        stdio: ['ignore', log, log],
+      })
     } finally {
       closeSync(log)
     }
-    const pid = child.pid
+    const pid = started.pid
     if (pid === undefined) {
       const why = await new Promise<string>(resolve =>
-        child.once('error', err => resolve(err.message)),
+        started.once('error', err => resolve(err.message)),
       )
       throw new Error(`read-only backfill dispatch failed to start: ${why}`)
     }
-    child.unref()
-    const record: BackfillRecord = {
-      ...job,
-      ...{ pid, owner: bootIdentity(pid), sha, outPath, logPath },
-      ...{ startedAt: new Date(at.now).toISOString(), failedAt: null },
+    child = started
+    started.unref()
+    let handed = false
+    try {
+      const record: BackfillRecord = {
+        ...job,
+        ...{ pid, owner: bootIdentity(pid), sha, outPath, logPath },
+        ...{ startedAt: new Date(at.now).toISOString(), failedAt: null },
+      }
+      writeFileAtomic(recordPath, `${JSON.stringify(record)}\n`)
+    } finally {
+      // Even an unrecorded run gets the claim, so it stays the only one after this process exits.
+      handed = transferPidLock(lock, { from: process.pid, to: pid })
     }
-    writeFileAtomic(recordPath, `${JSON.stringify(record)}\n`)
-    if (!transferPidLock(lock, { from: process.pid, to: pid }))
+    if (!handed)
       throw new Error(
         `${lock.pidFile}: read-only backfill claim lost before handing it to pid ${pid}`,
       )
@@ -402,16 +422,16 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     async check(
       o: Parameters<typeof evaluate>[0],
     ): Promise<BackfillOutcome & { settled: BackfillSettlement | null }> {
+      const running = runningPid()
+      if (running !== null) return { outcome: 'active', pid: running, settled: null }
       if (!acquirePidLock(lock))
         return { outcome: 'active', pid: readPidLockHolder(lock.pidFile), settled: null }
-      let spawned = false
       try {
         const settled = await settle()
-        const outcome = await evaluate(o)
-        spawned = outcome.outcome === 'spawned'
-        return { ...outcome, settled }
+        return { ...(await evaluate(o)), settled }
       } finally {
-        if (!spawned) releasePidLock(lock)
+        // Judged by the child, not the outcome: covers audits, hunts and a throw after the spawn alike.
+        if (runningPid() === null) releasePidLock(lock)
       }
     },
   }
