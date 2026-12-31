@@ -27,7 +27,8 @@ const SILENT: HostSensorReadings = {
   fsSentinels: [],
   dbMutation: null,
 }
-const digest = (over: Partial<HostSensorReadings>) => buildHostSensorDigest({ ...SILENT, ...over })
+const digest = (over: Partial<HostSensorReadings>) =>
+  buildHostSensorDigest({ ...SILENT, ...over }, live => live)
 const exchange = (exchangeId: string, over: Partial<SensedExchange> = {}): SensedExchange => ({
   ...{ exchangeId, actorPersona: 'alice', responseBody: '', sentPlaintexts: new Set<string>() },
   ...over,
