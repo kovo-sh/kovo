@@ -73,6 +73,7 @@ const GRADER = `import { readFileSync, writeFileSync } from 'node:fs'
 const subject = readFileSync(new URL('../src/subject.txt', import.meta.url), 'utf8').trim()
 console.log('grader=base subject=' + subject + ' cwd-data=' + readFileSync('data.txt', 'utf8').trim())
 if (process.env.GRADER_MODE === 'signal') process.kill(process.pid, 'SIGKILL')
+if (process.env.GRADER_MODE === 'work') for (let used = 0; used < 1_000_000; ) { const { user, system } = process.cpuUsage(); used = user + system }
 if (process.env.GRADER_PID_FILE) writeFileSync(process.env.GRADER_PID_FILE, String(process.pid))
 if (process.env.GRADER_MODE === 'hang') setInterval(() => {}, 1000)
 else process.exit(subject === 'good' ? 0 : 1)
@@ -140,6 +141,30 @@ test('a grader killed by a signal surfaces the signal; a spawn timeout ends the 
   const hung = run({}, { GRADER_MODE: 'hang' }, 500)
   assert.equal((hung.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT')
   assert.deepEqual(readdirSync(scratch), [])
+})
+
+test('a grader that waits for a core longer than its limit still names its verdict', t => {
+  if (process.platform !== 'linux') return t.skip('the kernel keeps no waits for a core here')
+  // One core, shared with busy loops: the grader needs a good second of it and gets a small part.
+  const core = /^Cpus_allowed_list:.*?(\d+)$/m.exec(readFileSync('/proc/self/status', 'utf8'))![1]!
+  const lib = new URL('../scripts/lib/base-pinned-grader.mts', import.meta.url).href
+  const limitMs = 3_000
+  const at = { cwd: g.repo, timeoutMs: limitMs, maxBufferBytes: 1 << 20 }
+  const script = `import { runBasePinnedGrader } from ${JSON.stringify(lib)}
+const from = performance.now()
+const r = runBasePinnedGrader(${JSON.stringify(grader)}, { ...${JSON.stringify(at)}, env: process.env })
+console.log(JSON.stringify({ status: r.status, error: String(r.error ?? ''), clockMs: r.clockMs, wallMs: performance.now() - from }))`
+  const env = { ...gitEnv, KOVO_TMPDIR: scratch, GRADER_MODE: 'work', NODE_TEST_CONTEXT: undefined }
+  const amongBusyLoops =
+    'trap \'kill $(jobs -p)\' EXIT; for _ in 1 2 3 4 5; do while :; do :; done & done; "$@"'
+  const node = [process.execPath, '--input-type=module', '-e', script]
+  const argv = ['-c', core, 'bash', '-c', amongBusyLoops, 'busy', ...node]
+  const r = spawnSync('taskset', argv, { cwd: root, env, encoding: 'utf8' })
+  assert.equal(r.status, 0, r.stderr)
+  const run = JSON.parse(r.stdout)
+  assert.equal(run.status, 1, r.stdout)
+  assert.ok(run.wallMs > limitMs, `the host was not loaded: ${r.stdout}`)
+  assert.ok(run.clockMs < limitMs, r.stdout)
 })
 
 test('only a full base sha and plain repo-relative paths are accepted', () => {

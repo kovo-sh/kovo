@@ -217,32 +217,39 @@ const RETRIED =
 
 test('a stopped landing check ends its suite on the node, with the pool run that waits for it', async t => {
   const { dir, suiteRun } = sandbox(t, 1)
-  const [pids, ended] = [join(dir, 'pids'), join(dir, 'ended')]
+  const [pids, ended, runnerPid] = ['pids', 'ended', 'runner'].map(name => join(dir, name)) as [
+    string,
+    string,
+    string,
+  ]
   // The suite's own cleanup runs: it is told to end, not cut off with the transport.
   const suite = `trap 'echo yes >${ended}; exit 143' TERM; sleep 1000 & echo "$$ $!" >${pids}; wait`
   const ctl = new AbortController()
   const lines: string[] = []
   const call = suiteRun([NODE], suite)
   const say = (line: string) => void lines.push(line)
-  // The landing shell outlives its suite runner, as it does while another suite runs.
-  const argv = ['bash', '-c', '"$@"; exec sleep 1000', 'landing', ...call.argv]
+  // The landing shell outlives its suite runner, as it does while another suite runs, and says which process that is.
+  const landing = '"$@" & echo $! >"$0"; wait; exec sleep 1000'
+  const argv = ['bash', '-c', landing, runnerPid, ...call.argv]
   const run = runTrainChild({ ...call, argv, say, stop: ctl.signal })
-  for (let i = 0; i < 400 && !existsSync(pids); i++) await delay(25)
-  await delay(50) // the pids are written whole
-  assert.ok(existsSync(pids), lines.join('\n'))
+  let over = false
+  const ends = run.then(
+    () => (over = true),
+    () => (over = true),
+  )
+  // A failed assertion ends the run too, or its processes hold this file open to its limit.
+  t.after(() => {
+    ctl.abort()
+    return ends
+  })
+  const written = (file: string) => existsSync(file) && readFileSync(file, 'utf8').endsWith('\n')
+  while (!over && !(written(pids) && written(runnerPid))) await delay(25)
+  assert.ok(!over, lines.join('\n'))
   const started = readFileSync(pids, 'utf8').trim().split(' ').map(Number)
   assert.deepEqual(started.map(processAlive), [true, true], lines.join('\n'))
   // The suite runner reads the pool run's output; it dies on the same SIGTERM, often before the pool run looks at its own.
-  // `ps` joins arguments with spaces, so the whole line is compared: executable, script, root and all that follows. The
-  // root is this case's own folder, and the landing shell's line starts with `bash`.
-  const ps = spawnSync('ps', ['-axww', '-o', 'pid=,args='], { encoding: 'utf8' })
-  assert.equal(ps.status, 0, ps.stderr)
-  const runners = ps.stdout.split('\n').flatMap(line => {
-    const [, pid, args] = /^\s*(\d+)\s+(.*?)\s*$/.exec(line) ?? []
-    return args === call.argv.join(' ') ? [Number(pid)] : []
-  })
-  assert.equal(runners.length, 1, `suite runners: ${runners.join()}`)
-  const runner = runners[0]!
+  const runner = Number(readFileSync(runnerPid, 'utf8'))
+  assert.ok(processAlive(runner), lines.join('\n'))
   process.kill(runner, 'SIGKILL')
   while (processAlive(runner)) await delay(1)
   const at = Date.now()

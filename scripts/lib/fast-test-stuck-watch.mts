@@ -2,7 +2,7 @@
  * When a backend test file is stuck. A wall clock cannot say: on a loaded host it measures the host. So the file's clock
  * runs in wall time, except while the file waits for a core, and the file is stopped when that clock reaches `stuckMs`.
  * One rule for both executors, the isolated child (fast-test-spawn.mts) and the warm runner process
- * (fast-test-worker-pool.mts).
+ * (fast-test-worker-pool.mts), and for a grader of the merge gate (own-clock-run.mts).
  *
  * Waiting is what the kernel says it is: the growth of the schedstat wait times of every thread in the file's process
  * group and its descendants (proc-tree-cpu.mts), per poll at most the wall time since the poll before. A thread that
@@ -64,12 +64,15 @@ function waitedMs(prev: ReadonlyMap<number, number>, next: ReadonlyMap<number, n
   return ns / 1e6
 }
 
-/** Watch the file that starts now in process group `pgid`; `onStuck` is called at most once. Returns the stop function. */
+/**
+ * Watch the file that starts now in process group `pgid`; `onStuck` is called at most once. The returned function stops
+ * the watch and says what the clock shows; the time since the last poll counts whole.
+ */
 export function watchStuckFile(
   pgid: number,
   stuckMs: number,
   onStuck: (stop: FileStop) => void,
-): () => void {
+): () => number {
   const pollMs = Math.min(1000, Math.max(20, Math.floor(stuckMs / 8)))
   let polledAt: number | null = null
   let waits: Map<number, number> | null = null
@@ -87,7 +90,10 @@ export function watchStuckFile(
     const text = `${stuckMs / 1000}s limit that leaves out waits for a core`
     onStuck(next === null ? wallStop(stuckMs) : { limitMs: stuckMs, text })
   }, pollMs)
-  return () => clearInterval(timer)
+  return () => {
+    clearInterval(timer)
+    return clockMs + performance.now() - (polledAt ?? performance.now())
+  }
 }
 
 /** `watchStuckFile` plus the outer wall stop, for a process no OS `timeout` wraps (a warm runner process). */
