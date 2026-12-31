@@ -25,6 +25,7 @@ import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
 import type { IdentityReader } from './persona-identity-reads.ts'
 import type { WireAuthCustody } from './wire-auth-atoms.ts'
+import { personaRequestOf } from './renewed-cookie-lineage.ts'
 import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { rawRequestCookieCustodyOf } from './broker-exact-wire-view.ts'
@@ -131,7 +132,9 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
   ): HopWireAuthInput {
     const personaHandle = s.personaHandle
     return {
-      ...{ s, req, method, secrets, rawResponseHeaders: s.response.headers },
+      ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
+      // A followed hop that still writes re-sends the exchange's own body; one that dropped it is a `GET`.
+      request: personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,

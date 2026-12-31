@@ -31,7 +31,10 @@ const FAILING = 'tests/shared.test.ts'
 
 type Git = (...args: string[]) => string
 type Commit = (files: Record<string, string>, msg: string) => void
-type GateFn = (req: { branches: string[] }) => Promise<Record<string, unknown>>
+type GateReq = { branches: string[]; shardRequest: { kind: string } }
+type GateFn = (req: GateReq) => Promise<Record<string, unknown>>
+/** The culprit's gate on just the failed test file. Where it is green, its whole gate decides. */
+const isShort = (req: GateReq) => req.shardRequest.kind === 'residual'
 type Row = { branch: string; status: string }
 
 /** Temp repo on `main` (root commit: src/lib.ts + the failing test) + a state dir, both removed after the test. */
@@ -136,17 +139,15 @@ test('an empty smart-triage re-gate (rest conflicts on base) settles instead of 
   git('checkout', '-q', 'main')
 
   const gated: string[][] = []
-  const gate: GateFn = async ({ branches }) => {
-    gated.push(branches)
-    return { ok: false, logPath: redLog(stateDir, gated.length) }
+  const short: string[][] = []
+  const gate: GateFn = async req => {
+    ;(isShort(req) ? short : gated).push(req.branches)
+    return { ok: false, logPath: redLog(stateDir, gated.length + short.length) }
   }
   const { s, status } = await runBatch(repo, stateDir, gate)
   // The empty rest re-gate never reaches the gate; the culprit then gates on its own (a verdict from a gate it rode).
-  assert.deepEqual(
-    gated,
-    [['culprit', 'rest'], ['culprit']],
-    'the empty rest re-gate never reaches the gate',
-  )
+  assert.deepEqual(gated, [['culprit', 'rest']], 'the empty rest re-gate never reaches the gate')
+  assert.deepEqual(short, [['culprit']])
   assert.deepEqual(s.merged, [])
   assert.equal(status('culprit'), 'GATE_FAILED')
   assert.equal(status('rest'), 'CONFLICT_DEFERRED')
@@ -167,7 +168,9 @@ test('rest lands green, then the culprit conflicts with the landed base: CONFLIC
   git('checkout', '-q', 'main')
 
   const gated: string[][] = []
-  const gate: GateFn = async ({ branches }) => {
+  const gate: GateFn = async req => {
+    const { branches } = req
+    if (isShort(req)) return { ok: true }
     gated.push(branches)
     const logPath = redLog(stateDir, gated.length)
     return branches.join(',') === 'rest'
@@ -196,7 +199,9 @@ test('rest lands green, then the culprit is already in the landed base: NOOP, no
   git('checkout', '-q', 'main')
 
   const gated: string[][] = []
-  const gate: GateFn = async ({ branches }) => {
+  const gate: GateFn = async req => {
+    const { branches } = req
+    if (isShort(req)) return { ok: true }
     gated.push(branches)
     return { ok: branches.join(',') === 'rest', logPath: redLog(stateDir, gated.length) }
   }
@@ -220,9 +225,15 @@ test('gated beside the rest, a culprit whose commits the rest landed is NOOP, ne
   commit({ 'src/rest.ts': 'export const r = 1\n' }, 'rest')
   git('checkout', '-q', 'main')
   const gated: string[][] = []
-  const gate: GateFn = async ({ branches }) => {
+  const { promise: culpritGates, resolve: culpritBegins } = Promise.withResolvers<void>()
+  const gate: GateFn = async req => {
+    const { branches } = req
+    if (isShort(req)) return { ok: true }
     gated.push(branches)
-    return { ok: branches.join(',') === 'rest', logPath: redLog(stateDir, gated.length) }
+    const logPath = redLog(stateDir, gated.length)
+    if (branches.join(',') === 'culprit') culpritBegins()
+    if (branches.join(',') === 'rest') await culpritGates
+    return { ok: branches.join(',') === 'rest', logPath }
   }
   const { s, status } = await runBatch(repo, stateDir, gate, 'room')
   assert.deepEqual(gated, [['culprit', 'rest'], ['rest'], ['culprit']])

@@ -389,7 +389,7 @@ test('a refused write stays listed after the control it came from led nowhere, a
     gotPast: () => past,
   })
   const url = 'http://app-a:3000/api/start'
-  const start = { method: 'POST', url, reason: 'why', makesNothing: false }
+  const start = { method: 'POST', url, reason: 'why', makesNothing: false, toOwnPage: false }
   const heldBack = (of: string) => blocks.heldBack(['secret-1'], origin => origin.startsWith(of))
   assert.deepEqual(heldBack('http://'), [start])
   assert.deepEqual(heldBack('http'), [
@@ -399,6 +399,7 @@ test('a refused write stays listed after the control it came from led nowhere, a
       url: `${service}/me/[redacted]`,
       reason: 'no [redacted]',
       makesNothing: false,
+      toOwnPage: false,
     },
   ])
   past = true
@@ -428,7 +429,45 @@ test('a held back write that makes nothing never hides another one to the same a
       })
     assert.deepEqual(
       blocks.heldBack([], () => true),
-      order.map(makesNothing => ({ method: 'POST', url, reason: 'why', makesNothing })),
+      order.map(makesNothing => ({
+        ...{ method: 'POST', url, reason: 'why', makesNothing, toOwnPage: false },
+      })),
     )
   }
+})
+
+test('only a page the sign-in went on to is one that asks its own address, and only by a script', () => {
+  const APP = 'http://app-a:3000'
+  const heldBackAt = (path: string, resourceType: string, goesOn: boolean) => {
+    const blocks = createSignInBlockRecorder()
+    const listeners = new Map<string, (event: unknown) => void>()
+    const on = (event: string, listener: (event: unknown) => void) => listeners.set(event, listener)
+    blocks.attachWindows({ on } as unknown as Parameters<typeof blocks.attachWindows>[0])
+    const url = `${APP}${path}`
+    blocks.attach({
+      on: (_event: string, listener: (request: unknown) => void) =>
+        listener({ url: () => url, resourceType: () => resourceType }),
+    } as unknown as Parameters<typeof blocks.attach>[0])
+    const opens = (to: string) => {
+      const frame = () => ({ parentFrame: () => null })
+      const request = { url: () => APP + to, isNavigationRequest: () => true, frame }
+      listeners.get('request')?.(request)
+      const answer = { request: () => request, url: request.url, headers: () => ({}) }
+      listeners.get('response')?.({ ...answer, status: () => 200 })
+    }
+    const opened = blocks.openPage()
+    opens('/login')
+    opened({ kind: 'answered', status: 200 })
+    if (goesOn) opens('/home')
+    blocks.onRefusedWrite({
+      ...{ kind: 'write', method: 'POST', url, origin: APP, code: 'scope_denied', reason: 'why' },
+      ...{ lostSignIn: true, makesNothing: false },
+    })
+    return blocks.heldBack([], () => true).map(({ toOwnPage }) => toOwnPage)
+  }
+  assert.deepEqual(heldBackAt('/home', 'fetch', true), [true])
+  assert.deepEqual(heldBackAt('/home', 'document', true), [false], 'a form that submits itself')
+  assert.deepEqual(heldBackAt('/api/records', 'fetch', true), [false])
+  assert.deepEqual(heldBackAt('/login', 'fetch', true), [false], 'the page had gone on')
+  assert.deepEqual(heldBackAt('/login', 'fetch', false), [false], 'the sign-in page itself')
 })

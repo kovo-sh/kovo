@@ -13,11 +13,13 @@
  *   - the ID token has the number of the sign-in (`sid`), and a renewal the same one;
  *   - an account may sign in to an organization it is a member of or invited to (`lab-idp-auth0-organizations.ts`);
  *   - the app's server gets tokens for itself, and with them reads and changes users, roles and organizations
- *     (`lab-idp-auth0-management.ts`).
+ *     (`lab-idp-auth0-management.ts`);
+ *   - a page of a listed address may read some of its answers ({@link auth0PageHeaders}).
  * What no public source settles is refused.
  */
 import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
+import { crossOriginHeaders } from '../../../../packages/cli/assets/lab-ext/cross-origin.mjs'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
 import { errorAtApp } from './ext-oidc-response.ts'
@@ -53,6 +55,36 @@ const AUTH0_ACCESS_TOKEN_LIFETIME_SEC = 86_400
 const AUTH0_ID_TOKEN_LIFETIME_SEC = 36_000
 // kovo-cap: physical:AUTH0_SESSION_ID_BYTES (the `sid` of Auth0's ID tokens: 32 characters)
 const AUTH0_SESSION_ID_BYTES = 24
+
+/**
+ * What a page may send, from the code of `@auth0/auth0-spa-js` 2.32.0: `src/api.ts` posts to the token and the revocation address with
+ * `Content-Type` and `Auth0-Client`. `/userinfo` takes the access token in `Authorization`
+ * (https://auth0.com/docs/api/authentication/user-profile/get-user-info). The library never sets `credentials`, and no public document of
+ * Auth0 speaks of them at these addresses, so a page gets nothing with them: the stricter reading.
+ */
+const FROM_A_PAGE = { headers: 'Authorization, Auth0-Client, Content-Type', credentials: false }
+
+/** What a page may ask there; null: no page of another address reads this one. */
+function pageMethods(path: string): 'GET' | 'POST' | null {
+  if (path === AUTH0_PATHS.token || path === AUTH0_PATHS.revoke) return 'POST'
+  return path === AUTH0_PATHS.userinfo || path.startsWith('/.well-known/') ? 'GET' : null
+}
+
+/**
+ * The headers that let a page read the answer at `path`, when its address is on the list; null where no page reads. The list is Auth0's
+ * "Allowed Web Origins" (https://auth0.com/docs/get-started/applications/application-settings, read on 2026-12-31). A browser that asks
+ * first names no client, so the lists of all clients of the tenant count together.
+ */
+export function auth0PageHeaders(
+  { clients }: LabIdpAuth0Config,
+  path: string,
+  asked: { method: string; origin: string | undefined },
+): Array<[string, string]> | null {
+  const methods = pageMethods(path)
+  if (methods === null) return null
+  const origins = clients.flatMap(({ webOrigins = [] }) => webOrigins)
+  return Object.entries(crossOriginHeaders({ ...FROM_A_PAGE, origins, methods }, asked))
+}
 
 /** With the slash: Auth0's libraries compare the text of `iss`. */
 export const auth0Issuer = ({ domain }: LabIdpAuth0Config): string => `https://${domain}/`
@@ -393,6 +425,9 @@ export function auth0Refusal(
   // The Management API also says 404 of a user, role or organization that is not there.
   if (status === 404 && (said?.message === undefined || said.message === AUTH0_NO_CALL))
     return `${at} is not in the lab (404)`
+  // What a browser asks before a page sends: its page then says no more than that the request failed.
+  if (method === 'OPTIONS' && status === 204 && header('access-control-allow-origin') === undefined)
+    return `${at} refused (204 origin_not_listed)`
   // After signing out the browser goes to the app's own address, whose query is no answer of the tenant.
   const signsOut = path === AUTH0_PATHS.logout || path === AUTH0_PATHS.oidcLogout
   const error = said?.errorCode ?? said?.error ?? (signsOut ? null : errorAtApp(answer))

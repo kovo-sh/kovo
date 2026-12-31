@@ -59,7 +59,7 @@ import {
 } from './browser-session-hydration.ts'
 import { spendsPersonaRefresh } from './persona-refresh-custody.ts'
 import {
-  affordanceFingerprint, documentRedirectTarget, refusedSubresourceRedirect, requestPageUrl, requestStateParts,
+  affordanceFingerprint, documentRedirectTarget, requestPageUrl, requestStateParts, subresourceRedirectOf,
 } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
@@ -162,7 +162,7 @@ export interface WireTapEvent {
   readonly error?: unknown
   /** What the hop handed the broker: method, forwarded headers, exact body and its admission. */
   readonly hop: WireTapHopFacts
-  /** The raw 3xx target Chromium is handed with this response (`null`: it follows none). */
+  /** The raw 3xx target Chromium is handed with this document's response (`null`: it follows none). */
   readonly redirect: URL | null
 }
 
@@ -307,7 +307,6 @@ function captureXhrJsonBody(
 
 function rotatesJar(exchange: BrokerExchangeResult): boolean {
   return Boolean(headerCI(exchange.respHeaders, 'set-cookie')) || (exchange.setCookies?.length ?? 0) > 0
-    || (exchange.redirectPaths?.length ?? 0) > 0
 }
 
 /** Asset-scoped grant: broker transport still enforces DNS/SSRF/rate limits and audit. Never widens the primary grant. */
@@ -567,8 +566,6 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
     const admitted = (admission = await site.quiesceOf(url.origin))
     const lease = brokerLeaseOf(admitted)
-    // Documents keep their 3xx: Chromium follows, and the next hop is tapped again (`wire-tap-native-hops.ts`).
-    const followRedirects = resourceType !== 'document'
     const hopGrant = assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant
     const egress = { plane: 'page_http', load: resourceType === 'document' ? 'document' : 'subresource',
       // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
@@ -602,7 +599,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
           : {}),
         ...(speaker === persona ? scope : jarlessScope(scope)),
         ...lease, hopCustody: admitted.hopCustody, onQuiesceAdmitted: hop.onQuiesceAdmitted,
-        followRedirects,
+        // Chromium follows each 3xx by its own CORS rules, and the next hop is tapped again (`wire-tap-native-hops.ts`).
+        followRedirects: false,
         egress,
         // Pages need whole bodies: capture up to the registered ceiling, and read a larger body to its end for the page.
         maxBodyBytes: BROKER_RESPONSE_BODY_HARD_MAX_BYTES,
@@ -614,11 +612,11 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       }, hopGrant, site.signal)
     }
     const exchange = await sendPageHop({
-      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method, followRedirects,
+      runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method,
       pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: o => site.broker.hasOriginAnswered(o),
       admission: admitted, signal: site.signal, onWait: err => site.onHopWait?.(url.href, err),
     }, send)
-    // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
+    // Only responses that rotate the jar (`Set-Cookie`) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
       await mirrorJarCookies(context, site, persona, url.origin, lease)
@@ -626,15 +624,15 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     if (responseBodyCeilingCut(exchange)) {
       admitCutResponse(req.resourceType, requireCanonicalOrigin(req.url.origin), exchange, capture.raw)
     }
-    const refused = refusedSubresourceRedirect(resourceType, exchange)
-    if (refused === null) tap?.({ disposition: 'sent', delivery: 'fulfilled' }, speaker)
-    else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, speaker)
     const upstream = pageResponseOf(exchange, capture.raw)
     // The page's copy only: the record, the frame and the raw capture keep the header the app sent.
     const page = { ...upstream, headers: loadLabPagesOverHttp(isGrantedLabOrigin(site))(url, upstream.headers) }
     admitVisitSecrets(site.secrets, page.secrets)
     if (cacheKey) rememberStaticChunk(site.grant, cacheKey, exchange, page)
     const redirectTarget = documentRedirectTarget(site, req, exchange.status, page.headers)
+    const redirect = subresourceRedirectOf(site, req, exchange.status, page.headers)
+    if (redirect.kind !== 'refused') tap?.({ disposition: 'sent', delivery: 'fulfilled' }, speaker)
+    else tap?.({ disposition: 'denied_policy', denyReason: 'broker_denied' }, speaker)
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
     let frame: WireTapCapturedFrame | undefined
     if (!assetHydration && previewEligible) {
@@ -655,16 +653,16 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       url, exchange, assetHydration, redirect: redirectTarget ?? null,
       hop: { ...facts, admission }, ...(frame ? { frame } : {}),
     }, assetHydration ? null : capture.raw)
-    if (refused !== null) {
-      // Chromium would follow the raw 3xx itself, on a hop the broker never saw: the page gets a failed request.
+    if (redirect.kind === 'refused') {
       site.onDenied(deniedRequestOf(url.href, req.navigation, {
-        kind: 'broker_failed', code: refused.reasonCode, detail: `redirect refused (${refused.reasonCode})`,
+        kind: 'broker_failed', code: redirect.code, detail: `redirect refused (${redirect.code})`,
       }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }
-    if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, redirectTarget)) {
-      site.onDenied(deniedRequestOf(redirectTarget!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
+    const next = redirect.kind === 'followed' ? redirect.target : redirectTarget
+    if (await redirectedWriteRefused(site.requestGuard, method, exchange.status, next)) {
+      site.onDenied(deniedRequestOf(next!.href, req.navigation, { kind: 'request_guard', code: 'request_guard_refused' }))
       await route.abort('blockedbyclient').catch(onAbortFailed)
       return
     }

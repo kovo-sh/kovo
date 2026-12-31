@@ -10,17 +10,19 @@
  * A session that ends ends the lineage of its vault values for the rest of the run: a cleared cookie the persona ever
  * held, a `401` / `407`, an unreadable `Set-Cookie` line, or a session cookie re-issued on a redirect or an error (either
  * may hand a signed-out caller a fresh visitor cookie). Clearing a name the persona never held (a spare chunk of a
- * chunked session) changes nothing. A state-changing request that succeeded may itself have been the
- * sign-out ({@link mayHaveSignedOut}), so it ends the lineage too, re-issued cookie or not. Only a new vault credential
- * starts another.
+ * chunked session) changes nothing. A write that succeeded may itself have been the sign-out, so it ends the lineage too,
+ * re-issued cookie or not, unless the host can tell it was not one: its body carried a value the host minted for this
+ * round to store ({@link PersonaRequest}), or it answered `201`. {@link sessionEffectOf} is the one place that decides.
+ * Only a new vault credential starts another lineage.
  *
  * A safe read refused with a `403` / `404` may renew the session or hand out a visitor cookie, and the wire looks the
  * same. Its cookie is held apart ({@link UnprovenRenewal}): neither attested nor ended, and every earlier renewal of that
  * jar is dropped. The broker then asks the app who the cookie is (`broker-renewal-proof.ts`) and either proves it
- * ({@link RenewedCookieLedger.prove}) or ends the lineage ({@link RenewedCookieLedger.refute}). A value ever seen on a request of another persona, of no persona, or from outside host custody is never
- * attested, whichever came first.
+ * ({@link RenewedCookieLedger.prove}) or ends the lineage ({@link RenewedCookieLedger.refute}). A value ever seen on a
+ * request of another persona, of no persona, or from outside host custody is never attested, whichever came first.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { cookieSlotDomain } from '../../core/http/cookie-scope.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -52,10 +54,30 @@ export interface ScopedCookieMint {
   readonly scope: { readonly path: string; readonly domain: string } | null
 }
 
-/** What one hop's response did to the session. */
+/**
+ * What the host knows of the request one hop sent. `planted_write`: a state-changing request whose body carried a value
+ * the host minted for the sending round, so it stored the round's own data. `opaque_write`: any other state-changing
+ * request; it may have been a sign-out.
+ */
+export type PersonaRequest =
+  | { readonly kind: 'read' }
+  | { readonly kind: 'planted_write' }
+  | { readonly kind: 'opaque_write' }
+
+/** Classify the bytes a hop sent. An encoded or absent mint reads `opaque_write`; the URL and headers never count. */
+export function personaRequestOf(
+  method: string,
+  body: string | Buffer | null,
+  roundMints: readonly string[],
+): PersonaRequest {
+  if (!isStateChangingMethod(method)) return { kind: 'read' }
+  const planted = body !== null && roundMints.some(mint => mint !== '' && body.includes(mint))
+  return { kind: planted ? 'planted_write' : 'opaque_write' }
+}
+
+/** What one hop's request was and what its response did to the session. */
 export interface PersonaStoreResponse {
-  /** The method of the request this hop sent. */
-  readonly method: string
+  readonly request: PersonaRequest
   readonly status: number
   /** The hop answered, or was reached by, a followed redirect. */
   readonly inRedirectChain: boolean
@@ -103,6 +125,18 @@ interface CarriedLink {
   readonly root: WireBindingHmac
   readonly scope: RenewalLink['scope'] | null
 }
+/** By cookie name. */
+type CarriedLinks = ReadonlyMap<string, CarriedLink>
+
+/** The cookies of one hop that may renew a session. */
+interface RenewingHop {
+  readonly from: CarriedLinks
+  /** The unproven ones among `from`. */
+  readonly rode: readonly UnprovenLink[]
+  readonly mints: readonly ScopedCookieMint[]
+  /** The `mints` the vault names. */
+  readonly reissued: readonly ScopedCookieMint[]
+}
 
 const isLink = (link: UnprovenLink, atom: CookieAtom): boolean =>
   atom.carrier === 'cookie' && atom.name === link.name && atom.valueHmac === link.valueHmac
@@ -126,19 +160,52 @@ const sharesSlot = (held: CookieSlotScope, minted: RenewalLink['scope']): boolea
 /** RFC 9110 §15.3.2: the request created a resource. */
 const HTTP_CREATED = 201
 /**
- * Whether the request may have signed the persona out with nothing on the wire to say so: a state-changing method that
- * succeeded or redirected. The cookie it re-issues, or the one the next read is handed, may then be a visitor's. A
- * `201` reports a creation instead, and a refusal changed nothing. Not seen here: an app that answers a sign-out with
- * `201`, or one whose session lapsed on its own before a safe read; a readable `2xx` renewal looks the same on the wire.
+ * Whether the request may have signed the persona out with nothing on the wire to say so. The cookie it re-issues, or the
+ * one the next read is handed, may then be a visitor's. Not seen here: a sign-out answered with `201`, a planted write
+ * that itself moved the caller to another session (a sign-up), or a session that lapsed on its own before the request.
  */
-const mayHaveSignedOut = ({ method, status }: PersonaStoreResponse): boolean =>
-  isStateChangingMethod(method) && status >= 200 && status < 400 && status !== HTTP_CREATED
+function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
+  switch (request.kind) {
+    case 'read':
+    case 'planted_write':
+      return false
+    case 'opaque_write':
+      return status >= 200 && status < 400 && status !== HTTP_CREATED
+    default:
+      return assertNever(request)
+  }
+}
 
 /** A refusal of a safe read that leaves open whether the caller is still signed in. */
-const isOpenRefusal = ({ method, status, inRedirectChain }: PersonaStoreResponse): boolean =>
-  (method.toUpperCase() === 'GET' || method.toUpperCase() === 'HEAD') &&
-  (status === 403 || status === 404) &&
-  !inRedirectChain
+const isOpenRefusal = ({ request, status, inRedirectChain }: PersonaStoreResponse): boolean =>
+  request.kind === 'read' && (status === 403 || status === 404) && !inRedirectChain
+
+/**
+ * What one hop did to the persona's session. `signed_out`: the request or a clear may have ended it. `refused`: the
+ * server turned the session away, or replaced its cookie on a redirect or an error. `unproven`: a refused read, whose
+ * new cookie may be the session's or a visitor's. `renews`: a cookie minted here continues it. `unchanged`: it says
+ * nothing.
+ */
+type SessionEffect = 'signed_out' | 'refused' | 'unproven' | 'renews' | 'unchanged'
+
+/** What the response did to the cookies this jar holds. */
+interface HeldCookieEffect {
+  readonly clearsHeld: boolean
+  /** It minted a cookie the vault names. */
+  readonly reissued: boolean
+  /** Every such cookie is the one new value of the cookie the hop carried, in its exact slot. */
+  readonly inSlot: boolean
+}
+
+function sessionEffectOf(response: PersonaStoreResponse, held: HeldCookieEffect): SessionEffect {
+  const { status } = response
+  if (response.setCookieUnparseable || held.clearsHeld || mayHaveSignedOut(response))
+    return 'signed_out'
+  if (status === 401 || status === 407) return 'refused'
+  if (isHttp2xxStatus(status) && !response.inRedirectChain) return 'renews'
+  if (isOpenRefusal(response) && held.inSlot) return 'unproven'
+  return held.reissued ? 'refused' : 'unchanged'
+}
 
 export class RenewedCookieLedger {
   readonly #renewals = new Map<WireBindingHmac, Renewal>()
@@ -179,7 +246,7 @@ export class RenewedCookieLedger {
     const party = personaParty(hop.personaHandle)
     const store = storeKey(hop)
     const unproven = this.#unproven.get(store)
-    /** By name: the attested value the hop carried; `scope: null` for the vault value itself. */
+    /** By name: the attested value the hop carried. */
     const carried = new Map<string, CarriedLink>()
     const rode: UnprovenLink[] = []
     for (const atom of atoms) {
@@ -192,31 +259,47 @@ export class RenewedCookieLedger {
       else if (hop.jarCookieNames.has(atom.name))
         rode.push(...(unproven?.links.filter(l => isLink(l, atom)) ?? []))
     }
-    const { mints, status } = response
+    const { mints } = response
     for (const { valueHmac } of mints)
       this.#see(valueHmac, hop.altered ? CALLER_PARTY : party, hop.altered)
-    const signedOut =
-      response.setCookieUnparseable ||
-      this.#clearsHeld(hop, atoms, response) ||
-      mayHaveSignedOut(response)
-    const continues = isHttp2xxStatus(status) && !response.inRedirectChain
     const reissued = mints.filter(m => hop.vaultCookies.has(m.name))
-    const from = new Map([...carried, ...rode.map(l => [l.name, l] as const)])
-    /** The refused read re-issued session cookies, each in the slot of the one it carried. */
-    const refusedOpen =
-      isOpenRefusal(response) && reissued.every(m => this.#renews(hop, mints, m, from.get(m.name)))
-    const ended =
-      signedOut ||
-      status === 401 ||
-      status === 407 ||
-      (reissued.length > 0 && !continues && !refusedOpen)
-    // An altered hop's refusal says nothing about the session; a clear or a sign-out still ends the one it carried.
-    if (hop.altered ? signedOut && carried.size + rode.length > 0 : ended) {
-      const roots = [...from.values()].map(({ root }) => root)
-      this.#end(hop, [...roots, ...hop.vaultCookies.values()])
-      return
+    const from: CarriedLinks = new Map([...carried, ...rode.map(l => [l.name, l] as const)])
+    const effect = sessionEffectOf(response, {
+      clearsHeld: this.#clearsHeld(hop, atoms, response),
+      reissued: reissued.length > 0,
+      inSlot: reissued.every(m => this.#renews(hop, mints, m, from.get(m.name))),
+    })
+    switch (effect) {
+      case 'signed_out':
+        // An altered hop still ends the session it carried.
+        if (!hop.altered || from.size > 0) this.#endCarried(hop, from)
+        return
+      case 'refused':
+        // An altered hop's refusal says nothing about the session.
+        if (!hop.altered) this.#endCarried(hop, from)
+        return
+      case 'unchanged':
+        return
+      case 'unproven':
+      case 'renews':
+        if (!hop.altered) this.#renew(hop, { from, rode, mints, reissued }, effect)
+        return
+      default:
+        return assertNever(effect)
     }
-    if (hop.altered || !(continues || refusedOpen)) return
+  }
+
+  #endCarried(hop: PersonaStoreHop, from: CarriedLinks): void {
+    this.#end(hop, [...[...from.values()].map(({ root }) => root), ...hop.vaultCookies.values()])
+  }
+
+  /** File the cookies a hop minted in the slots of the ones it carried: attested, or held apart until proven. */
+  #renew(
+    hop: PersonaStoreHop,
+    { from, rode, mints, reissued }: RenewingHop,
+    effect: 'renews' | 'unproven',
+  ): void {
+    const store = storeKey(hop)
     const links = reissued.flatMap(mint => {
       const parent = from.get(mint.name)
       if (parent === undefined || !this.#renews(hop, mints, mint, parent)) return []
@@ -228,11 +311,14 @@ export class RenewedCookieLedger {
     if (rode.length > 0) {
       // Nothing an unproven cookie renews is attested, but its newest value is the one an identity read has to prove.
       const kept = rode.filter(l => !links.some(n => n.name === l.name))
-      this.#unproven.set(store, { links: [...kept, ...links], rode: continues ? rode : null })
+      this.#unproven.set(store, {
+        links: [...kept, ...links],
+        rode: effect === 'renews' ? rode : null,
+      })
       return
     }
     if (links.length === 0) return
-    if (!continues) {
+    if (effect === 'unproven') {
       for (const [hmac, renewal] of this.#renewals)
         if (renewal.store === store && links.some(l => l.root === renewal.root))
           this.#renewals.delete(hmac)

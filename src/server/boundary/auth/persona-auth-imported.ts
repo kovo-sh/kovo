@@ -159,7 +159,7 @@ export async function importedLoginStrategy(
       },
       { recovery: 'none' as const },
     ),
-    ...{ pageGets: [], accountAnswers: [], heldBack: [] },
+    ...{ pageGets: [], accountAnswers: [], heldBack: [], unopenedPage: null },
     session: initial.session,
   }
 }

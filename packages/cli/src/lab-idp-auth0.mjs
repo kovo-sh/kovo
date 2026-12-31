@@ -11,12 +11,13 @@
 // `"loginUri": "/auth/login"` is where the link of an invitation to an organization leads.
 // What the fake says and refuses is `src/server/runtime/lab/lab-idp-auth0.ts`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
-import { isHostName } from './lab-repo-config.mjs'
+import { isHostName, isWebOrigin, WEB_ORIGINS_RULE } from './lab-repo-config.mjs'
 
 /**
- * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], loginUri: string | null, public: boolean,
+ * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], webOrigins: string[], loginUri: string | null, public: boolean,
  *   clientId: string | null, organizationUsage: 'allow' | 'require' | 'deny', management: string[] | null }} Auth0Client `redirectUris`:
- *   empty for a server that signs nobody in; `logoutUris`: where a browser may go after signing out; `loginUri`: where the link of an
+ *   empty for a server that signs nobody in; `logoutUris`: where a browser may go after signing out; `webOrigins`: whose pages may read
+ *   the tenant's answers (Auth0's "Allowed Web Origins"), `/` for the app's own address; `loginUri`: where the link of an
  *   invitation leads; null: nobody can be invited to it; `clientId`: the one in the app's code; null: Kovo makes one up; `management`:
  *   its rights at the Management API; null: it gets no token for it
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
@@ -40,7 +41,9 @@ export const AUTH0_UNTESTED = Object.freeze([
 ])
 
 const KEYS = ['domain', 'clients', 'apis', 'defaultAudience', 'organizations', 'organizationNames']
-const CLIENT_KEYS = ['name', 'redirectUris', 'logoutUris', 'loginUri', 'public', 'clientId', 'organizationUsage', 'management']
+const CLIENT_KEYS = [
+  'name', 'redirectUris', 'logoutUris', 'webOrigins', 'loginUri', 'public', 'clientId', 'organizationUsage', 'management',
+]
 const ORGANIZATION_USAGES = ['allow', 'require', 'deny']
 const ORGANIZATION_KEYS = ['tenant', 'id', 'name']
 const API_KEYS = ['audience', 'permissions', 'rbac']
@@ -161,7 +164,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
     const { name, logoutUris = [], loginUri = null, public: isPublic = false, clientId = null } = client
-    const { organizationUsage = 'allow', management = null } = client
+    const { webOrigins = ['/'], organizationUsage = 'allow', management = null } = client
     if (management !== null && !(Array.isArray(management) && management.length > 0 && management.every(isScope)))
       return wrong(`${at}.management must list the client's rights at the Management API, one name each (such as "read:users")`)
     if (management !== null && isPublic === true)
@@ -174,6 +177,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
     }
     if (!Array.isArray(logoutUris) || !logoutUris.every(uri => isRedirect(uri) && !uri.includes('*')))
       return wrong(`${at}.logoutUris must list where the app sends a browser after signing out: paths (such as /) or full URLs, without *`)
+    if (!Array.isArray(webOrigins) || !webOrigins.every(isWebOrigin)) return wrong(`${at}.webOrigins ${WEB_ORIGINS_RULE}`)
     if (loginUri !== null && (!isRedirect(loginUri) || loginUri.includes('*')))
       return wrong(`${at}.loginUri must be where the app starts a sign-in: a path (such as /auth/login) or a full URL, without *`)
     if (typeof isPublic !== 'boolean') return wrong(`${at}.public must be true or false`)
@@ -183,7 +187,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
       return wrong(`${at}.organizationUsage must be one of ${ORGANIZATION_USAGES.join(', ')}`)
     if (client.organizationUsage !== undefined && organizations.length === 0)
       return wrong(`${at}.organizationUsage needs \`organizations\` in signIn.auth0`)
-    parsed.push({ name, redirectUris, logoutUris, loginUri, public: isPublic, clientId, organizationUsage, management })
+    parsed.push({ name, redirectUris, logoutUris, webOrigins, loginUri, public: isPublic, clientId, organizationUsage, management })
   }
   if (parsed.every(c => c.redirectUris.length === 0))
     return wrong('.auth0.clients has none that signs anybody in: one needs `redirectUris`')

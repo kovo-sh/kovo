@@ -17,6 +17,7 @@
 import { getCompileCacheDir } from 'node:module'
 import { dirname } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { HostRuntime } from '../../core/fx/host-runtime.ts'
 import { resolveAppAsset } from '../../runtime/app-paths.ts'
 import type { KernelInputSnapshotInsert } from '../../store.ts'
@@ -290,20 +291,41 @@ const unexpected = (reply: KisSaveReply): KisSaveFailure =>
     ? new KisSaveFailure(reply.errorName, 'the KIS save thread could not process the capsule')
     : new KisSaveFailure('KisSaveProtocolError', `unexpected reply ${reply.kind}`)
 
-/** The run's save thread. The run holds none before its first save. */
+/** The first error a save of the run rejected with, and whether `drain` or `close` has thrown it yet. */
+type Breach =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'unthrown' | 'thrown'; readonly err: unknown }
+
+/** Any phase can meet any breach: saves go on after one, and one asked for after `close` can still be the first. */
+type SaveThreadState =
+  /** Before the first save, and after the thread died. */
+  | { readonly phase: 'threadless'; readonly breach: Breach }
+  | { readonly phase: 'holding'; readonly breach: Breach; readonly lease: SaveLease }
+  | { readonly phase: 'closed'; readonly breach: Breach }
+
+/** The run's save thread. */
 export function createKisSaveThread(clock: SaveClock): KisSaveThread {
-  let lease: SaveLease | null = null
-  let closed = false
+  let state: SaveThreadState = { phase: 'threadless', breach: { kind: 'none' } }
   let tail: Promise<void> = Promise.resolve()
-  let breach: { readonly err: unknown; thrown: boolean } | null = null
 
   const liveLease = (): SaveLease => {
-    if (closed) throw closedFailure()
-    if (lease !== null) return lease
-    const held: SaveLease = new SaveLease(clock, () => {
-      if (lease === held) lease = null
-    })
-    return (lease = held)
+    switch (state.phase) {
+      case 'closed':
+        throw closedFailure()
+      case 'holding':
+        return state.lease
+      case 'threadless': {
+        const lease: SaveLease = new SaveLease(clock, () => {
+          // A thread is reported gone twice (`error`, `exit`): by the second time the run may hold another one.
+          if (state.phase === 'holding' && state.lease === lease)
+            state = { phase: 'threadless', breach: state.breach }
+        })
+        state = { phase: 'holding', breach: state.breach, lease }
+        return lease
+      }
+      default:
+        return assertNever(state)
+    }
   }
 
   async function saved(
@@ -359,22 +381,28 @@ export function createKisSaveThread(clock: SaveClock): KisSaveThread {
       const turn = tail.then(() => run(request, captured))
       tail = turn.then(
         () => undefined,
-        (err: unknown) => void (breach ??= { err, thrown: false }),
+        (err: unknown) => {
+          if (state.breach.kind === 'none') state = { ...state, breach: { kind: 'unthrown', err } }
+        },
       )
       return turn
     },
     drain: async () => {
       await tail
-      if (breach === null) return
-      breach.thrown = true
+      const { breach } = state
+      if (breach.kind === 'none') return
+      state = { ...state, breach: { kind: 'thrown', err: breach.err } }
       throw breach.err
     },
     close: async () => {
       await tail
-      closed = true
-      lease?.end()
-      if (breach === null || breach.thrown) return
-      breach.thrown = true
+      const { breach } = state
+      if (state.phase === 'holding') state.lease.end()
+      if (breach.kind !== 'unthrown') {
+        state = { phase: 'closed', breach }
+        return
+      }
+      state = { phase: 'closed', breach: { kind: 'thrown', err: breach.err } }
       throw breach.err
     },
   }

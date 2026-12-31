@@ -145,7 +145,10 @@ export interface BrokerHttpRequest {
   bodyBase64?: string
   /** Host-minted evaluation challenges this hop carries (`RuntimeHttpRequest.execMints`); never on the caller plane. */
   readonly execMints?: readonly RuntimeHostExecMint[]
-  /** The sending round's host canary plaintexts: a binary response's secret mask never overwrites one. */
+  /**
+   * The sending round's host canary plaintexts: a binary response's secret mask never overwrites one, and a write whose
+   * body carries one is the round's own data, never a sign-out (`personaRequestOf`).
+   */
   readonly roundMints?: readonly string[]
   /** Host-only: the vault values the host itself put in this hop (`user.secret`, `user.loginAs`); its headers may carry them. */
   readonly hostVaultSecrets?: readonly string[]

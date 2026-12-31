@@ -3,6 +3,8 @@
  *   - TP: the endpoint answers a bare request `401`, and the `200` came to a request that sent a forged header or a jar
  *     cookie. The cross-tenant read of a signed-in member stays a lead;
  *   - CLEAN: the same `200` to a request the host sealed without any credential vetoes it;
+ *   - GUEST: a cookie the server hands every visitor (host-stamped guest jar) is no credential, so its `200` vetoes too,
+ *     unless anything else rode along or a signed-in request carried the same value;
  *   - LEGACY: a capsule that recorded no custody at all keeps the veto.
  * SYNTHETIC capsules on a generic app.
  */
@@ -160,4 +162,101 @@ describe('a capsule that recorded no custody keeps the veto', () => {
   ]
   for (const [name, over] of UNRECORDED)
     test(`LEGACY: ${name}`, () => assert.deepEqual(settle([rowOf('k', [over])]), VETOED))
+})
+
+describe('a 200 to a visitor who only sent the cookies the server handed out', () => {
+  const FORGED_ATOM = {
+    ...COOKIE_ATOM,
+    name: 'role',
+    valueHmac: 'b'.repeat(64),
+  } as WireCredentialAtom
+  const HEADER_ATOM = { ...COOKIE_ATOM, carrier: 'header', name: 'x-api-key' } as WireCredentialAtom
+
+  type HostBinding = Extract<
+    WireAuthCustodyPlane,
+    { kind: 'projected' }
+  >['custody']['hostPersonaBinding']
+  /** Broker custody of `atoms`, with the guest stamp on the visitor cookie alone. */
+  const guestCustody = (
+    atoms: readonly WireCredentialAtom[],
+    hostPersonaBinding: HostBinding = { kind: 'unbound' },
+  ): WireAuthCustodyPlane => ({
+    kind: 'projected',
+    custody: {
+      wireCredentialAtoms: atoms,
+      setCookieTransitions: [],
+      livenessAblatedAtomHmac: null,
+      hostPersonaBinding,
+      guestAtomHmacs: [COOKIE_ATOM.valueHmac],
+    },
+  })
+  const jarArm = (
+    guest: boolean,
+    principal: 'anonymous' | 'caller_principal' = 'anonymous',
+  ): HostArmIdentity => ({
+    kind: 'attested',
+    domain: 'd'.repeat(64) as HmacDomainId,
+    principal: { kind: principal },
+    atoms: [{ ...COOKIE_ATOM, source: { kind: 'jar_entry', guest } }],
+    negotiation: [],
+  })
+  const VISITOR: Partial<KisFact> = {
+    requestHeaders: { accept: 'application/json', cookie: 'sid=visitor' },
+    wireAuthCustody: guestCustody([COOKIE_ATOM]),
+    armIdentity: jarArm(true),
+    credentialFingerprint: null,
+  }
+
+  const PUBLIC: ReadonlyArray<readonly [string, Partial<KisFact>]> = [
+    ['a read behind a consent wall', {}],
+    ['a CSRF-protected write', { method: 'POST', requestBody: '{"note":"hi"}' }],
+    ['a cookie header the recorder scrubbed', { requestHeaders: { accept: 'application/json' } }],
+    ['custody without an arm identity', { armIdentity: { kind: 'legacy_pre_w1' } }],
+    [
+      'an arm identity without custody',
+      { wireAuthCustody: { kind: 'unprojected', reason: 'broker_unprojected' } },
+    ],
+  ]
+  for (const [name, over] of PUBLIC)
+    test(`GUEST: ${name} vetoes`, () => {
+      const row = rowOf('k', [{ ...VISITOR, ...over }])
+      if (over.method !== undefined)
+        Object.assign(row.snapshot.facts[0]!, {
+          method: over.method,
+          requestBody: over.requestBody,
+        })
+      assert.deepEqual(settle([row]), VETOED)
+    })
+
+  const CREDENTIAL_BESIDE: ReadonlyArray<readonly [string, Partial<KisFact>]> = [
+    [
+      'a forged cookie beside the guest one',
+      { wireAuthCustody: guestCustody([COOKIE_ATOM, FORGED_ATOM]) },
+    ],
+    ['a header atom of the same value', { wireAuthCustody: guestCustody([HEADER_ATOM]) }],
+    [
+      'a credential header beside the guest cookie',
+      { requestHeaders: { cookie: 'sid=visitor', 'X-Api-Key': 'forged' } },
+    ],
+    [
+      'a guest value a signed-in request also carried (stamp dropped at settlement)',
+      { wireAuthCustody: custodyOf(COOKIE_ATOM) },
+    ],
+    [
+      'a custody bound to a persona',
+      {
+        wireAuthCustody: guestCustody([COOKIE_ATOM], {
+          kind: 'persona',
+          personaHandle: 'member_b',
+          atomHmacs: [COOKIE_ATOM.valueHmac],
+        }),
+      },
+    ],
+    ['a jar cookie without the guest stamp', { armIdentity: jarArm(false) }],
+    ['a caller-supplied principal', { armIdentity: jarArm(true, 'caller_principal') }],
+    ['a credential fingerprint', { credentialFingerprint: 'kis-fp:0123456789abcdef' }],
+  ]
+  for (const [name, over] of CREDENTIAL_BESIDE)
+    test(`TP: ${name} keeps the lead open`, () =>
+      assert.deepEqual(settle([rowOf('k', [REFUSED, { ...VISITOR, ...over }])]), ADMITTED))
 })

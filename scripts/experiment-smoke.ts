@@ -171,7 +171,7 @@ function loadPersonaFile(path: string | null, url: string | null): Record<string
   return loadArenaPersonas(url ?? path, {
     personasJson: path,
     personasDir: null,
-    isTwin: false,
+    role: { kind: 'app' },
     targetUrl: url,
   })
 }
@@ -228,7 +228,7 @@ export function loadSmokePersonas(opts: SmokeOptions): SmokePersonaSet {
       twin = loadArenaPersonas(name, {
         personasJson: null,
         personasDir: stateDir,
-        isTwin: true,
+        role: { kind: 'twin', pairedApp: null }, // compared with the target's personas below
         targetUrl: opts.twin,
       })
   }

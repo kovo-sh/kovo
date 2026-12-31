@@ -1,7 +1,8 @@
 // The WorkOS sign-in service Kovo runs in a lab whose app signs its users in with AuthKit (`workos` in `.kovo/lab.json`): the block,
 // and the entry of `lab-sign-in-services.mjs`, which says how such a service runs.
 //
-//   { "workos": { "redirectUris": ["/callback"], "signOutUris": ["/"], "clientId": "client_...", "apiHostname": "auth.app-a.test",
+//   { "workos": { "redirectUris": ["/callback"], "signOutUris": ["/"], "webOrigins": ["/"],
+//                 "clientId": "client_...", "apiHostname": "auth.app-a.test",
 //                 "roles": [{ "slug": "admin", "permissions": ["posts:write"] }, { "slug": "member" }],
 //                 "organizations": [{ "id": "org_a", "name": "org-a" }],
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "id": "user_ada", "firstName": "Ada",
@@ -14,6 +15,8 @@
 //   addresses  a path is one on the app's own address in the lab, which differs from folder to folder; a whole address stays as it is.
 //              The service compares them by their exact text. One of another service of the lab is written with the name the lab file has
 //              for it: `http://${KOVO_HOST_API}:4000/callback`
+//   pages      `webOrigins` are the addresses whose pages may read the service's answers, for an app that signs in in the browser alone:
+//              WorkOS's own list ("Configure CORS"). Without it that is the app's own address
 //   key        made once into `.kovo/.env`, and never shown. The user's own key has no part in the lab, so no service may have one.
 //              So is the client id, unless the block has it: that one is public, and stands in the app's code
 //   accounts   `persona.tenant` is the organization of an account, by its name or id; one that is not listed is made. `persona.privilege`
@@ -33,7 +36,15 @@ import { randomBytes } from 'node:crypto'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { hostVariable } from './lab-engine.mjs'
-import { atOrigins, isHostName, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import {
+  atOrigins,
+  isHostName,
+  isWebOrigin,
+  readLabSecrets,
+  readManifestObject,
+  WEB_ORIGINS_RULE,
+  webOriginsAt,
+} from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { ENV_NAME, webhookAddress } from './lab-vendor-catalog.mjs'
 import { saveLabSecret } from './lab-vendor-keys.mjs'
@@ -44,7 +55,7 @@ import { saveLabSecret } from './lab-vendor-keys.mjs'
  * @typedef {{ email: string, password: string, id?: string, firstName?: string, lastName?: string,
  *   emailVerified?: boolean, memberships: { organization: string, role: string }[] }} Account as the service gets it
  * @typedef {{ url: string, types: string[], secretEnv: string }} Events
- * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[],
+ * @typedef {{ clientId: string | null, apiHostname: string, redirectUris: string[], signOutUris: string[], webOrigins: string[],
  *   passwordResetUrl?: string, events?: Events, roles: Role[], organizations: Organization[],
  *   accounts: Account[] }} Block what the service is started from; `clientId`: null when Kovo makes one
  * @typedef {'app' | 'workos'} SignInPage
@@ -88,6 +99,7 @@ const KEYS = [
   'signInPage',
   'passwordResetUrl',
   'events',
+  'webOrigins',
 ]
 const EVENTS_KEYS = ['url', 'types', 'secretEnv']
 const ACCOUNT_KEYS = [
@@ -117,8 +129,8 @@ const isUri = uri =>
   !withHosts(uri, anyHost).includes('${') &&
   (uri.startsWith('/') ? isPath(uri) : URL.canParse(withHosts(uri, anyHost)))
 /** The addresses of a block that may have one. @param {Block} block */
-const addressesOf = ({ redirectUris, signOutUris, passwordResetUrl = [] }) =>
-  [redirectUris, signOutUris, passwordResetUrl].flat()
+const addressesOf = ({ redirectUris, signOutUris, webOrigins, passwordResetUrl = [] }) =>
+  [redirectUris, signOutUris, webOrigins, passwordResetUrl].flat()
 
 /** Why the block is wrong, as the end of a sentence that begins with its place. */
 class Wrong extends Error {}
@@ -228,6 +240,9 @@ function readBlock(given, externalServices) {
   const block = objectWith(given, '', KEYS)
   const redirectUris = readUris(block.redirectUris, '.redirectUris')
   const signOutUris = readUris(block.signOutUris ?? ['/'], '.signOutUris')
+  const webOrigins = listOf(block.webOrigins ?? ['/'], '.webOrigins', 'addresses')
+  if (!webOrigins.every(uri => isText(uri) && isWebOrigin(withHosts(uri, anyHost))))
+    throw new Wrong(`.webOrigins ${WEB_ORIGINS_RULE}`)
   const { clientId = null, apiHostname = API_HOST, signInPage = 'workos', passwordResetUrl } = block
   if (signInPage !== 'app' && signInPage !== 'workos')
     throw new Wrong(
@@ -277,7 +292,7 @@ function readBlock(given, externalServices) {
   return {
     signInPage,
     block: {
-      ...{ clientId, apiHostname: host, redirectUris, signOutUris },
+      ...{ clientId, apiHostname: host, redirectUris, signOutUris, webOrigins },
       ...(passwordResetUrl !== undefined && { passwordResetUrl }),
       ...(block.events !== undefined && { events: readEvents(block.events) }),
       ...{ roles, organizations, accounts },
@@ -292,7 +307,7 @@ function readBlock(given, externalServices) {
  *   `hostOf`: the container that a `KOVO_HOST_...` names
  */
 const settingsOf = (
-  { apiHostname, redirectUris, signOutUris, passwordResetUrl, events, clientId: _, ...rest },
+  { apiHostname, redirectUris, signOutUris, webOrigins, passwordResetUrl, events, clientId: _, ...rest },
   { origins, hostOf, eventsSecret, ...lab },
 ) => ({
   ...lab,
@@ -300,6 +315,10 @@ const settingsOf = (
   host: apiHostname,
   redirectUris: atOrigins(redirectUris, origins).map(uri => withHosts(uri, hostOf)),
   signOutUris: atOrigins(signOutUris, origins).map(uri => withHosts(uri, hostOf)),
+  webOrigins: webOriginsAt(
+    webOrigins.map(uri => withHosts(uri, hostOf)),
+    origins,
+  ),
   // A mail has one link, so the app's first address counts.
   ...(passwordResetUrl !== undefined && {
     passwordResetUrl: withHosts(atOrigins([passwordResetUrl], origins)[0], hostOf),
@@ -514,7 +533,7 @@ export const WORKOS = Object.freeze({
   container: () => ({ before: [], service: {}, volumes: {} }),
   mistake: null,
   program: [
-    ...['lab-workos', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
+    ...['lab-workos', 'lab-sign-in', 'lab-ext/cross-origin.mjs', 'emulate-compat/resend/smtp.mjs'],
     // The tries of an event, and what these files import.
     ...['webhooks', 'shapes', 'params'].map(name => `emulate-compat/stripe/${name}.mjs`),
   ],

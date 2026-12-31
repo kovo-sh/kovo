@@ -16,6 +16,7 @@ import { replayAssertionOutcomeSchema } from '../../../replay-spec.ts'
 import { deriveVaultProberIdentities } from '../../boundary/auth/vault-auth-custody-facts.ts'
 import type { BrokerExchangeResult, Grant } from '../../boundary/transport/broker.ts'
 import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts'
+import { hostCookieCustodyBrokerFields } from '../../boundary/transport/broker-host-cookie-custody.ts'
 import { brokerBodyFields } from '../../boundary/transport/broker-wire-body.ts'
 import { brokerRoundIdOf, roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { resolveWhiteBoxRepoRoot } from '../../core/fs/white-box-repo-root.ts'
@@ -151,8 +152,11 @@ function brokerProveSend(
       headers: { ...(req.headers ?? {}) },
       ...brokerBodyFields(req),
       ...(req.session !== undefined ? { session: roundSessionBrokerHandle(req.session) } : {}),
+      ...(req.roundMints !== undefined ? { roundMints: req.roundMints } : {}),
       ...(req.hostVaultSecrets ? { hostVaultSecrets: req.hostVaultSecrets } : {}),
+      ...(req.disableAutoReauth === true ? { disableAutoReauth: true } : {}),
       ...(req.discardResponseCookies === true ? { discardResponseCookies: true } : {}),
+      ...hostCookieCustodyBrokerFields(req.hostCookieCustody),
       ...(credentialed ? { persona } : {}),
       followRedirects: false,
       hopCustody: 'host_choreography',
