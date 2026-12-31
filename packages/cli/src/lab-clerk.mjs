@@ -42,7 +42,7 @@ import { oldClerkLibrary, oldLibraryRefusal } from './lab-clerk-library.mjs'
 import {
   checkedKeys, clerkKeysInFolder, findLocalClerkKeys, isTestSecretKey, KEYS_FROM_KOVO, keysFromProblem,
 } from './lab-clerk-local-keys.mjs'
-import { clerkFrontendHost, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { clerkFrontendHost, liveKeysText, liveLabKeys, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 
 /**
  * @typedef {import('./lab-clerk-local-keys.mjs').ClerkKeys} ClerkKeys
@@ -539,6 +539,15 @@ export function personaClerk(home, project, repo) {
   const secretKey = userKeys(repo)?.secretKey
   if (!isTestSecretKey(secretKey)) return { kind: 'none' }
   return { kind: 'clerk', secretKey, devApp: 'user', organizations, signIn: clerkSignIn(clerk) }
+}
+
+/**
+ * Why Kovo creates no user in the Clerk of a lab in test mode: `.kovo/.env` holds a live key of it, as a boot says it. Null when it holds
+ * none. @param {string} repo host path @returns {string | null}
+ */
+export function liveClerkProblem(repo) {
+  if (labFileClerk(repo)?.use !== 'test') return null
+  return liveKeysText(liveLabKeys(repo).filter(({ variable }) => Object.values(CLERK_ENV).includes(variable)))
 }
 
 /**

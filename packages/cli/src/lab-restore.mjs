@@ -47,7 +47,8 @@ import { foreignAddresses, foreignRefusal, readNamedLab, recordedLab } from './l
 import { recordReadyLab, takeLabOut } from './lab-copy-gate.mjs'
 import { labClerkWiring, storedLabClerk } from './lab-clerk.mjs'
 import {
-  LAB_FILE, labCompose, labEnvProblem, labPullText, labSecretsToHide, notCoveredReports, readLabManifest, scrubLabSecrets,
+  LAB_FILE, labCompose, labEnvProblem, labPullText, labSecretsToHide, liveKeysText, liveLabKeys, liveModelKeysText, notCoveredReports,
+  readLabManifest, scrubLabSecrets,
 } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labFirestore } from './lab-firebase.mjs'
@@ -278,6 +279,8 @@ async function restoreAndReport(ctx, input) {
   const labFile = readLabRecord(input.home, labProjectName(input.repo))?.restore?.composeFile ?? LAB_FILE
   const outside = await labFilesOutside(resolve(input.repo), labFile)
   if (outside !== null) return refused(outside + (await stopRefusedLab(ctx, input.engine, input.home, labProjectName(input.repo))))
+  const liveKeys = liveKeysText(liveLabKeys(input.repo))
+  if (liveKeys !== null) return refused(liveKeys)
   const manifest = readLabManifest(input.repo)
   if (manifest.kind === 'invalid')
     return refused(manifest.reason)
@@ -394,6 +397,8 @@ async function restoreLab(ctx, input, { externalServices, vendors, env }, { sign
   }
   const policy = validateLabCompose(model, { root: spec.root, hostRoot, project, text, shown: spec.composeFile })
   if (policy.kind === 'refused') return refuse(fail('validate', 'compose_file', policy.services, policy.hint))
+  const liveInModel = liveModelKeysText(model)
+  if (liveInModel !== null) return fail('validate', 'compose_file', [], liveInModel)
   const strict = checkServicesLab(signInServices, model, name => labHost(naming, name))
   if (strict.kind === 'refused') return refuse(fail('validate', 'compose_file', strict.services, strict.hint))
   const foreign = foreignAddresses(model, { repo: hostRoot, naming, composeFile: spec.composeFile, read: file })
