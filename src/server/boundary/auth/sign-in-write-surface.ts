@@ -13,6 +13,7 @@ import { credentialRemainder, parseAuthCredentials } from '../../core/http/auth-
 import { CREDENTIAL_HEADERS, isRfcShapingHeader } from '../../core/http/credential-headers.ts'
 import { canonicalMethod } from '../../core/http/method-semantics.ts'
 import { NEXT_ACTION_HEADER } from '../../core/http/next-flight.ts'
+import type { FirebaseTokens } from '../egress/lab-firebase-service.ts'
 import { jsonLeaves } from './issued-session-headers.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
@@ -38,6 +39,12 @@ export type SignInRequestTarget =
   | 'foreign_script'
   | 'subresource'
 
+/**
+ * Whether the browser shows that a script or a form of the app's own pages asked for a request (`sentByOf` in `sign-in-cdp-gate.ts`).
+ * `unknown`: it shows another sender, or none.
+ */
+export type SignInSender = 'app_page' | 'unknown'
+
 export interface SignInRequest {
   /** One per hop: a redirect that is followed is another request. */
   readonly id: string
@@ -45,13 +52,16 @@ export interface SignInRequest {
   readonly url: URL
   readonly destination: SignInDestination
   readonly target: SignInRequestTarget
+  readonly sentBy: SignInSender
   /** Names in lower case; headers Kovo was told of ({@link DeclaredSignInHeaders}) are left out, they are no page's. */
   readonly headers: LosslessHeaderList
+  /** Those that were left out. */
+  readonly declared: LosslessHeaderList
   /** Values of the query and the body, and what can be read out of a longer text there (`name=value`). */
   readonly carried: ReadonlySet<string>
   /** Those of them that are one whole value: of the query, a field of a form, a leaf of JSON, or the body as one text. */
   readonly whole: ReadonlySet<string>
-  readonly body: SignInRequestBody['kind']
+  readonly body: SignInRequestBody
 }
 
 /** What an answer gave the page; the gate is told only what `SignInCustodyGate.inspects` asked for. */
@@ -60,6 +70,8 @@ export type SignInDelivery =
   | { readonly kind: 'unreadable' }
   /** `setsCookie`: also when the browser did not tell. */
   | { readonly kind: 'read'; readonly setsCookie: boolean; readonly values: readonly string[] }
+  /** What the app's own sign-in service gave, by the fields that held it. */
+  | ({ readonly kind: 'tokens' } & FirebaseTokens)
 
 export type SignInAnswer =
   /** The request ended without an answer; the app may have acted on it all the same. */
@@ -127,28 +139,27 @@ export async function readSignInRequest(input: {
   readonly url: URL
   readonly destination: SignInDestination
   readonly target: SignInRequestTarget
+  readonly sentBy: SignInSender
   readonly headers: RawCallerHeaders
   readonly body: SignInRequestBody
   readonly declaredHeaders: DeclaredSignInHeaders
 }): Promise<SignInRequest> {
-  const { id, method, url, destination, target, body } = input
+  const { id, method, url, destination, target, sentBy, body } = input
   const all = lower(input.headers)
   const { operator, lab } = input.declaredHeaders
-  const declared = lower(operator)
-  const headers = all.filter(
-    line =>
-      !declared.some(d => d[0] === line[0] && d[1] === line[1]) &&
-      !isLabPublicHeader(lab, url, line),
-  )
+  const ofOperator = lower(operator)
+  const isDeclared = (line: readonly [string, string]): boolean =>
+    ofOperator.some(d => d[0] === line[0] && d[1] === line[1]) || isLabPublicHeader(lab, url, line)
   const contentType = all.find(([name]) => name === 'content-type')?.[1] ?? ''
   const asked = [...url.searchParams.values()]
   const sent =
     body.kind === 'bytes' ? await bodyValues(body.bytes, contentType) : { whole: [], carried: [] }
   const valuesOf = (values: readonly string[]) => new Set([...asked, ...values].filter(Boolean))
   return {
-    ...{ id, method, url, destination, target },
+    ...{ id, method, url, destination, target, sentBy, body },
     ...{ carried: valuesOf(sent.carried), whole: valuesOf(sent.whole) },
-    ...{ headers: toLosslessHeaderList(headers), body: body.kind },
+    headers: toLosslessHeaderList(all.filter(line => !isDeclared(line))),
+    declared: toLosslessHeaderList(all.filter(isDeclared)),
   }
 }
 
@@ -219,21 +230,27 @@ export function credentialHeaderLines(request: SignInRequest): (readonly [string
 export const signedWith = (name: string): string =>
   `it was signed with a credential header ("${name}")`
 
-/** The header lines a page's script chose. */
-const ownHeaderLines = ({ headers }: SignInRequest): (readonly [string, string])[] =>
-  headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
-
-/** Whether the page sends the same query, body and headers of its own again. False when the browser does not show a body. */
-export function repeatsContent(request: SignInRequest, before: SignInRequest): boolean {
-  // The body's own text is always one of `carried`.
-  const said = ({ url, body, carried }: SignInRequest) => [url.search, body, ...carried]
-  const [now, then] = [request, before].map(one => JSON.stringify([said(one), ownHeaderLines(one)]))
-  return request.body !== 'opaque_stream' && now === then
+/**
+ * Whether two requests are the very same: method, address, every header but `Cookie`, which the browser's jar writes, and the bytes
+ * of the body. False when the browser does not show a body.
+ */
+export function isSameRequest(one: SignInRequest, other: SignInRequest): boolean {
+  if (one.body.kind === 'opaque_stream' || other.body.kind === 'opaque_stream') return false
+  const headOf = ({ method, url, headers, declared }: SignInRequest): string => {
+    const address = new URL(url)
+    address.hash = ''
+    const lines = [...headers, ...declared].filter(([name]) => name !== 'cookie')
+    return JSON.stringify([method, address.href, lines.map(line => line.join(':')).sort()])
+  }
+  const bytesOf = ({ body }: SignInRequest) =>
+    body.kind === 'bytes' ? body.bytes : Buffer.alloc(0)
+  return headOf(one) === headOf(other) && bytesOf(one).equals(bytesOf(other))
 }
 
 /** The values a page's script chose: its own headers, each also without an auth scheme, and its cookies. */
 export function headerCarriedValues(request: SignInRequest): string[] {
-  const values = [...ownHeaderLines(request).map(([, value]) => value), ...cookieValues(request)]
+  const own = request.headers.filter(([name]) => name !== 'cookie' && !isRfcShapingHeader(name))
+  const values = [...own.map(([, value]) => value), ...cookieValues(request)]
   return values.flatMap(value => [value, credentialRemainder(value) ?? value]).filter(Boolean)
 }
 

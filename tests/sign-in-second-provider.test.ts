@@ -312,7 +312,11 @@ function scriptedPages(controls: readonly Control[]) {
     const url = new URL(href)
     const request = await readSignInRequest({
       ...{ id: `hop-${++hops}`, method, url, headers: asRawCallerHeaders({}) },
-      ...{ body: { kind: 'none' }, declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] } },
+      ...{
+        body: { kind: 'none' },
+        sentBy: 'app_page',
+        declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
+      },
       target: navigates ? 'page_navigation' : 'subresource',
       destination: url.origin === APP ? 'exact' : 'idp',
     })

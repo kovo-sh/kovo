@@ -218,6 +218,7 @@ function judged() {
       ...{ id: `hop-${++hops}`, method, url: at, destination, target: 'subresource' },
       headers: asRawCallerHeaders({}),
       body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
     const request = { ...read, headers: toLosslessHeaderList([...read.headers, ...lines]) }
@@ -226,7 +227,7 @@ function judged() {
     const answer = (status: number, values: string[] = []) =>
       gate.onBeforeResponse(request, {
         ...{ kind: 'answered', status, redirect: null },
-        delivery: { kind: 'read', setsCookie: false, values },
+        delivery: { kind: 'tokens', idTokens: values.slice(0, 1), refreshTokens: values.slice(1) },
       })
     return { request, why, answer }
   }
@@ -291,7 +292,7 @@ describe('the judge of a page that signed in at the service', () => {
         else
           assert.match(
             why,
-            /as a value of its query or body, and one that a script sends with the account.s user id in place of the token, as a whole value of its query or body$/,
+            /as a value of its query or body, and one that a script sends with the account.s user id and its email address in place of the token, as two whole values of its query or body$/,
           )
       })
     }

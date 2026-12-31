@@ -383,6 +383,7 @@ const asks = (
     destination: destinationOf(new URL(url)),
     headers: asRawCallerHeaders(headers),
     body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+    sentBy: 'app_page',
     declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
   })
 const toApp = (path: string, body: unknown, headers = {}): Asked => ({
@@ -401,7 +402,7 @@ function signInPage(token = ID_TOKEN) {
     const signsIn = request.destination === 'account_service' && status < 400
     gate.onBeforeResponse(request, {
       ...{ kind: 'answered', status, redirect: null },
-      delivery: { kind: 'read', setsCookie: false, values: signsIn ? [token] : [] },
+      delivery: { kind: 'tokens', idTokens: signsIn ? [token] : [], refreshTokens: [] },
     })
     return 'sent'
   }
@@ -411,7 +412,7 @@ const ASKED = /^the app's own sign-in service had been asked, and after that onl
 /** Why a write beside a hand-off the app took stays: that and where it went, then what is wrong with this one. */
 const beside = (differs: string, handedOver = `POST ${APP}/api/session`) =>
   `the app had already handed over a token of this sign-in, with ${handedOver}, and after that only the same request ` +
-  `may leave again, with a token the service gave, or one with the account's user id in its place, but this one ${differs}`
+  `may leave again, with a token the service gave, or one with the account's user id and address in its place, but this one ${differs}`
 
 describe('the writes of a page that signs in at the service', () => {
   test('only a script of the app signs in there, in the step that typed the password', async () => {
@@ -580,7 +581,7 @@ describe('the writes of a page that signs in at the service', () => {
     }
   })
 
-  describe('the user id in place of the token', () => {
+  describe('the user id and the address in place of the token', () => {
     const OF_ADA = [{ alg: 'RS256' }, { sub: ADA.localId }, 'signed']
       .map(part => Buffer.from(JSON.stringify(part)).toString('base64url'))
       .join('.')
@@ -590,11 +591,12 @@ describe('the writes of a page that signs in at the service', () => {
     const handOver = toApp('/api/session', { idToken: OF_ADA })
     const done = `the app had already been told the account's user id, with POST ${APP}/login, `
 
-    test('is one whole value of the query or body, of the account that signed in, sent by a script', async () => {
+    test('are two whole values of the query or body, of the account that signed in, sent by a script', async () => {
       const text = { 'content-type': 'text/plain' }
       const form = { 'content-type': 'application/x-www-form-urlencoded' }
       const multipart = { 'content-type': 'multipart/form-data; boundary=b' }
       const part = '--b\r\ncontent-disposition: form-data; name="u"\r\n\r\nada\r\n--b--\r\n'
+      const mail = `mail=${encodeURIComponent(ADA.email)}`
       const { gate, send } = signInPage(OF_ADA)
       gate.beforeTyping()
       assert.equal(await send(tells()), 'no sign-in step was under way')
@@ -604,19 +606,22 @@ describe('the writes of a page that signs in at the service', () => {
         assert.match(await send(tells()), ASKED, 'while the service is being asked')
         gate.onBeforeResponse(signing, {
           ...{ kind: 'answered', status: 200, redirect: null },
-          delivery: { kind: 'read', setsCookie: false, values: [OF_ADA, 'a-renewal-token'] },
+          delivery: { kind: 'tokens', idTokens: [OF_ADA], refreshTokens: ['a-renewal-token'] },
         })
         for (const wrong of [
           tells([BOB.localId, ADA.email]),
           tells([ADA.email]),
-          tells(['user-ada', 'ada bob', '/people/ada']),
-          tells({ page: '/people?id=ada&tab=1' }),
-          tells({ ada: 1 }),
-          tells([], '/people/ada'),
-          tells([], '/login?page=x%3Did%3Dada'),
-          tells([], '/login', { 'x-user': 'ada' }),
-          { ...tells(), headers: text, body: 'id=ada&x=1' },
-          { ...tells(), headers: form, body: 'page=%3Fid%3Dada%26x' },
+          tells([ADA.localId, 'Ada L.']),
+          tells([ADA.localId, `to ${ADA.email}`, { [ADA.email]: 1 }]),
+          tells([ADA.localId, BOB.email]),
+          tells(['user-ada', 'ada bob', '/people/ada', ADA.email]),
+          tells({ page: '/people?id=ada&tab=1', mail: ADA.email }),
+          tells({ ada: 1, mail: ADA.email }),
+          tells([ADA.email], '/people/ada'),
+          tells([ADA.email], '/login?page=x%3Did%3Dada'),
+          tells([ADA.email], '/login', { 'x-user': 'ada' }),
+          { ...tells(), headers: text, body: `id=ada&${mail}` },
+          { ...tells(), headers: form, body: `page=%3Fid%3Dada%26x&${mail}` },
         ])
           assert.match(await send(wrong), ASKED, `${wrong.url} ${wrong.body}`)
         assert.match(await send(tells(), 200, 'page_navigation'), ASKED)
@@ -627,11 +632,11 @@ describe('the writes of a page that signs in at the service', () => {
         // One the app answers with an error is none, so each of these is the first one.
         for (const right of [
           tells(),
-          tells({ user: { id: 'ada' } }),
-          tells([], '/login?user=ada'),
-          { ...tells(), headers: text, body: 'ada' },
-          { ...tells(), headers: form, body: 'x=1&u=ada' },
-          { ...tells(), headers: multipart, body: part },
+          tells({ user: { id: 'ada', mail: ADA.email.toUpperCase() } }),
+          tells([ADA.email], '/login?user=ada'),
+          { ...tells(USER, `/login?${mail}`), headers: text, body: 'ada' },
+          { ...tells(), headers: form, body: `x=1&u=ada&${mail}` },
+          { ...tells(USER, `/login?${mail}`), headers: multipart, body: part },
         ])
           assert.equal(await send(right, 500), 'sent', `${right.url} ${right.body}`)
         assert.equal(await send(tells()), 'sent')
@@ -650,6 +655,8 @@ describe('the writes of a page that signs in at the service', () => {
           [tells([...USER, 'more']), content],
           [tells(USER, '/login?n=2'), content],
           [tells(USER, '/login', { 'x-calls': 'another' }), content],
+          [tells(USER, '/login', { 'x-http-method-override': 'DELETE' }), content],
+          [tells(USER, '/login', { 'content-type': 'text/plain' }), content],
         ] as const)
           assert.equal(await send(asked), only + differs)
       }
@@ -678,29 +685,124 @@ describe('the writes of a page that signs in at the service', () => {
         await send(signsIn(ADA))
         assert.equal(await send(tells(USER, '/people/ada/seen')), 'sent')
         const reason = await send(tells(USER, '/people/ada/other'))
-        assert.match(reason, /with POST https:\/\/app-a\.example\/people\/\[user id\]\/seen, /)
+        assert.match(reason, /with POST https:\/\/app-a\.example, and after that/)
         for (const secret of ['/ada', ADA.email, OF_ADA]) assert.ok(!reason.includes(secret))
       })
     })
 
-    test('one without an answer is held back from then on, and the token waits for no more than its end', async () => {
+    test('no secret leaves beside a hand-off, in any part of it, and none leaves that another than the page of the app sends', async () => {
+      const REFRESH = 'a-renewal-token'
+      const { gate } = signInPage(OF_ADA)
+      const rules = async (asked: Written, over: Partial<SignInRequest> = {}) => {
+        const request = { ...(await asks(asked)), ...over }
+        const ruling = await gate.onBeforeRequest(request)
+        if (ruling.kind === 'refuse') return ruling.reason
+        // One that the app answers with an error took no turn, so each is judged as the first.
+        gate.onBeforeResponse(request, {
+          ...{ kind: 'answered', status: 500, redirect: null, delivery: { kind: 'not_inspected' } },
+        })
+        return 'sent'
+      }
+      /** `secret` in a value, a name, a header, the address and twice encoded, beside `who`. */
+      const beside = (who: object, secret: string): Asked[] => {
+        const every = [...secret].map(c => `%${c.charCodeAt(0).toString(16)}`).join('')
+        const url = `/tell?u=${encodeURIComponent(JSON.stringify(who))}`
+        return [
+          toApp('/tell', { ...who, secret }),
+          toApp('/tell', { ...who, [secret]: 1 }),
+          toApp('/tell', { ...who, note: `/${every}/` }),
+          toApp(`/tell/${every}`, who),
+          toApp(`/tell?s=${every}`, who),
+          toApp('/tell', who, { 'x-note': `n=${secret};` }),
+          { ...toApp(url, {}), body: JSON.stringify({ ...who, s: JSON.stringify([secret]) }) },
+        ]
+      }
+      const byId = { id: ADA.localId, mail: ADA.email }
+      const byToken = { idToken: OF_ADA }
+      await gate.withSubmit(SECRET, 5, async () => {
+        const signing = await asks(signsIn(ADA))
+        await gate.onBeforeRequest(signing)
+        gate.onBeforeResponse(signing, {
+          ...{ kind: 'answered', status: 200, redirect: null },
+          delivery: { kind: 'tokens', idTokens: [OF_ADA], refreshTokens: [REFRESH] },
+        })
+      })
+      await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
+        for (const [who, secrets] of [
+          [byId, [ADA.password, '424242', REFRESH, `x${OF_ADA}`]],
+          [byToken, [ADA.password, '424242']],
+        ] as const) {
+          for (const asked of secrets.flatMap(secret => beside(who, secret)))
+            assert.match(
+              await rules(asked),
+              /^beside who signed in, it carried the password or a one-time code/,
+              `${asked.url} ${asked.body}`,
+            )
+          const right = toApp('/tell', { ...who, at: '1424242', text: 'in 424242 days' })
+          const opaque = { body: { kind: 'opaque_stream' } } as const
+          assert.match(await rules(right, opaque), /^the browser does not show its body, so nobody/)
+          assert.match(await rules({ ...right, url: `${APP}/tell?p=%` }), /a malformed percent esc/)
+          for (const target of ['subresource', 'page_navigation'] as const)
+            if (who === byToken || target === 'subresource')
+              assert.match(await rules(right, { target, sentBy: 'unknown' }), /^nothing shows that/)
+          // Several digits of a longer number are no code.
+          assert.equal(await rules(right), 'sent')
+        }
+        // Apps hand both tokens over; the one for renewals alone says nothing.
+        assert.equal(await rules(toApp('/tell', { ...byToken, refreshToken: REFRESH })), 'sent')
+        assert.match(await rules(toApp('/tell', { refreshToken: REFRESH })), ASKED)
+        const authorization = `Bearer ${REFRESH}`
+        assert.match(await rules(toApp('/tell', { visit: 1 }, { authorization })), ASKED)
+      })
+    })
+
+    test('the token leaves at once beside a call that names the user, which itself waits for the token', async () => {
       const { gate, send } = signInPage(OF_ADA)
       await gate.withSubmit(SECRET, 5, async () => {
         await send(signsIn(ADA))
+        const answered = { redirect: null, delivery: { kind: 'not_inspected' } } as const
+        const soon = (ruling: Promise<unknown>) =>
+          Promise.race([ruling, new Promise(resolve => setImmediate(resolve, 'waits'))])
+        // The app refuses the first token, so both ways are open for the second one.
+        const early = await asks(handOver)
+        assert.equal((await gate.onBeforeRequest(early)).kind, 'continue')
         const first = await asks(tells())
-        assert.equal((await gate.onBeforeRequest(first)).kind, 'continue')
-        const token = await asks(handOver)
-        const waiting = gate.onBeforeRequest(token)
-        const early = await Promise.race([waiting, new Promise(resolve => setImmediate(resolve))])
-        assert.equal(early, undefined, 'one write at a time')
-        gate.onBeforeResponse(first, { kind: 'lost' })
+        const waiting = gate.onBeforeRequest(first)
+        assert.equal(await soon(waiting), 'waits')
+        gate.onBeforeResponse(early, { kind: 'answered', status: 500, ...answered })
         assert.equal((await waiting).kind, 'continue')
-        gate.onBeforeResponse(token, {
-          ...{ kind: 'answered', status: 200, redirect: null, delivery: { kind: 'not_inspected' } },
-        })
-        assert.equal(await send(tells()), `${done}which got no answer`)
+        // Nobody has answered that call yet.
+        const token = await asks(handOver)
+        assert.deepEqual(await soon(gate.onBeforeRequest(token)), { kind: 'continue' })
+        gate.onBeforeResponse(token, { kind: 'answered', status: 200, ...answered })
+        assert.equal(await send(handOver), 'sent')
+        const second = await asks(tells())
+        const never = gate.onBeforeRequest(second)
+        assert.equal(await soon(never), 'waits')
+        gate.onBeforeResponse(first, { kind: 'lost' })
+        const ruled = await never
+        assert.equal(ruled.kind === 'refuse' && ruled.reason, `${done}which got no answer`)
         assert.equal(await send(handOver), 'sent')
       })
+    })
+
+    test("an answer of Kovo's own proxy is none of the app's: that hand-off is not tried again", async () => {
+      for (const asked of [tells(), handOver]) {
+        const { gate, send } = signInPage(OF_ADA)
+        await gate.withSubmit(SECRET, 5, async () => {
+          await send(signsIn(ADA))
+          const one = await asks(asked)
+          assert.equal((await gate.onBeforeRequest(one)).kind, 'continue')
+          gate.onNoAppAnswer(one)
+          gate.onBeforeResponse(one, {
+            ...{ kind: 'answered', status: 502, redirect: null },
+            delivery: { kind: 'not_inspected' },
+          })
+          assert.match(await send(asked), /, which got no answer$/)
+          // The other way is still open.
+          assert.equal(await send(asked === handOver ? tells() : handOver), 'sent')
+        })
+      }
     })
   })
 
@@ -713,7 +815,7 @@ describe('the writes of a page that signs in at the service', () => {
       if (ruling.kind === 'refuse') return ruling.reason
       gate.onBeforeResponse(request, {
         ...{ kind: 'answered', status, redirect: null },
-        delivery: { kind: 'read', setsCookie: false, values: status < 400 ? [FRESH] : [] },
+        delivery: { kind: 'tokens', idTokens: status < 400 ? [FRESH] : [], refreshTokens: [] },
       })
       return 'sent'
     }
@@ -759,7 +861,7 @@ describe('the writes of a page that signs in at the service', () => {
       assert.match(await send(toApp('/api/audit', {})), ASKED)
       gate.onBeforeResponse(asked, {
         ...{ kind: 'answered', status: 400, redirect: null },
-        delivery: { kind: 'read', setsCookie: false, values: [] },
+        delivery: { kind: 'tokens', idTokens: [], refreshTokens: [] },
       })
       assert.equal(await send(toApp('/api/audit', {})), 'sent')
       assert.equal(await send(signsIn(ADA)), 'sent')

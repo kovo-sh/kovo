@@ -286,8 +286,9 @@ test('of all that names the account, one call to the app arrives, and nothing be
     'GET /login': () => ({
       body: `${LOGIN(`${TELLS}
         await tries(['bob', user[1], user[2]])
-        await tries([{ page: '/people?id=ada&tab=1' }, 'user-ada'])
+        await tries([{ page: '/people?id=ada&tab=1' }, 'user-ada', user[1]])
         await tries([user[1]])
+        await tries([user[0], user[2]])
         await tries(user, ${JSON.stringify(`${other.origin}/login`)})
         await tries(user)
         await tries([...user, 'and more'])
@@ -306,7 +307,7 @@ test('of all that names the account, one call to the app arrives, and nothing be
   })
   const upTo = app.seen.indexOf('done')
   assert.deepEqual(app.seen.slice(0, upTo), [
-    ...['refused', 'refused', 'refused', 'refused', 'refused'],
+    ...['refused', 'refused', 'refused', 'refused', 'refused', 'refused'],
     ...['sent', 'refused', 'refused'],
   ])
   // The very same call may leave again until the sign-in is over, and then no more.
@@ -321,23 +322,36 @@ test('of all that names the account, one call to the app arrives, and nothing be
 test('a page that names its user and hands its token over does both, whichever comes first', async t => {
   const lab = await startFirebaseLab(t)
   const handsOver = `await fetch('/session', { method: 'POST', body: JSON.stringify({ idToken }) })`
+  const works = 'await new Promise(done => setTimeout(done, 1500))'
+  const cookies: (string | undefined)[] = []
   const app = await startApp(t, {
     'GET /names-first': () => ({ body: LOGIN(`${TELLS}\ntells(user)\n${handsOver}`) }),
+    // The answer to the call ends no sign-in: the token may still come.
+    'GET /names-and-works': () => ({
+      body: LOGIN(`${TELLS}\nawait tells(user)\n${works}\n${handsOver}`),
+    }),
     'GET /token-first': () => ({ body: LOGIN(`${TELLS}\n${handsOver}\nawait tells(user)`) }),
+    'GET /token-beside': () => ({
+      body: LOGIN(`${TELLS}\n${handsOver.replace('await', 'void')}\nawait tells(user)`),
+    }),
+    'POST /login': ({ headers }) => (cookies.push(headers.cookie), {}),
     'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
   })
   const kovo = kovoProject(t, lab, app)
   for (const [page, order] of [
     ['names-first', ['/login', '/session']],
+    ['names-and-works', ['/login', '/session']],
     ['token-first', ['/session', '/login']],
+    ['token-beside', ['/session', '/login']],
   ] as const) {
-    app.writes.length = 0
+    app.writes.length = cookies.length = 0
     const { session, heldBack } = await kovo.signIn(page, ADA, `/${page}`)
     assert.deepEqual(heldBack, [])
-    assert.deepEqual(
-      app.writes.map(write => write.split(' ')[1]),
-      order,
-    )
+    const paths = app.writes.map(write => write.split(' ')[1])
+    // The token waits for nobody, so the two may arrive in either order.
+    assert.deepEqual(page === 'names-first' ? paths.toSorted() : paths, order)
+    // Whatever comes after the token has its cookie, and so cannot be given another one.
+    assert.deepEqual(cookies, [order[0] === '/session' ? 'sid=session-of-ada' : undefined])
     assert.ok(session?.bundle?.cookies?.some(({ name }) => name === 'sid'))
   }
 })

@@ -1,6 +1,6 @@
 /**
  * A review of the one call by which a sign-in page tells its own server who signed in, at the judge alone: what a page cannot bring
- * about in the browser tests beside it, `tests/ui/page-tells-its-server-review.test.ts`. What does not hold yet is marked `todo`.
+ * about in the browser tests beside it, `tests/ui/page-tells-its-server-review.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -28,13 +28,14 @@ function judge() {
       destination: url === TELL ? 'exact' : 'account_service',
       headers: asRawCallerHeaders({ 'content-type': 'application/json' }),
       body: { kind: 'bytes', bytes: Buffer.from(JSON.stringify(body)) },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
     const ruling = await gate.onBeforeRequest(request)
     if (ruling.kind === 'refuse') return 'stays'
     gate.onBeforeResponse(request, {
       ...{ kind: 'answered', status: 200, redirect: null },
-      delivery: { kind: 'read', setsCookie: false, values: given },
+      delivery: { kind: 'tokens', idTokens: given, refreshTokens: [] },
     })
     return 'leaves'
   }
@@ -48,20 +49,20 @@ test('1: a second sign-in of the same page ends what the id of the first one ope
   await gate.withSubmit(SECRET, 5, async () => assert.equal(await signsIn('first'), 'leaves'))
   await gate.withSubmit(SECRET, 5, async () => {
     assert.equal(await signsIn('second'), 'leaves')
-    assert.equal(await send(TELL, ['first']), 'stays')
-    assert.equal(await send(TELL, ['second']), 'leaves')
+    assert.equal(await send(TELL, ['first', ADA.email]), 'stays')
+    // Without a token a hand-off opens only when it says who signed in, in full: the user id and the account's address.
+    assert.equal(await send(TELL, ['second']), 'stays')
+    assert.equal(await send(TELL, ['second', ADA.email]), 'leaves')
   })
 })
 
-test(
-  '7: a one-time code that Kovo typed does not leave beside the id',
-  { todo: 'nothing asks what else a hand-off carries (`#judge` in `form-login-write-guard.ts`)' },
-  async () => {
-    const { gate, send, signsIn } = judge()
-    await gate.withSubmit(SECRET, 5, async () => assert.equal(await signsIn('ada'), 'leaves'))
-    await gate.withSubmit({ kind: 'mfa', typed: '123456' }, 5, async () => {
-      assert.equal(await send(TELL, { code: '123456' }), 'stays')
-      assert.equal(await send(TELL, { uid: 'ada', code: '123456' }), 'stays')
-    })
-  },
-)
+test('7: a one-time code that Kovo typed does not leave beside the id', async () => {
+  const { gate, send, signsIn } = judge()
+  await gate.withSubmit(SECRET, 5, async () => assert.equal(await signsIn('ada'), 'leaves'))
+  await gate.withSubmit({ kind: 'mfa', typed: '123456' }, 5, async () => {
+    const who = { uid: 'ada', mail: ADA.email }
+    assert.equal(await send(TELL, { code: '123456' }), 'stays')
+    assert.equal(await send(TELL, { ...who, code: '123456' }), 'stays')
+    assert.equal(await send(TELL, { ...who, code: '654321' }), 'leaves')
+  })
+})

@@ -262,6 +262,7 @@ describe('the gate alone', () => {
       destination: url.origin === APP ? 'exact' : 'idp',
       headers: asRawCallerHeaders({ ...JSON_TYPE, ...headers }),
       body: method === 'GET' ? { kind: 'none' } : { kind: 'bytes', bytes },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   }
