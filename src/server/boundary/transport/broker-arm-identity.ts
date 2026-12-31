@@ -67,6 +67,7 @@ import {
   type WireAuthJar,
   wireCredentialAtomsOf,
 } from './wire-auth-atoms.ts'
+import type { PersonaRequest } from './renewed-cookie-lineage.ts'
 
 /** Storage event: the broker minted one exchange's arm identity (E1 live-trace counter; kinds and counts only). */
 export const ARM_IDENTITY_PROJECTED_EVENT = 'broker.arm_identity.projected'
@@ -99,8 +100,8 @@ export interface HopWireAuthInput {
     BrokerHttpRequest,
     'session' | 'hostCookieSlotSwap' | 'hostOnlyVaultAtom' | 'hostOmitCredentialAtoms'
   >
-  /** The method the hop sent. */
-  readonly method: string
+  /** What the hop sent, as the renewed cookie ledger reads it. */
+  readonly request: PersonaRequest
   readonly secrets: readonly NamedSecret[]
   readonly rawResponseHeaders: IncomingHttpHeaders
   readonly nowMs: number
@@ -179,7 +180,7 @@ function wireAuthInputOf(hop: HopWireAuthInput, inRedirectChain: boolean): WireA
 
 /** The jar the hop rode. DJ-7 S2: a round control / closure jar stamps guest cookies by provenance (never by name). */
 function wireAuthJarOf(
-  { s, req, method }: HopWireAuthInput,
+  { s, req, request }: HopWireAuthInput,
   inRedirectChain: boolean,
 ): WireAuthJar {
   if (req.session !== undefined && isRoundEphemeralJarSessionKey(req.session))
@@ -195,7 +196,7 @@ function wireAuthJarOf(
     jarCookieNames: s.wireCredentialProvenance.jarCookieNames,
     credentialsWithheld:
       req.hostOnlyVaultAtom !== undefined || req.hostOmitCredentialAtoms !== undefined,
-    method,
+    request,
     status: s.response.status,
     inRedirectChain,
     setCookieTruncated: s.response.setCookieLineTruncated === true,

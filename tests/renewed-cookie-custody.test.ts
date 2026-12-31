@@ -34,6 +34,7 @@ import {
   sealWireAuthCustody,
   sharesSealedLineage,
 } from '../src/server/kernel/support/evidence-binding-types.ts'
+import { personaRequestOf } from '../src/server/boundary/transport/renewed-cookie-lineage.ts'
 import type { CookieSlotScope } from '../src/server/boundary/transport/broker-hop-cookies.ts'
 import { attestedActorStateOf } from '../src/server/kernel/support/attested-actor.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -52,9 +53,10 @@ const VAULT = { alice: 'vault-alice-7f3a91c25b', bob: 'vault-bob-4e8d06b51f' } a
 
 /**
  * Every response renews the caller's `sid`. A signed-out caller is handed a rotating visitor `sid` the same way, except
- * where the hole itself needs a cookie-free visitor. `renews: false` is the same app on fixed sessions.
+ * where the hole itself needs a cookie-free visitor. `renews: false` is the same app on fixed sessions; `created` is the
+ * status its create route answers.
  */
-function slidingApp(variant: Variant, renews: boolean) {
+function slidingApp(variant: Variant, renews: boolean, created: 200 | 201 | 202) {
   const sessions = new Map<string, string | null>([
     [VAULT.alice, 'alice'],
     [VAULT.bob, 'bob'],
@@ -118,7 +120,7 @@ function slidingApp(variant: Variant, renews: boolean) {
     if (req.method === 'POST' && url.pathname === '/api/docs') {
       const id = `d${docs.length + 101}`
       docs.push({ id, owner: user, notes: String((JSON.parse(raw) as { notes: unknown }).notes) })
-      return reply(201, { id })
+      return reply(created, { id })
     }
     if (!m || !doc) return reply(404, { error: 'not_found' })
     if (doc.owner === user) return reply(200, { id: doc.id, notes: doc.notes })
@@ -142,8 +144,9 @@ async function rig(
   variant: Variant,
   tenants: readonly [string, string],
   renews = true,
+  created: 200 | 201 | 202 = 201,
 ) {
-  const app = slidingApp(variant, renews)
+  const app = slidingApp(variant, renews, created)
   const listener = await listenDisposable(t, app.handler)
   const rt = await createSeamScanRuntime({
     target: listener.origin,
@@ -196,6 +199,20 @@ describe('sliding session cookies through the real host and kernel', () => {
     assertRenewedOnWire(wire, 'alice')
     assertRenewedOnWire(wire, 'bob')
   })
+  for (const created of [200, 202] as const) {
+    it(`field_scope_rls: the leak confirms when the owner's create answers ${created}`, async t => {
+      const { rt, wire } = await rig(t, 'vulnerable', ['t1', 't1'], true, created)
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: fieldScope(false) })
+      assert.equal(out.confirmed, true, why(out))
+      assertRenewedOnWire(wire, 'alice')
+      assertRenewedOnWire(wire, 'bob')
+    })
+    it(`clean twin: the fixed app whose create answers ${created} never confirms`, async t => {
+      const { rt } = await rig(t, 'clean', ['t1', 't1'], true, created)
+      const out = await rt.kernel.runProofScript({ ...FIELD, script: fieldScope(false) })
+      assert.equal(out.confirmed, false, why(out))
+    })
+  }
   it('universal: the signed-out leak confirms beside a renewed owner session', async t => {
     const { rt, wire } = await rig(t, 'signed_out_hole', ['t1', 't2'])
     const out = await rt.kernel.runProofScript({ oracle: 'universal', script: signedOut })
@@ -235,9 +252,14 @@ await kovo.user(a.id).fetch(doc + '/activity')`
       'the visitor sid rode',
     )
   })
-  for (const path of ['/leave', '/leave/silent'])
-    it(`public data read after a sign-out that clears no cookie stays public: POST ${path}`, async t => {
-      const { rt, wire } = await rig(t, 'expires', ['t1', 't1'])
+  for (const [path, created] of [
+    ['/leave', 201],
+    ['/leave/silent', 201],
+    ['/leave', 200],
+    ['/leave/silent', 200],
+  ] as const)
+    it(`public data stays public after POST ${path} signs out and clears no cookie (create: ${created})`, async t => {
+      const { rt, wire } = await rig(t, 'expires', ['t1', 't1'], true, created)
       const script = `${fieldScope(false)}
 await kovo.user(a.id).fetch('${path}', { method: 'POST' })
 await kovo.user(a.id).fetch(doc + '/activity')
@@ -470,6 +492,7 @@ ${SIGNED_OUT_PROOFS.universal}`
 const RUN = 'run-r1-renewed'
 const ORIGIN = 'https://app-a.example'
 const ROOT = 'vault-root-5d2c81'
+const MINT = 'kovo_mint_7c41e09ab2'
 
 interface HopSpec {
   readonly persona?: string | null
@@ -483,6 +506,8 @@ interface HopSpec {
   readonly setCookie?: readonly string[]
   /** Default `GET`. */
   readonly method?: string
+  /** The body sent; the round minted {@link MINT}. */
+  readonly body?: string | Buffer
   readonly status?: number
   readonly guestSession?: string
   readonly withheld?: boolean
@@ -516,7 +541,7 @@ function broker() {
               inRedirectChain: spec.inRedirectChain === true,
               jarCookieNames,
               credentialsWithheld: spec.withheld === true,
-              method: spec.method ?? 'GET',
+              request: personaRequestOf(spec.method ?? 'GET', spec.body ?? null, ['', MINT]),
               status: spec.status ?? 200,
               setCookieTruncated: spec.truncated === true,
             }
@@ -776,6 +801,48 @@ describe('renewed cookie lineage in broker custody', () => {
     hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
     hop({ cookies: { sid: 'r1' }, method: 'POST', input: { callerAuthHeaderNames: ['x-api-key'] } })
     assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound')
+  })
+  it('a write that carries a value the round minted is no sign-out: it goes on renewing the session', () => {
+    const json = JSON.stringify({ notes: MINT })
+    const sent = { cookies: { sid: 'r1' }, method: 'POST', body: json } as const
+    const start = () => {
+      const rig = broker()
+      rig.hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+      return rig
+    }
+    for (const body of [json, Buffer.from(json), `notes=${MINT}&csrf=1`])
+      for (const status of [200, 202, 204]) {
+        const { hop, kind } = start()
+        hop({ ...sent, body, status, setCookie: ['sid=r2'] })
+        assert.equal(kind({ cookies: { sid: 'r2' } }), 'renewed_persona', `${status} ${body}`)
+      }
+    // Post/Redirect/Get that leaves the cookie alone, and a write that re-issues none.
+    for (const status of [204, 302, 303]) {
+      const { hop, kind } = start()
+      hop({ ...sent, status })
+      assert.equal(kind({ cookies: { sid: 'r1' } }), 'renewed_persona', String(status))
+    }
+    // Every other end still ends it, and a mint anywhere but in the body explains nothing.
+    const ends: readonly Partial<HopSpec>[] = [
+      { setCookie: ['sid=; Max-Age=0'] },
+      { setCookie: ['sid=r2'], truncated: true },
+      { setCookie: ['sid=r2'], status: 401 },
+      { setCookie: ['sid=r2'], status: 303 },
+      { setCookie: ['sid=r2'], inRedirectChain: true },
+      { setCookie: ['sid=r2'], body: '{}' },
+      { setCookie: ['sid=r2'], body: '{}', path: `/sign-out?next=${MINT}` },
+    ]
+    for (const end of ends) {
+      const { hop, kind } = start()
+      hop({ ...sent, ...end })
+      for (const sid of ['r1', 'r2'])
+        assert.equal(kind({ cookies: { sid } }), 'unbound', JSON.stringify([end, sid]))
+    }
+    // A sign-out after the planted write still ends the lineage.
+    const { hop, kind } = start()
+    hop({ ...sent, setCookie: ['sid=r2'] })
+    hop({ cookies: { sid: 'r2' }, method: 'POST', body: '{}', setCookie: ['sid=anon'] })
+    assert.equal(kind({ cookies: { sid: 'anon' } }), 'unbound')
   })
   it('refusal 6: a cookie from another store or another persona, after a jar mix-up included', () => {
     const { hop, kind } = broker()
