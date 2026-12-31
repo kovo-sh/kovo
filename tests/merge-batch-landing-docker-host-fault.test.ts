@@ -47,6 +47,7 @@ import {
 import { thenDockerSuites } from '../scripts/lib/pre-enqueue-docker-suites.mts'
 import { createLandingTiming } from '../scripts/lib/merge-batch-landing-timing.mts'
 import { fakeBashTool } from './helpers/fake-tool.ts'
+import { processAlive } from './helpers/process-alive.ts'
 
 const tmp = mkdtempSync(join(tmpdir(), 'mbl-df-host-fault-'))
 const savedPath = process.env.PATH
@@ -350,7 +351,7 @@ const poll = setInterval(() => {
   const alive = () =>
     runs()
       .flatMap(f => [f.slice('pid-'.length), readFileSync(join(live, f), 'utf8')])
-      .filter(pid => existsSync(`/proc/${pid}`))
+      .filter(pid => pid !== '' && processAlive(Number(pid))) // '': the suite is still writing it
   const release = () => writeFileSync(join(live, 'release'), '')
   const hold = () => rmSync(join(live, 'release'), { force: true })
   const main = () => sh('git rev-parse main', own)
