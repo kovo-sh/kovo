@@ -695,7 +695,7 @@ type RegistryIo = {
 }
 
 /** The registry text in effect (KOVO_COMPUTE_POOL, then compute-pool.json) or null (DEFAULT_POOL). */
-function poolSource({
+export function poolSource({
   env = process.env,
   readFile = (p: string) => readFileSync(p, 'utf8'),
   exists = existsSync,
