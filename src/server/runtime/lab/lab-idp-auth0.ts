@@ -8,6 +8,7 @@
  *   - without an API it is a text only the tenant can read, good for its own `/userinfo`;
  *   - the ID token holds what `profile` and `email` ask for, and no role unless the tenant's own code adds one;
  *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one;
+ *   - an app may ask for the ID token alone, with a nonce and as a form (`ext-oidc-response.ts`);
  *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut});
  *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`).
  * What no public source settles is refused.
@@ -15,6 +16,7 @@
 import { createHash } from 'node:crypto'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
+import { errorAtApp } from './ext-oidc-response.ts'
 import { grantedScope, hasScope, OPENID_SCOPES } from './ext-oidc-tokens.ts'
 import type { OidcRequestCheck, OidcRules } from './ext-oidc-tokens.ts'
 import {
@@ -139,7 +141,7 @@ const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
 function checkAuth0Request(
   provider: LabIdpAuth0Config,
   asked: URLSearchParams,
-  isPublic: boolean,
+  needsPkce: boolean,
 ): OidcRequestCheck {
   const { apis, defaultAudience } = provider
   const refused = (error: string, description: string): OidcRequestCheck => {
@@ -157,7 +159,7 @@ function checkAuth0Request(
   const method = asked.get('code_challenge_method')
   if ((challenge !== null || method !== null) && (!challenge || method !== 'S256'))
     return refused('invalid_request', 'code_challenge needs code_challenge_method S256')
-  if (challenge === null && isPublic)
+  if (challenge === null && needsPkce)
     return refused('invalid_request', 'a public client needs a code_challenge')
   // An empty one counts as none, as Auth0's documents say.
   const audience = asked.get('audience') || defaultAudience
@@ -180,7 +182,8 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
   )
   return {
     scopes: OPENID_SCOPES,
-    checkRequest: (asked, isPublic) => checkAuth0Request(provider, asked, isPublic),
+    takesForms: true,
+    checkRequest: (asked, needsPkce) => checkAuth0Request(provider, asked, needsPkce),
     admission: (sub, asked) => admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
     renewedScope: (given, form) => {
       const audience = form.get('audience')
@@ -319,20 +322,21 @@ export function auth0TokenRequest(req: ExtHttpRequest): ExtHttpRequest | null {
  */
 export function auth0Refusal(
   { method, path }: { method: string; path: string },
-  { status, headers, body }: ExtHttpReply,
+  answer: ExtHttpReply,
 ): string | null {
+  const { status, headers, body } = answer
   const at = `Auth0 stand-in: ${method} ${path}`
   if (status === 404) return `${at} is not in the lab (404)`
-  const header = (name: string) => headers.find(([key]) => key === name)?.[1]
   // After signing out the browser goes to the app's own address, whose query is no answer of the tenant.
   const signsOut = path === AUTH0_PATHS.logout || path === AUTH0_PATHS.oidcLogout
-  const location = signsOut ? undefined : header('location')
-  const error =
-    location !== undefined
-      ? new URL(location, 'https://lab.invalid').searchParams.get('error')
-      : status >= 400 && header('content-type') === 'application/json'
-        ? String((JSON.parse(body) as { error?: unknown }).error)
-        : null
+  const isJsonError =
+    status >= 400 &&
+    headers.some(([name, value]) => name === 'content-type' && value === 'application/json')
+  const error = isJsonError
+    ? String((JSON.parse(body) as { error?: unknown }).error)
+    : signsOut
+      ? null
+      : errorAtApp(answer)
   if (error === null && status < 400) return null
   return `${at} refused (${[status, error].filter(v => v !== null).join(' ')})`
 }
