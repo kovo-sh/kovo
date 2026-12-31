@@ -20,6 +20,7 @@ import {
 import { storageByOriginInScope } from './persona-auth-cookies.ts'
 import type { SettledSessionHeaders } from './session-header-settlement.ts'
 import { selectLoginWireTruthBearers, type StorageTokenCandidate } from './session-liveness.ts'
+import { withCredentialUses } from './session-wire-truth.ts'
 import type { SignInHoldings } from './sign-in-holdings.ts'
 
 /** The browser of a sign-in, and what of it belongs to the account. */
@@ -45,6 +46,8 @@ interface FoundAfterSignIn {
   /** Value-flow sign-in custody: the exchange that carried the vault password into a consumed credential. */
   readonly capture: SettledExchanges
   readonly bearers: ReturnType<typeof selectLoginWireTruthBearers>
+  /** Every bearer the pages sent. */
+  readonly interceptedBearers: ReadonlySet<string>
   /** The page sent a bearer itself; one of `bearers` may only have been found in its storage. */
   readonly sentBearer: boolean
 }
@@ -64,11 +67,11 @@ export async function readSignedIn(
   const stored = await holdings.storage()
   const capture = await observer.settleCustody()
   // Token headers seen on the wire are that origin's credential: its storage never adds a guessed bearer beside them.
-  const { wireBearers } = observer.snapshot()
+  const { wireBearers, interceptedBearers } = observer.snapshot()
   const bearersWith = (tokens: readonly StorageTokenCandidate[]) =>
     selectLoginWireTruthBearers(targetOrigin, wireBearers, tokens)
   return {
-    ...{ stored, capture },
+    ...{ stored, capture, interceptedBearers },
     bearers: bearersWith(stored.tokens.filter(({ origin }) => !provenOrigins.has(origin))),
     sentBearer: bearersWith([]).primary !== null,
   }
@@ -82,20 +85,25 @@ export interface HeldSession {
   /** With the `SameSite` the wire attested. */
   readonly cookies: PersonaCookieRecord[]
   readonly exchanges: readonly CapturedExchange[]
+  /** With where the page sent its token: only the sign-in's exchanges tell, so every later reading keeps it. */
   readonly custodyManifest: ObservedCustodyManifest
 }
 
 /** The end of a sign-in that left a session. */
 export function heldAfter(
   settled: SettledSessionHeaders,
-  { stored, bearers, capture }: FoundAfterSignIn,
+  { stored, bearers, capture, interceptedBearers }: FoundAfterSignIn,
   cookies: readonly PersonaCookieRecord[],
 ): HeldSession {
   const { exchanges } = capture
   return {
     ...{ settled, stored, bearers, exchanges },
     cookies: attestIssuedSameSite(cookies, exchanges, []),
-    custodyManifest: captureCustodyManifest(capture),
+    custodyManifest: withCredentialUses(
+      captureCustodyManifest(capture),
+      exchanges,
+      interceptedBearers,
+    ),
   }
 }
 
