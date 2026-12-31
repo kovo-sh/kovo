@@ -73,6 +73,21 @@ export function frozenForkSourceKey(req: JarKeyScope, grant: Grant): string | nu
 }
 
 /**
+ * Whether a clone of `source` for `req` goes on with the persona's own live session: the same persona in the same run,
+ * not a lab fork (another universe) and not a frozen jar (one past session).
+ */
+export const clonesOwnSession = (
+  req: JarKeyScope,
+  source: Pick<SessionJar, 'persona' | 'runId'>,
+  into: Pick<SessionJar, 'persona' | 'runId'>,
+): boolean =>
+  req.forkDial === undefined &&
+  req.frozenForkFromJarId === undefined &&
+  sessionScopeOf(req.session)?.kind !== 'frozen_jar' &&
+  source.persona === into.persona &&
+  source.runId === into.runId
+
+/**
  * Read-only clone of `source` into a fresh (non-worker) jar: its cookies, per key the newest CSRF token paired with
  * those cookies (else the newest) across every worker sub-map (oldest-first, keeping LRU order), and their secret
  * slots re-keyed + ref-counted in `runRefs` (the source run's redaction reference counts). Never writes `source`.

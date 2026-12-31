@@ -473,8 +473,15 @@ export function noteRenewedCookies(
       cookieScopes: links
         .map(([atom, { scope }]) => JSON.stringify([atom.name, scope.path, scope.domain]))
         .sort(),
-      refusalProofs: links.flatMap(([{ name, valueHmac }, { provenFrom }]) =>
-        provenFrom === null ? [] : [{ name, valueHmac, mintedHmac: provenFrom }],
+      refusalProofs: links.flatMap(([{ name, valueHmac }, { proof }]) =>
+        proof === null
+          ? []
+          : [
+              {
+                ...{ name, valueHmac, mintedHmac: proof.mintedHmac },
+                ...(proof.exchangeId === null ? {} : { proofExchangeId: proof.exchangeId }),
+              },
+            ],
       ),
     },
   }

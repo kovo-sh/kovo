@@ -54,6 +54,8 @@ export function accountsThatOpened(
     .where(
       and(
         eq(x.runId, page.runId),
+        // The host's own identity reads open no page for the scan.
+        isNull(x.exchangeKind),
         eq(x.origin, page.origin),
         eq(x.pathAndQuery, page.pathAndQuery),
         eq(x.method, 'GET'),

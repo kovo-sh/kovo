@@ -18,7 +18,9 @@
  * A safe read refused with a `403` / `404` may renew the session or hand out a visitor cookie, and the wire looks the
  * same. Its cookie is held apart ({@link UnprovenRenewal}): neither attested nor ended, and every earlier renewal of that
  * jar is dropped. The broker then asks the app who the cookie is (`broker-renewal-proof.ts`) and either proves it
- * ({@link RenewedCookieLedger.prove}) or ends the lineage ({@link RenewedCookieLedger.refute}). A value ever seen on a
+ * ({@link RenewedCookieLedger.prove}) or ends the lineage ({@link RenewedCookieLedger.refute}). A jar the host clones from
+ * another one of the same persona starts with the renewals attested there ({@link RenewedCookieLedger.inheritCloned}); no
+ * other jar shares them. A value ever seen on a
  * request of another persona, of no persona, or from outside host custody is never attested, whichever came first.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
@@ -92,12 +94,17 @@ export interface PersonaStoreResponse {
 export interface RenewalLink {
   readonly root: WireBindingHmac
   readonly scope: { readonly path: string; readonly domain: string }
-  /** The value a refused read minted, when an identity read proved this cookie its session; `null`: a plain renewal. */
-  readonly provenFrom: WireBindingHmac | null
+  /** The identity read that proved this cookie its session; `null`: a plain renewal. */
+  readonly proof: RenewalProof | null
+}
+
+/** The value a refused read minted and the stored identity read that proved it (`null`: the run stores no exchange). */
+export interface RenewalProof {
+  readonly mintedHmac: WireBindingHmac
+  readonly exchangeId: string | null
 }
 
 interface Renewal extends RenewalLink {
-  readonly store: string
   readonly name: string
 }
 
@@ -146,6 +153,10 @@ const rodeAlone = (rode: readonly UnprovenLink[], sent: readonly CookieAtom[]): 
 
 const storeKey = (hop: StoreId): string =>
   JSON.stringify([hop.personaHandle, hop.jarId, hop.origin])
+const storeOfKey = (key: string): StoreId => {
+  const [personaHandle = '', jarId = '', origin = ''] = JSON.parse(key) as readonly string[]
+  return { personaHandle, jarId, origin }
+}
 const personaParty = (handle: string): string => JSON.stringify(['persona', handle])
 const VISITOR_PARTY = JSON.stringify(['visitor'])
 const CALLER_PARTY = JSON.stringify(['caller'])
@@ -208,7 +219,8 @@ function sessionEffectOf(response: PersonaStoreResponse, held: HeldCookieEffect)
 }
 
 export class RenewedCookieLedger {
-  readonly #renewals = new Map<WireBindingHmac, Renewal>()
+  /** Value -> store -> its attested lineage there: a round jar and the jar it was cloned from may hold one value. */
+  readonly #renewals = new Map<WireBindingHmac, Map<string, Renewal>>()
   /** Value -> every party whose requests carried it or whose responses minted it. */
   readonly #parties = new Map<WireBindingHmac, Set<string>>()
   /** `[persona, vault value]` whose session ended. */
@@ -319,9 +331,8 @@ export class RenewedCookieLedger {
     }
     if (links.length === 0) return
     if (effect === 'unproven') {
-      for (const [hmac, renewal] of this.#renewals)
-        if (renewal.store === store && links.some(l => l.root === renewal.root))
-          this.#renewals.delete(hmac)
+      for (const held of this.#renewals.values())
+        if (links.some(l => l.root === held.get(store)?.root)) held.delete(store)
       this.#unproven.set(store, { links, rode: null })
       return
     }
@@ -338,17 +349,52 @@ export class RenewedCookieLedger {
   /**
    * An identity read that carried `sent`, and no other credential, was answered as the persona: the cookies it rode and
    * the ones it renewed them into are the persona's own. `false`: the jar's cookies are not the ones it carried.
+   * `exchangeId`: the read as the run stored it.
    */
-  prove(store: StoreId, sent: readonly CookieAtom[]): boolean {
+  prove(store: StoreId, sent: readonly CookieAtom[], exchangeId: string | null): boolean {
     const { links, rode } = this.unprovenOn(store) ?? { links: [], rode: null }
     if (rode === null || !rodeAlone(rode, sent)) return false
-    for (const link of rode) this.#attest(storeKey(store), link, link.valueHmac)
+    for (const link of rode)
+      this.#attest(storeKey(store), link, { mintedHmac: link.valueHmac, exchangeId })
     for (const link of links) {
       const parent = rode.find(l => l.name === link.name)
-      this.#attest(storeKey(store), link, parent?.valueHmac ?? null)
+      const mintedHmac = parent?.valueHmac
+      this.#attest(storeKey(store), link, mintedHmac ? { mintedHmac, exchangeId } : null)
     }
     this.#unproven.delete(storeKey(store))
     return true
+  }
+
+  /**
+   * The host copied the cookies `hmacs` of the persona's jar `fromJarId` into its new jar `toJarId`: those already
+   * attested there are its own here too. An ended session, an unproven cookie and any value another party was seen with
+   * stay unattested, and no other jar of the persona inherits anything.
+   */
+  inheritCloned(
+    personaHandle: string,
+    fromJarId: string,
+    toJarId: string,
+    hmacs: readonly WireBindingHmac[],
+  ): void {
+    if (fromJarId === toJarId) return
+    for (const valueHmac of hmacs) {
+      const held = this.#renewals.get(valueHmac)
+      for (const [key, { name, root, scope }] of [...(held ?? [])]) {
+        const from = storeOfKey(key)
+        if (from.personaHandle !== personaHandle || from.jarId !== fromJarId) continue
+        const atom = { carrier: 'cookie', name, valueHmac } as const
+        if (this.#unproven.get(key)?.links.some(l => isLink(l, atom))) continue
+        if (this.#attested(from, atom) === null) continue
+        this.#attest(storeKey({ ...from, jarId: toJarId }), { name, valueHmac, root, scope }, null)
+      }
+    }
+    // A clone may be told to clear a cookie only the source jar ever held.
+    for (const [key, names] of [...this.#everHeld]) {
+      const from = storeOfKey(key)
+      if (from.personaHandle !== personaHandle || from.jarId !== fromJarId) continue
+      const to = storeKey({ ...from, jarId: toJarId })
+      this.#everHeld.set(to, new Set([...(this.#everHeld.get(to) ?? []), ...names]))
+    }
   }
 
   /** The app did not know `unproven` as the persona: its session is over. */
@@ -365,10 +411,10 @@ export class RenewedCookieLedger {
   }
 
   /** The lineage of `atom` on `hop`; `null`: not an attested renewal. */
-  #attested(hop: PersonaStoreHop, atom: CookieAtom): RenewalLink | null {
-    const renewal = this.#renewals.get(atom.valueHmac)
+  #attested(hop: StoreId, atom: CookieAtom): RenewalLink | null {
+    const renewal = this.#renewals.get(atom.valueHmac)?.get(storeKey(hop))
     if (renewal === undefined || renewal.name !== atom.name) return null
-    if (renewal.store !== storeKey(hop) || this.#isEnded(hop, renewal.root)) return null
+    if (this.#isEnded(hop, renewal.root)) return null
     const isOwn = (hmac: WireBindingHmac) =>
       [...(this.#parties.get(hmac) ?? [])].every(p => p === personaParty(hop.personaHandle))
     return isOwn(atom.valueHmac) && isOwn(renewal.root) ? renewal : null
@@ -406,10 +452,11 @@ export class RenewedCookieLedger {
     return from.scope === null || sharesSlot(from.scope, scope)
   }
 
-  #attest(store: string, link: UnprovenLink, provenFrom: WireBindingHmac | null): void {
+  #attest(store: string, link: UnprovenLink, proof: RenewalProof | null): void {
     const { name, valueHmac, root, scope } = link
-    if (!this.#renewals.has(valueHmac))
-      this.#renewals.set(valueHmac, { store, name, root, scope, provenFrom })
+    const held = this.#renewals.get(valueHmac) ?? new Map<string, Renewal>()
+    this.#renewals.set(valueHmac, held)
+    if (!held.has(store)) held.set(store, { name, root, scope, proof })
   }
 
   #end(store: StoreId, roots: readonly WireBindingHmac[]): void {

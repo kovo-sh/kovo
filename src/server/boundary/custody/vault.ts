@@ -611,6 +611,8 @@ function resolvePersonasFor(
       ...(retired.length > 0 ? { retiredNeedles: retired } : {}),
       ...(routing.kind === 'declared' ? { routingHeaders: routing.headers } : {}),
       ...(plantedRows.length > 0 ? { plantedRows } : {}),
+      ...(row.verifyPath ? { verifyPath: row.verifyPath } : {}),
+      ...(row.verifyRequest ? { verifyRequest: row.verifyRequest } : {}),
       ...lifecycleFile.readPersonaLifecycleFile(path),
       ...(row.authKind !== 'login' ? principalFile.readPersonaPrincipalFile(path) : {}),
     }

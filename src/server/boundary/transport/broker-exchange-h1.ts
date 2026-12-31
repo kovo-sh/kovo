@@ -124,6 +124,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
     const fresh: Partial<H1HopState> = {
       ...this.newExchangeHopState(grant),
       discardResponseCookies: req.discardResponseCookies === true || req.hostTokenAlone === true,
+      identityBaseline: options.identityBaseline === true,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
@@ -329,10 +330,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           : login
         s.personaHeaders = hopPersonaHeaders(req, held)
         s.url = new URL(prepared.url.href)
+        const isHostRead = options.renewalProof || options.identityBaseline || options.raceBurst
+        if (!isHostRead) await this.ensureIdentityBaseline(s, req, grant)
         if (!req.hostTokenAlone)
           s.jar = this.getOrCreateSessionJar(this.jarRequestOf(req, grant), grant)
         else if (req.pinnedJarSnapshot) deny('A hop that carries no cookie pins no jar snapshot.')
-        if (!options.renewalProof && !options.raceBurst) await this.proveHopRenewal(s, req, grant)
+        if (!isHostRead) await this.proveHopRenewal(s, req, grant)
 
         // Its own answer is the evidence: the page a redirect leads to is another request.
         if (req.hostOmitCredentialAtoms !== undefined) s.followRedirects = false
@@ -374,11 +377,14 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const atom = req.hostOnlyVaultAtom
         s.credentialPlace = this.credentialPlaceOf(s, req, grant, options)
         const place = s.credentialPlace?.place ?? 'both'
+        const onlyCookies = options.renewalProofOnlyCookies ?? null
         const injected = injectPersonaHeadersOntoOutbound({
           includePersona: s.includePersona,
           personaHeaders: Object.fromEntries(
             Object.entries(s.personaHeaders ?? {}).filter(([k]) =>
-              atom ? stagedWithVaultAtom(atom, k) : ridesAt(place, k),
+              atom
+                ? stagedWithVaultAtom(atom, k)
+                : ridesAt(place, k) && (onlyCookies === null || k.toLowerCase() === 'cookie'),
             ),
           ),
           outboundHeaders,
@@ -393,7 +399,9 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const personaCookieRaw = injected.personaCookieRaw
         s.vaultHeaderNames = injected.vaultHeaderNames
         // A companion may itself be a gate the anonymous replay lacks, so a lone vault atom rides without any.
-        const companionsRide = s.includePersona && atom === undefined && !isDocumentNavigation(req)
+        // Nor does any ride a proof hop: its cookie is the one credential the app may answer to.
+        const isLone = atom !== undefined || onlyCookies !== null
+        const companionsRide = s.includePersona && !isLone && !isDocumentNavigation(req)
         const persona = companionsRide ? grant.personas?.get(s.personaHandle ?? '') : undefined
         const sent = Object.keys(outboundHeaders)
         const companions = new Map<string, string>()
@@ -402,11 +410,12 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           companions.set(key.toLowerCase(), value)
         }
         s.companionHeaders = companions
-        if (s.prepared.syntheticAuthHeader && !s.stripSensitiveHeaders) {
+        const { syntheticAuthHeader } = s.prepared
+        if (syntheticAuthHeader && !s.stripSensitiveHeaders && onlyCookies === null) {
           this.setOutboundHeader(
             outboundHeaders,
-            s.prepared.syntheticAuthHeader.name,
-            s.prepared.syntheticAuthHeader.value,
+            syntheticAuthHeader.name,
+            syntheticAuthHeader.value,
           )
         }
 
@@ -417,6 +426,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
           tokenAlone: place === 'token',
           isCrossSiteHop: s.isCrossSiteHop,
           activeMethod: s.activeMethod,
+          onlyCookies,
           deny,
         })
       },

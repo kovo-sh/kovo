@@ -81,6 +81,7 @@ import { jarTeardownAtSettle, ridesSharedLogin } from './broker-jar-liveness.ts'
 import {
   frozenForkSourceKey,
   isClonedCookie,
+  clonesOwnSession,
   jarSeedKeys,
   seedJarClone,
 } from './broker-jar-seed.ts'
@@ -300,6 +301,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     if (policy.seed) {
       const runRefs = this.redactedSecretRefsByRun.get(normalizeRunKey(policy.seed.runId))
       seedJarClone(this.lineageRegistry, policy.seed, created, runRefs)
+      if (clonesOwnSession(req, policy.seed, created)) this.inheritRenewals(policy.seed, created)
     }
     const admission = this.insertSessionJar(created, storage, 'dispatch')
     if (admission.kind === 'exhausted') {
@@ -307,6 +309,16 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       throw jarBudgetExhausted(created, admission, 'dispatch')
     }
     return handle(created)
+  }
+
+  /** The cookies `into` holds came from `source`, a jar of the same persona: the renewals attested there are its own. */
+  private inheritRenewals(source: SessionJar, into: SessionJar): void {
+    if (into.persona === undefined) return
+    const runKey = normalizeRunKey(into.runId)
+    const values = [...into.cookies.values()].map(({ cookie }) => cookie.value)
+    const hmacs = values.map(value => this.wireAuthCustody.bind(runKey, value))
+    const ledger = this.wireAuthCustody.renewed(runKey)
+    ledger.inheritCloned(into.persona, source.jarKey, into.jarKey, hmacs)
   }
 
   /** Admit a jar into its assignment's jar table, evicting only stateless jars (`admitSessionJar`). */
@@ -449,6 +461,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       const write = { kind: 'set', key, entry: { ...entry } } as const
       writeJarCookies(this.lineageRegistry, base, [write], 'bump')
     }
+    this.inheritRenewals(round, base)
     const handle = workerCsrfHandle(base, round.assignmentId)
     tokens.sort(([, a], [, b]) => (a.generation ?? 0) - (b.generation ?? 0))
     for (const [key, { updatedAt: _u, generation: _g, pairStamp: _p, ...token }] of tokens) {
