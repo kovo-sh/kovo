@@ -296,7 +296,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
     // One outage account for the Root and every sub-worker; each session waits on its own stop signal.
     const outage: RunOutageAccount = {
       withinBudget: () => gate.withinBudget(),
-      beginStall: () => orchestrator.beginProviderStall(),
+      beginStall: () => orchestrator.beginStall(),
     }
     const p = new SwarmWorkerPool({
       rt: art,
@@ -322,7 +322,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       cfg,
       board: ctx.board,
       rootId: ROOT_ID,
-      hostMemory: srt.hostMemory(),
+      hostMemory: () => srt.hostMemory(),
       leadPacket: leadPacketReader(sourceRoutes, toolOutputMaxBytes, counter),
       now: ctx.now,
       host: {
@@ -361,6 +361,7 @@ async function runAgentic(ctx: AgenticContext): Promise<AgenticOutcome> {
       },
     })
     orchestrator.bindWorkerEvents(p.events)
+    srt.forkWaits.bind(() => orchestrator.beginStall())
     const { maxChildren, source } = orchestrator.topology
     counter(`root.topology.${source}`)
     counter('root.max_children', maxChildren)

@@ -153,7 +153,7 @@ function rootHarness(maxChildren: number) {
       deadlineMs: undefined,
     },
     ...{ board, host, rootId: 'root', leadPacket: () => null, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const finish = () => {
     const args = JSON.stringify({ disposition: 'inconclusive', summary: 'done' })

@@ -502,7 +502,7 @@ describe('the Root plans with what the main part may still spend', () => {
       board: new SwarmBoard(() => assert.fail('no truncation expected')),
       host,
       rootId: 'root',
-      hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+      hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
       leadPacket: () => null,
       now: () => NOW,
     })

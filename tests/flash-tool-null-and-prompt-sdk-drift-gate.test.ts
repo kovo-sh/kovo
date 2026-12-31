@@ -117,7 +117,7 @@ function rootHarness() {
     board: new SwarmBoard(() => assert.fail('no truncation expected')),
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
     leadPacket: () => null,
     now: () => 1_000_000,
   })

@@ -184,7 +184,7 @@ function harness(leadPacket: LeadPacketReader = () => null) {
   const orchestrator = new RootOrchestrator({
     cfg: { budgetUsd: 20, concurrencyTopology: { explicitOverride: 8 }, deadlineMs: undefined },
     ...{ board, host, rootId: 'root', leadPacket, now: () => 0 },
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
+    hostMemory: () => ({ memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 }),
   })
   const role = { kind: 'root', orchestrator, brief: '' } as const
   let state = FRESH_ROLE_PROGRESS
