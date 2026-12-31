@@ -24,6 +24,7 @@ import {
   crossSiteFrameWitness,
   viewportPoint,
 } from './cross-site-cdp-witness.ts'
+import { navigationSettleWindow } from './cross-site-navigation-settle.ts'
 import { liveResponseAsSent } from './cross-site-sent-policy.ts'
 import { WitnessRetention } from './witness-retention.ts'
 import type { CrossSiteCdpWitness, CrossSiteWitnessExecution } from './cross-site-cdp-witness.ts'
@@ -294,15 +295,15 @@ export function wrapCrossSiteLivePage(deps: {
   readonly latch: LiveFailureLatch
   readonly click: LocatorClickDispatch
   readonly onInput: () => void
-  /** Reads every finished response body before a script navigation discards it (never rejects). */
-  readonly settleBodies: () => Promise<void>
+  /** Reads every finished response body before a script navigation discards it, until `signal` (never rejects). */
+  readonly settleBodies: (signal: AbortSignal) => Promise<void>
   /** Live broker run-registered secrets (`RequestBroker.getRegisteredSecrets`), read on every scrub. */
   readonly registeredSecrets: () => readonly NamedSecret[]
 }): ScopedLivePage {
   const { page, root, crossSiteOrigin, grant, onPopup, closeRoot, observers, latch, click } = deps
   const { onInput, settleBodies, registeredSecrets } = deps
-  const settleOpen = async (): Promise<void> => {
-    if (!page.isClosed()) await settleBodies()
+  const settleOpen = async (window: () => AbortSignal): Promise<void> => {
+    if (!page.isClosed()) await settleBodies(window())
   }
   const scrub = (text: string): string => {
     const secrets = wsRedactionSecrets(grant, undefined, registeredSecrets())
@@ -355,10 +356,11 @@ export function wrapCrossSiteLivePage(deps: {
   const sentResponse = (r: Parameters<typeof liveResponse>[0]) =>
     liveResponseAsSent(liveResponse(r, guards))
   const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : sentResponse(r))
-  const navigate = async (go: () => ReturnType<Page['goto']>) => {
-    await settleOpen()
+  const navigate = async (timeout: number | undefined, go: () => ReturnType<Page['goto']>) => {
+    const window = navigationSettleWindow(timeout, CROSS_SITE_PAGE_DRAIN_MS)
+    await settleOpen(window)
     const response = await latch.run(go)
-    await settleOpen()
+    await settleOpen(window)
     return respond(response)
   }
   const scoped: ScopedLivePage = {
@@ -366,14 +368,14 @@ export function wrapCrossSiteLivePage(deps: {
     ...livePageStandard(page, {
       guards,
       respond,
-      onNavigate: settleOpen,
+      onNavigate: o => settleOpen(navigationSettleWindow(o?.timeout, CROSS_SITE_PAGE_DRAIN_MS)),
       onDialog: listener => observer.addListener(listener),
     }),
     goto: async (url, options) => {
       const target = screenUrl(url)
-      return navigate(() => page.goto(target.href, options))
+      return navigate(options?.timeout, () => page.goto(target.href, options))
     },
-    reload: options => navigate(() => page.reload(options)),
+    reload: options => navigate(options?.timeout, () => page.reload(options)),
     url: () => scrub(page.url()),
     content: async () => scrub(await latch.run(() => page.content())),
     waitForURL: (matcher, options) =>
@@ -422,7 +424,7 @@ export function wrapCrossSiteLivePage(deps: {
 
 const playwrightClick: LocatorClickDispatch = (loc, options) => loc.click(options)
 
-// kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound waiting for in-flight CDP wire records during page teardown.
+// kovo-cap: physical:CROSS_SITE_PAGE_DRAIN_MS — upper bound of one wait for in-flight CDP wire records or bodies.
 const CROSS_SITE_PAGE_DRAIN_MS = 10_000
 const LOCAL_NETWORK_ACCESS = 'local-network-access'
 
@@ -756,9 +758,14 @@ export async function openCrossSiteOriginPage(deps: {
       onInput: () => {
         inputs += 1
       },
-      settleBodies: async () => {
+      settleBodies: async signal => {
         if (combined.aborted) return
-        await Promise.allSettled(recorders.map(r => r.bus.settleBodies(combined)))
+        const bound = AbortSignal.any([combined, signal])
+        await Promise.allSettled(recorders.map(r => r.bus.settleBodies(bound)))
+        if (combined.aborted || !signal.aborted) return
+        const why =
+          'cross-site navigation stopped waiting for response bodies: unread ones stay truncated'
+        process.emitWarning(why, { code: 'KOVO_CROSS_SITE_DRAIN_DEADLINE' })
       },
       registeredSecrets: deps.registeredSecrets,
     })
