@@ -20,7 +20,9 @@ import {
   ablationArmIds,
   isCredentialAblation,
   isReadReplayEffect,
+  isRestartBoundary,
   isRevocationScope,
+  restartArmIds,
   scopeArmIds,
 } from './kis-causal-temporal.ts'
 import {
@@ -528,6 +530,7 @@ function isFamilyBody(family: FamilyRequest['family'], v: Record<string, unknown
         isStr(v.postRevokeReplay) &&
         isRevocationScope(v.revocationScope) &&
         isCredentialAblation(v.credentialAblation) &&
+        isRestartBoundary(v.restartBoundary) &&
         isAnonControl(v.control) &&
         (isEffect(v.effect) || isReadReplayEffect(v.effect))
       )
@@ -737,6 +740,7 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
         [
           ...scopeArmIds(c.revocationScope),
           ...ablationArmIds(c.credentialAblation ?? { kind: 'single_atom' }),
+          ...restartArmIds(c.restartBoundary),
         ],
         [c.control.ctrl],
       )
