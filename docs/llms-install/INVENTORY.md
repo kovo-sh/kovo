@@ -116,12 +116,13 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-65 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
 - S2-66 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
 - S2-67 [cli:setup-kept-key.mjs] A refused key is named. «refused the key »
-- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with DeepInfra, Fireworks or Together: tell your agent if you prefer one.»
+- S2-68 [cli:model-providers.mjs] The answer that asks for the OpenRouter key names the other providers, once. «Kovo also works with » «: tell your agent if you prefer one.»
 - S2-69 [core] Another provider: only when the user prefers one; the key is typed in their own terminal. «Do not ask about it yourself.» «`kovo setup --json --model-provider deepinfra`» «`--model-region us` keeps the model on computers in the United States» «The key never goes into the chat.»
 - S2-70 [ref:troubleshooting] A change of provider after setup, and the way back. «Until the new key is saved, Kovo goes on with the old one.» «needs no new key»
-- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other three, and when it asks. «when only one of these three providers has a key, it asks whether to use it»
+- S2-71 [ref:troubleshooting] Where Kovo looks for a key of the other four, and when it asks. «when only one of these four providers has a key, it asks whether to use it»
 - S2-72 [ref:troubleshooting] No credit warning for them; the scan says what the provider said. «so setup gives no warning about credit»
 - S2-73 [cli:model-providers.mjs] A provider nobody tested with a real account: the answer that saves its key says so. «Nobody has tested Kovo with a real »
+- S2-74 [ref:troubleshooting] Parasail: which key, who makes it, and what a card is charged. «only an owner of the organization there can make a key» «"Inference-only" is enough for Kovo» «adding a card charges 25 dollars at once» «when 5 dollars are left Parasail charges the card again by itself, up to 25»
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
@@ -330,11 +331,24 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
 - FB-20 [ref:external-services] The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
-- FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.»
+- FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.» «when saving takes longer than the lab has to stop»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.
+
+## Auth0
+
+- AU-01 [core] When the app signs people in with Auth0, read its page. «When the app signs people in with Auth0, also read `kovo guide auth0`»
+- AU-02 [ref:external-services] The vendor page leads there; the plain issuer is for other providers. «Auth0 has a page of its own» «For any other OpenID Connect provider (Okta, Keycloak)»
+- AU-03 [ref:auth0] The app stays as it is; never the real tenant or its secret. «it goes on calling its tenant's host» «never use the user's real tenant, client secret or accounts»
+- AU-04 [ref:auth0] The block: domain, clients, APIs, and who says whether role-based access is on. «`domain` is the bare host the app calls» «**every account gets every right of that API it asks for**» «ask the user»
+- AU-05 [ref:auth0] Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
+- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `data.origin`»
+- AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
+- AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «**Signing out at Auth0**» «`kovo lab logs kovo-ext --json` shows each request that was refused»
+- AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
+- AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
 
 ## Better Auth
 

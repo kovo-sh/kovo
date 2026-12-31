@@ -11,7 +11,7 @@
  * - adding a provider checks its key: a rejected key is saved but the row shows "Key rejected" after reload;
  * - "Create a key with OpenRouter" makes and saves a key from the add dialog and the model sheet, against a stand-in for
  *   openrouter.ai: said no, closed tab, came back twice; the key is in no answer to the browser and no log;
- * - DeepInfra, Fireworks and Together, against a stand-in for all, take a name and a key and nothing else; the sheet shows
+ * - DeepInfra, Fireworks, Together and Parasail, against a stand-in for all, take a name and a key and nothing else; the sheet shows
  *   the price of the place the model runs in, offers the United States where the provider has it, and says who is not tested;
  * - the model sheet says how many hosts the choices of prompt storage and region leave, and the table shows them;
  * - key inputs are not password fields, so browsers do not offer to save the key as a site password;
@@ -40,6 +40,9 @@ import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openr
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
 
+const { serverFnId } = await import(
+  new URL('../../packages/cli/src/wire.mjs', import.meta.url).href
+)
 const KEY_A = `sk-provider-a-${randomUUID().replace(/-/g, '')}`
 const KEY_B = `sk-provider-b-${randomUUID().replace(/-/g, '')}`
 const CAPTURE_DIR = process.env.KOVO_CAPTURE_PROVIDER_KEYS_SHOTS_DIR
@@ -557,6 +560,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       'DeepInfra',
       'Fireworks',
       'Together',
+      'Parasail',
       'Another address…',
     ])
     const untested = add.getByTestId('known-provider-untested')
@@ -593,7 +597,8 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
   })
 
   it('model sheet: a new key from OpenRouter, and who may run the model', async t => {
-    if (skipReason || !page || !booted) return t.skip(skipReason ?? 'browser setup unavailable')
+    if (skipReason || !page || !booted || !openRouter)
+      return t.skip(skipReason ?? 'browser setup unavailable')
     const [provider] = providerRows(booted.dataDir).filter(row => row.name === 'OpenRouter')
     assert.ok(provider)
     writeFileSync(join(booted.dataDir, 'credentials', provider.credentialId), KEY_SPARE)
@@ -603,11 +608,33 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await sheet.waitFor({ state: 'visible', timeout: 10_000 })
     await sheet.getByRole('button', { name: 'Use a different API key' }).click()
     await capture(page, 'sheet-new-key')
+    const listAddress = `**/${serverFnId('listProviders', 'src/actions.ts')}*`
+    await page.route(listAddress, route => route.abort())
     const tab = await openSignIn(page, sheet)
     await tab.getByRole('link', { name: 'Authorize' }).click()
     await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
     await tab.close()
+    // The key is saved by now, and the page cannot read the list of providers.
+    await sheet
+      .getByRole('alert')
+      .filter({ hasText: 'The key is saved, but Kovo could not' })
+      .waitFor()
+    const create = sheet.getByRole('button', { name: /^Create a key with OpenRouter/ })
+    assert.equal(await create.isDisabled(), true, 'nobody makes a second key')
+    for (const [width, height] of [
+      [1440, 900],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      const overflow = await sheet.evaluate(el => el.scrollWidth - el.clientWidth)
+      assert.ok(overflow <= 1, `the sheet fits ${width}px (${overflow}px over)`)
+      await capture(page, `sheet-list-not-read-${width}`)
+    }
+    const exchanged = openRouter.exchanges.length
+    await page.unroute(listAddress)
+    await sheet.getByRole('button', { name: 'Read the list again' }).click()
     await sheet.getByText('OpenRouter made a key and Kovo saved it.', { exact: false }).waitFor()
+    assert.equal(openRouter.exchanges.length, exchanged, 'only the reading was tried again')
     await sheet.getByTestId('model-provider-summary').waitFor()
     assert.equal(keyOnDisk(provider.id), KEY_MADE, 'it replaced the key of the saved provider')
 
@@ -668,7 +695,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await row.waitFor({ state: 'detached' })
   })
 
-  it('DeepInfra, Fireworks and Together: a name and a key, the price of the place, the United States', async t => {
+  it('DeepInfra, Fireworks, Together and Parasail: a name and a key, the price of the place, the United States', async t => {
     if (skipReason || !page || !booted || !namedProviders)
       return t.skip(skipReason ?? 'browser setup unavailable')
     const { calls } = namedProviders
@@ -699,6 +726,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     for (const [name, keysUrl, price] of [
       ['Fireworks', 'https://app.fireworks.ai/settings/users/api-keys', '$0.30 in, $0.006 cached'],
       ['Together', 'https://api.together.ai/settings/api-keys', '$0.30 in, $0.006 cached'],
+      ['Parasail', 'https://platform.parasail.io/api-keys', '$0.30 in, $0.006 cached, $1.20 out'],
       [
         'DeepInfra',
         'https://deepinfra.com/dash/api_keys',
@@ -711,6 +739,9 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       assert.equal(await keys.getAttribute('href'), keysUrl)
       await add.getByRole('link', { name: `${name} on prompt storage` }).waitFor()
       assert.equal(await add.locator('input').count(), 1, 'only the key is asked for')
+      const charges = await add.getByTestId('known-provider-card-charges').allTextContents()
+      assert.equal(charges.length, name === 'Parasail' ? 1 : 0)
+      for (const text of charges) assert.match(text, /25 dollars at once\. When 5 dollars are left/)
       const untested = add.getByTestId('known-provider-untested')
       assert.equal(
         await untested.textContent(),
@@ -744,6 +775,9 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await known.selectOption({ label: 'DeepInfra' })
     await sheet.getByTestId('model-provider-summary').waitFor()
     assert.equal(await region.count(), 0, 'DeepInfra has no choice of region, so none is shown')
+    await known.selectOption({ label: 'Parasail' })
+    await sheet.getByText('api.parasail.io/v1').waitFor()
+    assert.equal(await region.count(), 0, 'nor has Parasail')
     await known.selectOption({ label: 'Together' })
     await region.selectOption({ label: 'United States' })
     await sheet.getByText('us-api.together.ai/v1').waitFor()

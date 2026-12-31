@@ -1,6 +1,6 @@
 /**
- * The run's method siblings as four raw reads of the surface ledger, spec or no spec: the state-changing operations no
- * request reached, the paths `GET` was sent to and no state-changing method was, the methods a `405` / `OPTIONS`
+ * The run's method siblings as five raw reads of the surface ledger, spec or no spec: the state-changing operations no
+ * request reached, the other operations no request reached, the paths `GET` was sent to and no state-changing method was, the methods a `405` / `OPTIONS`
  * answer's `Allow` header declared that no request used, and the operations an answered page's `<form>`s submit to that
  * no request reached.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
@@ -43,6 +43,9 @@ export interface UnsentMutatingRow {
   readonly sibling2xxPersonas: readonly string[]
 }
 
+/** The same for an operation that changes no state: something named it and no request reached it. */
+export type UnsentReadRow = Pick<UnsentMutatingRow, 'op' | 'origin'>
+
 /** One roster persona. */
 export interface SiblingPersona extends Partial<TypedPersonaPrivilege> {
   readonly id: string
@@ -70,9 +73,10 @@ export interface UnsentFormRow {
   readonly exchangeId: string
 }
 
-/** The four lists, each in first-seen order. */
+/** The five lists, each in first-seen order. */
 export interface MethodSiblings {
   readonly unsentMutating: readonly UnsentMutatingRow[]
+  readonly unsentSourceReads: readonly UnsentReadRow[]
   readonly getOnlyPaths: readonly GetOnlyPathRow[]
   readonly unsentAllowed: readonly UnsentAllowedRow[]
   readonly unsentForms: readonly UnsentFormRow[]
@@ -184,7 +188,7 @@ export class MethodSiblingFrontier {
     }
   }
 
-  /** The four lists over the ledger's operations; the operations multiplexed on one path count as that path. */
+  /** The five lists over the ledger's operations; the operations multiplexed on one path count as that path. */
   read(
     operations: readonly SurfaceOperationRecord[],
     mounts: readonly ObservedMountFact[],
@@ -197,7 +201,6 @@ export class MethodSiblingFrontier {
     for (const o of operations) {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
-        if (!isStateChangingMethod(operation.method)) continue
         const mounted = spellingsOf(o)
         for (const at of standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted) {
           if (at.record !== null && wasSent(at.record)) continue
@@ -212,11 +215,13 @@ export class MethodSiblingFrontier {
       for (const { status } of o.answers) row.statuses.add(status)
       gets.set(place, row)
     }
-    const unsentMutating = [...unsent.values()].map((at): UnsentMutatingRow => ({
-      op: at.operation.key,
-      origin: at.origin,
-      sibling2xxPersonas: sibling2xxOf(at),
-    }))
+    const [unsentMutating, unsentSourceReads]: [UnsentMutatingRow[], UnsentReadRow[]] = [[], []]
+    for (const at of unsent.values()) {
+      const row = { op: at.operation.key, origin: at.origin }
+      if (isStateChangingMethod(at.operation.method))
+        unsentMutating.push({ ...row, sibling2xxPersonas: sibling2xxOf(at) })
+      else unsentSourceReads.push(row)
+    }
     const getOnlyPaths = [...gets].flatMap(([place, { statuses, ...at }]) =>
       [...(sent.get(place) ?? [])].some(isStateChangingMethod)
         ? []
@@ -236,6 +241,6 @@ export class MethodSiblingFrontier {
           : sentKeys.has(at.key)
       return isSent ? [] : [{ op: operation.key, origin, exchangeId }]
     })
-    return { unsentMutating, getOnlyPaths, unsentAllowed, unsentForms }
+    return { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed, unsentForms }
   }
 }

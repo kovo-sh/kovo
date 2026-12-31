@@ -103,12 +103,12 @@ case not listed here.
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
   that fits their answer; never answer for them. It asks the same way about a key of another provider in the environment.
 - **Another provider than OpenRouter.** Setup offers OpenRouter, because it is one click, and says once that Kovo also works with
-  DeepInfra, Fireworks or Together. Do not ask about it yourself. When the user prefers one, run
-  `kovo setup --json --model-provider deepinfra` (or `fireworks`, `together`; `openrouter` goes back), also after setup is
+  DeepInfra, Fireworks, Together or Parasail. Do not ask about it yourself. When the user prefers one, run
+  `kovo setup --json --model-provider deepinfra` (or `fireworks`, `together`, `parasail`; `openrouter` goes back), also after setup is
   complete. For Fireworks and Together, `--model-region us` keeps the model on computers in the United States. There is no
   sign-in: the user makes a key and types it into one line in their own terminal. Relay `data.message` and
   `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
-  sentence that says which model stays in Kovo, switched off. Details: "DeepInfra, Fireworks or Together instead of OpenRouter" in
+  sentence that says which model stays in Kovo, switched off. Details: "Another provider than OpenRouter" in
   `kovo guide troubleshooting`.
 - **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
   `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
@@ -201,6 +201,7 @@ dependencies. Secrets go only in `.kovo/.env`.
   `kovo guide own-stand-ins`
 - When the app uses Supabase, also read `kovo guide supabase`
 - When the app signs people in with Firebase, also read `kovo guide firebase`
+- When the app signs people in with Auth0, also read `kovo guide auth0`
 - When the app's own server runs Better Auth (`better-auth` in its `package.json`), also read `kovo guide better-auth`
 - When the app has sign-in, also read `kovo guide test-accounts` (step 5) first, so the lab seed creates the test
   accounts.

@@ -30,7 +30,7 @@ import type { ForkId, S0EpochId } from '../../src/shared/brands.ts'
 export interface RecordedRoleRound {
   readonly exchanges: readonly IntraTenantRbacExchange[]
   readonly probeId: string
-  /** Values the host attests for the prober alone (empty: none, so no role write names it). */
+  /** Values the host attests for the prober alone, as the case recorded them. No wire RBAC claim reads them. */
   readonly proberIds: readonly string[]
   /** The host canary the round planted or sent, when it recorded one. */
   readonly marker: string | null
@@ -157,7 +157,7 @@ export function sealRecordedRound(round: {
 export function recordedRoleRoundInput(round: RecordedRoleRound): WireRbacInput | null {
   const attested = sealRecordedRoleRound(round)
   if (typeof attested === 'string') return null
-  const build = buildWireRbacInput(attested, round.proberIds)
+  const build = buildWireRbacInput(attested)
   return build.kind === 'input' ? build.input : null
 }
 
@@ -169,7 +169,7 @@ export function captureRecordedRoleRound(
 ): KernelInputSnapshotV1 {
   const attested = sealRecordedRoleRound(round)
   if (typeof attested === 'string') throw new Error(attested)
-  const build = buildWireRbacInput(attested, round.proberIds)
+  const build = buildWireRbacInput(attested)
   if (build.kind !== 'input') throw new Error(`no core input: ${build.reason}`)
   const meta = { exchanges: attested.rawExchanges, priorRunGrants, opId }
   return captureWireRbacSnapshot(build.input, settleWireRbac(build.input), meta)
@@ -178,7 +178,7 @@ export function captureRecordedRoleRound(
 export function judgeRecordedRoleRound(round: RecordedRoleRound): RoleRoundVerdict {
   const attested = sealRecordedRoleRound(round)
   if (typeof attested === 'string') return unsealed(attested)
-  const build = buildWireRbacInput(attested, round.proberIds)
+  const build = buildWireRbacInput(attested)
   if (build.kind !== 'input') {
     // The settlement's own reading (`rbac.choreography.ts`): a probe the target never served leaves no policy open.
     const outcome = isHttp2xx(attested.probe.ex.status)

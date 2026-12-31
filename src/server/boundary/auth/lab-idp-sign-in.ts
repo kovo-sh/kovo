@@ -1,7 +1,7 @@
 /**
  * Kovo's sign-in browser on the lab's fake sign-in provider (`runtime/lab/lab-idp.ts`): the app sent the persona to
- * "Google", "Microsoft" or its OpenID Connect provider, and the lab gate answers for that host. Another service of Kovo's
- * may show the same page on its own hosts ({@link LAB_IDP_VENDORS}). The persona's password never goes there: the browser
+ * "Google", "Microsoft", "Auth0" or its OpenID Connect provider, and the lab gate answers for that host. Another service of
+ * Kovo's may show the same page on its own hosts ({@link LAB_IDP_VENDORS}). The persona's password never goes there: the browser
  * submits the persona's email and {@link labIdpProof}, computed here for that one page. The page and where its form leads are
  * looked at before each is typed; what the page does after that, the judge of its requests stops (`lab-idp-proof-custody.ts`).
  *
@@ -15,6 +15,7 @@ import type {
   PersonaLoginConfig,
 } from '../../../domain.ts'
 import {
+  LAB_IDP_AUTH0_LABEL,
   LAB_IDP_FIELDS,
   LAB_IDP_ORIGINS,
   LAB_IDP_SIGN_IN_PATH,
@@ -75,8 +76,10 @@ export function signInThrough(
 ): PersonaSignIn {
   if (via === undefined || via === 'sso') return signIn
   const { vendorRoutes: routes } = signIn
-  const { hostname } = new URL(LAB_IDP_ORIGINS[via])
-  const own = (h: LabVendorHost): boolean => h.host === hostname && isLabIdp(h)
+  // Every Auth0 tenant has a host of its own, so its label says which one it is.
+  const startsAt = via === 'auth0' ? null : new URL(LAB_IDP_ORIGINS[via]).hostname
+  const own = (h: LabVendorHost): boolean =>
+    isLabIdp(h) && (startsAt === null ? h.label === LAB_IDP_AUTH0_LABEL : h.host === startsAt)
   return {
     ...signIn,
     idpOrigins: [],

@@ -9,6 +9,7 @@ import { request } from 'node:https'
 import { test, type TestContext } from 'node:test'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
 import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
+import { framed } from './helpers/firestore-questions/grpc.ts'
 import { askFirestore, differences } from './helpers/firestore-questions/index.ts'
 import {
   askMessages,
@@ -21,6 +22,10 @@ const { TOKEN_ADDRESSES }: any = await import(
   '../packages/cli/assets/lab-firebase/administrator.mjs' as string
 )
 const { CALLS }: any = await import('../packages/cli/assets/lab-firestore/calls.mjs' as string)
+
+const { messageBytes, readMessage }: any = await import(
+  '../packages/cli/assets/lab-firestore/protobuf.mjs' as string
+)
 
 const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
 const DATABASE = `projects/${PROJECT}/databases/(default)`
@@ -417,6 +422,70 @@ test('who is refused by the headers hears it before the message has come, and a 
   while (!log.some(line => line.includes('request broke off')))
     await new Promise(done => setImmediate(done))
   assert.deepEqual(emulator.received(), [])
+})
+
+test('two answers of 24 MB wait for a reader that stops, and small calls on its connection go on', async t => {
+  const { emulator, place, administrator } = await startLab(t)
+  const session = place.connect()
+  t.after(() => session.destroy())
+  const [size, at] = [1_000_000, '2026-01-01T00:00:00.000001000Z']
+  const documents = Array.from({ length: 24 }, (_, i) => ({
+    ...{ name: nameOf(`kc_open/${i}`), createTime: at, updateTime: at },
+    fields: { t: { stringValue: `ü${i} ${'x'.repeat(size)}` } },
+  }))
+  /** Asks for them all, and reads nothing of the answer yet. */
+  const begin = async (more: object, message: string | Buffer | null, said: unknown) => {
+    const before = emulator.received().length
+    emulator.answerNext(200, said)
+    const stream = session.request({ ...administrator, ...more })
+    const headers = new Promise(done => stream.on('response', done))
+    if (message === null) stream.end()
+    else stream.end(message)
+    await headers
+    assert.equal(emulator.received().length, before + 1)
+    return stream
+  }
+  const list = await begin({ ':path': `${DOCUMENTS}/kc_open` }, null, { documents })
+  const query = {
+    parent: nameOf('').slice(0, -1),
+    structuredQuery: { from: [{ collectionId: 'a' }] },
+  }
+  const rows = documents.map(document => ({ document, readTime: at }))
+  const asked = await begin(
+    {
+      ...{ ':method': 'POST', ':path': '/google.firestore.v1.Firestore/RunQuery' },
+      ...{ 'content-type': 'application/grpc', te: 'trailers' },
+    },
+    framed(messageBytes('RunQueryRequest', query)),
+    rows,
+  )
+  const small = async () => {
+    const stream = session.request({ ...administrator, ':path': `${DOCUMENTS}/kc_open/none` })
+    let status = 0
+    stream.on('response', headers => (status = headers[':status'] ?? 0)).resume()
+    await new Promise(done => stream.on('error', () => {}).on('close', done))
+    return status
+  }
+  for (let i = 0; i < 10; i++)
+    assert.deepEqual([...new Set(await Promise.all([small(), small(), small()]))], [404])
+  const whole = async (stream: AsyncIterable<Buffer>) => {
+    const parts = []
+    for await (const part of stream) parts.push(part)
+    return Buffer.concat(parts)
+  }
+  const [listed, answered] = await Promise.all([whole(list), whole(asked)])
+  assert.ok(
+    JSON.parse(listed.toString()).documents.every((one: any, i: number) => {
+      return one.fields.t.stringValue === documents[i]?.fields.t.stringValue
+    }),
+  )
+  const messages = []
+  for (let from = 0; from < answered.length;) {
+    const end = from + 5 + answered.readUInt32BE(from + 1)
+    messages.push(readMessage('RunQueryResponse', answered.subarray(from + 5, end)))
+    from = end
+  }
+  assert.deepEqual(JSON.parse(JSON.stringify(messages)), rows)
 })
 
 test('names and values arrive as they were sent, also those a JavaScript object treats specially', async t => {

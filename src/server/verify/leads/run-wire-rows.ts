@@ -20,6 +20,7 @@ import { authDenialOf, foldOutcome, foldStatus, outcomeIsOk } from '../../protoc
 import { tryParseJson } from '../coding-prove/support/json-leaves.ts'
 import { RUN_CAPSULE_UNREADABLE } from '../policy-corroboration/state-pollution.ts'
 import { withRowUniverse } from '../policy-corroboration/fork-universe-scope.ts'
+import { protocolCallOf, type ProtocolCall } from '../policy-corroboration/protocol-call.ts'
 import { issuesCredential } from '../policy-corroboration/sign-in-answer.ts'
 import {
   argumentValuesOf,
@@ -88,6 +89,8 @@ export interface DecodedWire {
   readonly operationKey: LeadOperationKey
   /** The decoded protocol opId `operationKey` was minted from; `''`: REST, or no observed protocol call. */
   readonly opId: string
+  /** The one call behind `opId`, with the arguments that name its object; `null`: REST, or no observed protocol call. */
+  readonly call: ProtocolCall | null
   readonly target: WireTarget
   readonly reading: WireReading
   /** A protocol read, never a verb: a GraphQL query over `POST` is a read, an undecodable `POST` is not. */
@@ -231,6 +234,7 @@ export function decodedWireOf(row: WireRow): DecodedWire | null {
     endpointKey,
     operationKey: isProtocolCall ? operationKeyOf(fact, null) : endpointKey,
     opId: isProtocolCall ? protocolOpIdOf(decoded.opId) : '',
+    call: isProtocolCall ? protocolCallOf(fact) : null,
     target,
     reading: readingOf(fact, target),
     isReadOperation: decoded.isReadOperation,

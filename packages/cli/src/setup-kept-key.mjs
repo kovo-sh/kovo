@@ -112,6 +112,13 @@ function passOver(ctx, home, key) {
   saveSetupState(home, { ...state, passedKeys: [...(state.passedKeys ?? []), keyEnding(key)] })
 }
 
+/** @typedef {import('./setup-state.mjs').AskedKey} AskedKey */
+
+/** The key a question is about, without the key. @param {import('./found-model-key.mjs').KeyThere} found @returns {AskedKey} */
+const askedKeyOf = ({ key, from, place }) => ({ provider: place.provider, from, ending: keyEnding(key) })
+/** @param {AskedKey} a @param {AskedKey} b */
+const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ending === b.ending
+
 /**
  * The key step: the key Kovo was given, one that is there already (`found-model-key.mjs`), else the browser sign-in, which runs in the
  * background (never blocks, opens nothing), or for another provider the line with which the user types a key. A key that the provider
@@ -168,13 +175,16 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const { passedKeys: passed = [] } = loadSetupState(home, ctx.now())
     return findModelKey(ctx, { passed, kept, asks: !inChat, place, chosen, windowsUserKey: deps.windowsUserKey })
   }
+  // The key a `--found-key yes` is about: the one of the last question, else the first that needs a yes. Never a second one.
+  let agreed = loadSetupState(home, ctx.now()).askedKey
   if (flags['found-key'] !== undefined) {
-    // A yes also takes back an earlier no; a no is also about the kept key.
+    // A yes also takes back an earlier no to that key; a no is also about the kept key.
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
+    const stillPassed = agreed === undefined ? [] : (passedKeys ?? []).filter(ending => ending !== agreed?.ending)
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: place }
     if (another) saveSetupState(home, { ...choice, ...rest, ...(passedKeys === undefined ? {} : { passedKeys }) })
-    else saveSetupState(home, { ...rest, ...(keptKey === undefined ? {} : { keptKey }) })
+    else saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })
   }
   let found = await look()
   for (; another && 'key' in found; found = await look()) passOver(ctx, home, found.key)
@@ -193,8 +203,12 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const which = `${found.from} ${endsIn(found.key)}`
     // With the region the user chose.
     const at = found.place.provider === place.provider ? place : found.place
-    if (found.kind !== 'environment' && flags['found-key'] !== 'yes') {
+    const asked = askedKeyOf(found)
+    if (found.kind !== 'environment') agreed ??= asked
+    const saidYes = flags['found-key'] === 'yes' && agreed !== undefined && sameKey(agreed, asked)
+    if (found.kind !== 'environment' && !saidYes) {
       const question = `Kovo found ${aKey(at)} ${which}. Use it for Kovo?`
+      saveSetupState(home, { ...loadSetupState(home, ctx.now()), askedKey: asked })
       const answer = ask === null ? 'left' : await confirm(ask, question, 'yes')
       if (answer === 'left') return { kind: 'question', outcome: mayUse(question, found.yes) }
       if (answer === 'no') {

@@ -1,4 +1,4 @@
-// `kovo setup --model-provider deepinfra|fireworks|together`: a key that is typed, piped or found goes the same way into Kovo as one of
+// `kovo setup --model-provider deepinfra|fireworks|together|parasail`: a key that is typed, piped or found goes the same way into Kovo as one of
 // OpenRouter, is refused in the provider's name, and nothing about OpenRouter's credit is said. A later change switches the old model
 // off. Hermetic: the setup harness with temp homes, and one stand-in for the providers and the Kovo server; every key is made up.
 import assert from 'node:assert/strict'
@@ -126,7 +126,10 @@ test('the providers of the CLI are those of the server, with the same address, m
     })),
   )
   assert.equal(MODEL_PROVIDERS[0].model, DEFAULT_PROVIDER.model)
-  for (const { name } of OTHERS) assert.ok(OTHER_PROVIDERS.includes(name))
+  assert.equal(
+    OTHER_PROVIDERS,
+    'Kovo also works with DeepInfra, Fireworks, Together or Parasail: tell your agent if you prefer one.',
+  )
 })
 
 for (const { id, name, endpoint, model, keysUrl } of OTHERS)
@@ -383,6 +386,32 @@ test('after setup another provider takes over, the old one stays switched off, a
   assert.doesNotMatch(same.data.message, /now\.|switched off/)
 })
 
+for (const { id, name, endpoint, model } of MODEL_PROVIDERS)
+  test(`${name}: a new key for the provider in use leaves every model the user switched on as it is`, async t => {
+    const h = withProviders(t, harness(t))
+    const first = await h.pipe(KEY, '--app-current', '--model-provider', id)
+    assert.equal(first.data.complete, true, first.stdout)
+    // Added in the dashboard: one at an address setup does not know, for one role, and one of another provider.
+    const other = MODEL_PROVIDERS.find(provider => provider.id !== id)
+    const own = { name: 'My model', endpoint: 'https://models.example.test/v1', model: 'mine' }
+    h.models.push({
+      id: 'own',
+      providerId: 'p-own',
+      roleAffinity: 'verifier',
+      enabled: true,
+      ...own,
+    })
+    const { name: label, endpoint: address, model: theirs } = other
+    const failover = { name: label, endpoint: address, model: theirs }
+    h.models.push({ id: 'failover', providerId: 'p-failover', enabled: true, ...failover })
+
+    const out = await h.pipe(SECOND)
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.doesNotMatch(out.stdout, /switched off/)
+    assert.ok(h.models.some(saved => saved.key === SECOND && saved.model === model))
+    assert.deepEqual(inUse(h), [endpoint, own.endpoint, address, endpoint])
+  })
+
 test('a provider named after "later" is asked for, and an install after an uninstall finds its key', async t => {
   const h = withProviders(t, harness(t))
   wentOn(await h.agent('--skip-model-key'))
@@ -401,7 +430,7 @@ test('a provider named after "later" is asked for, and an install after an unins
 test('an unknown provider, a region it does not have, and a "later" beside it are refused', async t => {
   const h = withProviders(t, harness(t))
   for (const [args, said] of [
-    [['--model-provider', 'nobody'], /openrouter, deepinfra, fireworks, together/],
+    [['--model-provider', 'nobody'], /openrouter, deepinfra, fireworks, together, parasail/],
     [['--model-provider', 'deepinfra', '--model-region', 'us'], /fireworks or together/],
     [['--model-provider', 'together', '--model-region', 'eu'], /us or any/],
     [['--model-region', 'us'], /fireworks or together/],

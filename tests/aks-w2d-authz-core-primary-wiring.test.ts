@@ -18,7 +18,6 @@ import {
   useAuthzLoopbackHost,
 } from './helpers/authz-core-loopback.ts'
 import {
-  WIRE_RBAC_MEMBER_ID,
   wireRbacInputOf,
   wireRbacOutcomeOf,
   type WireRbacPin,
@@ -37,7 +36,7 @@ describe('the kernel facade binds the wire RBAC core', () => {
   const kernel = createKernel()
   /** The core's own verdict beside the facade's, both spelled as a pin spells them. */
   const judge = ({ claim, hops }: WireRbacPin) => {
-    const { input } = wireRbacInputOf({ claim, memberId: WIRE_RBAC_MEMBER_ID, hops })
+    const { input } = wireRbacInputOf({ claim, hops })
     const bound = kernel.settleWireRbac(input)
     const facade =
       bound.kind === 'effect_policy_open'

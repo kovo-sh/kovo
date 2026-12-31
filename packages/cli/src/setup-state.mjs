@@ -64,10 +64,11 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   & {cwd:string}} NamedApp the app an `--app-*` option named; `cwd`: the folder that call ran in
  * @typedef {'restore'|'boot'|'stopped'} LabReturn what brings the lab of the chosen app up: setup restores it, or `kovo lab boot`;
  *   `stopped`: the user stopped it, so that is for them to say
+ * @typedef {{provider:string, from:string, ending:string}} AskedKey a found key: whose, where it is, its last four characters
  * @typedef {{version:1, startedAt:string, restartPending:boolean, restart?:SetupRestart, app:SetupApp|null,
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
- *   passedKeys?:string[], namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
+ *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
@@ -76,6 +77,7 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
  *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run
@@ -175,6 +177,10 @@ function validDriver(d) {
   return d.kind === 'agent' && isStr(d.since) && Object.keys(d).length === 2
 }
 
+function validAskedKey(key) {
+  return isObj(key) && [key.provider, key.from, key.ending].every(isStr) && Object.keys(key).length === 3
+}
+
 function validNamedApp(app) {
   if (!isObj(app) || !isStr(app.cwd)) return false
   switch (app.kind) {
@@ -230,6 +236,7 @@ export function validateSetupState(value) {
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
+  if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
   if (value.modelProvider !== undefined && !isPlace(value.modelProvider)) return 'invalid modelProvider'
   if (!isObj(value.steps)) return 'missing steps'
@@ -321,6 +328,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
   if (settled) delete base.passedKeys
+  if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
   if (step === 'app' && record.status !== 'pending') delete base.namedApp

@@ -98,7 +98,8 @@ stays untested.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
 - **The data stays when the lab stops.** Kovo saves it when a boot is done and when the lab stops, so a crash or a power cut loses what
-  changed since the last of the two. A lab that an older Kovo booted does not save yet: its stop says that this data is lost. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
+  changed since the last of the two. So does a stop when saving takes longer than the lab has to stop, as with very much data: the next
+  start then warns since when changes are lost. A lab that an older Kovo booted does not save yet: its stop says that this data is lost. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
   Kovo says that the lab's Firestore started empty, `kovo lab boot --force --json` runs the lab's seed again.
 - Another `projectId` starts empty, without documents and with the `accounts` of the lab file. A changed rules file keeps the data.
   `kovo lab down --json` deletes it with the rest of the lab's data.

@@ -20,7 +20,7 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseJsonSafe } from '../../protocol/json-path-helpers.ts'
-import { foldStatus, outcomeIsAuthDenial } from '../../protocol/wire-outcome.ts'
+import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { kisLosslessPathOf, kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { capsuleShieldedCanariesOf } from '../replay/kis-wire-fidelity.ts'
@@ -37,12 +37,16 @@ import {
 } from './actor-standing.ts'
 import type { ReviewerPersona } from './blindness.ts'
 import {
-  denialOutcomeOf,
+  callOf,
+  isForbiddenAnswer,
   isSameObjectDenial,
   namesSameObject,
+  recordedObjectOf,
   requestObjectOf,
   requestsAgree,
   sharesResourceSegment,
+  withheldOutcomeOf,
+  type AnsweredCall,
   type RequestObject,
   type WithheldOutcome,
 } from './denial-object-binding.ts'
@@ -51,9 +55,11 @@ import { stateUniverseOf, type StateUniverse } from './fork-universe-scope.ts'
 import {
   preWriteRecordOf,
   referenceQueriedBy,
+  targetObjectOf,
   type OwnerReference,
   type PreWriteRecord,
 } from './pre-write-owner.ts'
+import { calledResourceOf, protocolCallOf, referentOfArgument } from './protocol-call.ts'
 import { foldedName, referentOf } from './referent-names.ts'
 import { recordedPrincipalIdsOf } from './prober-recipient.ts'
 import type { RedirectRefusal } from './redirect-refusal.ts'
@@ -68,9 +74,15 @@ export interface ObservedExchangeFact {
   readonly universe: StateUniverse
 }
 
+/** A recorded protocol call: its path names neither the operation nor its object, and a `2xx` may have refused it. */
+export interface ObservedCallFact extends ObservedExchangeFact {
+  /** Host side only: no reader is shown the arguments. */
+  readonly call: AnsweredCall
+}
+
 /**
  * A host-recorded same-origin denial on one route template (raw broker facts, before blinding): `refused` is a
- * 401/403 (or a 404, `denialOutcomeOf`) to one persona, `served` a 2xx to a different persona for the same object on
+ * 401/403, a typed refusal inside a protocol `2xx` (or a 404, `withheldOutcomeOf`) to one persona, `served` a 2xx to a different persona for the same object on
  * the same `(method, routeTemplate)` (`isSameObjectDenial`, re-checked by every reader here).
  */
 export interface RouteDenialFact {
@@ -78,8 +90,8 @@ export interface RouteDenialFact {
   readonly kind: 'route_denial' | 'query_denial' | 'object_denial'
   readonly method: string
   readonly routeTemplate: string
-  readonly refused: ObservedExchangeFact
-  readonly served: ObservedExchangeFact
+  readonly refused: ObservedExchangeFact | ObservedCallFact
+  readonly served: ObservedExchangeFact | ObservedCallFact
 }
 
 /** A `302` that withheld from one persona the object the identical request served another (`redirectRefusalOf`). */
@@ -92,7 +104,8 @@ export interface RedirectDenialFact extends RedirectRefusal {
 }
 
 /**
- * A `403` to one persona on a REST read naming no object, or only a query, which the run never recorded served to anyone.
+ * A `403` to one persona on a REST read naming no object, or only a query, or a typed refusal inside a `2xx` of a protocol
+ * read naming no object, which the run never recorded served to anyone.
  * Without an object no existence question arises, and no anti-forgery token on a read; what a query names may not exist, so
  * one counts only as an `owner_query`.
  */
@@ -100,7 +113,7 @@ export interface UnpairedDenialFact {
   readonly kind: 'unpaired_denial'
   readonly method: string
   readonly routeTemplate: string
-  readonly refused: ObservedExchangeFact
+  readonly refused: ObservedExchangeFact | ObservedCallFact
 }
 
 /** One recorded refusal, with or without another persona's answer beside it. */
@@ -171,7 +184,7 @@ const templateOf = (lead: CaseLead | RoutedCaseLead): string =>
   'declaredTemplate' in lead ? lead.declaredTemplate : lead.pathTemplate
 
 const probedObjectOfLead = (lead: CaseLead | RoutedCaseLead, probe: KisFact): RequestObject =>
-  requestObjectOf(templateOf(lead), kisLosslessPathOf(probe), probe.query)
+  requestObjectOf(templateOf(lead), kisLosslessPathOf(probe), probe.query, protocolCallOf(probe))
 
 /** The capsule's probe when a persona sent it (an anonymous broker row is not an identity). */
 export function personaProbeOf(
@@ -216,9 +229,9 @@ export function probeObjectSiblingDenied(
       d.refused.persona.handle === probe.actorPersona &&
       (d.kind === 'redirect_denial'
         ? redirectWithholds(d, probed, snapshot)
-        : outcomeIsAuthDenial(foldStatus(d.refused.status)) &&
+        : withheldOutcomeOf(d.refused) === 'refused' &&
           isSameObjectDenial(d.routeTemplate, d.refused, d.served) &&
-          namesSameObject(probed, requestObjectOf(d.routeTemplate, d.refused.path))),
+          namesSameObject(probed, recordedObjectOf(d.routeTemplate, d.refused))),
   )
 }
 
@@ -249,34 +262,53 @@ function placeReaderOf(
 ): (d: SiblingDenialFact, outcome: WithheldOutcome, party: RefusedParty) => DenialPlace | null {
   const probed = probedObjectOfLead(lead, probe)
   const references = answeredReferencesOf(probe)
-  const isAnsweredParent = ({ bindings, innermost }: RequestObject): boolean => {
-    if (innermost === null) return false
-    const collection = foldedName(innermost.slice(1))
-    const [value] = bindings.get(innermost) ?? []
-    return references.some(
-      ([referent, id]) => id === value?.toLowerCase() && collection.startsWith(referent),
-    )
+  const target = targetObjectOf(probed)
+  const isAnsweredParent = (refused: RequestObject): boolean => {
+    const parent = targetObjectOf(refused)
+    if (parent === null) return false
+    switch (parent.kind) {
+      case 'rest_path': {
+        const collection = foldedName(parent.collection)
+        return references.some(
+          ([referent, id]) => id === parent.id && collection.startsWith(referent),
+        )
+      }
+      case 'protocol_arg': {
+        const named = referentOfArgument(parent)
+        return references.some(([referent, id]) => id === parent.id && referent === named)
+      }
+      default:
+        return assertNever(parent, 'TargetObject')
+    }
+  }
+  /**
+   * The refused read is of a collection the probe names too. Every call of a multiplexed endpoint shares its path, so there
+   * the call itself must be named after what the probe's argument refers to (`records` beside `recordId`).
+   */
+  const isOfProbedCollection = (d: RouteDenialFact | UnpairedDenialFact): boolean => {
+    const call = callOf(d.refused)
+    if (call === null) return sharesResourceSegment(templateOf(lead), d.routeTemplate)
+    const named = target?.kind === 'protocol_arg' ? referentOfArgument(target) : null
+    return named !== null && calledResourceOf(call.opId).startsWith(named)
   }
   /** The actor's own `403` of a read of the probed collection, filtered by an id the probed record held. */
   const ownerQueryOf = (
     d: RouteDenialFact | UnpairedDenialFact,
     refused: RequestObject,
   ): DenialPlace | null => {
-    if (foldStatus(d.refused.status).kind !== 'forbidden') return null
-    if (!sharesResourceSegment(templateOf(lead), d.routeTemplate)) return null
+    if (!isForbiddenAnswer(d.refused) || !isOfProbedCollection(d)) return null
     const by = referenceQueriedBy(before?.references ?? [], refused)
     return by === null ? null : { scope: 'owner_query', by }
   }
   return (d, outcome, party) => {
-    const refused = requestObjectOf(d.routeTemplate, d.refused.path)
+    const refused = recordedObjectOf(d.routeTemplate, d.refused)
     switch (d.kind) {
       case 'redirect_denial':
         return redirectWithholds(d, probed, snapshot) ? placed('same_object') : null
       case 'unpaired_denial':
         if (party !== 'self') return null
         if (refused.bindings.size > 0) return ownerQueryOf(d, refused)
-        return foldStatus(d.refused.status).kind === 'forbidden' &&
-          sharesResourceSegment(templateOf(lead), d.routeTemplate)
+        return isForbiddenAnswer(d.refused) && isOfProbedCollection(d)
           ? placed('collection_or_role')
           : null
       case 'route_denial':
@@ -300,8 +332,7 @@ function placeReaderOf(
       case 'route_denial':
         return placed('collection_or_role')
       case 'query_denial':
-        return requestsAgree(probed, refused) &&
-          sharesResourceSegment(templateOf(lead), d.routeTemplate)
+        return requestsAgree(probed, refused) && isOfProbedCollection(d)
           ? placed('collection_or_role')
           : null
       case 'object_denial':
@@ -336,7 +367,7 @@ function selectDenials(
   const picked = new Map<string, SelectedDenial>()
   for (const d of observedDenials) {
     if (d.kind === 'identity_read') continue
-    const outcome = d.kind === 'redirect_denial' ? 'redirected' : denialOutcomeOf(d.refused.status)
+    const outcome = d.kind === 'redirect_denial' ? 'redirected' : withheldOutcomeOf(d.refused)
     const refusedParty = partyOf(d.refused.persona)
     if (outcome === null || refusedParty === null) continue
     const place = placeOf(d, outcome, refusedParty)
@@ -344,7 +375,8 @@ function selectDenials(
     const { scope } = place
     const by = place.scope === 'owner_query' ? ` ${place.by.name}=${place.by.value}` : ''
     const { handle } = d.refused.persona
-    const key = `${d.method.toUpperCase()} ${d.routeTemplate} ${handle} ${outcome} ${scope}${by}`
+    const route = withOperationSuffix(d.routeTemplate, callOf(d.refused)?.opId)
+    const key = `${d.method.toUpperCase()} ${route} ${handle} ${outcome} ${scope}${by}`
     if (!picked.has(key)) picked.set(key, { key, d, outcome, refusedParty, scope })
   }
   return [...picked.values()]
