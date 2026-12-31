@@ -168,7 +168,13 @@ function assertNever(x: never): never {
 }
 
 type ReviewEvent =
-  | { readonly kind: 'session'; readonly head: string; readonly revisionsUsed: number }
+  | {
+      readonly kind: 'session'
+      readonly head: string
+      readonly revisionsUsed: number
+      /** No uncommitted edit before the session: whatever a cancelled one leaves is its own. */
+      readonly clean: boolean
+    }
   | { readonly kind: 'settle'; readonly head: string }
   | { readonly kind: 'repair' }
 const EVENT_FD = 3
@@ -188,15 +194,22 @@ function readAnswer(): string | null {
 /** The chain's side of the wire; `known` = the failures that already ended a session, by head. */
 const besideReviewChecks =
   (known: Readonly<Record<string, FuzzVerdict>>): ReviewChecksOf =>
-  job => {
+  (job, { spawnSync, env }) => {
     let running: string | null = null
+    const isClean = () => {
+      const at = { cwd: job.localWorktree, env, encoding: 'utf8' } as const
+      const status = spawnSync('git', ['status', '--porcelain'], at)
+      return status.status === 0 && !status.stdout
+    }
     return {
       begin: head => {
         if (!head) return { detail: `cannot resolve ${job.branch}`, rejection: null }
         const failed = known[head]
         if (failed) return verdictFailure(failed)
         const { kernelReviewRevisionsUsed = 0 } = job as ReviewJobState
-        emit({ kind: 'session', head, revisionsUsed: kernelReviewRevisionsUsed })
+        // Asked here: the session starts right after, and may write before the dispatcher could look.
+        const clean = isClean()
+        emit({ kind: 'session', head, revisionsUsed: kernelReviewRevisionsUsed, clean })
         running = head
         return null
       },
@@ -404,7 +417,6 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
   let judged = false
   let onNext: (next: 'session' | 'repair') => void = () => {}
 
-  const worktreeStatus = () => git(job.localWorktree, ['status', '--porcelain'])
   const fuzzerOf = (head: string): Promise<FuzzVerdict> => {
     const running = fuzzers.get(head)
     if (running) return running
@@ -433,7 +445,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
     const { head, startedAt, clean } = session
     session = null
     sayKernelStep(say, job.stream, 'review', startedAt, `outcome=cancelled why=${why}`)
-    if (clean && worktreeStatus().stdout) {
+    if (clean && git(job.localWorktree, ['status', '--porcelain']).stdout) {
       git(job.localWorktree, ['reset', '--quiet', '--hard'])
       git(job.localWorktree, ['clean', '-fdq'])
     }
@@ -476,9 +488,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
         switch (e.kind) {
           case 'session': {
             job.kernelReviewRevisionsUsed = e.revisionsUsed
-            const status = worktreeStatus()
-            const clean = status.code === 0 && !status.stdout
-            session = { head: e.head, startedAt: Date.now(), clean }
+            session = { head: e.head, startedAt: Date.now(), clean: e.clean }
             judged = false
             onNext('session')
             void fuzzerOf(e.head).then(v => onVerdict(e.head, v))
