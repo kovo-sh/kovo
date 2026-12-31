@@ -57,7 +57,11 @@ const GAINED: ThinWireSettlement = {
   kind: 'live_effect',
   effect: {
     ...{ kind: 'authority_gain', probeExchangeId: 'p', causeExchangeId: 'p' },
-    ...{ change: 'read_opened' as const, beforeRefusedExchangeId: 'before', afterServedExchangeId: 'after' },
+    ...{
+      change: 'read_opened' as const,
+      beforeRefusedExchangeId: 'before',
+      afterServedExchangeId: 'after',
+    },
     grantee: { kind: 'actor' },
     ...{ superiorServedExchangeId: 'superior', anonRefusedExchangeId: 'anon' },
   },

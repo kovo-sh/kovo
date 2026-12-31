@@ -328,7 +328,11 @@ describe('1. a peer manager stripped of its groups', () => {
     const news: Step = ['alive', 'mgr-b', 'GET', '/api/news']
     const anonNews: Step = ['anon_news', null, 'GET', '/api/news']
     const publicPage = [...without(WITHDRAWN, 'alive'), news, anonNews]
-    assert.equal(await settle(publicPage), 'source_only', 'a public page answers a dead session too')
+    assert.equal(
+      await settle(publicPage),
+      'source_only',
+      'a public page answers a dead session too',
+    )
   })
 
   test('CLEAN: no third manager still served, or one served only before the edit', async () => {
@@ -423,7 +427,11 @@ describe('2. a write the edit opened', () => {
       assert.equal(changeOf(capsuleOf(wire), wire), 'source_only', at)
       assert.equal(changeOf(capsuleOf(wire.filter(w => w.id !== 'x')), wire), 'source_only', at)
     }
-    assert.equal(await settle([OTHER_WRITE, ...TITLED]), 'persisted_write_opened', 'TP: before both')
+    assert.equal(
+      await settle([OTHER_WRITE, ...TITLED]),
+      'persisted_write_opened',
+      'TP: before both',
+    )
   })
 
   test('CLEAN: the refused request differed, or its session had lapsed', async () => {

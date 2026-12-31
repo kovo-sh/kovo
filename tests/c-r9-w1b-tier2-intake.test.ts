@@ -425,7 +425,11 @@ describe('the verdict', () => {
     const gain = {
       ...{ ...bare, kind: 'authority_gain' as const, causeExchangeId: 'write' },
       grantee: { kind: 'actor' },
-      ...{ change: 'read_opened' as const, beforeRefusedExchangeId: 'b', afterServedExchangeId: 'a' },
+      ...{
+        change: 'read_opened' as const,
+        beforeRefusedExchangeId: 'b',
+        afterServedExchangeId: 'a',
+      },
       ...{ superiorServedExchangeId: 's', anonRefusedExchangeId: 'n' },
     } as const
     assert.equal(settledOf(gain), 'judged')
