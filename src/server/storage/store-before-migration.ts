@@ -20,7 +20,6 @@ import {
   linkSync,
   openSync,
   readdirSync,
-  readSync,
   renameSync,
   rmSync,
   statfsSync,
@@ -28,7 +27,6 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { endianness } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import { openReadOnlySqlite } from './sqlite-read-only.ts'
@@ -148,27 +146,22 @@ const copySize = (client: DatabaseSync): number =>
 const copyOf = (path: string, form: number): string => `${path}.form-${form}`
 
 /**
- * Has SQLite's log finished work that may not be in the database file? `mxFrame` in the log's index counts the frames of finished
- * transactions only (SQLite's "WAL-mode File Format", 2.1), so a change under way, or one that was cut off, does not count.
+ * Has SQLite's log finished work that may not be in the database file? A change under way, or one that was cut off, does not count.
+ * NOOP only reads, so a connection that cannot write may ask too, beside a server; `log` is -1 for one that uses no log. When SQLite is
+ * too busy to say, the log counts as in use.
+ *
+ * SQLite is asked, because a plain `openSync` and `closeSync` of the database, its `-wal` or its `-shm` would drop every lock that this
+ * process has on that file, also SQLite's own ("How To Corrupt An SQLite Database File", 2.2). Nothing here may do that.
  */
-function hasLog(path: string): boolean {
-  if (safeFileSize(`${path}-wal`) === 0) return false
-  const index = `${path}-shm`
-  if (!existsSync(index)) return true
-  const mxFrame = Buffer.alloc(4)
-  const fd = openSync(index, 'r')
-  try {
-    readSync(fd, mxFrame, 0, mxFrame.length, 16)
-  } finally {
-    closeSync(fd)
-  }
-  return (endianness() === 'LE' ? mxFrame.readUInt32LE() : mxFrame.readUInt32BE()) > 0
+function hasLog(client: DatabaseSync): boolean {
+  const answer = client.prepare('PRAGMA wal_checkpoint(NOOP)').get()
+  return answer?.busy !== 0 || Number(answer.log) > 0
 }
 
 /** Is the copy of this form the database as it is now? {@link saveCopy} gives both files one time, and any later write another one. */
-function isCopied(path: string, form: number): boolean {
+function isCopied(client: DatabaseSync, path: string, form: number): boolean {
   const copy = copyOf(path, form)
-  return existsSync(copy) && !hasLog(path) && statSync(copy).mtimeMs === statSync(path).mtimeMs
+  return existsSync(copy) && !hasLog(client) && statSync(copy).mtimeMs === statSync(path).mtimeMs
 }
 
 /** What a start needs of the disk from here on, and what it has. */
@@ -186,11 +179,11 @@ interface Room {
 
 function roomFor(client: DatabaseSync, path: string, form: number, freeBytes: FreeBytes): Room {
   const content = copySize(client)
-  const copied = isCopied(path, form)
+  const copied = isCopied(client, path, form)
   const left =
     safeFileSize(partialOf(path)) +
     (copied ? 0 : safeFileSize(copyOf(path, form))) +
-    (hasLog(path) ? 0 : safeFileSize(`${path}-wal`))
+    (hasLog(client) ? 0 : safeFileSize(`${path}-wal`))
   const logged = content * (1 + LOG_FRAME_HEADER_BYTES / pragma(client, 'page_size'))
   return {
     copy: copied ? 0 : content,
@@ -210,7 +203,10 @@ const isFull = (error: unknown): boolean =>
   error instanceof Error &&
   ((error as { errcode?: number }).errcode === SQLITE_FULL || isFull(error.cause))
 
-/** Make a finished write or rename last through a power cut. */
+/**
+ * Make a finished write or rename last through a power cut. Only for a folder, or a file that no connection has open: see
+ * {@link hasLog}.
+ */
 function sync(path: string): void {
   const fd = openSync(path, 'r')
   try {
@@ -266,7 +262,7 @@ function saveCopy(client: DatabaseSync, path: string, form: number, freeBytes: F
   if (missing > 0) throw new NoRoomForLogError(missing)
   client.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   const copy = copyOf(path, form)
-  if (isCopied(path, form)) {
+  if (isCopied(client, path, form)) {
     if (isWhole(copy)) return
     rmSync(copy)
   }
@@ -346,7 +342,7 @@ function refusalOf(
 ): Error | null {
   if (form > reads) return new SchemaDowngradeError(form, reads)
   if (form === reads) {
-    const missing = hasLog(path) ? missingToGrow(client, path, freeBytes) : 0
+    const missing = hasLog(client) ? missingToGrow(client, path, freeBytes) : 0
     return missing > 0 ? new NoRoomForLogError(missing) : null
   }
   const room = roomFor(client, path, form, freeBytes)
