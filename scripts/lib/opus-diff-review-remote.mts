@@ -46,6 +46,7 @@ import type { OutageState } from './review-proxy-outage.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
 import { BROKER_NODE_REASON, isBrokerNode, loadPoolConfig } from './pool-registry.mts'
+import { byPlacementTier } from './pool-placement-tier.mts'
 import { remoteWorktreeLifecycle } from './pool-remote-run.mts'
 import { ANTHROPIC_ENV_SH } from './post-job-remote-session.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
@@ -392,8 +393,8 @@ async function materialiseHead(
 }
 
 /**
- * Online remote headless `claude` nodes, best first: repeated `selectNode` picks (headroom order), then the online
- * capable nodes the admission floor refused (a busy reviewer still beats no review).
+ * Online remote headless `claude` nodes, best first: repeated `selectNode` picks (machine order, then headroom),
+ * then the online capable nodes the admission floor refused, in machine order (a busy reviewer still beats no review).
  */
 function rankReviewNodes(nodes: readonly ProbedNode[], select: SelectNode): ProbedNode[] {
   let rest = nodes.filter(n => n.online && !n.local && !n.interactive && n.hasClaude === true)
@@ -405,7 +406,7 @@ function rankReviewNodes(nodes: readonly ProbedNode[], select: SelectNode): Prob
     ranked.push(pick)
     rest = rest.filter(n => n !== pick)
   }
-  return [...ranked, ...rest]
+  return [...ranked, ...rest.toSorted(byPlacementTier)]
 }
 
 /** Why a configured remote headless node is not a reviewer candidate (null when it is one). */

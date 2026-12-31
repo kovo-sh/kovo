@@ -31,6 +31,7 @@ import {
 import {
   FORK_ALIVE,
   FRESH_FORK_POD,
+  NO_FORK_SENSORS,
   testForkSizing,
   testForkSql,
 } from '../helpers/fork-db-ports.ts'
@@ -162,6 +163,7 @@ export function createSimEngine({ runtime, target, behavior }: SimEngineOptions)
                 sql: testForkSql({ engine: 'sqlite', container: 'sim-target', file: ':memory:' }),
               }),
           fsSentinel: { kind: 'not_armed' },
+          ...NO_FORK_SENSORS,
           ...(grade === 'template_clone' ? clonedPod(minted, forkId) : FRESH_FORK_POD),
         },
         readmit: async () => ({ kind: 'admitted' }),

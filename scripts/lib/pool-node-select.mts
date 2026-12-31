@@ -21,6 +21,7 @@ import { drainUnhealthyGateNodes, dropUnhealthyNodes } from './gate-worker-healt
 import { liveGateLeases, selectWithPlacementSpread } from './pool-placement-spread.mts'
 import type { Inflight, PoolNode } from './pool-placement-spread.mts'
 import { partitionByCapability } from './pool-capabilities.mts'
+import { placementTiers } from './pool-placement-tier.mts'
 import { withCodexSoftAffinity } from './codex-headroom-spill.mts'
 import { criticalPlacement, withoutGateCoreFold } from './pool-scheduler-priority.mts'
 
@@ -32,6 +33,7 @@ export type PlacementNode = PoolNode & {
   readonly online?: boolean
   readonly gateDisabled?: boolean
   readonly brokerNode?: boolean
+  readonly placementTier?: number
   readonly codexAttested?: boolean
   readonly load1?: number
 }
@@ -155,6 +157,8 @@ export function roleAdmittedNodes<N extends PlacementNode>(
  * ahead of static checks (pool-admission-order, applied per node inside pool-headroom `selectNodeForProfile`).
  * `opts.priority` (fleet lane, default `normal`): a `critical` coding-worker / pre-enqueue-check / worker-gate pick
  * takes the P0 preemption path (lib/pool-scheduler-priority.mts `criticalPlacement`).
+ * Machine order (pool-placement-tier): the first tier with a node that has real room for the job now decides alone, by the
+ * rules above. When no tier has, the whole capable set decides, a floor place or the wait / refusal reason included.
  * A `cpuFloor` kind (`merge-train-check`) whose whole capable set lacks only CPU headroom is placed on the least loaded
  * such node, reason `floor` (lib/pool-cpu-floor.mts), instead of waiting; `opts.cpuFloor` gives one job the same rule.
  */
@@ -216,19 +220,35 @@ export function selectNode(
       ? rankGateRemotes(cands, scored, inflightByNode, pick, rankOpts)
       : scored
   }
-  // Merge checks try the idle (no live merge-gate lease) merge_checks_first nodes first; the full capable set decides when
-  // none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
-  const first = idlePreferredGateNodes(roles.preferred, inflightByNode)
-  const roleFirst = first.length > 0 && first.length < capable.length ? decide(first) : null
-  // A pre-queue check running on such a node yields its CPU to the merge check (advisory lane), so its load never sends
-  // the merge check elsewhere: short of CPU only, the node still takes it (reason `floor`).
-  const shared = first.filter(n => liveGateLeases(inflightByNode[n.name]) > 0)
-  const besideCheck =
-    roleFirst?.action !== 'place' && shared.length > 0
-      ? placeOnFloor(decide(shared, { ...profile, cpuFloor: true }), shared)
-      : null
-  const placedFirst = [roleFirst, besideCheck].find(p => p?.action === 'place')
-  const chosen = placedFirst ?? placeOnFloor(decide(capable), capable)
+  const place = (cands: readonly PlacementNode[]) => {
+    // Merge checks try the idle (no live merge-gate lease) merge_checks_first nodes first; the full candidate set decides
+    // when none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
+    const preferred = roles.preferred.filter(n => cands.some(c => c.name === n.name))
+    const first = idlePreferredGateNodes(preferred, inflightByNode)
+    const roleFirst = first.length > 0 && first.length < cands.length ? decide(first) : null
+    // A pre-queue check running on such a node yields its CPU to the merge check (advisory lane), so its load never sends
+    // the merge check elsewhere: short of CPU only, the node still takes it (reason `floor`).
+    const shared = first.filter(n => liveGateLeases(inflightByNode[n.name]) > 0)
+    const besideCheck =
+      roleFirst?.action !== 'place' && shared.length > 0
+        ? placeOnFloor(decide(shared, { ...profile, cpuFloor: true }), shared)
+        : null
+    const placedFirst = [roleFirst, besideCheck].find(p => p?.action === 'place')
+    return placedFirst ?? placeOnFloor(decide(cands), cands)
+  }
+  // Machine order: a tier whose nodes are all refused, full or held for a waiting gate is passed over at once.
+  const tiers = placementTiers(capable)
+  const passed: unknown[] = []
+  const open =
+    tiers.length > 1
+      ? tiers.find(tier => {
+          const d = decide(tier)
+          if (d.action !== 'place') passed.push(...(d.rejected ?? []))
+          return d.action === 'place'
+        })
+      : undefined
+  const chosen = place(open ?? capable)
+  if (open) rejected.push(...(passed as typeof rejected))
   const d =
     held && chosen.reason === 'no_eligible_node' ? { ...chosen, reason: held.reason } : chosen
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d

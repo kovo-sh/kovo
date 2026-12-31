@@ -1,6 +1,7 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
-import { hostRegions, isOpenRouterOrigin, promptRetentions } from '../../domain.ts'
+import { hostRegions, isOpenRouterEndpoint } from '../../domain.ts'
 import type {
+  HostChoices,
   HostRegion,
   PromptRetention,
   ProviderProtocol,
@@ -21,19 +22,6 @@ export const ROLE_LABEL: Record<RoleAffinity, string> = {
   reasoning: 'Patch writing',
   fast: 'Chat and approval checks',
   any: 'Any (all roles)',
-}
-
-/** Operator-facing name of each prompt storage choice. */
-export const RETENTION_LABEL: Record<PromptRetention, string> = {
-  none: 'Only hosts that store no prompts',
-  allowed: 'Any host, even if it stores prompts',
-}
-
-/** Operator-facing name of each host region. */
-export const REGION_LABEL: Record<HostRegion, string> = {
-  any: 'Any region',
-  us: 'US only',
-  eu: 'EU only',
 }
 
 /**
@@ -69,20 +57,6 @@ export function readAutoLimitFields(
   return values
 }
 
-/** Whether prompt storage and region apply to this base URL. One still being typed may not parse yet. */
-export function isOpenRouterBaseUrl(endpoint: string): boolean {
-  return URL.canParse(endpoint) && isOpenRouterOrigin(new URL(endpoint).origin)
-}
-
-/** Reads prompt storage and region. The form shows them for OpenRouter only; left out, a save keeps the stored values. */
-export function readHostLimitFields(
-  form: Pick<FormData, 'get'>,
-): Partial<Pick<PublicModelProfile, 'retention' | 'region'>> {
-  const retention = promptRetentions.find(option => option === form.get('retention'))
-  const region = hostRegions.find(option => option === form.get('region'))
-  return { ...(retention ? { retention } : {}), ...(region ? { region } : {}) }
-}
-
 /**
  * Prefill for an untouched auto field after the model ID changes: the source profile's value only while the model
  * still matches it, so another model's window and prices are never resubmitted as explicit values.
@@ -103,4 +77,77 @@ export function pickOption<T extends string>(
   fallback: T,
 ): T {
   return options.find(option => option === raw) ?? fallback
+}
+
+/** Operator-facing name of where a model's OpenRouter hosts must be. */
+export const REGION_LABEL: Record<HostRegion, string> = {
+  any: 'Anywhere',
+  us: 'United States',
+  eu: 'European Union',
+}
+
+/** The two choices about OpenRouter hosts; `{}` when the form does not show them, so a save keeps what is stored. */
+export function readHostChoiceFields(
+  form: Pick<FormData, 'get' | 'has'>,
+): Partial<Pick<PublicModelProfile, 'retention' | 'region'>> {
+  if (!form.has('region')) return {}
+  return {
+    retention: form.has('storesPrompts') ? 'allowed' : 'none',
+    region: pickOption(hostRegions, form.get('region'), 'any'),
+  }
+}
+
+/** What the table of models says of the two choices: only what differs from the default, and only on OpenRouter. */
+export function hostChoiceNotes({
+  endpoint,
+  retention,
+  region,
+}: Pick<PublicModelProfile, 'endpoint' | 'retention' | 'region'>): string[] {
+  if (!isOpenRouterEndpoint(endpoint)) return []
+  return [
+    ...(retention === 'allowed' ? ['Hosts may store prompts'] : []),
+    ...(region === 'any' ? [] : [`${REGION_LABEL[region]} only`]),
+  ]
+}
+
+/** USD per 1M tokens with grouping ("$1,234.56"); sub-dime rates keep 2 significant digits. */
+export function formatRate(value: number): string {
+  if (value === 0) return '$0'
+  return new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: value >= 0.1 ? 2 : 0,
+    maximumSignificantDigits: value < 0.1 ? 2 : undefined,
+  }).format(value)
+}
+
+const formatRange = ([low, high]: readonly [number, number]): string =>
+  low === high ? formatRate(low) : `${formatRate(low)} to ${formatRate(high)}`
+
+/** What the two choices leave, in one sentence; `warn`: the model cannot run like this. */
+export function hostsLeftSentence(
+  choices: HostChoices,
+  retention: PromptRetention,
+  region: HostRegion,
+): { readonly tone: 'plain' | 'warn'; readonly text: string } {
+  switch (choices.kind) {
+    case 'unreadable':
+      return {
+        tone: 'plain',
+        text: `Kovo could not read OpenRouter's list of hosts (${choices.why}), so it cannot say how many are left.`,
+      }
+    case 'unknown_model':
+      return { tone: 'warn', text: 'OpenRouter lists no model with this ID.' }
+    case 'listed': {
+      const left = choices.left[retention][region]
+      if (left.kind === 'none')
+        return {
+          tone: 'warn',
+          text: 'No host is left, so this model cannot run. Change one of the two choices.',
+        }
+      const hosts = left.hosts === 1 ? '1 host' : `${left.hosts} hosts`
+      const prices = `${formatRange(left.input)} in, ${formatRange(left.output)} out per 1M tokens`
+      return { tone: 'plain', text: `${hosts} left · ${prices}` }
+    }
+  }
 }

@@ -41,6 +41,8 @@ export interface DriveOptions {
   readonly timeoutMs?: number
   readonly verifyPath?: string
   readonly launchBrowser?: PersonaAuthManagerOptions['launchBrowser']
+  /** No sign-in provider of the lab accepts a one-time code for the account. */
+  readonly code?: 'none'
   /** The account has no password: it signs in with what the app mails it. */
   readonly mail?: SignInMail
   /** The lab's sign-in provider the account belongs to. */
@@ -104,7 +106,11 @@ export async function signInResultAt(origin: string, options: DriveOptions = {})
         ...{ idpOrigins: options.idpOrigins ?? [], assetOrigins: [], vendorRoutes },
         listedOrigins: options.listedOrigins ?? [],
         publicHeaders: gateway?.publicHeaders ?? [],
-        emailCode: mail ?? { kind: 'vendor_test_code', code: '424242' },
+        emailCode:
+          mail ??
+          (options.code === 'none'
+            ? { kind: 'none' }
+            : { kind: 'vendor_test_code', code: '424242' }),
       },
       ...{ tenantId: null, persist: false, peerCredentials: () => new Set<string>() },
     },

@@ -1,7 +1,7 @@
 /**
  * A persona test nobody named a check page for, on an app whose default page is the same signed in or out (loopback, no
  * Chromium). The signed-in page's own `GET`s decide: one the app answers `2xx` with the session and differently without it
- * is the check page, and is saved; a public API, or an app that throttles the comparison, leaves the test inconclusive.
+ * is the check page, and is saved, also at a second address of the app; a public API, or an app that throttles the comparison, leaves the test inconclusive.
  */
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import assert from 'node:assert/strict'
@@ -16,10 +16,11 @@ import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
   signedInPageGets,
-  witnessPathsOn,
+  witnessPagesOn,
 } from '../src/server/boundary/auth/signed-in-page-gets.ts'
 import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { projectAssets } from '../src/server/storage/schema.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { scriptedSignInBrowser, type PageScript } from './helpers/scripted-sign-in-browser.ts'
@@ -46,6 +47,8 @@ async function spa(
     readonly verifyPath?: string
     /** Answers the page's own `POST`s under `/api/`. */
     readonly post?: Answer
+    /** The app's other addresses. */
+    readonly elsewhere?: readonly string[]
   },
 ) {
   const asked: string[] = []
@@ -82,13 +85,14 @@ async function spa(
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const storage = new Store(dir)
   t.after(() => storage.close())
+  const origins = [origin, ...(app.elsewhere ?? [])]
   const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Signed-in witness', seeds: [origin] },
+    ...{ requestId: randomUUID(), name: 'Signed-in witness', seeds: origins },
     environment: 'local-lab',
   })
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
-    ...{ originAllowlist: [origin], authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
+    ...{ originAllowlist: origins, authKind: 'login', secret: PASSWORD, canaryMarkers: [] },
     loginConfig: {
       ...{ adapter: 'browser_session', email: EMAIL },
       ...(app.verifyPath === undefined ? {} : { verifyPath: app.verifyPath }),
@@ -112,6 +116,20 @@ async function spa(
     saved: () => persona()?.loginConfig?.verifyPath,
     recorded: () => persona()?.signInCheck,
     signIns: () => signIns,
+    persona,
+    loseAddress: (lost: string) => {
+      const { id: assetId } = storage.db
+        .select()
+        .from(projectAssets)
+        .all()
+        .find(({ origin: listed }) => listed === lost)!
+      storage.projectsRepo.deleteProjectAsset({ requestId: randomUUID(), projectId, assetId })
+    },
+    addAddress: (origin: string) =>
+      storage.projectsRepo.addProjectAsset({
+        ...{ requestId: randomUUID(), projectId, origin, source: 'API', thirdParty: false },
+        includeSubdomains: false,
+      }),
     asked,
   }
 }
@@ -308,15 +326,123 @@ test('only documents and data the page asked for after the sign-in can be a chec
   assert.deepEqual(urls, [`${APP}/app`, `${APP}/api/me`, `${APP}/api/visitor`])
   assert.deepEqual(signedInPageGets([get('/api/me')], [PASSWORD]), [], 'no sign-in was seen')
 
-  const paths = witnessPathsOn(
+  const pages = witnessPagesOn(
     [
       ...[`${APP}/`, `${APP}/api/me#top`, `${APP}//elsewhere.test/x`, `${APP}/api/x?q=\\`],
       ...[`http://api.app-a.test:3000/me`, `${APP}/api/feed?ticket=${TOKEN}`],
       ...[`${APP}/${'a'.repeat(600)}`, `${APP}/api/teams?page=1`],
     ],
-    APP,
-    '/',
+    [APP],
+    { origin: APP, path: '/' },
     path => !path.includes(TOKEN),
   )
-  assert.deepEqual(paths, ['/api/me', '/api/teams?page=1'])
+  assert.deepEqual(
+    pages,
+    ['/api/me', '/api/teams?page=1'].map(path => ({ origin: APP, path })),
+  )
+})
+
+// --- An app at two addresses ---
+
+/** The pages of the app are at one address, all alike; its API is at `api`. `outside` belongs to somebody else. */
+async function twoAddresses(t: TestContext) {
+  const now = { signedOut: 401, session: 200 }
+  /** What Kovo itself asked: the page marks its own requests. */
+  const asked = { api: [] as string[], outside: [] as string[] }
+  const serve = (log: string[]) =>
+    listenDisposable(t, async (req, res) => {
+      for await (const _chunk of req);
+      if (req.headers['x-by'] !== 'page') log.push(req.url!)
+      const known = req.headers.cookie === COOKIE
+      const status = req.url === '/config' ? 200 : known ? now.session : now.signedOut
+      const body = status === 200 && req.url === '/auth/me' ? { id: 7, email: EMAIL } : {}
+      res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
+    })
+  const api = (await serve(asked.api)).origin
+  const outside = (await serve(asked.outside)).origin
+  const app = await spa(t, {
+    api: () => ({ status: 200 }),
+    page: page(
+      { cookie: COOKIE, 'x-by': 'page' },
+      [`${outside}/auth/me`, `${api}/config`, `${api}/auth/me`],
+      cookies,
+    ),
+    elsewhere: [api],
+  })
+  return { ...app, api, now, askedOf: asked }
+}
+
+test('a page that reads its user at the second address of the app is checked there, now and next time', async t => {
+  const app = await twoAddresses(t)
+  const first = await app.check()
+  assert.deepEqual(
+    [first.outcome, first.origin, first.path],
+    ['ok', app.api, '/auth/me'],
+    first.authHint,
+  )
+  assert.ok(first.authHint.includes(`checked GET ${app.api}/auth/me, which`), first.authHint)
+  assert.deepEqual(app.persona()?.verifyRequest, {
+    ...{ method: 'GET', path: '/auth/me', origin: app.api },
+  })
+  assert.deepEqual([app.recorded()?.outcome, app.recorded()?.origin], ['ok', app.api])
+  assert.equal(app.saved(), undefined, 'the path is none of the first address')
+  assert.equal(app.askedOf.api[0], '/config', 'in the order the page asked')
+
+  app.asked.length = 0
+  const signIns = app.signIns()
+  const second = await app.check()
+  assert.deepEqual([second.outcome, second.origin, second.path], ['ok', app.api, '/auth/me'])
+  assert.deepEqual([app.asked, app.signIns()], [[], signIns], 'only the saved request, no sign-in')
+  assert.deepEqual(app.askedOf.outside, [], 'an address outside the project is never asked')
+})
+
+test('a saved request at an address the project lost counts for nothing', async t => {
+  const app = await twoAddresses(t)
+  assert.equal((await app.check()).outcome, 'ok')
+  app.loseAddress(app.api)
+  app.askedOf.api.length = 0
+  const { outcome, origin, path, lastGoodAt } = await app.check()
+  assert.deepEqual([outcome, path, lastGoodAt], ['inconclusive', '/', null])
+  assert.notEqual(origin, app.api)
+  assert.deepEqual(app.askedOf.api, [])
+  assert.equal(app.recorded()?.outcome, 'inconclusive')
+
+  // With another address to look at, it is no longer the same undecided check.
+  app.addAddress(app.api)
+  assert.deepEqual([(await app.check()).outcome, app.recorded()?.origin], ['ok', app.api])
+})
+
+test('an undecided check leaves the good one, and a refusal does not', async t => {
+  const app = await twoAddresses(t)
+  assert.equal((await app.check()).outcome, 'ok')
+  const good = app.recorded()
+  app.now.signedOut = 200
+  const there = await app.check()
+  assert.deepEqual([there.outcome, there.lastGoodAt], ['inconclusive', '/auth/me'], there.authHint)
+  // A page named at the first address: the answer says where the good check was, and which read would tell.
+  const named = await app.check('/account')
+  assert.deepEqual([named.outcome, named.lastGoodAt], ['inconclusive', `${app.api}/auth/me`])
+  assert.deepEqual(named.accountRead, { kind: 'page', path: '/auth/me', origin: app.api })
+  const { undecided, ...kept } = app.recorded()!
+  assert.deepEqual(kept, good)
+  assert.ok(undecided?.includes('/account'), 'the same check would not sign in again')
+
+  app.now.signedOut = 401
+  app.now.session = 401
+  const refused = await app.check()
+  assert.deepEqual([refused.outcome, refused.lastGoodAt], ['expired', null], refused.authHint)
+  assert.deepEqual([app.recorded()?.outcome, app.recorded()?.origin], ['expired', app.api])
+})
+
+test('a request saved before addresses were kept is asked at the first one', async t => {
+  const app = await spa(t, {
+    api: (_path, headers) => ({ status: headers.cookie === COOKIE ? 200 : 401 }),
+    page: page({ cookie: COOKIE }, [], cookies),
+    verifyPath: '/api/me',
+    elsewhere: ['http://127.0.0.1:4391'],
+  })
+  const { outcome, origin, path } = await app.check()
+  assert.deepEqual([outcome, path], ['ok', '/api/me'])
+  assert.equal(origin, app.persona()?.originAllowlist[0])
+  assert.equal(app.saved(), '/api/me')
 })

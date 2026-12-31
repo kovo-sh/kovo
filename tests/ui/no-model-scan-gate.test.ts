@@ -4,7 +4,8 @@
  * - RPC: `runsRpc.createRun` and `runsRpc.commandRun({ action: 'scope' | 'resume' })` reject with
  *   `MODEL_REQUIRED` until an enabled profile exists; `pause` stays available.
  * - Playwright: the New Run sheet disables "Start run", offers "Configure a model", opens the
- *   quick-add `ModelProfileSheet` in place, preserves the run form, and unlocks once a model is saved;
+ *   quick-add `ModelProfileSheet` in place (also after "Create a key with OpenRouter" in the callout),
+ *   preserves the run form, and unlocks once a model is saved;
  *   the consent view gates "Approve & start" the same way.
  *
  * `--no-llm` stays an internal CLI/benchmark path: those callers use `Store` directly, never `runsRpc`.
@@ -27,10 +28,11 @@ import { createActionContext } from '../../src/server/app/action-context.ts'
 import type { ActionContext } from '../../src/server/app/action-context.ts'
 import { projectsRpc } from '../../src/server/app/rpc/projects.ts'
 import { runsRpc } from '../../src/server/app/rpc/runs.ts'
-import { newRun } from '../../src/domain.ts'
+import { DEFAULT_PROVIDER, newRun } from '../../src/domain.ts'
 import { Store } from '../../src/server/store.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openrouter-stand-in.ts'
 import { seedEnabledModelProfile } from '../helpers/seed-model-profile.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '../..')
@@ -262,14 +264,20 @@ interface SpawnedKovoServer {
   stop(): Promise<void>
 }
 
-async function startKovoServer(): Promise<SpawnedKovoServer> {
+async function startKovoServer(openRouterPort: number): Promise<SpawnedKovoServer> {
   const dataDir = await mkdtemp(join(tmpdir(), 'kovo-no-model-gate-ui-'))
   let server: KovoServerProcess
   try {
     server = await spawnKovoServer({
       dataDir,
       cwd: REPO_ROOT,
-      env: { KOVO_ALLOW_LOCAL_LAB: '1', KOVO_ALLOW_LOCAL_MODEL: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
+      env: {
+        KOVO_ALLOW_LOCAL_LAB: '1',
+        KOVO_ALLOW_LOCAL_MODEL: '1',
+        KOVO_OFFLINE: '',
+        KOVO_PUBLIC_ORIGIN: '',
+        KOVO_TEST_OPENROUTER_PORT: String(openRouterPort),
+      },
     })
   } catch (error) {
     await rm(dataDir, { recursive: true, force: true })
@@ -353,6 +361,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
   const MODEL_KEY = `sk-no-model-gate-${randomUUID().replace(/-/g, '')}`
   let skipReason: string | null = null
   let kovo: SpawnedKovoServer | undefined
+  let openRouter: OpenRouterStandIn | undefined
   let modelServer: { origin: string; server: Server } | undefined
   let browser: Browser | undefined
   let context: BrowserContext | undefined
@@ -371,7 +380,8 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     const launching = pwEnv.pw.chromium.launch({ headless: true, executablePath: pwEnv.executablePath, args: ['--no-sandbox'] })
     try {
       modelServer = await startMockModelProvider(MODEL_KEY)
-      kovo = await startKovoServer()
+      openRouter = await startOpenRouterStandIn({ key: MODEL_KEY, model: DEFAULT_PROVIDER.model, hosts: [] })
+      kovo = await startKovoServer(openRouter.port)
     } finally {
       browser = await launching
     }
@@ -396,6 +406,7 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     if (context) await context.close().catch(() => {})
     if (browser) await browser.close().catch(() => {})
     if (kovo) await kovo.stop().catch(() => {})
+    await openRouter?.close()
     if (modelServer) {
       modelServer.server.closeAllConnections()
       await new Promise<void>(done => modelServer!.server.close(() => done()))
@@ -475,8 +486,24 @@ describe('NO-MODEL-SCAN-UX (a): Playwright New Run + consent gate', { timeout: 1
     const summaryBefore = await runDialog.locator('[data-slot="new-run-footer-summary"]').innerText()
     assert.match(summaryBefore, /Passive Scan · \$12 cap/)
 
-    await runDialog.getByRole('button', { name: 'Configure a model', exact: true }).click()
+    // The callout makes a key with OpenRouter in a new tab, then opens the sheet with that key.
     const sheet = page.getByRole('dialog').filter({ hasText: 'Add model profile' })
+    const standIn = openRouter!
+    await page.context().route('https://openrouter.ai/**', route => {
+      const back = standIn.approve(route.request().url()).replace('&', '&amp;')
+      return route.fulfill({ contentType: 'text/html', body: `<a href="${back}">Authorize</a>` })
+    })
+    const opened = page.waitForEvent('popup')
+    await runDialog.getByTestId('model-required-callout').getByRole('button', { name: /^Create a key with OpenRouter/ }).click()
+    const tab = await opened
+    await tab.getByRole('link', { name: 'Authorize' }).click()
+    await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
+    await tab.close()
+    await sheet.getByText('Uses the saved API key of OpenRouter', { exact: false }).waitFor({ state: 'visible', timeout: 15_000 })
+    await page.keyboard.press('Escape')
+    await sheet.waitFor({ state: 'hidden', timeout: 5_000 })
+
+    await runDialog.getByRole('button', { name: 'Configure a model', exact: true }).click()
     await sheet.waitFor({ state: 'visible', timeout: 10_000 })
     assert.equal(page.url().includes(`/projects/${projectId}`), true, 'Quick-add must not navigate away from the project')
     assert.equal(await runDialog.isVisible(), true, 'New Run sheet stays mounted under the quick-add modal')

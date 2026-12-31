@@ -226,7 +226,8 @@ Scans must not read the keys:
   viewer (the devbox does this by itself): a run newer than the viewer may hold records it cannot read, and its page says
   so.
 - "not recorded" for whatever a run does not say. Runs in an older format, damaged runs and runs that were not copied are
-  listed with the reason but cannot be opened.
+  listed with the reason but cannot be opened. The runs list shows a copied run's result and version as `manifest.json` has
+  them, without opening its database; `collect/cli.mts --reindex --dest <dir>` fills in the missing ones from the copies.
 - Working files that were not copied, in their place in the list and wherever a step names them.
 
 ## Links

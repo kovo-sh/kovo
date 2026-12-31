@@ -349,6 +349,8 @@ class FrozenLab {
       ...{ forkId, backend: 'gate_copy', origin: `http://${app.host}:${app.port}` },
       containerName: `${forkId}-app`,
       fsSentinel: { kind: 'not_armed' },
+      statementJournal: { kind: 'unavailable', reason: 'gate_copy_has_no_engine' },
+      witness: { kind: 'unavailable', reason: 'no_lab' },
       sql: {
         kind: 'copy_rows',
         read: async signal => {

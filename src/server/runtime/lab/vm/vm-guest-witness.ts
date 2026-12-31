@@ -20,7 +20,7 @@ export interface VmGuestSentinel {
 }
 
 export interface VmGuestWitness {
-  readonly witness: Extract<ForkWitnessPort, { readonly kind: 'bound' }>
+  readonly witness: Extract<ForkWitnessPort, { readonly backend: 'kvm_guest' }>
   readonly plant: (sentinel: VmGuestSentinel, signal: AbortSignal) => Promise<void>
 }
 

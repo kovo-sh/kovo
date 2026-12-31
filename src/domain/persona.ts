@@ -105,6 +105,17 @@ export const personaVerifyRequestSchema = z.object({
 })
 export type PersonaVerifyRequest = z.output<typeof personaVerifyRequestSchema>
 
+/** What a sign-in check asks the app: a page opened with `GET`, or the read-only `POST` a coding agent named. */
+export type PersonaCheckRequest =
+  | { readonly method: 'GET'; readonly path: string }
+  | PersonaVerifyRequest
+
+/**
+ * The request saved with a persona, and the address of the app it is asked at. Without `origin` it is the persona's own
+ * first one: so is every request an older Kovo saved.
+ */
+export type PersonaSavedRequest = PersonaCheckRequest & { readonly origin?: string }
+
 function isJson(text: string): boolean {
   try {
     JSON.parse(text)
@@ -307,13 +318,16 @@ export type PersonaAuthTestOutcome =
 
 /**
  * The last sign-in check of a persona (`testPersonaAuth`): only an account whose last check was `ok` counts as a
- * working test account. A page named for one check that refused only the persona's role leaves a last `ok` one in place.
+ * working test account. A page named for one check that refused only the persona's role leaves a last `ok` one in place,
+ * and so does a check that could not tell.
  * `accountKeys` are digests of what the check attests about WHO signed in (the credential it
  * sent, and the user id the checked path answered): two personas sharing one are the same account.
  */
 export interface PersonaSignInCheck {
   readonly outcome: PersonaAuthTestOutcome
   readonly path: string
+  /** The address the check asked; absent on a check an older Kovo recorded, which is the persona's first one. */
+  readonly origin?: string
   /** The check page's HTTP status, null when it was never opened; absent on a check an older Kovo recorded. */
   readonly status?: number | null
   /** The `POST` the check sent, with the agent's word that it is read-only; absent when it opened a page. */
@@ -322,7 +336,8 @@ export interface PersonaSignInCheck {
   readonly accountKeys: readonly string[]
   /**
    * The check (`undecidedCheckKey`) that stayed `inconclusive` right after a sign-in made for it. While it is the same, a new
-   * sign-in would answer the same, so the next check reuses the session. Absent when there is none; a lab boot removes it.
+   * sign-in would answer the same, so the next check reuses the session. Beside an `ok` outcome it is a later check, which
+   * took nothing from the good one. Absent when there is none; a lab boot removes it.
    */
   readonly undecided?: string
 }
@@ -731,8 +746,11 @@ export interface PublicPersona {
   entitlement?: PersonaEntitlement | null
   /** The path a cookie, bearer or header persona is checked on; `null` / absent = the app root. */
   verifyPath?: string | null
-  /** The `POST` checks send instead of opening `verifyPath`, saved when one passed; `null` / absent = none. */
-  verifyRequest?: PersonaVerifyRequest | null
+  /**
+   * The request checks send instead of opening `verifyPath`, saved when one passed: a `POST`, or a page at another address
+   * of the app; `null` / absent = none.
+   */
+  verifyRequest?: PersonaSavedRequest | null
   /** The last sign-in check; `null` / absent = never checked since the persona was added or edited. */
   signInCheck?: PersonaSignInCheck | null
   originAllowlist: string[]

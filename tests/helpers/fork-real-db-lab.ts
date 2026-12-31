@@ -7,6 +7,7 @@
  */
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -28,6 +29,7 @@ import {
   hostForkSnapshots,
   probeCloningHost,
 } from '../../src/server/runtime/lab/lab-fork-snapshot-host.ts'
+import { openForkStatementBracket } from '../../src/server/runtime/lab/lab-fork-statement-journal.ts'
 import { discoverLabForkLiveDbs } from '../../src/server/runtime/lab/lab-fork-universe-discovery.ts'
 import { buildLabContainerRunArgs } from '../../src/server/runtime/lab/lab-proxy-container-args.ts'
 import type { LabContainerRunArgsInput } from '../../src/server/runtime/lab/lab-proxy-container-args.ts'
@@ -205,6 +207,25 @@ const NO_LEAKS = {
   ...{ vmDirs: [], vms: [] },
 }
 
+/** The fork's own journal, bound by its launch, holds a statement its server ran inside one bracket. */
+async function assertJournalAttests(
+  { forkSql, signal }: Awaited<ReturnType<typeof realDbLab>>,
+  fork: LabForkUniverse,
+): Promise<void> {
+  const bound = fork.statementJournal
+  const [journal] = bound.kind === 'bound' ? bound.journals() : assert.fail(bound.reason)
+  if (journal === undefined) return assert.fail('no journal of the cloned server')
+  const bracket = await openForkStatementBracket(journal.run, journal.source, signal)
+  const sql = `SELECT 'marker ${randomBytes(8).toString('hex')}'`
+  await forkSql(fork, sql)
+  const read = await bracket.close(signal)
+  if (read.kind !== 'complete' && read.kind !== 'positive_only')
+    return assert.fail(JSON.stringify(read))
+  // The suite's own Postgres client is the superuser, which may keep statements out of its log.
+  assert.equal(read.kind, journal.source.kind === 'postgres' ? 'positive_only' : 'complete')
+  assert.ok(read.statements.some(s => s.sql === sql))
+}
+
 /**
  * Every fork starts from exactly the frozen `S_0`, however it was made; what one writes is seen by itself alone (a row
  * another fork or the live server saw would be a false positive); and nothing is left once the run ends.
@@ -256,6 +277,7 @@ async function assertForksIsolated(
     assert.equal(await over(a, 'POST'), '3', 'the app of a fork writes the database of that fork')
     assert.deepEqual([await over(b, 'GET'), await over(boot, 'GET')], ['1', '1'])
   }
+  for (const fork of [b, boot]) await assertJournalAttests(lab, fork)
   await a.dispose()
   const next = await open(FRESH_STATE)
   assert.equal(next.entropy.kind, fresh)

@@ -22,13 +22,14 @@ export const madeInClerk = login => clerkTestAddress(login.email) === login.emai
  * @param {string} projectId @param {string | undefined} tenant
  */
 export function storedAdd({ persona, login }, projectId, tenant) {
-  const { handle, privilege, roleLabel, verifyPath } = persona
+  const { handle, privilege, roleLabel, verifyPath, verifyOrigin } = persona
   const byClerk = madeInClerk(login) && MAIL_SIGN_INS.includes(login.signInVia)
   return sameAdd({
     handle, kind: 'login', [persona.signInWith === 'username' ? 'username' : 'email']: login.email, 'login-url': login.loginUrl,
     'email-field': login.emailField, 'password-field': login.passwordField, 'sign-in-via': byClerk ? undefined : login.signInVia,
     tenant, privilege: privilege ?? undefined, role: roleLabel === '' || roleLabel === privilege ? undefined : roleLabel,
     'clerk-role': login.clerkRole,
-    'verify-path': verifyPath ?? undefined,
+    // `persona add` saves a path for the first address alone.
+    'verify-path': verifyOrigin === null ? verifyPath ?? undefined : undefined,
   }, { projectId })
 }

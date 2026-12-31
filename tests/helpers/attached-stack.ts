@@ -58,9 +58,9 @@ export function attached(
     s0: new S0Ledger(),
     docker,
     exec,
-    discover: (origin, signal, peers) => {
+    discover: (scope, signal, peers) => {
       state.discoveries += 1
-      return discoverAttachLiveDbs(exec, origin, signal, peers)
+      return discoverAttachLiveDbs(exec, scope, signal, peers)
     },
     supervisor: new ContainerSupervisor({ docker, stateDir, ownerPid: process.pid }),
     healthTimeoutMs: 1_000,

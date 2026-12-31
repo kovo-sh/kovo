@@ -88,7 +88,8 @@ async function fakeKovo(t: T) {
       throw new Error(message)
     }
   }
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, calls, fail }
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+  return { url, calls, fail, handlers }
 }
 
 function home(t: T) {
@@ -498,6 +499,26 @@ test('kovo runs list --json is an envelope, also when there are no runs', async 
   assert.equal(env.command, 'runs list')
   assert.deepEqual(env.data.runs, [])
   assert.match(env.data.message, /kovo scan/)
+})
+
+test('with no runs yet, a lab project with accounts is told the scan that names them', async t => {
+  const dir = home(t)
+  const fake = await fakeKovo(t)
+  const at = ['--dir', dir, '--url', fake.url, '--token', TOKEN]
+  const next = async (environment: string, handles: string[]) => {
+    const personas = handles.map(handle => ({ id: `id-${handle}`, handle }))
+    fake.handlers.projectData = () => ({ project: { environment }, personas, assets: [] })
+    const { stdout } = await cli(['runs', 'list', '--project', PROJECT_ID, ...at, '--json'])
+    return /`(kovo scan [^`]+)`/.exec(JSON.parse(stdout).data.message)?.[1]
+  }
+  const named = `kovo scan --project ${PROJECT_ID} --persona ada --persona bob --json`
+  assert.equal(await next('local-lab', ['ada', 'bob']), named)
+  const anyAddress = 'kovo scan --origin <url> --json'
+  assert.equal(await next('local-lab', []), anyAddress)
+  assert.equal(await next('staging', ['ada']), anyAddress)
+  fake.fail('projectData', 'Project not found.')
+  const text = await cli(['runs', 'list', '--project', PROJECT_ID, ...at])
+  assert.deepEqual([text.code, text.stdout.includes('kovo scan --origin <url>')], [0, true])
 })
 
 test('live defaults mirror the registered server budget and the guide teaches the ladder', () => {

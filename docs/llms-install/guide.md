@@ -12,7 +12,7 @@ once: they do not change while this Kovo is installed.
 - **Show the user where setup stands.** An answer of `kovo setup`, `kovo status` or `kovo wait` can hold `data.overview`: the
   steps of setup, drawn by Kovo. When `data.overviewChanged` is `true` (a step has ended, the user has to do something, or
   setup is complete), copy `data.overview` as it is into your reply, in a code block. When it is `false`, leave it out: never
-  show it on every check, and never draw a version of your own.
+  show it on every check, and never draw a version of your own. For a scan it is the same (step 5).
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr. Only
   `kovo guide` is for reading: leave `--json` out there.
@@ -242,10 +242,14 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,
    then run `remediation[].command`.
-4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json`. Do not
+4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. Do not
    mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
-   The command ends with the scan. If your tool cuts it off before, the scan goes on: run `kovo wait --json`, which gives the same
-   answer (`kovo wait <run-id> --json` waits for that scan only). Do not start the scan again.
+   The command answers as soon as the scan has started. Then run `kovo wait <run-id> --json` with its `data.runId`: it ends with the
+   scan. If your tool cuts it off before, the scan goes on: run the same wait again. Do not start the scan again.
+   **Show the user where the scan stands.** `data.overview` of these answers is Kovo's drawing of it: its parts with their times, the
+   money spent, and how many findings there are. Copy it as it is into your reply, in a code block, when the scan has started, when
+   `data.overviewChanged` is `true`, and at the end beside the findings; else leave it out. If the wait runs in the background,
+   `kovo status --json` has the overview meanwhile: look when the user asks or you have your turn anyway.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
    top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact, and the
    `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names.
