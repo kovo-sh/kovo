@@ -11,6 +11,7 @@ import type { TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
+import { withSessionBus } from '../../scripts/lib/session-bus-env.mts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 
 const SRC = resolve(import.meta.dirname, '..', '..', 'packages', 'cli', 'src')
@@ -68,7 +69,10 @@ const SCOPE = ['--user', '--scope', '--quiet', '-p', 'Delegate=yes', 'unshare', 
 export async function ownEngine(
   t: TestContext,
 ): Promise<(Engine & { again: Again }) | { missing: string }> {
-  const can = spawnSync('systemd-run', [...SCOPE, 'dockerd', '--version'], { encoding: 'utf8' })
+  const can = spawnSync('systemd-run', [...SCOPE, 'dockerd', '--version'], {
+    encoding: 'utf8',
+    env: withSessionBus(process.env),
+  })
   if (can.status !== 0) return { missing: String(can.error ?? can.stderr).trim() }
   // On a disk: the engine cannot lay its images over a RAM file system in a user namespace everywhere.
   const cache = join(homedir(), '.cache')
@@ -82,6 +86,7 @@ export async function ownEngine(
     const host = { defer: (end: () => unknown) => t.after(async () => void (await end())) }
     const command = [...SCOPE, 'sh', '-c', OWN_ENGINE, 'sh', dir]
     const { child: started } = spawnDisposable(host, 'systemd-run', command, {
+      env: withSessionBus(process.env),
       stdio: ['ignore', openSync(log, 'a'), openSync(log, 'a')],
     })
     const ended = new Promise<void>(done => started.on('exit', () => done()))

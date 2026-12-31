@@ -10,6 +10,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { RUN_TAG_RE } from './pool-run-tag.mts'
 import { deliverSignal } from './process-group-reaper.mts'
+import { withSessionBus } from './session-bus-env.mts'
 
 /** SIGTERM -> SIGKILL escalation window for the wrapped run (physical wall-clock guard). */
 export const SIGKILL_GRACE_MS = 10_000
@@ -56,7 +57,8 @@ interface ScopeStop {
 /** `systemctl --user <args>`: null on exit 0, else the errno / exit status. */
 const systemctl = (...args: string[]): Promise<string | null> =>
   new Promise(res => {
-    execFile('systemctl', ['--user', ...args], { timeout: SYSTEMCTL_TIMEOUT_MS }, err =>
+    const opts = { timeout: SYSTEMCTL_TIMEOUT_MS, env: withSessionBus(process.env) }
+    execFile('systemctl', ['--user', ...args], opts, err =>
       res(err ? String(err.code ?? err.signal ?? err.message) : null),
     )
   })

@@ -48,6 +48,7 @@ import type { AgyLocalLeasePort } from './agy-local-lease.mts'
 import type { AgyNodeStore, AgyPlacement } from './agy-node-registry.mts'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { withoutBusOverrides } from './session-bus-env.mts'
 import { withAgyInboxHooks } from './worker-inbox-hook.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
@@ -676,7 +677,8 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
           bin,
           argv: [...hookArgs, ...argvFor(codex.codexPrompt(o.mode, o.prompt))],
           cwd: o.worktree,
-          env: withoutJobEnv(env), // per-job KOVO_JOB_* vars never reach the worker (nested dispatches)
+          // Per-job KOVO_JOB_* vars never reach the worker (nested dispatches), nor does the session bus.
+          env: { ...withoutJobEnv(env), ...withoutBusOverrides(env) },
           signal: o.signal,
           spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
           sink,
