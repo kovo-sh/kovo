@@ -217,11 +217,7 @@ export interface CompanionProofInput {
   readonly store: StoreId
   readonly ledger: Pick<
     RenewedCookieLedger,
-    | 'renewedOn'
-    | 'companionStanding'
-    | 'settleCompanion'
-    | 'noteNonAuthSteady'
-    | 'citeIdentityRead'
+    'renewedOn' | 'companionStanding' | 'settleCompanion' | 'noteNonAuthSteady' | 'citeIdentityRead'
   >
   readonly reads: Pick<PersonaIdentityReads, 'readOf' | 'namesAnyPersona'>
   readonly plan: (pathAndQuery: string) => PlannedHop
