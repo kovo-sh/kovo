@@ -210,8 +210,8 @@ export async function pressControl(
 }
 
 /**
- * Fill `field` with `value`, on a page that `takes` lets have it. A modal window over it keeps the focus and so takes the text, and the browser reports no error:
- * here that is one.
+ * Fill `field` with `value`, on a page that `takes` lets have it. A modal window over it keeps the focus and so takes the text,
+ * and the browser reports no error: here that is one.
  */
 export async function fillField(
   page: AuthBrowserPage,

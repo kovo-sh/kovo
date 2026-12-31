@@ -325,17 +325,16 @@ async function openForm<Tab extends SignInTab>(
       }
     }
     if (forms.size > 0) break
-  }
-  if (forms.size === 0 && before === 'password_forms') {
-    if (!untouched) await openAgain()
-    return { tab, by: 'itself' }
-  }
-  if (forms.size === 0 && ended === 'all_tried' && search.handOff.kind === 'one_button') {
+    if (group !== groups.at(-1) || search.handOff.kind === 'none') continue
     // No control leads anywhere, but the page may go on to the sign-in provider by itself a little later.
     if (!untouched) await openAgain()
     await firstReached(tab.page, search.starts, left())
     for (const { selector } of search.starts)
       if (await isShown(tab.page, selector)) return { tab, by: 'itself' }
+  }
+  if (forms.size === 0 && before === 'password_forms') {
+    if (!untouched) await openAgain()
+    return { tab, by: 'itself' }
   }
   const own = [...forms].filter(([, { fit }]) => fit === 'account')
   // To an account with a password, an address field alone may be a newsletter's or the first step of a sign-in.
