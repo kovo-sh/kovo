@@ -522,6 +522,48 @@ test('a page keeps what is no list of people: labels with their values, and a me
   assert.deepEqual(menu.facts, ['Orders', 'Settings', 'olga', 'Owner'])
 })
 
+const items = (...texts: string[]) => `<ul>${texts.map(text => `<li>${text}</li>`).join('')}</ul>`
+
+test('a list with the account in one item and its role in another tells two accounts apart', async t => {
+  const added = (privilege: Privilege, name: string, role: string) => ({
+    ...{ tenant: 'org-a', privilege, answer: items(`${name}@app-a.test`, role, 'Acme') },
+  })
+  const { lines, message, fixes } = await personaTest(t, {
+    ada: added('admin', 'ada', 'Chief'),
+    bob: added('member', 'bob', 'Cook'),
+  })
+  assert.match(lines[0]!, /"Chief"/)
+  assert.match(lines[1]!, /"Cook"/)
+  assert.doesNotMatch(message, SAME)
+  assert.deepEqual(fixes, [])
+  // The same role for both is still warned about.
+  const same = await personaTest(t, {
+    ada: added('admin', 'ada', 'Cook'),
+    bob: added('member', 'bob', 'Cook'),
+  })
+  assert.match(same.message, SAME)
+})
+
+test('the role stays beside an item or row with only the account, however that one names it', () => {
+  for (const page of [
+    items('Owner', 'Signed in as olga'),
+    items('<b>olga</b> <i>olga@app-a.test</i>', 'Owner'),
+    items('<b>O</b> <b>olga</b> <i>olga@app-a.test</i>', '<b>Role</b> <i>Owner</i>'),
+    '<table><tr><td>olga@app-a.test</td></tr><tr><td>Owner</td></tr></table>',
+  ])
+    assert.ok(readOf(page).facts.includes('Owner'), page)
+})
+
+test('beside an item with only the account, somebody with an address is still left out', () => {
+  const single = items('max@app-a.test (Manager)', 'olga@app-a.test', 'Owner')
+  assert.deepEqual(readOf(single).facts, ['olga', 'Owner'])
+  const both = (name: string) => `<b>${name}</b> <i>${name}@app-a.test</i>`
+  assert.deepEqual(readOf(items(both('max'), both('olga'), both('pia'))).facts, ['olga', 'olga'])
+  // An item that says more of the account than its name is one of several people, with or without addresses.
+  const people = items('<b>max</b> <i>Manager</i>', '<b>olga</b> <i>Owner</i>')
+  assert.deepEqual(readOf(people).facts, ['olga', 'Owner'])
+})
+
 test('colleagues inside the record of the account are left out, its own roles and memberships stay', () => {
   const me = { name: 'olga', email: 'olga@app-a.test', role: 'owner' }
   const own = ['name=olga', 'email=olga', 'role=owner']

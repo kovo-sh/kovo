@@ -179,9 +179,10 @@ const textsOf = (nodes: readonly PageNode[]): string[] =>
   nodes.flatMap(node => (typeof node === 'string' ? [node] : node.entries.flatMap(textsOf)))
 
 /**
- * Every text of a page. Where one row or item of a table or list names the account, the others are strangers; where none does,
- * all of them are once two have an address. In a table of labels ("Email", then the account's address) a row without the
- * account is still about it, unless it has an address of its own.
+ * Every text of a page. Where one row or item of a table or list names the account and says more of it, such as its role, the
+ * others are strangers; where none names it, all of them are once two have an address. A row or item with only the account's
+ * name, or a label and that ("Email", then its address), leaves the role to the others: they are about the account too, unless
+ * they have an address of their own.
  */
 function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
   return nodes.flatMap(node => {
@@ -193,11 +194,9 @@ function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | nul
     const people = texts.map(
       (entry, at) => !named[at] && entry.some(text => oneLine(text).split(' ').some(isAddress)),
     )
-    const isLabelled = texts.every(
-      ([label = '', ...rest], at) => !named[at] || (rest.length === 1 && !names(label)),
-    )
+    const onlyNamesIt = texts.every(([, ...rest], at) => !named[at] || rest.every(names))
     const hasOwn = named.includes(true)
-    const othersAreStrangers = hasOwn ? !isLabelled : people.filter(Boolean).length > 1
+    const othersAreStrangers = hasOwn ? !onlyNamesIt : people.filter(Boolean).length > 1
     return entries.flatMap((entry, at) => {
       const isPerson = people[at] === true
       const isStranger = !named[at] && (othersAreStrangers || (hasOwn && isPerson))
