@@ -34,10 +34,11 @@ const altered = cookie => {
 
 /**
  * @param {{ settings: import('./settings.mjs').AuthSettings, ask: import('../lab-sign-in/boot-check.mjs').Ask,
- *   remove: () => Promise<void> }} lab `remove`: takes away {@link CHECK_ACCOUNTS} and {@link CHECK_ORGANIZATION}, with all they have
+ *   confirm: () => Promise<void>, remove: () => Promise<void> }} lab `confirm`: makes the addresses of {@link CHECK_ACCOUNTS} confirmed
+ *   ones; `remove`: takes them and {@link CHECK_ORGANIZATION} away, with all they have
  * @returns {Promise<import('../lab-sign-in/boot-check.mjs').Report>}
  */
-export async function checkService({ settings, ask, remove }) {
+export async function checkService({ settings, ask, confirm, remove }) {
   const { host } = new URL(settings.origin)
   const appOrigin = settings.appOrigins[0] ?? 'http://localhost:3000'
   const { must, refuses, report } = bootCheck(codeOf)
@@ -62,11 +63,15 @@ export async function checkService({ settings, ask, remove }) {
     const madeUp = () => randomBytes(24).toString('base64url')
     const [email, otherEmail] = CHECK_ACCOUNTS
     const password = madeUp()
-    const signUp = address => cookieOf('a new account signing up', post('/sign-up/email', { email: address, password, name: 'Kovo' }))
-    const signIn = (given, headers) => post('/sign-in/email', { email, password: given }, headers)
-    await signUp(email)
-    const other = await signUp(otherEmail)
+    const signIn = (given, headers, address = email) => post('/sign-in/email', { email: address, password: given }, headers)
+    for (const address of CHECK_ACCOUNTS)
+      await must('a new account signing up', post('/sign-up/email', { email: address, password, name: 'Kovo' }))
+    if (settings.confirmAddress) {
+      await refuses('a sign-in with an address that is not confirmed', signIn(password), 403, 'EMAIL_NOT_VERIFIED')
+      await confirm()
+    }
     const own = await cookieOf('an account signing in', signIn(password))
+    const other = await cookieOf('the other account signing in', signIn(password, undefined, otherEmail))
     const session = cookie => get('/get-session', cookie)
     const mustBeOf = async (address, tried, cookie) => {
       const { user } = await must(tried, session(cookie))
@@ -132,19 +137,21 @@ export async function checkDriver({ database, ask, askSocket }) {
   return report(askAll, async () => {})
 }
 
-/** By the database, where all that an account or an organization has goes with it. @param {import('./settings.mjs').Settings} settings */
-const removeByDatabase = ({ database }) => async () => {
+/**
+ * What no call of Neon does, by the database.
+ * @param {import('./settings.mjs').Settings} settings @param {string} tried @param {[string, unknown[]][]} queries
+ */
+const byDatabase = ({ database }, tried, queries) => async () => {
   const { default: pg } = await import('pg')
   const client = new pg.Client(database)
   // Without a listener a connection that breaks would end the process.
   client.on('error', () => {})
   try {
     await client.connect()
-    await client.query('delete from neon_auth.organization where slug = $1', [CHECK_ORGANIZATION])
-    await client.query('delete from neon_auth."user" where email = any($1)', [[...CHECK_ACCOUNTS]])
+    for (const [text, values] of queries) await client.query(text, values)
   } catch (error) {
     // Never its message, which can quote a row.
-    throw new NotWorking("the removal of Kovo's own accounts", `failed (${error?.code ?? error?.name})`, false)
+    throw new NotWorking(tried, `failed (${error?.code ?? error?.name})`, false)
   } finally {
     await client.end().catch(() => {})
   }
@@ -192,7 +199,16 @@ if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLTo
   const driver = await checkDriver({ database: settings.database, ask, askSocket: databaseThroughGate(way, settings.database) })
   let report = driver
   if (isGood(driver) && settings.origin !== null) {
-    const auth = await checkService({ settings, ask, remove: removeByDatabase(settings) })
+    const accounts = [[...CHECK_ACCOUNTS]]
+    const confirm = byDatabase(settings, "the confirming of the addresses of Kovo's own accounts", [
+      ['update neon_auth."user" set "emailVerified" = true where email = any($1)', accounts],
+    ])
+    // All that an account or an organization has goes with it.
+    const remove = byDatabase(settings, "the removal of Kovo's own accounts", [
+      ['delete from neon_auth.organization where slug = $1', [CHECK_ORGANIZATION]],
+      ['delete from neon_auth."user" where email = any($1)', accounts],
+    ])
+    const auth = await checkService({ settings, ask, confirm, remove })
     report = auth.kind === 'asked' ? { kind: 'asked', checks: [...driver.checks, ...auth.checks] } : auth
   }
   console.log(JSON.stringify(report))

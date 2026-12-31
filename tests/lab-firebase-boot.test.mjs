@@ -332,13 +332,32 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
 test("a lab with WorkOS makes its key, sends the app's paths to the service, and never runs with another key", async t => {
   const { repo, state, web, writeLab, boot, restore } = firebaseLab(t)
   const accounts = [{ email: 'ada@app-a.test', password: 'lab-ada', persona: { tenant: 'org-a' } }]
-  writeLab({ workos: { redirectUris: ['/callback'], accounts } })
+  const events = {
+    url: 'http://web:3000/hook',
+    types: ['user.created'],
+    secretEnv: 'WORKOS_WEBHOOK_SECRET',
+  }
+  writeLab({ workos: { redirectUris: ['/callback'], accounts, events } })
+  const answer = { kind: 'http', status: 500, body: 'no table', bodyChars: 8 }
+  const refusal = { event: 'event_1', type: 'user.created', url: events.url, answer }
+  const told = { kind: 'told', deliveries: [{ ...refusal, state: 'failed', attempts: 4 }] }
+  state.reports = [PASSES, told, PASSES]
   const booted = await boot()
+  // After the check of the service, and only at a boot.
+  assert.equal(state.checks[1].args.at(-2), '/etc/kovo/workos/lab-workos/events.mjs')
+  assert.deepEqual(
+    booted.warnings.map(({ code, message }) => [code, message.includes('HTTP 500 no table')]),
+    [['sign_in_events_not_taken', true]],
+  )
+  const { step, total } = state.progress.at(-1)
+  assert.equal(step, total)
   const key = /^KOVO_WORKOS_API_KEY="?([^"\n]+)/m.exec(
     readFileSync(join(repo, '.kovo', '.env'), 'utf8'),
   )[1]
   web.environment = { WORKOS_API_KEY: key }
-  for (const ready of [booted, await restore()]) {
+  const restored = await restore()
+  assert.equal(state.checks.length, 1)
+  for (const ready of [booted, restored]) {
     assert.equal(ready.kind, 'ready', JSON.stringify(ready))
     assert.equal(ready.vendors.at(-1).vendor, 'workos')
     assert.equal(ready.credentialChecks.at(-1).service, 'WorkOS sign-in')

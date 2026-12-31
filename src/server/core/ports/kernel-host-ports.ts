@@ -191,14 +191,26 @@ export type SetCookieTransition =
 
 /**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
- * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed. `unbound`:
- * the hop carried no persona-vault credential atom (anonymous, caller-minted, or jar-only).
+ * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed.
+ * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
+ * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
+ * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between
+ * two hops is their own `setCookieTransitions`. `unbound`: the hop carried neither (anonymous, caller-minted, or an
+ * unattested jar cookie).
  */
 export type HostPersonaBinding =
   | {
       readonly kind: 'persona'
       readonly personaHandle: string
       readonly atomHmacs: readonly WireBindingHmac[]
+    }
+  | {
+      readonly kind: 'renewed_persona'
+      readonly personaHandle: string
+      readonly atomHmacs: readonly WireBindingHmac[]
+      readonly rootHmacs: readonly WireBindingHmac[]
+      readonly jarId: WireBindingHmac
+      readonly cookieScopes: readonly string[]
     }
   | { readonly kind: 'unbound' }
 
@@ -255,9 +267,18 @@ export function freezeHostWireAuthCustody(
       ? {}
       : { vaultSecretAbsent: custody.vaultSecretAbsent === true }),
     hostPersonaBinding: Object.freeze(
-      binding.kind === 'persona'
-        ? { ...binding, atomHmacs: Object.freeze([...binding.atomHmacs]) }
-        : { ...binding },
+      binding.kind === 'unbound'
+        ? { ...binding }
+        : {
+            ...binding,
+            atomHmacs: Object.freeze([...binding.atomHmacs]),
+            ...(binding.kind === 'renewed_persona'
+              ? {
+                  rootHmacs: Object.freeze([...binding.rootHmacs]),
+                  cookieScopes: Object.freeze([...binding.cookieScopes]),
+                }
+              : {}),
+          },
     ),
     // Only a non-empty guest set is written: a guest-free custody stays byte-identical to its pre-DJ-7 record.
     ...(guest.length > 0 ? { guestAtomHmacs: Object.freeze(guest) } : {}),

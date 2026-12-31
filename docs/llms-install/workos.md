@@ -32,7 +32,8 @@ to sign in anew after a reload of the page.
 ```
 
 - `redirectUris` are the callback addresses of the app. A path is one on the app's address in the lab; a whole address stays as it is.
-  WorkOS compares them to the letter, and so does the lab.
+  WorkOS compares them to the letter, and so does the lab. An address of a second app service has the name the lab file gives it:
+  `http://${KOVO_HOST_API}:4000/callback` for service `api`. That fits every folder.
 - `signOutUris` are the addresses a sign-out may lead to (`returnTo` in the app's code), written the same way. The first one is for a
   sign-out that names none. Without `signOutUris` that is the app's front page.
 - `clientId` only when the app has one in its code: copy it from there. It is public. Without it Kovo makes one.
@@ -88,6 +89,37 @@ never leads to WorkOS's page. The lab answers these calls too. Say so in the blo
 - `"emailVerified": false` on an account makes the app ask for a mailed code after its password (`email_verification_required`). Use it only
   to try that step by hand: Kovo cannot sign such an account in with a password, and `--all-lab-accounts` leaves it out.
 
+## An app that fills its own tables from WorkOS's events
+
+Look in the app's code for `webhooks.constructEvent`, or a route that reads the header `workos-signature`, and then writes to the app's
+database. Such an app knows no user, organization or member until WorkOS tells it, so its pages stay empty without the events. Say where
+it takes them:
+
+```json
+{
+  "workos": {
+    "redirectUris": ["/callback"],
+    "events": {
+      "url": "http://web:3000/api/webhooks/workos",
+      "types": ["user.created", "organization.created", "organization_membership.created"],
+      "secretEnv": "WORKOS_WEBHOOK_SECRET"
+    }
+  }
+}
+```
+
+- `url` is the address of that route inside the lab: a service of the lab file with its port.
+- `types` are the events the route handles. The lab has `user.created`, `user.updated`, `user.deleted`, the same three of `organization` and
+  of `organization_membership`, `session.created` and `session.revoked`.
+- `secretEnv` is the variable the code reads the secret from. Kovo makes the secret in `.kovo/.env` once. Pass it to the service in the lab
+  file: `WORKOS_WEBHOOK_SECRET: ${WORKOS_WEBHOOK_SECRET}`.
+
+Once the app answers, the lab tells it of the organizations, users and memberships of `.kovo/lab.json`, in that order, and from then on of
+every change. The boot warns (`sign_in_events_not_taken`) when the app did not take one of the first, with the app's answer. The usual causes
+are a wrong path or port in `url`, another secret, and a route that fails. Fix it and boot again: Kovo sends those once more.
+`kovo lab logs kovo-workos --json` has a line for each try. After a failed try the lab sends an event again, up to three times, so a later
+one may arrive first, as at WorkOS.
+
 ## The app's settings in the lab file
 
 ```yaml
@@ -105,20 +137,32 @@ services:
   one. Look in the env files of the app too.
 - Next.js writes a `NEXT_PUBLIC_` variable into the app when it builds. If the build has a value for it, set the lab's value under
   `build.args` as well.
-- In a container `handleAuth` may lead back to the wrong address. If the app has a setting for its `baseURL`, set it to `${KOVO_APP_URL}`.
+- **The wrong address after the sign-in:** the last address in the browser is `0.0.0.0` or `localhost`, and the page does not open. In a
+  container `handleAuth` builds the address from the name that Next.js listens on. Its setting `baseURL` exists only in the app's code, so
+  do not add it. Start Next.js with the name of its container instead, here for service `web`:
+  `command: npx next start -H ${KOVO_HOST_WEB}`. It then answers under that name alone, so a `healthcheck` of the service has to ask
+  `http://${KOVO_HOST_WEB}:3000` and not `localhost`.
 - Do not add `depends_on` for the copy, and do not list `api.workos.com` under `externalServices`.
 
 ## What the lab does not have
 
-- Signing up on WorkOS's page.
-- A second factor, passkeys, Radar, limits on tries (other than three for a mailed code), sign-in on a device, single sign-on
-  connections and Directory Sync.
-- WorkOS's rules for a password that comes from a reset link, such as its length: the lab takes any. A weak password that the app accepts
-  there is no finding.
-- **Calls of the app's server other than those below and those of its own sign-in forms.** Another one, such as `sendInvitation`,
-  `sendVerificationEmail` or `verifyEmail`, answers `404`. If the app needs one to show a page, tell the user.
-- Widgets, the Admin Portal, AuthKit for MCP clients (`*.authkit.app`), fine-grained authorization, Vault, Pipes, feature flags and JWT
-  templates.
+- sign-up on the hosted page
+- sign-in with Google and other providers. A button for it on the app's own form leads to a page that refuses it.
+- invitations. `sendInvitation` and the other calls for them answer `404`.
+- second factor, passkeys and Radar
+- calls of the app's server other than those of its own sign-in forms and for users, organizations, memberships, roles and sessions.
+  Another one, such as `sendVerificationEmail` or `verifyEmail`, answers `404`, and so does `organizations.listOrganizationRoles` of
+  `@workos-inc/node` 8: WorkOS's description of its API no longer has that address. If the app needs one to show a page, tell the user.
+- events other than those for users, organizations, memberships and sessions
+- widgets and the Admin Portal
+- Directory Sync and single sign-on connections
+- AuthKit for MCP clients. Their host is `*.authkit.app`.
+- fine-grained authorization, Vault, Pipes and feature flags
+- JWT templates
+- device sign-in
+- limits on tries, other than three for a mailed code
+- how easily a password is guessed, and every rule for one from a reset link. The lab takes any there, so a weak password that the app
+  accepts is no finding.
 
 The ready message of `kovo lab boot` lists this too, and the scan does not test it. Do not change the app for it: tell the user what stays
 untested. `kovo lab logs kovo-workos --json` shows every call and its answer, without keys, tokens or addresses of people.

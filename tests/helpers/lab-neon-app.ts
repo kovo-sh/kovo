@@ -24,7 +24,7 @@ const { restLab } = await cli('lab-stop.mjs')
 export const PROJECT_LABEL = 'com.docker.compose.project'
 const BASE_URL = 'https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth'
 export const DB_PASSWORD = 'lab-db-password'
-const account = (name: string, tenant: string, privilege: string) => ({
+export const account = (name: string, tenant: string, privilege: string) => ({
   ...{ email: `${name}@${tenant}.test`, password: `password-of-${name}` },
   persona: { tenant, privilege },
 })
@@ -84,6 +84,36 @@ export default function Login() {
       <label>Email <input name="email" type="email" autoComplete="username" /></label>
       <label>Password <input name="password" type="password" autoComplete="current-password" /></label>
       <button>Sign in</button>
+      <p role="alert">{said}</p>
+    </form>
+  )
+}
+`,
+  'app/code/page.js': `'use client'
+import { useState } from 'react'
+import { authClient } from '../../lib/client.js'
+export default function Code() {
+  const [email, setEmail] = useState('')
+  const [said, say] = useState('')
+  const send = async event => {
+    event.preventDefault()
+    const to = new FormData(event.currentTarget).get('email')
+    const { error } = await authClient.emailOtp.sendVerificationOtp({ email: to, type: 'sign-in' })
+    if (error) say(error.message)
+    else setEmail(to)
+  }
+  const signIn = async event => {
+    event.preventDefault()
+    const { error } = await authClient.signIn.emailOtp({ email, otp: new FormData(event.currentTarget).get('code') })
+    if (error) say(error.message)
+    else location.assign('/notes')
+  }
+  return (
+    <form key={email} method="post" onSubmit={email === '' ? send : signIn}>
+      {email === ''
+        ? <label>Email <input name="email" type="email" autoComplete="username" /></label>
+        : <label>Code <input name="code" autoComplete="one-time-code" /></label>}
+      <button>Go on</button>
       <p role="alert">{said}</p>
     </form>
   )

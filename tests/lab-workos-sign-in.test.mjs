@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { proofOf } from '../packages/cli/assets/lab-workos/page.mjs'
-import { parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
+import { EVENT_TYPES, parseSettings } from '../packages/cli/assets/lab-workos/settings.mjs'
 import {
   LAB_IDP_FIELDS,
   LAB_IDP_SIGN_IN_PATH,
@@ -31,16 +31,23 @@ import {
   newVerifier,
   ORIGIN,
   QUESTIONS,
+  startReceiver,
   startWorkos,
 } from './helpers/lab-workos-questions.mjs'
 
 test('every question gets the answer that is written down', async t => {
   assert.deepEqual(
     Object.keys(QUESTIONS).map(name => Number.parseInt(name, 10)),
-    Array.from({ length: 31 }, (_, index) => index + 1),
+    Array.from({ length: 34 }, (_, index) => index + 1),
   )
   // One key pair and folder for all: a question makes its own sessions, and the one that restarts the service is asked last.
-  const lab = await startWorkos(t)
+  const app = await startReceiver(
+    t,
+    EVENT_TYPES.filter(type => type !== 'user.deleted'),
+  )
+  await app.up()
+  const lab = Object.assign(await startWorkos(t, { events: app.events }), { app })
+  await app.until(got => got.length > 0)
   const restarts = '14 the claims of the token, with an organization and without one'
   const names = Object.keys(QUESTIONS).filter(name => name !== restarts)
   for (const name of [...names, restarts]) {

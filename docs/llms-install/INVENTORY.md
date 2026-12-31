@@ -369,6 +369,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - NE-08 [ref:neon] What a boot refuses. «which may be the user's real one, or with a database outside the lab»
 - NE-09 [ref:neon] Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
 - NE-10 [ref:neon] What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- NE-16 [ref:neon] When a password needs a confirmed address, and which accounts have one. «set `true` when the user's Neon project has "Verify at Sign-up" on» «403 `EMAIL_NOT_VERIFIED`, and a new code by mail» «which `--all-lab-accounts` leaves out»
+- NE-17 [ref:neon] Where the mail is, and how an account signs in with a code. «`kovo lab mail --to <address> --latest --json`» «A code has six digits, is good for 5 minutes, three tries and one use» «"via": "mail-code"» «Better Auth takes the password from one whose address was not»
+- NE-18 [ref:neon] The link for a new password, and when the lab cannot open it. «**A link for a new password** leads through the app's own `/api/auth`» «The lab cannot open it in two cases»
 - NE-11 [ref:lab-file] The reserved names. «a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`»
 - NE-12 [ref:test-accounts-more] Where the accounts are. «has its accounts in `neon.auth.accounts` in `.kovo/lab.json`»
 
@@ -394,6 +397,9 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-14 [ref:workos] An app with a sign-in form of its own: how to know it, and what to say in the block. «Look in the app's code for `authenticateWithPassword` or `authenticateWithMagicAuth`» «`"signInPage": "app"` makes Kovo's browser use the app's form»
 - WO-15 [ref:workos] Codes by mail and the link for a new password. «list the account under `signIn.mail` too» «`passwordResetUrl` is the app's page for a new password»
 - WO-16 [ref:workos] An address nobody confirmed is for the app's own step, not for Kovo's accounts. «Kovo cannot sign such an account in with a password»
+- WO-17 [ref:workos] An app that fills its tables from WorkOS's events: how to know it, the block, what the boot says. «Look in the app's code for `webhooks.constructEvent`» «Pass it to the service in the lab file» «Fix it and boot again: Kovo sends those once more.»
+- WO-18 [ref:workos] The wrong address after the sign-in: how one sees it, and the way without a change of the app. «the last address in the browser is `0.0.0.0` or `localhost`» «npx next start -H ${KOVO_HOST_WEB}»
+- WO-19 [ref:workos] The address of a second app service, for every folder. «An address of a second app service has the name the lab file gives it»
 
 ## Auth0
 

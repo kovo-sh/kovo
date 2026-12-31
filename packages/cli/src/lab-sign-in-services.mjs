@@ -27,9 +27,10 @@ import { WORKOS } from './lab-workos.mjs'
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {{ path: string, content: string }} ServiceFile
  * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
- * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app
+ * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string },
+ *   names: Record<string, string> }} LabAround `appHosts`: the names Kovo opens the app
  *   under, to which a mailed link may lead back; `appOrigins`: where it opens the app itself, one for each it may turn out to be;
- *   `signIn`: whether the lab has a sign-in provider of its own too
+ *   `signIn`: whether the lab has a sign-in provider of its own too; `names`: the variables Kovo gives the lab file (`lab-own-names.mjs`)
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
  * @typedef {{ networks: string[], aliasOf: (name: string) => string }} LabNames `networks`: the keys of the lab's networks; `aliasOf`: a
@@ -82,6 +83,7 @@ import { WORKOS } from './lab-workos.mjs'
  *   accountsAt: string,
  *   accounts: (repo: string) => ServiceAccounts,
  *   refuses: (on: On, model: any, aliasOf: LabNames['aliasOf']) => LabFit,
+ *   events: (on: On) => { url: string, secretEnv: string } | null,
  *   report: (on: On, form: AddressForm, gatewayOf: LabGatewayOf) => { untested: string[], note: string },
  *   warnings: (on: On, form: AddressForm) => ServiceWarning[],
  * }} SignInService
@@ -101,6 +103,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   `accountsAt`: where `.kovo/lab.json` lists them;
  *   `accounts`: those of the block that can sign in, none without the block;
  *   `refuses`: a lab file that turns on what the vendor does not do, or gives a service the name of one of the entry's;
+ *   `events`: where the service sends the app its signed events, and the variable of `.kovo/.env` with their secret, null for a service
+ *   that sends none. One that does tells what became of them as `lab-workos/events.mjs` does ({@link eventsCommand});
  *   `report`, `warnings`: what the ready message and its warnings say, for a lab with addresses of that form
  */
 /** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
@@ -147,6 +151,8 @@ const run = (entry, module) =>
   ['node', `${TRUST_DIR}/${entry.name}/lab-${entry.name}/${module}`, `${TRUST_DIR}/${settingsFile(entry)}`]
 /** The check of the running service, as its container starts it. @param {SignInService<any>} entry */
 export const checkCommand = entry => run(entry, 'check.mjs')
+/** What has the running service tell the app of the lab's accounts, and says what the app answered. @param {SignInService<any>} entry */
+export const eventsCommand = entry => run(entry, 'events.mjs')
 
 /**
  * The services `.kovo/lab.json` turns on, each block checked.

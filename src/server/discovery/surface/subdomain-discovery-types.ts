@@ -1,5 +1,12 @@
+/** A lookup with no answer (SERVFAIL, REFUSED, timeout, transport error); never the same as an empty answer. */
+export interface DnsLookupFailure {
+  kind: 'failed'
+  reason: string
+}
+
 export interface DnsLookupResult {
-  cnames: string[]
+  /** `DnsLookupFailure` on a live host means its CNAME ownership is unknown, not "no CNAME". */
+  cnames: string[] | DnsLookupFailure
   addresses: string[]
 }
 
@@ -23,7 +30,7 @@ export interface DiscoveredSubdomain {
   origin: string
   parentOrigin: string
   apexDomain: string
-  cnames: string[]
+  cnames: DnsLookupResult['cnames']
   addresses: string[]
   thirdParty: boolean
   thirdPartyVendor: string | null

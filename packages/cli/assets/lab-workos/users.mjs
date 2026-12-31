@@ -22,6 +22,23 @@ const SESSION_MS = 30 * 86_400_000
 /** How a session began, in the words of the list. @type {Record<import('./store.mjs').Method, string>} */
 const METHODS = { Password: 'password', MagicAuth: 'magic_code' }
 
+/** A session that goes on. @param {import('./store.mjs').Session} session */
+export const sessionOf = ({ id, userId, organizationId, method, signedInAt }) => ({
+  object: 'session',
+  id,
+  user_id: userId,
+  ...(organizationId !== null && { organization_id: organizationId }),
+  // The lab does not keep where somebody came from.
+  ip_address: null,
+  user_agent: null,
+  auth_method: METHODS[method],
+  status: 'active',
+  expires_at: timeText(signedInAt + SESSION_MS),
+  ended_at: null,
+  created_at: timeText(signedInAt),
+  updated_at: timeText(signedInAt),
+})
+
 /** @param {string} a @param {string} b */
 const isSameEmail = (a, b) => a.toLowerCase() === b.toLowerCase()
 
@@ -199,21 +216,7 @@ export function createUsers({ settings, store, now }) {
       const rows = store
         .data()
         .sessions.filter(own => own.userId === id && own.clientId === settings.clientId)
-      return pageOf(rows, query, session => ({
-        object: 'session',
-        id: session.id,
-        user_id: id,
-        ...(session.organizationId !== null && { organization_id: session.organizationId }),
-        // The lab does not keep where somebody came from.
-        ip_address: null,
-        user_agent: null,
-        auth_method: METHODS[session.method],
-        status: 'active',
-        expires_at: timeText(session.signedInAt + SESSION_MS),
-        ended_at: null,
-        created_at: timeText(session.signedInAt),
-        updated_at: timeText(session.signedInAt),
-      }))
+      return pageOf(rows, query, sessionOf)
     },
 
     /** @param {Fields} asked */
