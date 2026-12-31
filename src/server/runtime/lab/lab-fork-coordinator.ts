@@ -85,6 +85,7 @@ import type {
   ForkCheckoutOutcome,
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
+import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
@@ -104,6 +105,8 @@ export interface LaunchedForkUniverse {
   readonly backend: LabForkBackend
   readonly origin: string
   readonly containerName: string
+  /** Whose callbacks at the run's canary relay are this fork's own. */
+  readonly oobPeers: ForkOobPeers
   readonly sql: BoundForkSql
   /** Where the host plants and lists this fork's FS sentinels (its own dir, never the live services'). */
   readonly fsSentinel: ForkFsSentinel

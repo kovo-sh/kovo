@@ -298,6 +298,8 @@ export class RunForkTemplate {
       sql: boundSqlOf(sql, () => executor),
       origin: forkOriginAt(target.originBase, Number(new URL(clone.appOrigin).port)),
       containerName: containers[0],
+      // A run with an active canary relay never clones (`lab-fork-snapshot-host.ts`).
+      oobPeers: { kind: 'unattributed', reason: 'no_egress_sink' },
       fsSentinel,
       statementJournal: bindForkStatementJournals(journals, executor, lifetime),
       witness:
