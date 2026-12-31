@@ -1,0 +1,11 @@
+{
+  "name": "kovo-lab-neon-driver-test-client",
+  "private": true,
+  "dependencies": {
+    "@neondatabase/serverless": "1.2.2",
+    "@prisma/adapter-neon": "7.10.1",
+    "drizzle-kit": "0.31.11",
+    "drizzle-orm": "0.45.4",
+    "neon-serverless-1-0": "npm:@neondatabase/serverless@1.0.2"
+  }
+}

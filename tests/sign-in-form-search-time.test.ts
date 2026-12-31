@@ -99,6 +99,7 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
       activity: {
         begin: () => undefined,
         quiet: async (_over: AbortSignal, _limit: number, ms = 0) => await pass(ms),
+        networkIdle: async () => undefined,
       },
     }
   }

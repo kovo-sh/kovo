@@ -83,3 +83,9 @@ function decodeBase32(secret: string): Buffer | null {
   }
   return bytes.length ? Buffer.from(bytes) : null
 }
+
+/** The RFC 6238 default time step. */
+export const DEFAULT_TOTP_STEP_MS = 30_000
+
+/** The default time step `atMs` falls in; a code of one step signs in once. */
+export const defaultTotpStepAt = (atMs: number): number => Math.floor(atMs / DEFAULT_TOTP_STEP_MS)

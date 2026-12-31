@@ -123,6 +123,8 @@ function told(content: Json): string[] {
   const { targetChange, documentChange, streamToken, writeResults } = one
   if (targetChange) {
     const { targetChangeType, targetIds, cause } = targetChange
+    // Only up to when everything it was told holds.
+    if (targetChangeType === undefined) return []
     return [`${targetChangeType} ${targetIds}${cause ? ` ${cause.code} ${cause.message}` : ''}`]
   }
   if (documentChange) return [`document in ${documentChange.targetIds}`]

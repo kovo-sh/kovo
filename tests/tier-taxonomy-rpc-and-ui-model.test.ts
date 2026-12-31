@@ -106,6 +106,7 @@ function judgedVerdict(operation: string): JudgedAssessment {
         restrictionBasis: 'same_entity_read_restricted',
         requirementBasis: 'executable_production_code',
         effectDataClass: 'metadata',
+        policyDisclaimerCitations: [],
         addressedDenials: [],
         acquittalGrant: { kind: 'unstated' },
         primaryEntity: { kind: 'unstated' },

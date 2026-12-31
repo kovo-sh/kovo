@@ -35,6 +35,7 @@ import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
 import { postForm, startIdpLab, type IdpLab } from './helpers/lab-idp-lab.ts'
 import { ON_LOAD_WRITE, signInFlowApp, type FlowRoute } from './helpers/sign-in-flow-app.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -267,7 +268,7 @@ function scriptedPages(controls: readonly Control[]) {
     await load()
     const held = () => [{ name: 'sid', value: cookie, domain: 'app-a-web', path: '/' }]
     const context = { storageState: async () => ({ cookies: held(), origins: [] }) }
-    const activity = new SignInPageActivity(liveHostRuntime)
+    const activity = new SignInPageActivity(liveHostRuntime, LISTENS_NOWHERE)
     const isApp = (origin: string) => origin === APP
     return { page, context, activity, isApp } as unknown as SignInTab
   }

@@ -48,6 +48,7 @@ import {
   readReviewerSessions,
   reviewChainGit,
 } from './kernel-reviewer-sessions.mts'
+import { changeRejectNotes, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { staleKernelImports } from './kernel-review-staleness.mts'
 import { agyRecords, opusStandIn } from './kernel-review-spillover-fallback.mts'
 import { serialReviewChecks } from './kovo-dispatch-kernel-steps.mts'
@@ -343,6 +344,7 @@ function reviewChain(job, deps) {
       kernelFiles,
       fixesTrailers,
       excerpt: first.rejection,
+      rejectNotes: changeRejectNotes(job.stream, say, reviewRejectsDir(env)),
       alsoFailed,
       attempt: used + 1,
       maxRevisions: maxKernelReviewRevisions,

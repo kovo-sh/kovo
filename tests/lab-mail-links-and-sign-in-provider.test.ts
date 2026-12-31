@@ -34,6 +34,7 @@ import {
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
 import { labIdpCli, labRepo } from './helpers/lab-idp-lab.ts'
 import { SignInPageActivity } from '../src/server/boundary/auth/sign-in-page-activity.ts'
+import { LISTENS_NOWHERE } from '../src/server/boundary/egress/lab-firestore-service.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 
 const cli = (rel: string): Promise<any> =>
@@ -163,7 +164,7 @@ function buttonTab(targets: readonly string[], clicked: string[]): SignInTab {
     on: (event: string, listener: (raw: unknown) => void) => void listeners.set(event, listener),
   } as unknown as AuthBrowserPage
   const context = { storageState: async () => ({ cookies: [], origins: [] }) }
-  const activity = new SignInPageActivity(liveHostRuntime)
+  const activity = new SignInPageActivity(liveHostRuntime, LISTENS_NOWHERE)
   return { page, context, activity, isApp: origin => origin === APP }
 }
 

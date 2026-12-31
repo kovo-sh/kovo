@@ -354,6 +354,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'effectDataClass',
     'executedBranchData',
     'executedBranchPolicy',
+    'kind',
     'platformGlobalAuthority',
     'requirementBasis',
     'restrictionBasis',
@@ -361,6 +362,7 @@ test('fresh-context span-claim check: only assertions + cited bytes + probe JSON
     'steelmanDefense',
     'violationCase',
   ])
+  assert.equal(input.kind, 'conviction')
   assert.equal(input.violationCase, conviction.violationCase)
   const source = readFileSync(join(G4_FIXTURE_ROOT, 'apps', tp.app, 'src/docs.js'), 'utf8').split(
     '\n',

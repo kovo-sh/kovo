@@ -120,7 +120,7 @@ async function guardedSignIn(t: TestContext, origin: string, routes: LabVendorRo
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       ...{ onRefusedHop: blocks.onRefusedHop, listedOrigins: new Set<string>() },
       hidden: () => [],
-      vendor: { routes, session: new LabVendorSession(), secrets: [] },
+      vendor: { routes, session: new LabVendorSession(), secrets: () => [] },
     },
   )
   await guard.attachPage({} as AuthBrowserPage)
@@ -353,7 +353,7 @@ describe('a form login in a page that writes in the background', () => {
           publicHeaders: [],
           provenHeaderNames: new Set(),
         }),
-        vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: [] },
+        vendor: { routes: NO_VENDOR, session: new LabVendorSession(), secrets: () => [] },
       },
     )
     const told: string[] = []

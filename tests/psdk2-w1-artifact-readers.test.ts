@@ -152,6 +152,7 @@ async function labRun(t: TestContext, stored: (origin: string) => unknown) {
       return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"id":9}' }
     }),
     grant: grantOf(origin),
+    signal: new AbortController().signal,
     storage,
     baselineCaller: {
       origin,

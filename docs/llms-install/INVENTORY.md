@@ -357,7 +357,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 
 - NE-01 [core] When the app uses Neon, as its database or for sign-in, read the Neon page. «or to sign people in (Neon Auth), also read `kovo guide neon`»
 - NE-02 [ref:external-services] The vendor page leads there. «is in `kovo guide neon`»
-- NE-03 [ref:neon] Never the user's real project; a plain Postgres is enough for an ordinary client, not for Neon's own driver. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «does not reach the container»
+- NE-03 [ref:neon] Never the user's real project; a plain Postgres, at the container's address for an ordinary client. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «It gets the address of the container»
+- NE-13 [ref:neon] Neon's own driver: how to tell it, the block and the address for the app. «**Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`» «{ "neon": { "database": "postgres://app:lab@db:5432/app" } }» «DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app»
+- NE-14 [ref:neon] An app with both; which client the migration tools take. «**An app can have both.**» «`drizzle-kit` takes `pg` when it is installed»
+- NE-15 [ref:neon] What the driver's part refuses, and whose words those are. «An error that starts with `Kovo refused` comes from the lab» «`authToken` of the driver» «a second database or project at Neon»
 - NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
 - NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
 - NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
@@ -489,7 +492,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-30 [cli:persona-sign-in-check.mjs] `inconclusive` for a login account: an API that ignores the session needs a token account. «a token account works»
 - PA-37 [ref:test-accounts-more] An undecided check never signs in twice; `--fresh` does. «Kovo then reuses the session of its last sign-in instead of signing in again»
 - PA-38 [ref:test-accounts] A throttled test is a wait, not an error. «Status `rate_limited` (exit 11) is not an `error`»
-- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts` or `firebase.accounts`»
+- PA-39 [ref:test-accounts] Every account of the lab file in one command, with its tenant and privilege from `persona` there. «kovo persona add --all-lab-accounts» «Kovo does not guess a tenant or privilege» «`supabase.accounts`, `firebase.accounts`, `neon.auth.accounts` or `workos.accounts`»
 - PA-40 [ref:test-accounts-more] Admins an app names by Clerk user id: add, set, boot again. «add the account, put its id (`data.clerkUserId` in the answer) in that setting»
 - PA-46 [ref:test-accounts-more] Clerk's organizations come from the tenant and the privilege; five members in each. «organization that has the name of its `--tenant`» «allows 5 members in each organization» «remove it and add it again»
 - PA-47 [ref:test-accounts-more] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»

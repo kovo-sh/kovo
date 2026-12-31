@@ -11,7 +11,7 @@ import {
   type Tier3ApprovalEvaluation,
 } from '../boundary/transport/approval-judge.ts'
 import { BrokerDenied } from '../boundary/transport/broker.ts'
-import type { ExecActiveJob, ExecTier3ApprovalInput } from './exec-exchange.ts'
+import type { ExecAdmittedJob, ExecTier3ApprovalInput } from './exec-exchange.ts'
 import type { NamedSecret } from '../redact.ts'
 import { findings } from '../storage/schema.ts'
 import type { Assignment, Run } from '../store.ts'
@@ -41,7 +41,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
   }
 
   async waitForTier3Approval(
-    job: ExecActiveJob,
+    job: ExecAdmittedJob,
     input: ExecTier3ApprovalInput,
     signal: AbortSignal,
   ): Promise<{ approved: boolean; deniedReason?: string }> {
@@ -164,7 +164,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
   }
 
   private async waitForHumanTier3Card(
-    job: ExecActiveJob,
+    job: ExecAdmittedJob,
     run: Run,
     input: {
       origin: string
@@ -232,7 +232,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
         try {
           const parked = this.host.storage.parkWorkerForApproval(run, job.assignment.id)
           if (parked) job.assignment = parked
-          this.host.active.delete(job.assignment.id)
+          this.host.active.park(job)
           this.host.scheduleWake()
         } catch {
           /* an already-parked or terminal worker keeps its state */
@@ -300,7 +300,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
           currentWorker = undefined
         }
         if (!currentWorker || ['complete', 'failed', 'canceled'].includes(currentWorker.status)) {
-          this.host.active.delete(job.assignment.id)
+          this.host.active.remove(job.assignment.id)
           return { approved: false, deniedReason: 'Assignment already terminated before approval.' }
         }
         try {
@@ -309,7 +309,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
             job.assignment.id,
           )
           job.assignment = resumed
-          this.host.active.set(resumed.id, job)
+          this.host.active.resume(job)
           this.host.scheduleWake()
         } catch {
           if (this.host.authorize(job)) {
@@ -406,7 +406,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     } catch {
       /* worker or run may already be terminal or removed */
     }
-    this.host.active.delete(assignmentId)
+    this.host.active.remove(assignmentId)
     this.host.scheduleWake()
   }
 
@@ -456,7 +456,7 @@ export abstract class RunTier3ApprovalCoordinatorBase {
     } catch {
       /* worker or run may already be terminal or removed */
     }
-    this.host.active.delete(worker.id)
+    this.host.active.remove(worker.id)
     this.host.scheduleWake()
   }
 

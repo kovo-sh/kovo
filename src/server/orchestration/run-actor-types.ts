@@ -8,6 +8,7 @@ import type { StateChangeApprovalLedger } from '../boundary/transport/approval-j
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { OobDrainCoordinator } from '../core/ports/oob-drain.ts'
 import type { RunBoardPoster } from './run-board-posts.ts'
+import type { ActiveJobs } from './active-jobs.ts'
 import type { ExecActiveJob } from './exec-exchange.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { RunContext } from '../run-context.ts'
@@ -206,13 +207,13 @@ export interface TrackedActiveRunChecks {
   threatModeling: Map<string, unknown>
   runAuthInFlight: Map<string, unknown>
   oobDrain: Pick<OobDrainCoordinator, 'isFinalizing'>
-  active: Map<string, { assignment: { runId: string } }>
+  active: { values(): Iterable<{ assignment: { runId: string } }> }
 }
 
 export interface Tier3ApprovalCoordinatorHost {
   storage: Store
   broker: RequestBroker
-  active: Map<string, ExecActiveJob>
+  active: ActiveJobs
   pendingTier3ApprovalKeys: Set<string>
   stateChangeApprovals: StateChangeApprovalLedger
   burstApprovalInstances: BurstApprovalInstances

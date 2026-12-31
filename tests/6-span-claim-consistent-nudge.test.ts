@@ -71,6 +71,7 @@ async function checkOver(...replies: readonly (readonly Report[])[]) {
       user,
       tools: SPAN_CLAIM_TOOLS,
       quotable: () => ['  return rows'],
+      decode: decodeSpanClaimReport,
     }),
     NOTHING_READ,
   ).verify('claims', new AbortController().signal, (prompt, run) => {

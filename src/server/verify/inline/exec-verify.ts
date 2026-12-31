@@ -18,7 +18,7 @@ import type { InlineVerificationVerdictPost } from '../../core/ports/remediation
 import {
   createExchangeRecorder,
   findFindingRow,
-  type ExecActiveJob,
+  type ExecAdmittedJob,
   type ExecCapture,
   type ExecCoreServices,
   type ExecReviewInput,
@@ -51,7 +51,7 @@ import {
 } from './exec-verify-finding-store.ts'
 import { ExecVerifierReplay } from './exec-verify-replay.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 type Capture = ExecCapture
 type ReviewInput = ExecReviewInput
 

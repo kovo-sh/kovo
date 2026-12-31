@@ -332,13 +332,15 @@ test('HTTPS-only sign-in (server lab flag off) refuses the plain-HTTP login befo
   assert.equal(launches.count, 0, 'the credential never reached a browser over plain HTTP')
 })
 
-test('a __Host- cookie dropped on a lab origin names the HTTPS requirement of the prefix', async t => {
+test('a __Host- cookie dropped on a lab origin names the lab setting for it of the prefix', async t => {
   await assert.rejects(
     signInDroppingCookie(t, HOST_PREFIXED_LINE),
     (err: unknown) =>
       err instanceof PersonaAuthError &&
       err.code === 'AUTH_FAILED' &&
-      /__Secure- or __Host- cookie requires HTTPS even in a local lab/.test(err.message),
+      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/.test(
+        err.message,
+      ),
   )
 })
 

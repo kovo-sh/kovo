@@ -24,6 +24,7 @@ import {
   type SignedIn,
 } from './browser-login-session.ts'
 import { hasLabFirebase, isLabFirebaseOrigin } from '../egress/lab-firebase-service.ts'
+import { asksFirestore } from '../egress/lab-firestore-service.ts'
 import { openSignInBrowser, type SignInBrowser } from './sign-in-browser.ts'
 import { isMailSignIn, type PersonaLoginConfig } from '../../../domain.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
@@ -34,7 +35,7 @@ import { unreadPlanesNote } from './context-storage-state.ts'
 import { broughtSession, SignInHoldings, type Held } from './sign-in-holdings.ts'
 import { detectInteractiveProxyResponseError } from './browser-session-auth-interactive.ts'
 import { isLabCredentialOrigin } from './auth-origin-policy.ts'
-import { droppedSecureCookieReason } from './lab-secure-cookie.ts'
+import { assertNoDroppedSecureCookie } from './dropped-secure-cookie.ts'
 import type { SignInPass } from './issued-session-custody.ts'
 import { issuedSessionHeaders } from './issued-session-headers.ts'
 import {
@@ -71,10 +72,11 @@ import {
   awaitMailedSecret,
   mailedSecrets,
   NO_LAB_MAIL,
+  oneTimeSecrets,
   refusedMailMessage,
   type MailedSecret,
 } from './sign-in-mail.ts'
-import { parseTotpSeed } from './totp.ts'
+import { defaultTotpStepAt, parseTotpSeed } from './totp.ts'
 import {
   answerLabIdp,
   assertTakesPassword,
@@ -174,16 +176,7 @@ export async function browserLoginStrategy(
   const otpVisible = async (p: AuthBrowserPage): Promise<boolean> =>
     (await p.locator(OTP_INPUT).first().count()) > 0
   // A sign-in that kept no session because the browser dropped a plain-HTTP `Secure` cookie fails with that reason.
-  const assertNoDroppedSecureCookie = async (): Promise<void> => {
-    const { observer, policy } = opened()
-    const { exchanges } = await observer.settleCustody()
-    const reason = droppedSecureCookieReason(
-      `Browser login on ${validatedLoginUrl}`,
-      exchanges,
-      whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin)),
-    )
-    if (reason) throw new PersonaAuthError('AUTH_FAILED', reason)
-  }
+  const assertKeptCookies = () => assertNoDroppedSecureCookie(opened(), validatedLoginUrl)
   const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
   const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
   // A page without passwords is its sign-in page again when it is the same address and still asks for the email.
@@ -278,7 +271,10 @@ export async function browserLoginStrategy(
   }
 
   // Never sent to a faked vendor page; the lab's own Firebase sign-in service gets the password (`lab-firebase-service.ts`).
-  const vendorSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  const ownSecrets = [password, totpSeed, ...Object.values(ext.headers ?? {})]
+  const areFor = !totpSeed && labSignIn.emailCode.kind === 'vendor_test_code' ? 'provider' : 'app'
+  const codes = () => typedSecrets().filter(value => value !== password)
+  const vendorSecrets = () => [...ownSecrets, ...oneTimeSecrets({ codes: codes(), areFor }, mailed)]
   let usedTotpStep: number | null = null
   // The app's own token headers, as its signed-in page sent them: candidates until the app's answers prove them.
   const receivesCredentials = whenCanonicalOrigin(origin =>
@@ -293,7 +289,7 @@ export async function browserLoginStrategy(
     })
   /** Every secret the sign-in handled so far, and what `exchanges` issued. */
   const secretsIn = (exchanges: readonly CapturedExchange[]): string[] => [
-    ...vendorSecrets,
+    ...ownSecrets,
     ...(pass.kind === 'second' ? candidateValues(pass.first.byOrigin) : []),
     ...candidateValues(candidateHeaders(candidatesIn(exchanges))),
     ...(mailed === null ? [] : mailedSecrets(mailed)),
@@ -490,9 +486,7 @@ export async function browserLoginStrategy(
     const settle = async (): Promise<void> => {
       // The answer to the app's first hand-off ended the step; one more, which may leave too, may be what sets its session.
       if (writes.handedOver()) await activity.quiet(containment.signal, deps.timeoutMs)
-      await page
-        .waitForLoadState?.('networkidle', { timeout: 5_000 })
-        .catch(reportCustodyFailure('page_settle'))
+      await activity.networkIdle(containment.signal, 5_000)
       // The code field may show a moment after the password page went away; a page that asked for no password was waited for.
       if (soFar.kind !== 'none' || soFar.because !== 'password_not_asked')
         await firstReached(page, [renders(OTP_INPUT)], 500)
@@ -614,7 +608,7 @@ export async function browserLoginStrategy(
             ? labSignIn.emailCode.code
             : null)
       // After the draw, which may wait out a step the run already spent: the pair's second sign-in skips this one.
-      if (totpSeed && mailedCode === null) usedTotpStep = totpStepAt(Date.now())
+      if (totpSeed && mailedCode === null) usedTotpStep = defaultTotpStepAt(Date.now())
       if (code === null) {
         throw new PersonaAuthError('MFA_REQUIRED', deps.mfaAbortMessage(email))
       }
@@ -672,7 +666,7 @@ export async function browserLoginStrategy(
       (proof.kind === 'mailed' && (await asksToSignInAgain(page))) ||
       (new URL(page.url()).origin === loginTarget.url.origin && (await forms.rendered()))
     ) {
-      await assertNoDroppedSecureCookie()
+      await assertKeptCookies()
       const otherwise =
         'Kovo never bypasses CAPTCHA / anti-bot challenges — use a cookie-based or token-based persona instead'
       throw askedAgain(proof, { ...signedInAt, otherwise })
@@ -711,7 +705,7 @@ export async function browserLoginStrategy(
     if (!stands) {
       if (settled.needsSecondSignIn || cookies === 'undecided')
         return { kind: 'needs_second_sign_in', first, standing: null }
-      await assertNoDroppedSecureCookie()
+      await assertKeptCookies()
       if (candidates.size > 0)
         throw new UnprovenSessionHeadersError(
           unprovenHeadersMessage(validatedLoginUrl, settled.unproven),
@@ -748,7 +742,7 @@ export async function browserLoginStrategy(
       }).filter(({ url }) => !isForOnce(url)),
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
-        origin => responderOf(origin) !== null,
+        origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),
       ),
       session,
     }
@@ -793,6 +787,7 @@ export async function browserLoginStrategy(
       ...{ typedInto: typing.into, asksWithoutAddress },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
+      subtleAskedAt: browser.subtleAskedAt(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       atProvider: browser.writes.standsAtProvider(),
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
@@ -804,9 +799,3 @@ export async function browserLoginStrategy(
     }
   }
 }
-
-/** The RFC 6238 default time step. */
-export const TOTP_STEP_MS = 30_000
-
-/** The RFC 6238 time step `atMs` falls in; a code of one step signs in once. */
-export const totpStepAt = (atMs: number): number => Math.floor(atMs / TOTP_STEP_MS)

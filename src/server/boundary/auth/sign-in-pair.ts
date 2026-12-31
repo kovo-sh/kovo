@@ -10,7 +10,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
 import type { UnprovenReason } from './issued-session-header-proof.ts'
-import { browserLoginStrategy, TOTP_STEP_MS, totpStepAt } from './persona-auth-login.ts'
+import { browserLoginStrategy } from './persona-auth-login.ts'
+import { DEFAULT_TOTP_STEP_MS, defaultTotpStepAt } from './totp.ts'
 import {
   PersonaAuthError,
   PersonaRateLimitedError,
@@ -28,10 +29,10 @@ async function nextTotpStep(
   usedStep: number | null,
 ): Promise<void> {
   const now = Date.now()
-  if (usedStep === null || totpStepAt(now) !== usedStep) return
+  if (usedStep === null || defaultTotpStepAt(now) !== usedStep) return
   const bound = deps.killSwitch.bindSignal(signal ?? new AbortController().signal, tenantId)
   try {
-    await sleep((usedStep + 1) * TOTP_STEP_MS - now, undefined, { signal: bound.signal })
+    await sleep((usedStep + 1) * DEFAULT_TOTP_STEP_MS - now, undefined, { signal: bound.signal })
   } catch (error) {
     deps.killSwitch.assertAllowed(tenantId)
     throw bound.signal.reason instanceof Error ? bound.signal.reason : error

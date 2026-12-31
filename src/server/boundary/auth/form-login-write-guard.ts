@@ -50,6 +50,9 @@
  *     (`sign-in-account-service.ts`), the first or a renewed one, in its `Authorization`, query or body. It is a commit like the
  *     hand-off after an identity provider, tried again after an error too. Once the app took it the same request may leave again,
  *     between the steps too, until the sign-in is over.
+ * - The lab's Firestore, the app's data, has the same route. A page reads its user's profile there right after the sign-in, so what
+ *   only reads there (`lab-firestore-service.ts`) passes in every phase as well, before the sign-in and on the page that stays
+ *   open, and nothing waits for its answer. Who asks, and with which token, the lab's route judges.
  * - The proof for the lab's own sign-in page leaves once, for the origin of that page (`lab-idp-proof-custody.ts`).
  *
  * What still passes:
@@ -61,6 +64,7 @@
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { firebaseCallOf, refusedFirebaseCall } from '../egress/lab-firebase-service.ts'
+import { asksFirestore, refusedAtFirestore } from '../egress/lab-firestore-service.ts'
 import { carriedForms } from './issued-session-headers.ts'
 import { LabIdpProofCustody } from './lab-idp-proof-custody.ts'
 import { ACCOUNT_SERVICE_ASKED, AccountServiceTokens } from './sign-in-account-service.ts'
@@ -377,7 +381,9 @@ export class SignInCustodyGate {
     const read = isReplaySafeReadMethod(request.method)
     const ruling = await this.#rule(request, read)
     if (ruling.kind === 'refuse') return ruling
-    if (!read) this.#wrote = true
+    // Firestore is read by POST too, and only reads are let go there.
+    const ofData = request.destination === 'account_service' && asksFirestore(request.url)
+    if (!read && !ofData) this.#wrote = true
     const step = this.#phase
     if (step.kind === 'submitting' && carriesTyped(request, step)) this.#typedSent += 1
     return ruling
@@ -425,10 +431,18 @@ export class SignInCustodyGate {
   #toAccountService(request: SignInRequest): SignInRequestRuling {
     const step = this.#phase.kind === 'submitting' ? this.#phase : null
     const refuse = (reason: string) => this.#refuse(step === null ? null : reason, reason)
-    const [signed] = credentialHeaderLines(request)
+    const ofData = asksFirestore(request.url)
+    const signed = credentialHeaderLines(request).find(
+      ([name]) => !ofData || name !== 'authorization',
+    )
     if (signed !== undefined) return refuse(signedWith(signed[0]))
-    const call = firebaseCallOf(request.method, request.url)
-    if (call === null) return refuse(refusedFirebaseCall(request.url))
+    const call = ofData ? null : firebaseCallOf(request.method, request.url)
+    const why = ofData
+      ? refusedAtFirestore(request.method, request.url)
+      : call === null
+        ? refusedFirebaseCall(request.url)
+        : null
+    if (why !== null) return refuse(why)
     if (request.target !== 'subresource')
       return refuse("no script of the app's own pages asked for it")
     if (call === 'renewal') return this.#dispatch(request, null, { kind: 'renewal' })

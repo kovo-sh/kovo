@@ -20,6 +20,7 @@ import { LEXICAL_SPAN_LIVENESS } from '../src/server/verify/policy-corroboration
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimPromptOf,
+  type ConvictionClaims,
   type SpanClaimCheckInput,
   type SpanClaimFinding,
   type SpanClaimProbe,
@@ -168,14 +169,14 @@ describe('HostReviewFault', () => {
 })
 
 describe('the probe of a span-claim check', () => {
-  const messagesOf = (input: SpanClaimCheckInput) => ({
+  const messagesOf = (input: ConvictionClaims) => ({
     system: SPAN_CLAIM_SYSTEM_PROMPT,
     user: spanClaimPromptOf(input, 'standard').user,
   })
 
   test('a review over recorded exchanges always carries its probe, and reads how to use it', async () => {
     const [input] = (await passOf(submits)).checked
-    assert.ok(input?.review.kind === 'sealed_effect')
+    assert.ok(input?.kind === 'conviction' && input.review.kind === 'sealed_effect')
     assert.equal(input.review.probe.status, 200)
     const { system, user } = messagesOf(input)
     assert.match(system, /PROBE: the recorded HTTP exchange under review/)

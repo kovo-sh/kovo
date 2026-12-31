@@ -121,7 +121,7 @@ async function routedBrowser(addresses: readonly string[], pinned: readonly stri
         ...{ policy, exactOriginHeadersOnly: false, recordCustody: false, publicHeaders: [] },
         ...{ onNavigationOrigin: undefined, provenHeaderNames: new Set() },
       }),
-      vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: [] },
+      vendor: { routes: { kind: 'none' }, session: new LabVendorSession(), secrets: () => [] },
       ...{ onRefusedWrite: blocks.onRefusedWrite, onRefusedHop: blocks.onRefusedHop },
       ...{ listedOrigins: new Set<string>(), hidden: () => [] },
     },

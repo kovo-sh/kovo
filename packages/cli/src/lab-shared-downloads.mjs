@@ -1,5 +1,5 @@
 // What Kovo gets for a lab from its publisher, once for all labs: Google's Firestore emulator (`lab-firestore-emulator.mjs`) and the
-// packages of the lab's Neon Auth (`lab-neon.mjs`). Kovo never passes them on itself. A container that runs once puts them into a
+// packages of the lab's Neon (`lab-neon.mjs`). Kovo never passes them on itself. A container that runs once puts them into a
 // volume that no lab owns, so no `kovo lab down` removes it and a purge does (`volumeOwner`). Its program comes on stdin, prints a line
 // of JSON as it goes on and the result last, and gives what it got its name only when that is whole and as Kovo knows it. The
 // container's name keeps two starts from writing the same thing: the second one waits.
