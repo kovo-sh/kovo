@@ -153,7 +153,7 @@ async function supabaseLab(t: TestContext, describe: (gateway: string) => LabFil
   })
   /** What a boot does with the block: read, mint, merge, build, and start on the sealed network, whether or not that works. */
   const start = async () => {
-    const supabase = config.readLabSupabase(repo, { kind: 'off' }, alias)
+    const supabase = config.readLabSupabase(repo, { kind: 'off' }, [alias])
     assert.equal(supabase.kind, 'on', JSON.stringify(supabase))
     stack.mintLabSupabase(repo, supabase, Date.now())
     const settled = await vendors.settleLabVendors(repo)

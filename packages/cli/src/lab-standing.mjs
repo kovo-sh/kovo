@@ -17,6 +17,7 @@ import { labProjectName } from './lab-engine.mjs'
 import { recordedLab } from './lab-own-names.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { labCompose, readManifestObject } from './lab-repo-config.mjs'
+import { PROJECT_CHANGED } from './lab-register.mjs'
 import { savedLabEntry, saveLabEntry, standingFile } from './lab-state.mjs'
 import { serviceStates } from './lab-up-failure.mjs'
 import { serverOutdated } from './server-pin.mjs'
@@ -56,7 +57,9 @@ export function recordStanding(home, repo, madeOf, result) {
   const project = labProjectName(repo)
   const { buildHosts } = result
   const hosts = buildHosts.kind === 'learned' ? JSON.stringify(buildHosts.hosts) : madeOf.buildHosts
-  const kept = { ...result, warnings: withoutForgottenUsers(result.warnings) }
+  // The start itself said that the project is another one.
+  const warnings = withoutForgottenUsers(result.warnings).filter(({ code }) => code !== PROJECT_CHANGED)
+  const kept = { ...result, warnings }
   /** @type {Standing} */
   const standing = { madeOf: { ...madeOf, buildHosts: hosts }, entry: entryNow(home, project), result: kept }
   writeFileDurable(standingFile(home, project), `${JSON.stringify(standing)}\n`, 0o600)

@@ -11,10 +11,10 @@ import { join, resolve } from 'node:path'
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
-import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
+import { LAB_COMPOSE_FILE, labHosts, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
-import { labEnvProblem, labSecretsToHide, prepareLabRepo } from './lab-repo-config.mjs'
+import { labEnvProblem, labSecretsToHide, prepareLabRepo, readAddressForm } from './lab-repo-config.mjs'
 import { makeServiceKeys, readSignInServices } from './lab-sign-in-services.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
@@ -22,6 +22,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
 
 /**
  * @typedef {{ kind: 'written', repoDir: string, composePath: string, shown: string, project: string,
+ *   naming: import('./lab-engine.mjs').LabNaming,
  *   git: import('./lab-repo-copy.mjs').GitRunner,
  *   signInFile: Exclude<ReturnType<typeof readLabSignIn>, { kind: 'invalid' }>,
  *   supabase: Exclude<ReturnType<typeof readLabSupabase>, { kind: 'invalid' }>,
@@ -114,11 +115,14 @@ export async function writeLabFiles(ctx, input, secrets) {
   const standing = readSignInServices(repoDir)
   if (standing.kind === 'invalid') return refused('compose_file', standing.reason)
   const signInServices = standing.services
+  const address = readAddressForm(repoDir)
+  if (address.kind === 'invalid') return refused('compose_file', address.reason)
   const project = labProjectName(repoDir)
+  const naming = { project, form: address.form }
   beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
   makeServiceKeys(repoDir, signInServices)
-  const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
+  const supabase = readLabSupabase(repoDir, signInFile, labHosts(naming, SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
   mintLabSupabase(repoDir, supabase, ctx.now())
   const prepared = await prepareLabRepo(repoDir, git)
@@ -140,6 +144,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   secrets.clerk.push(...clerked.secrets)
   secrets.clerkFrom = clerked.from
   return {
-    kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, signInServices, prepared, vendors, clerk, clerked,
+    kind: 'written', repoDir, composePath, shown, project, naming, git, signInFile, supabase, signInServices, prepared, vendors, clerk,
+    clerked,
   }
 }

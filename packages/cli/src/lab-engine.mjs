@@ -5,10 +5,15 @@ import { basename, join } from 'node:path'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
 import { resolveStackConfig, runCompose, runStackDocker } from './stack-engine.mjs'
+import { assertNever } from './util.mjs'
 
 /**
  * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
  * @typedef {(name: string, data: unknown) => Promise<any>} LabRpc
+ * @typedef {'plain' | 'secure'} AddressForm the names Kovo opens a lab's services at: `plain`, one label (`shop-0123abcd-web`), or
+ *   `secure`, one that browsers take for a secure address over plain HTTP (`web.shop-0123abcd.localhost`), for a lab whose
+ *   `.kovo/lab.json` has `"secureAddress": true`
+ * @typedef {{ project: string, form: AddressForm }} LabNaming all that a lab's addresses are made of, beside service and port
  */
 
 export { LAB_PROJECT_PREFIX }
@@ -166,21 +171,65 @@ export function labHostEnv(env) {
   return out
 }
 
-/**
- * Hostname the Kovo server uses for a lab service: `<lab-slug>-<service>`, unique per lab so two labs with a `web`
- * service never collide on the Kovo container, and a valid DNS label (hashed when it would exceed 63 chars).
- * @param {string} project lab compose project (`labProjectName`) @param {string} service
- */
-export function labAlias(project, service) {
-  const svc =
-    service
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '') || 'svc'
-  const full = `${project.slice(LAB_PROJECT_PREFIX.length)}-${svc}`
+/** `<app folder>-<8 hex digits>`: what every name of a lab has in it. @param {string} project */
+const labSlug = project => project.slice(LAB_PROJECT_PREFIX.length)
+
+/** A service's name as a host name may have it. @param {string} service */
+const serviceLabel = service =>
+  service
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'svc'
+
+/** A valid DNS label: hashed when it would exceed 63 chars. @param {string} full @param {string} project @param {string} service */
+function fittingLabel(full, project, service) {
   if (full.length <= HOSTNAME_MAX) return full
   const tag = createHash('sha256').update(`${project}\0${service}`).digest('hex').slice(0, 8)
   return `${full.slice(0, HOSTNAME_MAX - tag.length - 1).replace(/-+$/, '')}-${tag}`
+}
+
+/**
+ * Hostname the Kovo server uses for a lab service: `<lab-slug>-<service>`, unique per lab so two labs with a `web`
+ * service never collide on the Kovo container.
+ * @param {string} project lab compose project (`labProjectName`) @param {string} service
+ */
+export const labAlias = (project, service) => fittingLabel(`${labSlug(project)}-${serviceLabel(service)}`, project, service)
+
+/**
+ * Every name Kovo gives a service on the lab's networks. The last is the one its addresses have ({@link labHost}).
+ * @param {LabNaming} naming @param {string} service @returns {string[]}
+ */
+export function labHosts({ project, form }, service) {
+  const alias = labAlias(project, service)
+  switch (form) {
+    case 'plain':
+      return [alias]
+    case 'secure':
+      return [alias, `${fittingLabel(serviceLabel(service), project, service)}.${labSlug(project)}.localhost`]
+    default:
+      return assertNever(form, 'form of a lab address')
+  }
+}
+
+/** The name in the addresses of a service. @param {LabNaming} naming @param {string} service @returns {string} */
+export const labHost = (naming, service) => /** @type {string} */ (labHosts(naming, service).at(-1))
+
+/** The `<app folder>-<8 hex digits>` in a secure name; the Kovo server reads it the same way (`secureLabAppOf`). @param {string} host */
+export const secureLabOf = host => /^[a-z0-9-]+\.([a-z0-9-]+-[0-9a-f]{8})\.localhost$/.exec(host)?.[1] ?? null
+
+const hostOf = (/** @type {string} */ origin) => (URL.canParse(origin) ? new URL(origin).hostname : '')
+
+/** The form of the address a lab was started with, whatever `.kovo/lab.json` says by now. @param {string} origin @returns {AddressForm} */
+export const addressFormOf = origin => (secureLabOf(hostOf(origin)) === null ? 'plain' : 'secure')
+
+/** Whether a host has the form of a name that only this lab has. @param {string} project @param {string} host */
+export const isOwnLabHost = (project, host) => host.startsWith(`${labSlug(project)}-`) || secureLabOf(host) === labSlug(project)
+
+/** Whether two addresses are of one lab, one of them from while it had the other form. @param {string} one @param {string} other */
+export function isOtherForm(one, other) {
+  const [a, b] = [hostOf(one), hostOf(other)]
+  const [ofA, ofB] = [secureLabOf(a), secureLabOf(b)]
+  return ofA === null ? ofB !== null && a.startsWith(`${ofB}-`) : ofB === null && b.startsWith(`${ofA}-`)
 }
 
 /**

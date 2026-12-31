@@ -108,6 +108,10 @@ before the `@`. Kovo does not guess a tenant or privilege from `roles` or `appMe
 again after a fix or a new account: it adds only what is missing and leaves every other account as it is. To change one, remove it
 first. Then test them all with the command in `remediation`.
 
+**After `secureAddress` in `.kovo/lab.json` was turned on or off** the lab has another project, without the accounts. Run the command that
+the boot names (`kovo persona add --all-lab-accounts`), with `--login-url` at the new `data.origin`, and add every other account again.
+Turned back, the lab has its old project and the accounts in it.
+
 ## Check what the project already has
 
 ```sh

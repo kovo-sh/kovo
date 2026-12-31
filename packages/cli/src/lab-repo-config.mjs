@@ -53,6 +53,7 @@ import { readWrittenJson } from './written-json.mjs'
  *   | { kind: 'refused', fixBy: 'compose_file' | 'this_computer', hint: string }} LabRepoPreflight
  * @typedef {{ kind: 'manifest', externalServices: ExternalService[], buildHosts: RecordedBuildHosts, notCovered: NotCovered[] }
  *   | { kind: 'invalid', reason: string }} LabManifest
+ * @typedef {{ kind: 'form', form: import('./lab-engine.mjs').AddressForm } | { kind: 'invalid', reason: string }} AddressSetting
  */
 
 /** Committed lab config dir, repo-relative POSIX. */
@@ -293,6 +294,8 @@ export function readLabManifest(repo) {
   if (read.kind === 'invalid') return read
   const parsed = read.value
   const invalid = why => ({ kind: 'invalid', reason: `${LAB_MANIFEST} ${why}. Fix it, then retry.` })
+  const address = addressFormIn(parsed)
+  if (address.kind === 'invalid') return address
   const list = parsed.externalServices ?? []
   if (!Array.isArray(list)) return invalid('needs `externalServices` to be an array')
   /** @type {ExternalService[]} */
@@ -326,6 +329,19 @@ export function readLabManifest(repo) {
     if (!isHostName(host)) return invalid(`buildHosts[${i}] must be a bare host name such as downloads.example.com`)
   const recorded = [...new Set(hosts.map(h => h.toLowerCase()))].sort()
   return { kind: 'manifest', externalServices, buildHosts: { kind: 'recorded', hosts: recorded }, notCovered }
+}
+
+/** @param {Record<string, any>} manifest @returns {AddressSetting} */
+function addressFormIn({ secureAddress = false }) {
+  if (typeof secureAddress !== 'boolean')
+    return { kind: 'invalid', reason: `${LAB_MANIFEST} needs \`secureAddress\` to be true or false. Fix it, then retry.` }
+  return { kind: 'form', form: secureAddress ? 'secure' : 'plain' }
+}
+
+/** The form of the lab's addresses that `.kovo/lab.json` asks for. @param {string} repo @returns {AddressSetting} */
+export function readAddressForm(repo) {
+  const read = readManifestObject(repo)
+  return read.kind === 'invalid' ? read : addressFormIn(read.value)
 }
 
 /**
