@@ -313,7 +313,7 @@ export function openRoundSandbox(
   // a watchdog-bounded trampoline compiled before any script ran, so the script function is never bound, read or
   // awaited on the host stack (`Function.prototype.bind` alone reads a script `length` / `name` getter). A realm object
   // result crosses host promise resolution boxed (`realmCallValue`): its `then` is never read outside the watchdog; it is
-  // unboxed only where it goes back to the script (a callback argument, a bridge result).
+  // unboxed only where it goes back to the script (a callback argument here, a bridge result in the realm membrane).
   const callScript = (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) =>
     scope.call(fn, args.map(unboxRealmValue)).then(realmCallValue)
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
@@ -706,10 +706,7 @@ export function openRoundSandbox(
         plane: chainPlaneBindPortsOf(core, state),
       }),
     // P5C: `kovo.fork` runs the callback's hops on a lab fork of the booted target (a proof round's own auto-fork).
-    fork: (fn: unknown) =>
-      callGate(async () =>
-        unboxRealmValue(await runInFork(core, state, fn, f => callScript(f, []))),
-      ),
+    fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     settle: roundSettleApi({
       core,
       state,
