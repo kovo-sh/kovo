@@ -12,12 +12,12 @@ import { bodyParamLocationOfMediaType } from '../../core/http/body-media-locatio
 import type { PathReading } from '../../core/url/lead-operation-key.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { MULTIPLEXED_OP_ID_PROTOCOLS, splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import type { Store } from '../../store.ts'
+import type { StorePart } from '../../store.ts'
 import type { Phase0TruncationRecord, SurfaceDelta } from '../spi.ts'
 import { extractCodeRoutesDelta, repoRelativeCodeLocation } from './code-routes.ts'
 import { upsertSurfaceParam } from './phase0/surface-classifier.ts'
 
-type Phase0SurfaceStore = Pick<Store, 'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
+type Phase0SurfaceStore = StorePart<'upsertEndpoint' | 'upsertEndpointParam' | 'event'>
 
 export interface Phase0SurfaceFinalizeInput {
   readonly runId: string

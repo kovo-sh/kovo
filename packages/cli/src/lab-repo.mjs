@@ -2,12 +2,13 @@
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { appFolders, knownFolder, namedFolder } from './app-folder.mjs'
+import { appFolderHere } from './app-pick.mjs'
 import { labFileOf, unusualLabFile } from './lab-state.mjs'
 import { kovoCommand, userShellQuote } from './user-command.mjs'
 import { CliError } from './util.mjs'
 
 /**
- * Where the repo came from: `flag` = `--repo`; `cwd` = the current folder (it has `.kovo/lab.json`, git or not) or the
+ * Where the repo came from: `flag` = `--repo`; `cwd` = the current folder (it has a lab, git or not) or the
  * git repo holding it (it has a `.kovo/` lab, or setup chose no local app); `setup_app` = the app `kovo setup`
  * selected. `platform` shapes the quoting of `--repo` in remediation commands for the user's shell (PowerShell on
  * Windows). `otherHere`: the same command without `--repo`, run in the current folder, acts on another repo. `labFile`: the lab file
@@ -19,7 +20,7 @@ import { CliError } from './util.mjs'
 
 /**
  * One rule for every lab-scoped command: explicit `--repo` wins; else the current folder when it has
- * `.kovo/lab.json` (a plain folder without git too); else the cwd's git repo when it has a `.kovo/` lab; else the
+ * `.kovo/lab.compose.yml` or `.kovo/lab.json` (a plain folder without git too); else the cwd's git repo when it has a `.kovo/` lab; else the
  * setup-selected app; else the cwd's git repo (a first boot before setup picked an app).
  * The repo is the path Kovo knows the folder by (`knownFolder`).
  * @param {{ cwd: string, platform: string }} ctx @param {string} home @param {{ repo?: string }} flags
@@ -42,8 +43,7 @@ export async function findLabRepo(ctx, home, flags, deps, state) {
   const found = (kind, repo, passedOver = null) =>
     ({ kind, repo, selectedRepo, platform, otherHere: false, labFile: labFileToName(home, repo), passedOver })
   const cwd = resolve(ctx.cwd)
-  if (existsSync(join(cwd, '.kovo', 'lab.json'))) return found('cwd', known(cwd))
-  const top = await deps.gitTopLevel(ctx)
+  const top = await appFolderHere(ctx, deps.gitTopLevel)
   const cwdRepo = top === null ? null : known(top)
   if (cwdRepo !== null && existsSync(join(cwdRepo, '.kovo'))) return found('cwd', cwdRepo)
   if (selectedRepo !== null) {

@@ -107,13 +107,15 @@ gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
 
 - **One action per release:** when the run pauses for the `release-candidate` or `release` environment (`status == "waiting"` or non-empty `pending_deployments`), post this card in `@release-manager`. It is the only card the user sees for that release, carries the version choice, and is never `recommended` ([`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) item 1). Never approve the run yourself.
   ```xml
-  <pino-action tag="RELEASE-<ver>" question="Approve release <ver>?" context="Nothing is tagged or published until you approve on GitHub.">
-    <evidence>
-      Commit: <TARGET_SHA> (<n> behind tip) · checks passed: <list>
-      Ships: <what changed, 3 lines at most>
-      After approval: <images, npm, whether :latest moves>
-      Lean: take a — <one-line reason>
-    </evidence>
+  <pino-context for="RELEASE-<ver>" title="Release <ver> waits for your approval on GitHub">
+  Nothing is tagged or published until you approve on GitHub.
+
+  - **Commit:** <TARGET_SHA> (<n> behind tip); checks passed: <list>
+  - **Ships:** <what changed, 3 lines at most>
+  - **After approval:** <images, npm, whether :latest moves>
+  - Lean: take a — <one-line reason>
+  </pino-context>
+  <pino-action tag="RELEASE-<ver>" question="Approve release <ver>?" signoff="a publishes a release" rule="human-only-decisions.md#1">
     <option key="a" title="Approve <ver> on GitHub" lean="take" kind="link" url="https://github.com/kovo-sh/kovo/actions/runs/<RUN_ID>">Opens the run; approve the <release-candidate|release> environment there.</option>
     <option key="b" title="Stop, or use another version" lean="hold">Cancels this run; name a version to start a new one.</option>
   </pino-action>

@@ -9,7 +9,7 @@
  * `kovo.sqlite`; graded harnesses assert `readFocusEndpointsIntake(...).length === 0`. A run without the flag writes
  * no event and its Root brief is byte-identical to an unfocused one.
  */
-import type { Store } from '../store.ts'
+import type { StorePart } from '../store.ts'
 
 export const FOCUS_ENDPOINTS_INTAKE_EVENT = 'run.focus_endpoints_intake'
 
@@ -35,7 +35,7 @@ export function normalizeFocusEndpoints(values: readonly string[]): readonly str
 
 /** Durably stamp the run's focused endpoints (`scoredBenchmarkEligible: false`); no event when none were given. */
 export function stampFocusEndpointsIntake(
-  storage: Pick<Store, 'event'>,
+  storage: StorePart<'event'>,
   runId: string,
   focusEndpoints: readonly string[],
 ): void {
@@ -50,7 +50,7 @@ export function stampFocusEndpointsIntake(
 
 /** The run's stamped focused endpoints (`[]` when unfocused); a malformed stamp throws (fail closed). */
 export function readFocusEndpointsIntake(
-  storage: Pick<Store, 'client'>,
+  storage: StorePart<'client'>,
   runId: string,
 ): readonly string[] {
   const row = storage.client

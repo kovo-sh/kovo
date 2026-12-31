@@ -112,6 +112,7 @@ export function makeRun(t: TestContext, app = 'app-a') {
           ...{ persona_handle: persona, status, media_type: 'application/json' },
           ...{ req_headers: '{"content-type":"application/json"}', resp_headers: '{}' },
           ...{ body_preview: '', body_sha256: 'x', duration_ms: 7, created_at: (clock += 1000) },
+          extent: 'whole',
           worker_id: own.worker === undefined ? session : `${session}::w:${own.worker}`,
           credential_fingerprint: own.fingerprint ?? null,
           req_body_artifact_id: own.body === undefined ? null : blob(own.body),

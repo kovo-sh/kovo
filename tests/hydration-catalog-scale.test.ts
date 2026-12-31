@@ -101,6 +101,7 @@ test('stored-exchange backfill requests the 600-row budget and fans out per orig
       bodyPreview: '{}',
       bodyArtifactId: 'blob-obj',
       bodySha256: createHash('sha256').update('{}').digest('hex'),
+      extent: 'whole',
       createdAt: i * 2 + o,
     })),
   )

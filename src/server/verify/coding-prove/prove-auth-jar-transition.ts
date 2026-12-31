@@ -337,6 +337,92 @@ function assertHostCustodiedJarInit(init: unknown, call: NormalizedUserFetchCall
   }
 }
 
+/** A fresh signed-out jar `jarId` on the round's ledger, released with it. */
+function addJar(
+  core: ProveHostCore,
+  state: RoundState,
+  ledger: RoundAuthJarLedger,
+  jarId: string,
+  bearer: JarBearer,
+): JarRecord {
+  ledger.nextId += 1
+  const sessionKey = `${state.session}:auth-jar:${jarId}`
+  const record: JarRecord = {
+    jarId,
+    sessionKey,
+    exchangeIds: [],
+    answered: [],
+    vaultSecretExchangeIds: new Set(),
+    bearer,
+    account: new JarAccountCustody(core, state, sessionKey, () =>
+      bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
+    ),
+    tail: Promise.resolve(),
+  }
+  ledger.jars.set(jarId, record)
+  return record
+}
+
+/** Send one hop of `record`, recorded on `on`: a hop of the jar's own round (`owner`) also joins the jar's custody. */
+async function sendJarHop(
+  core: ProveHostCore,
+  on: RoundState,
+  owner: RoundState,
+  ledger: RoundAuthJarLedger,
+  record: JarRecord,
+  req: ProveHttpRequest,
+): Promise<RecordedProveExchange> {
+  const { bearer } = record
+  const prepared = await prepareJarExchange(core, on, owner, record.jarId, record.account, req)
+  const recorded = await dispatchPreparedExchange(core, on, {
+    ...prepared,
+    jarBearer: hopBearerOf(record, prepared),
+    sessionKey: record.sessionKey,
+    disableAutoReauth: true,
+  })
+  record.answered.push(recorded)
+  if (on !== owner) return recorded
+  record.exchangeIds.push(recorded.exchangeId)
+  if (prepared.secrets.kind === 'carried') record.vaultSecretExchangeIds.add(recorded.exchangeId)
+  ledger.byExchangeId.set(recorded.exchangeId, record)
+  if (bearer.kind === 'declared')
+    bearer.custody.settle(core, owner.session, recorded.exchangeId, prepared)
+  const { resolvedHeaders, resolvedBody } = prepared
+  record.account.settle({
+    exchange: recorded,
+    personaSecret: carriesPersonaSecret(roundSecretCustodyOf(owner), [
+      ...Object.values(resolvedHeaders).map(String),
+      resolvedBody ?? '',
+    ]),
+    bearer: bearerOutcomeOf(record, recorded.exchangeId),
+  })
+  return recorded
+}
+
+/**
+ * The host's own fresh jar for replaying the login `sourceId` a script jar sent: signed out, and reading its bearer (if
+ * any) at the same response leaf. Returns the jar's send, one hop at a time (`null`: no jar of the round sent `sourceId`).
+ */
+export function openHostReplayJar(
+  core: ProveHostCore,
+  state: RoundState,
+  sourceId: string,
+): ((req: ProveHttpRequest) => Promise<RecordedProveExchange>) | null {
+  const ledger = ROUND_AUTH_JARS.get(state)
+  const source = ledger?.byExchangeId.get(sourceId)
+  if (ledger === undefined || source === undefined) return null
+  const jarId = `jar-${ledger.nextId + 1}`
+  const bearer: JarBearer =
+    source.bearer.kind === 'declared'
+      ? {
+          kind: 'declared',
+          custody: new JarBearerCustody(jarId, source.bearer.custody.credentialPath),
+        }
+      : source.bearer
+  const record = addJar(core, state, ledger, jarId, bearer)
+  return req => inJarOrder(record, () => sendJarHop(core, state, state, ledger, record, req))
+}
+
 /** Open the round's `kovo.jar()` factory, wired into the round's isolated broker jars and deterministic teardown. */
 export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[]) => SandboxAuthJar {
   const { core, state, scriptFile, normalizeScoped, frameAt, gate, cleanupWarnings } = deps
@@ -372,21 +458,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             jarMisuse,
           )
         : null
-    ledger.nextId += 1
-    const sessionKey = `${state.session}:auth-jar:${jarId}`
-    const record: JarRecord = {
-      jarId,
-      sessionKey,
-      exchangeIds: [],
-      answered: [],
-      vaultSecretExchangeIds: new Set(),
-      bearer,
-      account: new JarAccountCustody(core, state, sessionKey, () =>
-        bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
-      ),
-      tail: Promise.resolve(),
-    }
-    ledger.jars.set(jarId, record)
+    const record = addJar(core, state, ledger, jarId, bearer)
     core.onCounter?.('coding_prove.auth_jar.opened')
     if (mintOrigin !== null && bearer.kind === 'declared') {
       const { provenance } = bearer.custody
@@ -409,39 +481,14 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
           : state
         const send = async (req: ProveHttpRequest) => {
-          const prepared = await prepareJarExchange(core, on, state, jarId, record.account, req)
-          const recorded = await dispatchPreparedExchange(core, on, {
-            ...prepared,
-            jarBearer: hopBearerOf(record, prepared),
-            sessionKey: record.sessionKey,
-            disableAutoReauth: true,
-          })
-          record.answered.push(recorded)
-          if (cleanup) {
-            if (recorded.status < 200 || recorded.status > 299) {
-              cleanupWarnings.push({
-                kind: 'non_2xx',
-                round: state.round,
-                method: recorded.method,
-                path: scrubMintedSecretsFromBody(recorded.path, state),
-                status: recorded.status,
-              })
-            }
-          } else {
-            record.exchangeIds.push(recorded.exchangeId)
-            if (prepared.secrets.kind === 'carried')
-              record.vaultSecretExchangeIds.add(recorded.exchangeId)
-            ledger.byExchangeId.set(recorded.exchangeId, record)
-            if (bearer.kind === 'declared')
-              bearer.custody.settle(core, state.session, recorded.exchangeId, prepared)
-            const { resolvedHeaders, resolvedBody } = prepared
-            record.account.settle({
-              exchange: recorded,
-              personaSecret: carriesPersonaSecret(roundSecretCustodyOf(state), [
-                ...Object.values(resolvedHeaders).map(String),
-                resolvedBody ?? '',
-              ]),
-              bearer: bearerOutcomeOf(record, recorded.exchangeId),
+          const recorded = await sendJarHop(core, on, state, ledger, record, req)
+          if (cleanup && (recorded.status < 200 || recorded.status > 299)) {
+            cleanupWarnings.push({
+              kind: 'non_2xx',
+              round: state.round,
+              method: recorded.method,
+              path: scrubMintedSecretsFromBody(recorded.path, state),
+              status: recorded.status,
             })
           }
           return { recorded, res: framed(recorded) }

@@ -8,11 +8,11 @@
  * store mints its own workspace id exactly like a fresh one. Parity (`PRAGMA user_version` + full `sqlite_master`
  * dump) with `new Store(freshDir)` is pinned by `tests/git-and-store-fixture-templates.test.ts`.
  */
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { Store, type StoreOptions } from '../../src/server/store.ts'
+import { storeScratchDir } from './store-scratch-root.ts'
 
 /** Store options a primed open supports: FTS mode / sizing shape the schema, so those keep the fresh path. */
 export type PrimedStoreOptions = Omit<
@@ -44,7 +44,8 @@ export function readUserVersion(db: DatabaseSync): number {
 /** Build (once per process) and return the path of the pre-migrated, workspace-free template database. */
 export function primedStoreTemplatePath(): string {
   if (template !== null && existsSync(template.path)) return template.path
-  const dir = mkdtempSync(join(tmpdir(), `kovo-store-tpl-${process.pid}-`))
+  // RAM-backed: a fresh `Store` syncs every migration, ~130 ms there against 450-820 ms on a loaded disk.
+  const dir = storeScratchDir('kovo-store-tpl-')
   if (template === null) process.once('exit', removeTemplate)
   else removeTemplate()
   const dataDir = join(dir, 'data')

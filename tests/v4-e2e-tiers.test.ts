@@ -2074,6 +2074,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
         reqHeaders: ex.reqHeaders,
         respHeaders: ex.respHeaders,
         body: ex.body,
+        extent: 'whole',
         durationMs: ex.durationMs,
       })
     })

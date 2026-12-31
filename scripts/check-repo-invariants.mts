@@ -8,7 +8,8 @@
  * switch registry) exporting `invariant: RepoInvariant`. This runner loads them all and checks them over ONE
  * shared `RepoInvariantContext`: each top-level root is walked once, each file read once and parsed at most once
  * (`typescript-v6`, which `scripts/run-static-checks.ts` memoizes across every static check of its run), and the
- * resolver config, layer map and move ledger are loaded once.
+ * resolver config, layer map and move ledger are loaded once. A rule about what a change ADDS compares with
+ * `ctx.base()`, the gate's base tree (`scripts/lib/gate-base-tree.mts`), read once for all rules.
  *
  * A rule returns violation messages; a throw is a violation too (fail closed), as is a discovery that finds no
  * rule or a module without a well-formed `invariant` export. Every rule carries its own negative control
@@ -25,6 +26,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { createLayerResolver } from './check-layer-boundaries.ts'
+import { type BaseTreeLoad, loadBaseTree } from './lib/gate-base-tree.mts'
 import { DEFAULT_LAYER_MAP, loadLayerMap, type LayerMap } from './lib/layer-map.ts'
 import {
   loadRepoMoveLedger,
@@ -44,6 +46,8 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 export const INVARIANTS_DIR = fileURLToPath(new URL('./static-invariants/', import.meta.url))
 /** Directory names no walk descends into (dependency trees and VCS metadata are never repo source). */
 const UNWALKED_DIRS: ReadonlySet<string> = new Set(['node_modules', '.git'])
+/** The files `ctx.base()` compares. */
+const CODE_FILE = /\.[cm]?[jt]sx?$/
 
 /** A repo tree written file by file (repo-relative posix path -> text): a rule's negative-control fixture. */
 export type FixtureFiles = Readonly<Record<string, string>>
@@ -69,7 +73,17 @@ export interface RepoInvariantContext {
   /** Import edges of `rel` resolved against the tree's tsconfig paths. */
   imports(rel: string): readonly ResolvedImportEdge[]
   layers(): LayerView
+  /**
+   * The gate's base tree over every code file of the repo ({@link CODE_FILE}). `no_base` means the base cannot be read,
+   * never that nothing changed: a rule that needs it must report that it could not judge.
+   */
+  base(): BaseTreeLoad
 }
+
+/** Where `ctx.base()` comes from: the checkout's git history, or a fixture's base given as files. */
+export type BaseSource =
+  | { readonly kind: 'git' }
+  | { readonly kind: 'files'; readonly files: FixtureFiles }
 
 export interface RepoInvariant {
   /** Stable id: the module basename. */
@@ -78,8 +92,15 @@ export interface RepoInvariant {
   readonly description: string
   /** Violation messages (empty = holds). */
   check(ctx: RepoInvariantContext): readonly string[]
-  /** Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/static-invariants-runner.test.ts`). */
-  readonly fixtures: { readonly clean: FixtureFiles; readonly violating: FixtureFiles }
+  /**
+   * Negative control: `violating` must yield >= 1 violation, `clean` none (`tests/static-invariants-runner.test.ts`).
+   * `base` is the base tree both are compared with; without it every file is new.
+   */
+  readonly fixtures: {
+    readonly clean: FixtureFiles
+    readonly violating: FixtureFiles
+    readonly base?: FixtureFiles
+  }
 }
 
 export interface RuleResult {
@@ -100,7 +121,10 @@ function once<T>(make: () => T): () => T {
   return () => (value ??= { v: make() }).v
 }
 
-export function createRepoContext(rootDir: string): RepoInvariantContext {
+export function createRepoContext(
+  rootDir: string,
+  baseSource: BaseSource = { kind: 'git' },
+): RepoInvariantContext {
   const root = resolve(rootDir)
   const texts = new Map<string, string>()
   const parsed = new Map<string, ts.SourceFile>()
@@ -148,6 +172,20 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
     return sf
   }
 
+  const now = (rel: string): string | null =>
+    statSync(join(root, rel), { throwIfNoEntry: false })?.isFile() ? read(rel) : null
+  const base = once((): BaseTreeLoad => {
+    if (baseSource.kind === 'git')
+      return loadBaseTree({
+        ...{ cwd: root, dir: '.', env: process.env, now },
+        keep: file => CODE_FILE.test(file),
+      })
+    const files = Object.entries(baseSource.files)
+    const old = new Map(files.filter(([rel, text]) => now(rel) !== text))
+    const paths = new Set(files.map(([rel]) => rel))
+    return { kind: 'ok', base: { commit: 'fixture', why: 'fixture base files', paths, old } }
+  })
+
   return {
     root,
     read,
@@ -168,6 +206,7 @@ export function createRepoContext(rootDir: string): RepoInvariantContext {
       return out
     },
     layers,
+    base,
   }
 }
 

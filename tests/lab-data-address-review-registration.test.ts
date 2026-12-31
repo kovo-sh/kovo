@@ -282,7 +282,7 @@ describe('what is said of it', () => {
     for (const reqHeaders of records) {
       const { id } = store().recordExchange({
         ...{ runId, assignmentId: worker.id, scopeRevision: 1, origin, finalOrigin: origin },
-        ...{ redirectOrigins: [], method: 'GET', pathAndQuery: path, status: 200 },
+        ...{ redirectOrigins: [], method: 'GET', pathAndQuery: path, status: 200, extent: 'whole' },
         ...{ personaHandle: 'ada', mediaType: 'application/json', body: '{}', durationMs: 1 },
         ...{ reqHeaders, respHeaders: {}, secrets: [] },
       })

@@ -300,7 +300,7 @@ async function restoreAndReport(ctx, input) {
   if (clerk.kind === 'failed') return refused(clerk.reason)
   const reports = [
     ...vendors.vendors, LAB_MAIL_REPORT, ...signInReports(signIn), ...supabaseReports(supabase),
-    ...serviceReports(signInServices, signInRoutes(signIn), supabase.kind === 'on' ? 'supabase' : 'none'),
+    ...serviceReports(signInServices, signInRoutes(signIn), recordedNaming(input).form, supabase.kind === 'on' ? 'supabase' : 'none'),
     ...notCoveredReports(manifest.notCovered),
   ]
   const clerked = labClerkWiring(clerk, reports, manifest.externalServices)

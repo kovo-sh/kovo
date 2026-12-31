@@ -168,8 +168,9 @@ npm install -g @kovo-sh/cli@<X.Y.Z> && kovo upgrade     # when you installed it 
 kovo uninstall && npx @kovo-sh/cli@<X.Y.Z> setup        # when Kovo is in ~/.kovo/cli (your data is kept)
 ```
 
-If the newer Kovo changed the format of the database, the older server refuses to open it and does not start. Your
-data stays as it is: upgrade again to use it.
+If the newer Kovo changed the form of the database, an older server refuses to open it. Run `kovo upgrade --back` first:
+Kovo saved a copy before it changed the database, and this puts the copy back and names the line that installs the
+version before. What you did in Kovo since the update is not in the copy.
 
 In text mode, `kovo doctor` and `kovo status` print a one-line hint when a newer release exists. The
 check is one anonymous GitHub API request with a 1.5 s limit. It never changes the exit code and

@@ -24,6 +24,7 @@ import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { evaluateReadOnlyPrivilegedGuard } from '../src/server/core/scope/policy.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -102,7 +103,7 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
       session: { headerType: 'cookie', value: `sid=${first}`, adapterUsed: 'json' },
     },
   }
-  const events: string[] = []
+  const { store, events } = realRunStore(fn => t.after(fn), { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     canRead: o => apps.some(a => a.origin === o),
     audit: () => undefined,
@@ -125,10 +126,7 @@ function lab(t: TestContext, apps: readonly App[], relogin: Relogin) {
   const gate = { mint: async (_origin: string): Promise<void> => {} }
   const broker = new SealedRunBroker({
     transportConfig: { http2: false },
-    storage: {
-      insertSecondOrderCanary: () => assert.fail('no canary'),
-      event: (_run, kind) => void events.push(kind),
-    },
+    storage: store,
     ...(relogin === 'none' ? {} : { reauth }),
     // Each isolated login is per origin: its credential is valid (and may be sent) only there.
     mintIsolatedSession: async ({ origin }) => {
@@ -306,7 +304,7 @@ describe('A8-04: only the vault credential can end the persona session', () => {
       const real = await h.send(a, '/api/me')
       assert.deepEqual([real.status, real.evidenceInvalid], [200, undefined])
       assert.deepEqual(h.endRoutes(), [])
-      assert.ok(!h.events.includes('broker.persona_auth.degraded'))
+      assert.ok(h.events('broker.persona_auth.degraded').length === 0)
     })
 })
 

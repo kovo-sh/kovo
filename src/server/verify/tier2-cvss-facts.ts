@@ -51,6 +51,25 @@ function actorTierOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2Cvss
     : 'low_privilege'
 }
 
+/** `handle` belongs to another tenant than the prober's (`sealedTenant`, else its persona row's). */
+function isOfForeignTenant(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  handle: string,
+  sealedTenant: string | null,
+): boolean {
+  const row = snapshot.personas.find(p => p.handle === handle)
+  const owner = {
+    actorPersona: handle,
+    actorTenant: sealedTenant ?? row?.tenantRef ?? null,
+    actorRole: row?.role ?? null,
+  }
+  const claim = { sameTenantPeer: 'not_claimed' } as const
+  const hierarchy = hydrateKisTenantHierarchy(snapshot.claims)
+  const prober = actorOf(snapshot, probe)
+  return assessTenantBoundaryRelation(owner, prober, claim, hierarchy).kind === 'cross_tenant'
+}
+
 /**
  * `f` was served a host mint its request never sent and that only principals of other tenants than the prober's hold. A
  * tenant above the owner's, or one the host never named, is no crossing.
@@ -62,19 +81,9 @@ function showsForeignTenantMint(
 ): boolean {
   const shown = responseLeavesOf(f)
   if (shown.kind !== 'json' && shown.kind !== 'markup') return false
-  const prober = actorOf(snapshot, probe)
-  const hierarchy = hydrateKisTenantHierarchy(snapshot.claims)
   const sent = requestTextOf(f)
-  const isForeign = ({ ownerPersona, ownerTenant }: (typeof snapshot.canaries)[number]) => {
-    const row = snapshot.personas.find(p => p.handle === ownerPersona)
-    const owner = {
-      actorPersona: ownerPersona,
-      actorTenant: ownerTenant ?? row?.tenantRef ?? null,
-      actorRole: row?.role ?? null,
-    }
-    const claim = { sameTenantPeer: 'not_claimed' } as const
-    return assessTenantBoundaryRelation(owner, prober, claim, hierarchy).kind === 'cross_tenant'
-  }
+  const isForeign = ({ ownerPersona, ownerTenant }: (typeof snapshot.canaries)[number]) =>
+    isOfForeignTenant(snapshot, probe, ownerPersona, ownerTenant ?? null)
   return [...Map.groupBy(snapshot.canaries, c => c.value)].some(
     ([mint, holders]) =>
       mint !== '' &&
@@ -95,6 +104,8 @@ function isCrossTenant(
       return showsForeignTenantMint(snapshot, probe, probe)
     case 'state_delta':
       return firstDeltaOf(snapshot, probe, f => showsForeignTenantMint(snapshot, probe, f)) !== null
+    case 'credential_takeover':
+      return isOfForeignTenant(snapshot, probe, effect.targetPersona, null)
     case 'authority_gain':
     case 'stored_sink_execution':
       return false

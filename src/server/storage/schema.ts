@@ -25,6 +25,7 @@ import type {
   VerificationTier,
 } from '../../domain.ts'
 import type { DeclarativeReplaySpec } from '../../replay-spec.ts'
+import type { ResponseExtent } from '../core/http/sealed-stored-body.ts'
 import type { SecretMatch } from '../redact.ts'
 import { brokerExchangeAttributionColumns } from './broker-exchange-attribution.ts'
 import { assignments, projects, runs } from './schema-control-plane.ts'
@@ -117,6 +118,8 @@ export const brokerExchanges = sqliteTable('broker_exchanges', {
   credentialFingerprint: text('credential_fingerprint'),
   ...brokerExchangeAttributionColumns(), // C47 wireSeq + worker / auth-generation attribution
   bodySha256: text('body_sha256').notNull(),
+  /** Whether the host kept the whole response; no default, so every insert says it. Rows from before v17: `unrecorded`. */
+  extent: text('extent').$type<ResponseExtent>().notNull(),
   /** Redacted structural evidence from the pre-scrub response (fingerprints only). */
   secretMatches: text('secret_matches', { mode: 'json' }).$type<SecretMatch[]>().default([]).notNull(),
   durationMs: integer('duration_ms').notNull(),

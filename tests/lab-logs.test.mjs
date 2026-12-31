@@ -5,6 +5,7 @@
  *   - every value of `.kovo/.env` is replaced, also URL-, HTML- and JSON-escaped and as the lines of a PEM key;
  *   - nothing of what Kovo puts into every lab, or of another lab, is ever asked for;
  *   - Kovo's Firebase sign-in service and its Supabase are read only when they are asked for by name;
+ *   - of `kovo-ext` only the requests its stand-ins refused are shown, and no value in their paths;
  *   - one service, `--tail` and `--since` reach the engine; a wrong one is a usage error that says what to pass.
  */
 import assert from 'node:assert/strict'
@@ -12,6 +13,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { auth0Refusal } from '../src/server/runtime/lab/lab-idp-auth0.ts'
 import { harness } from './helpers/cli-setup-harness.ts'
 
 const SRC = join(resolve(import.meta.dirname, '..'), 'packages', 'cli', 'src')
@@ -230,8 +232,8 @@ test('one service, --tail and --since', async t => {
 test('a wrong service or range is a usage error, and nothing is read', async t => {
   const { calls, run } = world(t, '', {})
   for (const [flags, says] of [
-    [['api'], /no service "api"\. Its services: db, web\./],
-    [['kovo-ext'], /no service "kovo-ext"/],
+    [['api'], /no service "api"\. Its services: db, kovo-ext, web\./],
+    [['kovo-egress'], /no service "kovo-egress"/],
     [['--tail', '0'], /--tail must be a number of lines/],
     [['--since', '--follow'], /--since/],
     [['--since', 'yesterday'], /--since must be how long ago/],
@@ -254,7 +256,7 @@ test("Kovo's Firebase and Supabase are read by their names, and left out without
   )
   assert.match(
     data.message,
-    /lines of db, web, .* by its name: kovo-firebase, supabase-auth, supabase-migrate\./,
+    /lines of db, web, .* by its name: kovo-ext, kovo-firebase, supabase-auth, supabase-migrate\./,
   )
   assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
 
@@ -267,6 +269,31 @@ test("Kovo's Firebase and Supabase are read by their names, and left out without
       { kind: 'read', name, state: 'Up 1 minute', lines: [`${name} says`] },
     ])
   }
+})
+
+test('kovo-ext shows which calls of Auth0 the lab lacks, and nothing that names a person or a ticket', async t => {
+  const ext = (method, path, status, error) => {
+    const headers = [['content-type', 'application/json']]
+    const answer = { status, headers, body: JSON.stringify({ error }) }
+    return `kovo-ext: ${auth0Refusal({ method, path }, answer)}`
+  }
+  const log = lines(
+    [1, 'kovo-ext: saved the records of ada@app-a.test'],
+    [2, ext('GET', '/api/v2/users/auth0%7Cada/organizations', 404, 'not_found')],
+    [3, ext('GET', '/api/v2/users/ada@app-a.test', 404, 'not_found')],
+    [4, ext('POST', '/oauth/token', 400, 'invalid_grant')],
+    [5, ext('GET', '/u/reset-verify/Zk3v9QxT', 404, 'not_found')],
+  )
+  const { calls, run } = world(t, '', { 'c-ext': ok(log) })
+  const { envelope, data } = await run(['kovo-ext'])
+  assert.equal(envelope.status, 'ok')
+  assert.deepEqual(data.logs[0].lines, [
+    'Auth0 stand-in: GET /api/v2/users/<id>/organizations is not in the lab (404)',
+    'Auth0 stand-in: GET /api/v2/users/<id> is not in the lab (404)',
+    'Auth0 stand-in: POST /oauth/token refused (400 invalid_grant)',
+    'Auth0 stand-in: GET /u/reset-verify/<id> is not in the lab (404)',
+  ])
+  assert.deepEqual(readIds(calls), ['c-ext'])
 })
 
 test('a lab that is down says how to boot it, and an unreachable engine how to start it', async t => {

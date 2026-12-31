@@ -904,6 +904,7 @@ test('5: 12 concurrent workers hammer one real Store — zero SQLITE_BUSY, zero 
                 reqHeaders: { accept: 'application/json' },
                 respHeaders: { 'content-type': 'application/json' },
                 body,
+                extent: 'whole',
                 durationMs: Math.floor(rng() * 50),
               })
               exchangeIds.push(ex.id)

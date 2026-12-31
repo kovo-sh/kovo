@@ -4,7 +4,7 @@
  * propagates instead of being swallowed into `failed`.
  */
 import assert from 'node:assert/strict'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { emptyState } from '../src/server/core/kill-switch/kill-switch-state.ts'
 import type { ReauthOutcome } from '../src/server/boundary/auth/session-liveness.ts'
@@ -18,20 +18,15 @@ import {
 } from '../src/server/boundary/transport/broker-reauth-recovery.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { expiredAt } from './helpers/refresh-trigger.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.reauth-recovery.example'
 const SURFACED = 'broker.persona_reauth.failed_surfaced'
 
-function recordingSurface(): {
-  surface: PersonaReauthSurface
-  events: Array<{ kind: string; detail: unknown }>
-} {
-  const events: Array<{ kind: string; detail: unknown }> = []
-  const store = {
-    event: (_run: string | null, kind: string, _msg: string, detail?: unknown) =>
-      void events.push({ kind, detail }),
-  }
-  return { surface: { store, runKey: 'run-adt' }, events }
+function recordingSurface() {
+  const { store, events } = realRunStore(after, { runs: ['run-adt'], expectNoCanary: true })
+  const surface: PersonaReauthSurface = { store, runKey: 'run-adt' }
+  return { surface, events }
 }
 
 const killTrip = () =>
@@ -106,7 +101,7 @@ test('every typed ReauthOutcome maps onto exactly one PersonaRecoveryOutcome', a
   ]
   for (const [outcome, expected] of cases)
     assert.deepEqual(await invoke(async () => outcome, surface), expected)
-  assert.deepEqual(events, [], 'typed outcomes are never surfaced as throws')
+  assert.deepEqual(events(), [], 'typed outcomes are never surfaced as throws')
 })
 
 test('a thrown handler settles failed with its error class and surfaces exactly one event (0 silent erasures)', async () => {
@@ -116,15 +111,16 @@ test('a thrown handler settles failed with its error class and surfaces exactly 
     throw boom
   }, surface)
   assert.deepEqual(outcome, { kind: 'failed', errorClass: 'LOGIN_BROKEN' })
-  assert.equal(events.length, 1)
-  assert.equal(events[0]!.kind, SURFACED)
-  assert.deepEqual(events[0]!.detail, {
+  const stored = events()
+  assert.equal(stored.length, 1)
+  assert.equal(stored[0]!.kind, SURFACED)
+  assert.deepEqual(stored[0]!.detail, {
     persona: 'alice',
     errorClass: 'LOGIN_BROKEN',
     origin: ORIGIN,
   })
   assert.ok(
-    !JSON.stringify(events).includes('tok_abc'),
+    !JSON.stringify(stored).includes('tok_abc'),
     'the error message never reaches the event',
   )
 })
@@ -137,7 +133,7 @@ test('a KillSwitchTrippedError propagates immediately (never swallowed into fail
   )
   const { pending, cleared } = retry(async () => Promise.reject(killTrip()), surface)
   await assert.rejects(pending, KillSwitchTrippedError)
-  assert.deepEqual(events, [])
+  assert.deepEqual(events(), [])
   assert.deepEqual(cleared, [], 'a halted re-auth never clears the jar')
 })
 
@@ -155,7 +151,7 @@ test('retry path: recovered rebuilds headers; throw, no handler, and abort fail 
   assert.deepEqual(await threw.pending, { kind: 'failed', errorClass: 'TypeError' })
   assert.deepEqual(threw.cleared, [])
   assert.deepEqual(
-    events.map(e => e.kind),
+    events().map(e => e.kind),
     [SURFACED],
   )
 
@@ -185,12 +181,10 @@ test('retry path: recovered rebuilds headers; throw, no handler, and abort fail 
 })
 
 test('invalidate-and-remint surfaces a thrown re-auth instead of erasing it into reminted=false', async () => {
-  const events: Array<{ kind: string; detail: unknown }> = []
-  const storage = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: unknown) =>
-      void events.push({ kind, detail }),
-  }
+  const { store: storage, events } = realRunStore(after, {
+    runs: ['run-adt'],
+    expectNoCanary: true,
+  })
   const broker = new RequestBroker({
     storage,
     reauth: async () => {
@@ -203,7 +197,7 @@ test('invalidate-and-remint surfaces a thrown re-auth instead of erasing it into
     origin: ORIGIN,
   })
   assert.equal(out.reminted, false)
-  const surfaced = events.filter(e => e.kind === SURFACED)
+  const surfaced = events(SURFACED)
   assert.deepEqual(
     surfaced.map(e => e.detail),
     [{ persona: 'alice', errorClass: 'RangeError', origin: ORIGIN }],

@@ -22,8 +22,10 @@ import { readCanaryRelayConfig } from '../src/server/core/config/index.ts'
 import type { ExecutionContext } from '../src/server/orchestration/execution-contract.ts'
 import { startExecution } from '../src/server/orchestration/execution-run-lifecycle.ts'
 // Composition-root load (as in production): `store.ts` registers the OOB relay module that `start()` binds.
+import type { Store } from '../src/server/store.ts'
 import '../src/server/store.ts'
 import { AF_UNIX_RELAY_SOURCE } from '../src/server/storage/oob-relay-ip.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const KEY = 'KOVO_CANARY_RELAY_SOCKET'
 const RUN_ID = 'run-relay-socket-env'
@@ -68,16 +70,21 @@ interface LifecycleHarness {
   readonly lifecycle: { start(): Promise<void> }
   readonly broker: CanaryBroker
   readonly listenerCalls: CanaryListenerOptions[]
-  readonly schedulerWakes: () => number
+  /** The scheduler subscribed to the store's wake signal. */
+  readonly schedulerStarted: () => boolean
 }
 
-/** The real `startExecution(ctx)` over a real broker; `safetyTimer` is pre-set so no scheduler timers run. */
-function lifecycleHarness(t: TestContext): LifecycleHarness {
+/**
+ * The real `startExecution(ctx)` over a real broker and store. `held`: `safetyTimer` is pre-set, so no scheduler timers
+ * run; `free`: nothing but the start itself keeps the scheduler from starting.
+ */
+function lifecycleHarness(
+  t: TestContext,
+  scheduler: 'held' | 'free' = 'held',
+): LifecycleHarness & { readonly store: Store } {
+  const { store } = realRunStore(fn => t.after(fn), { runs: [RUN_ID], expectNoCanary: true })
   const broker = new CanaryBroker({
-    storage: {
-      insertSecondOrderCanary: () => assert.fail('no second-order mint'),
-      event: () => {},
-    },
+    storage: store,
   })
   t.after(async () => {
     await broker.stopListener()
@@ -89,24 +96,17 @@ function lifecycleHarness(t: TestContext): LifecycleHarness {
     listenerCalls.push(options)
     return startListener(options)
   }
-  let wakes = 0
   // Only the members `startExecution` reads before the (pre-empted) scheduler start; canary env keys are cleared.
   const ctx = {
-    storage: {
-      session: { ensureHighConcurrencyPragmas: () => {} },
-      onWake: () => {
-        wakes += 1
-        return () => {}
-      },
-    },
+    storage: store,
     canaryBroker: broker,
     releaseRejectionGuard: () => {},
-    safetyTimer: { sentinel: 'scheduler-not-under-test' },
+    ...(scheduler === 'held' ? { safetyTimer: { sentinel: 'scheduler-not-under-test' } } : {}),
     startup: null,
     stopped: false,
   } as unknown as ExecutionContext
   const lifecycle = { start: () => startExecution(ctx) }
-  return { lifecycle, broker, listenerCalls, schedulerWakes: () => wakes }
+  return { store, lifecycle, broker, listenerCalls, schedulerStarted: () => ctx.unsubWake != null }
 }
 
 describe('KOVO_CANARY_RELAY_SOCKET config', () => {
@@ -149,16 +149,19 @@ describe('startExecution() relay socket wiring', () => {
   it('binds the attested AF_UNIX relay from config while TCP 127.0.0.1 stays source_not_allowlisted', async t => {
     const socketPath = join(scratchDir(t), 'relay.sock')
     process.env[KEY] = socketPath
-    const { lifecycle, broker, listenerCalls } = lifecycleHarness(t)
+    const { store, lifecycle, broker, listenerCalls } = lifecycleHarness(t)
 
     await lifecycle.start()
     assert.deepEqual(listenerCalls, [{ enableDns: false, relaySocketPath: socketPath }])
 
     const relayed = broker.mintCanary(RUN_ID, 'relay-ssrf')
+    const stored = () => store.boundaryRows.findCanary(relayed.token, RUN_ID)
+    assert.equal(stored()?.triggered, false, 'the minted canary is stored with its run')
     assert.equal(await get({ socketPath }, `/c/${relayed.token}`), 200)
     const durable = broker.oob.callbacksForToken(relayed.token)
     assert.equal(durable.length, 1, 'durable ingest admits the attested relay callback')
     assert.equal(durable[0]?.sourceIp, AF_UNIX_RELAY_SOURCE)
+    assert.equal(stored()?.triggered, true, 'the relayed callback marks the stored canary')
     assert.equal(
       broker.checkCanary(relayed.token, { runId: RUN_ID }).hits[0]?.remoteIp,
       AF_UNIX_RELAY_SOURCE,
@@ -184,7 +187,7 @@ describe('startExecution() relay socket wiring', () => {
 
   it('rejects an invalid value before binding anything or starting the scheduler', async t => {
     process.env[KEY] = 'relative/relay.sock'
-    const { lifecycle, listenerCalls, schedulerWakes } = lifecycleHarness(t)
+    const { lifecycle, listenerCalls, schedulerStarted } = lifecycleHarness(t, 'free')
     await assert.rejects(
       lifecycle.start(),
       new RegExp(`^Error: ${KEY} is invalid: it must be an absolute path`),
@@ -195,7 +198,7 @@ describe('startExecution() relay socket wiring', () => {
       'start() stays failed closed (idempotent)',
     )
     assert.deepEqual(listenerCalls, [])
-    assert.equal(schedulerWakes(), 0)
+    assert.equal(schedulerStarted(), false)
   })
 
   it('fails the local-lab bind when a live foreign listener holds the relay path', async t => {

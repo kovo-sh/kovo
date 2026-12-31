@@ -37,7 +37,6 @@ import { createProjectPersona, type ResolvedPersona } from '../src/server/bounda
 import { personaSessionKeeperKey } from '../src/server/broker-session-isolation.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
 import { recoveredWith } from '../src/server/boundary/transport/broker-reauth-recovery.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import {
   createCustodyHost,
   type CustodyExchange,
@@ -52,6 +51,7 @@ import { settledWaitFor } from './helpers/settled-locator-wait.ts'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNATTRIBUTED_GENERATION } from '../src/server/boundary/auth/persona-auth-types.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -135,11 +135,7 @@ after(() => {
 })
 
 function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run, kind, _message, detail) => void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const grant: Grant = {
     canRead: o => o === origin,
     audit: () => undefined,
@@ -172,7 +168,7 @@ function harness(t: TestContext, runId: string, persona: ResolvedPersona) {
       grant,
       AbortSignal.timeout(4_000),
     )
-  return { broker, events, send, kinds: () => events.map(e => e.kind) }
+  return { broker, events, send, kinds: () => events().map(e => e.kind) }
 }
 
 test('1. production run custody rotates the pool with the adopted JWT exp; a concurrent file write never clobbers it', async t => {

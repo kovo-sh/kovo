@@ -17,7 +17,8 @@
  * Any materialization fault prints `BASE_PINNED_GRADER_FAULT <why>` and exits INFRA_FAULT_EXIT (75) before the grader
  * starts: no verdict (merge-infra-verdict.mts), never a pass. A grader killed by a signal re-raises it, so the caller's
  * spawn result carries the signal exactly as a direct child would; SIGTERM (a spawn timeout) kills the grader's children
- * and the grader. The temp tree is removed on every exit.
+ * and the grader. The temp tree is removed on every exit, also when the signal comes again while it is being removed: a
+ * process-group kill sends it once to the group and once more when the group's leader has exited.
  */
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { shellQuote } from './shell-quote.mts'
@@ -66,6 +67,9 @@ function relPath(p: string, what: string): string {
   return p.replace(/\/+$/, '')
 }
 
+/** From here on a repeated signal ends neither this shell nor the `rm` / `pkill` it starts (they inherit the ignore). */
+const IGNORE_REPEATS = 'trap "" TERM INT HUP'
+
 /** Wait for the grader or for the caller's death, whichever is first; the caller's death takes the SIGTERM path. */
 const WAIT_WHILE_CALLER_LIVES: readonly string[] = [
   'tail --pid="$PPID" -s 0.5 -f /dev/null >/dev/null 2>&1 &',
@@ -103,16 +107,17 @@ function graderProgram(g: BasePinnedGrader, caller: GraderCaller): string {
     'set -u',
     `fault() { echo "${BASE_PINNED_GRADER_FAULT} $1" >&2; exit ${INFRA_FAULT_EXIT}; }`,
     `BASE=${g.base}`,
-    'G=$(mktemp -d "${KOVO_TMPDIR:-${TMPDIR:-/tmp}}/kovo-pinned-grader.XXXXXX") || fault mktemp',
-    'CHILD=; WATCH=',
-    'trap \'[ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; rm -rf "$G"\' EXIT',
-    // Resolve symlinks in the temp path (e.g. a symlinked $KOVO_TMPDIR): Node realpaths the entry module's
-    // import.meta.url, so a grader whose isMain compares it to an unresolved argv[1] would skip main() and exit 0.
-    'G=$(cd "$G" && pwd -P) || fault "resolve temp dir"',
+    'G=; CHILD=; WATCH=',
+    `trap '${IGNORE_REPEATS}; [ -n "$WATCH" ] && kill "$WATCH" 2>/dev/null; rm -rf "$G"' EXIT`,
     // SIGTERM (the caller's spawn timeout): kill the grader's own children first (a grader blocked in a sync child
     // cannot run a signal handler), then the grader, so no stuck child outlives the gate.
-    'trap \'[ -n "$CHILD" ] && { pkill -KILL -P "$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null; }; exit 143\' TERM',
+    `trap '${IGNORE_REPEATS}; [ -n "$CHILD" ] && { pkill -KILL -P "$CHILD"; kill -TERM "$CHILD"; } 2>/dev/null; exit 143' TERM`,
     "trap 'exit 130' INT; trap 'exit 129' HUP",
+    // After the traps and deaf to signals itself: a signal here is handled once G names the directory to remove.
+    // Resolve symlinks in the temp path (e.g. a symlinked $KOVO_TMPDIR): Node realpaths the entry module's
+    // import.meta.url, so a grader whose isMain compares it to an unresolved argv[1] would skip main() and exit 0.
+    `G=$(${IGNORE_REPEATS}; D=$(mktemp -d "\${KOVO_TMPDIR:-\${TMPDIR:-/tmp}}/kovo-pinned-grader.XXXXXX") && cd "$D" && pwd -P) ||`,
+    '  fault "make temp dir"',
     'git cat-file -e "$BASE^{commit}" 2>/dev/null || fault "base $BASE is not in this checkout"',
     'mkdir "$G/tree" || fault mkdir',
     'P=""',
@@ -135,7 +140,7 @@ function graderProgram(g: BasePinnedGrader, caller: GraderCaller): string {
     ...(caller === 'waiting' ? WAIT_WHILE_CALLER_LIVES : ['wait "$CHILD"; ST=$?']),
     // A signal death (128+n) is re-raised so the caller sees the signal, not an exit code.
     'if [ "$ST" -gt 128 ] && [ "$ST" -lt 160 ]; then',
-    '  trap - EXIT TERM INT HUP; rm -rf "$G"; kill -n "$((ST - 128))" $$',
+    `  ${IGNORE_REPEATS}; rm -rf "$G"; trap - EXIT TERM INT HUP; kill -n "$((ST - 128))" $$`,
     'fi',
     'exit "$ST"',
   ].join('\n')

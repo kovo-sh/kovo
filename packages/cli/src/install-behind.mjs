@@ -90,6 +90,24 @@ export function updateWay(ctx, newer = 'unknown') {
     : { kind: 'npx_run', command: `${npmProgram(ctx, 'npx')} @kovo-sh/cli@${channel} upgrade` }
 }
 
+/**
+ * The line that installs the Kovo of an earlier server pin, the way this one was installed, and that Kovo's name. After it `kovo up`
+ * starts the server (`starts: false`); `npx` runs the older CLI at once, and its line starts the server too.
+ * @param {InstallCtx} ctx @param {import('./version.mjs').ServerPin} pin @returns {{ name: string, command: string, starts: boolean }}
+ */
+export function earlierKovo(ctx, pin) {
+  if (pin.kind !== 'release') {
+    const commit = pin.kind === 'exact' ? pin.commit : (pin.cliCommit ?? pin.imageCommit)
+    return { name: `the Kovo of commit ${commit.slice(0, 12)}`, command: reinstallCommand(ctx, commit), starts: false }
+  }
+  const name = `Kovo ${pin.tag}`
+  const { kind } = updateWay(ctx)
+  const version = `@kovo-sh/cli@${pin.tag.replace(/^v/, '')}`
+  if (kind === 'npm_global') return { name, command: `${npmProgram(ctx, 'npm')} install -g ${version}`, starts: false }
+  if (kind === 'npx_run') return { name, command: `${npmProgram(ctx, 'npx')} ${version} up`, starts: true }
+  return { name, command: reinstallCommand(ctx, pin.tag), starts: false }
+}
+
 /** How an install that names one commit or release gets another Kovo. @param {string} what */
 export const pinnedNote = what =>
   `this Kovo is pinned to ${what}, so no command updates it: to get another version, run the Kovo installer again with ` +

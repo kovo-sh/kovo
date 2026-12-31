@@ -2,7 +2,7 @@
 import { redactText } from './fix-prompt.mjs'
 import { checkHealth, listWorkspace, normalizeServerUrl, resolveConnection } from './rpc.mjs'
 import { readContainerSessionToken } from './stack-engine.mjs'
-import { isNonTerminalRunStatus, isQuestion } from './util.mjs'
+import { CliError, isNonTerminalRunStatus, isQuestion } from './util.mjs'
 
 /**
  * The runs that have not ended or still have work under way. An older server does not say (`openRuns`), and a refusal would then
@@ -57,4 +57,32 @@ export async function listActiveScans(ctx, conn, token) {
   } catch (error) {
     return { reachable: true, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
   }
+}
+
+/**
+ * Refuse a command that would end scans at work, unless `--force`. A running server that nobody could ask counts as one with scans.
+ * @param {object} ctx @param {object} config @param {{ url?: string, force?: boolean }} flags
+ * @param {{ verb: string, doing: string, does: string, say: (line: string) => void }} words the command, as in "upgrade", "upgrading"
+ *   and "Upgrading restarts Kovo"
+ * @returns {Promise<{ scans: Awaited<ReturnType<typeof detectActiveScans>>, unchecked: boolean }>}
+ */
+export async function refuseWhileScanning(ctx, config, flags, { verb, doing, does, say }) {
+  const scans = await detectActiveScans(ctx, config, flags)
+  const unchecked = scans.reachable && !scans.checked
+  if (scans.active.length) {
+    if (!flags.force) {
+      throw new CliError('Active scan(s) in progress — wait until they finish or re-run with --force', {
+        hint: `${scans.active.length} run(s) ${scans.active.map(r => `${r.id} (${r.status})`).join(', ')}. ${does} and interrupts them.`,
+      })
+    }
+    say(`[kovo] --force: ${doing} with ${scans.active.length} active scan(s); they will be interrupted.`)
+  } else if (unchecked) {
+    if (!flags.force) {
+      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
+        hint: `Run \`kovo login\` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to ${verb} anyway.`,
+      })
+    }
+    say(`[kovo] --force: ${doing} without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
+  }
+  return { scans, unchecked }
 }

@@ -45,6 +45,8 @@ import { REMOTE_TMP_GC_JS } from '../scripts/lib/remote-tmp-gc.mts'
 import { startForTest } from './helpers/spawn-async.ts'
 
 const ROOT = new URL('..', import.meta.url).pathname
+/** A Mac says so instead of passing: a file with a skipped case runs again on Linux. */
+const ONLY_LINUX = 'the last checks need the /proc of Linux'
 const lib = (name: string) => pathToFileURL(join(ROOT, 'scripts/lib', name)).href
 
 const VM_STAT = `Mach Virtual Memory Statistics: (page size of 16384 bytes)
@@ -179,7 +181,7 @@ test('a system that is neither is named, and a Linux probe keeps its line and ex
     'unsupported_system_FreeBSD',
   )
   assert.throws(() => hostSystem('freebsd'), /unsupported_system_freebsd/)
-  if (process.platform !== 'linux') return
+  if (process.platform !== 'linux') return t.skip(ONLY_LINUX)
   const r = spawnSync('sh', ['-c', REMOTE_PROBE_SCRIPT], { encoding: 'utf8' })
   assert.deepEqual([r.status, r.stdout.trim().split('\n').length], [0, 1], r.stdout)
   assert.equal(await offline(t, {}), 'online')
@@ -340,6 +342,8 @@ test('the temp-folder clean-up on a Mac removes only folders it can prove dead',
   const r = gc()
   assert.equal(r.status, 0, r.stderr)
   assert.deepEqual(kept(dirs), ['liveOwner', 'noBootRead', 'inUse'], r.stdout)
+  // Last, so that a failure above is never reported as a skip.
+  if (process.platform !== 'linux') t.skip(ONLY_LINUX)
 })
 
 test('the boot id of a Mac is its boot session, `none` when unreadable', t => {
@@ -684,7 +688,7 @@ test("the merge queue's readers find real processes the way a Mac shows them", a
     assert.match(bad.consumers, /strayConsumers: ps failed/)
   }
   assert.match(read({ lsof: 'exit 1' }).table, /lsof did not list this process/)
-  if (process.platform !== 'linux') return
+  if (process.platform !== 'linux') return t.skip(ONLY_LINUX)
   const hidden = (env: NodeJS.ProcessEnv) => read({}, env).table
   const noEnv = new RegExp(`no environment of dispatcher ${other.pid}:`)
   assert.match(hidden({ KOVO_HIDE_ENV: String(other.pid) }), noEnv)

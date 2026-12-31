@@ -157,6 +157,7 @@ const SEAM_COUNTERS = [
   'policy.review.effect.state_delta',
   'policy.review.effect.disclosure',
   'policy.review.effect.authority_gain',
+  'policy.review.effect.credential_takeover',
   'policy.review.effect.stored_sink_execution',
   'policy.review.effect.admin_equals_member_identical_body',
   'policy.review.effect.db_row',

@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
 import { gateSessionFindings, type ReproGateOutcome } from './kernel-review-repro-gate-cli.mts'
+import { hostVerifiedRejection, withVerdictLine } from './kernel-reject-findings.mts'
 import { persistReviewReject, reviewRejectsDir } from './kernel-review-reject-log.mts'
 import { refreshTpBaseline } from './kernel-review-tp-baseline.mts'
 import {
@@ -38,9 +39,7 @@ import {
 } from './kovo-dispatch-kernel-review-session.mts'
 import { type ReviewChecks, sayKernelStep } from './kovo-dispatch-kernel-steps.mts'
 import {
-  boundRejection,
   KERNEL_REVIEW_REJECT,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
   reviewerCounterexample,
   reviewerRejection,
 } from './kovo-dispatch-repair-brief.mts'
@@ -82,7 +81,7 @@ interface PassFailure {
 
 /**
  * One reviewer session + the post-review gates; returns null when all pass, else `{ detail, rejection }` where
- * `rejection` is the structured counterexample excerpt (null for every other failure). `notes` marks a rejection without
+ * `rejection` is the whole text of the structured rejection (null for every other failure). `notes` marks a rejection without
  * one host-reproduced finding: it never blocks by itself.
  * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
  * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
@@ -139,10 +138,6 @@ export function runReviewPass(
   // Nothing of this session is judged or recorded before the checks beside it passed on the head it reviewed.
   const unsound = passDeps.settleChecks()
   if (unsound) return unsound
-  const truncated = (bytes: number) =>
-    say(
-      `[kovo-dispatch] KERNEL_REVIEW_REJECT_EXCERPT_TRUNCATED job=${job.stream} bytes=${bytes} kept=${KERNEL_REVIEW_REJECT_EXCERPT_BYTES}`,
-    )
   const verdict = reviewVerdictFromStdout(rev.stdout)
   // Every rejection lands in the canonical counterexample file; the detail names it (kernel-review-reject-log.mts).
   const persisted = (detail: string, excerpt: string) =>
@@ -198,9 +193,7 @@ export function runReviewPass(
         notes,
       }
     }
-    const [marker, ...rest] = excerpt.split('\n')
-    const text = [marker, 'host-verified findings:', ...gate.blocking, ...rest].join('\n')
-    const rejection = boundRejection(text, truncated)
+    const rejection = hostVerifiedRejection(withVerdictLine(excerpt, rev.stdout), gate.blocking)
     return { detail: persisted(detail, rejection), rejection, ...at }
   }
   const firstLine = (text: string) => text.split('\n', 1)[0]!.slice(0, 200)
@@ -211,7 +204,7 @@ export function runReviewPass(
   )
   if (counterexample && before && head() === before) {
     const detail = `reviewer exit=${rev.status} with a structured counterexample`
-    const settled = rejected(boundRejection(counterexample, truncated), detail, {
+    const settled = rejected(counterexample, detail, {
       counterexampleHead: before,
     })
     // A failed session is never retried as notes: without a reproduced finding it stays a failed session below.
@@ -223,7 +216,7 @@ export function runReviewPass(
   if (moved) return failed(`branch moved during the review: ${moved}`)
   const escalate = scope.pass === 'delta' ? deltaEscalation(rev) : null
   if (escalate) return { detail: `delta review escalated: ${escalate}`, rejection: null, escalate }
-  const rejection = reviewerRejection(rev, truncated)
+  const rejection = reviewerRejection(rev)
   // Without its verdict line the host never saw the findings, so the rejection stands: it is no unreproduced claim.
   if (rejection && verdict.kind !== 'verdict')
     return failed(persisted(`reviewer rejected, verdict line ${verdict.kind}`, rejection))
@@ -231,7 +224,7 @@ export function runReviewPass(
   if (verdict.kind === 'invalid') return failed(verdict.detail)
   if (verdict.kind === 'verdict' && verdict.verdict.verdict === 'reject') {
     const text = reviewVerdictRejectionText(KERNEL_REVIEW_REJECT, verdict.verdict)
-    return rejected(boundRejection(text, truncated), `reviewer rejected: ${firstLine(text)}`)
+    return rejected(text, `reviewer rejected: ${firstLine(text)}`)
   }
   // Judged where the session ended, before any fix-up or host commit; enforced below, before anything is recorded.
   const unjudged = missingJudgment(job, passDeps, verdict, before, passDeps.attestedHead)
@@ -239,9 +232,10 @@ export function runReviewPass(
   const claims = gateFindings(true)
   if (claims.kind === 'fault') return failed(claims.detail)
   if (claims.blocking.length) {
-    const text = [KERNEL_REVIEW_REJECT, 'host-verified findings:', ...claims.blocking].join('\n')
+    const said = withVerdictLine(KERNEL_REVIEW_REJECT, rev.stdout)
+    const text = hostVerifiedRejection(said, claims.blocking)
     const detail = 'reviewer passed a change with a host-verified blocking finding'
-    return { detail: persisted(detail, text), rejection: boundRejection(text, truncated) }
+    return { detail: persisted(detail, text), rejection: text }
   }
   sayNotes(claims.notes)
   // Post-review fast guard on the reviewer's own commits (+ one bounded fix-up session), before host bookkeeping.

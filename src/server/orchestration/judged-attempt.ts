@@ -2,7 +2,7 @@
 import { storedWitnessSnapshotIds } from '../../lead.ts'
 import { sealedAttemptsOf } from '../storage/repos/proof-evidence-reads.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
-import type { Store } from '../store.ts'
+import type { StorePart } from '../store.ts'
 import {
   readKernelInputSnapshot,
   type KernelInputSnapshotV1,
@@ -10,7 +10,7 @@ import {
 
 /** The attempt of `lead` whose probe is `probeExchangeId`; `null`: it is not on record or cannot be read. */
 export function judgedAttemptOf(
-  store: Pick<Store, 'client' | 'createKisExchangeReader'>,
+  store: StorePart<'client' | 'createKisExchangeReader'>,
   runId: string,
   lead: Pick<StoredVerificationLead, 'kisSnapshotId' | 'evidence'>,
   probeExchangeId: string,

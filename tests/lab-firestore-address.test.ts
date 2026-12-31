@@ -470,7 +470,8 @@ test('a recorded request to the lab names the address of production, and one to 
     store().recordExchange({
       ...{ runId, assignmentId: worker.id, scopeRevision: 1, origin },
       ...{ finalOrigin: origin, redirectOrigins: [], method: 'GET', pathAndQuery, status: 200 },
-      ...{ personaHandle: null, mediaType: 'application/json', body: '{}', durationMs: 1 },
+      ...{ personaHandle: null, mediaType: 'application/json', body: '{}', extent: 'whole' },
+      ...{ durationMs: 1 },
       ...{ reqHeaders: {}, respHeaders: {}, secrets: [] },
     }).id
   const ids = [ask(one.data, `${dataPathOf('app-a')}/users/ada`), ask(one.app, '/')]

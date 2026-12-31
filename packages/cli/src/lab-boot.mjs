@@ -120,7 +120,7 @@ import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
 import {
-  checkServicesLab, serviceDownloads, serviceReports, withServiceFiles, withServiceRoutes, withSignInServices,
+  checkServicesLab, serviceDownloads, serviceReports, serviceWarnings, withServiceFiles, withServiceRoutes, withSignInServices,
 } from './lab-sign-in-services.mjs'
 import { beginStart, stopRefusedLab } from './lab-stop.mjs'
 import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.mjs'
@@ -718,8 +718,9 @@ async function bootLab(ctx, input, secrets, egress) {
   const unsaved = firestore.kind === 'on' ? await saveFirestore(engine, project, firestore.projectId, EMULATOR_ADDRESS) : []
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
-    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile), ...addressed, ...ofGateway, ...lost,
-    ...emptied, ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings,
+    ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile),
+    ...serviceWarnings(signInServices, naming.form), ...addressed, ...ofGateway, ...lost, ...emptied,
+    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings,
     ...(await oldBetterAuthWarnings(repoDir, git)), ...unusedOwnNames(repoDir, file.names),
   ]
   return {
@@ -727,7 +728,10 @@ async function bootLab(ctx, input, secrets, egress) {
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
-      ...serviceReports(signInServices, signInRoutes(signInFile), supabase.kind === 'on' ? 'supabase' : taken === 'server_too_old' ? 'server_too_old' : 'none'),
+      ...serviceReports(
+        signInServices, signInRoutes(signInFile), naming.form,
+        supabase.kind === 'on' ? 'supabase' : taken === 'server_too_old' ? 'server_too_old' : 'none',
+      ),
       ...notCoveredReports(prepared.notCovered),
     ],
     database,

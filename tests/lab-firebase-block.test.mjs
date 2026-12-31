@@ -251,7 +251,7 @@ test('a lab without the block stays as it is', t => {
   const off = { kind: 'off' }
   assert.deepEqual(withServiceRoutes([], signInRoutes(GOOGLE)), signInRoutes(GOOGLE))
   assert.equal(withSignInServices('{"a":1}', MODEL, [], { kind: 'off' }, aliasOf), '{"a":1}')
-  assert.deepEqual(serviceReports([], [], 'none'), [])
+  assert.deepEqual(serviceReports([], [], 'plain', 'none'), [])
   const { services, volumes } = started(t, off, GOOGLE)
   assert.equal(services['kovo-firebase'], undefined)
   assert.ok(!Object.keys(volumes).some(name => name.includes('firebase')))
@@ -464,7 +464,7 @@ test("a service that points Google's library at an emulator is refused, an empty
 
 test('the ready message names the hosts, the path of the key and what is not covered, and no key', t => {
   const firebase = read(t, { firebase: BLOCK })
-  const [report] = serviceReports(servicesOf(firebase), signInRoutes(NO_SIGN_IN), 'none')
+  const [report] = serviceReports(servicesOf(firebase), signInRoutes(NO_SIGN_IN), 'plain', 'none')
   assert.equal(report.vendor, 'firebase')
   assert.ok(report.note.includes('/etc/kovo-firebase/service-account.json'))
   assert.deepEqual(report.untested, [
@@ -482,7 +482,7 @@ test('the ready message names the hosts, the path of the key and what is not cov
   // Beside the stand-in for Google, whose own entry names its hosts, no host is named twice.
   const both = [
     ...signInReports(GOOGLE),
-    ...serviceReports(servicesOf(firebase), signInRoutes(GOOGLE), 'none'),
+    ...serviceReports(servicesOf(firebase), signInRoutes(GOOGLE), 'plain', 'none'),
   ]
   const hosts = both.flatMap(({ routes }) => routes.map(route => route.split(' ')[0]))
   assert.deepEqual(hosts, [...new Set(hosts)])
@@ -490,7 +490,7 @@ test('the ready message names the hosts, the path of the key and what is not cov
   assert.ok(!JSON.stringify(report).includes(WEB_KEY))
 
   const reportBeside = gatewayOf =>
-    serviceReports(servicesOf(withFirestore(t)), signInRoutes(NO_SIGN_IN), gatewayOf)[0]
+    serviceReports(servicesOf(withFirestore(t)), signInRoutes(NO_SIGN_IN), 'plain', gatewayOf)[0]
   const beside = reportBeside('supabase')
   assert.match(beside.note, /Firestore is not tested by requests: .* here that is Supabase$/)
   assert.ok(beside.untested.includes('Firestore: by requests of a scan'))

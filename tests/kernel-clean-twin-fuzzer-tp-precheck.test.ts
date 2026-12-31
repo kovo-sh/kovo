@@ -34,11 +34,11 @@ describe('cleanTwinFuzzPrecheck TP-invariance lane (dispatcher pre-R3-05 hook, r
     const count = lines
       .map(l => /KERNEL_TP_INVARIANCE_FUZZ_REJECT job=fuzz-stream counterexamples=(\d+)/.exec(l))
       .find(m => m !== null)?.[1]
-    // The artifact holds every counterexample; the author brief's excerpt is bounded, and says so.
+    // The artifact and the author's rejection both hold every counterexample.
     const [file] = readdirSync(join(state, 'review-rejects'))
     const artifact = readFileSync(join(state, 'review-rejects', file!), 'utf8')
     assert.equal(String(artifact.match(/^TP_INVARIANCE_REGRESSION /gm)?.length), count)
-    assert.ok(lines.some(l => l.includes('KERNEL_TP_INVARIANCE_FUZZ_EXCERPT_TRUNCATED ')))
+    assert.equal(String(out.rejection.match(/^TP_INVARIANCE_REGRESSION /gm)?.length), count)
   })
   test('a TP-invariance fuzzer that reaches no verdict fails closed without a rejection', () => {
     for (const [name, body, why] of [

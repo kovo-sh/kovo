@@ -52,6 +52,18 @@ export async function gitTopLevel(ctx) {
 }
 
 /**
+ * The app that the current folder stands for, for `--app-current` and for every `kovo lab` command alike: the folder itself when it has a
+ * lab, which may be one folder of a big repository, else the git work tree around it.
+ * @param {{ cwd: string }} ctx @param {(ctx: { cwd: string }) => Promise<string | null>} [topOf]
+ * @returns {Promise<string | null>}
+ */
+export async function appFolderHere(ctx, topOf = gitTopLevel) {
+  const cwd = resolve(ctx.cwd)
+  const hasLab = ['lab.compose.yml', 'lab.json'].some(file => existsSync(join(cwd, '.kovo', file)))
+  return hasLab ? cwd : topOf(ctx)
+}
+
+/**
  * Recent picks recorded in `<home>/setup-state.json` (`recentApps`), newest first. A missing file means no picks;
  * an unreadable or malformed file is an error, never silently treated as empty.
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string }} ctx
@@ -88,7 +100,7 @@ function pickKey(pick) {
 }
 
 /**
- * App candidates in offer order: the cwd's git repo (unless {@link resolveChoice} would refuse it), then recent picks
+ * App candidates in offer order: the app of the current folder, {@link appFolderHere} (unless {@link resolveChoice} would refuse it), then recent picks
  * (deduped), then the three "other" choices.
  * @param {{ env: Record<string, string | undefined>, homedir: string, cwd: string, platform: string, runner: Function }} ctx
  * @returns {Promise<AppCandidate[]>}
@@ -97,9 +109,10 @@ export async function listCandidates(ctx) {
   /** @type {AppCandidate[]} */
   const out = []
   const seen = new Set()
-  const top = placeRefusal(folderPlace(ctx, ctx.cwd)) === null ? await gitTopLevel(ctx) : null
-  if (top) {
-    const pick = /** @type {AppPick} */ ({ kind: 'repo', path: top, name: basename(top) })
+  const here = placeRefusal(folderPlace(ctx, ctx.cwd)) === null ? await appFolderHere(ctx) : null
+  if (here) {
+    const kind = here === (await gitTopLevel(ctx)) ? 'repo' : 'folder'
+    const pick = /** @type {AppPick} */ ({ kind, path: here, name: basename(here) })
     out.push({ kind: 'cwd_repo', pick })
     seen.add(pickKey(pick))
   }

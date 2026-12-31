@@ -209,6 +209,7 @@ function countReview(session: Tier2JudgedSession, summary: PassSummary): void {
   trace.count('policy.review.effect.state_delta', state_delta)
   trace.count('policy.review.effect.disclosure', disclosure)
   trace.count('policy.review.effect.authority_gain', summary.effects.authority_gain)
+  trace.count('policy.review.effect.credential_takeover', summary.effects.credential_takeover)
   trace.count('policy.review.effect.stored_sink_execution', stored_sink_execution)
   trace.count(
     'policy.review.effect.admin_equals_member_identical_body',
@@ -374,7 +375,7 @@ export const observedDenialsReaderOf = (
   { personas }: Tier2JudgedSession,
   evidence: RunEvidence,
   routes: readonly GridRoute[],
-): ((lead: StoredVerificationLead) => readonly ObservedDenialFact[]) =>
+): ReturnType<typeof siblingFactIndexOf> =>
   siblingFactIndexOf({
     ...{ rows: evidence.wire(), routes, personas },
     identities: deriveVaultProberIdentities(personas),

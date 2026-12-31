@@ -135,6 +135,7 @@ async function recordRun(dir: string): Promise<void> {
         reqHeaders: request === undefined ? {} : { 'content-type': 'application/json' },
         respHeaders: { 'content-type': 'application/json' },
         body: response === undefined ? '' : JSON.stringify(response),
+        extent: 'whole',
         durationMs: 1,
       })
       storage.findingsRepo.listRunBrokerOriginRows(created.id) // flush the queued row

@@ -167,8 +167,8 @@ function refuses(firebase, model, aliasOf) {
   )
 }
 
-/** @param {FirebaseOn} firebase @param {import('./lab-sign-in-services.mjs').LabGatewayOf} gatewayOf */
-function report(firebase, gatewayOf) {
+/** @type {import('./lab-sign-in-services.mjs').SignInService<FirebaseOn>['report']} */
+function report(firebase, _form, gatewayOf) {
   const untested = notCovered(firebase, gatewayOf)
   const note =
     `${LABEL}: Kovo runs a strict copy of Firebase's sign-in service for the project ${firebase.projectId}; mailed links are in ` +
@@ -204,6 +204,7 @@ export const FIREBASE = Object.freeze({
   accounts: labFirebaseAccounts,
   refuses,
   report,
+  warnings: () => [],
 })
 
 /**

@@ -4,7 +4,7 @@
  * no run id purges only the `default` run, and run disposal never reaches a sibling run's jars.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { BrokerDenied } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
@@ -14,21 +14,16 @@ import type {
 import { runScopeKey } from '../src/server/boundary/transport/broker-jar-scope.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.run-scoped-jar.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
 const RUN_A = 'run-a-scoped-jar'
 const RUN_B = 'run-b-scoped-jar'
 
-interface Event {
-  readonly runId: string | null
-  readonly kind: string
-  readonly detail: Record<string, unknown> | undefined
-}
-
 function harness(maxCookiesPerJar?: number) {
   const wire: Array<{ path: string; cookie: string }> = []
-  const events: Event[] = []
+  const { store, events } = realRunStore(after, { runs: [RUN_A, RUN_B] })
   const denied = new Set<string>()
   const setCookies: string[] = []
   const transport = async (
@@ -65,10 +60,7 @@ function harness(maxCookiesPerJar?: number) {
     resolve: async () => [PUBLIC_ADDR],
     transport: transport as never,
     ...(maxCookiesPerJar === undefined ? {} : { maxCookiesPerJar }),
-    storage: {
-      event: (runId: string | null, kind: string, _m: string, detail?: Record<string, unknown>) =>
-        void events.push({ runId, kind, detail }),
-    } as never,
+    storage: store,
   })
   const send = (run: string | undefined, path: string) => {
     const req: BrokerHttpRequest = {
@@ -87,13 +79,13 @@ function harness(maxCookiesPerJar?: number) {
     await send(run, '/plain')
     return wire.at(-1)?.cookie ?? ''
   }
-  const purged = () => events.filter(e => e.kind === 'broker.session_jar.run_origin_purged')
+  const purged = () => events('broker.session_jar.run_origin_purged')
   /** One response setting every `lines` cookie into `run`'s jar. */
   const setBatch = async (run: string, lines: readonly string[]): Promise<void> => {
     setCookies.push(...lines)
     await send(run, '/batch')
   }
-  const evictions = () => events.filter(e => e.kind === 'broker.session_jar.custody_evicted')
+  const evictions = () => events('broker.session_jar.custody_evicted')
   const close = () => broker.closeTransport()
   return { broker, send, setBatch, cookieSentBy, denied, purged, evictions, close }
 }
