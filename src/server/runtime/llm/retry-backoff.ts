@@ -25,6 +25,7 @@ export type ProviderFailureCode =
   | 'context_overflow'
   | 'request_rejected'
   | 'request_size_limit'
+  | 'no_allowed_host'
 
 /** Every `ProviderFailureCode` exactly once: a new union member is a compile error until it is listed here. */
 const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
@@ -37,6 +38,7 @@ const PROVIDER_FAILURE_CODES: Readonly<Record<ProviderFailureCode, true>> = {
   context_overflow: true,
   request_rejected: true,
   request_size_limit: true,
+  no_allowed_host: true,
 }
 
 export function isProviderFailureCode(value: unknown): value is ProviderFailureCode {

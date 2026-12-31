@@ -45,6 +45,8 @@ export type ProviderFailureKind =
   | 'context_overflow'
   /** The provider refused the request's shape in-stream (a schema wire code): the same request fails again. */
   | 'request_rejected'
+  /** The profile's own settings (prompt storage, region, provider routing) leave no OpenRouter host to serve it. */
+  | 'no_allowed_host'
   /** Kovo refused to send the request: it is over Kovo's own size limit, on every profile. */
   | 'request_size_limit'
 

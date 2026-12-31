@@ -7,7 +7,7 @@
  *   - build progress names the image, the build step and the last output line, and masks build arg and env values
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
@@ -119,12 +119,18 @@ test('a recycled pid reads crashed: the pid answers but names a process with ano
   assert.deepEqual([stopped, signalled], [[], []], 'the unrelated process is never signalled')
 })
 
-test('a record without an identity counts by its pid, unless it is from before this boot', t => {
+test('a record without an identity counts by its pid, unless that process started after it was written', t => {
   const home = tempDir(t)
   const now = Date.now()
   jobs.publishJob(home, JOB, running(process.pid, null, now))
   assert.equal(jobs.peekJob(home, JOB, now)?.kind, 'running')
   jobs.publishJob(home, JOB, running(process.pid, null, 0))
+  assert.equal(
+    jobs.peekJob(home, JOB, now)?.kind,
+    'running',
+    'a job is made after its start is noted, so only the time of the record counts',
+  )
+  utimesSync(join(home, 'run', `${JOB}.json`), new Date(0), new Date(0))
   assert.equal(jobs.peekJob(home, JOB, now)?.kind, 'crashed')
 })
 
@@ -165,8 +171,12 @@ function lookup(platform, result) {
     calls.push({ command, args, options })
     return { status: 0, stdout: '', stderr: '', ...result }
   }
-  return { calls, port: { platform, spawnSync } }
+  return { calls, port: { platform, spawnSync, answers: () => true } }
 }
+
+/** Whether `pid` still is the instance a record names by `identity`. */
+const isSame = (pid, identity, port) =>
+  identities.isSameProcess({ pid, identity, startedAt: 0 }, () => assert.fail('not asked'), port)
 
 test('Windows reads the WMI creation date of the pid; an unanswered lookup never declares a job dead', () => {
   const found = lookup('win32', { stdout: '638712345678901234\r\n' })
@@ -185,19 +195,19 @@ test('Windows reads the WMI creation date of the pid; an unanswered lookup never
   })
   const down = lookup('win32', { status: 1, stderr: 'WMI is not available' })
   assert.deepEqual(identities.readProcessIdentity(4321, down.port), { kind: 'unknown' })
-  assert.equal(identities.isSameProcess(4321, 'recorded', down.port), true)
-  assert.equal(identities.isSameProcess(4321, 'recorded', found.port), false)
+  assert.equal(isSame(4321, 'recorded', down.port), true)
+  assert.equal(isSame(4321, 'recorded', found.port), false)
 })
 
 test('macOS reads the start time from ps in a fixed zone, and a matched instance is looked up once', () => {
   const started = 'Wed Dec 23 10:11:12 2026'
   const { calls, port } = lookup('darwin', { stdout: `${started}\n` })
-  assert.equal(identities.isSameProcess(777, started, port), true)
-  assert.equal(identities.isSameProcess(777, started, port), true)
+  assert.equal(isSame(777, started, port), true)
+  assert.equal(isSame(777, started, port), true)
   assert.equal(calls.length, 1)
   assert.deepEqual([calls[0].command, ...calls[0].args], ['ps', '-o', 'lstart=', '-p', '777'])
   assert.deepEqual([calls[0].options.env.TZ, calls[0].options.env.LC_ALL], ['UTC', 'C'])
-  assert.equal(identities.isSameProcess(777, 'Wed Dec 23 09:00:00 2026', port), false)
+  assert.equal(isSame(777, 'Wed Dec 23 09:00:00 2026', port), false)
   assert.deepEqual(identities.readProcessIdentity(777, lookup('darwin', { status: 1 }).port), {
     kind: 'gone',
   })

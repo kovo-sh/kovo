@@ -110,6 +110,8 @@ function judgeFailSafeReasonForKind(kind: ProviderFailureKind): ApprovalFailSafe
       return 'judge_provider_request_rejected'
     case 'request_size_limit':
       return 'judge_provider_request_size_limit'
+    case 'no_allowed_host':
+      return 'judge_provider_no_allowed_host'
   }
 }
 

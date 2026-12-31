@@ -322,6 +322,28 @@ test('an inconclusive test names the real accounts in its commands, and token ac
   assert.doesNotMatch(named.stdout, /token account/i)
 })
 
+test('an inconclusive test names the request of the page that Kovo saw name the account', async t => {
+  const people = [row('ada')]
+  const undecided = { outcome: 'inconclusive', session: 'signed_in' }
+  const page = { ...undecided, accountRead: { kind: 'page', path: '/api/me' } }
+  const byGet = await kovo(t, people, ['test', 'ada'], page)
+  assert.deepEqual(byGet.commands, [`${testing(['ada'])} --verify-path /api/me --json`])
+  assert.match(byGet.env.data.message, /the page itself sent GET \/api\/me, and the app answered/)
+  assert.doesNotMatch(byGet.env.data.message, /Missing is a request/)
+  const madeUp = await kovo(t, people, ['test', 'ada'], { ...page, madeUp: 'varies' })
+  assert.equal(madeUp.commands[0], byGet.commands[0])
+
+  const url = 'http://app-a-web:3000/api/session'
+  const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
+  const byPost = await kovo(t, people, ['test', 'ada'], post)
+  assert.match(
+    byPost.env.data.message,
+    /Missing is a request.* sent POST http:\S+\/api\/session, and/,
+  )
+  // It may write, so no command sends it as it is.
+  assert.deepEqual(byPost.commands, [...otherRequest(['ada']), null])
+})
+
 test('the coverage hint says what is missing instead of repeating a check that cannot help', async t => {
   const failing = (outcome: string, status: number | null, path = '/') => ({
     signInCheck: { outcome, status, path, checkedAt: 1, accountKeys: [] },

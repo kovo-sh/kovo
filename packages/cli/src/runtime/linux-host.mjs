@@ -67,6 +67,8 @@ export function linuxPaths(home, env) {
     engineDir: join(run, 'dockerd.runtime-dir'),
     xdgFallback: join(run, 'xdg-runtime'),
     enableScript: join(run, 'enable-sandbox.sh'),
+    /** Empty until that script ends, which then appends its exit code. */
+    enableEnded: join(run, 'enable-sandbox.ended'),
     /** `<manager>:<package>` lines the root script appends for each package it really added. */
     rootLedger: join(run, 'root-packages.txt'),
     /** The user Kovo asked an admin to add to the kvm group. */

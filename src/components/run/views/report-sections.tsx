@@ -1,5 +1,5 @@
 // Report document sections split out of `report.tsx`: header tiles, definition rows, triage tallies, and the
-// baseline-check, coverage, threat-model and open-proof-gap tables. Evidence opens in the inspector.
+// baseline-check, threat-model and open-proof-gap tables. Evidence opens in the inspector.
 import { Fragment, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { TriageBucketCounts } from '../../../findings-view.ts'
@@ -7,9 +7,9 @@ import { checkLabels, owaspCategoryTitles } from '../../../report-summary.ts'
 import { useRun } from '../data.tsx'
 import { Tag } from '../display.tsx'
 import { fmtN, host } from '../format.ts'
-import { CovSwatch, StatusGlyph, TierBars } from '../glyphs.tsx'
+import { StatusGlyph, TierBars } from '../glyphs.tsx'
 import { Icon } from '../icons.tsx'
-import { CATS, COV_L, prettyCat, RISKL } from '../meta.ts'
+import { prettyCat, RISKL } from '../meta.ts'
 import type { RiskTier } from '../meta.ts'
 import { useLinks } from '../nav.tsx'
 import { cn } from '../tw.ts'
@@ -26,7 +26,6 @@ import {
   ROW_TOP,
   TBL,
   TD_B,
-  TD_C,
   TD_Y,
   TH_B,
   TILE_L,
@@ -36,9 +35,6 @@ import {
 
 export type Rep = ReturnType<typeof useRun>['detail']['reports'][number]
 type Detail = ReturnType<typeof useRun>['detail']
-type CoverageRow =
-  | NonNullable<Rep['body']['owaspCoverage']>[number]
-  | Detail['coverageEntries'][number]
 type ThreatRow =
   | NonNullable<Rep['body']['threatModel']>[number]
   | NonNullable<Detail['threatModel']>['entries'][number]
@@ -224,78 +220,7 @@ export function ReportBaselineChecks({
   )
 }
 
-export function ReportCoverageByCategory({
-  covHosts,
-}: {
-  covHosts: [string, Map<string, CoverageRow>][]
-}) {
-  const links = useLinks()
-  return (
-    <>
-      <h2 className={H2}>Coverage by category</h2>
-      <div className="overflow-x-auto">
-        <table className={TBL}>
-          <thead>
-            <tr>
-              <th className={cn(TH_B, 'text-left')}>Origin</th>
-              {CATS.map(c => (
-                <th key={c[0]} className={cn(TH_B, 'text-center')} title={c[1]}>
-                  {c[2]}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {covHosts.map(([o, cats]) => (
-              <tr key={o}>
-                <td
-                  className={cn(
-                    TD_C,
-                    'max-w-[220px] truncate text-left font-mono text-[12px] text-fg-muted',
-                  )}
-                >
-                  {host(o)}
-                </td>
-                {CATS.map(c => {
-                  const x = cats.get(c[0])
-                  const st = x?.status ?? 'untested'
-                  const cellLabel = `${c[1]} on ${host(o) || 'unknown host'}: ${COV_L[st] ?? (safeReportText(st) || 'Not yet charted')}`
-                  return (
-                    <td
-                      key={c[0]}
-                      className={cn(TD_C, 'text-center')}
-                      title={`${c[1]}: ${COV_L[st]}${x ? '\n' + safeReportText(x.summary) : ''}${x?.enforcingControl ? '\nControl: ' + safeReportText(x.enforcingControl) : ''}${x?.proofGapReason ? '\nProof gap: ' + safeReportText(x.proofGapReason) : ''}`}
-                    >
-                      <button
-                        type="button"
-                        className="inline-grid h-auto cursor-pointer place-items-center rounded-[4px] border-0 bg-transparent p-0.5 shadow-none transition-transform duration-[var(--d1)] ease-kovo hover:-translate-y-px hover:bg-transparent"
-                        aria-label={cellLabel}
-                        onClick={() => links.cell(o, c[0])}
-                      >
-                        <CovSwatch status={st} size={[16, 12]} />
-                      </button>
-                    </td>
-                  )
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className={LEGS}>
-        {(
-          ['reported', 'needs_follow_up', 'no_issue_found', 'ruled_out', 'not_applicable'] as const
-        ).map(s => (
-          <span key={s} className={LEG}>
-            <CovSwatch status={s} size={[14, 11]} />
-            {COV_L[s]}
-          </span>
-        ))}
-      </div>
-    </>
-  )
-}
-
+/** Only for a list that really ranks its hosts (`isThreatRanking`): runs of older versions. */
 export function ReportThreatRanking({ threat }: { threat: ThreatRow[] }) {
   const links = useLinks()
   const [allT, setAllT] = useState(false)

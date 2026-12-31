@@ -410,7 +410,8 @@ Without `--verify-path` or `--verify` it sends the saved request (from `kovo per
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
 `inconclusive` (exit 7) asks for a request the app answers differently signed in: a page only signed-in users can open
-(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. Find it in the app's code
+(`--verify-path '/<path>'`) or a POST (below), best one that returns the signed-in user's own record. When the page itself sent one
+that named the account in that sign-in, `message` names it. Else find it in the app's code
 and replace `<path>` in the suggested command; ask the user for one if the code does not tell you.
 Kovo also tries the request with made-up credentials of the same form, because an app that takes any credential proves no account. One
 is enough when the app refuses it. When only the pages differ, a check takes up to 15 answers of the app, 6 of them to made-up ones.

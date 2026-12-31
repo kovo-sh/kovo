@@ -16,6 +16,7 @@ import {
 import * as fsp from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
+import { vmHoldsNothing } from '../packages/cli/src/runtime/linux-vm.mjs'
 import * as macos from '../packages/cli/src/runtime/macos.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { CliError } from '../packages/cli/src/util.mjs'
@@ -331,4 +332,18 @@ test('status says that setup installs a missing VM again, and starts a stopped o
   }
   assert.match(await says('absent'), /The Kovo VM is no longer there; setup installs it again\.$/)
   assert.match(await says('stopped'), /The Kovo VM is stopped; setup starts it\.$/)
+})
+
+test('nothing of the user can be on a disk until its first start has ended, and after that nothing says so again', async t => {
+  const pc = computer(t)
+  pc.world.installs = false
+  assert.equal((await pc.start()).kind, 'failed')
+  assert.equal(await vmHoldsNothing(pc.ctx), true)
+  pc.world.installs = true
+  await started(pc)
+  assert.equal(await vmHoldsNothing(pc.ctx), false)
+  rmSync(pc.p.provisioned)
+  assert.equal(await vmHoldsNothing(pc.ctx), false, 'the record is lost')
+  rmSync(pc.p.instance)
+  assert.equal(await vmHoldsNothing(pc.ctx), false, 'both are lost')
 })

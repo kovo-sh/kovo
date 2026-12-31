@@ -104,6 +104,7 @@ async function shard(
     ],
     batches,
     late: null,
+    primary: null,
     dir: scratch,
     signal: new AbortController().signal,
     deliver: deliverGateBatch,

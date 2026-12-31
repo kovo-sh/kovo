@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { ProviderRouting } from '../src/domain.ts'
+import type { HostRegion, ProviderRouting } from '../src/domain.ts'
+import type { LlmCallRates, LlmPriceList } from '../src/server/core/ports/llm-spend.ts'
 import {
-  dearestListedRates,
+  listedHosts,
   listedRatesAfterRefusal,
+  noHostLeft,
+  routeOf,
   type WireFetch,
 } from '../src/server/runtime/llm/provider-routing.ts'
 import { unlimitedSpend } from './helpers/unlimited-spend.ts'
@@ -29,12 +32,26 @@ const LISTING = [
 ]
 const DEAREST = { inputPerMtok: 3, outputPerMtok: 9 }
 
-const profile = (providerRouting?: ProviderRouting) => ({
+const profile = (providerRouting?: ProviderRouting, region: HostRegion = 'any') => ({
   endpoint: 'https://openrouter.ai/api/v1',
   model: 'vendor/model',
   key: 'sk-test',
   ...(providerRouting ? { providerRouting } : {}),
+  region,
 })
+
+/** The dearest rates of the hosts listed for `settings`, as the run keeps them; `null`: none listed. */
+async function dearestListedRates(
+  settings: ReturnType<typeof profile>,
+  prices: LlmPriceList,
+  fetch: WireFetch,
+): Promise<LlmCallRates | null> {
+  const found = await listedHosts(settings, prices, fetch)
+  return found.kind === 'listed' ? found.hosts : null
+}
+
+const ratesOf = (listed: LlmCallRates | null | undefined) =>
+  listed && { inputPerMtok: listed.inputPerMtok, outputPerMtok: listed.outputPerMtok }
 
 function listing(endpoints: readonly unknown[]): { fetch: WireFetch; lookups: () => number } {
   let lookups = 0
@@ -47,8 +64,18 @@ function listing(endpoints: readonly unknown[]): { fetch: WireFetch; lookups: ()
   }
 }
 
-const ratesFor = (routing?: ProviderRouting, endpoints: readonly unknown[] = LISTING) =>
-  dearestListedRates(profile(routing), unlimitedSpend().prices, listing(endpoints).fetch)
+const ratesFor = async (
+  routing?: ProviderRouting,
+  endpoints: readonly unknown[] = LISTING,
+  region?: HostRegion,
+) =>
+  ratesOf(
+    await dearestListedRates(
+      profile(routing, region),
+      unlimitedSpend().prices,
+      listing(endpoints).fetch,
+    ),
+  )
 
 describe('a call is priced over the upstreams its routing allows', () => {
   test('`only` leaves the dearer tier of an allowed provider out', async () => {
@@ -111,12 +138,58 @@ describe('a listing the routing cannot be read against is priced at its dearest'
   })
 })
 
+describe('a region narrows the price to the hosts that may serve it', () => {
+  const REGIONAL = [
+    ...LISTING,
+    upstream('fireworks/us', 'Fireworks', 0.33, 1.32),
+    upstream('fireworks/us/spot', 'Fireworks', 0.4, 1.4),
+    upstream('sail/fp4/us', 'Sail', 0.2, 2),
+    upstream('sail/fp4/eu', 'Sail', 0.9, 0.9),
+  ]
+
+  test('the hosts of the region count, with the tiers below them and any host without a tag', async () => {
+    const us = { inputPerMtok: 0.4, outputPerMtok: 2 }
+    assert.deepEqual(await ratesFor(undefined, REGIONAL, 'us'), us)
+    const untagged = [...REGIONAL, upstream(undefined, 'Other', 7, 1)]
+    assert.deepEqual(await ratesFor(undefined, untagged, 'us'), { ...us, inputPerMtok: 7 })
+    const own = await ratesFor({ only: ['sail'] }, REGIONAL, 'us')
+    assert.deepEqual(own, { inputPerMtok: 0.2, outputPerMtok: 2 })
+  })
+
+  test('while the prices are unknown, a 404 is not put down to the hosts alone', () => {
+    const unread = { kind: 'failed', why: 'HTTP 500', status: 500 } as const
+    const failure = noHostLeft(routeOf(profile(), unread, DEAREST), 404)
+    assert.match(
+      failure?.message ?? '',
+      /\(prompt storage\) and costs no more than its saved price\./,
+    )
+    const hosts = { ...DEAREST, regionHosts: null }
+    const read = noHostLeft(routeOf(profile(), { kind: 'listed', hosts }, DEAREST), 404)
+    assert.doesNotMatch(read?.message ?? '', /price/)
+  })
+
+  test('the regions of one model are kept apart, each looked up once', async () => {
+    const { prices } = unlimitedSpend()
+    const wire = listing(REGIONAL)
+    const hostsIn = async (region: HostRegion) => {
+      const found = await listedHosts(profile(undefined, region), prices, wire.fetch)
+      return found.kind === 'listed' ? found.hosts.regionHosts : found.kind
+    }
+    for (const _twice of [1, 2]) {
+      assert.deepEqual(await hostsIn('us'), ['fireworks/us', 'sail/fp4/us'])
+      assert.deepEqual(await hostsIn('eu'), ['sail/fp4/eu'])
+      assert.equal(await hostsIn('any'), null)
+    }
+    assert.equal(wire.lookups(), 3)
+  })
+})
+
 describe('profiles of one model share rates only when they route alike', () => {
   test('different `only` lists do not collide, asked together or later', async () => {
     const { prices } = unlimitedSpend()
     const wire = listing(LISTING)
-    const ask = (routing?: ProviderRouting) =>
-      dearestListedRates(profile(routing), prices, wire.fetch)
+    const ask = async (routing?: ProviderRouting) =>
+      ratesOf(await dearestListedRates(profile(routing), prices, wire.fetch))
     const cheap = { only: ['fireworks/fp8'] }
     const fast = { only: ['fireworks/ultrafast'] }
     const expected = [
@@ -127,7 +200,11 @@ describe('profiles of one model share rates only when they route alike', () => {
     assert.deepEqual(await Promise.all([ask(cheap), ask(fast), ask()]), expected)
     assert.deepEqual([await ask(cheap), await ask(fast), await ask()], expected)
     assert.equal(wire.lookups(), 3)
-    assert.deepEqual(prices.known.get('vendor/model'), DEAREST, 'no routing: the bare model')
+    assert.deepEqual(
+      ratesOf(prices.known.get('vendor/model')),
+      DEAREST,
+      'no routing: the bare model',
+    )
     assert.equal(prices.asking.size, 0)
   })
 
@@ -149,7 +226,7 @@ describe('profiles of one model share rates only when they route alike', () => {
     await dearestListedRates(profile(), prices, listing(LISTING).fetch)
     const risen = listing([upstream('fireworks/fp8', 'Fireworks', 0.4, 1.6), ...LISTING.slice(1)])
     const now = await listedRatesAfterRefusal(routed, 404, used, prices, risen.fetch)
-    assert.deepEqual(now, { inputPerMtok: 0.4, outputPerMtok: 1.6 })
+    assert.deepEqual(ratesOf(now), { inputPerMtok: 0.4, outputPerMtok: 1.6 })
     assert.equal(risen.lookups(), 1)
   })
 })

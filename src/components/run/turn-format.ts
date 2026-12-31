@@ -1,6 +1,6 @@
 // Shared run-view formatting helpers that must stay consistent across the
 // workflow list, graph, inspector and queue reader:
-//  - `fmtTurns`: worker turn budget copy that never hides an over-budget worker.
+//  - `fmtTurns`: how many turns a worker used.
 //  - `useHydrated` / `LocalTime` / `localTimeText`: hydration-safe local-time
 //    rendering. The server renders in its own time zone while the browser
 //    renders in the operator's; printing local wall-clock text directly makes
@@ -12,31 +12,10 @@
 import { createElement, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
 
-export interface TurnBudget {
-  /** Short human label, e.g. `12 / 150 turns` or `384 turns · +234 over 150`. */
-  text: string
-  /** True when the worker used more turns than its budget. */
-  over: boolean
-  /** Turns above the budget (0 when within budget). */
-  overBy: number
-  /** Bar fill in [0, 100]. Over-budget workers render a full bar in the warning tone. */
-  pct: number
-  /** Tone for the bar / text: `warn` whenever the budget was exceeded, even on completed workers. */
-  tone: 'normal' | 'warn'
-}
-
-const n = (v: number) => Math.max(0, Math.round(Number.isFinite(v) ? v : 0)).toLocaleString('en-US')
-
-/** Format a worker turn budget; an over-budget worker reads `384 turns · +234 over 150` with a warning tone. */
-export function fmtTurns(used: number | null | undefined, max: number | null | undefined): TurnBudget {
+/** `75 turns`. No limit beside it: the engine reads none, and one row can add up the turns of every agent. */
+export function fmtTurns(used: number | null | undefined): string {
   const u = Math.max(0, Math.round(Number(used) || 0))
-  const m = Math.max(0, Math.round(Number(max) || 0))
-  if (m <= 0) return { text: `${n(u)} ${u === 1 ? 'turn' : 'turns'}`, over: false, overBy: 0, pct: 0, tone: 'normal' }
-  if (u > m) {
-    const overBy = u - m
-    return { text: `${n(u)} turns · +${n(overBy)} over ${n(m)}`, over: true, overBy, pct: 100, tone: 'warn' }
-  }
-  return { text: `${n(u)} / ${n(m)} turns`, over: false, overBy: 0, pct: Math.round((u / m) * 100), tone: 'normal' }
+  return `${u.toLocaleString('en-US')} ${u === 1 ? 'turn' : 'turns'}`
 }
 
 const noopSubscribe = () => () => {}

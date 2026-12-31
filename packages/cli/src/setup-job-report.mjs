@@ -1,12 +1,15 @@
 // @ts-check
 // What setup's background jobs report: a running job's progress, a crashed or finished one's outcome with the commands that help,
 // and the envelope data of both. `kovo setup`, `kovo status` and `kovo lab boot` all take their words from here.
-import { dropRead, isStop, markRead, peekJob } from './background-job.mjs'
+import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
+import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
+import { redactText } from './fix-prompt.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
+import { clock } from './runtime/stop-wait.mjs'
 import {
   appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
-import { completed, failed, needsHuman, remediation } from './setup-recovery.mjs'
+import { completed, failed, needsHuman, remediation, WAIT_FIX } from './setup-recovery.mjs'
 import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
@@ -32,25 +35,90 @@ export const LAB_BOOT = 'kovo lab boot --json'
 export const labBootEntry = ({ service, port }, ctx) =>
   kovoCommand(['lab', 'boot', '--json', '--service', service, '--port', String(port)], ctx)
 
+/** @typedef {'runtime' | 'start' | 'lab_boot'} JobStep */
 const RUNNING_WHAT = { runtime: 'Preparing the sandbox', start: 'Starting Kovo', lab_boot: 'Starting the app in the lab' }
 
 /**
- * A setup step's background job is still running: its progress and the command to check again. A job waiting on the
+ * Why a job ended without what it was for; null when it asks something, or has what it was for.
+ * @param {JobResult | import('./setup-recovery.mjs').RuntimeIssue} result @returns {string | null}
+ */
+function failureOf(result) {
+  switch (result.kind) {
+    case 'runtime_issue':
+      return failureOf(result.result)
+    case 'failed':
+      return result.hint
+    case 'missing':
+      return result.plan
+    case 'error':
+      return result.status === undefined ? result.reason : null
+    case 'blocked':
+    case 'cancelled':
+      return result.reason
+    case 'ready':
+    case 'needs_human':
+    case 'vendor_choice':
+    case 'restart_required':
+    case 'lab_file_missing':
+      return null
+    default:
+      return assertNever(result, 'job result')
+  }
+}
+
+/**
+ * Whose turn it is with a job: what `kovo setup`, `kovo status`, `kovo lab boot` and `kovo wait` say of it.
+ * @typedef {{ kind: 'working', what: string, onUser: boolean } | { kind: 'done' | 'failed' | 'asks', said: string }} JobTurn `onUser`: it
+ *   waits for the Windows permission, which only the person at the computer can give; `asks`: the command that reads its end says what
+ * @param {JobStep} step what the job is for @param {JobPoll} poll @returns {JobTurn}
+ */
+export function jobTurn(step, poll) {
+  const what = RUNNING_WHAT[step]
+  switch (poll.kind) {
+    case 'running': {
+      const onUser = waitsOnHuman(poll.progress)
+      return { kind: 'working', what: onUser ? poll.progress.label : `${what}: ${progressText(poll.progress)}`, onUser }
+    }
+    case 'crashed':
+      return { kind: 'failed', said: poll.reason }
+    case 'finished': {
+      if (poll.result.kind === 'ready') return { kind: 'done', said: `${what} is done.` }
+      if (poll.result.kind === 'cancelled') return { kind: 'failed', said: poll.result.reason }
+      const reason = failureOf(poll.result)
+      if (reason === null) return { kind: 'asks', said: `${what} has stopped: the next command says what it needs.` }
+      return { kind: 'failed', said: `${what} failed: ${redactText(reason, { max: Number.POSITIVE_INFINITY })}` }
+    }
+    default:
+      return assertNever(poll, 'job poll')
+  }
+}
+
+/**
+ * What a job is for, by its name. @param {string} home @param {string} name
+ * @returns {{ step: JobStep, repo: string | null, isBoot: boolean } | null} null: it has no record; `isBoot`: `kovo lab boot` reads its end
+ */
+export function jobAim(home, name) {
+  const task = readJob(home, name)?.task
+  if (task === undefined) return null
+  if (task.kind === 'start' || task.kind === 'runtime') return { step: task.kind, repo: null, isBoot: false }
+  return { step: 'lab_boot', repo: task.repo, isBoot: task.kind === 'lab_boot' }
+}
+
+/**
+ * A setup step's background job is still running: its progress, and the command that waits for its end. A job waiting on the
  * Windows permission dialog is needs_human (only the person at the computer can approve it); anything else is ok.
  * @param {Function} emit @param {import('./setup-state.mjs').SetupState} state
- * @param {'runtime' | 'start' | 'lab_boot'} step @param {Extract<JobPoll, { kind: 'running' }>} poll
+ * @param {JobStep} step @param {Extract<JobPoll, { kind: 'running' }>} poll
  */
 export function emitRunning(emit, state, step, poll) {
   const human = waitsOnHuman(poll.progress)
-  const message = human
-    ? `${poll.progress.label} on this computer. ${UAC_THEN} Run \`${SETUP_AGAIN}\` again after approving it.`
-    : `Setup in progress: ${RUNNING_WHAT[step]}: ${progressText(poll.progress)}. Run \`${SETUP_AGAIN}\` again in about 30 seconds.`
-  const fix = human ? 'Check setup progress after approving the Windows permission prompt' : 'Check setup progress again'
+  const { what } = /** @type {Extract<JobTurn, { kind: 'working' }>} */ (jobTurn(step, poll))
+  const message = human ? `${what} on this computer. ${UAC_THEN}` : `Setup in progress: ${what}. ${WAIT_UNTIL_OVER}`
   return emit(
     human ? 'needs_human' : 'ok',
     message,
-    { ...stoppedData(state, { kind: 'running', step, command: SETUP_AGAIN }), job: runningJobData(poll) },
-    [remediation(fix, SETUP_AGAIN)],
+    { ...stoppedData(state, { kind: 'running', step, command: WAIT_COMMAND }), job: runningJobData(poll) },
+    [WAIT_FIX],
   )
 }
 
@@ -136,12 +204,13 @@ export function stepJobStatus(home, state, step, now) {
   const name = stepJobName(state, step)
   const poll = name ? peekJob(home, name, now) : null
   if (poll === null || poll.kind === 'finished') return null
+  const turn = jobTurn(/** @type {JobStep} */ (step), poll)
   if (poll.kind === 'crashed') {
     const message = `${poll.reason} Run \`${SETUP_AGAIN}\` to continue setup.`
     return { kind: 'crashed', message, job: { kind: 'crashed', reason: poll.reason } }
   }
   const job = runningJobData(poll)
-  if (waitsOnHuman(poll.progress)) return { kind: 'running', message: `${poll.progress.label}. ${UAC_THEN}`, job }
+  if (turn.kind === 'working' && turn.onUser) return { kind: 'running', message: `${turn.what}. ${UAC_THEN}`, job }
   return { kind: 'running', message: `Kovo setup is running (step: ${step}): ${progressText(poll.progress)}.`, job }
 }
 
@@ -169,31 +238,46 @@ function setupJobStatus(home, state, now) {
 export const UAC_THEN = 'Setup continues in the background once it is approved.'
 
 /**
- * What `kovo status` says about a live `kovo setup` run: its step's running job, else just the step (the live run
- * itself reports a job that crashed under it).
- * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
+ * What a command says that finds another `kovo setup` at work: which one, and the way out when that one hangs.
+ * @param {import('./setup-lock.mjs').LockRecord} owner @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
+ */
+export function setupRunsText(owner, step, { platform, now }) {
+  // An unreadable lock names no process: that one is just starting, or the next command finds the lock to be damage.
+  if (owner.pid === 0) return `Kovo setup is already running (it is just starting). ${WAIT_UNTIL_OVER}`
+  const began = Date.parse(owner.startedAt)
+  const since = Number.isNaN(began) ? '' : ` since ${clock(began, now)}`
+  const end = platform === 'win32' ? `taskkill /PID ${owner.pid} /F` : `kill ${owner.pid}`
+  return `Kovo setup is already running (step: ${step}) in process ${owner.pid}${since}. ${WAIT_UNTIL_OVER} If nothing moves, ` +
+    `close the window it runs in, or end that process with \`${end}\`, and run \`kovo setup\` again.`
+}
+
+/**
+ * What `kovo status` says about the live `kovo setup` run `owner`: its step's running job, else which process it is and the way
+ * out when it hangs (the live run itself reports a job that crashed under it).
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {import('./setup-lock.mjs').LockRecord} owner
+ * @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
  * @returns {{ message: string, job: ReturnType<typeof runningJobData> | null }}
  */
-function setupRunStatus(home, state, step, now) {
-  const live = stepJobStatus(home, state, step, now)
+function setupRunStatus(home, state, owner, step, at) {
+  const live = stepJobStatus(home, state, step, at.now)
   if (live?.kind === 'running') return { message: live.message, job: live.job }
-  return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
+  return { message: setupRunsText(owner, step, at), job: null }
 }
 
 /**
  * What works on setup now, by the files alone: a `kovo setup` that runs, else a job that the last one left; `crashed`: such a job died.
  * @param {string} home @param {SetupState} state @param {import('./setup-lock.mjs').LockRecord | null} run the setup that runs
- * @param {number} now
+ * @param {{ platform: NodeJS.Platform, now: number }} at
  */
-export function workNow(home, state, run, now) {
-  const command = 'kovo status --json'
+export function workNow(home, state, run, at) {
+  const command = WAIT_COMMAND
   if (run) {
     const step = run.step ?? nextStep(state) ?? 'preflight'
-    const { message, job } = setupRunStatus(home, state, step, now)
+    const { message, job } = setupRunStatus(home, state, run, step, at)
     const data = { setupRun: { kind: 'running', ...run }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
     return { kind: /** @type {const} */ ('running'), message, data }
   }
-  const job = state.restartPending ? null : setupJobStatus(home, state, now)
+  const job = state.restartPending ? null : setupJobStatus(home, state, at.now)
   if (job?.kind !== 'running') return job
   const { message, step } = job
   return { kind: job.kind, message, data: { complete: false, job: job.job, next: { kind: 'running', step, command } } }

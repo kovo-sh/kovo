@@ -28,6 +28,8 @@ function makeProfile(overrides: Partial<ResolvedModelProfile> = {}): ResolvedMod
     id: 'prof-reasoning', name: 'Reasoning Fixture', endpoint: `http://127.0.0.1:${portSeq++}/v1`, model: 'deepseek-fixture',
     protocol: 'responses', key: 'fixture-key-reasoning-1', enabled: true, priority: 100, contextWindow: 128_000, maxTokens: 4096,
     thinkingLevel: 'medium', roleAffinity: 'any', inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.2,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed', cooldownUntil: null, lastError: null,
     ...overrides,
   }

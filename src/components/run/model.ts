@@ -7,9 +7,10 @@ import type { CanonicalSeverity, FindingsView } from '../../findings-view.ts'
 import { groupLeadsByCustody, projectRunLeads, reviewedLeadCounts } from '../../report-summary.ts'
 import type { LeadsByCustody, ReviewedLeadCounts, RunLead } from '../../report-summary.ts'
 import { isTerminalRunStatus } from '../../shared/run-status.ts'
-import { capF, firstSentence, host, sharedApex, words } from './format.ts'
+import { capF, firstSentence, fmtN, host, plural, sharedApex, words } from './format.ts'
 import { covCat, FSTAT_ORDER, PHASE_ORDER, SEV, SEV_ORDER } from './meta.ts'
 import type { RiskTier, Severity } from './meta.ts'
+import { recordedRoutes } from './route-reading.ts'
 
 export type Detail = RunDetail
 export type Run = RunDetail['run']
@@ -35,6 +36,17 @@ export interface RunEvent {
   createdAt: number
 }
 
+/**
+ * The note every host gets when a run ends without a finding on it (`v9_sweep_no_candidate_formed`). Failed proof attempts
+ * are not counted there, so it calls a well-tested host a gap; no view shows it.
+ */
+export const isSweepCloseGap = (x: { proofGapReason?: string | null }): boolean =>
+  x.proofGapReason?.startsWith('v9_sweep_') === true
+
+/** New runs save one entry per host without any tag: that is a list of hosts, not a ranking. Older runs ranked theirs. */
+export const isThreatRanking = (entries: readonly { surfaceTags?: readonly string[] }[]): boolean =>
+  entries.some(e => (e.surfaceTags?.length ?? 0) > 0)
+
 // ---------------------------------------------------------------- verdict
 
 export interface Verdict {
@@ -45,7 +57,7 @@ export interface Verdict {
   /** The most serious finding (confirmed when complete; worst drafted while paused). */
   worst: FindingRow | null
   conf: {
-    /** High / Moderate / Limited / Provisional / Not yet assessed */
+    /** How much was requested ("32 of 40 routes requested"), or Provisional / Not yet assessed / Coverage not recorded. */
     word: string
     text: string
     /** [count, colour, label] segments for the confidence meter. */
@@ -95,7 +107,7 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   const confirmed = view.confirmed
   const hosts = r.approved.length || new Set(d.coverageEntries.map(x => x.origin)).size
   const pendingApprovals = d.approvals.filter(a => a.status === 'pending')
-  const followups = d.coverageEntries.filter(x => x.status === 'needs_follow_up').length
+  const followups = d.coverageEntries.filter(x => x.status === 'needs_follow_up' && !isSweepCloseGap(x)).length
   const hostsW = words(hosts) + ' host' + (hosts === 1 ? '' : 's')
   let hed: string
   let dek: string | null = null
@@ -138,28 +150,26 @@ export function buildVerdict(d: Detail, findings: readonly FindingRow[], interru
   }
   let conf: Verdict['conf']
   if (r.status === 'waiting') {
-    conf = { word: 'Not yet assessed', text: 'Confidence is earned by automated replay once work begins. Nothing has been observed.', seg: [] }
+    conf = { word: 'Not yet assessed', text: 'Nothing has been requested yet.', seg: [] }
   } else {
-    // Confidence is earned only by reportable findings (runtime-confirmed vs static advisory);
-    // reviewed leads are disclosed beside it but never enter the ratio.
-    const reportable = c.reportable
+    // Only confirmed findings are stored, so their share says nothing: what a reader can go by is how much was requested.
+    const latest = d.reports.reduce<Report | null>((best, x) => (best && best.version >= x.version ? best : x), null)
+    const routes = recordedRoutes(latest?.body)
+    const word = live ? 'Provisional'
+      : routes ? fmtN(routes.requested) + ' of ' + plural(routes.found, 'route') + ' requested' : 'Coverage not recorded'
     const k = confirmed.length
-    const ratio = reportable ? k / reportable : 0
-    const word = live ? 'Provisional' : !reportable ? 'Limited' : ratio >= 0.6 ? 'High' : ratio >= 0.3 ? 'Moderate' : 'Limited'
-    const parts = [reportable
-      ? k + ' of ' + reportable + ' reportable findings confirmed by automated replay'
-      : 'No findings confirmed by automated replay']
-    if (n.static_verified) parts.push(n.static_verified + ' static ' + (n.static_verified === 1 ? 'advisory' : 'advisories'))
+    const parts = [k ? plural(k, 'finding') + ' confirmed by automated replay' : 'No findings confirmed by automated replay']
+    if (n.static_verified) parts.push(plural(n.static_verified, 'static advisory', 'static advisories') + ' from an older version of Kovo')
     if (n.dismissed) parts.push(n.dismissed + ' dismissed on replay')
     if (openReviewed) parts.push(openReviewed + ' reviewed ' + (openReviewed === 1 ? 'lead' : 'leads') + ' not counted')
     let text = parts.join('; ') + '.'
     if (followups) text += ' ' + wp(followups, 'coverage area needs', 'coverage areas need') + ' follow-up.'
     conf = {
       word, text,
-      seg: [
-        [k, 'var(--fg-2)', 'Confirmed'],
-        [n.static_verified, 'var(--fg-3)', 'Static advisory'],
-      ],
+      seg: routes ? [
+        [routes.requested, 'var(--fg-2)', 'Requested'],
+        [routes.found - routes.requested, 'var(--line-2)', 'Not requested'],
+      ] : [],
     }
   }
   return {
@@ -242,7 +252,7 @@ function buildQueue(
   // Follow-ups send a real `inject_hint` command only while the run can still plan.
   const canScheduleFollowUp = run.phase !== 'complete' && !isTerminalRunStatus(d.activity?.lifecycle ?? run.status)
   if (canScheduleFollowUp) {
-    for (const x of d.coverageEntries.filter(c => c.status === 'needs_follow_up')) {
+    for (const x of d.coverageEntries.filter(c => c.status === 'needs_follow_up' && !isSweepCloseGap(c))) {
       base.follow.push({ key: 'cv:' + x.id, kind: 'follow', cov: x, title: firstSentence(x.summary), origins: [x.origin], t: x.updatedAt || run.createdAt, risk: riskRank(x.origin) })
     }
     base.follow.sort((a, b) => a.kind === 'follow' && b.kind === 'follow' ? a.risk - b.risk || host(a.cov.origin).localeCompare(host(b.cov.origin)) : 0)
@@ -251,7 +261,7 @@ function buildQueue(
   return base
 }
 
-// ---------------------------------------------------------------- surface (D's matrix)
+// ---------------------------------------------------------------- surface
 
 export interface SurfaceOrigin {
   origin: string
@@ -281,7 +291,6 @@ export interface SurfaceModel {
 }
 
 export const cellKey = (origin: string, category: string) => origin + '|' + category
-export const cellStatus = (m: SurfaceModel, origin: string, category: string) => m.cov[origin]?.[category]?.status ?? 'untested'
 
 function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunModel, 'findingById' | 'workerById' | 'exchangesByOrigin' | 'risk'>): SurfaceModel {
   const set = new Map<string, true>()
@@ -294,7 +303,7 @@ function buildSurface(d: Detail, findings: readonly FindingRow[], ix: Pick<RunMo
   if (!set.size) { d.project.seeds.forEach(s => add(/^https?:\/\//.test(s) ? s : 'https://' + s)); ghost = true }
   const apex = sharedApex([...set.keys()].map(host))
   const cov: SurfaceModel['cov'] = {}
-  d.coverageEntries.forEach(x => { (cov[x.origin] ??= {})[x.category] = x })
+  d.coverageEntries.forEach(x => { if (!isSweepCloseGap(x)) (cov[x.origin] ??= {})[x.category] = x })
   const fBy: Record<string, FindingRow[]> = {}
   const fCell: Record<string, FindingRow[]> = {}
   for (const f of findings) {

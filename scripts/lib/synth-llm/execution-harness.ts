@@ -16,6 +16,7 @@ import {
 } from '../../../src/domain.ts'
 import { getAppRuntime } from '../../../src/server/app-runtime.ts'
 import { Execution } from '../../../src/server/execution.ts'
+import { createLlmTurnSource } from '../../../src/server/orchestration/run-session-turn-sources.ts'
 import { getSharedLabRunner } from '../../../src/server/lab-runner.ts'
 import type { LabFsSentinelMount } from '../../../src/server/runtime/lab/lab-runner-types.ts'
 import { listProjectPersonas } from '../../../src/server/boundary/custody/vault.ts'
@@ -203,7 +204,8 @@ export interface SynthExecutionResult {
   readonly personas: readonly SynthPersonaSnapshot[]
 }
 
-const V9_WORKER_TITLE = 'Option 7 v9 Engine'
+/** Read from the product: a copy that goes stale finds no worker, and the transcript invariant (I5) then checks nothing. */
+const SWARM_WORKER_TITLE = createLlmTurnSource().worker.title
 /** `paused`: a failed persona login (`persona.auth_failed`) pauses the run; never wait out the idle budget on it. */
 const TERMINAL = new Set(['complete', 'failed', 'stopped', 'budget_paused', 'paused'])
 
@@ -307,7 +309,7 @@ function snapshot(storage: Store, runId: string): EventSnapshot {
 }
 
 function transcriptTurns(storage: Store, runId: string): { turnsUsed: number; durable: number } {
-  const worker = storage.workerList(runId).find(w => w.title === V9_WORKER_TITLE)
+  const worker = storage.workerList(runId).find(w => w.title === SWARM_WORKER_TITLE)
   if (!worker || worker.turnsUsed === 0) return { turnsUsed: worker?.turnsUsed ?? 0, durable: 0 }
   return {
     turnsUsed: worker.turnsUsed,
