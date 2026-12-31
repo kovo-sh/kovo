@@ -3,9 +3,12 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
-import { gateScanTarget } from '../packages/cli/src/live-target.mjs'
+import { pathToFileURL } from 'node:url'
+
+const CLI_SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
+const { gateScanTarget }: any = await import(pathToFileURL(join(CLI_SRC, 'live-target.mjs')).href)
 
 const LAB_PROJECT = 'proj_lab0001'
 const LAB_ORIGIN = 'http://app-a.lab.kovo.internal'
