@@ -126,9 +126,9 @@ call work**:
 - Without `management` a client gets no token for the Management API. For an API in `apis` every client with a secret gets one, with
   **all** rights of that API: the lab file does not say which ones it has in production.
 - The calls: list users (`page`, `per_page`, `include_totals`, `q` only as `email:"..."`, and `search_engine` only as `v3`), get, create,
-  change and delete one, `users-by-email`, a user's roles (list, add, take away), all roles, one role, a user's permissions (list), and
-  those of organizations (next section). Another call answers 404, and another filter or field 400: Kovo ignores none, because the app
-  would see too many users.
+  change and delete one, `users-by-email`, a user's roles (list, add, take away), all roles, one role, a user's permissions (list), the
+  questions answered with "none" ("What the lab does not have"), and those of organizations (next section). Another call answers 404,
+  and another filter or field 400: Kovo ignores none, because the app would see too many users.
 - What the app changes counts at once: a new name or role is in the next token, and a blocked or deleted user neither signs in nor renews.
   It stays over a restart.
 - **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
@@ -283,8 +283,11 @@ client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userin
 ## What the lab does not have
 
 - The rest of the Management API: clients, tickets, logs, bulk jobs, deleting an organization, and making or changing roles.
-- **Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors** (`authentication-methods`,
-  `guardian`): these calls answer 404. A page of the app for company sign-in, for user provisioning or for second factors stays untested.
+- **Company sign-in (connections, SCIM) and second factors.** Reading `guardian/factors` (all off), a user's `authentication-methods`
+  (none) and an organization's `enabled_connections` (only the password store) works, and every other call about them, such as creating,
+  switching on or enrolling, answers 404. So the app's pages for these open and show none, and what they change stays untested.
+- The password store has the id `con_KovoLabUserStore` in every lab. If the app has the id of its default connection in a variable, to
+  leave it out of a list, set the variable to that one.
 - Auth0's own page to choose an organization.
 - An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
   (`response_mode` `fragment` and `web_message`).

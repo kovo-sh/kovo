@@ -916,6 +916,9 @@ test('every call of the Management API wants a good token and the right', t => {
       ...(['DELETE', 'organizations/org_1/invitations/uinv_1'] as const),
       'any of: delete:organization_invitations',
     ],
+    ['GET', 'guardian/factors', 'any of: read:guardian_factors'],
+    ['GET', 'users/auth0%7Cbob/authentication-methods', 'any of: read:authentication_methods'],
+    ['GET', 'organizations/org_1/enabled_connections', 'any of: read:organization_connections'],
   ]
   const before = lab.issued().length
   const good: string = parse(serverAnswer(lab))['access_token']
@@ -1189,6 +1192,7 @@ const ORGANIZATION_RIGHTS = [
   ...['member', 'member_role', 'invitation'].flatMap(what =>
     ['read', 'create', 'delete'].map(verb => `${verb}:organization_${what}s`),
   ),
+  ...['read:organization_connections', 'read:guardian_factors', 'read:authentication_methods'],
 ]
 /** Ada is an admin of the first organization, Bob a viewer of the second, and Cleo is in none. */
 const B2B = {
@@ -1323,6 +1327,48 @@ test('the calls of an app with pages for the members and settings of an organiza
   })
 })
 
+test('second factors and company sign-in: an app may ask, and the lab has none', t => {
+  const { api, first, ada } = b2bLab(t)
+  const factors = api('GET', 'guardian/factors')
+  assert.equal(factors.status, 200)
+  assert.equal(factors.said.length, 9)
+  assert.ok(factors.said.every((factor: Tokens) => factor['enabled'] === false && factor['name']))
+
+  const methods = `users/${encodeURIComponent(ada)}/authentication-methods`
+  const connections = (id: string) => `organizations/${id}/enabled_connections`
+  // As Auth0's library asks.
+  const page = 'page=0&per_page=50&include_totals=true'
+  assert.deepEqual(api('GET', methods), { status: 200, said: [] })
+  assert.deepEqual(api('GET', `${methods}?${page}`).said, {
+    ...{ start: 0, limit: 50, total: 0, authenticators: [] },
+  })
+  assert.equal(api('GET', `${methods}?per_page=0`).status, 200)
+
+  const userStore = {
+    connection_id: 'con_KovoLabUserStore',
+    assign_membership_on_login: false,
+    is_signup_enabled: false,
+    connection: { name: 'Username-Password-Authentication', strategy: 'auth0' },
+  }
+  const made = api('POST', 'organizations', { name: 'acme' }).said
+  for (const { id } of [first, made])
+    assert.deepEqual(api('GET', connections(id)), { status: 200, said: [userStore] })
+  assert.deepEqual(api('GET', `${connections(first.id)}?${page}`).said, {
+    ...{ start: 0, limit: 50, total: 1, enabled_connections: [userStore] },
+  })
+  assert.deepEqual(api('GET', `${connections(first.id)}?page=1`).said, [])
+
+  const noUser = api('GET', 'users/auth0%7Cnobody/authentication-methods')
+  assert.deepEqual(refusal(noUser), [404, 'inexistent_user'])
+  const noOrganization = [404, 'The organization does not exist.']
+  assert.deepEqual(refusal(api('GET', connections('org_0'))), noOrganization)
+  for (const path of [
+    ...['guardian/factors?page=0', `${methods}?type=phone`],
+    ...[`${connections(first.id)}?per_page=0`, `${connections(first.id)}?from=x`],
+  ])
+    assert.deepEqual(refusal(api('GET', path)), [400, 'invalid_query_string'], path)
+})
+
 test('organizations and members through the Management API', async t => {
   const { lab, api, first, second, admin, viewer, ada } = b2bLab(t)
   const bob = 'auth0|bob'
@@ -1451,11 +1497,15 @@ test('organizations and members through the Management API', async t => {
     lab.log.length = 0
     for (const [method, path] of [
       ['DELETE', own],
-      ['GET', `${own}/enabled_connections`],
       ['POST', `${own}/enabled_connections`],
+      ['PATCH', `${own}/enabled_connections/con_KovoLabUserStore`],
+      ['DELETE', `${own}/enabled_connections/con_KovoLabUserStore`],
       ['GET', `${own}/invitations/uinv_0`],
       ['GET', 'connections/con_0/scim-configuration'],
-      ['GET', 'users/auth0%7Cada/authentication-methods'],
+      ...['POST', 'PUT', 'DELETE'].map(
+        method => [method, 'users/auth0%7Cada/authentication-methods'] as const,
+      ),
+      ['PUT', 'guardian/factors/sms'],
       ['POST', 'guardian/enrollments/ticket'],
     ] as const) {
       assert.equal(api(method, path).status, 404, path)

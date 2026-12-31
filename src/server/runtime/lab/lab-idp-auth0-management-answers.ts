@@ -112,7 +112,10 @@ export const FROM = [...PAGE, 'from', 'take']
 /** Auth0's own default and maximum of `per_page` and `take`. */
 const PER_PAGE = { usual: 50, most: 100 }
 
-/** How many rows a page has. Only the list of users takes 0. */
+/** The lists that take 0 rows a page, by the key that holds them. */
+const TAKES_NO_ROWS = ['users', 'authenticators']
+
+/** How many rows a page has. */
 function pageSize(query: URLSearchParams, key: 'per_page' | 'take', least: 0 | 1): number {
   const size = whole(query, key, PER_PAGE.usual)
   if (size < least || size > PER_PAGE.most)
@@ -126,7 +129,7 @@ export function paged(
   name: string,
   rows: readonly unknown[],
 ): ExtHttpReply {
-  const limit = pageSize(query, 'per_page', name === 'users' ? 0 : 1)
+  const limit = pageSize(query, 'per_page', TAKES_NO_ROWS.includes(name) ? 0 : 1)
   const start = whole(query, 'page', 0) * limit
   const shown = rows.slice(start, start + limit)
   if (!yesOrNo(query, 'include_totals', false)) return ok(shown)
