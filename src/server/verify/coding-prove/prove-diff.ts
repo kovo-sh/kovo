@@ -19,15 +19,13 @@
  *   - Redirect chains collapse first: a replay-safe read Chromium followed from an earlier hop of the phase continues
  *     that hop (a Post-Redirect-Get form submit is ONE write; a 307 / 308 write continuation stays its own write).
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
- *     request (as its last request), else its single request, all sent by one jar; no request, two jars, two writes,
- *     a request after the write or two reads are refused.
+ *     request, else its single request, all sent by one jar; no request, two jars, two writes or two reads are refused.
+ *     Reads after the write stay in the round ledger, in host order, and fill no slot.
  *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`)
  *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
  *     handed to the script), collapsed
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
  *     that exchange. It resolves the resolver's read ambiguity (a noisy SPA), never a write or jar one.
- *   - THE unnamed control alone may read after its one write: it is that write, whatever it returned
- *     ({@link writeBeforeReadbacks}); the reads stay in the round ledger, in host order, and fill no slot.
  *
  * A page hop with no lossless ledger row (raw-bytes body, repeated query key, no broker answer) fails its phase closed
  * (an unrecorded write may have reached the wire).
@@ -88,7 +86,6 @@ import {
   ONE_WRITE_PER_PHASE,
   resolveCausalSlot,
   type CausalSlotRefusal,
-  type CausalSlotResolution,
 } from './prove-causal-slot-resolver.ts'
 import type { CrossSitePageRecord } from './prove-cross-site-round-records.ts'
 import type { ProveSlotMap } from './prove-explicit-binding-keys.ts'
@@ -341,50 +338,9 @@ export type BrowserArmReceiptOf = (
 
 export const NO_BROWSER_RECEIPT: BrowserArmReceipt = Object.freeze({ kind: 'none' })
 
-/**
- * Which control a phase is. `unnamed_control` is THE benign twin: its one write names it even when reads followed.
- * A `named_slot` (`commit`, `revoke`, ...) is a causal anchor, so a request after its write (a `GET` can mutate too)
- * still fails closed, exactly as in a probe or a readback.
- */
-export type ControlPhaseKind = 'unnamed_control' | 'named_slot'
-
-/** What one attributed phase is; only an `unnamed_control` tolerates reads after its write. */
-type AttributedPhaseKind = ControlPhaseKind | 'probe' | 'readback'
-
-/** The kind of a differential's own phase: its `control` arm is always the unnamed one. */
-function phaseKindOf(label: AttributedPhase): Exclude<AttributedPhaseKind, 'named_slot'> {
-  switch (label) {
-    case 'control':
-      return 'unnamed_control'
-    case 'probe':
-      return 'probe'
-    case 'beforeRead':
-    case 'afterRead':
-      return 'readback'
-    default:
-      return assertNever(label, 'AttributedPhase')
-  }
-}
-
-/**
- * The write of an unnamed control that sent it first and then only read (`null`: any other phase or shape). The resolver's
- * `trailing_after_write` already proves one jar, one write and nothing but replay-safe reads after it.
- */
-function writeBeforeReadbacks(
-  kind: AttributedPhaseKind,
-  units: readonly RecordedProveExchange[],
-  resolved: CausalSlotResolution<RecordedProveExchange>,
-): RecordedProveExchange | null {
-  if (kind !== 'unnamed_control' || resolved.kind !== 'refused') return null
-  if (resolved.refusal.kind !== 'trailing_after_write') return null
-  const first = units[0]
-  return first !== undefined && !isReplaySafeReadMethod(first.method) ? first : null
-}
-
 /** The one exchange a phase is attributed to (module doc); every refusal fails closed before any bind. */
 function attributedExchange(
   label: AttributedPhase,
-  kind: AttributedPhaseKind,
   run: DiffPhaseRun,
   browserReceipt: BrowserArmReceiptOf,
 ): RecordedProveExchange {
@@ -394,7 +350,8 @@ function attributedExchange(
         'repeated query key, or no broker answer); send that request with user.fetch, or move it into setup',
     )
   const receipt = browserReceipt(run.recorded, run.pageHopIds)
-  if (receipt.kind === 'plant' && kind !== 'readback') return receipt.exchange
+  if (receipt.kind === 'plant' && (label === 'control' || label === 'probe'))
+    return receipt.exchange
   const byId = new Map(run.recorded.map(e => [e.exchangeId, e]))
   // A replay-safe read Chromium followed from an earlier hop of this phase continues that hop (a 307 / 308 write
   // continuation stays its own state-changing request).
@@ -409,7 +366,6 @@ function attributedExchange(
   }
   const units = run.recorded.filter(e => headOf(e) === e)
   const resolved = resolveCausalSlot(units)
-  const readBackWrite = writeBeforeReadbacks(kind, units, resolved)
   const id = roundExchangeIdOfResponse(run.value)
   if (id !== undefined) {
     const hit = id === null ? undefined : byId.get(id)
@@ -418,7 +374,6 @@ function attributedExchange(
         `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
           `phase sent (a passive static resource is never an operation)${PAGE_IN_PHASE}`,
       )
-    if (readBackWrite !== null) return readBackWrite
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
     // Every write of a `visit` is its page's own background one: the returned document stays the phase's request.
@@ -430,15 +385,8 @@ function attributedExchange(
           `the request it returned; ${ONE_WRITE_PER_PHASE}`,
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
-    // An explicit return disambiguates reads, and in THE control the reads after its write (`head` is that one write,
-    // checked above). A jar or write refusal, and any other phase's order refusal, still fails closed.
+    // An explicit return disambiguates reads; a jar or write refusal still fails closed.
     if (resolved.kind === 'refused' && resolved.refusal.kind === 'ambiguous_reads') return head
-    if (
-      kind === 'unnamed_control' &&
-      resolved.kind === 'refused' &&
-      resolved.refusal.kind === 'trailing_after_write'
-    )
-      return head
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
     throw misuse(`${label} returned a response that is not its attributed request`)
   }
@@ -449,7 +397,6 @@ function attributedExchange(
   )
     return receipt.exchange
   if (resolved.kind === 'resolved') return resolved.exchange
-  if (readBackWrite !== null) return readBackWrite
   throw misuse(
     `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
   )
@@ -472,7 +419,6 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
       )
     case 'mixed_jar_lineage':
     case 'ambiguous_writes':
-    case 'trailing_after_write':
       return ''
     default:
       return assertNever(refusal, 'CausalSlotRefusal')
@@ -577,7 +523,7 @@ const runPhaseAlone = (
 
 /**
  * One gated phase run on its own and attributed to its ONE exchange exactly like a differential's arm: a readback around a
- * `kovo.control` block, or a named control (`named_slot`). Never bound here (the caller binds it).
+ * `kovo.control` block, or a named control. Never bound here (the caller binds it).
  */
 export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
@@ -586,12 +532,7 @@ export function runDiffPhaseAlone(
   browserReceipt: BrowserArmReceiptOf,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(
-      label,
-      label === 'control' ? 'named_slot' : 'readback',
-      await runPhaseAlone(deps, label, fn),
-      browserReceipt,
-    ),
+    attributedExchange(label, await runPhaseAlone(deps, label, fn), browserReceipt),
   )
 }
 
@@ -610,7 +551,7 @@ export function runControlAlone(
       ? { kind: 'cross_site', pages: run.crossSitePages }
       : {
           kind: 'exchange',
-          exchange: attributedExchange('control', 'unnamed_control', run, browserReceipt),
+          exchange: attributedExchange('control', run, browserReceipt),
         }
   })
 }
@@ -638,8 +579,7 @@ export function runDiffArms(
           hooks.onProbeHop,
           hooks.beforeCrossSiteClick,
         ),
-      attribute: (label, run) =>
-        attributedExchange(label, phaseKindOf(label), run, arms.browserReceipt),
+      attribute: (label, run) => attributedExchange(label, run, arms.browserReceipt),
       misuse,
       ledger,
     }
