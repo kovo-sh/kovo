@@ -2,12 +2,21 @@
 // another `kovo setup` is at work. Kovo keeps it, says so in every answer (`data.modelKey` and the message), saves it as soon as its
 // server runs, and then deletes its copy. Hermetic: the setup harness with temp homes; no network but this computer's loopback.
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { get } from 'node:http'
 import { basename, join } from 'node:path'
 import test from 'node:test'
 import { JOB_SCHEMA, publishJob } from '../packages/cli/src/background-job.mjs'
 import {
+  browserSignIn,
   pendingKeyFile,
   readStagedModel,
   runDir,
@@ -91,6 +100,65 @@ function hold(h, step) {
   return { finish: () => held.finish() }
 }
 
+const link = n => `https://openrouter.ai/auth?link=${n}`
+const signInFile = h => join(runDir(h.home), 'openrouter-signin.json')
+const listener = h => JSON.parse(readFileSync(signInFile(h), 'utf8'))
+const publish = (h, state) => {
+  mkdirSync(runDir(h.home), { recursive: true })
+  writeFileSync(signInFile(h), JSON.stringify({ pid: process.pid, ...state }))
+}
+
+/** `h` with the real sign-in, whose listener is this process: `links()` says how often the user got a new link. */
+function realSignIn(h) {
+  let links = 0
+  h.setup.stopSignInListener = () => rmSync(signInFile(h), { force: true })
+  h.setup.browserSignIn = (ctx, home, options) =>
+    browserSignIn(ctx, home, {
+      ...options,
+      spawnListener: (_ctx, { sink, timeoutMs }) => {
+        publish(h, { kind: 'waiting', sink, url: link(++links), expiresAt: ctx.now() + timeoutMs })
+        return process.pid
+      },
+    })
+  return {
+    links: () => links,
+    /** What the listener does once the user has approved: before the server runs, and after it with the same link. */
+    approve: async (key = KEY) => {
+      const { sink } = listener(h)
+      assert.equal(sink, 'stage', 'the link from before Kovo ran')
+      await (h.setup.stageModel ?? stageModel)({ platform: 'linux' }, h.home, {
+        ...{ key, source: 'oauth', credit: h.model.credit },
+      })
+      publish(h, { kind: 'staged', sink })
+    },
+    end: () => publish(h, { ...listener(h), expiresAt: 0 }),
+    refuse: () => {
+      const at = '2026-12-30T10:00:00.000Z'
+      const why = { stage: 'key_check', at, reason: 'OpenRouter did not accept the new key.' }
+      publish(h, { kind: 'needs_human', sink: 'stage', ...why, action: 'x', url: null })
+    },
+  }
+}
+
+/** Kovo is at work, and the same answer gives the link. */
+function assertAskedMeanwhile(out, step, n = 1) {
+  assert.equal(out.envelope.status, 'needs_human', out.stdout)
+  assert.equal(out.data.next.kind, 'running')
+  assert.equal(out.data.next.step, step)
+  assert.equal(out.data.next.command, 'kovo wait --json')
+  assert.equal(out.data.job.kind, 'running')
+  assert.equal(out.data.signInUrl, link(n))
+  assert.equal(kind(out), 'waiting')
+  const [progress, asks, agent] = out.data.message.split('\n\n')
+  assert.match(progress, /^Setup in progress: [^:]+: at work \(step 1 of 3\)\.$/)
+  assert.ok(asks.includes(link(n)), asks)
+  assert.match(agent, /^Agent: the user cannot see the text above/)
+  const commands = out.envelope.remediation.map(({ command }) => command)
+  assert.equal(commands[0], 'kovo wait --json')
+  assert.ok(commands.includes('kovo setup --json --skip-model-key'))
+  assert.match(out.data.overview, /Connecting \w+( \w+)* +waits for you/)
+}
+
 /** The person reads the true thing: received, not saved. */
 function assertReceivedInTerminal(out) {
   assert.equal(out.code, 0, out.stderr)
@@ -98,11 +166,11 @@ function assertReceivedInTerminal(out) {
   assert.doesNotMatch(out.stdout, /key saved/)
 }
 
-/** The agent sees it at once, and is not sent to the sign-in again. */
-function assertReceived(out) {
+/** The agent sees it at once, hears of it in the first answer only (`news`), and is not sent to the sign-in again. */
+function assertReceived(out, news = true) {
   assert.equal(kind(out), 'received', out.stdout)
-  assert.ok(out.data.message.startsWith(RECEIVED), out.data.message)
-  assert.equal(out.data.message.split(RECEIVED).length, 2, 'said once')
+  assert.equal(out.data.message.startsWith(RECEIVED), news, out.data.message)
+  assert.equal(out.data.message.split(RECEIVED).length, news ? 2 : 1, 'said once')
   const offers = JSON.stringify([out.data, out.envelope.remediation])
   assert.doesNotMatch(offers, /openrouter\.ai|--key-stdin|--skip-model-key/)
 }
@@ -112,6 +180,245 @@ function assertSavedAndGone(h, key = KEY) {
   assert.ok(!kept(h), 'the copy is deleted')
 }
 
+/** When the user signs in, as seen from the job that is at work when they get the link. */
+const MOMENTS = {
+  'while it is': async (_h, user) => user.approve(),
+  'after it, with the link of before': async (h, user, job) => {
+    await job.finish()
+    const asked = await h.agent()
+    assert.equal(asked.data.signInUrl, link(1), 'the link the user has stays')
+    assert.equal(asked.data.next.step, 'model_key')
+    await user.approve()
+  },
+  'after the link has ended': async (h, user, _job, step) => {
+    user.end()
+    const fresh = await h.agent()
+    assertAskedMeanwhile(fresh, step, 2)
+    assert.match(fresh.data.message, /This is a fresh link: the earlier one has ended\./)
+    await user.approve()
+  },
+  'after a key that OpenRouter refused': async (h, user, _job, step) => {
+    user.refuse()
+    const again = await h.agent()
+    assertAskedMeanwhile(again, step, 2)
+    assert.match(again.data.message, /OpenRouter did not accept the new key\. Kovo needs access/)
+    await user.approve()
+  },
+}
+for (const [platform, step] of [
+  ['linux', 'runtime'],
+  ['linux', 'start'],
+  ['darwin', 'start'],
+  ['win32', 'runtime'],
+])
+  for (const [moment, signsIn] of Object.entries(MOMENTS))
+    test(`the first answer has the link while Kovo is at work; the user signs in ${moment} (${step} on ${platform})`, async t => {
+      const h = watched(t, harness(t, platform))
+      const user = realSignIn(h)
+      const job = hold(h, step)
+      assertAskedMeanwhile(await h.agent('--app-current'), step)
+      assertAskedMeanwhile(await h.agent(), step)
+      assert.equal(user.links(), 1, 'the same link while it is open')
+      // A new session of the agent asks for the status first.
+      const status = await h.status()
+      assert.ok(status.data.message.includes(link(1)), status.data.message)
+      assert.equal(status.data.signInUrl, link(1))
+
+      const before = user.links()
+      await signsIn(h, user, job, step)
+      assertReceived(await h.status())
+      if (!moment.startsWith('after it')) {
+        assertReceived(await h.agent(), false)
+        await job.finish()
+      }
+      const done = await h.agent()
+      assert.equal(done.data.complete, true, done.stdout)
+      assert.equal(kind(done), 'saved')
+      assert.ok(!done.data.message.includes(RECEIVED), 'not told again')
+      assertSavedAndGone(h)
+      assert.ok(user.links() <= before + 1)
+    })
+
+test('a link that is open when setup is cut off, or fails, is the one the next call gives; a kept key stays for it', async t => {
+  for (const step of ['runtime', 'start']) {
+    const h = watched(t, harness(t))
+    const user = realSignIn(h)
+    const { spawnJob, runtime, startStack } = h.setup
+    let isFull = false
+    const unlessFull = run => async () => {
+      if (isFull) throw new Error('The disk is full.')
+      return run()
+    }
+    if (step === 'start') h.setup.startStack = unlessFull(startStack)
+    else h.setup.runtime = () => ({ ...runtime(), install: unlessFull(runtime().install) })
+    hold(h, step)
+    assertAskedMeanwhile(await h.agent('--app-current'), step)
+    // The computer killed the job, and a new one is at work.
+    const file = join(runDir(h.home), `${step}.json`)
+    const task = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...task, pid: 2 ** 30 }))
+    h.setup.spawnJob = spawnJob
+    const job = hold(h, step)
+    const again = await h.agent()
+    assert.equal(again.data.signInUrl, link(1), again.stdout)
+    await user.approve()
+    // Then it fails, twice.
+    isFull = true
+    await job.finish()
+    for (const news of [true, false]) {
+      const failed = await h.agent()
+      assert.notEqual(failed.envelope.status, 'ok', failed.stdout)
+      assert.match(failed.data.message, /The disk is full/)
+      assertReceived(failed, news)
+    }
+    isFull = false
+    const done = await h.agent()
+    assert.equal(done.data.complete, true, done.stdout)
+    assertSavedAndGone(h)
+    assert.equal(user.links(), 1)
+  }
+})
+
+test('a key that is there already is taken while the images load, and said once; a question about one comes then, too', async t => {
+  const env = { OPENROUTER_API_KEY: KEY }
+  const own = watched(t, harness(t))
+  realSignIn(own)
+  own.setup.saveOpenRouter = async (_ctx, _conn, { key }) => {
+    own.saved.push(key)
+    return { ...own.model, source: 'env' }
+  }
+  const job = hold(own, 'start')
+  const USES = /Kovo uses the OpenRouter key from OPENROUTER_API_KEY/g
+  const first = await own.cli(['setup', '--json', '--app-current'], { env })
+  assert.equal(first.envelope.status, 'ok', first.stdout)
+  assert.equal(first.data.message.match(USES).length, 1)
+  assert.equal(first.data.signInUrl, undefined)
+  assertReceived(first)
+  const second = await own.cli(['setup', '--json'], { env })
+  assertReceived(second, false)
+  assert.doesNotMatch(second.data.message, USES)
+  await job.finish()
+  const done = await own.cli(['setup', '--json'], { env })
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.doesNotMatch(done.data.message, USES)
+  assertSavedAndGone(own)
+
+  for (const yes of [true, false]) {
+    const h = watched(t, harness(t))
+    const user = realSignIn(h)
+    const held = hold(h, 'start')
+    const saved = JSON.stringify({ openrouter: { type: 'api', key: KEY } })
+    const readTextFile = path => {
+      if (path.endsWith('auth.json')) return saved
+      throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' })
+    }
+    const run = (...more) => h.cli(['setup', '--json', ...more], { readTextFile })
+    const asked = await run('--app-current')
+    assert.equal(asked.envelope.status, 'needs_human')
+    assert.match(
+      asked.data.message,
+      /^Setup in progress: .*Kovo found an OpenRouter key that OpenCode/s,
+    )
+    // They answer in the chat: the agent waits for nothing.
+    assert.deepEqual(asked.data.next, {
+      ...{ kind: 'needs_human', step: 'model_key', command: 'kovo setup --json' },
+    })
+    assert.equal(asked.data.job.kind, 'running')
+    const answered = await run('--found-key', yes ? 'yes' : 'no')
+    if (yes) assertReceived(answered)
+    else {
+      assertAskedMeanwhile(answered, 'start')
+      await user.approve(NEWER)
+    }
+    await held.finish()
+    const end = await run()
+    assert.equal(end.data.complete, true, end.stdout)
+    assert.doesNotMatch(end.data.message, /Kovo found/)
+    assertSavedAndGone(h, yes ? KEY : NEWER)
+  }
+})
+
+test('a key of an earlier install, which only the server can tell, is not asked about early', async t => {
+  const h = watched(t, harness(t))
+  const user = realSignIn(h)
+  saveSetupState(h.home, { ...loadSetupState(h.home, 0), keptKey: { profileId: 'profile' } })
+  hold(h, 'start')
+  const out = await h.agent()
+  assert.equal(out.envelope.status, 'ok', out.stdout)
+  assert.equal(kind(out), 'earlier_install')
+  assert.equal(user.links(), 0)
+})
+
+test('"later" while the images load ends the link, and no answer asks again', async t => {
+  const h = watched(t, harness(t))
+  const user = realSignIn(h)
+  const job = hold(h, 'start')
+  assertAskedMeanwhile(await h.agent('--app-current'), 'start')
+  const later = await h.agent('--skip-model-key')
+  assert.ok(!existsSync(signInFile(h)))
+  for (const out of [later, await h.agent(), await h.status()]) {
+    assert.equal(out.envelope.status, 'ok', out.stdout)
+    assert.equal(kind(out), 'skipped')
+    assert.equal(out.data.signInUrl, undefined)
+    assert.match(out.data.overview, /Connecting \w+( \w+)* +skipped/)
+  }
+  await job.finish()
+  const done = await h.agent()
+  assert.equal(done.data.complete, true, done.stdout)
+  assert.equal(user.links(), 1)
+})
+
+test('before and after the runtime step ends with a Windows restart, it is one link', async t => {
+  const h = watched(t, parkedWindows(t))
+  const user = realSignIn(h)
+  const job = hold(h, 'runtime')
+  assertAskedMeanwhile(await h.agent('--app-current'), 'runtime')
+  await job.finish()
+  const parked = await h.agent()
+  assert.match(parked.data.message, /Windows needs to restart to finish Kovo/)
+  assert.equal(parked.data.signInUrl, link(1))
+  await user.approve()
+  assertReceived(await h.agent())
+  h.state.rebooted = true
+  const done = await h.agent()
+  assert.equal(done.data.complete, true, done.stdout)
+  assertSavedAndGone(h)
+  assert.equal(user.links(), 1)
+})
+
+test('a person without an agent gets the link under the progress once, and setup goes on by itself', async t => {
+  for (const early of [true, false]) {
+    const h = watched(t, harness(t))
+    const user = realSignIn(h)
+    const job = hold(h, 'start')
+    h.setup.ask = async () => '1'
+    let printed = ''
+    let now = Date.now()
+    let sleeps = 0
+    const sleep = async ms => {
+      now += ms
+      sleeps += 1
+      assert.ok(sleeps < 400, printed)
+      if (sleeps === 100 && early) await user.approve()
+      if (sleeps === 200) await job.finish()
+      if (sleeps === 210 && !early) await user.approve()
+    }
+    const out = await h.cli(['setup'], { now: () => now, sleep })
+    printed = out.stderr
+    assert.equal(out.code, 0, out.stderr)
+    const { stderr } = out
+    assert.equal(stderr.split(link(1)).length, 2, stderr)
+    assert.ok(stderr.indexOf('Starting Kovo') < stderr.indexOf(link(1)), stderr)
+    assert.match(stderr, /\(kovo setup --skip-model-key\)/)
+    assert.equal(stderr.includes(RECEIVED), early, stderr)
+    assert.equal(stderr.includes('Kovo waits for the sign-in and then goes on by itself.'), !early)
+    assert.doesNotMatch(`${out.stdout}${stderr}`, /--json|coding agent|Agent:/)
+    assert.match(out.stdout, /Kovo is ready/)
+    assertSavedAndGone(h)
+    assert.equal(user.links(), 1)
+  }
+})
+
 for (const platform of ['linux', 'win32'])
   test(`a key typed while the sandbox is prepared is kept and saved later (${platform})`, async t => {
     const h = watched(t, harness(t, platform))
@@ -120,7 +427,7 @@ for (const platform of ['linux', 'win32'])
     assert.equal(kind(await h.agent()), 'missing')
     assertReceivedInTerminal(await h.type())
     assertReceived(await h.agent())
-    assertReceived(await h.status())
+    assertReceived(await h.status(), false)
     await job.finish()
     const done = await h.agent('--app-current')
     assert.equal(done.data.complete, true, done.stdout)
@@ -174,11 +481,11 @@ test('keys typed before and after a Windows restart are kept, and only the newer
   const asked = await h.agent()
   assertReceived(asked)
   assert.match(asked.data.message, /Windows needs to restart to finish Kovo/)
-  assertReceived(await h.status())
+  assertReceived(await h.status(), false)
 
   h.state.rebooted = true
   const job = hold(h, 'start')
-  assertReceived(await h.agent())
+  assertReceived(await h.agent(), false)
   assertReceivedInTerminal(await h.type(NEWER))
   await job.finish()
   const done = await h.agent()
@@ -221,7 +528,7 @@ test('a browser sign-in that was finished before the restart says received, then
   assert.ok(argv.length > 0 && !argv.join(' ').includes(KEY), 'the key is not on argv')
 
   assertReceived(await h.status())
-  assertReceived(await h.agent())
+  assertReceived(await h.agent(), false)
   h.state.rebooted = true
   h.setup.readStagedModel = async (_ctx, home) => {
     const text = Buffer.from(readFileSync(pendingKeyFile(home), 'utf8'), 'hex').toString()
@@ -252,11 +559,11 @@ test('a key typed or piped while another setup runs is kept, and the next setup 
   const piped = await h.agent('--key-stdin')
   assertReceived(piped)
   assert.equal(piped.data.setupRun.kind, 'already_running')
-  assertReceived(await h.status())
+  assertReceived(await h.status(), false)
   assert.equal(readFileSync(h.stateFile, 'utf8'), before, 'the state belongs to the other setup')
   lock.release()
   // The step still says "sign in at this link" from before the key.
-  assertReceived(await h.status())
+  assertReceived(await h.status(), false)
   assert.equal(kind(await h.agent()), 'saved')
   assertSavedAndGone(h, NEWER)
 })
@@ -355,7 +662,7 @@ test('a kept key stays when the Kovo server was not reached', async t => {
   const out = await h.type(KEY, {}, ['--json'])
   assert.equal(out.envelope.status, 'error')
   assert.ok(out.data.message.startsWith(RECEIVED), out.data.message)
-  assertReceived(await h.status())
+  assertReceived(await h.status(), false)
   h.setup.saveOpenRouter = saveOpenRouter
   assert.equal(kind(await h.agent()), 'saved')
   assertSavedAndGone(h)

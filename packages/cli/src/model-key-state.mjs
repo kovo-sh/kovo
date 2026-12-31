@@ -76,12 +76,20 @@ export function modelKeyState(ctx, home) {
 /** @param {string} kind @param {string | number | null} at when @returns {End} */
 const keyEnd = (kind, at) => ({ thing: MODEL_KEY, mark: `${kind} ${at}` })
 
+/** That the key has come: news once for each key. @param {string} home */
+const receivedEnd = home => keyEnd('received', mtimeOrNull(pendingKeyFile(home)))
+
+/** Whether the agent has told the user that a key came. @param {string} home */
+export const toldReceived = home => toldMark(home, MODEL_KEY)?.startsWith('received ') === true
+
 /**
  * An answer to the agent, with `text`, says where the key stands. That none is there yet is told as well: only an agent that has heard of
  * the key hears that it is saved. Nothing is noted while the setup state cannot be read: the answer is the error about that file.
  * @param {{ now: () => number } & import('./told.mjs').Names} ctx @param {string} home @param {string} text
  */
 export function nameKeyTurn(ctx, home, text) {
+  // Also while a setup takes it, which is no end for a wait yet.
+  if (keyReceived(home) && text.includes(keyReceivedText(home))) return nameEnd(ctx, home, receivedEnd(home))
   let turn
   try {
     turn = keyTurn(ctx, home, false)
@@ -106,8 +114,8 @@ export function keyTurn(ctx, home, waited) {
   const key = modelKeyState(ctx, home)
   // The setup that took it goes on for some seconds, and no other one can start before that.
   if (key.kind === 'received') {
-    if (activeSetupRun(home) !== null) return { kind: 'waiting' }
-    return { kind: 'received', end: keyEnd('received', mtimeOrNull(pendingKeyFile(home))) }
+    const end = receivedEnd(home)
+    return activeSetupRun(home) !== null && !isTold(home, end) ? { kind: 'waiting' } : { kind: 'received', end }
   }
   const signIn = signInNow(home, ctx.now())
   // Of a new sign-in after the step has passed, too: the key of before still counts then.
@@ -138,7 +146,7 @@ export function keyTurn(ctx, home, waited) {
 
 /**
  * `data.modelKey` of an answer, and its message with the sentence the state of the key needs, if it does not have it yet.
- * The reason of a refused key is only in the message: each fact once.
+ * The reason of a refused key is only in the message: each fact once. That a key came, an agent reads in one answer only.
  * @param {{ now: () => number }} ctx @param {string} home @param {string} message
  * @param {'agent' | 'person'} reader the person who gave a refused key has read about it already
  */
@@ -147,7 +155,8 @@ export function withModelKey(ctx, home, message, reader) {
   switch (key.kind) {
     case 'received': {
       const received = keyReceivedText(home)
-      return { message: message.includes(received) ? message : `${received} ${message}`, modelKey: key }
+      const isKnown = reader === 'agent' && isTold(home, receivedEnd(home))
+      return { message: isKnown || message.includes(received) ? message : `${received} ${message}`, modelKey: key }
     }
     case 'refused': {
       const { stage, reason } = key.failure
