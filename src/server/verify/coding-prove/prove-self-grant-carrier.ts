@@ -7,6 +7,7 @@
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import { wireMultipartClose, wireMultipartHead } from '../../core/http/multipart-rfc2046.ts'
+import { parseStrictJson } from '../../core/scope/policy-strict-json.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
 import { decodeUrlencodedPlane } from '../../kernel/support/decoded-request-plane.ts'
@@ -65,9 +66,11 @@ export function selfGrantCarrierOf(
   const multipart = hasMediaType(headers, 'multipart/form-data')
   if (!multipart && !hasMediaType(headers, 'application/x-www-form-urlencoded')) {
     if (probe.wireRequestBody !== undefined) return unreadable('M carries a binary body')
-    const written = path.length === 0 ? undefined : valueAt(probe.requestJson, path)
+    // Strict: a repeated key has no single value the twin could repeat.
+    const document = parseStrictJson(probe.requestBody ?? '')
+    const written = path.length === 0 ? undefined : valueAt(document, path)
     return written === undefined
-      ? unreadable('M carries no JSON value there')
+      ? unreadable('M carries no single JSON value there')
       : { kind: 'json', path, written }
   }
   const [name] = path

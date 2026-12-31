@@ -47,12 +47,15 @@ const SELF_GRANT_TAG_ONLY: readonly SelfGrantRole[] = SELF_GRANT_ROLES.filter(
   r => !isDiffBoundSlot(r),
 )
 
-const TWIN_ROLES: readonly SelfGrantRole[] = [
+type TwinRole = 'twinControl' | 'twinDeniedBefore' | 'twinProbe' | 'twinGrantedAfter'
+const TWIN_ROLES: readonly TwinRole[] = [
   'twinControl',
   'twinDeniedBefore',
   'twinProbe',
   'twinGrantedAfter',
 ]
+
+const isTwinRole = (role: SelfGrantRole): boolean => TWIN_ROLES.some(r => r === role)
 
 /** A persona other than principal_a and the superior sent an untagged request after `M`: a twin whose tags are missing. */
 const untaggedTwinSent = (
@@ -88,7 +91,7 @@ export function selfGrantSlotsOf(
   const hostTwin =
     !TWIN_ROLES.some(r => slot.has(r)) && !untaggedTwinSent(state.exchanges, slot, lineage)
   const missing = SELF_GRANT_ROLES.filter(
-    r => r !== 'twinControl' && !slot.has(r) && !(hostTwin && TWIN_ROLES.includes(r)),
+    r => r !== 'twinControl' && !slot.has(r) && !(hostTwin && isTwinRole(r)),
   )
   return {
     slot,
