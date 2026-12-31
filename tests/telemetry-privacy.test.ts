@@ -7,8 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { basename, dirname, join, resolve } from 'node:path'
 import test from 'node:test'
 import type { TestContext } from 'node:test'
 import { newRun } from '../src/domain.ts'
@@ -35,6 +34,9 @@ import {
   recordModelConfiguredTelemetry,
   recordRunCompletedTelemetry,
 } from '../src/server/orchestration/telemetry/telemetry-hooks.ts'
+import { findings } from '../src/server/storage/schema.ts'
+import type { Store } from '../src/server/store.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
@@ -60,30 +62,16 @@ function recorder() {
   return { calls, fetchImpl }
 }
 
-/** Bare in-memory DB with only the columns the telemetry module/hook read (fast, hermetic, zero-leak). */
-function memStore(t: TestContext) {
-  const client = new DatabaseSync(':memory:')
-  client.exec(`
-    CREATE TABLE store_settings (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL);
-    CREATE TABLE runs (id TEXT PRIMARY KEY, project_id TEXT, status TEXT, phase TEXT, created_at INTEGER);
-    CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT, kind TEXT);
-    CREATE TABLE findings (id TEXT PRIMARY KEY, run_id TEXT, status TEXT, severity TEXT,
-      superseded_by_finding_id TEXT, triage_status TEXT DEFAULT 'open', title TEXT, cwe TEXT, origin TEXT);
-  `)
-  const directory = mkdtempSync(join(tmpdir(), 'kovo-telemetry-'))
-  t.after(() => {
-    client.close()
-    rmSync(directory, { recursive: true, force: true })
-  })
-  return { client, directory }
-}
+/** A real store holding one project, on which nobody has answered the telemetry question. */
+const openStore = (t: TestContext, projectId = 'proj-acme') =>
+  realRunStore(fn => t.after(fn), { project: { id: projectId } })
 
 async function settle() {
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve))
 }
 
 test('default consent is unset and nothing is sent', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   assert.equal(readTelemetryConsent(store), 'unset')
   assert.equal(isTelemetryActive(store, { env: ENV, fetchImpl }), false)
@@ -109,7 +97,7 @@ test('default consent is unset and nothing is sent', async t => {
 })
 
 test('empty KOVO_POSTHOG_KEY → configured:false and zero requests even with consent enabled', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   for (const key of [undefined, '', '   ']) {
     const env = { KOVO_POSTHOG_KEY: key }
@@ -135,7 +123,7 @@ test('empty KOVO_POSTHOG_KEY → configured:false and zero requests even with co
 })
 
 test('KOVO_TELEMETRY=0|false|off|no, DO_NOT_TRACK=1|true|yes|on, and NODE_ENV=test are hard kill-switches', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: { ...ENV, DO_NOT_TRACK: '1' }, fetchImpl })
   assert.equal(readTelemetryConsent(store), 'enabled')
@@ -163,7 +151,7 @@ test('KOVO_TELEMETRY=0|false|off|no, DO_NOT_TRACK=1|true|yes|on, and NODE_ENV=te
 })
 
 test('opt-in + key → exact allowlisted /capture/ payload with $ip:null, geoip disabled, random UUID distinct_id', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   const env = { ...ENV, KOVO_VERSION: 'v0.9.1' }
   await setTelemetryConsent(store, 'enabled', { env, fetchImpl })
@@ -235,7 +223,7 @@ test('opt-in + key → exact allowlisted /capture/ payload with $ip:null, geoip 
 })
 
 test('adversarial leak attempts are stripped or normalized and never appear in the HTTP body', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   const leaks = [
@@ -448,7 +436,7 @@ test('model IDs: public providers keep safe preset IDs, custom endpoints and uns
     assert.equal(norm(provider, leak), 'custom', `${provider} ${leak}`)
 
   // The hook classifies server-side: the endpoint URL never reaches the body.
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   recordModelConfiguredTelemetry(
@@ -481,7 +469,7 @@ test('model IDs: public providers keep safe preset IDs, custom endpoints and uns
 })
 
 test('resetTelemetryInstallId rotates to a fresh random UUID; disabling forgets the ID', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   const first = readTelemetryInstallId(store)
@@ -516,7 +504,7 @@ test('resetTelemetryInstallId rotates to a fresh random UUID; disabling forgets 
 })
 
 test('getTelemetryState preview events are exactly what would be sent (allowlisted, no identifiers)', t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const state = getTelemetryState(store, { env: ENV })
   assert.equal(state.configured, true)
   assert.equal(state.consent, 'unset')
@@ -533,7 +521,7 @@ test('getTelemetryState preview events are exactly what would be sent (allowlist
 })
 
 test('transport failures, non-2xx, and hung requests are bounded and swallowed (never break a user flow)', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const throwing = (async () => {
     throw new Error('ECONNREFUSED https://telemetry.invalid')
   }) as typeof fetch
@@ -590,7 +578,7 @@ test('transport failures, non-2xx, and hung requests are bounded and swallowed (
 })
 
 test('kovo_run_completed reports whitebox from the mount count alone (an over-cap tree never downgrades it)', async t => {
-  const store = memStore(t)
+  const { store, addRun } = openStore(t, 'proj-mounted')
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   const deepLeaf = join(
@@ -601,9 +589,7 @@ test('kovo_run_completed reports whitebox from the mount count alone (an over-ca
   )
   mkdirSync(deepLeaf, { recursive: true })
   writeFileSync(join(deepLeaf, 'leaf.txt'), 'x')
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-wb', 'proj-mounted', 'complete', 'complete', Date.now())
+  addRun({ id: 'run-wb', status: 'complete', phase: 'complete' })
   recordRunCompletedTelemetry(store, 'run-wb', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls.at(-1)!.json.event, 'kovo_run_completed')
@@ -611,75 +597,42 @@ test('kovo_run_completed reports whitebox from the mount count alone (an over-ca
 })
 
 test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate severity counts', async t => {
-  const store = memStore(t)
+  const { store, addRun } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   const now = Date.now()
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-1', 'proj-acme', 'complete', 'complete', now - 7 * 60_000)
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-2', 'proj-acme', 'running', 'investigation', now)
-  const insert = store.client.prepare(
-    'INSERT INTO findings (id, run_id, status, severity, superseded_by_finding_id, triage_status, title, cwe, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-  insert.run(
-    'f1',
-    'run-1',
-    'confirmed',
-    'critical',
-    null,
-    'open',
-    'SQLi in acme billing',
-    'CWE-89',
-    'https://acme.com',
-  )
-  insert.run(
-    'f2',
-    'run-1',
-    'confirmed',
-    'high',
-    null,
-    'open',
-    'IDOR acme',
-    'CWE-639',
-    'https://acme.com',
-  )
-  insert.run(
-    'f3',
-    'run-1',
-    'static_verified',
-    'medium',
-    null,
-    'open',
-    'acme',
-    'CWE-1',
-    'https://acme.com',
-  )
-  insert.run('f4', 'run-1', 'confirmed', 'high', 'f2', 'open', 'dup', 'CWE-639', 'https://acme.com')
-  insert.run(
-    'f5',
-    'run-1',
-    'confirmed',
-    'low',
-    null,
-    'false_positive',
-    'fp',
-    'CWE-2',
-    'https://acme.com',
-  )
-  insert.run(
-    'f6',
-    'run-1',
-    'pending',
-    'critical',
-    null,
-    'open',
-    'pending',
-    'CWE-3',
-    'https://acme.com',
-  )
+  addRun({ id: 'run-1', status: 'complete', phase: 'complete', createdAt: now - 7 * 60_000 })
+  addRun({ id: 'run-2', status: 'running', phase: 'investigation', createdAt: now })
+  /** The database fills a finding's status, severity and triage columns from its body. */
+  const insert = (
+    id: string,
+    body: Readonly<Record<string, unknown>>,
+    supersededByFindingId: string | null = null,
+  ) =>
+    store.db
+      .insert(findings)
+      .values({
+        ...{
+          id,
+          runId: 'run-1',
+          caseId: id,
+          assetId: 'a1',
+          goalRevision: 0,
+          supersededByFindingId,
+        },
+        sourceOrigins: ['https://acme.com'],
+        finding: { id, origin: 'https://acme.com', ...body } as never,
+      })
+      .run()
+  const confirmed = { status: 'confirmed' }
+  const medium = { status: 'static_verified', severity: 'medium' }
+  const misread = { operatorTriage: { status: 'false_positive' } }
+  insert('f1', { ...confirmed, severity: 'critical', title: 'SQLi in acme billing', cwe: 'CWE-89' })
+  insert('f2', { ...confirmed, severity: 'high', title: 'IDOR acme', cwe: 'CWE-639' })
+  insert('f3', { ...medium, title: 'acme', cwe: 'CWE-1' })
+  insert('f4', { ...confirmed, severity: 'high', title: 'dup', cwe: 'CWE-639' }, 'f2')
+  insert('f5', { ...confirmed, ...misread, severity: 'low', title: 'fp', cwe: 'CWE-2' })
+  insert('f6', { status: 'pending', severity: 'critical', title: 'pending', cwe: 'CWE-3' })
 
   recordRunCompletedTelemetry(store, 'run-2', { env: ENV, fetchImpl }) // not terminal → nothing
   recordRunCompletedTelemetry(store, 'run-1', { env: ENV, fetchImpl })
@@ -708,19 +661,13 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
       !calls[1]!.body.includes('run-1'),
   )
 
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-3', 'proj-acme', 'complete', 'complete', now)
-  store.client
-    .prepare('INSERT INTO events (run_id, kind) VALUES (?, ?)')
-    .run('run-3', 'run.budget_paused')
+  addRun({ id: 'run-3', status: 'complete', phase: 'complete', createdAt: now })
+  store.event('run-3', 'run.budget_paused', 'Budget reached.')
   recordRunCompletedTelemetry(store, 'run-3', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[2]!.json.properties.outcome, 'budget_stopped')
   // A run whose phase reached `complete` but whose status is still non-terminal is never reported or counted.
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-4', 'proj-acme', 'paused', 'complete', now)
+  addRun({ id: 'run-4', status: 'paused', phase: 'complete', createdAt: now })
   recordRunCompletedTelemetry(store, 'run-4', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls.length, 3, 'phase=complete with a non-terminal status is not a completed run')
@@ -730,9 +677,8 @@ test('kovo_run_completed carries only outcome/mode/duration bucket and aggregate
     'only status-terminal runs are counted',
   )
   // Legacy terminal aliases accepted by isTerminalRunStatus() report as cancelled.
-  store.client
-    .prepare('INSERT INTO runs (id, project_id, status, phase, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run('run-5', 'proj-acme', 'cancelled', 'investigation', now)
+  addRun({ id: 'run-5', phase: 'investigation', createdAt: now })
+  store.client.prepare("UPDATE runs SET status = 'cancelled' WHERE id = 'run-5'").run()
   recordRunCompletedTelemetry(store, 'run-5', { env: ENV, fetchImpl })
   await settle()
   assert.equal(calls[3]!.json.properties.outcome, 'cancelled')
@@ -810,7 +756,7 @@ test('kill-switch inertness: empty / unset values never disable, never enable, a
   ]) {
     assert.equal(telemetryEnvDisabled(env), false, `opt-out values only: ${JSON.stringify(env)}`)
   }
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   const composeEnv = { ...ENV, KOVO_TELEMETRY: '', DO_NOT_TRACK: '' }
   // Empty pass-through does not enable anything: consent is still `unset` → zero requests.
@@ -846,7 +792,7 @@ test('docker-compose passes the KOVO_TELEMETRY / DO_NOT_TRACK kill-switches thro
 })
 
 test('kovo_version is strict semver/sha/dev and KOVO_POSTHOG_HOST must be a bare https origin', async t => {
-  const store = memStore(t)
+  const { store } = openStore(t)
   const { calls, fetchImpl } = recorder()
   await setTelemetryConsent(store, 'enabled', { env: ENV, fetchImpl })
   const versions: Array<[string, string]> = [
@@ -903,14 +849,17 @@ test('kovo_version is strict semver/sha/dev and KOVO_POSTHOG_HOST must be a bare
   )
 })
 
-test('memStore temp dirs and DB handles are cleaned up after each test (zero leak)', async t => {
-  let directory = ''
+test('store temp dirs and DB handles are cleaned up after each test (zero leak)', async t => {
+  let opened: Store | undefined
   await t.test('inner', st => {
-    directory = memStore(st).directory
-    assert.ok(existsSync(directory))
+    opened = openStore(st).store
+    assert.ok(existsSync(opened.directory))
   })
-  assert.ok(directory.startsWith(join(tmpdir(), 'kovo-telemetry-')))
-  assert.equal(existsSync(directory), false, 'temp dir removed after the test that created it')
+  assert.ok(opened)
+  const { client, directory } = opened
+  assert.match(basename(dirname(directory)), /^kovo-real-run-store-/)
+  assert.equal(existsSync(dirname(directory)), false, 'removed after the test that created it')
+  assert.throws(() => client.prepare('SELECT 1'), /not open/)
 })
 
 test('repo hygiene: Dockerfile ARG has an empty default and no PostHog key is tracked in git', () => {

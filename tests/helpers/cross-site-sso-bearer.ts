@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { after } from 'node:test'
 import { openCrossSiteLiveOrigin } from '../../src/server/boundary/browser/cross-site-browser-session.ts'
 import type { PersonaCookieRecord } from '../../src/server/boundary/custody/vault-bundle.ts'
 import {
@@ -24,6 +25,7 @@ import type { ProveBrowserBinding } from '../../src/server/verify/coding-prove/p
 import type { ProveRedeemedTokenPort } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import { consoleNotesOf } from './console-notes.ts'
 import { attestedPersonas, proveHostTestPorts } from './prove-host-test-ports.ts'
+import { realRunStore } from './real-run-store.ts'
 import { SealedRunBroker } from './sealed-run-broker.ts'
 
 export const SESSION = 'principal-a-session-0123456789abcdef'
@@ -180,13 +182,10 @@ async function startBearerApp(defenses: BearerDefenses): Promise<BearerApp> {
 
 /** A real `RequestBroker` carrying every round request (the vault persona's session is its custody). */
 function bearerBrokerFor(app: BearerApp) {
-  const events: string[] = []
-  const storage: NonNullable<Grant['storage']> = {
-    insertSecondOrderCanary: () => {
-      throw new Error('unused')
-    },
-    event: (_r: string | null, kind: string) => void events.push(kind),
-  }
+  const { store: storage, events } = realRunStore(after, {
+    runs: [BEARER_RUN],
+    expectNoCanary: true,
+  })
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -343,7 +342,7 @@ export async function runBearerScript(
   try {
     const oracle = opts.oracle ?? 'sso_credential_leak'
     const result = await host.runProofScript({ oracle, script, args: opts.args ?? {} })
-    const admitted = events.filter(e => e === REDEEMED_TOKEN_ADMITTED_EVENT).length
+    const admitted = events(REDEEMED_TOKEN_ADMITTED_EVENT).length
     return { app, result, counters, admitted, notes: consoleNotesOf(result) }
   } finally {
     broker.closeTransport()

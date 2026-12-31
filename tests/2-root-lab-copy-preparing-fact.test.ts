@@ -6,7 +6,7 @@
  *   - a run that prepares nothing never shows it, and nothing here gates a tool call.
  */
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
 import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import { seamHostFactsOf } from '../src/server/engine/coding-swarm/swarm-host-facts.ts'
@@ -25,6 +25,7 @@ import { boundForkUniverse } from './helpers/fork-db-ports.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
@@ -97,7 +98,10 @@ async function rootFooters(labCopy: RunLabCopy, afterTurn: (turn: number) => Pro
       }
     },
   }
-  const facts = seamHostFactsOf(createTestExecutionSeam({ v9LabCopy: labCopy }), TARGET)
+  const facts = seamHostFactsOf(
+    createTestExecutionSeam({ storage: realRunStore(after).store, v9LabCopy: labCopy }),
+    TARGET,
+  )
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     labCopy: facts.labCopy,

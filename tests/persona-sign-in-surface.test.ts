@@ -1,10 +1,11 @@
 /** The persona sign-in surface is vault-attested: only a login-recipe persona carries one (hermetic, `$0`). */
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { personaSignInSurfaceOf } from '../src/server/engine/coding-swarm/host-signin-seed-read.ts'
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 
 const ORIGIN = 'https://app-a.example.test'
@@ -31,6 +32,7 @@ test('only a login-recipe persona is `vault_login`; the runtime summary carries 
   assert.deepEqual(personaSignInSurfaceOf(HEADER), { kind: 'none' })
   assert.deepEqual(personaSignInSurfaceOf(undefined), { kind: 'none' })
   const seam = createTestExecutionSeam({
+    storage: realRunStore(after).store,
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
       personas: new Map([LOGIN, HEADER].map(p => [p.id, p])),
