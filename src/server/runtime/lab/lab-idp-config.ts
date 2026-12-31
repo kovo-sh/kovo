@@ -33,6 +33,8 @@ const auth0Schema = z.strictObject({
     .array(
       client.extend({
         clientSecret: z.string().min(1).nullable(),
+        /** Where a browser may go after signing out; absent when the lab file lists nothing, as in every older state. */
+        logoutUris: z.array(z.url()).optional(),
         /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
         organizationUsage: z.enum(['allow', 'require', 'deny']).default('allow'),
       }),

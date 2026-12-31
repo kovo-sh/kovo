@@ -859,6 +859,38 @@ export class MockOidcProvider {
     return verified === null || subject === null ? null : { ...verified, subject }
   }
 
+  /** Host-only: the client one of this provider's own ID tokens was given to, an expired one's too; null for any other text. */
+  clientOfIdToken(token: string): string | null {
+    const { issuer } = this.#state
+    // Every token is still live at the start of time.
+    const signer = {
+      issuer,
+      kid: this.#publicJwk.kid,
+      publicKey: this.#publicKey,
+      nowMs: 0,
+    }
+    const read = verifyOidcToken(token, signer)
+    return read?.kind === 'id_token' ? read.clientId : null
+  }
+
+  /**
+   * Host-only: ends a refresh token of the client that asks (RFC 7009). A text that is no refresh token here is answered as
+   * one that has ended; another client's is refused and stays. Access tokens live on until their end.
+   */
+  revoke(req: ExtHttpRequest): ExtHttpReply {
+    if (req.method !== 'POST') return oauthError(405, 'invalid_request', 'revocation requires POST')
+    const form = new URLSearchParams(req.body.toString('utf8'))
+    const client = this.#authenticateClient(req, form)
+    if ('status' in client) return client
+    const token = form.get('token')
+    if (!token) return oauthError(400, 'invalid_request', 'token is missing')
+    const grant = this.#state.grants.find(g => g.kind === 'refresh' && g.token === token)
+    if (grant !== undefined && grant.clientId !== client.clientId)
+      return oauthError(400, 'invalid_grant', 'the token was issued to another client')
+    this.#state.grants = this.#state.grants.filter(g => g !== grant)
+    return { status: 200, headers: [['cache-control', 'no-store']], body: '' }
+  }
+
   #signJwt(payload: Record<string, unknown>): string {
     const head = b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: this.#publicJwk.kid }))
     const input = `${head}.${b64url(JSON.stringify(payload))}`
