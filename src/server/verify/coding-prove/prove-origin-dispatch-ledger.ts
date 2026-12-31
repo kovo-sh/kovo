@@ -253,6 +253,8 @@ export class OriginDispatchLedger {
     { readonly afterSeq: number; readonly atStep: number; readonly universe: string }
   >()
   private observedMode: OriginDispatchMode = 'serial_retest'
+  /** Recorded facts whose exchange the app never finished ({@link leftUnfinished}): fact id to `seq`. */
+  private readonly unfinished = new Map<string, number>()
 
   /** The run's observed dispatch mode ({@link OriginDispatchMode}); monotone: `concurrent_live` never reverts. */
   get mode(): OriginDispatchMode {
@@ -366,6 +368,29 @@ export class OriginDispatchLedger {
         })
       },
     }
+  }
+
+  /**
+   * The app never finished the exchange that `fact` records (a WebSocket that broke without a close frame): the fact stands
+   * for what was seen of it, and the app may still write for it at any time after.
+   */
+  leftUnfinished(fact: RecordedStamp): void {
+    this.unfinished.set(fact.exchangeId, fact.seq)
+  }
+
+  /** Whether an exchange of `universes` that the app never finished ({@link leftUnfinished}) may write during `window`. */
+  unfinishedInWindow(window: DispatchWindow, universes: DispatchUniverses): boolean {
+    return [...this.unfinished].some(
+      ([exchangeId, seq]) =>
+        this.mayReach({ exchangeId }, universes) &&
+        overlapsWindow(
+          {
+            dispatchedAfterSeq: this.dispatchedAfterSeq({ exchangeId, seq }),
+            settledAfterSeq: seq,
+          },
+          window,
+        ),
+    )
   }
 
   /** A fact recorded into the run log without a dispatch of its own (it still advances the seq high-water). */

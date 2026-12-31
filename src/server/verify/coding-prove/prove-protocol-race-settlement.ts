@@ -190,7 +190,8 @@ function sealedSignInHop(
  * span) overlapping the round's window has no sealed fact the veto could read, so the view fails closed (a typed
  * `witness_unbound` gap): the
  * veto reads the same window the quiesce credit reads (`unrecordedInWindow`), in-flight dispatches included. A write on
- * a universe no round exchange reached (a sibling fork) is in no window of the round.
+ * a universe no round exchange reached (a sibling fork) is in no window of the round. A WebSocket the app never closed has
+ * a sealed fact, but the app may write for it after that fact landed, so it fails the view closed too.
  * A sign-in of the host is the one exception to the round's window. Whoever asked for it, it does not count if the app had
  * answered it before the setup of the first twin was sent, or if it began after the last twin's `after` readback: then every
  * twin met the same app. One between the twins counts: it may give one twin what the other had used up. Twins on forks of
@@ -216,10 +217,10 @@ function raceTranscriptOf(
   )
   const dispatches = originDispatchLedgerOf(factLog)
   const universes = dispatches.universesOf(exchanges)
-  const unrecorded = dispatches.unrecordedInWindow(
-    { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY },
-    universes,
-  )
+  const window = { anchorSeq: first?.seq ?? 0, endSeq: Number.POSITIVE_INFINITY }
+  if (dispatches.unfinishedInWindow(window, universes))
+    return { kind: 'witness_unbound', gap: UNFINISHED_SOCKET_GAP }
+  const unrecorded = dispatches.unrecordedInWindow(window, universes)
   const runs = twins?.kind === 'twins' ? twins.runs : []
   const windows = runs.map((run): ReadWindow | null => {
     const [first, last] = [run.setupFrom, run.after].map(id => factLog.getExchange(id))
@@ -258,6 +259,10 @@ const UNRECORDED_WRITE_GAP =
   'a state-changing request of this run was still in flight (or abandoned unanswered) inside the race readback ' +
   'window, so its write has no sealed fact the readback-window veto can read: settle the race after every sibling ' +
   'request has answered (await it before the twins run)'
+
+const UNFINISHED_SOCKET_GAP =
+  'a WebSocket of this run ended without a close frame from the app during the race, so the app may still write for it and ' +
+  'no record says when: race in a script that opens no WebSocket, or only one that the app itself closes'
 
 const SIGN_IN_GAP =
   "a sign-in ran between the setup of the race's first twin and the last readback, or had no answer by then, and no record " +
