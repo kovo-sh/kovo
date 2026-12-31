@@ -16,6 +16,7 @@ import { recordPath } from '../packages/cli/src/lab-record.mjs'
 import { loadSetupState, saveSetupState } from '../packages/cli/src/setup-state.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
+import { encodePayload } from '../packages/cli/src/wire.mjs'
 import { SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
 import { leftByOlderKovo } from './helpers/older-kovo.mjs'
@@ -190,20 +191,35 @@ test('a lab whose folder is gone, below a link that was always there, keeps noth
   }
 })
 
-/** `kovo upgrade` of a release on this computer. `running`: the version of the server that its image is. */
-async function upgrade(pc, flags, running) {
+const refuses = async () => {
+  throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+}
+/** Kovo's server, which answers and has these runs that have not ended. */
+const serverWith = openRuns => async url => {
+  if (url.endsWith('/health')) return { status: 200, headers: {}, text: '{"status":"ok"}' }
+  const result = { projects: [], recentRuns: [], openRuns }
+  const text = JSON.stringify(encodePayload({ result }).t)
+  return { status: 200, headers: { 'content-type': 'application/json' }, text }
+}
+
+/**
+ * `kovo upgrade` of a release on this computer. `running`: the version of the server that its image is; `request`: what Kovo's server
+ * answers.
+ */
+async function upgrade(pc, flags, running, request = refuses) {
   let [stdout, stderr] = ['', '']
   const release = /"org\.opencontainers\.image\.version":"[^"]*"/
   const ctx = {
     ...createContext({
-      env: { PATH: join(pc.homedir, 'no-programs'), KOVO_DISABLE_UPDATE_CHECK: '1' },
+      env: {
+        ...{ PATH: join(pc.homedir, 'no-programs'), KOVO_DISABLE_UPDATE_CHECK: '1' },
+        KOVO_TOKEN: 'b'.repeat(64),
+      },
       ...{ homedir: pc.homedir, cwd: pc.homedir, platform: pc.platform, sleep: async () => {} },
       readTextFile: () => {
         throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
       },
-      request: async () => {
-        throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
-      },
+      request,
       runner: async (cmd, args, options) => {
         const answer = await pc.world.runner(cmd, args, options)
         if (running === undefined || !release.test(answer.stdout)) return answer
@@ -254,6 +270,19 @@ test('kovo upgrade --json says what Kovo stopped also when the image is another 
     answer.said,
   )
   assert.deepEqual(pc.world.did, ['the lab of desk stopped'])
+})
+
+test('kovo upgrade asks whether a scan runs before it stops a lab: refused, it has touched none, and forced, it looks first', async t => {
+  const pc = await startedByDocker(t)
+  const scans = serverWith([{ id: 'run-1', status: 'running' }])
+  const refused = await upgrade(pc, { json: true }, undefined, scans)
+  assert.notEqual(refused.code, 0)
+  assert.match(refused.envelope.data.message, /Active scan\(s\) in progress/)
+  assert.deepEqual([pc.world.did, pc.labs.runs(pc.deskProject)], [[], true], refused.said)
+
+  const forced = await upgrade(pc, { json: true, force: true }, undefined, scans)
+  assert.equal(forced.code, 0, forced.said)
+  assert.deepEqual(pc.world.did, ['the lab of desk stopped', 'Kovo started'])
 })
 
 /** `desk` is setup's app, and nothing at all of its lab is on record. Kovo is off. */

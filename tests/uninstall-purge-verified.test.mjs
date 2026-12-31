@@ -775,7 +775,7 @@ async function bootFirestoreLab(engine) {
     }
     return { code: 0, stdout: args[0] === 'run' ? '{"kind":"downloaded"}' : 'id', stderr: '' }
   }
-  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}) }
+  const services = { [FIRESTORE_EMULATOR_SERVICE]: emulatorService({}, 'app-a') }
   const got = await getFirestoreEmulator({ docker }, JSON.stringify({ services }), () => {})
   assert.deepEqual(got, { kind: 'ready' })
   assert.ok(engine.names('volumes').includes(FIRESTORE_EMULATOR_VOLUME))
@@ -789,6 +789,23 @@ test('the volume with the Firestore emulator, which all labs share, goes with th
   assert.equal(answer.status, 'ok', JSON.stringify(answer))
   assertOnlyTheUsers(engine)
   assert.ok(!existsSync(kovo.home))
+})
+
+test('a container that Kovo did not make keeps the shared volume, and the answer names both', async t => {
+  const kovo = installed(t)
+  const user = container('my-java', 'eclipse-temurin:25', { volumes: [FIRESTORE_EMULATOR_VOLUME] })
+  const engine = reusedDocker(kovo.home, { containers: [user] })
+  await bootFirestoreLab(engine)
+  const answer = await kovo.kovo(engine)
+  assert.equal(answer.status, 'error')
+  assert.match(
+    answer.data.message,
+    /kovo-firestore-emulator \(the container my-java, which Kovo did/,
+  )
+  assertOnlyTheUsers(engine, {
+    containers: ['my-java'],
+    volumes: [FIRESTORE_EMULATOR_VOLUME],
+  })
 })
 
 test('beside another Kovo the shared volume stays, is named, and does not fail the purge', async t => {

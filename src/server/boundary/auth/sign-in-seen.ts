@@ -102,6 +102,8 @@ export interface HeldBackRequest {
   /** `origin + pathname`. */
   readonly url: string
   readonly reason: string
+  /** It called a function of the app's server without any argument and before the page held its session: the app lacks nothing by it. */
+  readonly makesNothing: boolean
 }
 
 export interface SignInBlockedRequest {
@@ -238,6 +240,24 @@ export interface SignInInputs {
   readonly ssoLink: boolean
 }
 
+/**
+ * A form of the sign-in page, by what its markup calls it. A field is null when the form shows none of that kind, and '' when it
+ * has no name that Kovo can say.
+ */
+export interface SeenForm {
+  readonly emailField: string | null
+  readonly passwordField: string | null
+  /** What its one button says; null when it has none, or several. */
+  readonly button: string | null
+}
+
+/** A page that showed several forms which could be the sign-in, and the one Kovo typed the password into. */
+export interface FormChoice {
+  readonly typedInto: SeenForm
+  /** Never empty. */
+  readonly others: readonly SeenForm[]
+}
+
 export interface SignInObservation {
   readonly step: SignInStep
   /** `origin + pathname` of the page when the step failed; null when the page was not an http(s) URL. */
@@ -263,6 +283,8 @@ export interface SignInObservation {
   readonly providerControl: string | null
   /** The sign-in page never opened because its lab app is down; null for every other failure. */
   readonly notRunning: LabAppNotRunning | null
+  /** After a refused password: the forms of a page that showed more than one which could be the sign-in; else null. */
+  readonly forms: FormChoice | null
   /** Why the sign-in failed: the server's message and the CLI's advice both follow from it alone. */
   readonly cause: SignInCause
 }

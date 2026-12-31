@@ -2,8 +2,8 @@
 //   <project>.folder           the app folder whose `.kovo/` Kovo wrote lab files into (a `.env` with the lab's secrets). It outlives the
 //                              lab and a plain uninstall: only a purge deletes it, once it has read which folders to name
 //   <project>.stopped-by-down  this lab has to come back: `kovo down` stopped it, or a start is under way. Each start of Kovo brings it
-//                              back, or names it as staying off, until a start that began has ended (`runJobTask`), or the user stops the
-//                              lab. It holds the app folder, or nothing when Kovo does not know it
+//                              back, or names it as staying off, until a start that began has ended (`runJobTask`), the user stops the
+//                              lab, or Kovo leaves the Docker it is in. It holds the app folder, or nothing when Kovo does not know it
 //   <project>.stopped-by-user  `kovo lab stop` stopped this lab: Kovo brings it back only once somebody asks for it. It goes when a start
 //                              begins, or when the lab is removed
 //   <project>.kept-by-uninstall  a plain `kovo uninstall` kept this lab; setup restores it once its app is chosen again. It holds when the
@@ -260,9 +260,12 @@ export const leavingLabs = home => readHeld(file(home, LEAVING))
 /** Call before it is taken. @param {string} home @param {ReturnType<typeof leavingLabs>} labs none: Kovo gave it back */
 export const noteLeaving = (home, labs) => writeHeld(file(home, LEAVING), labs)
 
-/** Kovo has left that Docker. Its labs stay there, also one whose start was under way. @param {string} home */
+/**
+ * Kovo has left that Docker. Its labs stay there, also one whose start was under way, and one that `kovo down` had stopped: the next
+ * start of Kovo, in another Docker, brings none of them back. @param {string} home
+ */
 export function hasLeft(home) {
-  for (const project of Object.keys(leavingLabs(home))) clearStoppedByDown(home, project)
+  for (const { project } of marked(home, STOPPED)) clearStoppedByDown(home, project)
   noteLeaving(home, {})
   const { projects } = leftOff(home)
   writeLeftOff(home, { projects, left: true })
@@ -342,8 +345,27 @@ export function folderNow(home, project, repo) {
   return typeof folderMark(repo) === 'string' ? { kind: 'same' } : { kind: 'unclear', now, links: linksOn(resolve(repo)) }
 }
 
-/** Where the path of a lab leads now, null when the system does not say, and by which links. @param {string} repo */
-export const leadsNow = repo => ({ now: leadsTo(repo), links: linksOn(resolve(repo)) })
+/**
+ * Where the path of a lab leads now. `now`: null when the system does not say it; `links`: those on the path; `unread`: the system does
+ * not even say which links are on it, `why` as a clause
+ * @typedef {{ kind: 'read', now: string | null, links: { at: string, to: string }[] } | { kind: 'unread', why: string }} LeadsNow
+ */
+
+/** @param {string} repo @returns {LeadsNow} */
+export function leadsNow(repo) {
+  const at = canonicalPath(repo)
+  // Whoever follows such links never comes to an end.
+  if (at.kind === 'unresolvable' && at.reason === 'ELOOP') return { kind: 'unread', why: 'the links on it lead in a circle' }
+  try {
+    return { kind: 'read', now: leadsTo(repo), links: linksOn(resolve(repo)) }
+  } catch (error) {
+    if (typeof error?.code !== 'string') throw error
+    return { kind: 'unread', why: `the system does not let Kovo read a folder on it (${error.code})` }
+  }
+}
+
+/** Can another app be at the end of that path: does it lead through a link, or can nobody say? @param {LeadsNow} led */
+export const mayLeadAway = led => led.kind === 'unread' || led.links.length > 0
 
 /** Is the folder of the last start at the path of the lab? @param {string} home @param {string} project @param {string} repo */
 export const isOwnFolder = (home, project, repo) => folderNow(home, project, repo).kind === 'same' && !hasOtherFolder(home, project, repo)

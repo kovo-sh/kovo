@@ -130,6 +130,11 @@ export class ParamFrontier {
     this.ledger.recordDeclaredParams(key, names, sources)
   }
 
+  /** Whether a spec or schema read this session declares that the operation takes no parameter. */
+  declaresNoInput({ identity }: SurfaceOperationRecord): boolean {
+    return this.ledger.declaresNoInput(identity.key)
+  }
+
   /** What one request sent an operation (`explored`: `SentParam.explored`). */
   observe(
     key: ScopedOperationKey,

@@ -1,5 +1,11 @@
 /** The recorded questions that the lab's Firestore answers so far: plain calls. The rest needs channels, gRPC or indexes. */
-import { EXPECTED } from './firestore-questions/index.ts'
+import {
+  askFirestore,
+  differences,
+  EXPECTED,
+  type FirestorePlace,
+  type Row,
+} from './firestore-questions/index.ts'
 
 const ONLY: Readonly<Record<string, readonly string[]>> = {
   L: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '12', '17', '19', '20'],
@@ -18,3 +24,34 @@ export const PLAIN_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(id
   if (group in ONLY) return ONLY[group]?.includes(id.slice(1)) ?? false
   return 'ABCDEFGHPS'.includes(group) && !NOT_YET.has(id)
 })
+
+/** Group V, what a message says beside its address. V44, V45: Google's emulator stores minus zero as 0. */
+export const MESSAGE_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(
+  id => id.startsWith('V') && !['V44', 'V45'].includes(id),
+)
+/** Asks them as they were recorded: V12 apart, because what V13 found then is what V11 had left, not V12. */
+export const askMessages = async (
+  place: FirestorePlace,
+  wanted: readonly string[] = MESSAGE_QUESTIONS,
+): Promise<readonly Row[]> => [
+  ...(await askFirestore(
+    place,
+    wanted.filter(id => id !== 'V12'),
+  )),
+  ...(await askFirestore(place, ['V12'])),
+]
+const BEYOND_DOUBLE = 'Invalid JSON payload received. Number exceeds the range of double.'
+/**
+ * Where the answers to group V are not the recorded ones. In V40 the real service goes on and quotes the message, which the lab does
+ * not.
+ */
+export function messageDifferences(rows: readonly Row[]): string[] {
+  const real = EXPECTED.get('V40')?.answer.message ?? ''
+  return differences(
+    rows.map(row =>
+      row.id === 'V40' && row.answer.message === BEYOND_DOUBLE && real.startsWith(BEYOND_DOUBLE)
+        ? { ...row, answer: { ...row.answer, message: real } }
+        : row,
+    ),
+  )
+}

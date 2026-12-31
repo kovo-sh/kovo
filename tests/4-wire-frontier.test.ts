@@ -18,12 +18,11 @@ import {
   readDeclaredSpecDocument,
 } from '../src/server/discovery/graph/world-graph-openapi.ts'
 import { buildMountedSpecProbePlan } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { claimNameOf } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import {
-  claimNameOf,
   claimOf,
   type FrontierItem,
   renderFrontierItem,
-  wireStateOf,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
@@ -273,7 +272,7 @@ describe('an unsent form action on the frontier', () => {
 })
 
 describe('an operation answered only by a redirect', () => {
-  it('has its own wire state for a read and for a write, and a refused read keeps the rank of an unsent one', () => {
+  it('is told apart from a served one and from a refused one, for a read and for a write', () => {
     const s = surface()
     s.adapter.declareSource([
       { method: 'GET', pathTemplate: '/refused' },
@@ -287,14 +286,14 @@ describe('an operation answered only by a redirect', () => {
     assert.deepEqual(
       s.adapter
         .frontier()
-        .flatMap(i => (i.kind === 'operation' ? [[i.op.route, wireStateOf(i)]] : [])),
+        .flatMap(i => (i.kind === 'operation' ? [[i.op.route, i.row.personaCoverage]] : [])),
       [
-        ['POST /served-write', 'single_persona_write_unproved'],
-        ['POST /moved-write', 'redirected_write_unproved'],
-        ['GET /served', 'single_persona_read_unproved'],
-        ['GET /moved', 'redirected_read_unproved'],
-        ['GET /refused', 'unsent_read'],
-        ['GET /unsent', 'unsent_read'],
+        ['GET /refused', 'unserved'],
+        ['GET /unsent', 'unserved'],
+        ['GET /moved', 'redirect_only'],
+        ['POST /moved-write', 'redirect_only'],
+        ['GET /served', 'single_persona_2xx'],
+        ['POST /served-write', 'single_persona_2xx'],
       ],
     )
   })

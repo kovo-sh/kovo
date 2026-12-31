@@ -47,6 +47,8 @@ const TYPED = { password: ADA.password, account: ADA.email }
 const NONE = { idToken: 'no-token-yet', refreshToken: 'no-token-yet' }
 
 type Asked = Pick<Misuse, 'url' | 'method' | 'headers'> & { readonly body?: string | undefined }
+/** A write to the app may have any method. */
+type Written = Omit<Asked, 'method'> & { readonly method: string }
 const post = (url: string, body: unknown): Asked => ({
   ...{ url: `${url}?key=${WEB_KEY}`, method: 'POST', headers: JSON_TYPE },
   body: typeof body === 'string' ? body : JSON.stringify(body),
@@ -368,7 +370,7 @@ const destinationOf = ({ origin }: URL): SignInDestination =>
 
 let hops = 0
 const asks = (
-  { url, method, headers, body }: Asked,
+  { url, method, headers, body }: Written,
   target: SignInRequest['target'] = 'subresource',
 ) =>
   readSignInRequest({
@@ -387,7 +389,7 @@ const toApp = (path: string, body: unknown, headers = {}): Asked => ({
 function signInPage() {
   const gate = new SignInCustodyGate({ allowLocalLab: true })
   gate.beginAnonymous()
-  const send = async (asked: Asked, status = 200, target?: SignInRequest['target']) => {
+  const send = async (asked: Written, status = 200, target?: SignInRequest['target']) => {
     const request = await asks(asked, target)
     const ruling = await gate.onBeforeRequest(request)
     if (ruling.kind === 'refuse') return ruling.reason
@@ -401,6 +403,10 @@ function signInPage() {
   return { gate, send }
 }
 const ASKED = /^the app's own sign-in service had been asked, and after that only one write leaves/
+/** Why a write beside a hand-off the app took stays: that and where it went, then what is wrong with this one. */
+const beside = (differs: string, handedOver = `POST ${APP}/api/session`) =>
+  `the app had already handed over a token of this sign-in, with ${handedOver}, and after that only the same request ` +
+  `may leave again, with a token the service gave, but this one ${differs}`
 
 describe('the writes of a page that signs in at the service', () => {
   test('only a script of the app signs in there, in the step that typed the password', async () => {
@@ -430,7 +436,7 @@ describe('the writes of a page that signs in at the service', () => {
     assert.equal(await send(signsIn(ADA)), 'no sign-in step was under way')
   })
 
-  test('after it the page writes nothing but one hand-off that carries a token', async () => {
+  test('after it the page writes nothing but its hand-off, which carries a token', async () => {
     const { gate, send } = signInPage()
     await gate.withSubmit(SECRET, 5, async () => {
       assert.equal(await send(signsIn(ADA)), 'sent')
@@ -448,15 +454,84 @@ describe('the writes of a page that signs in at the service', () => {
       // The app may refuse the first one, as after an identity provider.
       assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN }), 500), 'sent')
       assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
-      assert.notEqual(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
+      assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
     })
     await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
-      assert.match(await send(toApp('/api/session', { idToken: ID_TOKEN })), ASKED)
-      assert.match(await send(toApp('/api/code', { code: '424242' })), ASKED)
+      assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
+      const code = toApp('/api/code', { code: '424242' })
+      assert.equal(await send(code), beside('went to another address'))
     })
   })
 
-  test('the token as `Authorization` is the one hand-off like one in the body, and no other header is', async () => {
+  test('once the app took the hand-off the same one leaves again, and what differs from it stays, with its reason', async () => {
+    const { gate, send } = signInPage()
+    const again = (query = '') => toApp(`/api/session${query}`, { idToken: ID_TOKEN })
+    const signed = (value: string) =>
+      toApp('/api/session', {}, { authorization: `Bearer ${value}` })
+    const refusals = async () => {
+      for (const [asked, differs] of [
+        [toApp('/api/audit', { idToken: ID_TOKEN }), 'went to another address'],
+        [toApp('/api/session/', { idToken: ID_TOKEN }), 'went to another address'],
+        [{ ...again(), method: 'PUT' }, 'had another method'],
+        [toApp('/api/session', { visit: 2 }), 'carried none'],
+        [toApp('/api/session', { idToken: `${ID_TOKEN}x` }), 'carried none'],
+        [signed('from-elsewhere'), 'was signed with another credential header ("authorization")'],
+        [
+          toApp('/api/session', { idToken: ID_TOKEN }, { authorization: 'Bearer from-elsewhere' }),
+          'was signed with another credential header ("authorization")',
+        ],
+      ] as const)
+        assert.equal(await send(asked), beside(differs))
+      assert.match(await send(again(), 200, 'foreign_script'), /^nothing shows that/)
+      assert.match(
+        await send(post(IDP, { idToken: ID_TOKEN })),
+        /only the app and that service get/,
+      )
+    }
+    await gate.withSubmit(SECRET, 5, async () => {
+      assert.equal(await send(signsIn(ADA)), 'sent')
+      // One the app answers with an error is none: the first may still go anywhere.
+      assert.equal(await send(toApp('/api/other', { idToken: ID_TOKEN }), 500), 'sent')
+      assert.equal(await send(again()), 'sent')
+      await refusals()
+      // An error for a further one takes nothing back, and opens nothing else.
+      for (const [asked, status] of [
+        [again('?n=2'), 200],
+        [again(), 500],
+        [signed(ID_TOKEN), 200],
+      ] as const)
+        assert.equal(await send(asked, status), 'sent')
+      await refusals()
+    })
+    // Between the steps too: an app may take its time between the two.
+    assert.equal(await send(again()), 'sent')
+    await refusals()
+    gate.markSignedIn()
+    assert.equal(await send(again()), 'the sign-in was over')
+  })
+
+  test('a further hand-off that was let go passes the proxy, and one that waits ends with the sign-in', async () => {
+    const { gate, send } = signInPage()
+    const handOver = toApp('/api/session', { idToken: ID_TOKEN })
+    await gate.withSubmit(SECRET, 5, async () => {
+      await send(signsIn(ADA))
+      await send(handOver)
+    })
+    assert.equal(gate.allowsPlaintextWriteNow(), false)
+    const second = await asks(handOver)
+    assert.equal((await gate.onBeforeRequest(second)).kind, 'continue')
+    const third = gate.onBeforeRequest(await asks(handOver))
+    assert.equal(gate.allowsPlaintextWriteNow(), true)
+    gate.markSignedIn()
+    assert.equal(gate.allowsPlaintextWriteNow(), true, 'the second one is still on its way')
+    const ruled = await third
+    assert.ok(ruled.kind === 'refuse')
+    assert.equal(ruled.reason, 'the sign-in was over')
+    gate.onBeforeResponse(second, { kind: 'lost' })
+    assert.equal(gate.allowsPlaintextWriteNow(), false)
+  })
+
+  test('the token as `Authorization` is a hand-off like one in the body, and no other header is', async () => {
     const SIGNED = /^it was signed with a credential header/
     const unsigned = [{ alg: 'none' }, { sub: ADA.localId }]
       .map(part => `${Buffer.from(JSON.stringify(part)).toString('base64url')}.`)
@@ -489,16 +564,18 @@ describe('the writes of a page that signs in at the service', () => {
         // The app may refuse the first one, as one in the body.
         assert.equal(await send(by({ authorization }), 500), 'sent')
         assert.equal(await send(by({ authorization })), 'sent')
-        assert.notEqual(await send(by({ authorization })), 'sent')
+        assert.equal(await send(by({ authorization })), 'sent')
       })
       await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
-        assert.match(await send(by({ authorization: right })), ASKED)
-        assert.match(await send(toApp('/api/session', { idToken: ID_TOKEN })), ASKED)
+        assert.equal(await send(by({ authorization: right })), 'sent')
+        assert.equal(await send(toApp('/api/session', { idToken: ID_TOKEN })), 'sent')
+        const elsewhere = toApp('/api/other', {}, { authorization: right })
+        assert.equal(await send(elsewhere), beside('went to another address'))
       })
     }
   })
 
-  test('a renewal passes as a read, and its token is the one hand-off too', async () => {
+  test('a renewal passes as a read, and its token is handed over like the first one', async () => {
     const FRESH = 'the-id-token-a-renewal-gave'
     const { gate, send } = signInPage()
     const renewal = async (status: number, target?: SignInRequest['target']) => {
@@ -532,11 +609,13 @@ describe('the writes of a page that signs in at the service', () => {
       assert.match(await send(signed), /^it was signed with a credential header/)
       assert.equal(await send(handOver(FRESH)), 'sent')
     })
-    // The hand-off was the one: another renewal opens no second.
+    // Another renewal opens no other way: its token goes where the first one went.
     await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
       assert.equal(await renewal(200), 'sent')
-      assert.match(await send(handOver(FRESH)), ASKED)
-      assert.match(await send(handOver(ID_TOKEN)), ASKED)
+      assert.equal(await send(handOver(FRESH)), 'sent')
+      assert.equal(await send(handOver(ID_TOKEN)), 'sent')
+      const elsewhere = toApp('/api/other', { idToken: FRESH })
+      assert.equal(await send(elsewhere), beside('went to another address'))
     })
     gate.markSignedIn()
     assert.equal(await renewal(200), 'sent')

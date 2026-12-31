@@ -9,7 +9,8 @@ import { ModelProfileSheet } from './ModelProfileSheet.tsx'
 /** Shared copy for every "no enabled model profile" scan gate (New run, Re-run, scope approval, resume). */
 export const MODEL_REQUIRED_TITLE = 'Add an AI model provider to start scanning'
 export const MODEL_REQUIRED_BODY =
-  'Kovo requires an enabled LLM model profile (e.g. OpenRouter, OpenAI, Anthropic, or local Ollama/vLLM) to run scans.'
+  'Kovo requires an enabled LLM model profile (e.g. OpenRouter, OpenAI, or local Ollama/vLLM) to run scans. ' +
+  'Local models also need Kovo started with KOVO_ALLOW_LOCAL_MODEL=1. Anthropic models cannot run the Tier 2 review.'
 export const CONFIGURE_MODEL_LABEL = 'Configure a model'
 
 /**

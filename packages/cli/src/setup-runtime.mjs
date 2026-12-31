@@ -354,7 +354,7 @@ async function stopSandbox(ctx, home, engine, unchanged) {
         await end()
         break
       case 'off':
-        leaveMachineOff(ctx, home, ctx.platform !== 'linux' || recordedSandbox(home, ctx.now()).kind === 'recorded')
+        leaveMachineOff(ctx, home)
         await end()
         break
       case 'unknown': {

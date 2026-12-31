@@ -9,6 +9,7 @@ import { keyReceived } from './model-key-state.mjs'
 import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
+import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, remediation, RESUME, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
@@ -163,7 +164,7 @@ export function modelKeyProgress(source) {
     case 'env':
       return 'Saving the OpenRouter key from OPENROUTER_API_KEY'
     case 'browser':
-      return 'Connecting OpenRouter (sign-in continues in the browser)'
+      return `${STEP_TITLES.model_key.title} (sign-in continues in the browser)`
     default:
       throw new CliError(`Unexpected OpenRouter key source: ${String(source)}`)
   }

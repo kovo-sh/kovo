@@ -574,9 +574,7 @@ describe('event-driven Root', () => {
       assert.deepEqual(JSON.parse(rows.at(-1)!.replace(/^frontier /, '')), {
         untriedServedWrites: [],
         untriedFamilyWrites: [],
-        unreadSiblingDirs: [],
         unprovedServedReads: [],
-        singlePersonaServedOps: [],
         unsentMutatingOps: [],
         unprovedRedirectOps: [],
         unplacedGraphqlOps: [],

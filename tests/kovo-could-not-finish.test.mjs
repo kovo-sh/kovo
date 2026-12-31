@@ -235,7 +235,7 @@ test('Kovo is killed on its way out of its machine, which is off: Kovo is still 
   const pc = await labComputer(t, SYSTEMS.macOS.make)
   const jobs = withJobs(pc)
   await pc.offByRestart()
-  leaveMachineOff(contextOf(pc), pc.home, true)
+  leaveMachineOff(contextOf(pc), pc.home)
   assert.deepEqual(pc.world.did, [])
   // `kovo down` had stopped it, and nothing has started it since.
   assert.equal(isMarked(pc, pc.shopProject), true)

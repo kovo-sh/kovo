@@ -14,7 +14,6 @@ import { describe, it, type TestContext } from 'node:test'
 
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import { wireStateOf } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -105,7 +104,7 @@ async function appA(t: TestContext, render: (text: string) => string) {
     const traced = out.notes.filter(n => n.label === 'host.sink_trace').map(n => String(n.detail))
     return { out, traced }
   }
-  /** The `kovo-board open` rows a marker crossed personas on: operation, wire state and pairs. */
+  /** The `kovo-board open` rows a marker crossed personas on: operation and pairs. */
   const tracedRows = () =>
     routeLedger
       .frontier()
@@ -114,7 +113,6 @@ async function appA(t: TestContext, render: (text: string) => string) {
           ? [
               [
                 i.op.route,
-                wireStateOf(i),
                 ...i.tracedSinks.map(({ write, sink }) => `${write.persona}->${sink.persona}`),
               ],
             ]
@@ -186,7 +184,7 @@ describe('host.sink_trace over app-a', () => {
     await explore(`${WRITE}\n  await kovo.user('alice').fetch('/team')`)
     assert.deepEqual(explore.tracedRows(), [])
     await explore(READ)
-    const crossed = ['traced_sink_unproved', 'alice->bob']
+    const crossed = ['alice->bob']
     assert.deepEqual(explore.tracedRows(), [
       ['PATCH /api/me', ...crossed, 'alice->bob'],
       ['GET /team', ...crossed],

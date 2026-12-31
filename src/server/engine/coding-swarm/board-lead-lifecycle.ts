@@ -42,7 +42,7 @@ import {
   parseVariantOperationKey,
   type CanonicalOperationKey,
 } from '../../core/url/lead-operation-key.ts'
-import { claimNameOf, leadNamesOperation, type FrontierClaim } from './board-frontier.ts'
+import { claimNameOf, leadNamesOperation, type BoardClaimTarget } from './board-claim-names.ts'
 import {
   confirmedRouteOf,
   leadRouteFor,
@@ -165,7 +165,7 @@ export type FrontierClaimResult =
 
 /** One operation or directory a worker holds. */
 export interface FrontierLease {
-  readonly claim: FrontierClaim
+  readonly claim: BoardClaimTarget
   readonly workerId: string
 }
 
@@ -282,7 +282,7 @@ export function settleClaimedOracleAgnosticLead(
 /** Run-scoped (one per `SwarmBoard`, which feeds it every appended event and clears it on dispose). */
 export class BoardLeadLifecycle {
   private readonly leads = new Map<number, BoardLeadRow>()
-  /** The held operations and directories by `claimNameOf`; a row nobody holds has no entry. */
+  /** The held operations and GraphQL root fields by `claimNameOf`; a row nobody holds has no entry. */
   private readonly frontier = new Map<string, FrontierLease>()
   private readonly confirmations: ConfirmedEvent[] = []
   /** `<worker>:<round>` of every round whose proof the kernel judged and left open. */
@@ -418,9 +418,9 @@ export class BoardLeadLifecycle {
     return { kind: 'claimed', row: claimed, wire }
   }
 
-  /** Take one operation, GraphQL root field or directory of the open work until its holder stops. */
+  /** Take one operation or GraphQL root field of the open work until its holder stops. */
   claimFrontier(
-    claim: FrontierClaim,
+    claim: BoardClaimTarget,
     workerId: string,
     host: Pick<BoardLeadHost, 'readWire'>,
   ): FrontierClaimResult {
@@ -442,17 +442,18 @@ export class BoardLeadLifecycle {
    * Who holds a frontier row (`null`: nobody): its own lease, or a claimed lead on the operation. `reader` counts as the
    * holder only when no other worker is one.
    */
-  frontierHolderOf(claim: FrontierClaim, reader: string): string | null {
+  frontierHolderOf(claim: BoardClaimTarget, reader: string): string | null {
     const lease = this.frontier.get(claimNameOf(claim))
     if (lease !== undefined) return lease.workerId
     if (claim.kind !== 'operation') return null
+    const on = { origin: claim.origin, key: claim.route }
     const holders = this.rows().flatMap(({ lead, state }) =>
-      state.kind === 'claimed' && leadNamesOperation(lead, claim) ? [state.workerId] : [],
+      state.kind === 'claimed' && leadNamesOperation(lead, on) ? [state.workerId] : [],
     )
     return holders.find(h => h !== reader) ?? holders[0] ?? null
   }
 
-  /** Every held operation, GraphQL root field and directory, in claim order. */
+  /** Every held operation and GraphQL root field, in claim order. */
   frontierLeases(): readonly FrontierLease[] {
     return [...this.frontier.values()]
   }
@@ -547,7 +548,7 @@ export class BoardLeadLifecycle {
   }
 
   private wireBasisOf(
-    at: LeadAnchor,
+    at: SettleableLead,
     workerId: string,
     wireCursor: number,
     offer: AcquittalOffer,
@@ -581,7 +582,7 @@ export class BoardLeadLifecycle {
           'send the probe with kovo-run and cite its [r<N>]',
       )
     const recorded = host.readWire(0).rows
-    const refuted = wireRefutationOf(at.oracle, at.route, roundId, { cited, round, recorded })
+    const refuted = wireRefutationOf(at, at.route, roundId, { cited, round, recorded })
     if (refuted.kind === 'refused') return refused(refuted.reason)
     const { exchanges } = refuted
     return { kind: 'checked', basis: { kind: 'wire', roundId, exchanges, summary } } as const

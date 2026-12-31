@@ -154,7 +154,7 @@ const RESTORED_STEPS = Object.freeze(/** @type {const} */ (['runtime', 'start', 
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {number} now
  * @returns {(NonNullable<ReturnType<typeof stepJobStatus>> & { step: import('./setup-state.mjs').SetupStep }) | null}
  */
-export function setupJobStatus(home, state, now) {
+function setupJobStatus(home, state, now) {
   for (const step of RESTORED_STEPS) {
     const restore = isPassed(state.steps[step]) ? stepJobStatus(home, state, step, now) : null
     if (restore?.kind === 'running') return { ...restore, step }
@@ -174,10 +174,29 @@ export const UAC_THEN = 'Setup continues in the background once it is approved.'
  * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
  * @returns {{ message: string, job: ReturnType<typeof runningJobData> | null }}
  */
-export function setupRunStatus(home, state, step, now) {
+function setupRunStatus(home, state, step, now) {
   const live = stepJobStatus(home, state, step, now)
   if (live?.kind === 'running') return { message: live.message, job: live.job }
   return { message: `Kovo setup is running (step: ${step}). Check again in a few seconds.`, job: null }
+}
+
+/**
+ * What works on setup now, by the files alone: a `kovo setup` that runs, else a job that the last one left; `crashed`: such a job died.
+ * @param {string} home @param {SetupState} state @param {import('./setup-lock.mjs').LockRecord | null} run the setup that runs
+ * @param {number} now
+ */
+export function workNow(home, state, run, now) {
+  const command = 'kovo status --json'
+  if (run) {
+    const step = run.step ?? nextStep(state) ?? 'preflight'
+    const { message, job } = setupRunStatus(home, state, step, now)
+    const data = { setupRun: { kind: 'running', ...run }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
+    return { kind: /** @type {const} */ ('running'), message, data }
+  }
+  const job = state.restartPending ? null : setupJobStatus(home, state, now)
+  if (job?.kind !== 'running') return job
+  const { message, step } = job
+  return { kind: job.kind, message, data: { complete: false, job: job.job, next: { kind: 'running', step, command } } }
 }
 
 /** An amount as an agent reads it, with the percentage. @param {JobProgress} progress */

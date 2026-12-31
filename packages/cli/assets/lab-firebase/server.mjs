@@ -19,6 +19,7 @@ import { createGoogle } from './google.mjs'
 import { handOn } from './hand-on.mjs'
 import { SHARED_HOSTS } from './hosts.mjs'
 import { openKeys } from './keys.mjs'
+import { readMessageBody } from './read-message.mjs'
 import { createSessions } from './sessions.mjs'
 import { readSettings } from './settings.mjs'
 import { openStore } from './store.mjs'
@@ -191,13 +192,6 @@ function createRoutes({ settings, now, log }) {
   return { routeOf, actionPage: createActionPage({ settings, keys, calls }) }
 }
 
-/** @param {import('node:http').IncomingMessage} req */
-async function readBody(req) {
-  const chunks = []
-  for await (const chunk of req) chunks.push(chunk)
-  return Buffer.concat(chunks)
-}
-
 /**
  * @param {{ settings: import('./settings.mjs').Settings, now?: () => number, log?: (line: string) => void }} lab
  * @returns {Promise<{ port: number, close: () => Promise<void> }>}
@@ -248,7 +242,7 @@ export async function startLabFirebase({ settings, now = Date.now, log = console
     const name = String(req.headers.host).toLowerCase().replace(/:\d+$/, '')
     const target = `https://${name}${req.url}`
     const url = URL.canParse(target) ? new URL(target) : null
-    const raw = await readBody(req)
+    const raw = await readMessageBody(req)
     const body = raw.toString('utf8')
     const isPreflight = req.method === 'OPTIONS'
     const method = String(isPreflight ? req.headers['access-control-request-method'] : req.method)

@@ -21,7 +21,7 @@ import { labEngine, labProjectName } from './lab-engine.mjs'
 import {
   dropLeftOff, forgetDockerStart, forgetStart, hasOtherFolder, hasStartRecord, isDockerStartNoted, isKeptByUninstall, isOwnFolder,
   isStoppedByDown, isStoppedByUser, labsLeftOff, labsWithoutRecord, leadsNow, leaveOlderKovo, leavingLabs, markStoppedByDown,
-  noteDockerStart, noteLeaving, noteLeftOff, rememberedLabFolders,
+  mayLeadAway, noteDockerStart, noteLeaving, noteLeftOff, rememberedLabFolders,
 } from './lab-folders.mjs'
 import { labJobOf } from './lab-held-files.mjs'
 import { lastLine } from './lab-network.mjs'
@@ -63,7 +63,7 @@ function ledThroughLink(ctx, home, named) {
   return oldLabs(ctx, home).flatMap(project => {
     const repo = labFolder(ctx, home, project)
     // Where no folder is, no app can run.
-    if (repo === null || !existsSync(repo) || leadsNow(repo).links.length === 0) return []
+    if (repo === null || !existsSync(repo) || !mayLeadAway(leadsNow(repo))) return []
     if (repo !== ctx.takesDown && yesFor(ctx, home, repo) !== null) return []
     return [{ repo, off: whyOldOff(ctx, home, repo, false, repo === named?.repo ? named.asked : undefined) }]
   })
@@ -156,14 +156,16 @@ const nameOf = (ctx, home, project) => `the lab of ${labFolder(ctx, home, projec
 
 /**
  * Why one of these labs that runs has to stop, for the user; null when it goes on, with the user's yes for example. Its path leads through
- * a link, also one that was always there, `kovo down` had stopped it, or Kovo has started its Docker since it last looked.
+ * a link, also one that was always there, or cannot be checked, `kovo down` had stopped it, or Kovo has started its Docker since it last
+ * looked.
  * @param {Ctx} ctx @param {string} home @param {string} project
  */
 function whyStop(ctx, home, project) {
   const isDown = isStoppedByDown(home, project)
   const repo = labFolder(ctx, home, project)
   if (repo !== null && yesFor(ctx, home, repo) !== null) return null
-  const leads = repo === null || leadsNow(repo).links.length === 0 ? null : leadsText(leadsNow(repo))
+  const led = repo === null ? null : leadsNow(repo)
+  const leads = led === null || !mayLeadAway(led) ? null : leadsText(led)
   const byDocker = isDown || isDockerStartNoted(home)
   if (!byDocker && leads === null) return null
   const name = nameOf(ctx, home, project)
@@ -279,17 +281,11 @@ function knownLabs(ctx, home) {
 
 /**
  * {@link leaveDocker} for a machine that is off: nothing runs in it, and it is not started to be told so. Which labs Docker would start
- * with it only that Docker knows, so all are written down for its next start ({@link holdLeftOff}).
- * @param {Ctx} ctx @param {string} home @param {boolean} ranHere false: Kovo only guesses that it ran in this machine, so a lab that has to
- *   come back (`isStoppedByDown`) can be in the other Docker
+ * with it only that Docker knows, so all are written down for its next start ({@link holdLeftOff}). Nothing is taken from them: when Kovo
+ * stays after all, there is nothing to give back.
+ * @param {Ctx} ctx @param {string} home
  */
-export function leaveMachineOff(ctx, home, ranHere) {
-  const known = knownLabs(ctx, home)
-  const comeBack = ranHere ? known.filter(one => isStoppedByDown(home, one)) : []
-  // They stay here, too. Nothing is taken from them: when Kovo stays after all, there is nothing to give back.
-  if (comeBack.length > 0) noteLeaving(home, { ...Object.fromEntries(comeBack.map(one => [one, {}])), ...leavingLabs(home) })
-  noteLeftOff(home, known)
-}
+export const leaveMachineOff = (ctx, home) => noteLeftOff(home, knownLabs(ctx, home))
 
 /**
  * Kovo leaves the Docker it runs in, and what it notes of its labs from then on is about another one. So each lab is held here before

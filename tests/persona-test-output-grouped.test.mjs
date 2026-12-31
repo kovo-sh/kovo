@@ -250,7 +250,7 @@ test('a session refused after a good sign-in is not called expired; the outcome 
 
 test('what Kovo held back of a sign-in that worked is said once, whether the check passes or not', async t => {
   const why = 'the sign-in had already been answered, so the POST was not sent'
-  const asked = { method: 'POST', url: `${ORIGIN}/api/records`, reason: why }
+  const asked = { method: 'POST', url: `${ORIGIN}/api/records`, reason: why, makesNothing: false }
   const lost = { session: 'signed_in', heldBack: [asked] }
   const said = 'Kovo held back POST /api/records ('
   const lacks = 'so the app may lack what it would have made.'
@@ -274,6 +274,17 @@ test('what Kovo held back of a sign-in that worked is said once, whether the che
   // A terminal shows no data, so it has the reason.
   const { stderr } = await personaTest(t, people(), several, false)
   assert.ok(stderr.includes(`${said}${why}), ${lacks}`), stderr)
+  // What can have made nothing, as the last call of Clerk's library, is in the data and gets no warning; the app's own write does.
+  const empty = { ...asked, url: `${ORIGIN}/sign-in`, makesNothing: true }
+  const quiet = await personaTest(t, [row('ada')], { ada: { outcome: 'ok', heldBack: [empty] } })
+  assert.doesNotMatch(quiet.env.data.message, /held back/)
+  assert.deepEqual(quiet.env.data.check.heldBack, [empty])
+  const { makesNothing: _, ...unsaid } = asked
+  const beside = { outcome: 'ok', heldBack: [empty, unsaid] }
+  const mixed = await personaTest(t, [row('ada')], { ada: beside })
+  assert.ok(mixed.env.data.message.includes(`While ada signed in, ${said}`), mixed.env.data.message)
+  assert.doesNotMatch(mixed.env.data.message, /more request/)
+  assert.deepEqual(mixed.env.data.check.heldBack, [empty, asked])
   // An older server says nothing of it, and neither does Kovo.
   const older = await personaTest(t, [row('ada')], { ada: { outcome: 'ok' } })
   assert.doesNotMatch(older.env.data.message, /held back/)

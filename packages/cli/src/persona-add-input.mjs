@@ -59,7 +59,7 @@ export function mailSignInFixes(ctx, flags, project) {
   if (flags.kind !== 'login' || flags.email === undefined || flags['sign-in-via'] !== undefined || flags.adapter === 'json') return []
   return MAIL_SIGN_INS.map(via => ({
     text: `If the app has no passwords and mails a sign-in ${via === 'mail-link' ? 'link' : 'code'}, run this instead: there is no secret`,
-    command: kovoCommand([...sameAdd(flags, project), '--sign-in-via', via], ctx),
+    command: kovoCommand([...sameAdd({ ...flags, 'password-field': undefined }, project), '--sign-in-via', via], ctx),
   }))
 }
 
@@ -156,17 +156,26 @@ function checkLoginUrl(loginUrl, example) {
   }
 }
 
+/** `--email-field` and `--password-field`: a page names its fields freely. @param {Record<string, any>} flags @param {string} example */
+function checkFieldNames(flags, example) {
+  for (const name of ['email-field', 'password-field']) {
+    checkPrintable(`--${name}`, flags[name], example)
+    if (flags[name]?.trim() === '') throw usage(`--${name} is the \`name\` attribute of that field in the app's sign-in form.`, example)
+  }
+}
+
 /** @param {Record<string, any>} flags */
 function checkAllLabAccountsFlags(flags) {
   const example = 'kovo persona add --all-lab-accounts'
   const other = ONE_ACCOUNT_FLAGS.find(name => flags[name] !== undefined && flags[name] !== false)
   if (other !== undefined) {
     throw usage(`--${other} is about one account, and --all-lab-accounts adds every account .kovo/lab.json lists. It takes only `
-      + '--login-url, --verify-path and --origin, for all of them; handle, tenant, privilege and role go in the `persona` of each '
-      + 'account in that file.', example)
+      + '--login-url, --email-field, --password-field, --verify-path and --origin, for all of them; handle, tenant, privilege and '
+      + 'role go in the `persona` of each account in that file.', example)
   }
   checkVerifyPath(flags['verify-path'], example)
   checkLoginUrl(flags['login-url'], example)
+  checkFieldNames(flags, example)
   return /** @type {const} */ ('lab_accounts')
 }
 
@@ -200,7 +209,7 @@ export function checkAddFlags(flags) {
     if (flags['secret-stdin'] || flags['secret-prompt']) {
       throw usage('--storage-state holds the signed-in session: drop --secret-stdin/--secret-prompt.', example)
     }
-    for (const name of ['email', 'username', 'login-url', 'sign-in-via', 'adapter', 'header-name']) {
+    for (const name of ['email', 'username', 'login-url', 'email-field', 'password-field', 'sign-in-via', 'adapter', 'header-name']) {
       if (flags[name] !== undefined) throw usage(`--${name} does not apply to --storage-state.`, example)
     }
     return 'storage_state'
@@ -208,7 +217,7 @@ export function checkAddFlags(flags) {
   if (!SECRET_KINDS.includes(flags.kind)) {
     throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
   }
-  const loginOnly = ['email', 'username', 'login-url', 'sign-in-via', 'adapter']
+  const loginOnly = ['email', 'username', 'login-url', 'email-field', 'password-field', 'sign-in-via', 'adapter']
   if (flags.kind === 'login') {
     if (flags.email !== undefined && flags.username !== undefined) {
       throw usage('Use either --email or --username: the one the app\'s sign-in form asks for.', example)
@@ -217,6 +226,7 @@ export function checkAddFlags(flags) {
       throw usage('--kind login needs the account to sign in as: --email, or --username when the app signs in by username.', example)
     }
     checkLoginUrl(flags['login-url'], example)
+    checkFieldNames(flags, example)
     if (flags.adapter !== undefined && !LOGIN_ADAPTERS.includes(flags.adapter)) {
       throw usage(`--adapter must be ${LOGIN_ADAPTERS.join(' or ')}.`, example)
     }
@@ -230,6 +240,10 @@ export function checkAddFlags(flags) {
     }
     if (MAIL_SIGN_INS.includes(via) && (flags.email === undefined || flags['create-in-clerk'])) {
       throw usage(`--sign-in-via ${via} needs --email, the address the app sends the mail to, and no --username or --create-in-clerk.`,
+        example.replace(/ --secret-prompt$/, ` --sign-in-via ${via}`))
+    }
+    if (MAIL_SIGN_INS.includes(via) && flags['password-field'] !== undefined) {
+      throw usage(`--sign-in-via ${via} is for an account without a password: drop --password-field.`,
         example.replace(/ --secret-prompt$/, ` --sign-in-via ${via}`))
     }
   } else {

@@ -325,6 +325,7 @@ export async function installFormLoginRouteGuard(
           ...{ kind: 'at_service', method, url: parsed.href, origin: parsed.origin },
           code: 'scope_denied',
           ...{ reason: `${reason}, so the ${method} was not sent`, lostSignIn, gotPast },
+          makesNothing: false,
         })
       let gotPast = (): boolean => false
       let asked: SignInRequest
@@ -366,7 +367,7 @@ export async function installFormLoginRouteGuard(
             guard.onRefusedWrite({
               ...{ kind: 'write', method, url: href, origin, code: 'redirect_blocked' },
               reason: ruling.reason,
-              lostSignIn: true,
+              ...{ lostSignIn: true, makesNothing: false },
             })
             await abort('aborted')
           },
@@ -397,7 +398,7 @@ export async function installFormLoginRouteGuard(
         guard.onRefusedWrite({
           ...{ kind: 'write', method, url: reqUrl, origin: parsed.origin, code: 'scope_denied' },
           reason: `this browser lets nobody judge its writes, so the ${method} was not sent`,
-          lostSignIn: true,
+          ...{ lostSignIn: true, makesNothing: false },
         })
       if (why !== null) {
         const asked = await readRouted(route.request(), method, parsed, destinationOf(parsed))

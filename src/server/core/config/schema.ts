@@ -12,6 +12,7 @@
  */
 
 import { isAbsolute, resolve } from 'node:path'
+import { namesAnthropicModel } from '../../../shared/anthropic-model.ts'
 import { KOVO_PATH_ENV_KEYS, resolveKovoDataDir } from './kovo-paths.ts'
 import { unixSocketPathOverflow } from './unix-socket-path.ts'
 
@@ -424,9 +425,6 @@ export type Tier2AttorneyConfig =
 /** Stable error code for the permanent Flash-only Tier 2 Judged policy (never an Anthropic attorney). */
 export const TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN = 'TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN'
 
-/** Anthropic provider / model-family names a Tier 2 attorney identifier may never contain (case-insensitive). */
-const ANTHROPIC_MODEL_FAMILY = ['claude', 'sonnet', 'opus', 'haiku', 'anthropic'] as const
-
 /**
  * Fail closed when a Tier 2 attorney identifier (profile id, model id, or endpoint) names an Anthropic model or
  * provider: the Defense-Attorney pass permanently runs on DeepSeek Flash.
@@ -435,10 +433,7 @@ export function assertTier2AttorneyNotAnthropic(
   subject: string,
   ...identifiers: readonly string[]
 ): void {
-  const hit = identifiers.find(id => {
-    const folded = id.toLowerCase()
-    return ANTHROPIC_MODEL_FAMILY.some(name => folded.includes(name))
-  })
+  const hit = identifiers.find(namesAnthropicModel)
   if (hit === undefined) return
   throw new Error(
     `${TIER2_ATTORNEY_ANTHROPIC_FORBIDDEN}: ${KOVO_CONFIG_KEYS.tier2AttorneyProfile.env} resolves ${subject} ` +

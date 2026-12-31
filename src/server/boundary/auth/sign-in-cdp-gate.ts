@@ -44,7 +44,7 @@ import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import type { SignInAnswer, SignInCustodyGate, SignInDelivery } from './form-login-write-guard.ts'
 import { hiddenValues, shownAddress } from './login-observation.ts'
 import { cookieCredentialShape } from './persona-token-discovery.ts'
-import type { RefusedHop, SignInGateRefusal } from './sign-in-blocked-requests.ts'
+import type { RefusedHop, RefusedWrite, SignInGateRefusal } from './sign-in-blocked-requests.ts'
 import type { ListedHostGate } from './sign-in-listed-hosts.ts'
 import { requestKey } from './sign-in-page-activity.ts'
 import {
@@ -238,10 +238,10 @@ export async function attachSignInCdpGate(
     { method, url: { href, origin } }: SignInRequest,
     code: 'scope_denied' | 'redirect_blocked',
     reason: string,
-    lostSignIn: boolean,
+    { lostSignIn, makesNothing }: Pick<RefusedWrite, 'lostSignIn' | 'makesNothing'>,
   ) =>
     config.onRefusedWrite({
-      ...{ kind: 'write', method, url: href, origin, code, reason, lostSignIn },
+      ...{ kind: 'write', method, url: href, origin, code, reason, lostSignIn, makesNothing },
     })
 
   const beforeRequest = async (hop: PausedHop): Promise<void> => {
@@ -309,7 +309,8 @@ export async function attachSignInCdpGate(
       refusedWrites.add(`${method} ${url.origin}`)
       if (ruling.evidence) config.observeRefusedWrite({ method, url: url.href }, headers)
       const why = `${ruling.reason}, so the ${method} was not sent`
-      refusedWrite(request, 'scope_denied', why, ruling.lostSignIn !== null)
+      const { lostSignIn, makesNothing } = ruling
+      refusedWrite(request, 'scope_denied', why, { lostSignIn: lostSignIn !== null, makesNothing })
       return await fail(requestId, 'Aborted')
     }
     sent.set(requestId, request)
@@ -402,7 +403,8 @@ export async function attachSignInCdpGate(
         ),
       )
       if (ruling.kind === 'veto') {
-        refusedWrite(request, 'redirect_blocked', ruling.reason, true)
+        const cost = { lostSignIn: true, makesNothing: false }
+        refusedWrite(request, 'redirect_blocked', ruling.reason, cost)
         return await fail(requestId, 'Aborted')
       }
     }

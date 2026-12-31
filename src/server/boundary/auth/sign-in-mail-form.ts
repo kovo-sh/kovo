@@ -4,12 +4,15 @@
  * one with a password the first, and that form's own button is pressed. Structure decides, never what a form or a button says.
  *
  * A page may also show the password field of a form that has nothing to do with the sign-in, such as one that makes an account.
- * {@link SignInForms} is the one place that tells whose a password field is.
+ * {@link SignInForms} is the one place that tells whose a password field is. Of two that look alike, the one on top counts. Where
+ * that does not decide either, the names of the fields that the account was added with do, and a refusal names both forms.
  */
 import type { AuthBrowserLocator, AuthBrowserPage } from './auth-browser-driver.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
-import { LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { describeFilledForm, LOGIN_AFFORDANCES } from './login-affordances.ts'
+import { liesUnder } from './sign-in-cover.ts'
 import { seeing, type Sought } from './sign-in-fields.ts'
+import type { FormChoice, SeenForm } from './sign-in-seen.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
@@ -39,11 +42,19 @@ interface PasswordForm {
   readonly identifier: AuthBrowserLocator | null
   /** As for {@link AddressForm}. */
   readonly within: string
+  /** The other forms of the page that could be the sign-in as well; null when it shows none. */
+  readonly choice: FormChoice | null
+}
+
+/** The form Kovo last typed the password into; null before that. */
+export interface Typing {
+  into: PasswordForm | null
 }
 
 interface FormField {
   /** Its place among the fields that were asked about. */
   readonly at: number
+  readonly name: string
   readonly shown: boolean
   /** The number of the form that owns it; -1 for none. */
   readonly form: number
@@ -69,7 +80,7 @@ function describeFields(fields: Element[], shown: (element: Element) => boolean)
     return holder
   }
   return fields.map((field, at) => {
-    const { form, value } = field as HTMLInputElement
+    const { form, value, name } = field as HTMLInputElement
     const inputs = [
       ...(form === null ? around(field).querySelectorAll('input') : form.elements),
     ].filter(element => element.tagName === 'INPUT') as HTMLInputElement[]
@@ -78,7 +89,7 @@ function describeFields(fields: Element[], shown: (element: Element) => boolean)
     const forms = [...field.ownerDocument.querySelectorAll('form')]
     const told = ['id', 'name', 'action'].map(name => form?.getAttribute(name)?.split('?')[0] ?? '')
     return {
-      ...{ at, shown: shown(field), form: form === null ? -1 : forms.indexOf(form) },
+      ...{ at, name, shown: shown(field), form: form === null ? -1 : forms.indexOf(form) },
       password: seen.length > 0 ? 'shown' : passwords.length > 0 ? 'hidden' : 'none',
       empty: value === '',
       setsPassword:
@@ -138,6 +149,14 @@ export const asksAddressAlone = async (
 const sameForm = (one: FormField, other: FormField): boolean =>
   one.form === other.form && one.setsPassword === other.setsPassword
 
+/** Every field for an address and every password field that a page shows; `secrets`: the ones the account's may be. */
+interface ShownFields {
+  readonly addresses: readonly FormField[]
+  readonly secrets: readonly FormField[]
+  readonly passwords: readonly FormField[]
+  readonly all: readonly FormField[]
+}
+
 /** Selects the form of `field`, when the page shows one of `others` that does not belong to it. */
 const withinOf = (field: FormField, others: readonly FormField[]): string =>
   others.some(other => other.form !== field.form) ? formSelector(field.form) : ''
@@ -159,6 +178,8 @@ export class SignInForms {
   #besidePassword = false
   /** The app marks its own sign-in form as one for a new password, so that this tells nothing about its forms. */
   #signsInWithNew = false
+  /** What the page showed when Kovo chose a form with both fields: a window it closes after that may hold the other one. */
+  #chosen: { readonly key: string; readonly choice: FormChoice | null } | null = null
 
   /** `identifier`, `password`: the selectors of the account's fields. */
   constructor(page: AuthBrowserPage, identifier: string, password: string) {
@@ -173,8 +194,7 @@ export class SignInForms {
   #asks = (field: FormField): boolean =>
     field.shown && !this.#isAnothers(field) && (!field.setsPassword || this.#signsInWithNew)
 
-  /** Every field for an address and every password field that the page shows; `secrets`: the ones the account's may be. */
-  async #shown() {
+  async #shown(): Promise<ShownFields> {
     const [page, any] = [this.#page, LOGIN_AFFORDANCES.password]
     const shownBy = async (selector: string): Promise<FormField[]> =>
       (await fieldsOn(page, selector)).filter(({ shown }) => shown)
@@ -184,7 +204,7 @@ export class SignInForms {
     return { addresses, secrets, passwords, all: [...addresses, ...passwords] }
   }
 
-  #typesInto(form: FormField, { all, passwords }: { all: FormField[]; passwords: FormField[] }) {
+  #typesInto(form: FormField, { all, passwords }: ShownFields) {
     this.#typed.add(form.key)
     this.#signsInWithNew ||= form.setsPassword
     for (const other of all) if (!sameForm(other, form)) this.#beside.add(other.key)
@@ -196,10 +216,52 @@ export class SignInForms {
     return at === 0 ? fields.first() : this.#page.locator(`${selector} >> nth=${at}`)
   }
 
+  /** `fields`, matches of `selector`, with those last that nobody can reach. */
+  async #reachableFirst(
+    selector: string,
+    fields: readonly FormField[],
+  ): Promise<readonly FormField[]> {
+    if (fields.length < 2) return fields
+    const seen = await Promise.all(
+      fields.map(async field => ({ field, under: await liesUnder(this.#at(selector, field)) })),
+    )
+    return [false, true].flatMap(last =>
+      seen.filter(({ under }) => under === last).map(({ field }) => field),
+    )
+  }
+
+  /**
+   * The forms of the page that could be the sign-in as well as `form`: with an address and a password, any other one that asks
+   * for an address may be; where the password is asked for alone, any other one that asks for the account's password.
+   */
+  async #choiceOf(form: FormField, seen: ShownFields): Promise<FormChoice | null> {
+    const { addresses, secrets, passwords } = seen
+    const [fields, selector] = addresses.some(address => sameForm(address, form))
+      ? [addresses, this.#identifier]
+      : [secrets.filter(secret => !this.#isAnothers(secret)), this.#password]
+    const others = fields.filter(
+      (field, at) =>
+        !field.setsPassword &&
+        !sameForm(field, form) &&
+        fields.findIndex(other => sameForm(other, field)) === at,
+    )
+    const own = fields.find(field => sameForm(field, form))
+    if (own === undefined || others.length === 0) return null
+    const describe = async (field: FormField): Promise<SeenForm> => {
+      const filled = await this.#at(selector, field).evaluateAll(describeFilledForm)
+      return {
+        emailField: addresses.find(address => sameForm(address, field))?.name ?? null,
+        passwordField: passwords.find(password => sameForm(password, field))?.name ?? null,
+        button: filled.kind === 'shown' ? (filled.button?.words ?? null) : null,
+      }
+    }
+    return { typedInto: await describe(own), others: await Promise.all(others.map(describe)) }
+  }
+
   /**
    * The form to type the address into: one that shows the account's password field, or holds it out of sight, or shows none;
-   * then one whose password field has another name, and last one for a new password. Without a field for an address, the
-   * password is the first one the page shows.
+   * then one whose password field has another name, and last one for a new password. Of several that show both fields, the first
+   * one that somebody could reach. Without a field for an address, the password is the first one the page shows.
    */
   async addressForm(): Promise<AddressForm> {
     const seen = await this.#shown()
@@ -208,12 +270,18 @@ export class SignInForms {
     const own = forOne.filter(
       field => field.password !== 'shown' || held.some(secret => sameForm(secret, field)),
     )
-    const form = firstBy(own, ['shown', 'hidden', 'none']) ?? forOne[0] ?? seen.addresses[0]
+    const both = await this.#reachableFirst(
+      this.#identifier,
+      own.filter(({ password }) => password === 'shown'),
+    )
+    const form = both[0] ?? firstBy(own, ['hidden', 'none']) ?? forOne[0] ?? seen.addresses[0]
     const secret =
       form === undefined
         ? (seen.secrets.find(({ setsPassword }) => !setsPassword) ?? seen.secrets[0])
-        : seen.secrets.find(other => sameForm(other, form))
+        : await this.#secretBeside(form, seen)
     if (form !== undefined) this.#typesInto(form, seen)
+    if (form !== undefined && secret !== undefined)
+      this.#chosen = { key: form.key, choice: await this.#choiceOf(form, seen) }
     return {
       identifier:
         form === undefined
@@ -225,6 +293,12 @@ export class SignInForms {
     }
   }
 
+  /** Fields without a form may stand in several boxes, one of them under a dialog: then the one within reach counts. */
+  async #secretBeside(form: FormField, { secrets }: ShownFields): Promise<FormField | undefined> {
+    const beside = secrets.filter(secret => sameForm(secret, form))
+    return (await this.#reachableFirst(this.#password, beside))[0]
+  }
+
   /**
    * The form to type the password into, on the page as it is now; null when none asks for it. `again`: Kovo typed it before, so
    * only an empty field of a form for one password asks. At first a form for a new password is the last resort: some apps mark
@@ -233,24 +307,31 @@ export class SignInForms {
   async passwordForm(time: 'first' | 'again'): Promise<PasswordForm | null> {
     const seen = await this.#shown()
     const open = seen.secrets.filter(secret => !this.#isAnothers(secret))
-    const forOne = open.filter(({ setsPassword }) => !setsPassword)
+    const forOne = await this.#reachableFirst(
+      this.#password,
+      open.filter(({ setsPassword }) => !setsPassword),
+    )
     const fitting =
       time === 'again'
         ? forOne.filter(({ empty }) => empty)
         : [...forOne, ...open.filter(({ setsPassword }) => setsPassword)]
+    const addresses = await this.#reachableFirst(this.#identifier, seen.addresses)
     const addressOf = (secret: FormField): FormField | undefined =>
-      seen.addresses.find(address => sameForm(address, secret))
+      addresses.find(address => sameForm(address, secret))
     const form =
       fitting.find(({ key }) => this.#typed.has(key)) ??
       fitting.find(secret => !secret.setsPassword && addressOf(secret) !== undefined) ??
       fitting[0]
     if (form === undefined) return null
-    const address = addressOf(form) ?? seen.addresses.find(({ key }) => this.#typed.has(key))
+    const address = addressOf(form) ?? addresses.find(({ key }) => this.#typed.has(key))
+    const chosen = this.#chosen?.key === form.key ? this.#chosen : null
+    const choice = chosen === null ? await this.#choiceOf(form, seen) : chosen.choice
     this.#typesInto(form, seen)
     return {
       password: this.#at(this.#password, form),
       identifier: address === undefined ? null : this.#at(this.#identifier, address),
       within: withinOf(form, seen.all),
+      choice,
     }
   }
 

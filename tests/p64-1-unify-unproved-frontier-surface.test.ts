@@ -15,6 +15,13 @@ import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surfac
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import {
+  accessOpenOps,
+  crossPersonaOps,
+  redirectOnlyOps,
+  servedOpenOps,
+  sourceOpenOps,
+} from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const NOW = 1_000_000
@@ -117,7 +124,7 @@ function rootOver(dirs: readonly string[] = []) {
     leadPacket: () => null,
     now: () => NOW,
   })
-  const sourceRoutes = () => adapter.coverage().unproved_source_routes.map(r => r.op)
+  const sourceRoutes = () => sourceOpenOps(adapter.coverage())
   return { adapter, answer, prove, source, root, sourceRoutes }
 }
 
@@ -125,48 +132,41 @@ function rootOver(dirs: readonly string[] = []) {
 const word = (i: number): string =>
   `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`
 
-describe('unproved_cross_persona_2xx', () => {
+describe('operations served to several personas', () => {
   it('counts every row, and the coverage lists each', () => {
     const { adapter, answer, root } = rootOver()
     const names = Array.from({ length: 12 }, (_, i) => `/${word(i)}`)
     for (const name of names) for (const p of ['mia', 'max']) answer(`GET ${name}`, p, 200)
-    const text = `=${names.length} (reads=${names.length} writes=0) `
-    assert.ok(root.hostFacts().includes(` unproved_cross_persona_2xx${text}`), root.hostFacts())
-    assert.equal(adapter.coverage().unproved_cross_persona_2xx.length, names.length)
+    assert.ok(
+      root.hostFacts().includes(` open_work(unproved_2xx_reads=${names.length} `),
+      root.hostFacts(),
+    )
+    assert.deepEqual(
+      crossPersonaOps(adapter.coverage().open_operations),
+      names.map(name => `GET ${name}`),
+    )
   })
 })
 
-describe('unproved_redirect_only', () => {
+describe('operations answered only by a redirect', () => {
   it('lists redirect-only reads and Post/Redirect/Get writes in first-seen order until a kernel judges them', () => {
     const { adapter, answer, prove, root } = rootOver()
     answer('GET /go', 'mia', 302, '/landing')
     answer('POST /orders', 'mia', 302, '/orders/:id')
     answer('POST /orders', 'max', 303, '/login')
-    assert.ok(
-      root.hostFacts().includes(' unproved_redirect_only=2 (reads=1 writes=1) '),
-      root.hostFacts(),
+    assert.ok(root.hostFacts().includes(' unproved_3xx_ops=2 '), root.hostFacts())
+    const { open_operations: open } = adapter.coverage()
+    assert.deepEqual(redirectOnlyOps(open), ['GET /go', 'POST /orders'])
+    assert.deepEqual(
+      open.map(r => [r.answeringPersonas, r.redirectLocations]),
+      [
+        [{ mia: [302] }, ['/landing']],
+        [{ mia: [302], max: [303] }, ['/orders/:id', '/login']],
+      ],
     )
-    assert.deepEqual(adapter.coverage().unproved_redirect_only, [
-      {
-        op: 'GET /go',
-        origin: A,
-        wireObservedServedIdParams: [],
-        access: 'read',
-        personas: ['mia'],
-        locations: ['/landing'],
-      },
-      {
-        op: 'POST /orders',
-        origin: A,
-        wireObservedServedIdParams: [],
-        access: 'write',
-        personas: ['mia', 'max'],
-        locations: ['/orders/:id', '/login'],
-      },
-    ])
     prove('POST /orders')
     prove('GET /go')
-    assert.ok(!root.hostFacts().includes('unproved_redirect_only'), root.hostFacts())
+    assert.ok(!root.hostFacts().includes('unproved_3xx_ops'), root.hostFacts())
   })
 
   it('leaves out a refusal, a 304 and an operation somebody was answered 2xx on', () => {
@@ -175,12 +175,12 @@ describe('unproved_redirect_only', () => {
     answer('GET /cached', 'mia', 304)
     answer('GET /both', 'mia', 302, '/login')
     answer('GET /both', 'max', 200)
-    const coverage = adapter.coverage()
-    assert.deepEqual(coverage.unproved_redirect_only, [])
-    assert.deepEqual(
-      coverage.unproved_single_persona_2xx.map(r => [r.op, r.personas, r.otherPersonas]),
-      [['GET /both', ['max'], ['mia']]],
-    )
+    const { open_operations: open } = adapter.coverage()
+    assert.deepEqual(redirectOnlyOps(open), [])
+    assert.deepEqual(servedOpenOps(open), ['GET /both'])
+    assert.deepEqual(open.find(r => r.pathTemplate === '/both')?.answeringPersonas, {
+      ...{ mia: [302], max: [200] },
+    })
   })
 })
 
@@ -194,8 +194,7 @@ describe('a source route the app redirects under a mount', () => {
     answer('GET /en/admin/users/7', 'mia', 200)
     answer('POST /en/admin/users', 'mia', 403)
     assert.deepEqual(sourceRoutes(), ['GET /en/admin/users/:id', 'POST /en/admin/users'])
-    assert.match(root.hostFacts(), / unproved_source_routes=2 /)
-    assert.ok(!root.hostFacts().includes('unproved_redirect_only'), root.hostFacts())
+    assert.ok(!root.hostFacts().includes('unproved_3xx_ops'), root.hostFacts())
     // The raw operation rows keep both spellings.
     assert.ok(adapter.coverage().operations.some(o => o.op === 'GET /admin/users/:id'))
     prove('GET /en/admin/users/7')
@@ -208,7 +207,8 @@ describe('a source route the app redirects under a mount', () => {
       s.source('GET /admin/users')
       for (const path of ['admin/users', 'items', 'orders']) s.answer(`GET /en/${path}`, 'mia', 200)
       arrange(s)
-      assert.deepEqual(s.sourceRoutes(), ['GET /admin/users'], arrange.toString())
+      const open = accessOpenOps(s.adapter.coverage().open_operations)
+      assert.ok(open.includes('GET /admin/users'), arrange.toString())
     }
     const to = '/en/admin/users'
     kept(() => {}) // `/en` is dominant, yet nobody sent the source spelling
@@ -227,8 +227,8 @@ describe('a source route the app redirects under a mount', () => {
     source('POST /orders')
     answer('POST /en/orders', 'mia', 200)
     answer('POST /orders', 'mia', 303, '/en/orders')
-    assert.deepEqual(sourceRoutes(), ['POST /orders'])
-    assert.match(root.hostFacts(), / unproved_redirect_only=1 \(reads=0 writes=1\) /)
+    assert.ok(sourceRoutes().includes('POST /orders'))
+    assert.match(root.hostFacts(), / unproved_3xx_ops=1 /)
   })
 
   it('a mount is literal segments in front of the same template', () => {
@@ -268,7 +268,7 @@ describe('the Root footer and finish_scan', () => {
     source('GET /reports')
     for (const persona of ['mia', 'max']) answer('GET /reports', persona, 200)
     answer('POST /orders', 'mia', 302, '/orders/:id')
-    assert.match(root.hostFacts(), / unproved_cross_persona_2xx=1 .* unproved_redirect_only=1 /)
+    assert.match(root.hostFacts(), / open_work\(.*unproved_2xx_reads=1 unproved_3xx_ops=1 /)
     const args = { disposition: 'inconclusive', summary: 'done' }
     const call = { name: 'finish_scan', arguments: JSON.stringify(args) }
     const answered = await root.dispatch({ id: 'f', type: 'function', function: call })

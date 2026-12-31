@@ -180,17 +180,19 @@ Projects, runs and findings do not move along: they stay in the old one, and the
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
-    options: { ...DIR, url: str, json: bool, full: bool },
+    options: { ...DIR, url: str, json: bool, full: bool, watch: bool },
     // `full`: the stack report is all there is, so nothing of it is left out.
-    load: flags => (flags.url ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
+    load: flags => (flags.url && !flags.watch ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
     run: (code, ctx, flags, overrides) => {
       if (!Array.isArray(code)) return code.cmdSetupStatus(ctx, flags, overrides.setup)
       const [{ agentCommand }, { cmdStatus }] = code
       return agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
     },
-    help: `Usage: kovo status [--json] [--full] [--dir <path>]
+    help: `Usage: kovo status [--watch | --json] [--full] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
+With --watch, your terminal shows the steps live while setup runs somewhere else, such as in your coding agent. It ends when
+setup is complete or needs you, or with Ctrl+C, and changes nothing.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   wait: {
@@ -465,7 +467,7 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
       add: {
         options: {
           ...DIR, ...CONN, project: str, handle: str, role: str, tenant: str, privilege: str, kind: str, email: str, username: str,
-          'login-url': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
+          'login-url': str, 'email-field': str, 'password-field': str, 'sign-in-via': str, adapter: str, 'header-name': str, origin: { type: 'string', multiple: true },
           'verify-path': str, 'storage-state': str, 'secret-stdin': bool, 'secret-prompt': bool, json: bool,
           'create-in-clerk': bool, 'clerk-role': str, 'all-lab-accounts': bool,
         },
@@ -497,7 +499,8 @@ Common options: --url <url>, --token <hex>, --dir <path>`,
     },
     help: `Usage:
   kovo persona list [--json]
-  kovo persona add --all-lab-accounts [--login-url <url>] [--verify-path <path>] [--origin <url>] [--json]
+  kovo persona add --all-lab-accounts [--login-url <url>] [--email-field <name>] [--password-field <name>]
+      [--verify-path <path>] [--origin <url>] [--json]
   kovo persona add --handle <h> --kind login (--email <email> | --username <name>) (--secret-prompt | --secret-stdin) [options]
   kovo persona add --handle <h> --kind login --email <email> --create-in-clerk [options]
   kovo persona add --handle <h> --kind login --email <email> --sign-in-via mail-link|mail-code [options]
@@ -531,6 +534,9 @@ Options:
                         a username, cookie or token account)
   --username <name>     Account to sign in as, when the app signs in by username (--kind login, instead of --email)
   --login-url <url>     Sign-in page or login API URL (--kind login; optional)
+  --email-field <name>, --password-field <name>
+                        The \`name\` of the email or username field and of the password field of the app's sign-in form,
+                        when its page shows several forms and Kovo fills in the wrong one (--kind login)
   --sign-in-via <v>     ${SIGN_IN_VIA.join(' | ')} (--kind login)
                         sso: the lab's sign-in provider; form: the app's own form; mail-*: the app mails the account
                         a link or a code, so it has no password (lab only, needs --email and no secret).
@@ -552,7 +558,7 @@ Options:
   --all-lab-accounts    Add every account of signIn.accounts, signIn.mail, supabase.accounts and firebase.accounts in
                         .kovo/lab.json, with the passwords given there; one the project already has stays as it is.
                         Handle, tenant, privilege and role come from the account's "persona" there; --login-url,
-                        --verify-path and --origin go for all
+                        --email-field, --password-field, --verify-path and --origin go for all
   --create-in-clerk     Lab running Clerk in test mode: create the user in its Clerk app with a password Kovo
                         makes up and keeps (no secret needed)
   --clerk-role <role>   The account's role in the Clerk organization of its --tenant, such as org:manager, when the
