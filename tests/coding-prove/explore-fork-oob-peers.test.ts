@@ -200,7 +200,10 @@ describe('the ids of a fork and its opaque siblings', () => {
 
   test('are not asked for in attach mode, nor behind any other peer', async () => {
     const engine = engineOf(NAMES.map(idOf))
-    const others = [{ attestedBy: 'run_ext_sidecar' }, { attestedBy: 'sensors_descriptor' }] as const
+    const others = [
+      { attestedBy: 'run_ext_sidecar' },
+      { attestedBy: 'sensors_descriptor' },
+    ] as const
     for (const fork of [
       { ...booted, mode: 'attach' as const },
       { ...booted, peers: others },

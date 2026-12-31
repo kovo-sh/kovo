@@ -33,6 +33,8 @@ export async function attestForkOobPeers(
   const ids = (await docker(argv, signal)).trim().split('\n')
   const containerIds = new Set(ids.filter(isFullContainerId))
   if (ids.length !== names.length || containerIds.size !== names.length)
-    throw new Error(`lab fork: the engine named no full container id for each of ${names.join(', ')}`)
+    throw new Error(
+      `lab fork: the engine named no full container id for each of ${names.join(', ')}`,
+    )
   return { kind: 'attested', containerIds }
 }
