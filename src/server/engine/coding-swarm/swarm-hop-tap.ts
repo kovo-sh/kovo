@@ -70,8 +70,8 @@ export type GraphqlResponseEnvelopeFact =
       /** The selected root fields `data` carries. */
       readonly dataKeys: readonly string[]
       readonly hasErrors: boolean
-      /** The selected root fields a typed authorization error names in its `path`. */
-      readonly forbiddenPaths: readonly string[]
+      /** The selected root fields an error raised while running them names in its `path` (`ranAndFailed`). */
+      readonly failedFields: readonly string[]
       /** What an answer with errors still served (`null`: it has none). */
       readonly errorReading: GraphqlErrorReading | null
     }
@@ -343,6 +343,22 @@ function resultOnlyOf(
   return askedAsGraphql || results.some(bearsGraphqlMark) ? { kind: 'graphql_result_only' } : none
 }
 
+/**
+ * The response keys whose execution failed. A request refused before it runs is answered without a `data` entry (spec
+ * §7.1), and some servers name the refused field in `path` all the same, so an error's `path` counts beside a `data` entry
+ * (`null` included) or when its code is a typed denial.
+ */
+function ranAndFailed(result: Readonly<Record<string, unknown>>): ReadonlySet<unknown> {
+  const isExecuted = Object.hasOwn(result, 'data')
+  const failed = errorsOf(result).flatMap((err): unknown[] => {
+    if (!isRecord(err) || !Array.isArray(err.path)) return []
+    const hit = classifyErrorObject(err)
+    const isDenied = hit?.outcome === 'denied' && hit.basis === 'code'
+    return isExecuted || isDenied ? [err.path[0]] : []
+  })
+  return new Set(failed)
+}
+
 function graphqlEnvelopeOf(
   h: AnsweredHop,
   url: URL,
@@ -374,7 +390,7 @@ function slotEnvelopeOf(
   const results: readonly unknown[] = Array.isArray(answer.value) ? answer.value : [answer.value]
   if (results.length !== slots.length || !results.every(isGraphqlResult)) return { kind: 'none' }
   const dataKeys = new Set<string>()
-  const forbiddenPaths = new Set<string>()
+  const failedFields = new Set<string>()
   const servedFields = new Set<string>()
   let isAnyServed = false
   for (const [i, { rootSelections }] of slots.entries()) {
@@ -385,14 +401,10 @@ function slotEnvelopeOf(
       rootSelections.length > 0 ? rootSelections.map(s => s.responseKey) : membersOf(data)
     const typeNames = rootSelections.filter(s => s.field === TYPENAME).map(s => s.responseKey)
     isAnyServed ||= asked.some(k => !typeNames.includes(k) && servesMember(data, k, errors))
-    const denied = errors.flatMap((err: unknown) => {
-      const hit = classifyErrorObject(err)
-      const typed = hit?.outcome === 'denied' && hit.basis === 'code'
-      return typed && isRecord(err) && Array.isArray(err.path) ? [err.path[0]] : []
-    })
+    const failed = ranAndFailed(results[i]!)
     for (const { field, responseKey } of rootSelections) {
       if (isRecord(data) && Object.hasOwn(data, responseKey)) dataKeys.add(field)
-      if (denied.includes(responseKey)) forbiddenPaths.add(field)
+      if (failed.has(responseKey)) failedFields.add(field)
       if (servesMember(data, responseKey, errors)) servedFields.add(field)
     }
   }
@@ -404,7 +416,7 @@ function slotEnvelopeOf(
     hasData: results.some(r => isRecord(r.data)),
     dataKeys: [...dataKeys],
     hasErrors,
-    forbiddenPaths: [...forbiddenPaths],
+    failedFields: [...failedFields],
     errorReading: hasErrors ? { kind: isAnyServed ? 'partial' : 'refused', erroredFields } : null,
   }
 }
