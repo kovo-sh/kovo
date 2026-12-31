@@ -92,7 +92,10 @@ export const HEALTHY: Machine = {
   refusals: [],
 }
 
-/** `node fake.cjs <plan> <QEMU argv>`: starts itself again detached, as `-daemonize`, and exits once that one serves. */
+/**
+ * `node fake.cjs <plan> <QEMU argv>`: starts itself again detached, as `-daemonize`, and exits once that one serves. That
+ * one ends with its plan or its test at the latest: where the product cannot end it (no `/proc`), or its test was killed.
+ */
 const FAKE_QEMU = `
 const fs = require('fs'), net = require('net'), { spawn } = require('child_process')
 const { createHmac, randomBytes } = require('crypto')
@@ -117,6 +120,9 @@ if (!process.env.FAKE_SERVES) {
   child.once('message', () => process.exit(0))
   child.once('exit', () => process.exit(1))
 } else {
+  setInterval(() => {
+    try { fs.accessSync(planFile); process.kill(plan.testPid, 0) } catch { process.exit(0) }
+  }, 500)
   let state = argv.includes('-incoming') ? 'inmigrate' : 'running', conts = 0, loaded = plan.load === 'done'
   const device = argv.find(a => a.startsWith('vmgenid,guid='))
   let generation = device ? device.slice(13) : argv.includes('-incoming') ? plan.templateGenId : null
@@ -244,7 +250,10 @@ export async function scripted(
   const { templateGenId } = ids
   writeFileSync(
     plan,
-    JSON.stringify({ ...machine, conts, log, key: key.toString('hex'), templateGenId }),
+    JSON.stringify({
+      ...{ ...machine, conts, log, key: key.toString('hex'), templateGenId },
+      testPid: process.pid,
+    }),
   )
   const held = new Set<unknown>()
   const loader = `/opt/lib/ld-musl-${arch}.so.1`
