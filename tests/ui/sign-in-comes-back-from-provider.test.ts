@@ -3,6 +3,7 @@
  *   - the app sets its cookies as `SameSite=None; Secure`. The browser keeps them and sends them back, another site's page
  *     still gets nothing from them, and what Kovo records is the `None` the app sent;
  *   - the app loads its provider's library on its sign-in address alone;
+ *   - a page that lacks a secure address, for a cookie or for `crypto.subtle`, is told the lab setting that gives one;
  *   - a provider that signs the account in and has no way back, and one that calls the app's library too old, are told as that.
  * Skipped, with the launch error, when this node has no Playwright Chromium.
  */
@@ -323,3 +324,74 @@ test('a library the provider calls too old is said as that, beside a control tha
   assert.match(failed.message, /^The Clerk library of the page .* nobody refused the account/)
   assert.doesNotMatch(failed.message, /credentials|interactive challenge|cookie/)
 })
+
+const SETTING = 'set `"secureAddress": true` in .kovo/lab.json and boot the lab again'
+const PASSWORD_FORM = `<form method="post"><input name="username" type="email"><input name="password" type="password">
+  <button type="submit">Go</button></form>`
+const onSubmit = (run: string): string => `${PASSWORD_FORM}<script>
+  document.querySelector('form').addEventListener('submit', async event => { ${run} })
+</script>`
+const NO_SESSION = { 'POST /login': { status: 303, headers: { location: '/login' } } }
+
+for (const [name, page, routes, kind, advised] of [
+  [
+    'drops the `__Host-` cookie of the app',
+    PASSWORD_FORM,
+    {
+      'POST /login': {
+        status: 303,
+        headers: { location: '/login', 'set-cookie': `__Host-sid=${SESSION}; Path=/; Secure` },
+      },
+    },
+    'unexplained',
+    /__Secure- or __Host- cookie requires a secure address even in a local lab: set `/,
+  ],
+  [
+    'has no `crypto.subtle` for a form that digests the password',
+    onSubmit(`event.preventDefault()
+      await crypto.subtle.digest('SHA-256', new Uint8Array(1))
+      event.target.submit()`),
+    NO_SESSION,
+    'form_not_sent',
+    /The page at http:\/\/app-a:\d+ asked for crypto\.subtle, .*, and got none\. If the sign-in needs it, set `/,
+  ],
+  [
+    'has no `crypto.subtle` for a library that tests for it before it shows a form',
+    `<script>
+      fetch('/seen?' + ['subtle' in crypto, typeof crypto.subtle, Object.keys(Object.getOwnPropertyDescriptors(Crypto.prototype))])
+      if ('subtle' in crypto) document.write(${JSON.stringify(PASSWORD_FORM)})
+    </script>`,
+    {},
+    'no_form',
+    /The page at http:\/\/app-a:\d+ asked for crypto\.subtle, /,
+  ],
+  [
+    'has no `crypto.subtle` for an app that does without and refuses the password',
+    `${PASSWORD_FORM}<script>window.digests = Boolean(crypto.subtle)</script>`,
+    { 'POST /login': { status: 401, body: PASSWORD_FORM } },
+    'error_answer',
+    null,
+  ],
+  [
+    'shows a form that does nothing, for another reason',
+    onSubmit('event.preventDefault(); missing.call()'),
+    NO_SESSION,
+    'form_not_sent',
+    null,
+  ],
+] as const)
+  test(`at a plain lab address: the browser ${name}`, async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const app = await signInFlowApp(t, { 'GET /login': { body: page }, ...routes })
+    const failed = failedWith(await signInAt(labOrigin(app.origin), { timeoutMs: 3_000 }))
+    assert.equal(failed.observation?.cause.kind, kind, failed.message)
+    if (advised === null) assert.doesNotMatch(failed.message, /secureAddress|crypto\.subtle/)
+    else {
+      assert.match(failed.message, advised)
+      assert.equal(failed.message.split(SETTING).length, 2, failed.message)
+    }
+    assert.ok(![ACCOUNT.password, SESSION].some(secret => failed.message.includes(secret)))
+    // Watching for the question changes no answer to it.
+    if (kind === 'no_form')
+      assert.deepEqual(app.seen, ['false,undefined,getRandomValues,constructor'])
+  })

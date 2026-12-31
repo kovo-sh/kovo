@@ -14,7 +14,7 @@ import {
   createSignInBlockRecorder,
   failedWindowsNote,
 } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
-import type { SignInFacts } from '../src/server/boundary/auth/sign-in-cause.ts'
+import { subtleMissedAt, type SignInFacts } from '../src/server/boundary/auth/sign-in-cause.ts'
 import { pageLoadOf } from '../src/server/boundary/auth/sign-in-observation.ts'
 import type {
   SignInBlockedRequest,
@@ -539,6 +539,29 @@ describe('the order of the causes', () => {
     )
     assert.doesNotMatch(message, /refused nobody/)
   })
+})
+
+test('a page that asked for `crypto.subtle` in vain is told so only where nothing else explains the failure', () => {
+  const missed = (over: Partial<SignInFacts>) => {
+    const facts = signInFacts({ subtleAskedAt: APP, ...over })
+    return subtleMissedAt(serverSays(facts).cause, facts)
+  }
+  const unsent = { ...STAYED, secret: { kind: 'nothing_sent' } } as const
+  const off = { step: 'password', stop: { kind: 'button_off', message: 'Off.' } } as const
+  const took = { service: 'Firebase', answer: null }
+  for (const seen of [{}, off, unsent, { ...STAYED, accepted: took }])
+    assert.equal(missed(seen), APP, JSON.stringify(seen))
+  assert.equal(missed({ subtleAskedAt: null }), null)
+  for (const seen of [
+    STAYED,
+    { ...STAYED, accepted: ACCEPTED },
+    { ...unsent, errorResponses: [refusal()] },
+    { ...off, blockedRequests: [SCRIPT] },
+    { opening: { kind: 'answered', status: 500 } },
+    { step: 'password', stop: { kind: 'covered', message: 'A window.' } },
+    { step: 'password', stop: { kind: 'browser_error', message: 'Closed.' } },
+  ] as const)
+    assert.equal(missed(seen), null, JSON.stringify(seen))
 })
 
 test('a cause of a newer server, and none of an older one, leaves the outcome its own advice', () => {
