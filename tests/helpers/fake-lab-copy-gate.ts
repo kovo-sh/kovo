@@ -19,8 +19,13 @@ import type { InstalledLab } from '../../src/server/runtime/lab/lab-fork-adapter
 import { listenDisposable } from './disposable.ts'
 import type { DisposableListener } from './disposable.ts'
 
-/** How one app answers a request, given what its lab's data holds. */
-export type Answer = (req: IncomingMessage, res: ServerResponse, data: string) => void
+/** How one app answers a request, given what its lab's data holds; `copy` says which copy it is, `null` for the original. */
+export type Answer = (
+  req: IncomingMessage,
+  res: ServerResponse,
+  data: string,
+  copy: CopyId | null,
+) => void
 
 export type FreezeCost = Pick<
   Extract<LabCopyAnswer, { readonly kind: 'frozen' }>,
@@ -64,7 +69,10 @@ export const plainAnswer: Answer = (_req, res, data) =>
 export async function fakeLabCopyGate(
   t: Pick<TestContext, 'after'>,
   original: Answer = plainAnswer,
-  rows: (data: string) => readonly LabCopyDatabase[] = () => [],
+  rows: (
+    data: string,
+    copy: CopyId,
+  ) => readonly LabCopyDatabase[] | Promise<readonly LabCopyDatabase[]> = () => [],
 ): Promise<FakeGate> {
   if (!isLabName(LAB)) throw new Error('no lab name')
   let data = 'as seeded'
@@ -77,7 +85,7 @@ export async function fakeLabCopyGate(
     []
   const garbled: { kind: LabCopyRequest['kind']; text: string }[] = []
   const holds: { kind: string; arrived: () => void; go: Promise<void> }[] = []
-  const app = await listenDisposable(t, (req, res) => original(req, res, data))
+  const app = await listenDisposable(t, (req, res) => original(req, res, data, null))
 
   const dropCopies = async (is: (copy: CopyId, from: FrozenId) => boolean): Promise<void> => {
     for (const [copy, { app: one, from }] of copies)
@@ -110,7 +118,7 @@ export async function fakeLabCopyGate(
         if (held === undefined) return refused('unknown_frozen')
         const mine = id(isCopyId)
         const answer = copyAnswer
-        const one = await listenDisposable(t, (req, res) => answer(req, res, held))
+        const one = await listenDisposable(t, (req, res) => answer(req, res, held, mine))
         copies.set(mine, { app: one, from: request.frozen, data: held })
         return { kind: 'copied', copy: mine, reach: { host: '127.0.0.1', port: one.port } }
       }
@@ -118,7 +126,7 @@ export async function fakeLabCopyGate(
         const copy = copies.get(request.copy)
         return copy === undefined
           ? refused('unknown_copy')
-          : { kind: 'rows', databases: rows(copy.data), everyDatabase: true }
+          : { kind: 'rows', databases: await rows(copy.data, request.copy), everyDatabase: true }
       }
       case 'remove': {
         const { what } = request
