@@ -4,9 +4,6 @@
  * comparison with Chromium itself is in `ui/scan-browser-cors-credentials-mode.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import {
   attachedCookiesOf,
@@ -15,12 +12,9 @@ import {
   withoutMarkers,
 } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import { CookiesUnknown } from '../src/server/boundary/browser/cors-fulfill-parity.ts'
-import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { makeLabGrant } from './v4-tier-helpers.ts'
+import { realGrant, type RealPersona, type SignedIn } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -35,6 +29,11 @@ const HELD = [
   })),
   { name: 'held_unrecorded' },
 ].map(cookie => ({ ...cookie, value: VALUE, domain: '127.0.0.1', path: '/' }))
+
+/** The one account of a run, signed in as `signedIn` says. */
+const viewer = (signedIn: SignedIn): RealPersona => ({
+  ...{ handle: 'viewer', tenantRef: 'org-a', authKind: 'login', signedIn },
+})
 
 /** A signed-in persona with a cookie of every `SameSite` level; the app hands out one of each on `/enter`. */
 async function signedIn(t: TestContext) {
@@ -54,23 +53,14 @@ async function signedIn(t: TestContext) {
     }
     res.writeHead(200, req.url === '/enter' ? { 'set-cookie': levels } : {}).end('ok')
   })
-  const viewer = {
-    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
-    ...{ authKind: 'login', headerName: null, secret: '' },
-    session: {
-      ...{ headerType: 'cookie', adapterUsed: 'browser_session' },
-      value: HELD.map(({ name }) => `${name}=${VALUE}`).join('; '),
-      bundle: { cookies: HELD, headers: { Authorization: TOKEN } },
-    },
-  } as unknown as ResolvedPersona
-  const grant = makeLabGrant(origin, { tier: 3, personas: new Map([['viewer', viewer]]) }) as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
+  const { grant, broker, run } = realGrant(t, {
+    origins: [origin],
+    personas: [viewer({ cookies: HELD, headers: { Authorization: TOKEN } })],
+  })
   const exchange = (pathAndQuery: string, hostCrossSite?: BrokerHttpRequest['hostCrossSite']) =>
     broker.executeHttp(
       {
-        ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-cross-site' },
+        ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: run.id },
         ...{
           session: 'jar-cross-site',
           hopCustody: 'host_choreography',
@@ -146,7 +136,7 @@ const FRESH = 'crossSiteFresh7Kq'
 async function expired(
   t: TestContext,
   login: {
-    readonly cookies: readonly { name: string; sameSite: string }[]
+    readonly cookies: readonly { name: string; sameSite: 'Strict' | 'None' }[]
     readonly token: boolean
   },
   hostCrossSite: BrokerHttpRequest['hostCrossSite'],
@@ -158,37 +148,26 @@ async function expired(
     const known = login.token ? authorization === 'Bearer renewed2' : cookie.includes('renewed2')
     res.writeHead(known ? 200 : 401).end('answer')
   })
-  const sessionOf = (value: string) => ({
-    ...{ headerType: 'cookie', adapterUsed: 'browser_session' },
-    value: login.cookies.map(({ name }) => `${name}=${value}`).join('; '),
-    bundle: {
-      cookies: login.cookies.map(({ name, sameSite }) => ({
-        ...{ name, value, sameSite, issuedSameSite: sameSite, secure: sameSite === 'None' },
-        ...{ domain: '127.0.0.1', path: '/' },
-      })),
-      headers: login.token ? { Authorization: `Bearer ${value}` } : {},
-    },
+  const signedInWith = (value: string): SignedIn => ({
+    cookies: login.cookies.map(({ name, sameSite }) => ({
+      ...{ name, value, sameSite, issuedSameSite: sameSite, secure: sameSite === 'None' },
+      ...{ domain: '127.0.0.1', path: '/' },
+    })),
+    headers: login.token ? { Authorization: `Bearer ${value}` } : {},
   })
-  const dir = mkdtempSync(join(tmpdir(), 'kccs-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const sessionPath = join(dir, 'session.json')
-  const viewer = {
-    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [], sessionPath },
-    ...{ authKind: 'login', headerName: null, secret: '', session: sessionOf('expired1') },
-  } as unknown as ResolvedPersona
-  const grant = makeLabGrant(origin, { tier: 3, personas: new Map([['viewer', viewer]]) }) as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
+  const { grant, broker, run, signInAgain } = realGrant(t, {
+    origins: [origin],
+    personas: [viewer(signedInWith('expired1'))],
+  })
   let renewals = 0
   broker.setReauth(async () => {
     renewals += 1
-    writeFileSync(sessionPath, JSON.stringify(sessionOf('renewed2')), { mode: 0o600 })
+    signInAgain('viewer', signedInWith('renewed2'))
     return { kind: 'refreshed' }
   })
   const { status, sessionDoubt } = await broker.executeHttp(
     {
-      ...{ origin, method: 'GET', pathAndQuery: '/items', persona: 'viewer', runId: 'run-expired' },
+      ...{ origin, method: 'GET', pathAndQuery: '/items', persona: 'viewer', runId: run.id },
       ...{ hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null } },
       ...{ hostCrossSite },
     },
@@ -199,8 +178,8 @@ async function expired(
 }
 
 describe('an expired login on a request from another site', () => {
-  const sid = { name: 'sid', sameSite: 'None' }
-  const strict = { name: 'own', sameSite: 'Strict' }
+  const sid = { name: 'sid', sameSite: 'None' } as const
+  const strict = { name: 'own', sameSite: 'Strict' } as const
 
   test('is renewed when its token or every cookie rode', async t => {
     assert.deepEqual(await expired(t, { cookies: [strict], token: true }, 'subresource'), {
@@ -255,27 +234,22 @@ describe('a session cookie the app renews in its answer to a window from another
       res.writeHead(200, value === undefined ? {} : { 'set-cookie': [line] }).end('ok')
     })
     const sid = { name: 'sid', value: 'first1', sameSite, issuedSameSite: sameSite }
-    const viewer = {
-      ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-      ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
-      ...{ authKind: 'login', headerName: null, secret: '' },
-      routingHeaders: custodyHeaderMap(routingHeaders),
-      session: {
-        ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: 'sid=first1' },
-        bundle: {
-          cookies: [{ ...sid, domain: '127.0.0.1', path }],
-          headers: login.token ? { Authorization: TOKEN } : {},
+    const { grant, broker, run } = realGrant(t, {
+      origins: [origin],
+      personas: [
+        {
+          ...viewer({
+            cookies: [{ ...sid, domain: '127.0.0.1', path }],
+            headers: login.token ? { Authorization: TOKEN } : {},
+          }),
+          routingHeaders,
         },
-      },
-    } as unknown as ResolvedPersona
-    const personas = new Map([['viewer', viewer]])
-    const grant = makeLabGrant(origin, { tier: 3, personas }) as Grant
-    const broker = new SealedRunBroker({ rejectUnauthorized: false })
-    t.after(() => broker.closeTransport())
+      ],
+    })
     const send = (pathAndQuery: string, extra: Partial<BrokerHttpRequest> = {}) =>
       broker.executeHttp(
         {
-          ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-renewed' },
+          ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: run.id },
           ...{ hopCustody: 'host_choreography', session: 'jar-renewed' },
           egress: { plane: 'script_http', roundId: null },
           ...extra,
@@ -397,46 +371,31 @@ async function renewing(
     if (req.url === '/away') return void res.writeHead(302, { location: other.origin }).end()
     res.writeHead(200).end('ok')
   })
-  const value = 'vaultSession1'
-  const viewer = {
-    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
-    ...{ authKind: 'login', headerName: null, secret: '' },
-    session: {
-      ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: `sid=${value}` },
-      bundle: {
-        cookies: [
-          {
-            name: 'sid',
-            value,
-            domain: '127.0.0.1',
-            path: '/',
-            sameSite,
-            issuedSameSite: sameSite,
-          },
-        ],
-        headers: token ? { Authorization: TOKEN } : {},
+  const sid = { name: 'sid', value: 'vaultSession1', sameSite, issuedSameSite: sameSite }
+  const { grant, broker, run } = realGrant(t, {
+    origins: [origin, other.origin],
+    personas: [
+      {
+        ...viewer({
+          cookies: [{ ...sid, domain: '127.0.0.1', path: '/' }],
+          headers: token ? { Authorization: TOKEN } : {},
+        }),
+        origins: [origin],
       },
-    },
-  } as unknown as ResolvedPersona
-  const lab = makeLabGrant(origin, {
-    ...{ tier: 3, personas: new Map([['viewer', viewer]]) },
-    canRead: (asked: string) => asked === origin || asked === other.origin,
-  }) as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
+    ],
+  })
   type Hop = Partial<
     Pick<BrokerHttpRequest, 'hostCrossSite' | 'method' | 'followRedirects' | 'session'>
   >
   const exchange = (pathAndQuery: string, hop: Hop = {}) =>
     broker.executeHttp(
       {
-        ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-renewing' },
+        ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: run.id },
         ...{ session: 'jar-renewing', hopCustody: 'host_choreography' },
         egress: { plane: 'script_http', roundId: null },
         ...hop,
       },
-      lab,
+      grant,
       AbortSignal.timeout(4_000),
     )
   const send = async (...hop: Parameters<typeof exchange>) => {
@@ -567,7 +526,16 @@ describe("the host's marker cookies", () => {
     assert.deepEqual(withoutMarkers({ Cookie: headerOf('None') }), {})
   })
 
-  async function marked() {
+  /** The grant of a scan of the app and one more site, whose approval the operator takes back. */
+  const grantOf = (t: TestContext) => {
+    const { grant, withdraw } = realGrant(t, {
+      ...{ environment: 'public', origins: [`https://${HOST}`, 'https://app-c.test'] },
+    })
+    withdraw('https://app-c.test')
+    return grant
+  }
+
+  async function marked(t: TestContext) {
     const jar = new Set<string>()
     const markers = new CredentialMarkers()
     await markers.mark(
@@ -575,18 +543,15 @@ describe("the host's marker cookies", () => {
         addCookies: async cookies => cookies.forEach(({ name }) => jar.add(name)),
         clearCookies: async filter => void jar.delete(filter?.name ?? ''),
       },
-      {
-        canRead: (o: string) => o !== 'https://app-c.test',
-        scopePolicy: { targetOrigins: [`https://${HOST}`, 'https://app-c.test'] },
-      } as unknown as Grant,
+      grantOf(t),
     )
     return { jar, markers }
   }
   const socket = new URL(`https://${HOST}/socket`)
   const forward = (kind: string, url = socket) => ({ kind, url }) as never
 
-  test('are away while a socket dials, one socket of a host at a time, and back once the proxy saw it', async () => {
-    const { jar, markers } = await marked()
+  test('are away while a socket dials, one socket of a host at a time, and back once the proxy saw it', async t => {
+    const { jar, markers } = await marked(t)
     assert.equal(jar.size, 3)
     await markers.putAway(socket)
     assert.equal(jar.size, 0)
@@ -606,8 +571,8 @@ describe("the host's marker cookies", () => {
     assert.equal(await markers.mustAskAgain(request({}, 'document') as never), false)
   })
 
-  test('a request paused while they are away is unknown, never cookie-less', async () => {
-    const { markers } = await marked()
+  test('a request paused while they are away is unknown, never cookie-less', async t => {
+    const { markers } = await marked(t)
     const url = new URL(`https://${HOST}/items`)
     const cookiesOf = (paused: ReturnType<typeof request>) =>
       attachedCookiesOf(paused as never, url, origin)
@@ -644,7 +609,7 @@ describe("the host's marker cookies", () => {
     t.mock.method(console, 'warn', () => undefined)
     const markers = new CredentialMarkers()
     let closed = false
-    const grant = { canRead: () => true, scopePolicy: { targetOrigins: [`https://${HOST}`] } }
+    const { grant } = realGrant(t, { environment: 'public', origins: [`https://${HOST}`] })
     await markers.mark(
       {
         addCookies: async () => {
@@ -652,7 +617,7 @@ describe("the host's marker cookies", () => {
         },
         clearCookies: async () => undefined,
       },
-      grant as unknown as Grant,
+      grant,
     )
     const release = await markers.putAway(socket)
     closed = true
@@ -690,8 +655,8 @@ describe("the host's marker cookies", () => {
     assert.equal(at(popup), 'cross_site_post_navigation')
   })
 
-  test('never pass the proxy: it admits the dial of a relayed socket and nothing else to a marked host', async () => {
-    const { markers } = await marked()
+  test('never pass the proxy: it admits the dial of a relayed socket and nothing else to a marked host', async t => {
+    const { markers } = await marked(t)
     assert.throws(() => markers.admitForward(forward('tunnel')), /unrelayed_hop_refused/)
     await markers.putAway(socket)
     assert.throws(() => markers.admitForward(forward('request')), /unrelayed_hop_refused/)

@@ -5,14 +5,12 @@
  */
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { elementOf } from './helpers/auth-browser-driver-fake.ts'
-import type {
-  AuthBrowserLocator,
-  AuthBrowserPage,
-} from '../src/server/boundary/auth/auth-browser-driver.ts'
+import type { AuthBrowserLocator } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import { PersonaAuthError } from '../src/server/boundary/auth/persona-auth-types.ts'
 import { createSignInBlockRecorder } from '../src/server/boundary/auth/sign-in-blocked-requests.ts'
 import { reachSignInForm } from '../src/server/boundary/auth/sign-in-form-control.ts'
+import { elementOf } from './helpers/auth-browser-driver-fake.ts'
+import { locatorStandIn, pageStandIn } from './helpers/sign-in-browser-stand-in.ts'
 
 const APP = 'http://app-a-web:3000'
 const PROVIDER = 'http://login-a:4000'
@@ -114,9 +112,7 @@ async function searchOn(
         tab.form !== 'none' &&
         (selector.startsWith(EMAIL) || (selector === PASSWORD && tab.form === 'both'))
       const elements = isField ? [field()] : isControls ? names.map(button) : []
-      const self: Partial<AuthBrowserLocator> = {
-        first: () => self as AuthBrowserLocator,
-        filter: () => self as AuthBrowserLocator,
+      return locatorStandIn({
         count: async () => elements.length,
         waitFor: async () => (isControls ? undefined : await tab.formShown()),
         evaluateAll: async <T>(look: (found: Element[]) => T): Promise<T> => {
@@ -136,15 +132,16 @@ async function searchOn(
               controls[name]?.click?.(tab)
             },
           }),
-      }
-      return self as AuthBrowserLocator
+      })
     }
-    const page = {
-      ...{ url: () => tab.url, locator, waitForTimeout: pass, evaluate: async () => ({}) },
+    const page = pageStandIn({
+      ...{ url: () => tab.url, locator, waitForTimeout: pass, evaluate: async <T>() => ({}) as T },
+      // Escape closes none of the windows here.
+      keyboard: { press: async () => {} },
       ...{ on: tab.listen, goto: async () => void did.push(`load ${tab.number} again`) },
-    }
+    })
     return {
-      ...{ tab, page: page as unknown as AuthBrowserPage },
+      ...{ tab, page },
       context: {
         storageState: async () => ({ cookies: tab.cookies as never[], origins: [] }),
       },
