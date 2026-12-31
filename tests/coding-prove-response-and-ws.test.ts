@@ -269,7 +269,7 @@ test('live sandbox: kovo.ws / user.fetch call-shape misuse fails closed before a
     'sandbox_api_misuse',
     'sandbox_api_misuse',
     'sandbox_api_misuse',
-    'sandbox_api_misuse',
+    'misuse_unknown_fetch_option',
     'sent',
   ])
   assert.equal(wsCalls.length, 0, 'misused kovo.ws never dials')

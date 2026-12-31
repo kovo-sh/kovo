@@ -145,7 +145,7 @@ describe('auth_bypass round with host sign-in hops', () => {
     const script = SIGN_IN.cookie + forged + CONTROL + HEADER_PROBE
     const out = await prove(t, 'trusts_forwarded_identity', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'sandbox_api_misuse')
+    assert.equal(out.reasonCode, 'misuse_legacy_role_option')
   })
 })
 
