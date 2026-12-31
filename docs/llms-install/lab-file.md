@@ -55,26 +55,52 @@ then name each as untested. When the app's main purpose is
 on the list, tell the user before the scan.
 
 **The app's own public URL** (such as `APP_URL`, `FRONTEND_URL` or `NEXTAUTH_URL`) must be the address Kovo opens, or
-sign-in redirects, cookies and links lead away from the lab. Ask Kovo for that address before the first boot, with the
-app's service name in the lab file and the port the app listens on in its container (the lab file need not exist yet):
+sign-in redirects, cookies and links lead away from the lab. Every folder has an address of its own, so write Kovo's variable in
+its place, never the address itself. Kovo fills it in at every boot:
+
+```yaml
+services:
+  web:
+    build:
+      context: ..
+      args:
+        NEXT_PUBLIC_API_URL: http://${KOVO_HOST_API}:4000
+    environment:
+      APP_URL: ${KOVO_APP_URL}
+      CORS_ALLOWED_ORIGINS: ${KOVO_APP_URL},http://${KOVO_HOST_API}:4000
+```
+
+| Variable              | What it is                                                                                                       |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `KOVO_APP_URL`        | the address Kovo opens the app at, such as `http://shop-0123abcd-web:3000`, without a `/` at the end             |
+| `KOVO_HOST_<SERVICE>` | the name of a service's container, in capitals with `_` for any other character: `KOVO_HOST_MY_API` for `my-api` |
+| `KOVO_SUPABASE_URL`   | the address of the lab's Supabase, when `.kovo/lab.json` turns it on                                             |
+
+With them `.kovo/` fits every folder: a teammate's clone boots the same files and gets its own addresses. They work wherever the lab file
+or an env file takes a `${...}`, in `build.args` too. Do not set them yourself: Kovo uses its own value and says so.
+
+Tell Kovo before the first boot which service is the app and which port it listens on in its container (the lab file need not
+exist yet):
 
 ```sh
 kovo lab boot --plan --service web --port 3000 --json
 ```
 
-It starts nothing, and later boots keep the service and port. Set every such variable to its `data.origin`, allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too,
-in the same pass as the other variables (and in `build.args` when the build reads them), then boot with the
-`remediation[].command` it returns. The address stays the same on later boots of this folder; renaming the service or
-changing its port changes it, and another clone has its own, so whoever boots that one sets it again. Put it directly in
-the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+It starts nothing, later boots keep the service and port, and `data.origin` is the address. Set every such variable to `${KOVO_APP_URL}`,
+allowed-origin lists such as `CORS_ALLOWED_ORIGINS` too, in the same pass as the other variables (and in `build.args` when the build
+reads them), then boot with the `remediation[].command` it returns. Without `--plan`, a boot asks for the service and port when the lab
+file uses `KOVO_APP_URL` and has several ports. The address changes with the service's name, its port and the folder, and the variable
+with it. Put it directly in the lab file, not in `.kovo/.env`: Kovo hides every value of that file in what it reports.
+
+A boot that finds the address of a lab in another folder (`http://shop-89abcdef-web:3000`) in a setting or a build argument starts
+nothing: `message` names each place and the variable to write there.
 
 When `message` begins with "This is about", the current folder is another repository than the app chosen in setup, and `--plan` gave no
 address: run the command in `remediation`, which asks for this folder. The other `kovo lab` commands begin so too, but they
 did act on the chosen app; their message has the command for this folder.
 
 **The address of a second container that the browser calls** (an API or a sign-in service, such as `NEXT_PUBLIC_API_URL`) follows the
-same rule: the start of `data.origin`, with that container's service name (in lower case, `-` for any other character) and
-port. When the app is `http://shop-0123abcd-web:3000`, service `api` on port 4000 is `http://shop-0123abcd-api:4000`. Every service has that name in
+same rule: service `api` on port 4000 is `http://${KOVO_HOST_API}:4000`. Every service has that name in
 the browser and inside the lab, and no other lab has it. The plain name (`http://api:4000`) is for calls between containers
 only: another lab can have an `api` too, so Kovo does not test the app at it. See "A second address of the app" in the
 external-services page.
@@ -210,8 +236,8 @@ them (relative to `.kovo/`), or `${NAME}`. Never paste a secret value into any o
 
 Variables like `${DATABASE_URL}` in the lab file come only from the repo's own `.env.example` and `.env` (in the
 repo root) and from `.kovo/.env`, in that order (later files win). Kovo never passes the host's environment to the
-lab, so a variable that is not in those files is empty. Put lab-only values that are not secrets directly in the lab
-file instead of asking the user to export them.
+lab, so a variable that is not in those files is empty. Only `KOVO_APP_URL`, `KOVO_HOST_<SERVICE>` and `KOVO_SUPABASE_URL` come
+from Kovo itself. Put lab-only values that are not secrets directly in the lab file instead of asking the user to export them.
 
 On every `kovo lab boot`, Kovo:
 

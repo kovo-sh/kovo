@@ -94,6 +94,7 @@ function lab(t, files, home = 'home') {
     root: repo,
     composeFile: SHOWN,
     onDownload: () => {},
+    namesFor: () => ({}),
     clock,
   }
   lab.onWait = () => {}
