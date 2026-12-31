@@ -130,10 +130,10 @@ test('SELinux labels stay on for every service of the stack but docker-proxy, wh
   }
   const label = (service: string) =>
     (services[service].security_opt ?? []).filter(option => option.startsWith('label'))
-  assert.deepEqual(
-    Object.fromEntries(Object.keys(services).map(name => [name, label(name)])),
-    { 'docker-proxy': ['label=disable'], kovo: [] },
-  )
+  assert.deepEqual(Object.fromEntries(Object.keys(services).map(name => [name, label(name)])), {
+    'docker-proxy': ['label=disable'],
+    kovo: [],
+  })
 })
 
 test('stack-files: bundled assets are the package assets; files and modes land in the home', t => {
