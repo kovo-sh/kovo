@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { runSignInPair } from '../src/server/boundary/auth/sign-in-pair.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import type { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
 import {
@@ -72,6 +73,7 @@ test('without a configured login URL the browser login opens the app root', asyn
           plaintext: 'local_lab',
           signIn: NO_SIGN_IN,
           afterSignIn: CLOSE_AFTER_SIGN_IN,
+          changeTurns: OUTSIDE_SCAN,
           signal: undefined,
           tenantId: null,
           persist: false,

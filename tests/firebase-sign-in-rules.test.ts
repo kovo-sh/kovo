@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   readSignInRequest,
   type SignInDestination,
@@ -81,7 +82,7 @@ function browserOf(
   }
 }
 const signInBrowser = (lab: FirebaseLab, typed: () => TypedFirebaseAccount | null) =>
-  browserOf(lab, { kind: 'sign_in', typed })
+  browserOf(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed })
 const callsOf = (lab: FirebaseLab) =>
   lab.arrived.map(({ path, status }) => `${path.split('?')[0]?.split(/[/:]/).at(-1)} ${status}`)
 

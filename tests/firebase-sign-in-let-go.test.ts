@@ -10,6 +10,7 @@ import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { shownAddress, shownPath } from '../src/server/boundary/auth/login-observation.ts'
 import {
   readSignInRequest,
@@ -103,7 +104,7 @@ describe('a request that waits for its connection', () => {
   test('leaves as it is judged then: a password typed anew meanwhile does not arrive', async t => {
     const { lab, reached, open } = await heldLab(t)
     let typed = TYPED
-    const send = vendorBrowser(lab, { kind: 'sign_in', typed: () => typed })
+    const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => typed })
     const waiting = send({ url: SIGN_IN_URL, body: RIGHT })
     await reached
     typed = { password: BOB.password, account: BOB.email }
@@ -165,7 +166,7 @@ describe('what else of a request reaches a host of the lab', () => {
   test('a header the library writes stays with Kovo, and one a page adds is searched', async t => {
     const lab = await startReviewLab(t)
     const ask = (headers: Record<string, string>) =>
-      vendorBrowser(lab, { kind: 'sign_in', typed: () => TYPED })({
+      vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })({
         ...{ url: SIGN_IN_URL, body: RIGHT, headers },
       })
     assert.equal(await ask({ 'x-client-version': `Chrome/${ADA.password}` }), 'answered 200')
@@ -184,7 +185,7 @@ describe('what else of a request reaches a host of the lab', () => {
         ? { body: JSON.stringify({ idToken: ID_TOKEN, refreshToken: RENEWAL }) }
         : {},
     )
-    const send = vendorBrowser(lab, { kind: 'sign_in', typed: () => TYPED })
+    const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed: () => TYPED })
     assert.equal(await send({ url: SIGN_IN_URL, body: RIGHT }), 'answered 200')
     for (const secret of [ADA.password, ID_TOKEN, RENEWAL])
       assert.match(

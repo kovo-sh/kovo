@@ -12,7 +12,10 @@ import { disposeBounded } from './browser-resource-custody.ts'
 export interface LivePageTeardownSteps {
   /** Seal the lease's execution witness while its page is still open. */
   readonly seal: () => Promise<void>
-  /** Wait for the subframe reads in flight, so each is recorded; one still pending at the step's ceiling is aborted. */
+  /**
+   * Wait for the subframe reads in flight, so each is recorded, and for the answers to what the page changed at the lab's Firestore; one
+   * still pending at the step's ceiling is aborted.
+   */
   readonly settleReads: () => Promise<void>
   /** Abort the lease's lifetime signal (every in-flight hop of the page). */
   readonly abortLifetime: () => void

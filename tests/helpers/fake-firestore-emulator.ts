@@ -66,8 +66,9 @@ export async function startFakeEmulator(t: TestContext) {
     if (!isAllowed) throw new Refused(denied)
   }
   const write = (uid: string | null, one: Json): Json => {
-    const name = one.update?.name ?? one.transform?.document ?? one.delete
+    const name = one.update?.name ?? one.transform?.document ?? one.delete ?? one.verify
     mayUse(uid, name)
+    if (one.verify) return {}
     // Every value that the server puts in is the time here.
     const byServer = (one.updateTransforms ?? []).map(({ fieldPath }: Json) => [
       fieldPath,

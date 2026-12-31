@@ -6,11 +6,11 @@
  * A vendor hop never enters the broker: it is not recorded, never evidence, never a finding, and carries no persona
  * credential (credentialless headers, and a hop holding any of the visit's secrets is refused before it is sent), except
  * that a saved session may be read at the lab's Firebase sign-in service (`boundary/egress/lab-firebase-service.ts`), and that
- * the pages of an account read and listen as that account at the lab's Firestore (`boundary/egress/lab-firestore-service.ts`).
+ * the pages of an account read, listen and save as that account at the lab's Firestore (`boundary/egress/lab-firestore-service.ts`).
  *
  * The visit's pre-send request guard judges every hop but those to that Firestore. A page reads there by `POST` too, which a
- * guard that knows only the method takes for a write, and what changes data there leaves in no scan anyway. Every request to
- * another host keeps the ordinary WireTap pipeline.
+ * guard that knows only the method takes for a write. It is asked of each change there instead, before that begins its turn
+ * (`lab-data-turns.ts`). Every request to another host keeps the ordinary WireTap pipeline.
  */
 import {
   answerLabVendorHop,
@@ -20,10 +20,10 @@ import {
 } from '../egress/lab-vendor-route.ts'
 import { asksLabFirebase, type ScanBrowser } from '../egress/lab-firebase-service.ts'
 import { asksFirestore, waitsForNews } from '../egress/lab-firestore-service.ts'
-import type { Grant } from '../transport/broker.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { personaTotpSeed, personaVaultSlotValue } from '../custody/vault-persona-slots.ts'
 import type { TappedNavigation } from './browser-session-hydration.ts'
+import { scanChangeTurns, type DataVisit } from './lab-data-turns.ts'
 import { deniedRequestOf } from './wire-tap-nav-ledger.ts'
 import { wireGuardRefuses } from './wire-tap-request-guard.ts'
 import type { TappedBody } from './wire-tap-resource-types.ts'
@@ -41,17 +41,17 @@ export interface LabVendorTappedRequest {
   readonly navigation: TappedNavigation
 }
 
-/** Whose pages a scan browser shows (`persona`: none for a visitor's), and who is told of a change that did not leave. */
+/** Whose pages a scan browser shows, and who is told of a change that did not leave. */
 export interface ScanPages {
-  readonly grant: Pick<Grant, 'personas' | 'canRead' | 'labVendorRoutes'>
-  readonly persona: string | null | undefined
+  readonly visit: DataVisit
   readonly onHeldBack: (reason: string) => void
 }
 
 /** A scan browser to the lab's own Firebase services. */
-export function scanFirebaseBrowser({ grant, persona, onHeldBack }: ScanPages): ScanBrowser {
+export function scanFirebaseBrowser({ visit, onHeldBack }: ScanPages): ScanBrowser {
+  const { grant, persona } = visit
   const { personas } = grant
-  const own = persona == null ? undefined : personas?.get(persona)
+  const own = persona === undefined ? undefined : personas?.get(persona)
   // The page keeps what it was opened with, while a new sign-in may replace that in the vault.
   const saved = new Set<string>()
   const read = (): void => {
@@ -72,6 +72,7 @@ export function scanFirebaseBrowser({ grant, persona, onHeldBack }: ScanPages): 
       const page = canonicalOrigin(origin)
       return page !== null && grant.canRead(page)
     },
+    turns: scanChangeTurns(visit),
     onHeldBack,
   }
 }
@@ -145,10 +146,9 @@ export async function answerLabVendorRequest(
       body: bodyOf(req.wireBody),
     },
     site.secrets.map(s => s.value),
+    site.signal,
     // What waits for news lasts until there are any, as long as its page is open.
-    toFirestore && waitsForNews(req.method, req.url.href)
-      ? site.signal
-      : AbortSignal.any([site.signal, AbortSignal.timeout(site.timeoutMs)]),
+    toFirestore && waitsForNews(req.method, req.url.href) ? null : site.timeoutMs,
   )
   if (outcome.kind === 'refused')
     site.onDenied(

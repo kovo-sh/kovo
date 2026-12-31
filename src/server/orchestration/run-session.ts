@@ -50,6 +50,7 @@ import {
 } from '../engine/live-seam-helpers.ts'
 import { LiveRoleDenialLedger } from '../engine/live-role-denial-ledger.ts'
 import { resumeRunFrontierOnOpen } from './run-coverage-summary.ts'
+import { runSignInTurns } from '../boundary/browser/lab-data-turns.ts'
 import { runPrimaryOriginOf, sealRunEgress } from './run-egress-seal.ts'
 import { openRunDisposableObjects } from './run-disposable-objects-seed.ts'
 import {
@@ -438,6 +439,11 @@ export function openRunSession(
     reconIsolatedAlternativeOf(forkUniverse),
     disposableObjects,
   )
+  // What a page of a sign-in changes in the app's data takes its turn, and is marked, from here to the session's end.
+  const unbindChangeTurns = graph.personaAuth.bindRunChangeTurns(
+    run.id,
+    runSignInTurns({ broker: graph.broker, grant, runId: run.id }),
+  )
   // Phase-0 `transport_dead` origins only: they pre-trip the breaker and drive the `$0` preflight; 401 / 403 roots stay live.
   const priorQuarantine: readonly V9PriorQuarantine[] = graph.priorQuarantine(run)
   seedV9BreakerFromTransportDeadOrigins(
@@ -540,7 +546,10 @@ export function openRunSession(
     const tail = closeRunSession(
       session,
       input,
-      disposeClones,
+      () => {
+        unbindChangeTurns()
+        disposeClones()
+      },
       releaseLiveClaim,
       (_session, reviewed, parent, released) =>
         tier2Stream.drainAndFinalize(reviewed, parent, released),

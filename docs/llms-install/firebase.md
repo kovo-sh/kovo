@@ -72,11 +72,9 @@ works in a browser and on a server, and so do pages that the server builds, such
 
 - `BulkWriter`, `recursiveDelete`, `getPartitions`, pipelines, `explain`, `findNearest` and reads at an earlier time (`readTime`): the lab
   refuses them with `UNIMPLEMENTED`;
-- a query whose index is missing: the lab answers it, and production refuses it;
-- changes by the pages that a scan opens: they show the account's data and follow what changes there, and a button that saves something
-  does nothing ("What Kovo's browser sends there" below).
+- a query whose index is missing: the lab answers it, and production refuses it.
 
-For an app that needs one of the first two leave the block out and run the emulator yourself ("Firebase" in `kovo guide
+For an app that needs one of the two leave the block out and run the emulator yourself ("Firebase" in `kovo guide
 external-services`), or tell the user what stays untested.
 
 ```json
@@ -148,7 +146,7 @@ What a scan does not find there, or not surely:
   server code and no page treats it as private, there is nothing to judge by. Ask the user which collections are private.
 - **A session that has ended.** After signing out, and when an account is switched off or deleted, a token opens Firestore until its hour is
   over. The real service does the same, so that alone is no finding.
-- What the list above names as not working yet, and what the app's pages save during a scan.
+- What the list above names as not working yet.
 
 ## The app's own server
 
@@ -225,10 +223,11 @@ a document in its path (`users/<user id>`, `users/<user id>/visits/1`), and a fi
 Kovo waits until each such change is made. Still held back are a change of any other document, a batch with one such document in it, every
 delete of a document, transactions, and whatever the page wants to change before the account has signed in or after the sign-in is over.
 
-**The pages that the scan itself opens read and listen there, and change nothing yet.** A page asks as the account it was opened for, a
-page without one as a visitor, so each shows what the app's rules let it see. Whatever a page wants to save is held back, the account's own
-record included, and the scan is told so: a button that does nothing there is no fault of the app. Tell the user that what the app's pages
-save in Firestore stays untested.
+**The pages that the scan itself opens read, listen and save there.** A page asks as the account it was opened for, a page without one as
+a visitor, so each shows and saves what the app's rules let it. A change waits while a test of the scan holds the data, so a button may
+take a moment. Kovo still holds back a change in a visit that may only read, one of the record of an account that the scan's tests sign in
+with, and one at a place that the scan leaves out. The scan is told of each: a button that does nothing then is no fault of the app. What a page saves
+is no proof by itself: a finding about a rule always comes from a request of the scan's own.
 
 If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
 `data.check.signIn.blockedRequests`. For Firestore it names the place of the document that the page wanted to change, without its id, if its names are plain ones: let

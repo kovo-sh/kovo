@@ -98,13 +98,16 @@ export function readPageWords(form: URLSearchParams): PageWords {
     : { kind: 'wrong', messages, why }
 }
 
+/** Whether a request brought its messages to the server. `maybe`: it left, and its connection broke before the answer. */
+export type Arrived = 'yes' | 'maybe' | 'no'
+
 /**
  * What the page said in one channel, each number with its text, from the moment a request with it is on its way. The server makes the
  * messages in the order of their numbers, each once, and a missing one stops all that follow.
  */
 export class SaidByNumber {
-  /** `carriers`: requests with it that have no answer yet; `isThere`: whether one may have brought it to the server. */
-  readonly #said = new Map<number, { readonly text: string; carriers: number; isThere: boolean }>()
+  /** `carriers`: requests with it that have no answer yet; `arrived`: whether one brought it to the server. */
+  readonly #said = new Map<number, { readonly text: string; carriers: number; arrived: Arrived }>()
 
   /** Whether one of `messages` has a number that was used with another text. */
   contradicts(messages: readonly PageMessage[]): boolean {
@@ -119,7 +122,7 @@ export class SaidByNumber {
     return [...byNumber(messages)].flatMap(([number, message]) => {
       const before = this.#said.get(number)
       if (before === undefined) {
-        this.#said.set(number, { text: message.text, carriers: 1, isThere: false })
+        this.#said.set(number, { text: message.text, carriers: 1, arrived: 'no' })
         return [message]
       }
       before.carriers++
@@ -127,15 +130,15 @@ export class SaidByNumber {
     })
   }
 
-  /** That request ended. `isThere`: whether it may have brought them. Gives back the numbers that no request brought or still has. */
-  ended(messages: readonly PageMessage[], isThere: boolean): ReadonlySet<number> {
+  /** That request ended. `arrived`: whether it brought them. Gives back the numbers that no request brought or still has. */
+  ended(messages: readonly PageMessage[], arrived: Arrived): ReadonlySet<number> {
     const unsaid = new Set<number>()
     for (const number of byNumber(messages).keys()) {
       const one = this.#said.get(number)
       if (one === undefined) continue
       one.carriers--
-      one.isThere ||= isThere
-      if (one.isThere || one.carriers > 0) continue
+      if (one.arrived === 'no' || arrived === 'yes') one.arrived = arrived
+      if (one.arrived !== 'no' || one.carriers > 0) continue
       this.#said.delete(number)
       unsaid.add(number)
     }
@@ -147,6 +150,16 @@ export class SaidByNumber {
     let number = 0
     while (this.#said.has(number)) number++
     return number
+  }
+
+  /** The first number that the server does not have for sure, nor gets by a request that is on its way. */
+  unsure(): number {
+    let number = 0
+    for (;;) {
+      const one = this.#said.get(number)
+      if (one === undefined || (one.arrived !== 'yes' && one.carriers === 0)) return number
+      number++
+    }
   }
 }
 
