@@ -202,10 +202,11 @@ export class SwarmWorkerPool {
     return this.running.size
   }
 
-  /** The running sub-workers without a container of their own. */
+  /** Container leases of the Root and the running sub-workers. */
   workerLeases(): WorkerLeases {
     return workerLeasesOf(
       this.o.rt.workspaces,
+      COORDINATOR_BOARD_ID,
       [...this.running].map(w => w.spec.workerId),
     )
   }

@@ -200,7 +200,7 @@ describe('swarm agent ceiling from live memory headroom', () => {
     const ceiling = (available: number, reserve: number) =>
       resolveSwarmAgentHostCeiling(
         { memAvailableBytes: available * agent, standbyReserveBytes: reserve * agent },
-        { containerized: 1, containerless: 0 },
+        { containerized: 1, containerless: 0, unopened: 0 },
       )
     // The running Root already left MemAvailable: it comes on top of the free slots.
     assert.equal(ceiling(20, 0), 21)

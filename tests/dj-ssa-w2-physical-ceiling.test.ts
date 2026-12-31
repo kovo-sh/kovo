@@ -47,7 +47,7 @@ describe('host agent ceiling', () => {
     const at = (memAvailableBytes: number, containerized: number, containerless: number) =>
       resolveSwarmAgentHostCeiling(
         { memAvailableBytes, standbyReserveBytes: SLOT },
-        { containerized, containerless },
+        { containerized, containerless, unopened: 0 },
       )
     assert.equal(at(0, 1, 36), 37)
     assert.equal(at(SLOT, 1, 36), 37, 'the standby reserve is not free memory')
@@ -65,7 +65,7 @@ describe('host agent ceiling', () => {
       isRunning: () => true,
       stopWorker: () => 'not_running',
       activeChildren: () => running,
-      workerLeases: () => ({ containerless: running }),
+      workerLeases: () => ({ containerless: running, unopened: 0 }),
       uncollectedReports: () => 0,
       provesRun: () => zero,
       confirmed: () => zero,
