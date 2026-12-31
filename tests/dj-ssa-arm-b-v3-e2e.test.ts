@@ -155,11 +155,6 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
     },
     async req => {
       posted(req, 'report')
-      await gate.firstProver.promise
-      return post('role')
-    },
-    async req => {
-      posted(req, 'role')
       await gate.secondProver.promise
       return post('comments', 'bulletin', 'settings')
     },
@@ -172,6 +167,19 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
     req => {
       seen.auditorEnd = textOf(req)
       return end('read src')
+    },
+  ]
+  /** Its lead wakes the Root beside the running fork of `auditor`: a further lead of that one would not. */
+  const otherAuditor: Turns = [
+    () => act(bash('cat /repos/src/reports.ts')),
+    async () => {
+      await gate.firstProver.promise
+      return post('role')
+    },
+    async req => {
+      posted(req, 'role')
+      await gate.proved.promise
+      return end('read the roles')
     },
   ]
   const idleAuditor: Turns = [
@@ -230,7 +238,7 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
       return spawnProver('report', 'prover-one')
     },
     () => reply('Waiting for more.'),
-    // Woken by the second lead while the first prover runs; the host has no memory left for it, then has again.
+    // Woken by another auditor's lead while the first prover runs; the host has no memory left for it, then has again.
     req => {
       seq.role = newestLeadIn(req)
       free.slots = 0
@@ -245,6 +253,7 @@ async function scan(t: TestContext, guard: 'raw_path' | 'decoded_path') {
     ['prover-one', firstProver],
     ['prover-two', secondProver],
     ['auditor-0\n', auditor],
+    ['auditor-1\n', otherAuditor],
   ]
   const monitor = new PrefixMonitor()
   let drift = 0
@@ -332,7 +341,7 @@ describe('one scan through the production engine', () => {
     assert.ok(final.includes(answer), 'the Root is shown what the prover drew')
     assert.ok(!seen.auditorEnd.includes(answer), 'the auditor that posted the lead is not')
 
-    // 3. The second lead woke the Root while the first prover ran, and 5. free memory was read again for each spawn.
+    // 3. Another auditor's lead woke the Root while the first prover ran, and 5. free memory was read again for each spawn.
     const [first, refused, second] = [
       final.indexOf('spawned w17 '),
       final.search(
@@ -385,8 +394,9 @@ describe('one scan through the production engine', () => {
 })
 
 describe('shouldWakeRoot', () => {
-  const free = { activeProvers: 1, liveMaxProvers: 2 }
-  const full = { activeProvers: 2, liveMaxProvers: 2 }
+  const activeForkParents = new Set<string>()
+  const free = { activeProvers: 1, liveMaxProvers: 2, activeForkParents }
+  const full = { activeProvers: 2, liveMaxProvers: 2, activeForkParents }
   const { board } = factBoundBoard()
   const anchor = { origin: null, route: operationKey(REPORT), oracle: null }
   const leadBy = (workerId: string): RootWakeEvent => ({

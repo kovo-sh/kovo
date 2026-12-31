@@ -22,6 +22,7 @@ import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
 import {
   areaDutyOf,
+  FORKED_PROVER_LINE,
   SUB_WORKER_DUTIES,
   workerDutyLine,
   type SubWorkerDuty,
@@ -96,15 +97,29 @@ function attemptOf(raw: unknown): SpawnFocus['attempt'] | 'invalid' {
 function boardLeadAt(board: SwarmBoard, seq: number): NonNullable<SpawnFocus['lead']> | string {
   const event = seq >= 1 && seq <= board.head ? board.readDeltaSince(seq - 1).events[0] : undefined
   if (event?.kind === 'note' && event.audience === 'lead') return event
-  const leads = boardLeadRows(board.readDeltaSince(0).events).map(l => `#${l.seq}`)
+  const leads = boardLeadRows(board.leads.rows()).map(l => `#${l.seq}`)
   return (
     `[host facts] spawn_worker refused: board #${seq} is not a kovo-board lead (board head #${board.head}); ` +
     `omit lead for a plain area spawn; existing board leads: ${leads.join(', ') || 'none'}`
   )
 }
 
-/** The brief the worker opens on: its duty line, its focus lines, the lead's source lines, then its own brief. */
-export function focusedWorkerBrief(
+/** The brief a fresh worker opens on: its duty line, its focus lines, the lead's source lines, then its own brief. */
+export const focusedWorkerBrief = (
+  f: SpawnFocus,
+  lease: AttemptLease | null,
+  brief: string,
+): string => briefOn(workerDutyLine(f.duty, f.source), f, lease, brief)
+
+/** The same for a prover whose history already holds its auditor's source reading: no step of it reads that again. */
+export const forkedProverBrief = (
+  f: SpawnFocus,
+  lease: AttemptLease | null,
+  brief: string,
+): string => briefOn(FORKED_PROVER_LINE, f, lease, brief)
+
+function briefOn(
+  dutyLine: string,
   f: SpawnFocus,
   lease: AttemptLease | null,
   brief: string,
@@ -114,7 +129,7 @@ export function focusedWorkerBrief(
     leadLine: f.lead === null ? null : renderSwarmBoardEvent(f.lead),
   })
   const source = f.packet === null ? [] : [renderAnchorPacket(f.packet)]
-  return [workerDutyLine(f.duty, f.source), ...lines, ...source, brief].join('\n')
+  return [dutyLine, ...lines, ...source, brief].join('\n')
 }
 
 /** ` attempt=<group>#<slot>/<k> lead=#<seq>` suffix of the spawn result (empty for a plain spawn). */

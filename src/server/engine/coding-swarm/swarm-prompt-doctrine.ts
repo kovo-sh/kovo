@@ -46,10 +46,16 @@ const UNPROVED_LEAD_LINE =
   'A board lead no prove round witnessed is never scored: never park one; prove it or leave it unclaimed. When source ' +
   'mounts a route outside the auth middleware, test it unauthenticated (kovo.users.anon) too.'
 
-/** Root and prover heads: the sink picks the proving family; the AuthZ oracles are no default. */
+/** Every head: the sink picks the proving family; the AuthZ oracles are no default. */
 const PROVING_FAMILIES_LINE =
   'The sink you read picks the oracle: tenancy_canary / access_control is no default. Equal proving paths beside AuthZ ' +
   `(host oracle name in parentheses where it differs): ${NON_AUTHZ_PROVING_PATHS}.`
+
+/** Which open lead goes first: a flaw one request can confirm is no lesser one than a cross-tenant read. */
+const LEAD_PRIORITY_LINE =
+  "Judge what goes first from each lead's root cause and route, never by lead number: code or template evaluation, file " +
+  'boundary, stored browser execution, unauthenticated privileged actions and cross-tenant authorization are equally ' +
+  'high; medium issues come after them.'
 
 /** Part 2 — the host surface digests are advisory seeds, never the whole surface. */
 export const OBSERVED_SURFACE_SEED_NOTE =
@@ -90,9 +96,9 @@ export const WORKER_WORKFLOW_LINE =
   'Source reading orders the work; a suspect check is ruled out only on the wire: send a cheap control-vs-variant ' +
   'differential before ruling it out. ' +
   'After a lead is confirmed, sealed or acquitted (blocked: `kovo-board release <lead#>`), run `kovo-board leads --open`: ' +
-  'if other open leads share this area, auth setup or code path, take the likely Critical and High ones first, then the ' +
-  "Medium ones, never in lead number order (a [high] tag is its poster's reading: judge the text yourself): claim one " +
-  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, call end_task({ summary }).'
+  'if other open leads share this area, the auditor that posted yours, its auth setup or code path, claim one ' +
+  '(`kovo-board claim <lead#>`) and prove it in this warm session. If none looks related or the queue is empty, call ' +
+  'end_task({ summary }).'
 
 /**
  * Research workflow of a Source Auditor: what it hands over and how it ends. It is told nothing of proving; the host
@@ -258,9 +264,10 @@ const ROOT_OPEN_LEADS_LINE =
   'Auditors post leads as they read, and you are woken on each new one while a prover slot is free. ' +
   'Whenever open_leads > 0 and idle_worker_slots > 0, start warm provers in parallel, one per unrelated cluster of leads ' +
   '(another auditor, area, auth setup or code path), never one per lead. Pass each the gravest lead of its cluster: it ' +
-  'drains the related ones itself, on a copy of the context of the auditor that posted that lead. Have the likely ' +
-  "Critical and High leads proved first, then the Medium ones, never in lead number order; an [impact] tag is its poster's " +
-  'reading, so weigh the text too. When ' +
+  'drains the related ones itself, on a copy of the context of the auditor that posted that lead. ' +
+  `${LEAD_PRIORITY_LINE} ` +
+  'You are not woken on a new lead of an auditor whose fork still runs (activeForks): that prover takes it, and you may ' +
+  'still fork that auditor again. When ' +
   'provers exit while open_leads > 0 and runway remains, start fresh ones. Investigate beside your workers. ' +
   'open_leads are leads no session holds; with max_children=0, take each yourself: kovo-board claim <lead#>, then prove ' +
   'or acquit it.'
@@ -295,6 +302,7 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
   child_auditor: [
     'You are a Source Auditor in a defensive QA swarm. Read your assigned area of the authorized target.',
     'Goal: find the Critical and High impact defects first; a real Medium-impact one is still worth a lead.',
+    PROVING_FAMILIES_LINE,
     AUDITOR_WORKFLOW_LINE,
     OBSERVED_SURFACE_SEED_NOTE,
     BOARD_VISIBILITY_LINE,
@@ -309,6 +317,7 @@ export const SESSION_STATIC_HEAD: Readonly<Record<SwarmSessionKind, string>> = {
     NON_DESTRUCTIVE_SAFETY_RULES,
     WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
+    LEAD_PRIORITY_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     BOARD_VISIBILITY_LINE,
@@ -392,8 +401,8 @@ export function buildWorkerSystemPrompt(
 }
 
 /**
- * What a prover forked from an auditor's conversation is told of proving: every rule and run fact of the prover's own system
- * prompt that the auditor's prompt, which it inherits, does not hold.
+ * What a prover forked from an auditor's conversation is told of proving: the rules and run facts of the prover's own
+ * system prompt that the auditor's prompt, which it inherits, does not hold, with the proving families named again.
  */
 export function forkedProverRules({
   personas,
@@ -406,7 +415,9 @@ export function forkedProverRules({
     UNPROVED_LEAD_LINE,
     PROVING_FAMILIES_LINE,
     NON_DESTRUCTIVE_SAFETY_RULES,
+    WORKER_TOOL_DOCS,
     WORKER_WORKFLOW_LINE,
+    LEAD_PRIORITY_LINE,
     CODING_SWARM_PROOF_API_PREAMBLE,
     LEAD_OWNER_LINE,
     PROVER_END_LINE,

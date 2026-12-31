@@ -459,6 +459,7 @@ export function renderWorkerEvents(b: RootEventPush): string {
     ...b.quietWorkers.map(q => `quiet_worker=${q.workerId} silent_sec=${q.silentSec}`),
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
+    ...b.heldLeads.map(l => `held_lead ${JSON.stringify(l)}`),
     `frontier ${JSON.stringify(b.frontier)}`,
   ].join('\n')
 }

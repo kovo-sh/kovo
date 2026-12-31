@@ -127,8 +127,10 @@ export function renderWorkerEventsLegend(): string {
     'Sub-worker results come to you by themselves, as a [worker events] message before your next turn. Its rows: ' +
     'report (a settled worker, its slot free: workerId, area, status, turns, wireHops: host-recorded wire exchanges, ' +
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
-    'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
-    '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
+    'counters of every running worker; activeForks on an auditor: the running provers forked from it), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
+    '(an open lead posted, or given back by a stopped worker, since you were last told), held_lead (a lead a session is ' +
+    'settling now; seq: its number, claimedBy: who holds it), priorAttempts on either (times a worker claimed it, a current claim ' +
+    'included; left out at 0) and frontier (what is left, by ' +
     `name: ${lists.join('; ')}). ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
     'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +

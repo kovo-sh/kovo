@@ -10,7 +10,6 @@ import { anchoredDirShareOf, type LiveSourceDirs } from './live-source-dirs.ts'
 import type { PersonaSendTally } from './persona-auth-401-rate.ts'
 import type { PersonaExchangeCount } from './persona-exchange-coverage.ts'
 import {
-  boardLeadRows,
   openLeadSplitOf,
   type ForbiddenShare,
   type OracleClassSplit,
@@ -153,7 +152,7 @@ export function rootFooterFactsOf(
     personaExchanges: host.personaExchanges(),
     authenticatedSends: host.authenticatedPersonaSends(),
     surfaceCollapse: targetSurfaceCollapseFact(board, n => host.counter(n)),
-    boardLeads: boardLeadRows(events).length,
+    boardLeads: board.leads.rows().length,
     refusedWrites: host.refusedWrites().length,
     anchoredDirs: anchoredDirShareOf(host.anchoredDirs(), host.liveSourceDirs()),
     surface: host.surfaceTally(),

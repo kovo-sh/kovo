@@ -330,7 +330,7 @@ describe('(c) release', () => {
     assert.deepEqual(h.states(), ['open', 'claimed'])
     const { opened } = h.board.leads.openSnapshot({ delivered: seen, read: h.board.head })
     assert.deepEqual(
-      opened.map(l => l.seq),
+      opened.map(r => r.lead.seq),
       [1],
       'a reader who saw it claimed is shown it open',
     )

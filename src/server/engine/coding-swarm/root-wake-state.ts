@@ -4,7 +4,8 @@
  *
  *   - a settled worker (`end_task` or any other exit) and a newly silent one always wake it;
  *   - a new lead wakes it while a prover slot is free, however many provers already run: it can start one on the lead.
- *     With every slot taken the lead waits on the board, and the next prover to settle wakes the Root;
+ *     With every slot taken the lead waits on the board, and the next prover to settle wakes the Root. So does the lead of
+ *     an auditor a running prover was forked from: that warm prover takes sibling leads itself. No spawn is refused for it;
  *   - a confirmation and a host alert always wake it; every other board event is read before its next turn.
  */
 import { assertNever } from './seam-contracts.ts'
@@ -15,6 +16,8 @@ import { isRootConversationId } from './types.ts'
 export interface RootWakeSlots {
   readonly activeProvers: number
   readonly liveMaxProvers: number
+  /** The auditors with at least one running prover forked from them. */
+  readonly activeForkParents: ReadonlySet<string>
 }
 
 export type RootWakeEvent =
@@ -48,7 +51,9 @@ function boardEventWakes(e: SwarmBoardEvent, slots: RootWakeSlots): boolean {
         case 'all_workers':
           return true
         case 'lead':
-          return slots.activeProvers < slots.liveMaxProvers
+          return (
+            slots.activeProvers < slots.liveMaxProvers && !slots.activeForkParents.has(e.workerId)
+          )
         case 'fact':
         case 'attempt_group':
         case 'worker':

@@ -6,7 +6,7 @@
  *     batch until `ackEvents()`, which the session calls once a served turn had it in context. A checkpoint in between
  *     therefore pushes it again, and a report settling during a model call belongs to the next batch.
  *   - park: `parkUntilEvent()` holds a Root with nothing to do at `$0` (no model call) until a worker settles, a finding
- *     is confirmed, a lead is posted while a prover slot is free, the host raises an alert, a worker falls silent, or the
+ *     is confirmed, a lead is posted while a prover slot is free and no fork of its auditor runs, the host raises an alert, a worker falls silent, or the
  *     run stops (`root-wake-state.ts`).
  *   - silence: a running worker without a turn, wire hop, prove or board post for `MAX_PROVE_ROUND_TIMEOUT_MS` (the
  *     longest legal round) is reported once per silent episode; any progress starts a new one.
@@ -48,6 +48,10 @@ export interface PendingWorkerEventBatch {
   readonly workers: readonly LiveWorkerCounters[]
   /** Leads opened or given back since the Root was last told. */
   readonly openLeads: readonly OpenBoardLead[]
+  /** Every lead a session holds the claim of. */
+  readonly heldLeads: readonly Required<
+    Pick<OpenBoardLead, 'seq' | 'claimedBy' | 'priorAttempts'>
+  >[]
   readonly quietWorkers: readonly { readonly workerId: string; readonly silentSec: number }[]
 }
 
@@ -181,9 +185,17 @@ export class RootWorkerEvents implements RootWorkerEventsPort {
       reports: this.takeReports(),
       workers: this.s.running(),
       openLeads: this.openLeadsDelta().openLeads,
+      heldLeads: this.heldLeads(),
       quietWorkers,
     }
     return this.outstanding
+  }
+
+  private heldLeads(): PendingWorkerEventBatch['heldLeads'] {
+    const rows = this.s.board.leads.rows()
+    return rows.flatMap(({ lead: { seq }, state, priorAttempts }) =>
+      state.kind === 'claimed' ? [{ seq, claimedBy: state.workerId, priorAttempts }] : [],
+    )
   }
 
   ackEvents(batchId: string): void {

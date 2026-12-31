@@ -257,7 +257,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
   const push: RootEventPush = {
     batchId: 'e1',
     reports: [{ ...live, workerId: 'w1', status: 'finished', summary: 'covered' }],
-    workers: [live],
+    workers: [{ ...live, activeForks: ['w3'] }],
     quietWorkers: [{ workerId: 'w2', silentSec: 300 }],
     openLeads: [
       {
@@ -265,6 +265,7 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
         ...{ origin: null, route: null, oracle: null },
       },
     ],
+    heldLeads: [{ seq: 2, claimedBy: 'w3', priorAttempts: 1 }],
     frontier: {
       untriedServedWrites: ['POST /a'],
       untriedFamilyWrites: [],
@@ -281,9 +282,16 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
   const [head, ...rows] = renderWorkerEvents(push).split('\n')
   assert.equal(head, '[worker events e1] reports=1 running=1')
   const names = rows.map(row => /^\w+/.exec(row)![0])
-  assert.deepEqual(names, ['report', 'quiet_worker', 'running', 'open_lead', 'frontier'])
+  assert.deepEqual(names, [
+    'report',
+    'quiet_worker',
+    'running',
+    'open_lead',
+    'held_lead',
+    'frontier',
+  ])
   const { description } = SPAWN_WORKER_PI_TOOL
-  const fields = [push.reports[0]!, push.frontier]
+  const fields = [push.reports[0]!, push.workers[0]!, push.heldLeads[0]!, push.frontier]
   for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])
     assert.ok(description.includes(word), word)
 })

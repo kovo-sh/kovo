@@ -70,23 +70,23 @@ const AUDITOR_LINE =
   'and handler to the data access, and into the shared code it calls. ' +
   'Register the routes you read with `kovo-board route GET,POST,DELETE /path --at <file:line>`, mutating siblings included. ' +
   'Post each concrete suspected flaw the moment you see it, then keep reading: ' +
-  "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' --impact critical|high|medium <text>`. " +
-  '--impact is what the code lets an attacker do. critical or high: code or query execution, a privileged action without ' +
-  'sign-in, a read or write across tenants, privilege escalation, a file outside its directory. medium: script in a ' +
-  'browser, an open redirect, a small data leak. ' +
+  "`kovo-board lead <area> --at <file:line> --route 'METHOD /path' <text>`. " +
   'Separate endpoints are separate leads. Repeat --at and --route on one lead only for one chain that spans several ' +
   'files or requests, such as a stored write and the read that serves it, the request that carries the input first. ' +
   'Route not known yet: post with --at alone. The text says briefly what looks wrong and why.'
 
-/** What a prover does with one lead. */
-const PROVE_LEAD_STEPS =
+/** What a prover that has not read the lead's code does first. */
+const PROVE_STEP_A_SOURCE =
   'Step A, source triage (needs mounted source): ' +
   'before any live request, read the full call path of the exact route, from routing through middleware and ' +
   'handler to the data access, and make the strongest case that it is safe. A direct guard you read on that path ' +
   'that plainly covers this route and oracle settles nothing yet: note its file:line. ' +
   'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it; the rest of ' +
-  'the reading can wait. ' +
-  'Step B, live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ, ' +
+  'the reading can wait. '
+
+/** How every prover settles a lead live. */
+const PROVE_STEP_B_LIVE =
+  'live proof: first write one minimal two-persona control-vs-variant differential when the lead is AuthZ, ' +
   "on the handler's real HTTP verb, run it with `kovo-run` (`kovo-run --oracle <id>` when the lead names an oracle) " +
   'and mark its phases with `await kovo.setup(fn)`, `await kovo.control(fn)` and `await kovo.probe(fn)`: ' +
   'in setup, principal_b creates or reads an object; in control, principal_a requests its own baseline object; ' +
@@ -105,12 +105,25 @@ const PROVE_LEAD_STEPS =
   'Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 ' +
   'policy review. '
 
+const PROVE_LEAD_STEPS = `${PROVE_STEP_A_SOURCE}Step B, ${PROVE_STEP_B_LIVE}`
+
+const OWN_FLAW_LINE =
+  'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
+
 const PROVER_LINE =
-  '[prover] Settle the lead this brief names; without one, take the open one of your area with the gravest likely impact ' +
+  '[prover] Settle the lead this brief names; without one, take the gravest open one of your area ' +
   '(`kovo-board leads --open`), or post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that ' +
   'has it) and settle it in two steps. ' +
   PROVE_LEAD_STEPS +
-  'A flaw you find on the way is a lead of its own: post it with `kovo-board lead`, claim it and prove it here too.'
+  OWN_FLAW_LINE
+
+/** The duty line of a prover forked from its auditor: that source is read, so only the live proof is left. */
+export const FORKED_PROVER_LINE =
+  '[prover] Settle the lead this brief names; without one, take an open one of your area (`kovo-board leads --open`), or ' +
+  'post the flaw your brief describes. Take it with `kovo-board claim <lead#>` (a refusal names the session that has it) ' +
+  'and settle it by ' +
+  PROVE_STEP_B_LIVE +
+  OWN_FLAW_LINE
 
 const BLACK_BOX_PROVER_LINE =
   '[prover] Black-box run: explore the live surface of your area, and post each concrete suspected flaw the moment you see ' +

@@ -1,7 +1,7 @@
 /**
- * Arm B v5 (Rung 1, `$0`): provers that open on their auditor's own context, leads tagged with an impact, and mounts shown by
- * facts instead of a share of the traffic. The engine, its sessions, the board, the ledger and the turn driver are the
- * production ones; only the model is scripted.
+ * Arm B v5 (Rung 1, `$0`): provers that open on their auditor's own context, and mounts shown by facts instead of a share
+ * of the traffic. The engine, its sessions, the board, the ledger and the turn driver are the production ones; only the
+ * model is scripted.
  */
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -115,7 +115,7 @@ async function scan(turns: Readonly<Record<string, readonly Turn[]>>) {
   return { of, c, rootText: () => textOf(of('coordinator').at(-1)!.messages) }
 }
 
-const LEAD = "kovo-board lead src --route 'GET /api/items/:id' --impact High no owner check"
+const LEAD = "kovo-board lead src --route 'GET /api/items/:id' no owner check"
 const auditorTurns: readonly Turn[] = [
   () => act(bash(LEAD), bash('kovo-run --help')),
   () => act(bash('kovo-board leads'), end(), bash('ls')),
@@ -162,7 +162,7 @@ describe('a prover forked from its auditor', () => {
       "(parent w1's spilled files are not mounted here)",
       CODING_SWARM_PROOF_API_PREAMBLE,
       ROUND_TARGET_FACT,
-      '#2 lead (w1) [high] -> src',
+      '#2 lead (w1) -> src',
     ])
       assert.ok(handoff.content!.includes(part), part)
     assert.doesNotMatch(textOf(first.messages.slice(at + 1)), /#2 lead \(w1\)/, 'no echo')
@@ -240,7 +240,7 @@ describe('a prover forked from its auditor', () => {
     assert.doesNotMatch(root, /^spawned w3 .*fork_skipped/m)
     const [first] = r.of('w2')
     assert.match(first!.messages[0]!.content!, /^You are a prover/)
-    assert.match(textOf(first!.messages), /#2 lead \(w1\) \[high\] -> src/)
+    assert.match(textOf(first!.messages), /#2 lead \(w1\) -> src/)
     assert.equal(first!.conversation!.forkedFrom, undefined)
   })
 
@@ -272,8 +272,9 @@ describe('a prover forked from its auditor', () => {
     const [fresh] = r.of('w2.r1')
     assert.match(fresh!.messages[0]!.content!, /^You are a prover/)
     assert.equal(fresh!.conversation!.forkedFrom, undefined)
-    assert.match(textOf(fresh!.messages), /#2 lead \(w1\) \[high\] -> src/)
-    assert.match(ledger, /My board events:\n(?:.*\n)*#2 lead \(w1\) \[high\]/)
+    assert.match(textOf(fresh!.messages), /Step A, source triage/, 'its auditor’s reading is gone')
+    assert.match(textOf(fresh!.messages), /#2 lead \(w1\) -> src/)
+    assert.match(ledger, /My board events:\n(?:.*\n)*#2 lead \(w1\) ->/)
     assert.equal(r.c('worker.stop.finished'), 2)
   })
 
@@ -515,47 +516,6 @@ function boardHarness(t: TestContext, target = TARGET) {
     matches: (route: string, op: string): boolean => matcher(route, op)(),
   }
 }
-
-describe('kovo-board lead --impact', () => {
-  const ROUTE = ['--route', 'GET /api/items/:id'] as const
-
-  it('is shown in any letter case, in board order', t => {
-    const { ok } = boardHarness(t)
-    ok('lead', 'src', ...ROUTE, '--impact', 'low', 'a')
-    ok('lead', 'src', ...ROUTE, 'b')
-    ok('lead', 'src', '--impact', 'CRITICAL', ...ROUTE, 'c')
-    assert.deepEqual(ok('leads', '--open').match(/#\d+ lead \(w1\)( \[\w+\])?/g), [
-      ...['#1 lead (w1) [low]', '#2 lead (w1)', '#3 lead (w1) [critical]'],
-    ])
-  })
-
-  it('that names no level costs the tag, never the post nor the flag after it', t => {
-    const { ok, board } = boardHarness(t)
-    const typo = ok('lead', 'src', ...ROUTE, '--impact', 'severe', 'a')
-    assert.match(typo, /^posted lead #1 .*--impact 'severe' not kept: it is one of critical\|high/)
-    assert.match(ok('lead', 'src', '--impact', ...ROUTE, 'b'), /^posted lead #2 .*'--route' not/)
-    assert.deepEqual(
-      board.leads.rows().map(r => [r.lead.impact, r.lead.route]),
-      [1, 2].map(() => [null, 'GET /api/items/:id']),
-    )
-  })
-
-  it('is no part of what tells two leads apart, and moves along with an attached route', t => {
-    const { ok, run, board } = boardHarness(t)
-    ok('lead', 'src', ...ROUTE, '--impact', 'medium', 'same')
-    const again = ok('lead', 'src', ...ROUTE, '--impact', 'high', 'same')
-    assert.match(again, /^lead already on the board as #1 .*its impact stays as posted$/)
-    assert.equal(board.leads.rows().length, 1)
-    const unrouted = { origin: null, route: null, oracle: null }
-    board.postLead(
-      ...(['w1', 'src', 'x', { kind: 'model_authored' }, unrouted, null, null, null] as const),
-      'high',
-    )
-    ok('attach', '2', '--route', 'GET /api/x')
-    assert.equal(board.leads.rows().at(-1)!.lead.impact, 'high')
-    assert.match(run('fact', '--impact', 'high', 'text').text, /--impact is a lead flag/)
-  })
-})
 
 describe('mounts shown by facts, not by their share of the traffic', () => {
   const SITES = ['/site-a', '/site-b', '/site-c']

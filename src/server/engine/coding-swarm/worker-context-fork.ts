@@ -70,7 +70,7 @@ export function forkedWorkerIn(text: string): string | null {
 interface ForkRequest {
   readonly workerId: string
   readonly area: string
-  /** The worker's brief: its duty line, focus lines, source lines and the Root's own words. */
+  /** The brief of a forked prover (`forkedProverBrief`): its duty line, focus lines, source lines and the Root's own words. */
   readonly brief: string
 }
 
@@ -86,9 +86,9 @@ export function renderForkHandoff(
     `Worker id: ${workerId}\nYour area: ${area}`,
     `Fresh /kovo-scratch (parent ${parent}'s spilled files are not mounted here); /repos and /kovo-shared are shared.`,
     proverRules,
-    'Now prove the likely Critical and High leads of this area first, then the Medium ones: kovo-board leads --open, ' +
-      'kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. When no related lead is ' +
-      'open, call end_task({ summary }).',
+    'Now prove your lead: kovo-board claim <lead#>, then kovo-run --prove. Do not read again what you read above. Each ' +
+      `time a lead is settled, check kovo-board leads --open for sibling leads of Auditor ${parent} or of this area and ` +
+      'prove them here too; when none is open, call end_task({ summary }).',
     renderRootWorkerBrief(workerId, { area, brief }),
   ].join('\n\n')
 }
@@ -105,6 +105,11 @@ export interface OpenedContext {
 /** A prover with no auditor to fork: it named none, and its lead (if any) is another worker's. */
 const NOT_FORKED: OpenedContext = { context: { kind: 'fresh' }, facts: '', counter: null }
 
+/** The running provers forked from a worker, in spawn order (left out: none). */
+export interface ActiveForks {
+  readonly activeForks?: readonly string[]
+}
+
 /** The run's published auditor contexts, and who forked each. */
 export class AuditorSnapshots {
   private readonly byAuditor = new Map<string, AuditorContextSnapshot>()
@@ -120,6 +125,29 @@ export class AuditorSnapshots {
 
   get(auditorId: string): AuditorContextSnapshot | undefined {
     return this.byAuditor.get(auditorId)
+  }
+
+  /** Each of `workers` with its {@link ActiveForks}. */
+  withActiveForks<W extends { readonly workerId: string }>(
+    workers: readonly W[],
+    isRunning: (workerId: string) => boolean,
+  ): readonly (W & ActiveForks)[] {
+    return workers.map(w => {
+      const activeForks = this.activeForksOf(w.workerId, isRunning)
+      return activeForks.length === 0 ? w : { ...w, activeForks }
+    })
+  }
+
+  private activeForksOf(
+    auditorId: string,
+    isRunning: (workerId: string) => boolean,
+  ): readonly string[] {
+    return (this.forksOf.get(auditorId) ?? []).filter(isRunning)
+  }
+
+  /** The auditors with a running prover forked from them. */
+  activeForkParents(isRunning: (workerId: string) => boolean): ReadonlySet<string> {
+    return new Set([...this.forksOf.keys()].filter(id => this.activeForksOf(id, isRunning).length))
   }
 
   /** Why a `fork_from` cannot be forked (`null`: it can, or none was named). */

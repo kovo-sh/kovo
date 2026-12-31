@@ -138,7 +138,7 @@ describe('an unrouted anchored lead', () => {
         "name its request with kovo-board attach 1 --route 'METHOD /path'",
     )
     const { openLeadCount, opened } = h.board.leads.openSnapshot({ delivered: 0, read: 0 })
-    assert.deepEqual([openLeadCount, opened.map(l => l.route)], [1, [null]])
+    assert.deepEqual([openLeadCount, opened.map(r => r.lead.route)], [1, [null]])
     assert.match(h.ok('w2', 'leads', '--open'), /^\[open\] #1 lead \(w1\) .*at src\/notes\.ts:3: /)
     assert.match(h.ok('w2', 'claim', '1'), /save\(body\)[^]*\n#1 names no route yet: .*attach 1 /)
     assert.equal(h.stored().length, 1)

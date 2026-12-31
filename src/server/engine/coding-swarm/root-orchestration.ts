@@ -98,6 +98,7 @@ import {
 } from './swarm-board.ts'
 import {
   focusedWorkerBrief,
+  forkedProverBrief,
   parseSpawnFocus,
   spawnFocusFacts,
   type SpawnFocus,
@@ -114,7 +115,7 @@ import {
 } from './root-worker-slots.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
 import type { RootWorkerSpec } from './root-worker-spec.ts'
-import { AuditorSnapshots } from './worker-context-fork.ts'
+import { AuditorSnapshots, type ActiveForks } from './worker-context-fork.ts'
 import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
 import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
@@ -137,6 +138,7 @@ export type { OracleClassSplit } from './root-finish-telemetry.ts'
 
 /** One batch of worker events as the Root is pushed it: with what is left to try, named, as of the push. */
 export interface RootEventPush extends PendingWorkerEventBatch {
+  readonly workers: readonly (PendingWorkerEventBatch['workers'][number] & ActiveForks)[]
   readonly frontier: RootFrontier
 }
 
@@ -269,7 +271,9 @@ export class RootOrchestrator {
     this.events = {
       peekEvents: () => {
         const batch = events.peekEvents()
-        return batch === null ? null : { ...batch, frontier: rootFrontierOf(host.surfaceTally()) }
+        if (batch === null) return null
+        const workers = this.auditorSnapshots.withActiveForks(batch.workers, this.isRunning)
+        return { ...batch, workers, frontier: rootFrontierOf(host.surfaceTally()) }
       },
       ackEvents: batchId => events.ackEvents(batchId),
       parkUntilEvent: signal => events.parkUntilEvent(signal, () => this.liveSlots()),
@@ -451,15 +455,15 @@ export class RootOrchestrator {
       return refusal(lease)
     }
     const lead: SettleableLead = focus.lead ?? UNANCHORED_LEAD
-    const opening = focusedWorkerBrief(focus, lease, brief)
     const parent = focus.forkFrom ?? focus.lead?.workerId ?? null
-    const request = { workerId, area, brief: opening }
+    const request = { workerId, area, brief: forkedProverBrief(focus, lease, brief) }
     const opened = this.auditorSnapshots.open(focus.duty, parent, request)
     this.launch({
       workerId,
       duty: focus.duty,
       area,
-      brief: opening,
+      // A fork reads this one only after a rollover, which leaves its auditor's reading behind.
+      brief: focusedWorkerBrief(focus, lease, brief),
       lead,
       start: {
         toolCallId,
@@ -624,7 +628,7 @@ export class RootOrchestrator {
       footer,
       elapsedSec: host.elapsedSec(),
       repeatedRejectClasses: host.repeatedRejectClasses(),
-      boardLeads: boardLeadRows(events),
+      boardLeads: boardLeadRows(board.leads.rows()),
       refusedWrites: host.refusedWrites(),
       unprovedServedWrites: unprovedServedWritesOf(footer.surface.open),
     })
@@ -657,8 +661,10 @@ export class RootOrchestrator {
     })
   }
 
+  private readonly isRunning = (workerId: string): boolean => this.o.host.isRunning(workerId)
+
   private activeAuditors(): number {
-    return [...this.auditorIds].filter(id => this.o.host.isRunning(id)).length
+    return [...this.auditorIds].filter(this.isRunning).length
   }
 
   /** The sub-worker slots by duty, re-read from the live money, memory and burn. */
@@ -666,6 +672,7 @@ export class RootOrchestrator {
     return liveWorkerSlotsOf({
       activeChildren: this.o.host.activeChildren(),
       activeAuditors: this.activeAuditors(),
+      activeForkParents: this.auditorSnapshots.activeForkParents(this.isRunning),
       auditorLimit: resolveMaxConcurrentAuditors(),
       provers: this.liveMaxChildren(),
       anyHost: this.topologyUnder(Number.MAX_SAFE_INTEGER),

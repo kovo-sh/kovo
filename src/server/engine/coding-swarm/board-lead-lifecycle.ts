@@ -126,6 +126,8 @@ type ConfirmedEvent = Extract<SwarmBoardEvent, { readonly kind: 'confirmed' }>
 export interface BoardLeadRow {
   readonly lead: BoardLeadEvent
   readonly state: BoardLeadState
+  /** Times a worker took its claim, the current one included. */
+  readonly priorAttempts: number
   /** Confirmations of its route and oracle on another, or on no stated, input: raw facts that settle nothing here. */
   readonly beside: readonly ConfirmedEvent[]
 }
@@ -141,7 +143,7 @@ interface OpenLeadCursor {
 /** The leads open right now: how many, and the ones opened (posted or given back) past the cursor, board order. */
 interface OpenLeadSnapshot {
   readonly openLeadCount: number
-  readonly opened: readonly BoardLeadEvent[]
+  readonly opened: readonly BoardLeadRow[]
 }
 
 export type LeadClaimResult =
@@ -355,8 +357,9 @@ export class BoardLeadLifecycle {
   /** Fold one appended board event: a lead opens, a confirmation settles, a stopped worker's claims reopen. */
   observe(e: SwarmBoardEvent): void {
     if (e.kind === 'note' && e.audience === 'lead') {
+      const priorAttempts = this.attaching?.row.priorAttempts ?? 0
       const state = this.birthStateOf(e)
-      this.leads.set(e.seq, { lead: e, state, beside: [] })
+      this.leads.set(e.seq, { lead: e, state, priorAttempts, beside: [] })
       if (state.kind === 'open') this.count('board.lead_opened')
       for (const c of this.confirmations) this.settle(c)
     } else if (e.kind === 'confirmed') {
@@ -453,11 +456,10 @@ export class BoardLeadLifecycle {
   /** The live open leads, and which of them a reader at `cursor` has not been shown open. */
   openSnapshot({ delivered, read }: OpenLeadCursor): OpenLeadSnapshot {
     const rows = this.openRows()
-    const opened = rows.flatMap(({ lead, state }) => {
-      if (state.kind !== 'open' || state.openRevision <= delivered) return []
+    const opened = rows.filter(({ lead, state }) => {
+      if (state.kind !== 'open' || state.openRevision <= delivered) return false
       // Each post reaches the Root as its own board line (`root-session.ts`); a given-back claim by a snapshot alone.
-      const readAsPost = state.openRevision === lead.seq && lead.seq <= read
-      return readAsPost ? [] : [lead]
+      return state.openRevision !== lead.seq || lead.seq > read
     })
     return { openLeadCount: rows.length, opened }
   }
@@ -476,7 +478,8 @@ export class BoardLeadLifecycle {
     const { rows, cursor } = host.readWire(0)
     const wire = this.rowsOnRoute(rows, row.lead)
     if (lease === 'own') return { kind: 'claimed', row, wire }
-    const claimed = this.apply(row, { kind: 'claimed', workerId, wireCursor: cursor })
+    const attempted = { ...row, priorAttempts: row.priorAttempts + 1 }
+    const claimed = this.apply(attempted, { kind: 'claimed', workerId, wireCursor: cursor })
     this.count('board.lead_claimed')
     return { kind: 'claimed', row: claimed, wire }
   }
@@ -621,7 +624,9 @@ export class BoardLeadLifecycle {
   /** Close an unrouted lead on an earlier identical routed one, which takes the claim over when it is open itself. */
   private foldInto(row: BoardLeadRow, state: LiveLeadState, routed: BoardLeadRow): void {
     this.apply(row, { kind: 'routed', routedSeq: routed.lead.seq })
-    if (state.kind === 'claimed') this.apply(routed, state)
+    const merged = { ...routed, priorAttempts: routed.priorAttempts + row.priorAttempts }
+    this.leads.set(routed.lead.seq, merged)
+    if (state.kind === 'claimed') this.apply(merged, state)
   }
 
   /** The kept anomalies on the operation a lead names. */

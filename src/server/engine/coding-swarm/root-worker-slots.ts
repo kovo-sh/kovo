@@ -20,6 +20,7 @@ export interface LiveWorkerSlots extends RootWakeSlots {
 export interface WorkerSlotFacts {
   readonly activeChildren: number
   readonly activeAuditors: number
+  readonly activeForkParents: ReadonlySet<string>
   /** `resolveMaxConcurrentAuditors`. */
   readonly auditorLimit: number
   readonly provers: LiveMaxSubWorkers
@@ -34,6 +35,7 @@ export function liveWorkerSlotsOf(f: WorkerSlotFacts): LiveWorkerSlots {
   return {
     activeProvers,
     liveMaxProvers: Math.min(provers.maxChildren, Math.max(0, total - activeAuditors)),
+    activeForkParents: f.activeForkParents,
     activeAuditors,
     maxAuditors: Math.min(
       f.auditorLimit,

@@ -46,7 +46,7 @@ import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import type { OracleRef } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { confirmationDedupKey } from './board-confirmation-key.ts'
 import { BoardLeadLifecycle } from './board-lead-lifecycle.ts'
-import { anchorRoutesOf, leadDedupKey, leadRoutesOf, type LeadImpact } from './board-lead-key.ts'
+import { anchorRoutesOf, leadDedupKey, leadRoutesOf } from './board-lead-key.ts'
 import { BoardReadCursors } from './board-read-cursors.ts'
 import { assertNever } from './seam-contracts.ts'
 import { workerStatusOf, type WorkerStopCause } from './worker-stop-cause.ts'
@@ -93,8 +93,6 @@ export type SwarmNoteAudience =
       readonly routePath: string | null
       /** The input it says is flawed (`leadInputOf`). */
       readonly input: LeadInput
-      /** The poster's own reading of its gravity (`null`: none given). */
-      readonly impact: LeadImpact | null
     } & LeadAnchor)
   | { readonly audience: 'all_workers' }
   | {
@@ -314,8 +312,7 @@ export function renderSwarmBoardEvent(e: SwarmBoardEvent): string {
           return `#${e.seq} note (${e.workerId} -> ${e.toWorkerId}) ${e.text}`
         case 'lead': {
           const at = anchorTagOf(e, e.input)
-          const impact = e.impact ? ` [${e.impact}]` : ''
-          return `#${e.seq} lead (${e.workerId})${impact} -> ${e.targetArea}${at}: ${e.text}`
+          return `#${e.seq} lead (${e.workerId}) -> ${e.targetArea}${at}: ${e.text}`
         }
         case 'all_workers':
           return `#${e.seq} alert (${e.workerId}) ${e.text}`
@@ -548,7 +545,6 @@ export class SwarmBoard {
     routePath: string | null = null,
     attachedFrom: number | null = null,
     named: MutatedInput | null = null,
-    impact: LeadImpact | null = null,
   ): LeadPost {
     this.assertLive()
     const raw = targetArea.trim()
@@ -573,7 +569,6 @@ export class SwarmBoard {
       authorship,
       routePath,
       input,
-      impact,
       ...lead,
     })
     this.leadKeys.set(key, event)

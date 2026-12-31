@@ -252,7 +252,11 @@ describe('a lead and a parked Root', () => {
     ['run a prove', [{}, { proves: 1 }]],
   ] as const) {
     it(`wakes on a lead while a prover slot is free, when its workers have ${label}`, async () => {
-      const r = parkedRoot(running, { activeProvers: 1, liveMaxProvers: 2 })
+      const r = parkedRoot(running, {
+        activeProvers: 1,
+        liveMaxProvers: 2,
+        activeForkParents: new Set(),
+      })
       assert.equal(await r.isAwake(), false)
       postLead(r.board, 'w1', 'GET /a')
       assert.equal(await r.isAwake(), true)
@@ -260,7 +264,11 @@ describe('a lead and a parked Root', () => {
     })
 
     it(`stays parked on a lead with every prover slot taken, when its workers have ${label}`, async () => {
-      const r = parkedRoot(running, { activeProvers: 2, liveMaxProvers: 2 })
+      const r = parkedRoot(running, {
+        activeProvers: 2,
+        liveMaxProvers: 2,
+        activeForkParents: new Set(),
+      })
       postLead(r.board, 'w1', 'GET /a')
       assert.equal(await r.isAwake(), false)
       r.board.postNote('w1', 'the login form is broken')

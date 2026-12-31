@@ -636,7 +636,7 @@ describe('openSnapshot', () => {
     at('src', 'csrf')
     const shown = (delivered: number, read: number) => {
       const s = h.board.leads.openSnapshot({ delivered, read })
-      return [s.openLeadCount, s.opened.map(l => l.seq)]
+      return [s.openLeadCount, s.opened.map(r => r.lead.seq)]
     }
     assert.deepEqual(shown(0, 0), [2, [1, 2]])
     assert.deepEqual(shown(0, 1), [2, [2]], 'the reader had #1 in context as a board line')

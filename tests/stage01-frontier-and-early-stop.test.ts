@@ -125,7 +125,7 @@ function run(t: TestContext) {
       batchId: 'e1',
       reports: settled.map(id => ({ ...facts(id), status: 'finished', summary: 'ok' })),
       workers: running.map(id => ({ ...facts(id), status: 'running' })),
-      ...{ openLeads: [], quietWorkers: [] },
+      ...{ openLeads: [], heldLeads: [], quietWorkers: [] },
     }
     root.bindWorkerEvents({
       peekEvents: () => batch,
