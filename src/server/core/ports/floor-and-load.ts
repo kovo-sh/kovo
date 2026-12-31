@@ -150,15 +150,14 @@ export function whenCanonicalOrigin(
  * secure origin over plain HTTP, and Docker leads this one to the service's container.
  */
 // @syntactic-regex: wire-grammar RFC 1123 labels of the one host name `kovo lab boot` gives a service
-const SECURE_LAB_HOST =
-  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.([a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
+const LAB_HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.([a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
 
 /**
  * The `<app>-<8 hex digits>` of a lab's secure host name (URL form: lowercase, no trailing dot), or `null` for any other
  * name. The ONE reader of that form: whether a name is a lab's is asked here and nowhere else.
  */
 export function secureLabAppOf(hostname: string): string | null {
-  return SECURE_LAB_HOST.exec(hostname)?.[1] ?? null
+  return LAB_HOST.exec(hostname)?.[1] ?? null
 }
 
 /**
