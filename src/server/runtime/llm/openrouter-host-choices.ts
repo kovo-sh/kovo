@@ -61,7 +61,8 @@ export async function readOpenRouterHostChoices(
   routing: ProviderRouting | null,
   fetchList: ListFetch = readList,
 ): Promise<HostChoices> {
-  if (isPrivacySwitchOn(defaultRuntimeEnv().env.KOVO_OFFLINE)) return { kind: 'unreadable', why: 'offline' }
+  if (isPrivacySwitchOn(defaultRuntimeEnv().env.KOVO_OFFLINE))
+    return { kind: 'unreadable', why: 'offline' }
   const [slug = model] = model.split(':') // a `:variant` routes over the same upstreams
   try {
     const [listed, storeNone] = await Promise.all([

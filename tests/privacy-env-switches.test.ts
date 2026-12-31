@@ -6,8 +6,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { normalizeContext } from '@earendil-works/pi-ai'
+// @ts-expect-error untyped zero-dependency CLI module
 import { installUpdate } from '../packages/cli/src/install-update.mjs'
+// @ts-expect-error untyped zero-dependency CLI module
 import { isPrivacySwitchOn as cliReadsOn } from '../packages/cli/src/privacy-switch.mjs'
+// @ts-expect-error untyped zero-dependency CLI module
 import { STACK_SETTINGS } from '../packages/cli/src/stack-compose-words.mjs'
 import { isLocalModelEnvEnabled } from '../src/domain/provider.ts'
 import { checkForKovoUpdate } from '../src/server/app/update-check.ts'
@@ -32,7 +35,12 @@ async function modelCall(offline: string | undefined): Promise<{ sent: number; e
     })
   }
   const { stream, release } = await openProfileStream(
-    { endpoint: 'https://openrouter.ai/api/v1', protocol: 'responses', model: 'vendor/model', key: 'sk-test' },
+    {
+      endpoint: 'https://openrouter.ai/api/v1',
+      protocol: 'responses',
+      model: 'vendor/model',
+      key: 'sk-test',
+    },
     'test',
     { timeouts: { kind: 'policy' } },
     { fetch: refuse },
@@ -64,7 +72,11 @@ for (const value of ON) {
       kind: 'unreadable',
       why: 'offline',
     })
-    assert.equal(isLocalModelEnvEnabled(), true, 'the loopback model offline mode asks for is allowed')
+    assert.equal(
+      isLocalModelEnvEnabled(),
+      true,
+      'the loopback model offline mode asks for is allowed',
+    )
     const update = await checkForKovoUpdate({ env: { KOVO_OFFLINE: value }, fetchImpl: never })
     assert.equal(update.error, 'offline_mode')
     const installed = await installUpdate(
@@ -99,5 +111,8 @@ test('compose hands both switches to the server, and the CLI ships the same file
     assert.ok(server.includes(`\n      ${name}: "\${${name}:-}"\n`), `${name} pass-through`)
     assert.ok(STACK_SETTINGS.includes(name), `${name} is a setting, not a secret`)
   }
-  assert.equal(readFileSync(new URL('../packages/cli/assets/docker-compose.yml', import.meta.url), 'utf8'), compose)
+  assert.equal(
+    readFileSync(new URL('../packages/cli/assets/docker-compose.yml', import.meta.url), 'utf8'),
+    compose,
+  )
 })
