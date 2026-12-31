@@ -42,6 +42,7 @@ import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
 import { bindForkStatementJournals } from './lab-fork-journal-binding.ts'
 import { readForkVitality } from './lab-fork-lifetime.ts'
+import { attestForkOobPeers } from './lab-fork-oob-peers.ts'
 import { cloneStackSources } from './lab-fork-opaque-clone.ts'
 import { runOnBridges } from './lab-fork-pg-bridge.ts'
 import { admitIsolatedFork, readmitIsolatedFork } from './lab-fork-pg-route.ts'
@@ -185,7 +186,7 @@ async function runLaunchStages(
   launch: ForkLaunch,
   timed: TimedStage,
 ): Promise<PoolLaunchOutcome<LaunchedForkUniverse>> {
-  const { target, forkId, build, lifetime, signal } = launch
+  const { mode, target, forkId, build, lifetime, signal } = launch
   const { runId, s0, containerName, ledger, clones } = build
   const { supervisor, pod } = deps
   const { docker } = pod
@@ -244,11 +245,13 @@ async function runLaunchStages(
   const health = { origin, healthPath, timeoutMs: healthTimeoutMs, containerName }
   await timed('health', () => waitForForkHealthOrExit(docker, health, signal))
   const own = [containerName, ...clonesIn(whole)]
-  const entropy = await timed('attest', async () => {
+  const { entropy, oobPeers } = await timed('attest', async () => {
     const boot = await readForkBoot(pod, containerName, signal)
+    const senders = { mode, peers, containerName, siblings: whole.siblings }
+    const oob = await attestForkOobPeers(pod, senders, signal)
     launch.sampleRss(own)
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
-    return boot
+    return { entropy: boot, oobPeers: oob }
   })
   const executor = createLabDbExecutor(runtimeConfigEnv(), lifetime.signal)
   const witnessed = {
@@ -256,7 +259,7 @@ async function runLaunchStages(
     ...{ readyTimeoutMs: healthTimeoutMs, lifetime },
   }
   const universe: LaunchedForkUniverse = {
-    ...{ forkId, backend: backendOf(s0), origin, containerName, entropy },
+    ...{ forkId, backend: backendOf(s0), origin, containerName, oobPeers, entropy },
     fsSentinel: forkFsSentinelOf(sentinel),
     heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
     sql: boundSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), () => ({
