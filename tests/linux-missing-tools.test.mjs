@@ -180,7 +180,7 @@ test('nothing for the script to do: only the programs, and no script is written'
   assert.ok(!('script' in result))
 })
 
-/** Run the Gentoo script in a real shell whose only Gentoo commands are recording stubs; `emerge` also installs. @returns {string[]} their calls */
+/** Run the Gentoo script in a real shell whose only Gentoo commands are recording stubs. @returns {string[]} their calls */
 async function runGentoo(t, { packageList, binaryHost }) {
   const dir = tempDir(t)
   const bin = join(dir, 'bin')
@@ -191,7 +191,7 @@ async function runGentoo(t, { packageList, binaryHost }) {
   const tool = (name, body) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   const record = name => `echo "${name} $*" >> '${log}'`
-  // The script looks for what the package brings, which this computer itself may not have.
+  // `emerge` also installs: the script then looks for what the package brings, which this computer itself may not have.
   const installs = `for name in newuidmap newgidmap; do cp '${join(bin, 'portageq')}' "${bin}/$name"; done`
   tool('emerge', `${record('emerge')}\n${installs}`)
   tool('emerge-webrsync', record('emerge-webrsync'))
