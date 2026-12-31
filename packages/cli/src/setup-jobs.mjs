@@ -269,7 +269,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
     if (lab === null) await checkScans(ctx, home, task, result, deps, onProgress)
   } catch (error) {
     // Never cut: the cause of a Docker failure is at the end of its message.
-    const reason = redactText(saidOf(error, home), { max: Number.POSITIVE_INFINITY })
+    const reason = redactText(saidOf(error, () => home), { max: Number.POSITIVE_INFINITY })
     const asks = isQuestion(error) ? { status: /** @type {const} */ ('needs_human') } : {}
     result = { kind: 'error', reason, fixes: errorFixes(error), ...asks }
   }

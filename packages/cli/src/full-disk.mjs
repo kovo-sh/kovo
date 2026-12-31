@@ -30,10 +30,12 @@ export function imageDiskFull(said, { home, engine }) {
 
 /**
  * What to say of `error`: the full disk instead of Node's bare "ENOSPC: no space left on device, write", else its own message.
- * @param {any} error @param {string} home @returns {string}
+ * @param {any} error @param {() => string} homeOf asked only for a full disk: an error must be told also where no home is known
+ * @returns {string}
  */
-export function saidOf(error, home) {
+export function saidOf(error, homeOf) {
   if (error?.code !== 'ENOSPC') return String(error?.message ?? error)
+  const home = homeOf()
   // Node names the file only where it could not even make it.
   const inside = typeof error.path === 'string' ? relative(home, error.path) : ''
   return diskIsFull(inside.startsWith('..') || isAbsolute(inside) ? error.path : kovosFolder(home))

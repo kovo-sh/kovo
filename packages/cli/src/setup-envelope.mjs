@@ -119,7 +119,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const above = overviewLines(overview, { now: ctx.now(), ...view })
     return emitOnboarding(ctx, flags, command, started, status, text, all, fixes, warnings, above)
   }
-  const code = await answered(emit, run, error => answersWith(ctx, error), error => saidOf(error, resolveHome(ctx, flags.dir)))
+  const code = await answered(emit, run, error => answersWith(ctx, error), error => saidOf(error, () => resolveHome(ctx, flags.dir)))
   await keepTold(ctx)
   return code
 }
