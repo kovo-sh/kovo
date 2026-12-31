@@ -25,6 +25,7 @@ import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { personText } from '../packages/cli/src/setup-person.mjs'
+import { CHAT_MARKS } from '../packages/cli/src/terminal-progress.mjs'
 import { forgetTold, keepTold, nameEnd, toldMark } from '../packages/cli/src/told.mjs'
 import { askVendorKey, vendorKeyCame } from '../packages/cli/src/user-steps.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -634,6 +635,73 @@ for (const { step, platform, nameOf, task, ends } of ENDS)
         assert.notEqual(readJob(h.home, name), null)
         if (!('pid' in end)) await sameAsStatus(h, out)
       }
+  })
+
+/** What a boot that ended ready stores. */
+const LAB_READY = {
+  ...{ kind: 'ready', origin: 'http://web:3000', projectId: 'project-1', vendors: [] },
+  ...{ services: [{ name: 'web', healthy: true }], blockedHosts: [], baseImageRegistries: [] },
+  ...{ buildHosts: { kind: 'not_built' }, hostPorts: { kind: 'ports', ports: [] } },
+}
+
+for (const isTold of [true, false])
+  test(`a boot that worked after one that failed: every command tells the one that worked (the failure was ${isTold ? '' : 'never '}told)`, async t => {
+    const h = harness(t)
+    const name = labJobName(h.repo)
+    const task = { kind: 'lab_boot', repo: h.repo, source: { kind: 'not_copied' } }
+    if (isTold) {
+      stateAt(h, 'lab_boot')
+      job(h, name, task, { result: BLOCKED })
+      assert.match((await wait(h)).data.message, /^Starting the app in the lab failed: /)
+      const failed = await h.cli(['lab', 'boot', '--json'])
+      assert.equal(failed.envelope.status, 'lab_boot_failed')
+      assert.match((await h.cli(['status', '--json'])).data.overview, /✗ Starting the app/)
+    } else {
+      const at = new Date().toISOString()
+      stateAt(h, 'lab_boot', { status: 'failed', at, reason: BLOCKED.hint, remediation: [] })
+    }
+    const startedAt = Date.now() + 1
+    job(h, name, task, { startedAt })
+    const during = await h.cli(['status', '--json', '--full'])
+    assert.doesNotMatch(during.stdout, /build of web failed/, 'a new boot is at work')
+
+    const out = await wait(h, () => job(h, name, task, { startedAt, result: LAB_READY }))
+    const status = await h.cli(['status', '--json', '--full'])
+    for (const { data, stdout } of [out, status]) {
+      assert.match(data.message, /^Starting the app in the lab is done\. Next setup step: ready\.$/)
+      assert.match(data.overview, /✓ Starting the app in the lab/)
+      assert.doesNotMatch(stdout, /✗|build of web failed/)
+      assert.equal(data.next.command, 'kovo lab boot --json')
+    }
+    const watchScreen = { kind: 'console', columns: () => 80, rows: () => 30, marks: CHAT_MARKS }
+    const oneLook = async () => assert.fail('enough')
+    const watch = await h.cli(['status', '--watch'], { setup: { watchScreen }, sleep: oneLook })
+    assert.match(watch.stdout, /✓ Starting the app in the lab/)
+    assert.doesNotMatch(watch.stdout, /✗/)
+    const boot = await h.cli(['lab', 'boot', '--json'])
+    assert.match(
+      boot.data.message,
+      /^The lab is healthy and Kovo reaches it at http:\/\/web:3000\./,
+    )
+    assert.deepEqual(h.calls, [], 'nothing was started again')
+    assert.equal((await h.cli(['status', '--json'])).data.next.command, SETUP)
+
+    // After a restore setup goes on itself, and the failure before it is just as old.
+    stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
+    job(h, name, { kind: 'lab_restore', repo: h.repo }, { startedAt, result: LAB_READY })
+    const restored = await h.cli(['status', '--json', '--full'])
+    assert.doesNotMatch(restored.stdout, /✗|Old\./)
+    assert.equal(restored.data.next.step, 'lab_boot')
+
+    // The other way round: a failure is the last one's, not the one before it.
+    stateAt(h, 'lab_boot', { status: 'failed', at: '2026-01-01', reason: 'Old.', remediation: [] })
+    job(h, name, task, { startedAt: startedAt + 1, result: BLOCKED })
+    const again = await wait(h)
+    assert.match(
+      again.data.message,
+      /Starting the app in the lab failed: The build of web failed\. /,
+    )
+    assert.doesNotMatch(again.data.message, /Old\./)
   })
 
 test('a question of a job is asked by the wait as status asks it', async t => {

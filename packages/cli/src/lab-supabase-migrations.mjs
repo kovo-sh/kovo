@@ -43,6 +43,13 @@ function stopsWithoutRealtime(sql) {
   })
 }
 
+/** A table whose changes Realtime sends: the publication itself is in the dump of every project. */
+const PUBLISHES = /\b(?:alter\s+publication\s+"?supabase_realtime"?\s+(?:add|set)|create\s+publication\s+"?supabase_realtime"?\s+for)\b/i
+
+/** Whether SQL of the app sets up Supabase Realtime: it publishes a table, or names what Realtime keeps. @param {string} sql */
+export const setsUpRealtime = sql =>
+  statements(sql).some(statement => PUBLISHES.test(statement) || (IN_REALTIME.test(statement) && !OWN_REALTIME.test(statement)))
+
 /**
  * What the advice for a failed migration needs of the others. @param {string} repo
  * @param {Exclude<import('./lab-supabase-config.mjs').LabSupabase, { kind: 'invalid' }>} supabase @returns {MigrationFacts}
