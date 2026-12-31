@@ -45,12 +45,13 @@ import {
   replayFieldScopeRound,
   type KisFieldScopeInput,
 } from './kis-field-scope-capsule.ts'
-import { kisWireExchange, kisWireWitness, remintWireWitness } from './kis-wire-witness.ts'
+import { kisWireExchange, kisWireWitness } from './kis-wire-witness.ts'
 import type { QueryDiffRound } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   isRec,
   isStr,
+  kisArmIdOf,
   kisArmsOf,
   mapKisArms,
   type KisArm,
@@ -83,7 +84,9 @@ import type {
   KisPersona,
   KisSnapshotEnvelope,
   KisWireExchange,
+  KisWriteCaptureMeta,
 } from './kernel-input-snapshot.ts'
+import { withJarTakeovers } from './kis-takeover-db-codecs.ts'
 
 /** The persisted kernel input of one scenario oracle family. */
 export type KisScenarioCapsule =
@@ -335,14 +338,14 @@ export function captureScenarioSnapshot(
 export function captureCausalProofSnapshot(
   request: KisCausalProofInput,
   result: CausalProofFacadeResult,
-  meta: KisCaptureMeta = {},
+  meta: KisWriteCaptureMeta = {},
 ): KisCausalSnapshotV3 {
   const v = causalKisVerdictOf(result)
   const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
   for (const { actorPersona: h } of request.ledger) {
     if (h && !personas.has(h)) personas.set(h, { handle: h, tenantRef: null, role: null })
   }
-  return {
+  const snapshot: KisCausalSnapshotV3 = {
     schemaVersion: KIS_CAUSAL_SCHEMA_VERSION,
     armIdentitySchemaVersion: KIS_ARM_IDENTITY_SCHEMA_VERSION,
     oracle: KIS_CAUSAL_ORACLE,
@@ -369,6 +372,7 @@ export function captureCausalProofSnapshot(
     // Read by the lead selector alone, never by the kernel or a replay.
     ...(meta.nonceReflection === undefined ? {} : { nonceReflection: meta.nonceReflection }),
   }
+  return withJarTakeovers(snapshot, meta)
 }
 
 /** One `header_contract` kernel evaluation (the exact evaluated input, browser witness included) + its verdict. */
@@ -466,17 +470,6 @@ const SCENARIO_FAMILIES: Readonly<Record<KisScenarioFamily, true>> = {
 }
 export const isKisScenarioFamily = (oracle: string): oracle is KisScenarioFamily =>
   Object.hasOwn(SCENARIO_FAMILIES, oracle)
-/** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
-export function headerContractRemintable(h: Record<string, unknown>): boolean {
-  const arms =
-    h.mode === 'open_redirect'
-      ? [h.variantProbe, h.benignControl, ...(Array.isArray(h.transcript) ? h.transcript : [null])]
-      : [h.victimRead, h.anonControl]
-  const witness = [h.browserExecWitness, h.browserNavWitness].filter(
-    w => w !== null && w !== undefined,
-  )
-  return [...arms, ...witness].every(e => isRec(e) && remintWireWitness(e.hostWitness) !== null)
-}
 /**
  * Parse gate of a persisted capsule's `scenario` field: a scenario-family oracle carries exactly its own well-formed
  * scenario body (conservation witnesses re-mintable) and no other oracle carries one. Never coerces.
@@ -711,10 +704,6 @@ function factOfArm(a: KisArm, schema: ArmIdentitySchema): KisFact | null {
   }
 }
 
-/** The exchange id the fact of an arm carries ({@link factOfArm}): a wire arm's is the one its host witness signed. */
-const factIdOf = (a: KisArm): string =>
-  a.kind === 'wire' ? a.arm.hostWitness.signedExchangeId : a.arm.exchangeId
-
 /**
  * The fact of the exchange `id` in a capsule: what `facts` holds, or {@link capsuleFactViewOf} derives, for that id.
  * `armsOf` answers the capsule's arms that pass a filter, in kernel input order; `null`: none of them projects a fact.
@@ -727,7 +716,7 @@ export function capsuleFactById(
 ): KisFact | null {
   const isDerived =
     s.causal !== undefined || s.headerContract !== undefined || s.scenario !== undefined
-  for (const arm of armsOf(a => factIdOf(a) === id && !(isDerived && a.kind === 'fact'))) {
+  for (const arm of armsOf(a => kisArmIdOf(a) === id && !(isDerived && a.kind === 'fact'))) {
     const fact = factOfArm(arm, schema)
     if (fact !== null) return fact
   }

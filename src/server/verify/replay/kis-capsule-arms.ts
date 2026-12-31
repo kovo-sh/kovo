@@ -213,6 +213,10 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
   return out
 }
 
+/** The exchange id an arm is recorded under: a wire arm's is the one its host witness signed. */
+export const kisArmIdOf = (a: KisArm): string =>
+  a.kind === 'wire' ? a.arm.hostWitness.signedExchangeId : a.arm.exchangeId
+
 /** A derived fact whose capsule records no sender (an older query-differential arm): neither authenticated nor anonymous. */
 export const isActorlessKisFact = (f: Pick<KisFact, 'anonServeEligibility'>): boolean =>
   f.anonServeEligibility === 'actorless_capsule'
