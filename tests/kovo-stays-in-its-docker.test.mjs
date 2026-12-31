@@ -11,7 +11,6 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { runCli } from '../packages/cli/src/cli.mjs'
 import { machineStandsStill, offSinceDown, runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux.mjs'
@@ -34,7 +33,10 @@ const { version } = JSON.parse(
   readFileSync(new URL('../packages/cli/package.json', import.meta.url), 'utf8'),
 )
 
-/** The user's own Docker. `did`: what a command changed in it; `asked`: what it was asked while it `hangs`, until `wake`. */
+/**
+ * The user's own Docker. `did`: what a command changed in it; `asked`: what it was asked while it `hangs`, until `wake`; `onListed`: it
+ * is asked for its volumes, and answers.
+ */
 function dockerOf(users) {
   return args => {
     // The docker program answers this one by itself.
@@ -56,8 +58,10 @@ function dockerOf(users) {
     if (args.includes('compose') && args.includes('version')) return ok('2.40.0\n')
     if (args.includes('{{json .Config.Labels}}'))
       return ok(JSON.stringify({ 'org.opencontainers.image.version': `v${version}` }))
-    if (args[0] === 'volume' && args[1] === 'ls')
+    if (args[0] === 'volume' && args[1] === 'ls') {
+      users.onListed()
       return ok(users.volumes.map(name => `${name}\n`).join(''))
+    }
     if (args[0] === 'volume' && args[1] === 'inspect') {
       const Labels = { [PROJECT]: 'kovo', 'com.docker.compose.volume': 'kovo_data' }
       return ok(`${JSON.stringify({ Name: VOLUME, Labels, CreatedAt: '2026-12-01T00:00:00Z' })}\n`)
@@ -92,6 +96,7 @@ function computer(t, system, ran, record = 'start') {
   const users = { on: true, did: [], volumes: [], hangs: false, asked: [] }
   users.awake = new Promise(resolve => (users.wake = resolve))
   users.firstAsked = new Promise(resolve => (users.onAsked = resolve))
+  users.listed = new Promise(resolve => (users.onListed = resolve))
   const desktop = dockerOf(users)
   const socket = join(homedir, '.docker', 'run', 'docker.sock')
   put(socket)
@@ -133,12 +138,13 @@ function computer(t, system, ran, record = 'start') {
       throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
     },
     request: async () => {
+      await health.after
       if (health.serves) return { status: 200, headers: {}, text: '{"status":"ok"}' }
       throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },
   }
-  /** `ok`: what setup hears of the server; `serves`: it answers every request. */
-  const health = { ok: true, serves: false }
+  /** `ok`: what setup hears of the server; `serves`: it answers every request; `after`: it takes as long as this to answer or refuse. */
+  const health = { ok: true, serves: false, after: null }
   const setup = {
     spawnJob: (ctx, deps) => async (jobHome, name, task, startedAt) => {
       await runJobTask(ctx, jobHome, name, task, deps, startedAt)
@@ -154,15 +160,32 @@ function computer(t, system, ran, record = 'start') {
       return { kind: 'error', reason: code === 0 ? 'the end of this test lab' : stderr, fixes: [] }
     },
   }
-  /** `soFar`: what the command has said by now. */
+  /** `soFar`: what the command has said by now; `until`: it has said something that `isIt`, or has ended. */
   const begin = (...args) => {
     let [stdout, stderr] = ['', '']
-    const say = { stdout: text => (stdout += text), stderr: text => (stderr += text) }
+    let onSaid = () => {}
+    const say = {
+      stdout: text => {
+        stdout += text
+        onSaid()
+      },
+      stderr: text => {
+        stderr += text
+        onSaid()
+      },
+    }
     const ended = runCli(args, { ...host_, ...say, setup }).then(code => {
       const envelope = args.includes('--json') && stdout.trim() !== '' ? JSON.parse(stdout) : null
       return { code, said: stdout + stderr, envelope }
     })
-    return { ended, soFar: () => ({ stdout, stderr }) }
+    const until = isIt => {
+      const said = new Promise(resolve => {
+        onSaid = () => isIt() && resolve()
+        onSaid()
+      })
+      return Promise.race([said, ended])
+    }
+    return { ended, until, soFar: () => ({ stdout, stderr }) }
   }
   const cli = (...args) => begin(...args).ended
   const quitDesktop = () => {
@@ -317,12 +340,14 @@ for (const system of Object.keys(COMPUTERS)) {
       const pc = computer(t, system, 'own')
       pc.users.hangs = true
       pc.users.volumes = [VOLUME]
+      // Doctor finds Docker Desktop by files, next to its other rows: one of those is ready only when Docker Desktop has been asked.
+      pc.health.after = pc.users.firstAsked
       const doctor = pc.begin('doctor', ...(json ? ['--json'] : []))
       const shown = () => doctor.soFar()[json ? 'stderr' : 'stdout']
       // The fake Mac also has the `/var/run/docker.sock` of the computer that runs this test.
       const waits =
         /Still waiting for Docker Desktop.* to say whether it holds a Kovo of this home too/
-      for (let turn = 0; turn < 400 && !waits.test(shown()); turn++) await delay(5)
+      await doctor.until(() => waits.test(shown()))
       const before = shown()
       assert.match(before, waits)
       assert.match(before, /^STATUS +CHECK +DETAIL\n/)
@@ -346,7 +371,10 @@ for (const system of Object.keys(COMPUTERS)) {
   })
 
   test(`${system}: a doctor that need not wait shows one table`, async t => {
-    const { said } = await computer(t, system, 'own').cli('doctor')
+    const pc = computer(t, system, 'own')
+    // It need not wait when Docker Desktop has answered before the last of the other rows is ready.
+    pc.health.after = pc.users.listed.then(() => new Promise(resolve => setImmediate(resolve)))
+    const { said } = await pc.cli('doctor')
     assert.equal(said.split('STATUS').length, 2, said)
     assert.match(said, /The Docker that Kovo runs in/)
     assert.doesNotMatch(said, /Still waiting/)
