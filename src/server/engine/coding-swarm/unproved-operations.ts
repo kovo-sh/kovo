@@ -677,7 +677,12 @@ export function openOperationsOf(
         inputArityOf(spelledBy, params, at.template, elsewhere, tested),
       )
       for (const variant of variants) {
-        const knowledge = params.coverageOn(declaredBy, origin, at.key, variant.settled.provedParams)
+        const knowledge = params.coverageOn(
+          declaredBy,
+          origin,
+          at.key,
+          variant.settled.provedParams,
+        )
         const row = openRowOf(origin, at, variant, knowledge)
         if (row !== null) open.set(rowKeyOf({ op: at.key, ...row }), row)
       }
