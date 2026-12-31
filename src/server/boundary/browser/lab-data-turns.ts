@@ -228,8 +228,9 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
         await takesSlot()
         mark.chargeUnrecorded()
         visit.onLeaving({
-          ...{ url: commit, headers: asRawCallerHeaders(headers) },
-          ...{ body: { kind: 'text', text: body }, sentAtMs: Date.now() },
+          ...{ url: commit, method: 'POST', headers: asRawCallerHeaders(headers) },
+          ...{ body: { kind: 'text', text: body }, resourceType: 'fetch' },
+          ...{ persona: persona ?? null, sentAtMs: Date.now() },
         })
         return leave
       } catch (error) {
