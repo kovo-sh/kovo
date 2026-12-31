@@ -351,7 +351,8 @@ export async function handleRestart(ctx, flags, deps, runtime, state, home, inte
     choice === 'later'
       ? 'Restart Windows when you are ready. Kovo setup opens again when you sign in and shows a notification when Kovo is ready.'
       : RESTART_QUESTION
-  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state, 'boot'), ...data }, [...answers, ...restartChoices], warnings)
+  const fixes = [...answers, ...restartChoices]
+  return emit('needs_human', [...asks, restart].join(' '), { ...statusData(state, 'boot'), ...data }, fixes, warnings)
 }
 
 /**

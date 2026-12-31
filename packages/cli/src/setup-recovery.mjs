@@ -162,7 +162,10 @@ export function modelKeySource(home, flags, found) {
   }
 }
 
-/** The model_key progress line for a key source: only a browser sign-in mentions the browser. @param {ReturnType<typeof modelKeySource>} source */
+/**
+ * The model_key progress line for a key source: only a browser sign-in mentions the browser.
+ * @param {ReturnType<typeof modelKeySource>} source
+ */
 export function modelKeyProgress(source) {
   switch (source) {
     case 'staged':

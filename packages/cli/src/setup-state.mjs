@@ -72,7 +72,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
  *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
- *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped; `namedApp` is the app an option named, until the app step has run
+ *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   `namedApp` is the app an option named, until the app step has run
  * @typedef {{kind:'done', details?:Record<string, unknown>, app?:SetupApp}
  *   | {kind:'pending'}
  *   | {kind:'skipped', reason:string}
@@ -417,7 +418,8 @@ export async function runStep(kovoHome, step, run, now) {
 /**
  * The model-key choice this run honors: an explicit flag wins (and is persisted by the caller), else the choice an
  * earlier run recorded, so a `--skip-model-key` given before a Windows restart still applies after it.
- * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown, 'found-key'?: unknown}} flags @param {SetupState} state
+ * @param {{'skip-model-key'?: unknown, 'key-stdin'?: unknown, 'model-key'?: unknown, 'found-key'?: unknown}} flags
+ * @param {SetupState} state
  * @returns {ModelKeyChoice}
  */
 export function modelKeyChoice(flags, state) {

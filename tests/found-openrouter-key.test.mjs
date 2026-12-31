@@ -221,7 +221,10 @@ test('a refused key of another tool leads to the sign-in, and over SSH to the li
   const h = withKeys(t, harness(t), { tool: entry(TOOL) }, { [TOOL]: 'refused' })
   await h.agent()
   const out = await h.agent('--found-key', 'yes')
-  assert.match(out.data.message, /^OpenRouter refused the key that OpenCode saved \(ends in …ocd3\)/)
+  assert.match(
+    out.data.message,
+    /^OpenRouter refused the key that OpenCode saved \(ends in …ocd3\)/,
+  )
   assert.equal(out.data.signInUrl, signInUrl)
 
   const more = { SSH_TTY: '/dev/pts/1' }
@@ -329,7 +332,10 @@ test('a file that cannot be read or has another shape holds no key', async () =>
     ...['', '{', `"${TOOL}"`, 'null', '[]', '{}', `{"openrouter":"${TOOL}"}`],
     ...['{"openrouter":null}', '{"openrouter":{"type":"api"}}'],
     ...['{"openrouter":{"type":"api","key":7}}', '{"openrouter":{"type":"api","key":" "}}'],
-    ...[`{"openrouter":{"type":"oauth","key":"${TOOL}"}}`, `{"other":{"type":"api","key":"${TOOL}"}}`],
+    ...[
+      `{"openrouter":{"type":"oauth","key":"${TOOL}"}}`,
+      `{"other":{"type":"api","key":"${TOOL}"}}`,
+    ],
   ])
     assert.deepEqual(await find(() => text), { kind: 'none' }, text)
   const locked = () => {

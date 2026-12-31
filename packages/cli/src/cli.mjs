@@ -146,7 +146,8 @@ its memory is free. Data volumes (projects, runs, findings) are kept unless --vo
     options: {
       json: bool, resume: bool, reset: bool, 'restart-now': bool, 'restart-later': bool, 'key-stdin': bool,
       'browser-signin': bool, 'key-prompt': bool,
-      'skip-model-key': bool, 'model-key': bool, 'found-key': str, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
+      'skip-model-key': bool, 'model-key': bool, 'found-key': str,
+      'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str, full: bool,
     },
     // `npx @kovo-sh/cli setup` has to install Kovo first.
