@@ -626,6 +626,7 @@ async function inChromium(
     await page.told('"fourth"')
     open.push(page)
   }
+  t.diagnostic(`pages that signed in again because the network changed: ${pages.signedInAgain()}`)
   const start = Date.now()
   await somebodyWrites('to all')
   await Promise.all(open.map(page => page.told('"to all"')))
