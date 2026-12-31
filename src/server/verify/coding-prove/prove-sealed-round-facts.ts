@@ -30,6 +30,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime-proof.ts'
 import type { HostSensorDigest } from '../../core/ports/host-sensor-digest.ts'
 import type { ScopedCrossCandidateVeto } from './scoped-candidate-veto.ts'
+import { isJarAccountPersona } from './persona-aliases.ts'
 import { equalRankPeers, plantedOwnersOf } from './prove-probe-owners.ts'
 
 export { isProveWitnessKind, PROVE_WITNESS_KINDS } from './prove-block-option-shape.ts'
@@ -387,22 +388,34 @@ function sealedSeriesOf(
 export const ownedSettleSeries = (f: SealedRoundFacts): boolean =>
   f.settleSeries.some(s => s.ownedReads)
 
-/** {@link SealedRoundTenancy} of a round's exchanges (an anonymous / unconfigured persona carries no tenant). */
+/**
+ * {@link SealedRoundTenancy} of a round's exchanges (an anonymous / unconfigured persona carries no tenant). The account a
+ * `kovo.jar()` signed in as has no tenant on record, so its side hops (a sign-in beside the proof) say nothing here. One
+ * that fills a slot (the probe, the owner's setup) or carries an owner canary is a party to the claim: its unknown tenant
+ * may be a foreign one, so it leaves the round `unknown` and the cross-tenant candidates admitted.
+ */
 function tenancyOf(
   { exchanges, mints }: Pick<SealedRoundSource, 'exchanges' | 'mints'>,
   probes: readonly RecordedProveExchange[],
   personas: ReadonlyMap<string, { readonly authenticated: boolean }>,
 ): SealedRoundTenancy {
-  const authed = exchanges.filter(e => personas.get(e.actorPersona)?.authenticated === true)
+  const victimHandles = new Set(
+    [...mints].flatMap(([handle, m]) => (m.kind === 'victimCanary' ? [handle] : [])),
+  )
+  const isJarSideHop = (e: RecordedProveExchange): boolean =>
+    isJarAccountPersona(e.actorPersona) &&
+    !isNamedTenant(normStr(e.actorTenant)) &&
+    e.roleTag === undefined &&
+    !e.usedHandles.some(h => victimHandles.has(h))
+  const authed = exchanges.filter(
+    e => personas.get(e.actorPersona)?.authenticated === true && !isJarSideHop(e),
+  )
   const tenants = authed.map(e => normStr(e.actorTenant))
   const named = new Set(tenants.filter(isNamedTenant))
   if (named.size > 1) return 'cross'
   if (named.size !== 1 || !tenants.every(isNamedTenant)) return 'unknown'
   const [probe, ...more] = probes
   if (probe === undefined || more.length > 0) return 'single'
-  const victimHandles = new Set(
-    [...mints].flatMap(([handle, m]) => (m.kind === 'victimCanary' ? [handle] : [])),
-  )
   const owners = plantedOwnersOf(exchanges, probe.actorPersona, victimHandles)
   return owners.some(o => equalRankPeers(o, probe)) ? 'equal_rank_peers' : 'single'
 }
