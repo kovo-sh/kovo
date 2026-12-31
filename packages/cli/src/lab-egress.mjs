@@ -27,7 +27,8 @@
 //            front, which serves a lab-CA certificate for the name (`lab-ca.mjs`). App services trust the lab CA: it is
 //            mounted read-only at /etc/kovo and named by NODE_EXTRA_CA_CERTS, plus REQUESTS_CA_BUNDLE / CURL_CA_BUNDLE on
 //            a bundle of public roots and the lab CA, and SSL_CERT_DIR on the same bundle as a certificate directory
-//            (`lab-ca-dir.mjs`; those variables can replace the system store, so listed real hosts keep working). Never a
+//            (`lab-ca-dir.mjs`; those variables can replace the system store, so listed real hosts keep working), and
+//            PHP_INI_SCAN_DIR on a folder whose one setting names the bundle to PHP's curl extension. Never a
 //            `<NAME>_FILE` variable: apps read those as Docker secrets. The app keeps calling https://api.stripe.com; nothing
 //            of a faked host
 //            leaves the lab.
@@ -108,6 +109,7 @@ export const TRUST_DIR = '/etc/kovo'
 const CA_FILE = 'lab-ca.pem'
 const CA_BUNDLE_FILE = 'ca-bundle.pem'
 const CA_CERT_DIR = 'certs'
+const PHP_INI_DIR = 'php'
 const FAKE_TLS_FILE = 'fake-tls.json'
 export const LAB_CA_PATH = `${TRUST_DIR}/${CA_FILE}`
 const LAB_CA_BUNDLE_PATH = `${TRUST_DIR}/${CA_BUNDLE_FILE}`
@@ -122,11 +124,25 @@ const CA_ENV = Object.freeze({
 })
 /** gRPC reads none of those: in Python it brings its own list of certificates. This names another one, for the Node library too. */
 const GRPC_CA_VARIABLE = 'GRPC_DEFAULT_SSL_ROOTS_FILE_PATH'
-/** The certificates of a service. The lab file may name its own for gRPC. @param {any} svc of the compose model */
-const caEnv = svc =>
-  Object.hasOwn(svc.environment ?? {}, GRPC_CA_VARIABLE) ? CA_ENV : { ...CA_ENV, [GRPC_CA_VARIABLE]: LAB_CA_BUNDLE_PATH }
+/**
+ * PHP's curl extension reads none of those either, only its setting `curl.cainfo`. This lists the folders PHP reads settings from, split
+ * by colons; an empty name is the folder PHP was built with. PHP's own streams read SSL_CERT_DIR.
+ */
+const PHP_INI_VARIABLE = 'PHP_INI_SCAN_DIR'
+const PHP_INI = `curl.cainfo = ${LAB_CA_BUNDLE_PATH}\n`
+/**
+ * The certificates of a service. The lab file may name its own for gRPC, and folders of its own for PHP: Kovo's comes behind them. An
+ * empty value there means no folder at all, so then Kovo's is the only one. @param {any} svc of the compose model
+ */
+function caEnv(svc) {
+  const own = svc.environment ?? {}
+  const grpc = Object.hasOwn(own, GRPC_CA_VARIABLE) ? {} : { [GRPC_CA_VARIABLE]: LAB_CA_BUNDLE_PATH }
+  const folders = own[PHP_INI_VARIABLE] === '' ? [] : [own[PHP_INI_VARIABLE] ?? '']
+  return { ...CA_ENV, ...grpc, [PHP_INI_VARIABLE]: [...folders, `${TRUST_DIR}/${PHP_INI_DIR}`].join(':') }
+}
 const CA_CONFIG = 'kovo-lab-ca'
 const CA_BUNDLE_CONFIG = 'kovo-lab-ca-bundle'
+const PHP_INI_CONFIG = 'kovo-lab-php-ini'
 const fakeTlsConfig = composeService => `kovo-fake-tls-${composeService}`
 /**
  * The one-shot service that copies the trust files into the named volumes, where it reads them (`configs` targets)
@@ -457,6 +473,7 @@ function trustDelivery(transparent, out) {
   const shared = [
     { config: CA_CONFIG, file: CA_FILE, content: transparent.caPem },
     { config: CA_BUNDLE_CONFIG, file: CA_BUNDLE_FILE, content: transparent.bundlePem },
+    { config: PHP_INI_CONFIG, file: `${PHP_INI_DIR}/kovo.ini`, content: PHP_INI },
   ]
   const files = [
     { volume: trustVolume(null), entries: shared },

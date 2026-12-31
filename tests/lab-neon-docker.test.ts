@@ -8,7 +8,9 @@
  * - the lab stops and starts, and the sessions go on;
  * - a wrong password of the database fails the boot, and the message names `neon.database`;
  * - without `auth` in the block the lab boots with Neon's database driver alone, and the app's container reaches the lab's database at
- *   Neon's two addresses (`lab-neon-driver.test.mjs` has the driver itself).
+ *   Neon's two addresses (`lab-neon-driver.test.mjs` has the driver itself);
+ * - PHP's official image reaches that stand-in and a public host the lab lists, by the curl extension and by PHP's streams, and still
+ *   reads the settings of the image.
  *
  * The browser is not Kovo's: these are plain requests. The app's cookies start with `__Secure-`, which a browser takes only from an
  * address it treats as secure, and a lab has none yet.
@@ -59,6 +61,21 @@ const socket = new WebSocket('wss://ep-kovo-lab.us-east-1.aws.neon.tech/v2')
 const opened = await new Promise(done => { socket.onopen = () => done(true); socket.onerror = () => done(false) })
 socket.close()
 console.log(JSON.stringify({ status: answer.status, rows: (await answer.json()).rows, opened }))`
+/** The official `php:8-cli`. */
+const PHP_IMAGE = 'php@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50'
+/** A public host the lab lists; the image builds of this test need it too. */
+const PUBLIC_HOST = 'registry.npmjs.org'
+/** In PHP's container: each address by the curl extension and by PHP's streams. A status, or what went wrong. */
+const AS_PHP = `$said = [];
+foreach (array_slice($argv, 1) as $address) {
+  $curl = curl_init($address);
+  curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
+  curl_exec($curl);
+  $said[] = curl_errno($curl) ? curl_error($curl) : curl_getinfo($curl, CURLINFO_RESPONSE_CODE);
+  $stream = @fopen($address, 'r', false, stream_context_create(['http' => ['ignore_errors' => true]]));
+  $said[] = $stream ? (int) explode(' ', stream_get_meta_data($stream)['wrapper_data'][0])[1] : error_get_last()['message'];
+}
+echo json_encode($said);`
 const block = (password: string) => ({
   neon: {
     database: `postgres://app:${password}@db:5432/app`,
@@ -205,6 +222,7 @@ async function startLab(t: TestContext) {
       // By the socket, where Postgres answers while it still sets itself up, as many lab files have it.
       healthcheck: { test: ['CMD', 'pg_isready', '-U', 'app'], interval: '1s' },
     },
+    php: { image: PHP_IMAGE, init: true, command: ['sleep', 'infinity'] },
     seed: { image: app, init: true, command: ['node', 'seed.mjs'], environment },
     web: {
       ...{ image: app, init: true, command: ['node_modules/.bin/next', 'start', '-p', '3000'] },
@@ -376,7 +394,10 @@ test(
     assert.equal(wrong.fixBy, 'compose_file')
     assert.ok(!JSON.stringify(wrong).includes('another-password'))
 
-    lab.write({ neon: { database: block(DB_PASSWORD).neon.database } })
+    lab.write({
+      neon: { database: block(DB_PASSWORD).neon.database },
+      externalServices: [{ name: 'npm', host: PUBLIC_HOST, mode: 'test' }],
+    })
     const driver = await lab.boot()
     assert.equal(driver.kind, 'ready', JSON.stringify(driver, null, 1))
     assert.equal(driver.credentialChecks.length, 2)
@@ -386,6 +407,21 @@ test(
       rows: [['note of org-a'], ['note of org-b']],
       opened: true,
     })
+    const php = (...args: string[]) => did('exec', lab.container('php'), 'php', ...args)
+    const asked = ['https://api.us-east-1.aws.neon.tech/sql', `https://${PUBLIC_HOST}/`]
+    const [byCurl, byStream, ...publicHost] = JSON.parse(await php('-r', AS_PHP, ...asked))
+    // The stand-in takes only a POST with a query; any status is its answer over a connection that was trusted.
+    assert.equal(typeof byCurl, 'number', byCurl)
+    assert.equal(byStream, byCurl)
+    assert.deepEqual(publicHost, [200, 200])
+    // Without Kovo's folder the curl extension trusts nothing of the lab, whatever the other variables say.
+    const bare = ['exec', '-e', 'PHP_INI_SCAN_DIR=', lab.container('php'), 'php', '-r', AS_PHP]
+    const [untrusted, trusted] = JSON.parse(await did(...bare, asked[0]!))
+    assert.match(untrusted, /unable to get local issuer certificate/)
+    assert.equal(trusted, byCurl)
+    const read = await php('--ini')
+    assert.match(read, /\/usr\/local\/etc\/php\/conf\.d\/docker-php-ext-sodium\.ini/)
+    assert.match(read, /\/etc\/kovo\/php\/kovo\.ini/)
 
     await lab.down()
     const filter = `label=${PROJECT_LABEL}=${lab.project}`
