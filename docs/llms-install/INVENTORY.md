@@ -263,6 +263,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-66 [ref:external-services] The access token names the API's audience, never the client id by itself; rights must be listed; what to do when the API answers 401 after an update. «The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks.» «The word `"client"` stands for the app's client id» «Any other is left out»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
+- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that lose their cookie with it. «**a `SameSite=None` cookie of the app does not come with that form**» «Do not change the app for it; tell the user.»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
@@ -346,9 +347,10 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-03 [ref:auth0] The app stays as it is; never the real tenant or its secret. «it goes on calling its tenant's host» «never use the user's real tenant, client secret or accounts»
 - AU-04 [ref:auth0] The block: domain, clients, APIs, and who says whether role-based access is on. «`domain` is the bare host the app calls» «**every account gets every right of that API it asks for**» «ask the user»
 - AU-05 [ref:auth0] Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
-- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `data.origin`»
+- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `${KOVO_APP_URL}`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
+- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.**» «Leave `legacySameSiteCookie` on.»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»

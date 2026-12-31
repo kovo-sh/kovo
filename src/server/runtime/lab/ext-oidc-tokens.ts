@@ -87,8 +87,10 @@ export interface OidcTokenPlan {
 export interface OidcRules {
   /** What its discovery document lists as `scopes_supported`. */
   readonly scopes: readonly string[]
-  /** Reads a sign-in request whose client and return address are known already. */
-  checkRequest(asked: URLSearchParams, isPublic: boolean): OidcRequestCheck
+  /** Whether it answers in a form that posts itself to the app, and so gives an ID token without a code (`ext-oidc-response.ts`). */
+  readonly takesForms: boolean
+  /** Reads a sign-in request whose client and return address are known already. `needsPkce`: nothing else would prove who redeems the code. */
+  checkRequest(asked: URLSearchParams, needsPkce: boolean): OidcRequestCheck
   /** Asked once the account has proved itself, and again at every token it gets: a code or a renewal ends with the membership. */
   admission(sub: string, asked: OidcOrganizationAsk): OidcAdmission
   /** The rights a renewal asks for, never more than `given`; null when it asks for another API. */
@@ -111,10 +113,11 @@ export interface OidcRules {
 }
 
 /** The rules of the plain issuer, Google and Microsoft: one audience and one list of rights for every sign-in. */
-export function plainOidcRules(access: OidcAccess): OidcRules {
+export function plainOidcRules(access: OidcAccess, takesForms: boolean): OidcRules {
   const { audience, scopes } = access
   return {
     scopes,
+    takesForms,
     checkRequest: asked => ({
       kind: 'asks',
       audience: null,
