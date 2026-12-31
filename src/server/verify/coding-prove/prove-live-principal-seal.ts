@@ -5,7 +5,7 @@
  *
  * On a forkable target a state-changing hop that would dial the live target AND addresses a shared run persona's own
  * principal is therefore refused before the wire, in explore and proof rounds, on `kovo.http` hops (every host arm
- * included), every scoped browser page's requests (`prove-live-page-write-seal.ts`; a `user.newPage` hop once more at its
+ * included), `user.loginAs` handshake hops, every scoped browser page's requests (`prove-live-page-write-seal.ts`; a `user.newPage` hop once more at its
  * send tick) and cross-site page hops (judged at their proxy, `prove-cross-site-port.ts`) alike. The same script inside
  * `kovo.fork` runs its setup, probe and revert in one universe, which is discarded whole.
  *
