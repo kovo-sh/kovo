@@ -20,7 +20,8 @@
  *    control and arms the `single_tenant_scope_unattested` scope, which the kernel judges in full and never confirms. An
  *    export trigger carrying no caller byte is instead sent as the outsider's OWN request ({@link outsiderExportSend}).
  *    An anonymous claim whose outsider was refused the source but served its OWN export arms that same unattested scope
- *    (`exported-artifact-own-export.ts`): the request names no record, so no refusal of it exists;
+ *    (`exported-artifact-own-export.ts`): the request names no record, so no refusal of it exists; one whose outsider was
+ *    served the owner's source record arms `authenticated_shared`, citing that read, which never confirms either;
  *  - the host is the ONE sender of the plant's credential-free replay: that slot cites the host's send and nothing else,
  *    because the kernel exempts one replay from canary custody and a second one would be an echo. A script's own
  *    anonymous send of the plant's route stays an ordinary ledger exchange the kernel judges (grant window, canary);
@@ -55,7 +56,7 @@
 import { attestedCsrfDigestOf } from '../../boundary/transport/broker-csrf-attestation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
-  refusalControlsOf,
+  outsiderArmIdsOf,
   type ArtifactProbeCustody,
   type ExportedArtifactReadInput,
   type ExportedArtifactRejectReason,
@@ -80,7 +81,11 @@ import { roundFactExchanges } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { repeatedReadsOf } from './prove-exported-artifact-ledger-arms.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
-import { outsiderGotOwnExport, ownExportCounterOf } from './exported-artifact-own-export.ts'
+import {
+  outsiderGotOwnExport,
+  ownExportCounterOf,
+  unrefusedScopeOf,
+} from './exported-artifact-own-export.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { canaryHexDrawOf } from './prove-mint-formats.ts'
 import type {
@@ -530,8 +535,9 @@ async function armControls(
   // Cited as the refusal it is not, so the kernel judges the round and can never confirm it.
   const unreadableExport =
     ownExport?.kind === 'export_unreadable' ? ownExport.answer.exchangeId : null
+  const scope = ownExport === null ? null : unrefusedScopeOf(ownExport)
   const refusals =
-    refused === null || ownExport?.kind === 'own_export'
+    refused === null || scope !== null
       ? null
       : {
           outsiderSourceDenied: refused.source.exchangeId,
@@ -544,7 +550,7 @@ async function armControls(
     anonSourceDeniedAfter: anonSourceDeniedAfter.exchangeId,
     probeCustody:
       refusals === null
-        ? { kind: 'anonymous', scope: { kind: 'single_tenant_scope_unattested' } }
+        ? { kind: 'anonymous', scope: scope ?? { kind: 'single_tenant_scope_unattested' } }
         : anonProbeDenied === null
           ? { kind: 'anonymous', scope: { kind: 'cross_tenant_refused', ...refusals } }
           : {
@@ -685,7 +691,6 @@ async function armOrMiss(
  */
 export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): readonly string[] {
   const { target: t, exportMint: m, probeCustody: c } = input
-  const refusals = refusalControlsOf(c)
   return [
     input.plant,
     input.sourceReadBefore,
@@ -696,7 +701,7 @@ export function exportedArtifactCitedArms(input: ExportedArtifactReadInput): rea
     input.anonExportDenied,
     input.anonSourceDenied,
     input.anonSourceDeniedAfter,
-    ...(refusals === null ? [] : [refusals.outsiderSourceDenied, refusals.outsiderExportDenied]),
+    ...outsiderArmIdsOf(c),
     ...(t.kind === 'anon_index' || t.kind === 'probe_index' ? [t.index] : []),
     ...(t.kind === 'cross_tenant_template' ? [t.peerExport, t.peerDownload] : []),
     ...(m.kind === 'async_poll' ? m.pollSeries : []),

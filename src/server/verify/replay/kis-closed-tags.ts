@@ -180,6 +180,7 @@ export const ARTIFACT_PROBE_CUSTODIES: ClosedTags<ExportedArtifact['probeCustody
 export const ANONYMOUS_SCOPE_CUSTODIES: ClosedTags<AnonymousScopeCustody['kind']> = {
   cross_tenant_refused: true,
   single_tenant_scope_unattested: true,
+  authenticated_shared: true,
 }
 
 export const ADDRESS_PLANES: ClosedTags<AddressCarrier['plane']> = {

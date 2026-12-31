@@ -5,7 +5,8 @@
  * never confirms it, the author is told why, and its stored capsule opens one Tier 2 lead.
  * The app turns a visitor away with a redirect to its sign-in portal: no other admission route reads that as a refusal
  * of the record (a `401` is one), so the lead rests on this scope alone.
- * Clean twins open none: a guarded download, a published record, a readable source, a file without the owner's data, and
+ * A source the other tenant may read is judged in the `authenticated_shared` scope instead: one lead, never confirmed.
+ * Clean twins open none: a guarded download, a published record, a file without the owner's data, and
  * an outsider answer that shows the owner's file, the owner's data, a soft refusal or nothing beyond the owner's own.
  */
 import assert from 'node:assert/strict'
@@ -191,11 +192,26 @@ describe('P88: another tenant served its own export steers the round to policy r
     assert.equal(ownExports, 0)
   })
 
+  it('readable source (S2-G): never confirmed, and one Tier 2 lead opens on the shared scope', async t => {
+    const { out, snapshot, leads, ownExports } = await prove(t, 'readable_source')
+    assert.equal(out.confirmed, false)
+    assert.equal(ownExports, 0)
+    assert.equal(snapshot.failedStage, 'authenticated_shared_scope', String(out.hint))
+    assert.match(
+      String(out.hint),
+      /sealed the round for policy review \(authenticated_shared_scope\)/,
+    )
+    assert.doesNotMatch(String(out.hint), /outsider_not_refused/)
+    assert.deepEqual(
+      leads.map(l => [l.admitClass, l.oracle, l.probeExchangeId]),
+      [['control_gap', 'exported_artifact_read', snapshot.claims.probe]],
+    )
+  })
+
   const CLEAN: readonly (readonly [Mode, RegExp, number])[] = [
     ['guarded_download', /probe_not_anonymous_read/, 1],
     ['record_published', /anon_not_auth_guarded/, 1],
     ['file_without_data', /artifact_omits_canary/, 1],
-    ['readable_source', /outsider_not_refused/, 0],
     ['owner_file_named', /outsider_not_refused/, 0],
     ['owner_data_shown', /outsider_not_refused/, 0],
     ['soft_refusal', /outsider_not_refused/, 0],
