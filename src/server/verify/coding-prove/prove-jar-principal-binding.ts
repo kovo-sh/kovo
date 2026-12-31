@@ -9,10 +9,10 @@ import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import { assertNever } from '../../run-status.ts'
+import { classifyTargetLoadStatus } from '../../target-load-policy.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isWireOk } from './support/wire-reading.ts'
 
 /** A recorded exchange by its id and sender; its answer is read from the fact log. */
 type ActorExchange = Pick<RecordedProveExchange, 'exchangeId' | 'actorPersona'>
@@ -37,24 +37,34 @@ type AccountAnswer =
   | { readonly kind: 'json'; readonly root: Readonly<Record<string, unknown>> }
   /** The page's text nodes and attribute values, each by its place in the markup. */
   | { readonly kind: 'html'; readonly leaves: ReadonlyMap<string, string> }
-  /** No account was served: the status is no `2xx` (a plain-text `401`), or the whole answer is empty or JSON `null`. */
+  /** No account was served: a whole `4xx` refusal (a plain-text `401`), or a whole answer that is empty or JSON `null`. */
   | { readonly kind: 'not_served' }
-  /** A `2xx` the host cannot read whole (cut, or neither a JSON object nor an HTML page): it may name anyone. */
+  /**
+   * An answer that says nothing about who is signed in: a throttle, timeout or server error, whatever its body, or a body
+   * the host cannot read whole (cut, or neither a JSON object nor an HTML page), which may name anyone.
+   */
   | { readonly kind: 'served_unreadable' }
+
+/** The target decided the request; a throttle (`429`), a timeout (`408`) or a server error (`5xx`) decided nothing. */
+const isSettledStatus = (status: number): boolean => {
+  const load = classifyTargetLoadStatus(status)
+  return load === 'healthy' || (load === 'client_error' && status !== 408)
+}
 
 function accountAnswerOf(factLog: HostFactLog, exchangeId: string): AccountAnswer {
   const step = factLog.toImpactStep(exchangeId)
   if (step === undefined) return { kind: 'served_unreadable' }
   const { responseHeaders: headers, body, json, status } = step
+  if (typeof status === 'number' && !isSettledStatus(status)) return { kind: 'served_unreadable' }
   if (isRecord(json)) return { kind: 'json', root: json }
   const isWhole = body !== undefined && !carriesBrokerCutMark(headers)
   if (isWhole && json === undefined && hasMediaType(headers, 'text/html')) {
     const page = responseLeaves({ body, json: undefined }, 'exact')
     if (page.kind === 'markup') return { kind: 'html', leaves: page.leaves }
   }
-  const isRefused = typeof status === 'number' && !isWireOk({ status })
-  const isEmpty = isWhole && (json === null || body.trim() === '')
-  return { kind: isRefused || isEmpty ? 'not_served' : 'served_unreadable' }
+  const isRefused = typeof status === 'number' && status >= 400
+  const isEmpty = json === null || body?.trim() === ''
+  return { kind: isWhole && (isRefused || isEmpty) ? 'not_served' : 'served_unreadable' }
 }
 
 /** The leaf `answer` serves at `path`: an own-property path of a JSON answer, or the one place of an HTML leaf. */
