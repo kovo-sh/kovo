@@ -31,6 +31,7 @@ import type { Socket } from 'node:net'
 import { Transform } from 'node:stream'
 import type { Duplex, TransformCallback } from 'node:stream'
 import { join } from 'node:path'
+import { assertNever } from '../../../shared/run-status.ts'
 import { labEgressPreambleHeaderLine } from '../../boundary/transport/canary-broker-egress-capture.ts'
 import { readCanaryRelayConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
@@ -125,6 +126,21 @@ type PeerMapSnapshot =
   | { readonly kind: 'failed'; readonly startedNs: bigint; readonly detail: string }
 
 /**
+ * An attestor's peer map. `held`, the last finished map, is independent of whether a read runs: it keeps answering the
+ * peers it is fresh enough for while a newer read is under way, and a failed read leaves it in place.
+ */
+type PeerMapState = {
+  readonly held: Extract<PeerMapSnapshot, { kind: 'mapped' }> | { readonly kind: 'none' }
+} & (
+  | { readonly phase: 'settled' }
+  | {
+      readonly phase: 'reading'
+      readonly startedNs: bigint
+      readonly read: Promise<PeerMapSnapshot>
+    }
+)
+
+/**
  * Resolves a kernel-observed peer IP to exactly one container of this run; the egress sink, the `kovo-db-tap` and the
  * `kovo-net-sinkhole` host streams all attribute their peers through it. An IP held on two networks, or by two
  * containers, fails closed as `peer_unattributed`; a container without this run's host-stamped lab labels is
@@ -173,12 +189,8 @@ export function createLabPeerAttestor(source: LabPeerAttributionSource): LabNetw
       return { attest: () => Promise.resolve(attested), clear: () => {} }
     }
     default:
-      return assertNever(source)
+      return assertNever(source, 'lab peer attribution source')
   }
-}
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled lab peer attribution source ${JSON.stringify(value)}`)
 }
 
 const nowNs = (): bigint => process.hrtime.bigint()
@@ -204,9 +216,7 @@ export function createLabNetworkPeerAttestor(
   docker: DockerRunner,
   input: { readonly runId: string; readonly networks: LabPeerNetworks },
 ): LabNetworkPeerAttestor {
-  let latest: Extract<PeerMapSnapshot, { kind: 'mapped' }> | null = null
-  let inflight: { readonly startedNs: bigint; readonly read: Promise<PeerMapSnapshot> } | null =
-    null
+  let state: PeerMapState = { phase: 'settled', held: { kind: 'none' } }
   const labels = new Map<string, Promise<unknown>>()
 
   /** `network`'s member map, or `null` when it is a sibling fork's bridge removed since the proxy's networks were read. */
@@ -254,20 +264,25 @@ export function createLabNetworkPeerAttestor(
   /** A peer-map read that began at or after `notBeforeNs` (cached, joined in flight, or started now). */
   const peerMapSince = async (notBeforeNs: bigint): Promise<PeerMapSnapshot> => {
     for (;;) {
-      if (latest !== null && latest.startedNs >= notBeforeNs) return latest
-      if (inflight !== null) {
-        if (inflight.startedNs >= notBeforeNs) return inflight.read
-        await inflight.read
-        continue
+      const { held } = state
+      if (held.kind === 'mapped' && held.startedNs >= notBeforeNs) return held
+      switch (state.phase) {
+        case 'reading':
+          if (state.startedNs >= notBeforeNs) return state.read
+          await state.read
+          continue
+        case 'settled': {
+          const startedNs = nowNs()
+          const read = readPeerMap(startedNs).then(snapshot => {
+            state = { phase: 'settled', held: snapshot.kind === 'mapped' ? snapshot : state.held }
+            return snapshot
+          })
+          state = { phase: 'reading', held, startedNs, read }
+          return read
+        }
+        default:
+          return assertNever(state, 'peer map state')
       }
-      const startedNs = nowNs()
-      const read = readPeerMap(startedNs).then(snapshot => {
-        inflight = null
-        if (snapshot.kind === 'mapped') latest = snapshot
-        return snapshot
-      })
-      inflight = { startedNs, read }
-      return read
     }
   }
 
@@ -326,7 +341,7 @@ export function createLabNetworkPeerAttestor(
   return {
     attest,
     clear: () => {
-      latest = null
+      state = { ...state, held: { kind: 'none' } }
       labels.clear()
     },
   }
