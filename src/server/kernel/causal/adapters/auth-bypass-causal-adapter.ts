@@ -628,8 +628,8 @@ function contentProof(
     return { kind: 'reached', mintedReach: null }
   let miss = no(
     'auth_bypass_content_unproven',
-    'no host canary, owner-seeded value of an authenticated read, readback change, or data of another user that a token ' +
-      'the probe minted then opened shows what the probe reached',
+    'no host canary, owner-seeded value of an authenticated read, or readback change shows what the probe reached, and ' +
+      'no token it minted is shown to open the data of another user',
   )
   for (const witness of witnesses) {
     if (witness.issuerExchangeId !== round.probe.exchangeId) continue

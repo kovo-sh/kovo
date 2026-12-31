@@ -17,9 +17,7 @@ export const spec: RouteRow = {
     'this route) ' +
     'that the probe is served, or, for a write, reads the target before and after the probe. Without that proof the ' +
     'bypass goes to policy review. A proxy client-IP or URL-rewrite header (`X-Forwarded-For`, `X-Original-URL`) can ' +
-    'confirm on that proof. When such a header makes a login answer with a JSON token, send the probe on ' +
-    "`kovo.jar({ bearer: '/jwt' })`, read a protected route on that jar, then send the same read as `anon` (401/403): that " +
-    'proves the reach. Any other identity header (`Remote-User`, `X-User-Id`) may look like a secret on the wire, so it can ' +
+    'confirm on that proof. Any other identity header (`Remote-User`, `X-User-Id`) may look like a secret on the wire, so it can ' +
     'go to source review instead: send the `control` with no added header (401/403) and still show the owner value ' +
     'served or the write read back.',
   modes: [
