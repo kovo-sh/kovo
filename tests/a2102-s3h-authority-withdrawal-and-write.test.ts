@@ -5,7 +5,8 @@
  *   1. a manager that strips a peer of its groups takes the peer's read: the peer's session still works, and a third manager
  *      is still served;
  *   2. the same edit opens a write on the peer that was refused before it, witnessed by a readback or a sign-in;
- *   3. a refused edit, another write in the window, a lapsed session and every missing control fail closed.
+ *   3. a refused edit, another write in the window, a lapsed session and every missing control fail closed, and
+ *      so does either change beside a read of the actor's own that a write before the edit may have opened.
  */
 import assert from 'node:assert/strict'
 import { createServer, type RequestListener } from 'node:http'
@@ -44,6 +45,7 @@ import { wireSummariesOf } from './helpers/run-wire-summaries.ts'
 const JSON_TYPE = { 'content-type': 'application/json' }
 const REPORTS = '/api/reports'
 const EDIT = '/api/users/2/permissions'
+const AUDIT = `${EDIT}/audit`
 const PASSWORD = 'kv-pass-5b7e19c2d4'
 /** `mgr-a` is the actor, `mgr-b` the peer it acts on, `mgr-c` a third manager. */
 const IDS = new Map([
@@ -54,7 +56,7 @@ const IDS = new Map([
 
 /**
  * Managers read the reports, and may edit or reset any user who is no manager. The flaw: `POST permissions` never checks that
- * the target is one. `guarded` checks it.
+ * the target is one. `guarded` checks it. The audit of a user's permissions is closed while that user is a manager.
  */
 function appA(isGuarded: () => boolean): RequestListener {
   let managers = new Set([1, 2, 3])
@@ -89,6 +91,10 @@ function appA(isGuarded: () => boolean): RequestListener {
         return managers.has(who)
           ? answer(200, { reports: ['north'] })
           : answer(403, { error: 'managers only' })
+      if (url === AUDIT)
+        return managers.has(2)
+          ? answer(403, { error: 'not a manager' })
+          : answer(200, { audit: ['edited'] })
       const [, id, action] = /^\/api\/users\/(\d+)(?:\/(\w+))?$/.exec(url) ?? []
       const target = Number(id)
       if (req.method === 'GET' && action === undefined) return answer(200, card(target))
@@ -446,5 +452,49 @@ describe('2. a write the edit opened', () => {
         : f,
     )
     assert.equal(changeOf(capsuleOf(wire, { facts }), wire), 'source_only', 'a missing token')
+  })
+})
+
+describe('3. either change beside a contested read of the actor', () => {
+  const AUDIT_1: Step = ['audit_1', 'mgr-a', 'GET', AUDIT]
+  const AUDIT_2: Step = ['audit_2', 'mgr-a', 'GET', AUDIT]
+  const CHANGES = [
+    ['read_withdrawn', WITHDRAWN, ['x']],
+    // The opened write landed between the actor's two reads as well.
+    ['persisted_write_opened', TITLED, ['x', 'try_2']],
+  ] as const
+
+  for (const [change, steps, ids] of CHANGES) {
+    test(`CLEAN: ${change}, and another write before the edit may have authorised it`, async () => {
+      const wire = await wireOf([AUDIT_1, OTHER_WRITE, ...steps, AUDIT_2])
+      for (const sealed of [wire, wire.filter(w => w.id !== 'x')]) {
+        const settled = settleWitnessEffect(capsuleOf(sealed), WIRE_ONLY, runOf(wire))
+        assert.ok(settled.wire.kind === 'refused', settled.wire.kind)
+        assert.equal(settled.wire.reason, 'intervening_state_pollution')
+        assert.equal(settled.pollutes, 'own_gain')
+        assert.deepEqual(settled.pollution?.causes, { kind: 'exchanges', ids })
+      }
+    })
+
+    test(`TP: ${change}, and no other write, or only one after it`, async () => {
+      assert.equal(await settle([AUDIT_1, ...steps, AUDIT_2]), change)
+      assert.equal(await settle([AUDIT_1, ...steps, OTHER_WRITE, AUDIT_2]), change)
+      assert.equal(await settle([OTHER_WRITE, AUDIT_1, ...steps, AUDIT_2]), change)
+    })
+  }
+
+  test('a delta the edit left stands, never refined to the contested change', async () => {
+    const wire = await wireOf([AUDIT_1, OTHER_WRITE, ...TITLED, AUDIT_2])
+    const snapshot = capsuleOf(wire)
+    const delta: ObtainedSettlement = {
+      kind: 'obtained',
+      effect: {
+        ...{ kind: 'state_delta', probeExchangeId: 'w' },
+        ...{ plane: 'http_readback', changed: ['groups'] },
+      },
+      bearing: 'wire_only',
+    }
+    const kept = withAuthorityGain(snapshot, delta, probeOf(snapshot), runOf(wire))
+    assert.deepEqual(kept, { settled: delta, contested: null })
   })
 })
