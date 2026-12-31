@@ -39,6 +39,8 @@ const auth0Schema = z.strictObject({
         management: z.array(z.string().min(1)).min(1).optional(),
         /** Where a browser may go after signing out; absent when the lab file lists nothing, as in every older state. */
         logoutUris: z.array(z.url()).optional(),
+        /** Its "Application Login URI", where the link of an invitation leads; absent when the lab file names none. */
+        loginUri: z.url().optional(),
         /** Whether its accounts sign in to an organization: if the request names one, always, or never. */
         organizationUsage: z.enum(['allow', 'require', 'deny']).default('allow'),
       }),

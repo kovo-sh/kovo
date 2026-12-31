@@ -340,11 +340,12 @@ export function planLabIdp(repo, signIn, origins) {
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
       const accounts = signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 }))
-      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris, management }) => ({
+      return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris, loginUri, management }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
         redirectUris: atOrigins(redirectUris),
         ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
+        ...(loginUri !== null && { loginUri: atOrigins([loginUri])[0] }),
         ...(management !== null && { management }),
       }))
     }

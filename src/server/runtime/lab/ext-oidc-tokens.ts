@@ -32,30 +32,40 @@ export const hasScope = (scope: string, right: string): boolean => scope.split('
 type Claims = Readonly<Record<string, unknown>>
 
 /**
- * What a sign-in request says about an organization, a part of the provider's own with its members: nothing, its number or name, or
- * nothing though the app needs one (`first`: the account's first).
+ * What a sign-in request says about an organization, a part of the provider's own with its members: nothing, its number or name,
+ * nothing though the app needs one (`first`: the account's first), or `ticket`, the secret of an invitation to it.
  */
 export type OidcOrganizationAsk =
   | { readonly kind: 'none' }
   | { readonly kind: 'first' }
   | { readonly kind: 'named'; readonly named: string }
+  | {
+      readonly kind: 'invited'
+      readonly named: string
+      readonly ticket: string
+      readonly clientId: string
+    }
 
 /** Whether an account may sign in as asked. `organization`: the number of the one it signs in to; null for none. */
 export type OidcAdmission =
   | { readonly kind: 'admitted'; readonly organization: string | null }
   | { readonly kind: 'no_member' }
+  /** The invitation is not for this account and app, or not good any more. */
+  | { readonly kind: 'not_invited' }
   /** An administrator of the tenant shut the account out. */
   | { readonly kind: 'blocked' }
 
 /**
  * What an app was given. `audience`: the API its sign-in request named; null when it named none. `organization`: the number of the one
- * the account signed in to, or null.
+ * the account signed in to, or null. `session`: the number of the sign-in, which stays the same in its renewals; null when the provider
+ * gives it none.
  */
 export interface OidcGranted {
   readonly clientId: string
   readonly sub: string
   readonly audience: string | null
   readonly organization: string | null
+  readonly session: string | null
   readonly scope: string
 }
 
@@ -114,7 +124,12 @@ export interface OidcRules {
   account(sub: string, registered: Claims | null): Claims | null
   /** Asked for a client that has proved itself; one without a secret is asked for too. */
   serverGrant(clientId: string, form: URLSearchParams): OidcServerGrant
-  /** Asked once the account has proved itself, and again at every token it gets: a code or a renewal ends with the membership. */
+  /** The number of a new sign-in, no other one's; null when no token says one. */
+  newSession(): string | null
+  /**
+   * Asked once the account has proved itself, and again at every token it gets: a code or a renewal ends with the membership. An
+   * invitation is used up here, and only a sign-in request has one.
+   */
   admission(sub: string, asked: OidcOrganizationAsk): OidcAdmission
   /** The rights a renewal asks for, never more than `given`; null when it asks for another API. */
   renewedScope(given: OidcGranted, form: URLSearchParams): string | null
@@ -154,6 +169,7 @@ export function plainOidcRules(access: OidcAccess, takesForms: boolean): OidcRul
       error: 'unsupported_grant_type',
       description: 'grant_type client_credentials is not supported',
     }),
+    newSession: () => null,
     admission: () => ({ kind: 'admitted', organization: null }),
     renewedScope: given => given.scope,
     plan: ({ clientId, scope: asked }, { lifetimeSec, jti, subject }) => {
