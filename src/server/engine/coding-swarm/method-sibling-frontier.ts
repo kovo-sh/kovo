@@ -4,7 +4,8 @@
  * answer's `Allow` header declared that no request used, and the operations an answered page's `<form>`s submit to that
  * no request reached.
  * Passive (Harness Law 3): the host only reads answers the run already drew and never sends a request to learn a method.
- * Nothing is ranked, clipped or gated: every list is in first-seen order. Declarations are this session's only: a resumed
+ * Nothing is ranked, clipped or gated: every list is in first-seen order. An unsent catch-all route is left out once a
+ * concrete path beneath it showed a route (`catchAllProjectionOf`). Declarations are this session's only: a resumed
  * run hears them again.
  */
 import type { TypedPersonaPrivilege } from '../../core/auth/persona-rank.ts'
@@ -23,6 +24,7 @@ import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-s
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { isHttpMethod } from '../../core/url/exact-operation.ts'
 import type { CanonicalOperationKey } from '../../core/url/lead-operation-key.ts'
+import { catchAllProjectionOf } from './catch-all-projection.ts'
 import { mountedSpellingsOf, standsAsSpelled } from './mounted-source-spelling.ts'
 
 /** One path template on its origin, spelled as the `operations` rows spell it. */
@@ -194,6 +196,7 @@ export class MethodSiblingFrontier {
     mounts: readonly ObservedMountFact[],
   ): MethodSiblings {
     const spellingsOf = mountedSpellingsOf(operations, mounts)
+    const catchAlls = catchAllProjectionOf(operations)
     const sent = new Map<string, Set<string>>()
     const gets = new Map<string, SurfacePath & { readonly statuses: Set<number> }>()
     const sibling2xxOf = this.sibling2xxOf(operations)
@@ -202,6 +205,7 @@ export class MethodSiblingFrontier {
       const { origin, operation } = o.identity
       if (!wasSent(o)) {
         const mounted = spellingsOf(o)
+        if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
         for (const at of standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted) {
           if (at.record !== null && wasSent(at.record)) continue
           unsent.set(`${origin} ${at.operation.key}`, { origin, operation: at.operation })
