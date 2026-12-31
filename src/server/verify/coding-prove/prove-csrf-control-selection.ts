@@ -3,8 +3,8 @@
  * (a token fetch, a login) `role: 'control'` before the real mutating control; the kernel binds every control to the
  * probe's own route (`target_mismatch` otherwise), so the host cites the control that sends the probe's method and
  * path, never blindly the first. Among the controls sending the probe's operation (exact path-and-query first, else
- * path), the receipt is picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): two such writes,
- * two jars, or a request after the write refuse instead of citing a guess. The kernel still judges whatever is cited.
+ * path), the receipt is picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`): two such writes
+ * or two jars refuse instead of citing a guess. The kernel still judges whatever is cited.
  */
 import { redact } from '../../redact.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'

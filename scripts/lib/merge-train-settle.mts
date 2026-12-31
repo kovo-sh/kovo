@@ -8,8 +8,10 @@
  *     successful early settle), and the stall sweeper re-settles in-flight tickets whose head is in main if that also
  *     fails.
  *   - `landedAwareRelease` is the release-on-throw path: a claim whose pinned sha is already contained in <base> is
- *     settled `landed` (fail closed toward landed), only the rest go back to `queued`.
+ *     settled `landed` (fail closed toward landed), only the rest go back to `queued`. A ticket the run had settled
+ *     failed early (merge-batch-run-state.mts `settleFailed`) is settled landed the same way, else it stays failed.
  */
+import { LANDED_OVER } from './merge-train-settlement.mts'
 
 export interface SettleClaim {
   readonly branch: string
@@ -20,7 +22,7 @@ export interface SettleIo {
   readonly markLanded: (
     branch: string,
     sha: string,
-    o: { readonly file?: string; readonly landedSha: string },
+    o: { readonly file?: string; readonly landedSha: string; readonly from: readonly string[] },
   ) => unknown
   readonly log: (line: string) => void
 }
@@ -62,7 +64,8 @@ export function landedAwareRelease(
       }
       io.log(`QUEUE_RELEASE_LANDED branch=${c.branch} sha=${c.sha} (already in ${hit.ref})`)
       try {
-        io.markLanded(c.branch, c.sha, { file: o.file, landedSha: io.landingOf(c.sha, hit.ref) })
+        const landedSha = io.landingOf(c.sha, hit.ref)
+        io.markLanded(c.branch, c.sha, { file: o.file, landedSha, from: LANDED_OVER })
       } catch (err) {
         io.log(
           `QUEUE_SETTLE_DEFERRED branch=${c.branch} sha=${c.sha} err=${JSON.stringify(errText(err))}`,

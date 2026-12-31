@@ -2,7 +2,9 @@
  * merge-train-pressure PRESSURE-FRESH-STATS (a): admission is decided by the LIVE wait of the oldest non-held queued
  * ticket (20 min target), never by the lagging landed-e2l window: nothing queued always admits, there is no queue-count
  * cap, and the pressure clears the moment the old ticket is claimed or lands. In-process `admit` against a sandboxed
- * state dir (queue file, landing bus, real ledger) plus one real-process `status` run.
+ * state dir (queue file, landing bus, real ledger) plus one real-process `status` run. The landed enqueue-to-land
+ * window (merge-train-e2l) is `status` telemetry only: normal-priority landings of the last hour, latest requeue
+ * counts, bad stamps excluded and counted.
  */
 import { describe, test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
@@ -11,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
-import { measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
+import { e2lMedianMin, latestEnqueueMs, measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -186,5 +188,47 @@ describe('merge-train-pressure live oldest-queued-wait admission', { concurrency
       r.stdout,
       /^e2l_median_min=33 e2l_samples=3 excluded_e2l_tickets=0 main_red=false$/m,
     )
+  })
+})
+
+describe('merge-train-e2l landed enqueue-to-land telemetry', { concurrency: true }, () => {
+  test('(a) only normal landings of the last hour are samples; the median is nearest-rank', () => {
+    const now = Date.now()
+    const fastCritical = [0, 1, 2].map(i => landed(10 + i, 1, 5, { priority: 'critical' }))
+    const outOfWindow = landed(20, 1, 61) // landed 61 min ago: outside the hour
+    const slow = [35, 20, 33].map((m, i) => landed(i, m, 5))
+    const e2l = measureNormalE2l([...slow, ...fastCritical, outOfWindow], now)
+    assert.deepEqual(
+      [...e2l.samplesMin].sort((a, b) => a - b),
+      [20, 33, 35],
+    )
+    assert.equal(e2l.excluded, 0)
+    assert.equal(e2lMedianMin(e2l), 33)
+    assert.equal(e2lMedianMin({ samplesMin: [], excluded: 0 }), null)
+  })
+
+  test('(b) a requeued ticket measures from its latest requeue; bad stamps are excluded and counted', () => {
+    const land = Date.now() - 5 * MIN
+    const requeues = [{ at: iso(land - 30 * MIN) }, { at: iso(land - 8 * MIN) }]
+    const requeued = landed(9, 50, 5, { updatedAt: iso(land), requeues })
+    assert.equal(latestEnqueueMs(requeued), land - 8 * MIN)
+    assert.deepEqual(measureNormalE2l([requeued], Date.now()), { samplesMin: [8], excluded: 0 })
+    const bad = [landed(1, 5, 5, { enqueuedAt: 'x' }), landed(2, -3, 5)]
+    assert.ok(Number.isNaN(latestEnqueueMs(bad[0]!)))
+    assert.deepEqual(measureNormalE2l(bad, Date.now()), { samplesMin: [], excluded: 2 })
+  })
+
+  test('(c) an over-target landed window (p90 75 min) with nothing queued never parks', async t => {
+    const { env } = sandbox(
+      t,
+      [40, 60, 75].map((m, i) => landed(i, m, 2)),
+    )
+    rmSync(join(env.KOVO_STATE_DIR, 'main-landings.jsonl')) // no landing bus at all
+    const d = await admit(REQ, env, process.pid)
+    assert.deepEqual(d.kind === 'admit' && d.why, {
+      kind: 'under_target',
+      prediction: { kind: 'drained', inFlight: 0 },
+      queuedWaitTargetMin: 20,
+    })
   })
 })

@@ -2,8 +2,8 @@
  * Five prove-SDK cages removed, each with the clean twin that must still reject. Rung 1: every round is a real script ->
  * production prove host -> real broker -> 127.0.0.1 app -> the untouched kernel; `$0`, a few seconds.
  *   1. `referrerPolicy` is a Fetch init field that changes nothing on the wire.
- *   2. The unnamed control may read after its write, whatever it returns. A named slot and the probe may not: the app
- *      has a `GET` that mutates, so a request after the write can manufacture the effect (C2).
+ *   2. Every phase may read after its one write, unless it returns that read. The app has a `GET` that mutates, so a
+ *      request after the write can manufacture the effect: the kernel never confirms that round (C2).
  *   3. `kovo.setup` may follow `kovo.control`, never `kovo.probe` (C3).
  *   4. A block refused before it sent anything leaves no trace; one refused after it sent something stands.
  *   5. Two owner plants bind no `victimSetup`: the host never guesses which one the probe is about.
@@ -157,9 +157,7 @@ describe('2. reads after a returned write', () => {
   for (const [name, ret] of [
     ['returns its write', 'return res'],
     ['returns nothing', ''],
-    ['returns the later read', 'return after'],
     ['reads twice and returns its write', `${HEAD} return res`],
-    ['reads twice and returns a later read', `${HEAD} return after`],
   ] as const)
     it(`the unnamed control that ${name} is its write, and the reads fill no slot`, async t => {
       const r = await prove(
@@ -196,34 +194,52 @@ describe('2. reads after a returned write', () => {
     )
   })
 
-  // C2: the trailing GET shares the record, so the clean app serves the peer. Attributing the phase to its write would
-  // hide the request that caused the effect.
-  const mutatingTail = `async () => { const res = await patch(owner, id, 'w'); await share(id, 'share'); return res }`
-  for (const slot of ['commit', 'revocationEvent', 'recheck'])
-    it(`C2 clean twin: a mutating GET after the write of kovo.control('${slot}') is refused`, async t => {
-      const r = await prove(
+  it('a phase that returns the read after its write is refused, in the control and the probe alike', async t => {
+    for (const ret of ['return after', `${HEAD} return after`]) {
+      const control = await prove(
         t,
-        `${SETUP}\nawait kovo.control('${slot}', ${mutatingTail})\n${PROBE}`,
-        'clean',
+        `${SETUP}\nawait kovo.control(${writeThenRead(ret)})\n${PROBE}`,
       )
-      assertMisuse(r, /control sent 1 request\(s\) after its state-changing request/)
-      assert.ok(sent(r, 'share') && !sent(r, 'p'), r.dump)
-    })
-
-  it('C2 clean twin: a mutating GET after the write of kovo.probe is refused', async t => {
-    const r = await prove(t, `${SETUP}\nawait kovo.probe(${mutatingTail})`, 'clean')
-    assertMisuse(r, /probe sent 1 request\(s\) after its state-changing request/)
-    assert.ok(sent(r, 'share'), r.dump)
+      assertMisuse(control, /control returned a response .* not the request it returned/)
+      assert.ok(!sent(control, 'p'), control.dump)
+      const probe = await prove(t, `${SETUP}\nawait kovo.probe(${writeThenRead(ret)})`)
+      assertMisuse(probe, /probe returned a response .* not the request it returned/)
+    }
   })
 
-  it('C2 clean twin: a readback is as strict as the probe', async t => {
-    const r = await prove(
-      t,
-      `${SETUP}\nawait kovo.probe(() => read(peer, id, 'p'), { after: ${mutatingTail} })`,
-      'clean',
-    )
-    assertMisuse(r, /afterRead sent 1 request\(s\) after its state-changing request/)
-  })
+  // C2: the trailing GET shares the record (by design), so the clean app serves the peer. The phase is its write, the
+  // GET stays in the ledger in no slot, and the kernel never confirms. The write keeps the canary the peer then reads.
+  const keepsCanary = `owner.fetch('/api/records/' + id + '?step=w', { method: 'PATCH', json: { note: canary } })`
+  const mutatingTail = `async () => { const res = await ${keepsCanary}; await share(id, 'share'); return res }`
+  const ORACLES = [UNIVERSAL_PROVE_ORACLE, 'cross_tenant_read']
+  const neverConfirms = async (t: TestContext, body: string, slot: string) => {
+    for (const oracle of ORACLES) {
+      const r = await prove(t, `${SETUP}\n${body}`, 'clean', oracle)
+      assert.equal(r.out.confirmed, false, r.dump)
+      assert.notEqual(r.out.reasonCode, 'sandbox_api_misuse', r.dump)
+      assert.ok(sent(r, 'share'), r.dump)
+      // The script's own write comes first; the host's anonymous copy of a probed write follows it.
+      assert.equal(slotsOf(r, 'PATCH /api/records/700')[0], slot, r.dump)
+      assert.deepEqual(slotsOf(r, 'GET /api/records/700/share'), ['-'], r.dump)
+    }
+  }
+  for (const slot of ['commit', 'revocationEvent', 'recheck'])
+    it(`C2 clean twin: a mutating GET after the write of kovo.control('${slot}') never confirms`, t =>
+      neverConfirms(t, `await kovo.control('${slot}', ${mutatingTail})\n${PROBE}`, slot))
+
+  it('C2 clean twin: a mutating GET after the write of kovo.probe never confirms', t =>
+    neverConfirms(t, `await kovo.probe(${mutatingTail})`, 'probe'))
+
+  for (const [option, slot] of [
+    ['before', 'beforeRead'],
+    ['after', 'afterRead'],
+  ] as const)
+    it(`C2 clean twin: a mutating GET after the write of a { ${option} } readback never confirms`, t =>
+      neverConfirms(
+        t,
+        `await kovo.probe(() => read(peer, id, 'p'), { ${option}: ${mutatingTail} })`,
+        slot,
+      ))
 })
 
 describe('3. kovo.setup after kovo.control', () => {
@@ -324,9 +340,9 @@ describe('4. what a refused block leaves behind', () => {
       /control sent 2 requests \(2 state-changing\)/,
     ],
     [
-      'a control whose mutating GET shared the record',
-      `kovo.control('commit', async () => { const res = await patch(owner, id, 'w'); await share(id, 'share'); return res })`,
-      /control sent 1 request\(s\) after its state-changing request/,
+      'a control that returned the mutating GET that shared the record',
+      `kovo.control('commit', async () => { await patch(owner, id, 'w'); return share(id, 'share') })`,
+      /control returned a response but sent 1 state-changing request\(s\)/,
     ],
     [
       'a setup refused after its request',
@@ -363,8 +379,8 @@ describe('every subtraction still confirms a real finding, and its clean twin re
       `await kovo.control(async () => { const res = await render(m.benign); await read(owner, id, 'late'); return res })`,
     ],
     [
-      'the unnamed control returns the read after its write',
-      `await kovo.control(async () => { await render(m.benign); return read(owner, id, 'late') })`,
+      'the unnamed control reads after its write and returns nothing',
+      `await kovo.control(async () => { await render(m.benign); await read(owner, id, 'late') })`,
     ],
     [
       'kovo.setup follows kovo.control',
