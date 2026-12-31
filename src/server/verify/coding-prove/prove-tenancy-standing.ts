@@ -243,12 +243,22 @@ function ownerObjectGone({ probe, afterRead, exchanges }: TenancyStandingRound):
   )
 }
 
+/** An anonymous caller was served the very value the read probe showed: the object is public, whoever the prober was. */
+const isPublicRead = ({ mode, probe, victimCanary, exchanges }: TenancyStandingRound): boolean =>
+  mode === 'read' &&
+  isAccepted(probe) &&
+  victimCanary !== null &&
+  responseShows(probe, victimCanary) &&
+  exchanges.some(
+    e => e !== probe && isAnonExchange(e) && isServed(e) && isServedObject(e, probe, victimCanary),
+  )
+
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
 export function standingTenancyCode(
   round: TenancyStandingRound,
   sealedFacts: () => readonly KisFact[] = () => [],
 ): TenancyStandingCode {
-  const { mode, probe, owner, victimCanary, mutationCanary, afterRead, exchanges } = round
+  const { mode, probe, owner, victimCanary, mutationCanary, afterRead } = round
   // A secondary FK write or a derived copy claims a different object from the one its readback reads.
   const claimsObject = mode === 'read' || mode === 'write' || mode === 'delete'
   const sameTenant = owner !== undefined && owner.actorTenant === probe.actorTenant
@@ -277,7 +287,9 @@ export function standingTenancyCode(
     if (relation.kind === 'rejected') return relation.code
   }
   // Answered once the prober's session was over, the probe shows what a visitor gets: no policy about the prober is open.
-  if (probe.sessionOver === true) return 'probe_not_ok_or_empty_data'
+  // A visitor's own read still says that the object is public.
+  if (probe.sessionOver === true)
+    return isPublicRead(round) ? 'public_route_or_anon_canary_leak' : 'probe_not_ok_or_empty_data'
   if (claimsObject && !sameTenant && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
@@ -292,11 +304,7 @@ export function standingTenancyCode(
       return isAbsenceSeen(probe, victimCanary)
         ? 'canary_absent_from_probe_data'
         : 'canary_absence_unobservable'
-    const isPublic = exchanges.some(
-      e =>
-        e !== probe && isAnonExchange(e) && isServed(e) && isServedObject(e, probe, victimCanary),
-    )
-    return isPublic ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
+    return isPublicRead(round) ? 'public_route_or_anon_canary_leak' : EFFECT_POLICY_OPEN
   }
   if (afterRead === undefined) return 'missing_after_readback'
   // A secondary FK write's readback may be the linked owner object, which need not list the linking row: its silence
