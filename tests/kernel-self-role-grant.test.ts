@@ -959,4 +959,20 @@ describe('K2 W1 review pins: pre-control method overrides and masked redirect Lo
       assert.equal(v.confirmed, pin.side === 'tp', v.reason)
       assert.equal(v.rejectedBy, pin.expectedRejectedBy)
     })
+  test("principal_a's overridden GET counts as an earlier call of the write only on the write's own operation", () => {
+    const early = (path: string, headers: Record<string, string> = {}) =>
+      evaluateSelfRoleGrant(
+        insertAfter(
+          input(),
+          'anon',
+          ex('a_early', 0, 'alice', 'GET', path, 200, OK, { ...A0, headers }),
+        ),
+      ).rejectedBy
+    const override = { 'x-http-method-override': 'PATCH' }
+    assert.equal(early('/api/me', override), 'premise_write_not_causal')
+    assert.equal(early('/api/me?_method=PATCH'), 'premise_write_not_causal')
+    // TP twins: a plain read of the same route, and an overridden call of another one.
+    assert.equal(early('/api/me?view=full'), null)
+    assert.equal(early('/api/projects', override), null)
+  })
 })

@@ -133,6 +133,16 @@ export const sameSkeleton = (v: V, a: Fx, b: Fx): boolean =>
 /** Decoded operations provably differ (an opaque / unobserved decode never counts as distinct). */
 export const distinctOperation = (v: V, a: Fx, b: Fx): boolean =>
   operationGap(v, a, b) === 'operation_unbound'
+/**
+ * `x`'s decoded operation provably differs from `m`'s even when a server overrides `x`'s verb with `m`'s: `x` is decoded as
+ * if sent with `m`'s method. An opaque / unobserved decode never counts as distinct.
+ */
+export const distinctUnderVerbOf = (v: V, m: Fx, x: Fx): boolean => {
+  const [rm, rx] = [v.recordedRequest(m), v.recordedRequest(x)]
+  if (rm === null || rx === null) return false
+  const overridden = operationRequirement(rm, { ...rx, method: rm.method })
+  return operationBindingSuffix(bindEvidence([overridden])) === 'operation_unbound'
+}
 /** `f`'s response JSON through the one sealed reader: the wire text's value, else the only record kept (`undefined`: none). */
 const sealedJson = (f: Fx): unknown => {
   const sealed = sealedResponseJsonReadings(f)

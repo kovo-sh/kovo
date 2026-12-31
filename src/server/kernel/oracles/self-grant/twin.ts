@@ -23,6 +23,7 @@ import {
   at,
   cred,
   distinctOperation,
+  distinctUnderVerbOf,
   isObj,
   namesAny,
   onlyField,
@@ -225,7 +226,7 @@ export function skeletonControlError(
     x !== m &&
     x.canonicalActor === m.canonicalActor &&
     (((!x.isReadOperation || m.isReadOperation) && !distinctOperation(v, m, x)) ||
-      (verbUnknowable(v, x) && mutationMayHaveCommitted(x) && x.pathTemplate === m.pathTemplate)) &&
+      (verbUnknowable(v, x) && mutationMayHaveCommitted(x) && !distinctUnderVerbOf(v, m, x))) &&
     !v.before(m, x)
   return g.exchanges.some(x => stray(x) || opened(x)) ? 'premise_write_not_causal' : null
 }
