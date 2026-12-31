@@ -139,7 +139,7 @@ describe('a numeric mount', () => {
   const served = ['/en/123/import_leads/', '/en/123/users/', '/en/123/orders/']
 
   it('is a mount in a redirect only where the live paths show it', () => {
-    const mount = observedNumericMountOf(served)
+    const mount = observedNumericMountOf(served, [])
     assert.deepEqual(mount, ['en', '123'])
     const [from, to] = ['/import_leads', '/en/:id/import_leads']
     assert.ok(isMountRedirect(from, to, mount))

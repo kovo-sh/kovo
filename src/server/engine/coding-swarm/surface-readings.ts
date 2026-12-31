@@ -23,6 +23,7 @@ import {
   openOperationsOf,
   openRedirectedOf,
   openServedOf,
+  owingOf,
   untriedWritesOf,
   type AskedProofFamily,
   type OpenOperationRow,
@@ -67,11 +68,9 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
   const served = openServedOf(r.open)
   const redirected = openRedirectedOf(r.open)
   const untried = untriedWritesOf(r.open)
-  const owing = (rows: readonly OpenOperationRow[], family: AskedProofFamily) =>
-    rows.filter(row => row.outstandingProofFamilies.includes(family))
   const untriedCount = (family: AskedProofFamily): number =>
     untried.filter(row => row.untriedProofFamilies.includes(family)).length
-  const access = owing(served, 'authz')
+  const access = owingOf(served, 'authz')
   const writes = access.filter(row => isStateChangingMethod(row.method)).length
   return {
     untriedWritesCount: untriedCount('authz'),
@@ -79,13 +78,13 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
     unsentSourceReadsCount: r.unsentSourceReads.length,
     unsettledWritesCount: writes,
     unprovedReadsCount: access.length - writes,
-    unprovedRedirectsCount: owing(redirected, 'authz').length,
-    unprovedInputExecutionCount: owing(openActedOf(r.open), 'input_execution').length,
+    unprovedRedirectsCount: owingOf(redirected, 'authz').length,
+    unprovedInputExecutionCount: owingOf(openActedOf(r.open), 'input_execution').length,
     // An open redirect answers `3xx` and never `2xx`: the `Location` is the header to prove.
-    unprovedHeaderContractCount: owing([...served, ...redirected], 'header_contract').length,
+    unprovedHeaderContractCount: owingOf([...served, ...redirected], 'header_contract').length,
     // Asked on the answer that issued the credential alone, so every row that owes one was answered.
-    unprovedCrossSiteCount: owing(r.open, 'cross_site').length,
-    unprovedProtocolStateCount: owing(r.open, 'protocol_state').length,
+    unprovedCrossSiteCount: owingOf(r.open, 'cross_site').length,
+    unprovedProtocolStateCount: owingOf(r.open, 'protocol_state').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
@@ -143,7 +142,7 @@ export function surfaceCoverageOf({
   sourceReads,
 }: SurfaceReading): SurfaceCoverage {
   const { operations, mounts, declaredSpecOps, unanchoredSiblingFiles } = snapshot
-  const { unsentMutating, getOnlyPaths, unsentAllowed } = siblings
+  const { unsentMutating, unsentSourceReads, getOnlyPaths, unsentAllowed } = siblings
   const declaredNamesOf = declaredNamesReader(operations)
   return {
     operations: operations.map(o => ({
@@ -159,6 +158,7 @@ export function surfaceCoverageOf({
     mounts,
     open_operations: openOperationsOf(operations, mounts, params, personas),
     unsent_mutating_ops: unsentMutating,
+    unsent_source_reads: unsentSourceReads,
     get_only_paths: getOnlyPaths,
     unsent_allowed_methods: unsentAllowed,
     declared_spec_ops: declaredSpecOps + unplaced.length,

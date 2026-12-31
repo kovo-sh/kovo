@@ -356,6 +356,11 @@ class OriginQuiesceBarrier {
     return this.holdDeadlineMs(leaseToken)
   }
 
+  /** Read-only: whether a hop may still enter with `leaseToken` (neither released nor revoked). */
+  hasLiveLease(leaseToken: string): boolean {
+    return this.#leases.get(leaseToken)?.state === 'open'
+  }
+
   snapshotLease(leaseToken: string): OriginQuiesceLeaseSnapshot {
     return this.#snapshot(this.#requireLease(leaseToken))
   }

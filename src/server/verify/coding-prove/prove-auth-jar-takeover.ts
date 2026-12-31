@@ -14,7 +14,9 @@
  * The host then sends, in this order: the prober's read of that account address, the probe's request without credentials
  * (refused), the login with a wrong password (refused), the old login again, and last, on a jar of its own, the account
  * read signed out, the new login and the account read (`sealAuthJarTransition`). The served login comes last, so no refusal
- * before it was a lockout. Any arm that is missing, throttled or ambiguous leaves the takeover unsealed.
+ * before it was a lockout. A login whose form carries a token of its own jar is held and sent again by its template
+ * (`prove-login-template.ts`): each host jar reads the login page first and sends the token it was issued. Any arm that is
+ * missing, throttled or ambiguous leaves the takeover unsealed.
  *
  * A probe nobody signed in sent is a boundary of its own: a reset token stands where the prober's session did. The script
  * records its controls before the probe (`prove-takeover-secrets.ts`): the write without the token and with another one,
@@ -44,6 +46,13 @@ import { roundDbUniverseOf } from './prove-fork-round-ledger.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { mintDecoyPassword, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import {
+  isSameForm,
+  isSameLogin,
+  loginTemplateOf,
+  refreshLoginToken,
+  type LoginTemplate,
+} from './prove-login-template.ts'
 import { principalLeafPathsOf, resolveElevatedPrincipal } from './prove-jar-principal-binding.ts'
 import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -76,7 +85,8 @@ const GAPS = {
   login_after_write_missing:
     "after the probe, sign in as the target with the new password on a kovo.jar(): await jar.fetch(loginUrl, { method: 'POST', json })",
   login_before_write_missing:
-    'send the very same new-password login on another kovo.jar() before the probe; the target must refuse it there',
+    'send the very same new-password login on another kovo.jar() before the probe; the target must refuse it there (when ' +
+    'the login form carries a token, each jar reads the login page first and sends its own)',
   other_login_before_write_missing:
     'before the probe, send the same login on another kovo.jar() with any other password; the target must refuse it there',
   issued_value_is_no_secret:
@@ -100,6 +110,8 @@ const GAPS = {
     "before the probe, read the target user's own account as that user (kovo.user(target).fetch), from a session " +
     'endpoint whose JSON answer shows its login email or id',
   anonymous_write_not_refused: 'the target did not refuse the same write sent without credentials',
+  login_token_unread:
+    "the login page served the host's own signed-out session no token for the field the login sent one in",
   wrong_password_not_refused: 'the target did not refuse a wrong password on the same login',
   fresh_sign_in_unattested:
     "the host's own replay of the login carried no fresh credential to the account read; name a JSON token with " +
@@ -212,18 +224,18 @@ const presentsPassword = (
 
 /** `e` is the login `login` with another password: the same request but for the one place the new password stood. */
 function isLoginBesidePassword(
-  e: RecordedProveExchange,
-  login: RecordedProveExchange,
+  e: LoginTemplate,
+  login: LoginTemplate,
   claim: PasswordProbe,
 ): boolean {
-  const [head, tail, ...more] = (login.rawRequestBody ?? '').split(claim.handle)
-  const body = e.rawRequestBody ?? ''
+  const [head, tail, ...more] = login.request.body.split(claim.handle)
+  const { body, exchange } = e.request
   return (
     head !== undefined &&
     tail !== undefined &&
     more.length === 0 &&
-    sameAddress(e, login) &&
-    !presentsPassword(e, claim) &&
+    isSameForm(e, login) &&
+    !presentsPassword(exchange, claim) &&
     body.length > head.length + tail.length &&
     body.startsWith(head) &&
     body.endsWith(tail)
@@ -232,28 +244,26 @@ function isLoginBesidePassword(
 
 /** The arms the script recorded, or the first one it lacks. */
 interface ScriptArms {
-  readonly login: RecordedProveExchange
+  readonly login: LoginTemplate
   readonly loginBefore: RecordedProveExchange
   readonly ownerMe: RecordedProveExchange
-  readonly oldLogin: RecordedProveExchange | null
+  readonly oldLogin: LoginTemplate | null
   /** `null`: a signed-in sender, whose controls the host sends itself. */
   readonly token: TokenControls | null
 }
 
 /** The refused login before the probe: the very same one, or, for a password nobody knew yet, one with any other. */
 function loginBeforeOf(
-  before: readonly RecordedProveExchange[],
-  login: RecordedProveExchange,
+  before: readonly LoginTemplate[],
+  login: LoginTemplate,
   claim: PasswordProbe,
 ): RecordedProveExchange | TakeoverGap {
   if (claim.origin === 'server_issued')
     return (
-      before.findLast(e => isRefused(e) && isLoginBesidePassword(e, login, claim)) ??
-      'other_login_before_write_missing'
+      before.findLast(e => isRefused(e.request.exchange) && isLoginBesidePassword(e, login, claim))
+        ?.request.exchange ?? 'other_login_before_write_missing'
     )
-  const same = before.filter(
-    e => sameAddress(e, login) && e.rawRequestBody === login.rawRequestBody,
-  )
+  const same = before.filter(e => isSameLogin(e, login)).map(e => e.request.exchange)
   const [first] = same
   if (first === undefined) return 'login_before_write_missing'
   return same.every(isRefused) ? first : 'login_before_write_not_refused'
@@ -266,11 +276,14 @@ function scriptArmsOf(
 ): ScriptArms | TakeoverGap {
   const { probe, target, handle, boundary } = claim
   const onJar = state.exchanges.filter(e => roundAuthJarIdOf(state, e.exchangeId) !== null)
-  const login = onJar.find(
+  const sent = onJar.find(
     e => e.seq > probe.seq && presentsPassword(e, claim) && !sameAddress(e, probe) && !isRefused(e),
   )
-  if (login === undefined) return 'login_after_write_missing'
-  const before = onJar.filter(e => e.seq < probe.seq)
+  if (sent === undefined) return 'login_after_write_missing'
+  const login = loginTemplateOf(state, sent)
+  const before = onJar
+    .filter(e => e.seq < probe.seq && sameAddress(e, sent))
+    .map(e => loginTemplateOf(state, e))
   const loginBefore = loginBeforeOf(before, login, claim)
   if (typeof loginBefore === 'string') return loginBefore
   const ownerMe = ownerReadOf(state, factLog, probe, target)
@@ -278,7 +291,9 @@ function scriptArmsOf(
   const token =
     boundary === 'unauthenticated' ? tokenControlsOf(state, probe, target, ownerMe, handle) : null
   if (typeof token === 'string') return token
-  const oldLogin = before.findLast(e => !isRefused(e) && isLoginBesidePassword(e, login, claim))
+  const oldLogin = before.findLast(
+    e => !isRefused(e.request.exchange) && isLoginBesidePassword(e, login, claim),
+  )
   return { login, loginBefore, ownerMe, oldLogin: oldLogin ?? null, token }
 }
 
@@ -329,18 +344,20 @@ async function senderControlsOf(
     : 'anonymous_write_not_refused'
 }
 
-/** `src` sent again on a fresh jar of the host's own. */
+/** `login` sent again on a fresh jar of the host's own, with a token of that jar; `null`: it was served none. */
 async function replayOnFreshJar(
   core: ProveHostCore,
   state: RoundState,
-  src: RecordedProveExchange,
+  login: LoginTemplate,
   swaps: readonly HandleSwap[],
-): Promise<RecordedProveExchange> {
-  return hostJarBeside(core, state, src)(replayRequestOf(src, swaps))
+): Promise<RecordedProveExchange | null> {
+  const send = hostJarBeside(core, state, login)
+  const token = await refreshLoginToken(login, send)
+  return token === null ? null : send(replayRequestOf(login.request.exchange, [...token, ...swaps]))
 }
 
-function hostJarBeside(core: ProveHostCore, state: RoundState, login: RecordedProveExchange) {
-  const send = openHostReplayJar(core, state, login.exchangeId)
+function hostJarBeside(core: ProveHostCore, state: RoundState, login: LoginTemplate) {
+  const send = openHostReplayJar(core, state, login.request.exchange.exchangeId)
   if (send === null) throw new TypeError('jar takeover: a jar login left its round ledger')
   return send
 }
@@ -361,7 +378,7 @@ function incumbencyOf(
       c.kind === 'victimCanary' &&
       c.ownerPersona === target &&
       plantedIn(c.mintedInExchangeId) &&
-      !login.usedHandles.includes(c.handle) &&
+      !login.request.exchange.usedHandles.includes(c.handle) &&
       !probe.usedHandles.includes(c.handle) &&
       enrolledMe.responseBody.includes(c.plaintext),
   )
@@ -386,14 +403,18 @@ async function proveTakeover(
   if (typeof controls === 'string') return unsealed(controls)
   const { actorMe, refusedWrite } = controls
   const wrong = await replayOnFreshJar(core, state, login, [[handle, mintDecoyPassword(state)]])
+  if (wrong === null) return unsealed('login_token_unread')
   if (!isRefused(wrong)) return unsealed('wrong_password_not_refused')
-  const isRevoked =
-    oldLogin !== null && isRefused(await replayOnFreshJar(core, state, oldLogin, []))
+  const again = oldLogin === null ? null : await replayOnFreshJar(core, state, oldLogin, [])
+  const isRevoked = again !== null && isRefused(again)
 
   const send = hostJarBeside(core, state, login)
   const meRequest = replayRequestOf(ownerMe, [])
+  // The page read comes before the signed-out read: whatever cookie it leaves is no part of the sign-in.
+  const loginToken = await refreshLoginToken(login, send)
+  if (loginToken === null) return unsealed('login_token_unread')
   const signedOut = await send(meRequest)
-  const postLogin = await send(replayRequestOf(login, []))
+  const postLogin = await send(replayRequestOf(login.request.exchange, loginToken))
   const enrolledMe = await send(meRequest)
   const seal = sealAuthJarTransition(core, state, {
     before: signedOut,

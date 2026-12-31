@@ -22,7 +22,8 @@ import {
 
 const APP = 'http://app-a.test'
 const OTHER_APP = 'http://app-b.test'
-const [READ, WRITE] = ['GET /dav/*path', 'POST /files/*path']
+/** As the ledger keys them, whatever the source calls the parameter. */
+const [READ, WRITE] = ['GET /dav/*', 'POST /files/*']
 
 const splitOp = (op: string) => {
   const [method, path] = op.split(' ') as [string, string]
@@ -77,7 +78,7 @@ function appDeclaring(...ops: string[]) {
 
 describe('a declared catch-all nobody sent', () => {
   it('leaves both lists once a concrete path beneath it is served or refused; the ledger keeps it', () => {
-    const app = appDeclaring(READ, WRITE)
+    const app = appDeclaring('GET /dav/*path', 'POST /files/[...path]')
     assert.deepEqual(app.listed(), { open: [READ, WRITE], unsent: [WRITE, READ] })
     app.send('GET /dav/a/b.txt', 200)
     app.send('POST /files/doc/1', 403)
@@ -143,27 +144,27 @@ describe('a declared catch-all nobody sent', () => {
   })
 
   it('stays when a more specific declared route is what answered', () => {
-    const app = appDeclaring('GET /files/*path', 'GET /files/health', 'GET /files/private/*rest')
+    const app = appDeclaring('GET /files/*', 'GET /files/health', 'GET /files/private/*')
     app.send('GET /files/health', 200)
     app.send('GET /files/private/a', 200)
-    assert.equal(app.isListed('GET /files/*path'), true)
-    assert.equal(app.isListed('GET /files/private/*rest'), false)
+    assert.equal(app.isListed('GET /files/*'), true)
+    assert.equal(app.isListed('GET /files/private/*'), false)
     app.send('GET /files/a', 200)
-    assert.equal(app.isListed('GET /files/*path'), false)
+    assert.equal(app.isListed('GET /files/*'), false)
   })
 
   it('stays when the path is another declared route below a mount', () => {
-    const app = appDeclaring('GET /api/*path', 'GET /users')
+    const app = appDeclaring('GET /api/*', 'GET /users')
     app.send('GET /api/users', 200)
-    assert.equal(app.isListed('GET /api/*path'), true)
+    assert.equal(app.isListed('GET /api/*'), true)
     app.send('GET /api/proxy/x', 200)
-    assert.equal(app.isListed('GET /api/*path'), false)
+    assert.equal(app.isListed('GET /api/*'), false)
   })
 
   it('stays when it takes the whole site', () => {
-    const app = appDeclaring('GET /*path')
+    const app = appDeclaring('GET /*')
     app.send('GET /dav/a', 200)
-    assert.equal(app.isListed('GET /*path'), true)
+    assert.equal(app.isListed('GET /*'), true)
   })
 
   it('keeps its own row once a request or a proof named it as spelled', () => {

@@ -9,7 +9,9 @@
  * query / body unchanged. A factor header is never a principal credential (the
  * kernel's exact forwarding vocabulary plus the names the broker attested on either arm's wire, no name stems) nor an
  * anti-forgery / request-shaping header (`core/http/credential-headers.ts`). Either carrier is a factor only when the
- * target's own refusal challenges for it by name ({@link refusalChallengesCarrier}): a refused tenant selector
+ * target itself shows it ({@link FactorAttestation}): its refusal challenges for the carrier by name
+ * ({@link refusalChallengesCarrier}), or it accepts the persona's valid code there and refused a wrong one
+ * ({@link hostCodesContrast}). A refused tenant selector
  * (`X-Team-Id`, `{"teamId":"t-999"}`) is the same request shape, so a carrier name alone proves no factor gate. A refusal of any other request (malformed body, a
  * dropped probe field, an added conditional header) is not a factor refusal, so attestation fails closed.
  */
@@ -48,7 +50,10 @@ export const STEP_UP_FACTOR_TWIN_GAP =
   'probe omits (a named JSON / form body field outside any array, or a new query parameter) or one non-credential ' +
   'factor header the probe omits or sends empty. Either one counts only when the wrongFactor refusal itself challenges ' +
   'for it with a response header of the same name (`X-OTP: required` for header X-OTP, `otp: required` for field otp) ' +
-  'that is no echo of the sent value and that the probe response does not carry; a refused selector field (a team or ' +
+  'that is no echo of the sent value and that the probe response does not carry, or (session_elevation only) when the ' +
+  "host's own codes tell it apart: send kovo.mint('stepUpFactor', { persona, decoy: true }) as the wrongFactor code " +
+  'and, after afterRead, repeat beforeRead > probe > afterRead on a new kovo.jar() with the valid ' +
+  "kovo.mint('stepUpFactor', { persona }) code in that field, sent nowhere else; a refused selector field (a team or " +
   'tenant id) is not a factor, and a refusal of any other request (malformed body, missing or ' +
   'retyped field, added array element, added auth / CSRF / conditional header) never attests the factor'
 
@@ -295,52 +300,112 @@ type StepUpFactorTwin =
 
 const UNATTESTED: StepUpFactorTwin = Object.freeze({ kind: 'unattested' })
 
+/** The codes the host put on the wire for one persona's enrolled factor, by validity (never script values). */
+export interface HostFactorCodes {
+  readonly decoy: ReadonlySet<string>
+  readonly derived: ReadonlySet<string>
+}
+
+/**
+ * What shows that the added carrier is a factor gate:
+ *  - `named_challenge`: the refusal of `wrong` names the carrier in a response header;
+ *  - `host_code_contrast`: `wrong` sent a host-drawn wrong code there, and `valid`, the same request with the persona's
+ *    valid code there, was accepted. The caller proves the acceptance, and that `valid` was sent after the probe.
+ */
+export type FactorAttestation =
+  | { readonly kind: 'named_challenge' }
+  | {
+      readonly kind: 'host_code_contrast'
+      readonly valid: FactInput
+      readonly codes: HostFactorCodes
+    }
+
+const NAMED_CHALLENGE: FactorAttestation = Object.freeze({ kind: 'named_challenge' })
+
+/** The one carrier an arm adds to the probe's request, and the value it sends there. */
+type AddedCarrier = {
+  readonly name: string
+  readonly presented: string
+  readonly twin: AttestedStepUpFactorTwin
+}
+
+/**
+ * Whether the wrong code and the valid code of one factor rode the same carrier. Both are random codes of one format, so
+ * a selector (a team or tenant id) cannot refuse the one and accept the other.
+ */
+function hostCodesContrast(
+  wrong: AddedCarrier,
+  probe: Fact,
+  { valid, codes }: Extract<FactorAttestation, { readonly kind: 'host_code_contrast' }>,
+): boolean {
+  if (!hasRecordedRequestPlane(valid)) return false
+  const accepted = addedCarrierOf(valid, probe)
+  return (
+    accepted !== null &&
+    accepted.name === wrong.name &&
+    JSON.stringify(accepted.twin) === JSON.stringify(wrong.twin) &&
+    codes.decoy.has(wrong.presented) &&
+    codes.derived.has(accepted.presented)
+  )
+}
+
 /**
  * {@link StepUpFactorTwin} of `wrong` against `probe`: attested iff the wire shows `wrong` presented a factor that
  * `probe` omitted, and that is their only difference.
  */
-export function stepUpFactorTwinOf(wrong: FactInput, probe: FactInput): StepUpFactorTwin {
+export function stepUpFactorTwinOf(
+  wrong: FactInput,
+  probe: FactInput,
+  attestation: FactorAttestation = NAMED_CHALLENGE,
+): StepUpFactorTwin {
   // systemic-7f3a7c1298: an unrecorded request header plane never attests a factor twin.
   if (!hasRecordedRequestPlane(wrong) || !hasRecordedRequestPlane(probe)) return UNATTESTED
-  if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return UNATTESTED
-  if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return UNATTESTED
+  const carrier = addedCarrierOf(wrong, probe)
+  if (carrier === null) return UNATTESTED
+  switch (attestation.kind) {
+    case 'named_challenge':
+      return refusalChallengesCarrier(wrong, probe, carrier) ? carrier.twin : UNATTESTED
+    case 'host_code_contrast':
+      return hostCodesContrast(carrier, probe, attestation) ? carrier.twin : UNATTESTED
+    default:
+      return assertNever(attestation, 'factor attestation')
+  }
+}
+
+/** The one factor-capable carrier `wrong` adds to `probe`'s otherwise unchanged request; `null` = any other difference. */
+function addedCarrierOf(wrong: Fact, probe: Fact): AddedCarrier | null {
+  if (wrong.method.toUpperCase() !== probe.method.toUpperCase()) return null
+  if (splitPathAndQuery(wrong)[0] !== splitPathAndQuery(probe)[0]) return null
   const presented = presentedHeaders(wrong, probe)
-  if (presented === null || presented.length > 1) return UNATTESTED
+  if (presented === null || presented.length > 1) return null
   const [wh, ph] = [headerNames(wrong), headerNames(probe)]
   const added = [...wh].filter(k => !ph.has(k))
-  if (added.some(k => !presented.includes(k))) return UNATTESTED
+  if (added.some(k => !presented.includes(k))) return null
   const bodied = [wrong, probe].every(f => (f.rawRequestBody ?? '') !== '')
   if (
     bodied &&
     requestMediaTypeOf(wrong.requestHeaders) !== requestMediaTypeOf(probe.requestHeaders)
   )
-    return UNATTESTED
+    return null
   const [w, p] = [carrierLeaves(wrong), carrierLeaves(probe)]
-  if (!w || !p) return UNATTESTED
+  if (!w || !p) return null
   for (const [k, v] of p)
-    if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return UNATTESTED
+    if (!w.has(k) || JSON.stringify(w.get(k)) !== JSON.stringify(v)) return null
   const factor = [...w].filter(([k]) => !p.has(k))
   const [header] = presented
   const values = header !== undefined ? [headerValue(wrong, header)] : factor.map(([, v]) => v)
-  if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return UNATTESTED
-  if (header !== undefined)
-    return factor.length === 0 &&
-      isFactorCarrierHeader(header, wrong, probe) &&
-      refusalChallengesCarrier(wrong, probe, {
-        name: header,
-        presented: headerValue(wrong, header),
-      })
-      ? { kind: 'header', name: header }
-      : UNATTESTED
-  return factor.length === 1 &&
-    factor.every(
-      ([k, v]) =>
-        isFactorValue(v) &&
-        isAddedFieldLeaf(k, p) &&
-        refusalChallengesCarrier(wrong, probe, { name: addedFieldName(k), presented: String(v) }),
-    )
-    ? { kind: 'field', bodyPointer: addedFieldPointer(factor[0]![0]) }
-    : UNATTESTED
+  if (values.some(v => probePresentsResidualFactor(wrong, probe, p, v))) return null
+  if (header !== undefined) {
+    if (factor.length > 0 || !isFactorCarrierHeader(header, wrong, probe)) return null
+    const twin = { kind: 'header', name: header } as const
+    return { name: header, presented: headerValue(wrong, header), twin }
+  }
+  const [leaf, ...others] = factor
+  if (leaf === undefined || others.length > 0) return null
+  const [path, value] = leaf
+  if (!isFactorValue(value) || !isAddedFieldLeaf(path, p)) return null
+  const twin = { kind: 'field', bodyPointer: addedFieldPointer(path) } as const
+  return { name: addedFieldName(path), presented: String(value), twin }
 }
 
 /** A wire-attested factor twin (a `field` or one `header` carrier). */

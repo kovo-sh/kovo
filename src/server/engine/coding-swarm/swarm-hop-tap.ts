@@ -9,10 +9,11 @@
  *   - An explore hop waits for its round (`RoutePriorIndex`), so a round's own sends never read as its `prior`.
  */
 import {
-  graphqlRequestByOutline,
+  graphqlDecodeOf,
   graphqlSlotResultsOf,
   isGraphqlResult,
 } from '../../boundary/browser/wire-frame-operation.ts'
+import { recordedRequestBody } from '../../boundary/transport/broker-wire-body.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type {
   ExplorePriorRow,
@@ -23,11 +24,10 @@ import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
 import { readGraphqlOpId } from '../../protocol/graphql-op-id.ts'
 import {
   decodeProtocolRequest,
-  inspectGraphqlRequestSlots,
   type GraphqlSlotInfo,
+  type ProtocolRequestInput,
 } from '../../protocol/operation-ir.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
-import { OVERSIZED_OP_ID } from '../../protocol/operation-key-serializer.ts'
 import { classifyErrorObject, isRecord } from '../../protocol/wire-error.ts'
 import {
   declarableFormPairsOf,
@@ -364,36 +364,43 @@ function ranAndFailed(result: Readonly<Record<string, unknown>>): ReadonlySet<un
   return new Set(failed)
 }
 
+/** Frames a tapped multipart body as the broker records it; the wire's own boundary never reaches the tap. */
+const HOP_MULTIPART_BOUNDARY = '----KovoHopTapPart'
+
+/** The request plane the fact log stamps an operation from, multipart parts framed. */
+function recordedRequestOf({ req }: AnsweredHop, url: URL): ProtocolRequestInput {
+  const headers =
+    req.multipartParts === undefined || req.multipartParts.length === 0
+      ? (req.headers ?? {})
+      : {
+          ...Object.fromEntries(
+            Object.entries(req.headers ?? {}).filter(
+              ([name]) => name.trim().toLowerCase() !== 'content-type',
+            ),
+          ),
+          'content-type': `multipart/form-data; boundary=${HOP_MULTIPART_BOUNDARY}`,
+        }
+  const body = recordedRequestBody(req, headers)
+  return {
+    origin: url.origin,
+    method: req.method,
+    path: `${url.pathname}${url.search}`,
+    headers,
+    ...(body === undefined ? {} : { body }),
+  }
+}
+
 function graphqlHopOf(
   h: AnsweredHop,
   url: URL,
   stampedKey: string | null,
   mints: readonly string[],
 ): { readonly protocolOp: string; readonly graphqlEnvelope: GraphqlResponseEnvelopeFact } {
-  const { req } = h
-  const request = {
-    origin: url.origin,
-    method: req.method,
-    path: `${url.pathname}${url.search}`,
-    headers: req.headers ?? {},
-    ...(req.body === undefined ? {} : { body: req.body }),
-  }
-  const stampedOp = hostFreeOf(splitOperationSuffix(stampedKey).opId, mints)
-  const { kind } = readGraphqlOpId(stampedOp)
-  let slots: readonly GraphqlSlotInfo[] | null =
-    kind === 'single' || kind === 'batch' ? inspectGraphqlRequestSlots(request) : null
-  let protocolOp = stampedOp
-  const mayBeOversized = stampedKey === null || stampedKey.endsWith(`#${OVERSIZED_OP_ID}`)
-  if (
-    slots?.some(s => s.truncated) ||
-    (mayBeOversized && (req.body != null || url.search !== ''))
-  ) {
-    const outlined = graphqlRequestByOutline(request, decodeProtocolRequest(request))
-    if (outlined !== null) {
-      protocolOp = hostFreeOf(outlined.decoded.opId, mints)
-      slots = outlined.slots
-    }
-  }
+  const request = recordedRequestOf(h, url)
+  const read = graphqlDecodeOf(request, decodeProtocolRequest(request))
+  const opId = read.kind === 'outlined' ? read.decoded.opId : splitOperationSuffix(stampedKey).opId
+  const protocolOp = hostFreeOf(opId, mints)
+  const slots = read.kind === 'not_graphql' ? null : read.slots
   const envelope = slotEnvelopeOf(h.responseBody, protocolOp, slots)
   return {
     protocolOp,

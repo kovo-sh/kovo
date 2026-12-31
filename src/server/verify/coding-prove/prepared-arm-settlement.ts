@@ -4,6 +4,9 @@
  * readies the arm's evidence, then its custody builder (`projector/builders/<name>.ts`) reads that evidence and one
  * finished transcript, sealed after the last of those sends (`prove-round-envelope.ts`), and can neither send nor wait.
  * A preparation may instead hand the round to the terminal arm ({@link settleTerminalArm}).
+ *
+ * Between the two, a round whose made-up twin got no usable answer ends unjudged ({@link unobservedMadeUpTwinRejection}):
+ * before the builder, which releases the preparation's held kernel verdicts to storage.
  */
 import type { SettlementArm } from './choreography/arm-plan.ts'
 import type { RoleOverlay } from './choreography/universal-set.ts'
@@ -19,18 +22,56 @@ import {
 } from './oracles/generated-oracle-settlements.ts'
 import { prepareTerminalRound } from './preparations/terminal.ts'
 import { settle as settleTerminal } from './projector/builders/terminal.ts'
+import { publicServeBearingOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
-import type { RoundExecutionResult } from './prove-round-state.ts'
+import { inferPathTemplate, type RoundExecutionResult } from './prove-round-state.ts'
+import { rejectedSettlement } from './prove-terminal-evidence.ts'
+
+type ClaimRoute = ReturnType<typeof resolveOracleRoute>
+
+/** Whether a page open to any cookie would refute the claim. */
+const publicServeRefutes = (oracle: string, route: ClaimRoute): boolean =>
+  route === null
+    ? publicServeBearingOf(oracle) === 'refutes'
+    : route.spec.effectPlane === 'state' &&
+      publicServeBearingOf(route.spec.sealedAs ?? route.canonical) === 'refutes'
+
+/**
+ * The unjudged end of a claim a public page would refute, when the host asked for the page with made-up credentials and
+ * got no usable answer: nobody knows whether any cookie opens it. `null`: nothing is missing, so the arm settles.
+ */
+function unobservedMadeUpTwinRejection(
+  { state, input }: ProjectorSettlementContext,
+  route: ClaimRoute,
+): RoundExecutionResult | null {
+  if (!publicServeRefutes(input.oracle, route)) return null
+  for (const twin of state.choreography.madeUpTwins.values()) {
+    if (twin.kind === 'settled') continue
+    const hint =
+      `the host re-sent the probed read ${twin.probeExchangeId} with made-up credentials and got no usable answer ` +
+      `(${twin.reason}), so the page may be open to any cookie: the claim is unjudged, prove it again once the target answers`
+    return rejectedSettlement(inferPathTemplate(input, state), 'refuter_unsent', hint, input.oracle)
+  }
+  return null
+}
 
 /**
  * Prepare and settle a terminal round: an unrouted oracle's, or one its own arm does not judge. The sealed transcript is
  * judged under `roles` (a v8 candidate's kernel role slots; the round's own exchanges stay as recorded).
  */
-export async function settleTerminalArm(
+export const settleTerminalArm = (
   ctx: ProjectorSettlementContext,
   roles: RoleOverlay,
+): Promise<RoundExecutionResult> => runTerminal(ctx, roles, null)
+
+async function runTerminal(
+  ctx: ProjectorSettlementContext,
+  roles: RoleOverlay,
+  route: ClaimRoute,
 ): Promise<RoundExecutionResult> {
   const prepared = await prepareTerminalRound(ctx)
+  const unjudged = unobservedMadeUpTwinRejection(ctx, route)
+  if (unjudged !== null) return unjudged
   const sealed = sealRoundEnvelope(ctx.core, ctx.state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settleTerminal({ ...ctx, prepared, envelope })
@@ -48,9 +89,12 @@ async function runLifecycle<E>(
   roles: RoleOverlay,
 ): Promise<RoundExecutionResult> {
   const { core, state } = ctx
+  const route = resolveOracleRoute(ctx.plan.route.canonical)
   const prepared = await prepare(ctx)
   if (prepared.kind === 'terminal')
-    return settleTerminalArm({ core, state, input: prepared.armed.input }, roles)
+    return runTerminal({ core, state, input: prepared.armed.input }, roles, route)
+  const unjudged = unobservedMadeUpTwinRejection(ctx, route)
+  if (unjudged !== null) return unjudged
   const sealed = sealRoundEnvelope(core, state)
   const envelope = { ...sealed, exchanges: roles(sealed.exchanges) }
   return settle({ ...ctx, prepared: prepared.evidence, envelope })

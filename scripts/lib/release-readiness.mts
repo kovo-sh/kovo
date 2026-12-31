@@ -14,7 +14,7 @@
  *
  * The record `<gate state>/release-readiness.json` is written by the standing consumer's one watcher
  * (`startReleaseReadinessWatch`). Every change of the answer writes the ledger (a landing ledgers its range review or
- * skip, a review its verdict, a P0 its close) or the coordinator's backlog beside it (a P0 filed or done there). So the
+ * skip, a review its verdict, a P0 its close) or the coordinator's backlog beside it (a P0 filed, done or its defect said there). So the
  * watch on these two files sees them all, with no timer, and its child process costs a landing nothing. `merge-queue-daemon.mjs --status` prints the record.
  *
  *   node scripts/lib/release-readiness.mts [--json] [--root <repo>] [--state-dir <dir>]   evaluate now, write nothing
@@ -48,7 +48,7 @@ const STALE_MS = 24 * 60 * 60_000
 /** One reason the tip cannot be released now. */
 export type ReleaseBlocker =
   | { readonly kind: 'post_merge_p0'; readonly id: string }
-  /** A P0 only the coordinator's backlog names. */
+  /** A P0 only the coordinator's backlog names; a `recall` row blocks unless it says `missed_finding`. */
   | { readonly kind: 'backlog_p0'; readonly id: string }
   | { readonly kind: 'review_error'; readonly id: string }
   | { readonly kind: 'review_pending'; readonly id: string }

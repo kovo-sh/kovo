@@ -71,10 +71,12 @@ test('one engine run delivers the live route count and the file holding the path
   })
   const texts = transcript.map(m => String(m.content ?? ''))
   const progress = texts.find(c => c.startsWith('[host progress]')) ?? ''
+  const [footer, ...facts] = progress.split('\n')
   assert.match(
-    progress,
+    footer!,
     / max_children=0 .* live_routes=4 .* route_coverage=\S*route-coverage\.json$/,
   )
+  assert.deepEqual(facts, ['[host facts] unsent_mutating_ops=1 [POST /ctx/api/items/:id/share]'])
   const coverage = texts.find(c => c.includes('"operations": ['))
   assert.ok(coverage, 'the file the footer names reads back')
   assert.match(coverage, /"liveExemplar": "\/ctx\/api\/items\/7"/)

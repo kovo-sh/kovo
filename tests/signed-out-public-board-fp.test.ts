@@ -32,6 +32,7 @@ import {
   assertServedSignedOut,
   RUN_KINDS,
 } from './helpers/public-board-refusals.ts'
+import { PERIODIC } from './helpers/refresh-trigger.ts'
 
 interface Case {
   readonly name: string
@@ -202,6 +203,150 @@ describe('a session that ended is nobody, however the host learns of it', () => 
         assert.equal(out.reasonCode, 'effect_policy_open', why(out))
       })
     }
+})
+
+/** `script` with `line` right after its last board read. */
+const afterBoard = (script: string, line: string): string => {
+  const at = script.lastIndexOf(`('/board'`)
+  const end = script.indexOf('\n', at)
+  return end < 0 ? `${script}\n${line}` : `${script.slice(0, end)}\n${line}${script.slice(end)}`
+}
+/** `script` up to its last board read: the account is refused nothing afterwards. */
+const untilBoard = (script: string): string =>
+  script.slice(0, script.indexOf('\n', script.lastIndexOf(`('/board'`)))
+const asPost = (script: string): string =>
+  script.replace(`('/board')`, `('/board', { method: 'POST', json: {} })`)
+const NO_CHECK = { check: 'none', mints: false } as const
+/** Bob reads a page that shows the note to anybody. */
+const LOBBY = `await kovo.user(b.id).fetch('/lobby')`
+
+describe('a page open to all, read beside the board by an account without a check page', () => {
+  for (const refuse of [403, 404] as const)
+    for (const { name, run } of RUN_KINDS.slice(0, 2))
+      it(`clean twin: it never clears the public board read before it, refused with ${refuse} (${name})`, async t => {
+        // The note has left the board by the time the round's own control asks for it, so that one does not object.
+        const gone = { drifts: true, ends: 'after_refusal' } as const
+        const app = boardApp({ ...FIXED, refuse, board: 'public', ...gone })
+        const script = afterBoard(run.script, LOBBY)
+        await assertNoFinding(await rig(t, app, 'none', NO_CHECK), { ...run, script })
+        assertServedSignedOut(app)
+        assert.ok(app.wire.some(w => w.line === 'GET /lobby' && w.user === null))
+      })
+  // The app answers a stranger otherwise than a member, so the refused record itself shows the session alive.
+  for (const [name, change] of [
+    ['a read', (script: string) => script],
+    ['an action', asPost],
+  ] as const)
+    it(`TP twin: ${name} of the members' board by a living session stays confirmed`, async t => {
+      const app = boardApp({ ...FIXED, refuse: 401, denies: 404, board: 'members', ends: 'never' })
+      const [run] = RUNS
+      const rt = await rig(t, app, 'none', NO_CHECK)
+      const script = afterBoard(change(run.script), LOBBY)
+      const out = await rt.kernel.runProofScript({ ...run, script })
+      assert.equal(out.confirmed, true, why(out))
+    })
+  it("TP twin: the members' board is the last page read, and the app has one refusal for everybody", async t => {
+    const app = boardApp({ ...FIXED, refuse: 404, denies: 404, board: 'members', ends: 'never' })
+    const [run] = RUNS
+    const rt = await rig(t, app, 'none', NO_CHECK)
+    const script = run.script.replace(`await kovo.probe(`, `${LOBBY}\nawait kovo.probe(`)
+    const out = await rt.kernel.runProofScript({ ...run, script })
+    assert.equal(out.confirmed, true, why(out))
+  })
+  it("TP twin: an action on the members' board that no refusal followed is asked nothing about", async t => {
+    const app = boardApp({ ...FIXED, refuse: 404, denies: 404, board: 'members', ends: 'never' })
+    const rt = await rig(t, app, 'none', NO_CHECK)
+    const script = asPost(untilBoard(universal))
+    const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+    assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+    const own = app.wire.filter(w => w.user === 'bob').map(w => w.line)
+    assert.equal(own.at(-1), 'POST /board', own.join())
+  })
+})
+
+/** Alice asks for a page, and before the app answers, the renewal clock signs Bob in again. */
+const TICK = `await kovo.user(a.id).fetch('/tick')`
+
+/** `app` in a run whose renewal clock strikes for Bob whenever `/tick` is asked for; `lines`: what the clock saw sent. */
+async function clockRig(
+  t: Parameters<typeof rig>[0],
+  app: ReturnType<typeof boardApp>,
+  check: '/me' | 'none',
+) {
+  const ticks: { readonly outcome: string; readonly asked: readonly string[] }[] = []
+  const strike = async (): Promise<void> => {
+    const from = app.wire.length
+    const outcome = await rt.sessions.refresh('bob', PERIODIC, rt.cell.run.id)
+    ticks.push({ outcome, asked: app.wire.slice(from).map(w => `${w.line} ${w.user}`) })
+  }
+  const handler: typeof app.handler = (req, res) => {
+    if (req.url !== '/tick') return app.handler(req, res)
+    void strike().then(
+      () => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'),
+      (err: unknown) => res.writeHead(500).end(String(err)),
+    )
+  }
+  const rt = await rig(t, { ...app, handler }, 'none', { check, mints: true })
+  return { rt, ticks }
+}
+
+// The field oracle wants its refusals before and after the read on one login, so no renewal may fall between them.
+describe('the clock signs the account in again right after it read the board', () => {
+  const pageOf = (check: '/me' | 'none') => (check === '/me' ? 'GET /me' : 'GET /board')
+  for (const check of ['/me', 'none'] as const)
+    for (const [end, text] of [
+      ['Bob asks once more', universal],
+      ['Bob asks for nothing more', `${untilBoard(universal)}\n`],
+    ] as const)
+      it(`clean twin: the session had ended before, check ${check}, ${end}`, async t => {
+        // As above, the round's own control asks for the board too late to object.
+        const gone = { drifts: true, ends: 'after_refusal' } as const
+        const app = boardApp({ ...FIXED, refuse: 404, board: 'public', ...gone })
+        const { rt, ticks } = await clockRig(t, app, check)
+        await assertNoFinding(rt, { oracle: 'universal', script: afterBoard(text, TICK) })
+        assertServedSignedOut(app)
+        const [tick, ...others] = ticks
+        assert.deepEqual([tick?.outcome, others.length], ['refreshed', 0])
+        assert.equal(tick?.asked[0], `${pageOf(check)} null`, 'the old session was asked about')
+      })
+  for (const { check, renews, asks } of [
+    { check: '/me', renews: false, asks: 'GET /me bob' },
+    { check: '/me', renews: true, asks: 'GET /me bob' },
+    // A stranger is refused the board: whoever was served it was signed in.
+    { check: 'none', renews: false, asks: 'GET /board null' },
+  ] as const)
+    it(`TP twin: a members' board read on a living session, check ${check}, renews ${renews}`, async t => {
+      const app = boardApp({ renews, clears: false, refuse: 401, board: 'members', ends: 'never' })
+      const { rt, ticks } = await clockRig(t, app, check)
+      const script = afterBoard(universal, TICK)
+      const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      assert.equal(ticks[0]?.outcome, 'refreshed')
+      assert.equal(ticks[0]?.asked[0], asks)
+    })
+  for (const check of ['/me', 'none'] as const)
+    it(`TP twin: it strikes while the round still holds the origin for its probe, check ${check}`, async t => {
+      const app = boardApp({ ...FIXED, refuse: 401, board: 'members', ends: 'never' })
+      const { rt, ticks } = await clockRig(t, app, check)
+      const probe = `kovo.probe(() => kovo.user(b.id).fetch('/board'))`
+      assert.ok(universal.includes(probe))
+      const script = universal.replace(
+        probe,
+        `kovo.probe(() => kovo.user(b.id).fetch('/board'), { observe: () => kovo.user(a.id).fetch('/tick') })`,
+      )
+      const out = await rt.kernel.runProofScript({ oracle: 'universal', script })
+      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      assert.equal(ticks[0]?.outcome, 'refreshed')
+    })
+  for (const status of [500, 429] as const)
+    it(`clean twin: the check page only answers ${status} by then`, async t => {
+      const ending = { ends: 'after_news', checkFails: status } as const
+      const app = boardApp({ ...FIXED, board: 'public', ...ending })
+      const { rt, ticks } = await clockRig(t, app, '/me')
+      await assertNoFinding(rt, { ...SILENT, script: afterBoard(SILENT.script, TICK) })
+      assertServedSignedOut(app)
+      assert.equal(ticks[0]?.outcome, 'refreshed')
+    })
 })
 
 const ORIGIN = 'http://app-a.example'

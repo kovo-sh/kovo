@@ -278,7 +278,7 @@ function formFieldResolution(
 }
 
 /** Read the named token out of the fetched source page. */
-function pageResolution(
+export function pageResolution(
   source: Exclude<CsrfBindingSource, { kind: 'cookie' }>,
   page: CsrfSourceExchange,
 ): CsrfBindingResolution {

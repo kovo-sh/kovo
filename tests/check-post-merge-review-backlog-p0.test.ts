@@ -8,8 +8,7 @@ import { join } from 'node:path'
 import { type TestContext, test } from 'node:test'
 import { fpIncidentInput } from '../scripts/lib/c103-recall-fuzzer-triage.mts'
 import type { BacklogItem } from '../scripts/lib/coord-backlog.mts'
-import { KERNEL_FP_FUZZ_SOURCE } from '../scripts/lib/post-merge-review-backlog-p0.mts'
-import { releaseBlockers } from '../scripts/lib/release-readiness.mts'
+import { evaluateReleaseReadiness, releaseBlockers } from '../scripts/lib/release-readiness.mts'
 import { ABSENT, closed, fixture, p0, reasons, TS } from './helpers/release-scope-rig.ts'
 
 const row = (id: string, over: Partial<BacklogItem> = {}): BacklogItem => ({
@@ -60,7 +59,7 @@ test('lower priorities, missed findings and follow-ups of ledger findings block 
   const f = setUp(t)
   f.backlog(
     row('p1', { priority: 'p1' }),
-    row('missed', { track: 'recall' }),
+    row('missed', { track: 'recall', defect: 'missed_finding' }),
     ...['post-merge-reviews:rv-1', 'post-merge-p0-chain:pmr-0:a.ts'].map((ref, i) =>
       row(`follow-${i}`, { ref }),
     ),
@@ -69,16 +68,102 @@ test('lower priorities, missed findings and follow-ups of ledger findings block 
   const { code, json } = f.check()
   assert.deepEqual(
     [code, json.backlogMissedFindings],
-    [0, ['missed']],
+    [0, [{ id: 'missed', summary: 'defect missed' }]],
     'what it leaves out is named',
   )
   assert.equal(f.check('--commit', f.old).code, 0)
   f.backlog(
-    row('fuzz', { track: 'recall', source: KERNEL_FP_FUZZ_SOURCE }),
+    row('by-hand', { track: 'recall', defect: 'wrong_confirmation' }),
     row('twin', fpIncidentInput(f.late, [{ seed: 's', mutation: 'm' }])),
     row('says-closed', { summary: 'the fault of pmr-0123456789ab is back' }),
   )
-  assert.deepEqual(waiting(f.check().json), ['fuzz', 'twin', 'says-closed'])
+  assert.deepEqual(waiting(f.check().json), ['by-hand', 'twin', 'says-closed'])
+})
+
+test('only what a recall row says decides: a wrong confirmation blocks, one that says nothing blocks, a missed finding is named', t => {
+  const f = setUp(t)
+  const recall = { track: 'recall', status: 'open' } as const
+  f.backlog(
+    row('wrong', { ...recall, defect: 'wrong_confirmation' }),
+    row('unsaid', recall),
+    row('missed', { ...recall, defect: 'missed_finding', summary: 'one bug\nlost. More text' }),
+    row('elsewhere', { defect: 'missed_finding' }),
+  )
+  const { code, json } = f.check()
+  assert.deepEqual(
+    [code, (json as Blocking).backlogP0.map(p => [p.id, p.reason])],
+    [
+      1,
+      [
+        ['wrong', 'unfinished'],
+        ['unsaid', 'defect_not_said'],
+        ['elsewhere', 'unfinished'],
+      ],
+    ],
+  )
+  const { blockers } = evaluateReleaseReadiness(f.repo, join(f.dir, 'state'))
+  assert.deepEqual(
+    blockers.flatMap(b => (b.kind === 'backlog_p0' ? [b.id] : [])),
+    ['wrong', 'unsaid', 'elsewhere'],
+    'the readiness record agrees',
+  )
+  const { code: textCode, lines } = f.checkText()
+  assert.equal(textCode, 1)
+  const line = (id: string) => lines.filter(l => l.split(' ')[1] === id)
+  const command =
+    'node scripts/coord-backlog.mts defect unsaid --is missed_finding|wrong_confirmation'
+  assert.match(line('unsaid').join('\n'), /^BLOCKING unsaid only_in_backlog \(defect_not_said\)/)
+  assert.ok(line('unsaid')[0]?.includes(command), lines.join('\n'))
+  assert.ok(!line('wrong')[0]?.includes('coord-backlog.mts defect'))
+  assert.deepEqual(line('missed'), ['LEFT_OUT missed missed finding: one bug lost'])
+
+  f.backlog(row('missed', { ...recall, defect: 'missed_finding' }))
+  const alone = f.checkText()
+  assert.equal(alone.code, 0, 'the rows left out do not change the exit code')
+  assert.ok(alone.lines.includes('LEFT_OUT missed missed finding: defect missed'))
+})
+
+test('a done recall row counts like any other until it says missed_finding, and its line names the command', t => {
+  const f = setUp(t)
+  const done = { track: 'recall', status: 'done' } as const
+  f.backlog(
+    row('no-fix', done),
+    row('fixed', { ...done, landedSha: f.late }),
+    row('missed', { ...done, defect: 'missed_finding' }),
+  )
+  assert.deepEqual(waiting(f.check().json), ['no-fix'])
+  const { lines } = f.checkText('--commit', f.old)
+  for (const [id, reason] of [
+    ['no-fix', 'no_fix_named'],
+    ['fixed', 'fix_not_in_release'],
+  ]) {
+    const line = lines.find(l => l.startsWith(`BLOCKING ${id} only_in_backlog (${reason})`))
+    assert.ok(line?.includes(`coord-backlog.mts defect ${id} --is`), lines.join('\n'))
+  }
+  assert.ok(!lines.some(l => l.includes(' missed only_in_backlog')))
+})
+
+test('--file takes a recall row that is or may be a wrong confirmation, and refuses a missed finding', t => {
+  const f = setUp(t)
+  const recall = { track: 'recall' } as const
+  f.backlog(
+    row('wrong', { ...recall, defect: 'wrong_confirmation' }),
+    row('unsaid', recall),
+    row('missed', { ...recall, defect: 'missed_finding' }),
+    row('missed-done', { ...recall, defect: 'missed_finding', status: 'done' }),
+  )
+  for (const id of ['wrong', 'unsaid']) {
+    const { code, stderr } = f.file(id, [{ ...f.both[0], proof: id }])
+    assert.equal(code, 0, stderr)
+  }
+  const ledger = readFileSync(f.ledger, 'utf8')
+  for (const id of ['missed', 'missed-done']) {
+    const { code, stderr } = f.file(id, [f.both[0]])
+    assert.equal(code, 1)
+    assert.match(stderr, /says missed_finding/)
+    assert.ok(stderr.includes(`coord-backlog.mts defect ${id} --is wrong_confirmation`), stderr)
+  }
+  assert.equal(readFileSync(f.ledger, 'utf8'), ledger)
 })
 
 test('a done row blocks each release without the fix it names, and every one when it names none', t => {
@@ -202,7 +287,15 @@ test('--file refuses what it cannot place, and writes nothing', t => {
 
 test('the readiness record names a P0 of the backlog', () => {
   const none = { openP0: [], reviewErrors: [], pending: [], malformed: 0 }
-  const backlogP0 = [{ id: 'kernel-1', source: 'x', summary: 's', reason: 'unfinished' } as const]
+  const backlogP0 = [
+    {
+      id: 'kernel-1',
+      source: 'x',
+      summary: 's',
+      reason: 'unfinished',
+      defectUnsaid: false,
+    } as const,
+  ]
   const [first] = releaseBlockers({ main: 'a', ledger: { ...none, backlogP0 }, records: [] })
   assert.deepEqual(first, { kind: 'backlog_p0', id: 'kernel-1' })
 })

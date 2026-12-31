@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { TestContext } from 'node:test'
-import { createPersona } from '../../src/domain/persona.ts'
+import { createPersona, type PersonaPrivilege } from '../../src/domain/persona.ts'
 import { composeRun } from '../../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import {
@@ -57,13 +57,25 @@ export interface SignedIn {
 export type RealPersona = {
   readonly handle: string
   readonly tenantRef?: string
+  /** What the operator calls its role; the handle when absent. */
+  readonly roleLabel?: string
+  /** `member` when absent. */
+  readonly privilege?: PersonaPrivilege
   /** Where its credentials may go; every origin of the run when absent. */
   readonly origins?: readonly string[]
   readonly routingHeaders?: Readonly<Record<string, string>>
 } & (
   | { readonly authKind: 'cookie' | 'bearer'; readonly secret: string }
   | { readonly authKind: 'header'; readonly headerName: string; readonly secret: string }
-  | { readonly authKind: 'login'; readonly signedIn: SignedIn }
+  | {
+      readonly authKind: 'login'
+      readonly signedIn: SignedIn
+      /** Its login is a JSON request with this email and these further body fields; absent: a sign-in page. */
+      readonly jsonLogin?: {
+        readonly email: string
+        readonly extraBodyFields?: Readonly<Record<string, string | boolean>>
+      }
+    }
 )
 
 /** What an operator sets for a run. */
@@ -95,10 +107,13 @@ function register(
   origins: readonly string[],
   persona: RealPersona,
 ) {
-  const { handle, tenantRef, routingHeaders } = persona
-  const login = { adapter: 'browser_session', email: `${handle}@app-a.example` }
+  const { handle, tenantRef, routingHeaders, roleLabel = handle, privilege = 'member' } = persona
+  const jsonLogin = persona.authKind === 'login' ? persona.jsonLogin : undefined
+  const login = jsonLogin
+    ? { adapter: 'json', ...jsonLogin }
+    : { adapter: 'browser_session', email: `${handle}@app-a.example` }
   const input = createPersona.parse({
-    ...{ requestId: randomUUID(), projectId, handle, roleLabel: handle, privilege: 'member' },
+    ...{ requestId: randomUUID(), projectId, handle, roleLabel, privilege },
     ...{ tenantRef, originAllowlist: persona.origins ?? origins, authKind: persona.authKind },
     ...(persona.authKind === 'header' ? { headerName: persona.headerName } : {}),
     ...(persona.authKind === 'login'

@@ -155,6 +155,11 @@ import {
   canSettle as cryptographic_scope_replay_can_settle,
   roleSlots as cryptographic_scope_replay_role_slots,
 } from './cryptographic_scope_replay.candidate.ts'
+import {
+  canSettle as temporal_revocation_can_settle,
+  roleSlots as temporal_revocation_role_slots,
+  admitModes as temporal_revocation_admit_modes,
+} from './temporal_revocation.candidate.ts'
 
 const ROUTE_SPECS = {
   cross_tenant_read: cross_tenant_read_route,
@@ -231,6 +236,7 @@ const ROUTE_CAN_SETTLE = {
   xss_stored: xss_stored_can_settle,
   economic_conservation: economic_conservation_can_settle,
   cryptographic_scope_replay: cryptographic_scope_replay_can_settle,
+  temporal_revocation: temporal_revocation_can_settle,
 }
 
 /**
@@ -281,6 +287,7 @@ const ROUTE_ADMIT_MODES = {
   xss_stored: routeDefaultMode,
   economic_conservation: routeDefaultMode,
   cryptographic_scope_replay: routeDefaultMode,
+  temporal_revocation: temporal_revocation_admit_modes,
 }
 
 /** The modes each universal candidate reads off the sealed round facts, for every candidate above. */
@@ -289,6 +296,7 @@ export const GENERATED_ROUTE_ADMIT_MODES: RouteAdmitModesIndex = Object.freeze(R
 const CANDIDATE_ROLE_SLOTS = {
   economic_conservation: economic_conservation_role_slots,
   cryptographic_scope_replay: cryptographic_scope_replay_role_slots,
+  temporal_revocation: temporal_revocation_role_slots,
 }
 
 /** Every kernel v8 family's marked-arm -> kernel role-field map (route rows, then candidates), by family name. */
