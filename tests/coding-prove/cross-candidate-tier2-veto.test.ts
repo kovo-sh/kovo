@@ -24,7 +24,11 @@ import {
   selectWireLeads,
 } from '../../src/server/verify/leads/lead-admission.ts'
 import { claimHeldBy } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
-import { proveOnForks, TWO_WORKSPACES, useAuthzLoopbackHost } from '../helpers/authz-core-loopback.ts'
+import {
+  proveOnForks,
+  TWO_WORKSPACES,
+  useAuthzLoopbackHost,
+} from '../helpers/authz-core-loopback.ts'
 import {
   type FixtureReply,
   type FixtureRequest,
@@ -230,7 +234,12 @@ describe('3. a claim a kernel capsule already holds open is never sealed again',
     [UNIVERSAL_PROVE_ORACLE, 2],
   ] as const)
     it(`${oracle}: one lead per open claim on an attested fork`, async () => {
-      const round = { oracle, tenants: TWO_WORKSPACES, script: FOREIGN_READ, guard: 'none' } as const
+      const round = {
+        oracle,
+        tenants: TWO_WORKSPACES,
+        script: FOREIGN_READ,
+        guard: 'none',
+      } as const
       const r = await proveOnForks(round)
       assert.equal(r.out.confirmed, false, r.why)
       const sealed = r.rows
