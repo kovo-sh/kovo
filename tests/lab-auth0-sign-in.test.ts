@@ -1694,7 +1694,7 @@ test('the lab file: made-up clients, the tenant host, the warning about roles', 
     `${APP}/bye?from=app`,
   ])
   assert.deepEqual(clients[1], {
-    ...{ clientId: SPA_ID, clientSecret: null, redirectUris: [CALLBACK] },
+    ...{ clientId: SPA_ID, clientSecret: null, redirectUris: [CALLBACK], webOrigins: [APP] },
   })
   const [route, ...others] = labIdpCli.signInRoutes(file)
   assert.deepEqual([route.host, route.composeService, others], [DOMAIN, 'kovo-ext', []])
@@ -1722,6 +1722,76 @@ test('the lab file: made-up clients, the tenant host, the warning about roles', 
   assert.deepEqual(warned({ ...unnamed, oidc }), [], 'the other provider sends them')
 })
 
+test("a page of the app's own address may read the tenant's answers, and one of any other address none", t => {
+  const PLACES = [
+    ['POST', '/oauth/token'],
+    ['POST', '/oauth/revoke'],
+    ['GET', '/userinfo'],
+    ['GET', '/.well-known/openid-configuration'],
+    ['GET', '/.well-known/jwks.json'],
+  ] as const
+  /** What of an answer is for pages. */
+  const forPage = ({ headers }: ExtHttpReply) =>
+    Object.fromEntries(headers.filter(([name]) => /^(vary|access-control-.*)$/.test(name)))
+  const lab = auth0Lab(t)
+  const ask = (method: string, path: string, origin: string | null) =>
+    lab.send(method, path, origin === null ? [] : [['Origin', origin]])
+  const mayRead = { vary: 'Origin', 'access-control-allow-origin': APP }
+  for (const [method, path] of PLACES) {
+    const own = ask(method, path, APP)
+    assert.deepEqual(forPage(own), mayRead, path)
+    const first = ask('OPTIONS', path, APP)
+    assert.deepEqual([first.status, first.body], [204, ''], path)
+    assert.deepEqual(forPage(first), {
+      ...mayRead,
+      'access-control-allow-methods': method,
+      'access-control-allow-headers': 'Authorization, Auth0-Client, Content-Type',
+    })
+    // The app's server names no page: the same answer, and nothing for pages in it.
+    const server = ask(method, path, null)
+    assert.deepEqual([server.status, server.body], [own.status, own.body], path)
+    assert.deepEqual(forPage(server), { vary: 'Origin' })
+    const logged = lab.log.length
+    for (const other of ['http://app-b-web:3000', `${APP}0`, `${APP}/`, 'null', '*', '']) {
+      const refused = ask(method, path, other)
+      assert.deepEqual([refused.status, refused.body], [own.status, own.body], other)
+      assert.deepEqual(forPage(refused), { vary: 'Origin' }, other)
+      assert.deepEqual(forPage(ask('OPTIONS', path, other)), { vary: 'Origin' }, other)
+    }
+    const line = `Auth0 stand-in: OPTIONS ${path} refused (204 origin_not_listed)`
+    assert.equal(lab.log.slice(logged).filter(said => said === line).length, 6)
+  }
+  // No page reads these at Auth0, and an app's server may still ask with OPTIONS as before.
+  for (const path of ['/authorize', '/v2/logout', '/api/v2/users', '/kovo/sign-in'])
+    for (const method of ['GET', 'OPTIONS']) assert.deepEqual(forPage(ask(method, path, APP)), {})
+  assert.equal(ask('OPTIONS', '/oauth/token', null).status, 405)
+
+  const [web, spa] = TENANT.clients
+  const withOrigins = (webOrigins: string[]) => {
+    const clients = [
+      { ...web, webOrigins: [] },
+      { ...spa, webOrigins },
+    ]
+    return auth0Lab(t, { ...SIGN_IN, auth0: { ...TENANT, clients } })
+  }
+  const elsewhere = 'http://localhost:5173'
+  const listed = withOrigins(['/', `${elsewhere}/`])
+  assert.deepEqual(listed.tenant.clients[1]?.webOrigins, [APP, elsewhere])
+  const keys = (lab: Lab, origin: string) =>
+    forPage(lab.send('GET', '/.well-known/jwks.json', [['Origin', origin]]))
+  for (const origin of [APP, elsewhere])
+    assert.deepEqual(keys(listed, origin), { ...mayRead, 'access-control-allow-origin': origin })
+  assert.deepEqual(keys(withOrigins([]), APP), {}, 'nobody, so the answer is the same for all')
+
+  // A lab booted before the setting existed: its state has none, and then no page reads.
+  lab.restart(lab.config, state => {
+    const old = structuredClone(state)
+    for (const client of old['config'].providers[0].clients) delete client.webOrigins
+    return old
+  })
+  assert.deepEqual(keys(lab, APP), mayRead, 'the boot brings it')
+})
+
 test('a malformed signIn.auth0 is refused, naming the field', t => {
   const { apis, clients } = TENANT
   const refused = (signIn: Record<string, unknown>, reason: RegExp, more: object = {}) => {
@@ -1747,6 +1817,11 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
   refused(tenant({ clients: [{ ...clients[0], logoutUrls: ['/'] }] }), /has "logoutUrls"/)
   for (const logoutUris of ['/', ['bye'], ['//elsewhere.test'], ['https://*.app-a.test']])
     refused(tenant({ clients: [{ ...clients[0], logoutUris }] }), /clients\[0\]\.logoutUris must/)
+  for (const webOrigins of [
+    ...['/', ['/callback'], ['http://localhost:5173/app'], ['https://*.app-a.test'], ['*']],
+    ...[['app-a.test'], ['null'], ['ws://localhost:5173'], ['http://ada:pw@localhost:5173'], [7]],
+  ])
+    refused(tenant({ clients: [{ ...clients[0], webOrigins }] }), /clients\[0\]\.webOrigins must/)
   for (const loginUri of ['', 'login', '//elsewhere.test', ['/login'], 'https://*.app-a.test/'])
     refused(tenant({ clients: [{ ...clients[0], loginUri }] }), /clients\[0\]\.loginUri must/)
   refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)

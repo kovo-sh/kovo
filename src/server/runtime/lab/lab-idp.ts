@@ -17,6 +17,7 @@
  */
 import { createHmac, createPublicKey, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
+import { isPreflight } from '../../../../packages/cli/assets/lab-ext/cross-origin.mjs'
 import { labVendorOrigin } from '../../../domain/lab-vendor-routes.ts'
 import {
   LAB_IDP_FIELDS,
@@ -28,13 +29,20 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import { MockOidcProvider } from './ext-mock-oidc.ts'
 import { errorAtApp } from './ext-oidc-response.ts'
-import { auth0Refusal, auth0Rules, auth0SignOut, auth0TokenRequest } from './lab-idp-auth0.ts'
+import {
+  auth0PageHeaders,
+  auth0Refusal,
+  auth0Rules,
+  auth0SignOut,
+  auth0TokenRequest,
+} from './lab-idp-auth0.ts'
 import { Auth0Directory, auth0DirectorySchema } from './lab-idp-auth0-directory.ts'
 import { auth0Management } from './lab-idp-auth0-management.ts'
 import type { Auth0MailSender } from './lab-idp-auth0-management-answers.ts'
 import { labIdpConfigSchema } from './lab-idp-config.ts'
 import type {
   LabIdpAccount,
+  LabIdpAuth0Config,
   LabIdpConfig,
   LabIdpProviderConfig,
   LabIdpVendorConfig,
@@ -277,11 +285,24 @@ export class LabIdp {
   handle(host: string, req: ExtHttpRequest): ExtHttpReply {
     if (!req.path.startsWith('/')) return json(404, { error: 'not_found' })
     const url = new URL(`https://lab.invalid${req.path}`)
-    const answer = this.#answer(host, req, url)
-    const isAuth0 = this.#vendors.some(
-      ({ config }) => config.kind === 'auth0' && config.domain === host,
-    )
-    const line = isAuth0 ? auth0Refusal({ method: req.method, path: url.pathname }, answer) : null
+    for (const { config } of this.#vendors)
+      if (config.kind === 'auth0' && config.domain === host)
+        return this.#auth0Answer(config, req, url)
+    return this.#answer(host, req, url)
+  }
+
+  /** The tenant's answer, with what a page of a listed address needs to read it. */
+  #auth0Answer(tenant: LabIdpAuth0Config, req: ExtHttpRequest, url: URL): ExtHttpReply {
+    const path = url.pathname
+    const origin = req.headers.find(([name]) => name.toLowerCase() === 'origin')?.[1]
+    const asked = { method: req.method, origin }
+    const forPage = auth0PageHeaders(tenant, path, asked)
+    const own: ExtHttpReply =
+      forPage !== null && isPreflight(asked)
+        ? { status: 204, headers: [], body: '' }
+        : this.#answer(tenant.domain, req, url)
+    const answer = { ...own, headers: [...own.headers, ...(forPage ?? [])] }
+    const line = auth0Refusal({ method: req.method, path }, answer)
     if (line !== null) this.#log(line)
     return answer
   }

@@ -10,8 +10,8 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
 
 **An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**, because it signs in from the browser alone. Set it in
 `.kovo/lab.json` (`kovo guide lab-file`, "When the app needs a secure address"), and go on as for any other app: Kovo's own browser signs
-the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet, and that Kovo may have
-to sign in anew after a reload of the page.
+the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet. The lab's tenant keeps
+no session, so a page that is loaded anew may ask for the sign-in again.
 
 ## Turn it on in `.kovo/lab.json`
 
@@ -45,7 +45,9 @@ to sign in anew after a reload of the page.
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
-  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `management` is for a
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `webOrigins` is Auth0's
+  "Allowed Web Origins": whose pages may read the tenant's answers. Leave it out when only the app's own pages do. Else list every
+  address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`. `management` is for a
   client whose server calls the Management API ("Users and roles through the Management API" below), and `loginUri` for one that people
   are invited to ("Organizations and invitations through the Management API").
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
@@ -270,6 +272,13 @@ otherwise. Write each one out: a `*` is not taken. The lab has no list for the w
 
 **The lab's tenant keeps no session of its own**, so after signing out nothing else has to end, and every sign-in asks for the account
 again. It asks nobody to confirm signing out, and `logout_hint` and `federated` change nothing.
+
+## A page that the tenant does not answer
+
+The browser's console says "blocked by CORS policy", or the library says "Failed to fetch", and `kovo lab logs kovo-ext --json` has
+`refused (204 origin_not_listed)`: the page has an address that no client lists. If production allows it, add it to `webOrigins` of the
+client and boot again. A page may read `/oauth/token`, `/oauth/revoke`, `/userinfo` and what is under `/.well-known/`, without cookies
+(`credentials: 'include'` reads nothing).
 
 ## What the lab does not have
 

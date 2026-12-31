@@ -11,6 +11,7 @@
 import { readFileSync, realpathSync } from 'node:fs'
 import https from 'node:https'
 import { fileURLToPath } from 'node:url'
+import { crossOriginHeaders, isPreflight } from '../lab-ext/cross-origin.mjs'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { administration } from './administration.mjs'
 import { createCodes } from './codes.mjs'
@@ -40,6 +41,27 @@ const pathForLog = path =>
     .map(part => (/^[a-z._-]*\d?$/.test(part) ? part : '*'))
     .join('/')
 
+const AUTHENTICATE_PATH = '/user_management/authenticate'
+const SIGN_OUT_PATH = '/user_management/sessions/logout'
+const keysPath = (/** @type {string} */ clientId) => `/sso/jwks/${clientId}`
+
+/**
+ * What a page of another address may ask, by path. The lab's list says whose pages: "Since your user's browser will be making calls
+ * to the WorkOS API directly, it is necessary to add your domain to the allow list" (https://workos.com/docs/authkit/client-only,
+ * "Configure CORS", read on 2026-12-31). What they send is in the code of `@workos-inc/authkit-js` 0.20.5: `src/http-client.ts` posts
+ * JSON to the first, with `credentials: "include"` unless it is in its `devMode`, and `signOut` of `src/create-client.ts` asks the
+ * second with them too. It never asks for the keys, so nobody needs credentials there.
+ * @param {import('./settings.mjs').Settings} settings @returns {Map<string, import('../lab-ext/cross-origin.mjs').PagePlace>}
+ */
+function pagePlaces({ clientId, webOrigins: origins }) {
+  const headers = 'Content-Type'
+  return new Map([
+    [AUTHENTICATE_PATH, { origins, headers, methods: 'POST', credentials: true }],
+    [SIGN_OUT_PATH, { origins, headers, methods: 'GET', credentials: true }],
+    [keysPath(clientId), { origins, headers, methods: 'GET', credentials: false }],
+  ])
+}
+
 /**
  * Every call this service answers, by method and path; `*` stands for any one part.
  * @param {{ settings: import('./settings.mjs').Settings, now: () => number, events: ReturnType<typeof createEvents>,
@@ -66,11 +88,11 @@ function createRoutes({ settings, now, events, log }) {
     [`GET ${SIGN_IN_PATH}`, { call: 'sign-in page', answer: ({ query }) => signIn.answer(query, null) }],
     [`POST ${SIGN_IN_PATH}`, { call: 'sign-in', answer: ({ query, body }) => signIn.answer(query, new URLSearchParams(body)) }],
     [
-      'POST /user_management/authenticate',
+      `POST ${AUTHENTICATE_PATH}`,
       { call: 'authenticate', answer: ({ body, contentType }) => json(sessions.authenticate(body, contentType)) },
     ],
-    ['GET /user_management/sessions/logout', { call: 'logout', answer: ({ query }) => sessions.signOut(query) }],
-    [`GET /sso/jwks/${settings.clientId}`, { call: 'public keys', answer: () => json(sessions.publicKeys()) }],
+    [`GET ${SIGN_OUT_PATH}`, { call: 'logout', answer: ({ query }) => sessions.signOut(query) }],
+    [`GET ${keysPath(settings.clientId)}`, { call: 'public keys', answer: () => json(sessions.publicKeys()) }],
     [
       `GET /user_management/${settings.clientId}/.well-known/openid-configuration`,
       { call: 'token issuer', answer: () => json(sessions.aboutIssuer()) },
@@ -171,6 +193,7 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
   const { host, port, certFile, keyFile } = settings.listen
   const events = createEvents({ settings, now, log, policy })
   const routes = createRoutes({ settings, now, events, log })
+  const places = pagePlaces(settings)
 
   /** @param {Route} route @param {Asked} asked @returns {Answer} */
   function orRefusal({ call, answer }, asked) {
@@ -190,6 +213,14 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
     const url = URL.canParse(target) ? new URL(target) : null
     // Without an end: https://workos.com/docs/reference/rate-limits names no size of a request.
     const body = (await readMessageBody(req, null)).toString('utf8')
+    const place = name === settings.host ? places.get(url?.pathname ?? '') : undefined
+    const asked = { method: String(req.method), origin: req.headers.origin }
+    const forPage = place === undefined ? {} : crossOriginHeaders(place, asked)
+    if (place !== undefined && isPreflight(asked)) {
+      const code = 'access-control-allow-origin' in forPage ? 'OK' : 'origin_not_listed'
+      log(`lab-workos call="a page asks first" path=${JSON.stringify(pathForLog(url?.pathname ?? '*'))} status=204 code="${code}"`)
+      return { status: 204, code, headers: forPage, body: '' }
+    }
     const found = url !== null && name === settings.host ? routeOf(routes, String(req.method), url.pathname) : null
     if (url === null || found === null) {
       const path = JSON.stringify(pathForLog(url?.pathname ?? '*'))
@@ -200,7 +231,7 @@ export async function startLabWorkos({ settings, now = Date.now, log = console.l
     const { authorization = '', 'content-type': contentType = '' } = req.headers
     const answer = orRefusal(route, { query: url.searchParams, authorization, contentType, body, last })
     log(`lab-workos call=${JSON.stringify(route.call)} status=${answer.status} code=${JSON.stringify(answer.code)}`)
-    return answer
+    return { ...answer, headers: { ...answer.headers, ...forPage } }
   }
 
   const server = https.createServer({ cert: readFileSync(certFile), key: readFileSync(keyFile) }, (req, res) => {

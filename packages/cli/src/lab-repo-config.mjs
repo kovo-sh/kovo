@@ -355,6 +355,22 @@ export const atOrigins = (uris, origins) => [
 ]
 
 /**
+ * Whether `v` stands for an address whose pages may read a sign-in service's answers: `/` for the app's own, or scheme, host and port. A
+ * browser names a page so, never with a path. @param {unknown} v
+ */
+export function isWebOrigin(v) {
+  if (v === '/') return true
+  if (typeof v !== 'string' || !/^https?:\/\/[^*${}]+$/i.test(v) || !URL.canParse(v)) return false
+  const { href, origin } = new URL(v)
+  return href === `${origin}/`
+}
+export const WEB_ORIGINS_RULE = 'must list whose pages may read the answers: "/" for the app\'s own address, or scheme, host and port ' +
+  'such as http://localhost:5173, without a path or *'
+
+/** Such a list as a browser writes them. @param {string[]} listed @param {string[]} origins the app's own @returns {string[]} */
+export const webOriginsAt = (listed, origins) => [...new Set(atOrigins(listed, origins).map(uri => new URL(uri).origin))]
+
+/**
  * The services the lab leaves out, as the ready message lists them beside the lab's fakes.
  * @param {NotCovered[]} services @returns {import('./lab-vendors.mjs').VendorReport[]}
  */
