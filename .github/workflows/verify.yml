@@ -288,6 +288,7 @@ jobs:
           --file tests/tw4-foundation.test.ts
           --file tests/arch-u1u4-ui-scale.test.ts
           --file tests/t1-killswitch-nav.test.ts
+          --file tests/e2e-tiers-built-app-pages.test.ts
       - name: Save Node compile cache (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-cc.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -355,6 +356,8 @@ jobs:
         env:
           KOVO_ALLOW_LOCAL_MODEL: "1"
         run: npm run test:boundaries
+      - name: Run the interactive ScopedBrowser test (real host Chromium)
+        run: node --test tests/v4-m5-lab-iast-ui.test.ts
 
   docker-smoke:
     # Docker image builds + container smokes only (no Playwright / host Chromium install).
@@ -398,7 +401,10 @@ jobs:
         # skipping; the host Chromium boot leg runs in the e2e-ui tier; merge-stream.sh runs this on Docker merge hosts.
         env:
           KOVO_REQUIRE_DOCKER_TESTS: '1'
-        run: node --test tests/docker-boundary-fidelity.test.ts
+        run: |
+          node --test tests/docker-boundary-fidelity.test.ts
+          node --test tests/v5-gate-worker-lifecycle.test.ts
+          node --test tests/v6-verify.test.ts
       - name: Container + database engine contracts (pg_dump/psql ownership, 55006 fallback, zero-grace teardown, shared mounts, mid-stream kills)
         # Fail-closed like the step above: the suites never pull, so the images are pulled here; a missing daemon or image
         # fails every case instead of skipping. The merge gate runs neither (EXCLUDE_SPECS / the suite's own opt-in).
@@ -410,10 +416,13 @@ jobs:
           docker pull postgres:12-alpine
           docker pull mysql:8.0
           docker pull mariadb:11.4
+          docker pull node:24-bookworm-slim
           node --test tests/container-db-contracts-docker.test.ts
           node --test tests/lab-db-stream-kill-docker.test.ts
           node --test tests/lab-db-digest-postgres-11-docker.test.ts
           node --test tests/lab-db-engine-catalog-parity.test.ts
+          node --test tests/lab-boundary-docker.test.ts
+          node --test tests/e2e-tiers-lab-containers-docker.test.ts
       - name: Build production kovo image (Dockerfile with Buildx GHA cache)
         uses: docker/build-push-action@v6
         with:
