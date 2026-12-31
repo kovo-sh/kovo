@@ -86,8 +86,9 @@ stays untested.
 ```
 
 - `rules` is the app's own rules file, by its path in the repo (`firebase.json` names it under `firestore`). **Never write rules yourself**:
-  the scan would test yours. If the repo has none, ask the user for the text: Firebase console, Firestore, Rules. Google takes at most
-  256 KB, and so does Kovo. A mistake in the file fails the boot, with its line and column. After a change to it, boot the lab again.
+  the scan would test yours. If the repo has none, ask the user for the text: Firebase console, Firestore, Rules. Save what they paste,
+  unchanged, as `.kovo/firestore.rules`, and name it by that path: `"firestore": { "rules": ".kovo/firestore.rules" }`. Google takes at
+  most 256 KB, and so does Kovo. A mistake in the file fails the boot, with its line and column. After a change to it, boot the lab again.
 - `indexes` is not there yet, and Kovo refuses it.
 - The app stays as it is and calls `firestore.googleapis.com`. **Never set `FIRESTORE_EMULATOR_HOST`** with this block: with it Google's
   library sends the word `owner` in place of a token. Kovo refuses to boot such a lab.
@@ -98,11 +99,13 @@ stays untested.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
 - **The data stays when the lab stops.** Kovo saves it when a boot is done and when the lab stops, so a crash or a power cut loses what
-  changed since the last of the two. So does a stop when saving takes longer than the lab has to stop, as with very much data: the next
-  start then warns since when changes are lost. A lab that an older Kovo booted does not save yet: its stop says that this data is lost. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
+  changed since the last of the two. So does a stop when saving takes longer than the lab has to stop, as with very much data. After each
+  of these the next start warns since when changes are lost: tell the user. A lab that an older Kovo booted does not save yet: its stop says that this data is lost. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
   Kovo says that the lab's Firestore started empty, `kovo lab boot --force --json` runs the lab's seed again.
 - Another `projectId` starts empty, without documents and with the `accounts` of the lab file. A changed rules file keeps the data.
   `kovo lab down --json` deletes it with the rest of the lab's data.
+- When Kovo's Firestore server itself crashes, it starts again within seconds and has its data.
+- A request of more than 18 MiB is refused, as at Google.
 - `kovo lab logs kovo-firestore --json` shows every call and its answer, without tokens or documents.
 
 At every boot Kovo proves from the lab's networks that nothing but its own server reaches the emulator.
@@ -120,6 +123,24 @@ services:
 
 An app that reads the key from a variable of its own gets it from that file when it starts, such as
 `command: sh -c 'FIREBASE_SERVICE_ACCOUNT="$$(cat /etc/kovo-firebase/service-account.json)" exec node server.js'`.
+An app that has the project id, the email address and the private key in three variables gets each from the same file. Use the app's own
+names for them, and its own start command:
+
+```yaml
+services:
+  web:
+    command:
+      - sh
+      - -c
+      - |
+        key() { node -p "require('/etc/kovo-firebase/service-account.json').$$1"; }
+        export FIREBASE_PROJECT_ID="$$(key project_id)"
+        export FIREBASE_CLIENT_EMAIL="$$(key client_email)"
+        export FIREBASE_PRIVATE_KEY="$$(key private_key)"
+        exec node server.js
+```
+
+The key then has real line breaks, which also suits an app that replaces `\n` in it.
 
 - **Never set `FIREBASE_AUTH_EMULATOR_HOST`.** With it Google's library takes tokens that nobody signed, which production does not.
   Kovo refuses to boot such a lab. The app's pages must not call `connectAuthEmulator` either.
@@ -133,6 +154,15 @@ An app that reads the key from a variable of its own gets it from that file when
   account is disabled. After a new address the account signs in with that one only, and it stays confirmed if the old one was.
 - **It refuses** a phone number of an account, second factors, `importUsers` and `deleteUsers`, and a photo that a page sets with
   `updateProfile`. Do not change the app for it: tell the user what stays untested.
+
+## An app that insists on https
+
+The lab is plain HTTP. An app may send `upgrade-insecure-requests` in its `Content-Security-Policy`, or mark its cookies `Secure`. A person
+who opens such a lab in their own browser can then see buttons that do nothing, or is signed out at once, because the browser asks for the
+scripts over https or drops the cookie. **Kovo's own browser is not affected**, so sign-in and scans work. If the user wants to click
+through the lab themselves, look in the app's code for what turns the two on. Often it is the app's public address (set it to
+`${KOVO_APP_URL}`) or a switch of its own, such as `FORCE_HTTPS` or `COOKIE_SECURE`: set that in the lab file. When only
+`NODE_ENV=production` decides it, leave the app as it is and tell the user why the buttons do nothing.
 
 ## What Kovo's browser sends there
 
