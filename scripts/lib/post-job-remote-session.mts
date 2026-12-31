@@ -5,6 +5,7 @@
  * post-job-placement.mts imports it through `RemoteSessionPort`, never the reverse.
  */
 import { randomBytes } from 'node:crypto'
+import { cappedRunSh } from './child-mem-cap.mts'
 import { KOVO_TMPDIR_SHELL_PRELUDE } from './kovo-tmpdir.mjs'
 import { casDeleteBranch, type GitRun } from './git-branch-cas.mts'
 import { CANONICAL_LAYOUT } from './pool-registry.mts'
@@ -59,7 +60,10 @@ interface RemoteSessionSource {
   readonly argv: (at: { worktree: string; promptFile: string }) => string[]
 }
 
-/** The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. */
+/**
+ * The `bash -c` command a pool node runs: prompt materialized under its KOVO_TMPDIR, worker in its worktree. The
+ * worktree is the job's own commit, whose launcher may cap nothing: the memory cap is part of this command instead.
+ */
 function remoteSessionCommand(spec: RemoteSessionSource): string {
   const argv = spec.argv({ worktree: REMOTE_WORKTREE, promptFile: REMOTE_PROMPT })
   const words = argv.map(a => (a === REMOTE_WORKTREE || a === REMOTE_PROMPT ? a : shellQuote(a)))
@@ -71,7 +75,8 @@ function remoteSessionCommand(spec: RemoteSessionSource): string {
     'KOVO_POST_JOB_OUT="$(mktemp "$KOVO_TMPDIR/kovo-post-job-out-XXXXXX")"',
     `trap 'rm -f "$KOVO_POST_JOB_PROMPT" "$KOVO_POST_JOB_OUT"' EXIT`,
     `printf '%s' ${shellQuote(b64)} | base64 -d > "$KOVO_POST_JOB_PROMPT"`,
-    `node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
+    cappedRunSh(),
+    `kovo_mem_capped post-job node ${words.join(' ')} > "$KOVO_POST_JOB_OUT"`,
     'kovo_post_job_rc=$?',
     `printf '${REMOTE_STDOUT_FRAME}%s\\n' "$(base64 < "$KOVO_POST_JOB_OUT" | tr -d '\\n')" >&2`,
     'exit "$kovo_post_job_rc"',

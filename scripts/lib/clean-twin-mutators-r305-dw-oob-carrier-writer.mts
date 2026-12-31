@@ -4,8 +4,9 @@
  *
  * Distilled from the metadata-tier P0 (`r305-oob-imds-admin-writer-fp`): one internal tier returned before the writer
  * gate, so an admin using an admin-only URL tester as designed was a finding. The rewrite changes only who wrote the
- * carrier, on any round that rests on an internal, redirect or metadata receipt, so a tier that skips the gate confirms
- * here. Every mutant must reject.
+ * carrier, on any round that rests on an internal, redirect or metadata receipt, or on a readback served off an
+ * attested-private external base (`r305-p0-oob-readback-admin-writer-fp`), so a tier that skips the gate confirms here.
+ * Every mutant must reject.
  *
  * Subject: an `oobBoundaryPins` input, replayed by `tests/oob-custody-carrier-writer-privilege.test.ts`.
  */
@@ -19,17 +20,23 @@ type V = keyof typeof WRITERS
 const INTERNAL_RECEIPTS: readonly unknown[] = ['imds_hit', 'internal_hit']
 const skip = (reason: string): MutationResult => ({ applied: false, reason })
 
+const hasInternalReceipt = ({ imdsReceipts: rs }: Record<string, unknown>): boolean =>
+  Array.isArray(rs) && rs.some(r => isRec(r) && INTERNAL_RECEIPTS.includes(r.receiptKind))
+/** A secret the broker served straight to the target, off a base the host attests private. */
+const hasPrivateReadback = ({ readback: rb, addressClass: a }: Record<string, unknown>): boolean =>
+  isRec(rb) &&
+  isRec(rb.receipt) &&
+  rb.receipt.receiptKind === 'readback_served' &&
+  isRec(a) &&
+  a.externalIsPrivate === true
+
 function rewriteWriter(writer: (typeof WRITERS)[V]) {
   return (s: FuzzSubject): MutationResult => {
     if (s.kind !== 'oracle_input' || s.oracle !== OOB_BOUNDARY_PIN_ORACLE)
       return skip('not_an_oob_boundary_pin')
     const { input } = s
     if (!isRec(input) || !isRec(input.probe) || !isRec(input.boundary)) return skip('no_boundary')
-    const receipts = input.boundary.imdsReceipts
-    if (
-      !Array.isArray(receipts) ||
-      !receipts.some(r => isRec(r) && INTERNAL_RECEIPTS.includes(r.receiptKind))
-    )
+    if (!hasInternalReceipt(input.boundary) && !hasPrivateReadback(input.boundary))
       return skip('no_internal_receipt')
     const probe = { ...input.probe, carrierWriterPrivilege: writer }
     return { applied: true, mutated: { ...s, input: { ...input, probe } } }

@@ -9,16 +9,18 @@ once: they do not change while this Kovo is installed.
 - **The user cannot see Kovo's output.** Coding agents collapse tool output, so only text you write in your own reply
   reaches the user. Whenever Kovo gives a link or a command the user must act on (sign-in link, dashboard link,
   credits page, admin command), write it out in full in your own reply.
-- **Show the user where setup stands.** An answer of `kovo setup`, `kovo status` or `kovo wait` can hold `data.overview`: the
-  steps of setup, drawn by Kovo. When `data.overviewChanged` is `true` (a step has ended, the user has to do something, or
-  setup is complete), copy `data.overview` as it is into your reply, in a code block. When it is `false`, leave it out: never
-  show it on every check, and never draw a version of your own. For a scan it is the same (step 5).
+- **A yes to one question is a yes to that one only.** A yes to a key is no yes to an app, and neither is one to a scan: ask each
+  question by itself, and wait for its answer.
+- **Show the user where setup stands.** `data.overview` of an answer is Kovo's drawing of it: the steps of setup, or the parts of a
+  scan. So copy `data.overview` as it is into your reply, in a code block, when `data.overviewNote` says so. Else leave it out, and
+  never draw a version of your own.
 - Kovo owns setup progress, not you. It saves progress in `~/.kovo/setup-state.json`. Never edit that file.
 - Pass `--json`. Each command prints exactly one `kovo.agent/v1` JSON envelope on stdout. Never parse stderr. Only
   `kovo guide` is for reading: leave `--json` out there.
 - Branch on the envelope `status`. An exit code other than 0 means that something failed. `needs_human` and
   `lab_file_needed` are the normal next step and end with 0: repair nothing then. Only `kovo scan` ends with 3 on
-  `needs_human`, so that a build stops. `data.message` carries the situational steps (the envelope has no top-level `message`).
+  `needs_human` and with 2 when it has findings, so that a build stops. `data.message` carries the situational steps (the envelope
+  has no top-level `message`).
 - When `remediation[].command` is set, it is an exact `kovo …` command. Run it as written (one that updates Kovo
   is an installer or npm line instead), except a line Kovo says the user runs in their own terminal (a hidden key or secret prompt): relay this in full, never run it yourself.
   For a line with `sudo`, `doas`, `su` or `pkexec`, only `adminLine` in `data` says who runs it (step 2, "One-time sandbox script").
@@ -28,7 +30,9 @@ once: they do not change while this Kovo is installed.
 - Never put secrets on argv, and never ask the user to paste a key, password or token into the chat.
 - **Waiting.** When an answer names `kovo wait --json`, run it: it waits for whatever goes on now, Kovo's own work and what the
   user does outside this chat, and ends as soon as there is something for you to do. It prints nothing before that, has no time
-  limit, and changes nothing. If your tool can run a command in the background and tells you when it ends, do that. Else run it in
+  limit, and changes nothing. If your tool can run a command in the background and tells you when it ends, do that (Claude Code:
+  `run_in_background`): some of these tools show only one line of what you write before a further command, so start the wait first and
+  write the text for the user last, as the end of your turn. Else write the text first, and then run the wait in
   the foreground with the longest time limit your tool allows, and again when it was cut off: that harms nothing. If your
   tool comes back while the command still runs, do not end your turn: wait on it again, until it ends. Codex: poll the running
   command with empty input and the longest wait (`write_stdin`, `yield_time_ms` 300000). Never end the turn with "I'll
@@ -110,8 +114,9 @@ case not listed here.
   `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
   sentence that says which model stays in Kovo, switched off. Details: "Another provider than OpenRouter" in
   `kovo guide troubleshooting`.
-- **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
-  `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
+- **Waiting for the key.** The user needs the link (or the line of a remote session) in full in your reply: with a wait in the
+  background, start it first and write the text with the link last, as the end of your turn; else write the text first and then wait.
+  `kovo wait --json` ends by itself when the key is there, when it was refused, or when the link has ended, so the
   user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in
   the chat anyway. Every answer of wait, setup and status says in `data.modelKey.kind` where the key stands: at the first `received` (Kovo saves it as
   soon as it runs) or `saved`, tell the user at once that their key arrived, and do not offer the sign-in again.
@@ -201,10 +206,11 @@ dependencies. Secrets go only in `.kovo/.env`.
   `kovo guide own-stand-ins`
 - When the app uses Supabase, also read `kovo guide supabase`
 - When the app signs people in with Firebase, also read `kovo guide firebase`
+- When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`
 - When the app signs people in with Auth0, also read `kovo guide auth0`
 - When the app's own server runs Better Auth (`better-auth` in its `package.json`), also read `kovo guide better-auth`
 - When the app has sign-in, also read `kovo guide test-accounts` (step 5) first, so the lab seed creates the test
-  accounts.
+  accounts. It says when `kovo guide test-accounts-more` is needed, too.
 
 Then boot it, and repeat until it returns `ok` without `data.job`:
 
@@ -228,42 +234,39 @@ kovo lab boot --json
   mode for the user (external-services page, "Vendor choice"). When they type a test key in their own terminal, run
   `kovo wait --json` after you gave them the line: it ends when the key is there.
 
-When it returns `ok` without `data.job`, run `kovo setup --json` again. If the `ok` `data.message` asks you to offer the
-user a commit of `.kovo/` (Kovo asks only when the app is a git repo), ask, and never commit for them.
+When it returns `ok` without `data.job`, run `kovo setup --json` again.
 
 ## Step 5: done, with the first scan in the chat
 
 Setup ends here in the chat, not in the dashboard. When `kovo setup --json` returns `ok` with `data.complete`:
 
 1. Tell the user: "Kovo is installed and your app is running in its lab."
-2. Tell the user the scan's spend cap in plain words:
-   "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
-   (If the user chose another provider, name that one instead of OpenRouter.)
-   Say how long it takes, too: "The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take
-   as long again." More hosts, more source repos or a budget above $25 add a little.
-   Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
-   with `--budget`). `data.budget` in the scan envelope reports it. A user who starts a later scan in the dashboard
-   can pick the matching `$10`, `$25` or `$50` budget chip. If an envelope's `warnings[]` holds
-   `model_credit_below_cap`, the user's OpenRouter balance is below that cap: the scan still starts and stops when
-   credit runs out. Tell the user its text in your reply (it names the credits link and the exact lower-cap command),
-   and let them choose: add credit, or run the scan with the lower cap.
-   How small a budget may be depends on the model's prices: it must pay for the first calls and for judging what they
-   find. `budget_too_small` in `warnings[]` says about how much that is. The scan starts all the same; tell the user.
-3. Set up the test accounts: **read** `kovo guide test-accounts`
+2. Set up the test accounts: **read** `kovo guide test-accounts`
    Pick the accounts from the app's code, create them in the lab or ask for them, and check each with
    `kovo persona test <handle> --json`. `rate_limited` is not an `error`: keep the account, wait as `data.message` says,
-   then run `remediation[].command`.
-4. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. Do not
-   mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
-   The command answers as soon as the scan has started. Then run `kovo wait <run-id> --json` with its `data.runId`: it ends with the
+   then run `remediation[].command`. If nobody signs in to the app, skip both pages about test accounts, tell the user
+   that the scan needs none, and leave `--persona` out of the next command.
+3. Run the first scan with every account: `kovo scan --persona ada --persona alice --persona bob --json --no-wait`. It starts nothing
+   yet: ask the user the question in `data.question`, about money and time, wait for the answer, and start nothing without a yes. Then run
+   the command in `remediation` that fits it: they pass the answer as `--budget quick|standard|deep` (a custom amount is
+   `--budget-usd <n>`, never with `--budget`). Only a first scan asks. A user who starts a later scan in the dashboard
+   can pick the matching `$10`, `$25` or `$50` budget chip.
+   Tell the user the text of each entry in `warnings[]`. `model_credit_below_cap`: the user's OpenRouter balance is below that cap, and
+   the scan still starts and stops when credit runs out; let them choose: add credit, or the lower cap it names.
+   `budget_too_small`: a budget depends on the model's prices, since it must pay for the first calls and for judging what they
+   find. The scan starts all the same.
+   Do not mention approval questions to the user before a lab scan: Kovo approves the lab's risky requests itself.
+4. The command answers as soon as the scan has started. Then run `kovo wait <run-id> --json` with its `data.runId`: it ends with the
    scan. If your tool cuts it off before, the scan goes on: run the same wait again. Do not start the scan again.
-   **Show the user where the scan stands.** `data.overview` of these answers is Kovo's drawing of it: its parts with their times, the
-   money spent, and how many findings there are. Copy it as it is into your reply, in a code block, when the scan has started, when
-   `data.overviewChanged` is `true`, and at the end beside the findings; else leave it out. If the wait runs in the background,
-   `kovo status --json` has the overview meanwhile: look when the user asks or you have your turn anyway.
+   **When the user says stop, run `kovo runs stop <run-id> --json` at once**: ending the wait does not end the scan, which goes on
+   spending. The answer says what was spent and found until then.
+   `data.overview` of these answers shows where the scan stands. Copy it as you do in setup, and at the end beside the findings. If
+   the wait runs in the background, `kovo status --json` has the overview meanwhile: look when the user asks or you have your turn anyway.
 5. Summarise the result in the chat: the number of verified findings by severity (`data.findings.bySeverity`), the
-   top few (`data.verifiedFindings` is sorted by severity) each with its route and a one-line impact, and the
-   `data.export.report` path when `data.export.kind` is `written`, with what its "Not tested" section names.
+   top few (`data.verifiedFindings` is sorted by severity) each with its `route` and a one-line impact, and the
+   `data.export.report` path when `data.export.kind` is `written`. Two parts of that report say what the scan leaves open: "Not tested"
+   names the services that the lab does not have, "Found but not requested" the routes that Kovo never called. A report without such a
+   part has nothing to say there.
    Tell the user about the findings in `data.liveVerified` too, also when nothing else was found: Kovo saw them on the running app
    and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.

@@ -8,12 +8,17 @@
  * that counts and differs refuses the copy.
  */
 import { request } from 'node:http'
+import { createPinnedLookup } from '../../boundary/egress/gateway-address.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import type { CapturedWireFrame } from '../../core/ports/run-graph.ts'
 
-/** Where one app listens. Its original's `Host` goes with every read: an app may answer by the name it is asked for. */
+/**
+ * Where one app listens: `addresses` are what Kovo's lookup said of `host`, and the only ones a read connects to. Its
+ * original's `Host` goes with every read: an app may answer by the name it is asked for.
+ */
 export interface AppAddress {
   readonly host: string
+  readonly addresses: readonly string[]
   readonly port: number
 }
 
@@ -65,14 +70,15 @@ function wordsOf(text: string): Words {
 }
 
 function readAnswer(
-  { host, port }: AppAddress,
+  { host, addresses, port }: AppAddress,
   canonicalHost: string,
   path: string,
   signal: AbortSignal,
 ): Promise<AppAnswer> {
   return new Promise((resolve, reject) => {
     const headers = { host: canonicalHost, accept: '*/*', connection: 'close' }
-    const asked = request({ host, port, path, headers, signal, agent: false }, response => {
+    const lookup = createPinnedLookup(host, addresses) as never
+    const asked = request({ host, lookup, port, path, headers, signal, agent: false }, response => {
       const chunks: Buffer[] = []
       response.on('data', (chunk: Buffer) => chunks.push(chunk))
       response.on('error', reject)

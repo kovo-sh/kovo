@@ -16,11 +16,13 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CONCURRENCY = 3
 /**
  * Holds every command the CLI starts in these files to the length Windows takes, and every answer it gives with `--json` to
- * the contract.
+ * the contract. And no file waits for the drive.
  */
-const PRELOADS = ['./windows-command-line-preload.mjs', './agent-contract-preload.mjs'].map(
-  file => new URL(file, import.meta.url).href,
-)
+const PRELOADS = [
+  './windows-command-line-preload.mjs',
+  './agent-contract-preload.mjs',
+  './no-forced-disk-writes-preload.mjs',
+].map(file => new URL(file, import.meta.url).href)
 
 /**
  * `node <file>` from `root`, with {@link PRELOADS}. Not `node --test`, which counts a file without cases as one passing test. Without the parent's

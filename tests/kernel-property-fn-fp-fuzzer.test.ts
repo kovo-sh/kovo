@@ -257,7 +257,7 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
         carrierRole,
         token,
         oobHits: [],
-        carrierWriterPrivilege: null,
+        carrierWriterPrivilege: 'member',
       }
     }
     const probe = arm(`ex_p_${hex(r, 6)}`, 'live', t0 - 500, t0)
@@ -294,6 +294,10 @@ const oobCustody = spec<OobBoundaryPinInput>('oob_custody', {
     const hit = { ...p.probe.oobHits[0]!, receivedAtMs: p.inertControl!.startedAtMs + 9 }
     return { 'inertControl.oobHits': [{ ...hit, token: p.inertControl!.token }] }
   }),
+  // The by-design admin URL tester on a private base, or a writer the host never attested.
+  fp_privileged_or_unattested_writer: set((_p, r) => ({
+    'probe.carrierWriterPrivilege': r.pick(['admin', 'owner', null]),
+  })),
   fp_dns_only_callback: set(() => ({ [`${HIT}.protocol`]: 'dns' })),
   fp_replayed_token: set(p => ({ consumedTokens: new Set([p.probe.token]) })),
   fp_missing_inert_control: set(() => ({ inertControl: null })),

@@ -8,12 +8,15 @@
 #   bash save.sh started                                               prints how the emulator that runs here started: `empty`, `loaded`,
 #                                                                      `unreadable`; `empty-cut` when the only save was cut off; and
 #                                                                      `loaded-older <second>` when a later one was, with the time since
-#                                                                      1970 of the save that was loaded
+#                                                                      1970 of the save that was loaded; `loaded-unsaved <second>` when
+#                                                                      the run before this one ended without a save
 #
 # In <folder>/<project>:
 #   current               the name of the save that counts, and nothing else says so. It changes by a rename, after the save is whole
 #   save-XXXXXX/data/     what the emulator exported. Every one but the current goes with the next good save, or with the next start. One
 #                         that is newer than the current was cut off: the container ended before the save was whole
+#   running               there while an emulator runs with this data. A clean end takes it away once its save is whole, so a start that
+#                         finds it comes after a crash, a power cut or a save that failed. A folder of an older Kovo never has it
 #   unreadable-XXXXXX/    a save the emulator could not read. Kovo never deletes them; `kovo lab down` removes the whole volume
 #
 # The emulator reads a save before it opens its port, and ends when it cannot read it. So an open port means that the data is there.
@@ -35,6 +38,9 @@ export_to() {
   return 1
 }
 METADATA=data/data.overall_export_metadata
+
+# On the disk before anything can change: a power cut may not take it along.
+mark_running() { : >running && sync running .; }
 
 # In a shell of its own, so that whatever breaks in it ends the save and nothing else. The lock ends with that shell.
 save() (
@@ -67,18 +73,22 @@ end() {
   trap '' TERM INT
   # Before it is ready the emulator holds less than the last save does.
   if [ "$ready" = yes ]; then
-    if save; then say 'saved the data'; else say 'could not save the data: the save before this one stays'; fi
+    if save; then
+      rm -f running && sync .
+      say 'saved the data'
+    else say 'could not save the data: the save before this one stays'; fi
   fi
   [ -z "$java" ] || { kill "$java" 2>/dev/null; wait "$java" 2>/dev/null; }
   exit 0
 }
 
 start() {
-  local name='' seeded code old others=() cut=no
+  local name='' seeded code old others=() cut=no unsaved=no
   java='' ready=no
   trap end TERM INT
   rm -f "$STARTED"
   [ ! -e current ] || name=$(<current)
+  [ ! -e running ] || unsaved=yes
   # Looked for before this run can save anything itself.
   for old in save-*; do
     [ -d "$old" ] && [ "$old" != "$name" ] || continue
@@ -89,6 +99,7 @@ start() {
   if [ ! -e current ]; then
     run "$@" || { wait "$java"; exit; }
     ready=yes
+    mark_running
     if [ "$cut" = yes ]; then echo empty-cut; else echo empty; fi >"$STARTED"
     rm -rf -- "${others[@]}"
     say 'started empty: nothing was saved'
@@ -99,8 +110,11 @@ start() {
     fi
     if [ "$seeded" = yes ]; then
       ready=yes
+      mark_running
       # A save holds what was there when its folder was begun.
-      if [ "$cut" = yes ]; then echo "loaded-older $(stat -c %Y -- "$name")"; else echo loaded; fi >"$STARTED"
+      if [ "$cut" = yes ]; then echo "loaded-older $(stat -c %Y -- "$name")"
+      elif [ "$unsaved" = yes ]; then echo "loaded-unsaved $(stat -c %Y -- "$name")"
+      else echo loaded; fi >"$STARTED"
       rm -rf -- "${others[@]}"
       say 'started with the saved data'
     else
@@ -112,6 +126,7 @@ start() {
       for name in save-*; do [ ! -d "$name" ] || mv -- "$name" "unreadable-${name#save-}"; done
       rm -f current
       ready=yes
+      mark_running
       echo unreadable >"$STARTED"
       say 'started empty: the emulator could not read the saved data, which stays in the volume'
     fi

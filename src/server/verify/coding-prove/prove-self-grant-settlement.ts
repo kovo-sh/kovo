@@ -259,6 +259,7 @@ function resolvePremise(
       schemaField: r.declaration === 'read_only' ? 'read_only' : 'closed_undeclared',
       twin,
       skeletonControlId: p.skeletonControl,
+      skeletonCommit: { kind: 'acknowledged' },
     },
   }
 }

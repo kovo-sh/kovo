@@ -17,7 +17,15 @@ import type { OidcCheckedToken, OidcClaims, OidcClient } from './ext-mock-oidc.t
 import { OPENID_SCOPES, plainOidcRules } from './ext-oidc-tokens.ts'
 import type { OidcRules } from './ext-oidc-tokens.ts'
 import { AUTH0_PATHS, auth0Issuer, auth0Rules, auth0Subject, auth0Url } from './lab-idp-auth0.ts'
-import type { LabIdpAccount, LabIdpProviderConfig, LabIdpVendorConfig } from './lab-idp-config.ts'
+import type { Auth0SignOutWay } from './lab-idp-auth0.ts'
+import type { Auth0Directory } from './lab-idp-auth0-directory.ts'
+import { AUTH0_MANAGEMENT_PATH } from './lab-idp-auth0-management.ts'
+import type {
+  LabIdpAccount,
+  LabIdpAuth0Config,
+  LabIdpProviderConfig,
+  LabIdpVendorConfig,
+} from './lab-idp-config.ts'
 
 /** Google's token-check answers: the legacy v1 and v2 names, or the claim names of v3 and `oauth2.googleapis.com`. */
 type GoogleTokenInfoVersion = 'v1' | 'v2' | 'v3'
@@ -32,6 +40,14 @@ export type LabIdpEndpoint =
   | { readonly kind: 'userinfo'; readonly profile: UserinfoProfile }
   /** The profile picture Google's `picture` claim links to; anyone may read it. */
   | { readonly kind: 'avatar' }
+  /** Auth0's: ends a refresh token, and lets a browser sign out. */
+  | { readonly kind: 'revoke' }
+  | { readonly kind: 'management'; readonly tenant: LabIdpAuth0Config }
+  | {
+      readonly kind: 'sign_out'
+      readonly way: Auth0SignOutWay
+      readonly tenant: LabIdpAuth0Config
+    }
 
 /** Whose userinfo answer: Google's OpenID Connect one, its older v1/v2 one, Graph's two, or Auth0's. */
 type UserinfoProfile = 'auth0' | 'google_openid' | 'google_v2' | 'graph_openid' | 'graph_me'
@@ -124,10 +140,10 @@ function microsoftEndpoint(tenantId: string, host: string, path: string): LabIdp
   }
 }
 
-function auth0Endpoint(issuer: string, path: string): LabIdpEndpoint | null {
+function auth0Endpoint(tenant: LabIdpAuth0Config, path: string): LabIdpEndpoint | null {
   switch (path) {
     case AUTH0_PATHS.discovery:
-      return { kind: 'discovery', issuer, tenant: '' }
+      return { kind: 'discovery', issuer: auth0Issuer(tenant), tenant: '' }
     case AUTH0_PATHS.jwks:
       return { kind: 'jwks' }
     case AUTH0_PATHS.authorize:
@@ -136,8 +152,14 @@ function auth0Endpoint(issuer: string, path: string): LabIdpEndpoint | null {
       return { kind: 'token' }
     case AUTH0_PATHS.userinfo:
       return userinfo('auth0')
+    case AUTH0_PATHS.revoke:
+      return { kind: 'revoke' }
+    case AUTH0_PATHS.logout:
+      return { kind: 'sign_out', way: 'v2', tenant }
+    case AUTH0_PATHS.oidcLogout:
+      return { kind: 'sign_out', way: 'oidc', tenant }
     default:
-      return null
+      return path.startsWith(AUTH0_MANAGEMENT_PATH) ? { kind: 'management', tenant } : null
   }
 }
 
@@ -153,7 +175,7 @@ export function labIdpEndpoint(
     case 'microsoft':
       return microsoftEndpoint(provider.tenantId, host, path)
     case 'auth0':
-      return host === provider.domain ? auth0Endpoint(auth0Issuer(provider), path) : null
+      return host === provider.domain ? auth0Endpoint(provider, path) : null
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
@@ -182,10 +204,19 @@ function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
         token_endpoint: auth0Url(provider, AUTH0_PATHS.token),
         userinfo_endpoint: auth0Url(provider, AUTH0_PATHS.userinfo),
         jwks_uri: auth0Url(provider, AUTH0_PATHS.jwks),
+        revocation_endpoint: auth0Url(provider, AUTH0_PATHS.revoke),
+        // Every tenant since 14 November 2023 names it.
+        end_session_endpoint: auth0Url(provider, AUTH0_PATHS.oidcLogout),
       }
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }
+}
+
+/** What a provider's document says whose rules take forms (`OidcRules.takesForms`). */
+const WITH_FORMS = {
+  response_types_supported: ['code', 'id_token'],
+  response_modes_supported: ['query', 'form_post'],
 }
 
 /** What each vendor's discovery document says differently; claims: the vendor's published ones the fake's tokens carry. */
@@ -205,16 +236,18 @@ function vendorCapabilities(provider: LabIdpVendorConfig) {
     case 'microsoft':
       // Microsoft accepts PKCE and refresh tokens but its document names neither; libraries that ask it see none.
       return {
+        ...WITH_FORMS,
         subject_types_supported: ['pairwise'],
         scopes_supported: ['openid', 'email', 'profile', 'offline_access'],
         claims_supported: [...claims, 'auth_time', 'nonce', 'preferred_username', 'tid', 'ver'],
       }
     case 'auth0':
       return {
+        ...WITH_FORMS,
         subject_types_supported: ['public'],
         scopes_supported: OPENID_SCOPES,
         claims_supported: [...claims, 'auth_time', 'email_verified', 'nickname', 'picture'],
-        grant_types_supported: ['authorization_code', 'refresh_token'],
+        grant_types_supported: ['authorization_code', 'refresh_token', 'client_credentials'],
         code_challenge_methods_supported: ['S256'],
         token_endpoint_auth_methods_supported: [
           'client_secret_basic',
@@ -333,7 +366,14 @@ export function labIdpSubject(
 /** The app's clients at the provider: Auth0 has several, one per app of the tenant. */
 export const labIdpClients = (provider: LabIdpProviderConfig): readonly OidcClient[] =>
   provider.kind === 'auth0'
-    ? provider.clients.map(({ organizationUsage: _ofTheRules, ...client }) => client)
+    ? provider.clients.map(
+        ({
+          logoutUris: _ofTheTenant,
+          organizationUsage: _ofTheRules,
+          management: _ofTheRulesToo,
+          ...client
+        }) => client,
+      )
     : [provider.client]
 
 /** The word in `signIn.oidc.audience` that stands for the app's own client id. */
@@ -341,31 +381,45 @@ const AUDIENCE_CLIENT = 'client'
 
 /**
  * What the provider's tokens say: whom access tokens are for, and the rights they may hold. Never the app's client id unless the lab file
- * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's.
+ * asks for it: an API that checks `aud` would otherwise take an ID token too. `ownUserinfo`: the plain issuer's; `directory`: Auth0's
+ * users, when an app may change them.
  */
-export function labIdpRules(provider: LabIdpProviderConfig, ownUserinfo: string): OidcRules {
+export function labIdpRules(
+  provider: LabIdpProviderConfig,
+  ownUserinfo: string,
+  directory: Auth0Directory | null,
+): OidcRules {
   switch (provider.kind) {
     case 'google':
       // An app may ask for the email and the profile by their full names, the ones Google reports.
-      return plainOidcRules({
-        audience: [endpointUrls(provider, '').userinfo_endpoint],
-        scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
-      })
+      return plainOidcRules(
+        {
+          audience: [endpointUrls(provider, '').userinfo_endpoint],
+          scopes: [...OPENID_SCOPES, EMAIL_SCOPE, PROFILE_SCOPE],
+        },
+        false,
+      )
     case 'microsoft':
-      return plainOidcRules({
-        audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
-        scopes: OPENID_SCOPES,
-      })
+      return plainOidcRules(
+        {
+          audience: [endpointUrls(provider, provider.tenantId).userinfo_endpoint],
+          scopes: OPENID_SCOPES,
+        },
+        true,
+      )
     case 'oidc': {
       const { client, audience = [], scopes = [] } = provider
       const named = audience.map(name => (name === AUDIENCE_CLIENT ? client.clientId : name))
-      return plainOidcRules({
-        audience: [...new Set([...named, ownUserinfo])],
-        scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
-      })
+      return plainOidcRules(
+        {
+          audience: [...new Set([...named, ownUserinfo])],
+          scopes: [...new Set([...OPENID_SCOPES, ...scopes])],
+        },
+        false,
+      )
     }
     case 'auth0':
-      return auth0Rules(provider)
+      return auth0Rules(provider, directory)
     default:
       return assertNever(provider, 'LabIdpProviderConfig')
   }

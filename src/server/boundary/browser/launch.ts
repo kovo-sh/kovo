@@ -6,6 +6,7 @@
  * never drift across browser entrypoints.
  */
 import { runtimeConfigEnv } from '../../core/config/index.ts'
+import { LAB_HOST } from '../../core/ports/floor-and-load.ts'
 import {
   httpEquivalentOf,
   isTappablePageWebSocketRoute,
@@ -334,7 +335,10 @@ export async function launchPlaywrightChromium<TBrowser>(
 
 /**
  * Disables in-page WebRTC/WebTransport constructors (raw UDP would bypass the loopback proxy), and takes `SharedWorker`
- * away as `--disable-shared-workers` does: a page asks whether it exists.
+ * away as `--disable-shared-workers` does: a page asks whether it exists. At a lab's secure address `navigator.serviceWorker`
+ * goes too, as it is absent under the container's own name; pages ask with `in`, so the property itself is removed. Everywhere
+ * else it stays, and registers nothing. Each frame asks for its own origin, which an empty frame has from the page that made
+ * it; a sandboxed one has none and goes by its address.
  */
 const WEBRTC_GUARD_SCRIPT = `(() => {
   const deny = function () { throw new Error('WebRTC/WebTransport are disabled inside Kovo browser sessions.'); };
@@ -342,6 +346,8 @@ const WEBRTC_GUARD_SCRIPT = `(() => {
     try { Object.defineProperty(window, name, { configurable: false, writable: false, value: deny }); } catch (e) { void e; }
   }
   try { Object.defineProperty(window, 'SharedWorker', { configurable: false, writable: false, value: undefined }); } catch (e) { void e; }
+  const { hostname } = new URL(self.origin === 'null' ? location.href : self.origin);
+  if (${LAB_HOST}.test(hostname)) delete Navigator.prototype.serviceWorker;
 })();`
 
 /**

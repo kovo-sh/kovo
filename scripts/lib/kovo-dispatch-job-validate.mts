@@ -8,12 +8,15 @@
  *      inherits the live run's single pair instead.
  *   3. an `implement` job leasing a twice-bugfixed `src/server/**` file names an exemption
  *      (`REPEAT_PATCH_TRIPWIRE_TRIGGERED`, repeat-patch-tripwire.mts).
+ *   4. an `implement` job whose lease names a kernel file literally carries a kernel flag (`KERNEL_LEASE_NEEDS_FLAG`,
+ *      kovo-dispatch-kernel-launch.mts). An appended job names its own: the live run's flags are not known here.
  *
  * `scripts/static-invariants/dispatch-job-checks-single-validator.mts` flags these check functions called anywhere
  * else under `scripts/`.
  */
 import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import { isGeminiAgentDocsAuthor } from './dispatch-agy.mts'
+import { assertKernelLeaseFlags } from './kovo-dispatch-kernel-launch.mts'
 import {
   admitAppendSignoffOrigin,
   assertJamSignoffOrigin,
@@ -45,7 +48,12 @@ export interface ValidatedJob extends RepeatPatchExemptionFields {
  * Where the jobs enter: a launch, or an append carrying the live run's nodes (their sign-off origin pairs).
  */
 export type DispatchJobOrigin =
-  | { readonly kind: 'launch' }
+  | {
+      readonly kind: 'launch'
+      /** The run-wide `--allow-kernel` / `--kernel-review`. */
+      readonly allowKernel: boolean
+      readonly kernelReview: boolean
+    }
   | { readonly kind: 'append'; readonly live: readonly LiveSignoffOrigin[] }
 
 /**
@@ -59,6 +67,8 @@ export function validateDispatchJobs<J extends ValidatedJob>(
     readonly origin: DispatchJobOrigin
     /** The checkout whose HEAD history the repeat-patch tripwire reads. */
     readonly repoDir: string
+    /** `repoDir` is another repo than this one: no kernel lane. */
+    readonly externalRepo: boolean
     readonly env: Readonly<Record<string, string | undefined>>
     readonly readFile: (path: string) => string
     readonly UsageError: UsageErrorCtor
@@ -71,6 +81,7 @@ export function validateDispatchJobs<J extends ValidatedJob>(
   assertAgentDocsDispatchLeases(leased, leaseGlobsOverlap, UsageError, isGeminiAgentDocsAuthor)
   const jobs = nodes.flatMap(n => (n.job ? [n.job] : []))
   assertRepeatPatchTripwire(leased, o)
+  assertKernelLeaseFlags(leased, { ...o, runFlags: origin.kind === 'launch' ? origin : {} })
   switch (origin.kind) {
     case 'launch':
       assertJamSignoffOrigin(jobs, { readFile, UsageError }) // SIGNOFF_ORIGIN_MISSING, pre-spawn

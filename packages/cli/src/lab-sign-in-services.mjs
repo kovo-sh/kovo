@@ -9,6 +9,8 @@
 //             Two entries that share one cannot be in the same lab, and Kovo refuses that before anything is written or started
 //   change    a label on the service holds a hash of the block: a restart runs what the boot recorded, so a changed block needs a boot
 //   check     `lab-sign-in-checks.mjs`, at every boot and restart
+//   names     no lab file may use those of an entry's containers and volumes, and Kovo knows its own by them ({@link signInContainers})
+//   accounts  of the block, `<name>.accounts`: `kovo persona add --all-lab-accounts` adds them (`persona-add-lab-accounts.mjs`)
 //
 // A lab without such a block gets nothing of all this, and Docker is asked nothing more.
 import { createHash } from 'node:crypto'
@@ -16,20 +18,30 @@ import { FAKE_TLS_PORT, GATE_IMAGE, readOverride, TRUST_DIR } from './lab-egress
 import { HARDENED, listensOn } from './lab-ext.mjs'
 import { FIREBASE } from './lab-firebase.mjs'
 import { programFiles } from './lab-program-files.mjs'
+import { WORKOS } from './lab-workos.mjs'
 
 /**
  * @typedef {import('./lab-vendors.mjs').FakeRoute} FakeRoute
  * @typedef {import('./lab-ca.mjs').TransparentPlan} TransparentPlan
  * @typedef {{ path: string, content: string }} ServiceFile
  * @typedef {{ kind: 'fine' } | { kind: 'refused', services: import('./lab-boot-result.mjs').FailedLabService[], hint: string }} LabFit
- * @typedef {{ appHosts: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app under, to which a
- *   mailed link may lead back; `signIn`: whether the lab has a sign-in provider of its own too
+ * @typedef {{ appHosts: string[], appOrigins: string[], signIn: { kind: string } }} LabAround `appHosts`: the names Kovo opens the app
+ *   under, to which a mailed link may lead back; `appOrigins`: where it opens the app itself, one for each it may turn out to be;
+ *   `signIn`: whether the lab has a sign-in provider of its own too
  * @typedef {LabAround & { home: string, listen: { host: string, port: number, certFile: string, keyFile: string } }} ServicePlace
  *   `home`: where the volume is in the service
  * @typedef {{ service: string, files: (leaf: { cert: string, key: string }) => ServiceFile[],
  *   waitedFor: Record<string, { condition: string }>,
  *   containers: (labels: Record<string, string>) => { services: Record<string, object>, volumes: Record<string, object> } }} Beside
  *   another service with a host of its own: its files, what the app waits for, and what compose gets for it
+ * @typedef {{ name: string, what: string, turnOn: string, failing: string, endsWith: string | null,
+ *   mistake: ((logTail: string[], words: { again: string, retry: string }) => string | null) | null }} OwnContainer
+ *   `what`: "a name Kovo gives ..."; `turnOn`: "turn on ...", in place of a service of the lab file's own; `failing`: "... did not
+ *   start"; `endsWith`: the container it waits for and ends with, which is blamed first; `mistake`: what to say when its log shows that
+ *   a file of the app is why it did not start, null when it does not
+ * @typedef {{ name: string, what: string }} OwnVolume `what`: "which Kovo gives ..."
+ * @typedef {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] }
+ *   | { kind: 'invalid', reason: string }} ServiceAccounts
  */
 
 /**
@@ -37,8 +49,10 @@ import { programFiles } from './lab-program-files.mjs'
  * @typedef {{
  *   name: string,
  *   label: string,
+ *   product: string,
  *   read: (repo: string) => { kind: 'off' } | { kind: 'invalid', reason: string } | On,
  *   alsoReads: (on: On) => { what: string, text: string }[],
+ *   makeKeys: (on: On) => void,
  *   service: string,
  *   volume: string,
  *   program: string[],
@@ -46,22 +60,49 @@ import { programFiles } from './lab-program-files.mjs'
  *   routes: (on: On, signInRoutes: FakeRoute[]) => FakeRoute[],
  *   appFolders: { folder: string, at: string }[],
  *   beside: (on: On) => Beside[],
+ *   more: { containers: OwnContainer[], volumes: OwnVolume[] },
+ *   signInVia: 'form' | 'sso',
+ *   accounts: (repo: string) => ServiceAccounts,
  *   refuses: (on: On, model: any) => LabFit,
  *   report: (on: On) => { untested: string[], note: string },
  * }} SignInService
  *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
  *   `label`: what the messages call it, before the word "service";
+ *   `product`: "the app signs in with ...";
  *   `read`: the block, checked. `on.block` is what of it the service is started from;
  *   `alsoReads`: files of the repo that count as a part of the block;
+ *   `makeKeys`: puts what the app and the service share into `.kovo/.env`, once, before Compose reads that file;
  *   `program`: what the service runs and imports, from `assets/`;
  *   `routes`: every host it answers for. It gets those of the lab's sign-in provider, and answers for the ones it takes from them;
  *   `appFolders`: folders of its volume that every service of the lab file finds read-only `at` a path;
+ *   `more`: every container and volume that `beside` may add, whatever the block says;
+ *   `signInVia`: where the accounts sign in, on the app's own form or on a sign-in page of the lab;
+ *   `accounts`: those of the block that can sign in, none without the block;
  *   `refuses`: a lab file that turns on what the vendor does not do
  */
 /** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
 
-/** @type {SignInService<any>[]} */
-export const SIGN_IN_SERVICES = [FIREBASE]
+/**
+ * An entry's module leads back to this one, so whoever needs an entry by itself imports this module before it.
+ * @type {SignInService<any>[]}
+ */
+export const SIGN_IN_SERVICES = [FIREBASE, WORKOS]
+
+/**
+ * Every container the services may run in a lab. A function, like {@link signInVolumes}: `lab-egress.mjs` and this module import each other.
+ * @returns {OwnContainer[]}
+ */
+export const signInContainers = () => SIGN_IN_SERVICES.flatMap(({ name, label, product, service, more }) => [
+  {
+    name: service, what: `the ${label} service it runs`, turnOn: `\`${name}\` in .kovo/lab.json if the app signs in with ${product}`,
+    failing: `Kovo's ${label} service`, endsWith: null, mistake: null,
+  },
+  ...more.containers,
+])
+
+/** Every volume they may have. @returns {OwnVolume[]} */
+export const signInVolumes = () =>
+  SIGN_IN_SERVICES.flatMap(({ label, volume, more }) => [{ name: volume, what: `the accounts of its ${label} service` }, ...more.volumes])
 
 /** In the image this folder belongs to the user `node`, and a new volume there takes that over: the service needs no root. */
 const HOME = '/home/node'
@@ -107,6 +148,11 @@ export function readSignInServices(repo) {
     services.push({ entry, on })
   }
   return { kind: 'read', services }
+}
+
+/** Make what the services and the app share, before the lab file is read. @param {ServiceOn[]} services */
+export function makeServiceKeys(services) {
+  for (const { entry, on } of services) entry.makeKeys(on)
 }
 
 /**

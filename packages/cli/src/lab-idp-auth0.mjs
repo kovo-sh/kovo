@@ -2,24 +2,29 @@
 // and goes on calling its tenant's host, which leads to the fake as Google's hosts do:
 //
 //   { "signIn": { "auth0": { "domain": "app-a.eu.auth0.com",
-//                            "clients": [{ "name": "web", "redirectUris": ["/auth/callback"] }],
+//                            "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "logoutUris": ["/"] }],
 //                            "apis": [{ "audience": "https://api.app-a.test", "permissions": ["read:reports"], "rbac": true }] },
 //                 "claimNames": { "roles": "https://app-a.test/roles" },
 //                 "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada", "permissions": ["read:reports"] }] } }
 //
+// A client with `"management": ["read:users"]` has these rights at the tenant's Management API (`lab-idp-auth0-management.ts`).
 // What the fake says and refuses is `src/server/runtime/lab/lab-idp-auth0.ts`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
 import { isHostName } from './lab-repo-config.mjs'
 
 /**
- * @typedef {{ name: string, redirectUris: string[], public: boolean, clientId: string | null,
- *   organizationUsage: 'allow' | 'require' | 'deny' }} Auth0Client `clientId`: the one in the app's code; null: Kovo makes one up
+ * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], public: boolean, clientId: string | null,
+ *   organizationUsage: 'allow' | 'require' | 'deny', management: string[] | null }} Auth0Client `redirectUris`: empty for a server that
+ *   signs nobody in; `logoutUris`: where a browser may go after signing out; `clientId`: the one in the app's code; null: Kovo makes
+ *   one up; `management`: its rights at the Management API; null: it gets no token for it
  * @typedef {{ audience: string, permissions: string[], rbac: boolean }} Auth0Api
  * @typedef {{ id: string, name: string, tenant: string }} Auth0Organization `tenant`: its members are the accounts with this
  *   `persona.tenant`
+ * @typedef {{ id: string, name: string }} Auth0Role
  * @typedef {{ kind: 'auth0', domain: string, clients: Auth0Client[], apis: Auth0Api[], defaultAudience: string | null,
- *   organizations: Auth0Organization[], organizationNames: boolean,
- *   claimNames: { roles: string | null, groups: string | null } }} Auth0Provider `organizations`: empty when the lab file turns none on
+ *   organizations: Auth0Organization[], organizationNames: boolean, roles: Auth0Role[],
+ *   claimNames: { roles: string | null, groups: string | null } }} Auth0Provider `organizations`: empty when the lab file turns none on;
+ *   `roles`: those of the accounts, as the Management API lists them; empty when no client has `management`
  * @typedef {{ id: string | null, permissions: string[], emailVerified: boolean, organizations: string[] }} Auth0Account what only
  *   Auth0 knows of an account; `organizations`: the ids of those it is a member of
  * @typedef {{ kind: 'wrong', why: string }} Wrong `why`: goes on after `.kovo/lab.json signIn`
@@ -29,12 +34,11 @@ import { isHostName } from './lab-repo-config.mjs'
 export const AUTH0_LABEL = 'Auth0 sign-in'
 /** What the lab's tenant does not have, for the ready message. */
 export const AUTH0_UNTESTED = Object.freeze([
-  'signing out at Auth0', 'the Management API', 'tokens for a server of its own (client_credentials)',
   'sign-in inside the app\'s own form', 'sign-up, password reset and second factors',
 ])
 
 const KEYS = ['domain', 'clients', 'apis', 'defaultAudience', 'organizations', 'organizationNames']
-const CLIENT_KEYS = ['name', 'redirectUris', 'public', 'clientId', 'organizationUsage']
+const CLIENT_KEYS = ['name', 'redirectUris', 'logoutUris', 'public', 'clientId', 'organizationUsage', 'management']
 const ORGANIZATION_USAGES = ['allow', 'require', 'deny']
 const ORGANIZATION_KEYS = ['tenant', 'id', 'name']
 const API_KEYS = ['audience', 'permissions', 'rbac']
@@ -76,8 +80,10 @@ const envPart = name => name.toUpperCase().replaceAll('-', '_')
 export const auth0EnvNames = name =>
   ({ clientId: `KOVO_AUTH0_${envPart(name)}_CLIENT_ID`, clientSecret: `KOVO_AUTH0_${envPart(name)}_CLIENT_SECRET` })
 
-/** The id of an organization the lab file gives none: it follows from the name, so every boot has the same. @param {string} name */
-const organizationId = name => `org_${createHash('sha256').update(`auth0 organization\0${name}`).digest('hex').slice(0, 16)}`
+/** An id that follows from the name, so every boot has the same. @param {string} kind @param {string} name */
+const madeId = (kind, name) => createHash('sha256').update(`auth0 ${kind}\0${name}`).digest('hex').slice(0, 16)
+/** The id of an organization the lab file gives none. @param {string} name */
+const organizationId = name => `org_${madeId('organization', name)}`
 /** A name as Auth0 takes it, and none that its libraries would take for an id. @param {unknown} v */
 const isOrganizationName = v => typeof v === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(v) && !v.startsWith('org_')
 const NAME_RULE = 'lower-case letters, digits, "-" and "_", not starting with org_'
@@ -121,11 +127,12 @@ function parseOrganizations(raw, tenants) {
 
 /**
  * @param {any} raw `signIn.auth0`, not checked yet @param {any} claimNames `signIn.claimNames` as the file has it
- * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[], tenants: string[] }} checks
- *   `takenHosts`: those of the other providers; `tenants`: every `persona.tenant` of the accounts, once
+ * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[], tenants: string[],
+ *   roles: string[] }} checks `takenHosts`: those of the other providers; `tenants`, `roles`: every `persona.tenant` and every role of
+ *   the accounts, once
  * @returns {{ kind: 'provider', provider: Auth0Provider } | Wrong}
  */
-export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, tenants }) {
+export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, tenants, roles }) {
   if (!isObject(raw)) return wrong('.auth0 must be an object')
   const extra = unknownKey(raw, KEYS)
   if (extra !== undefined) return wrong(`.auth0 has "${extra}"; it takes ${KEYS.join(', ')}`)
@@ -151,9 +158,19 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
       return wrong(`${at} needs a \`name\` of lower-case letters, digits and "-", which starts with a letter (such as web)`)
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
-    const { name, redirectUris, public: isPublic = false, clientId = null, organizationUsage = 'allow' } = client
-    if (!Array.isArray(redirectUris) || redirectUris.length === 0 || !redirectUris.every(isRedirect))
-      return wrong(`${at}.redirectUris must list the app's callback paths (such as /auth/callback) or full URLs`)
+    const { name, logoutUris = [], public: isPublic = false, clientId = null, organizationUsage = 'allow', management = null } = client
+    if (management !== null && !(Array.isArray(management) && management.length > 0 && management.every(isScope)))
+      return wrong(`${at}.management must list the client's rights at the Management API, one name each (such as "read:users")`)
+    if (management !== null && isPublic === true)
+      return wrong(`${at} is public, so it gets no token for the Management API: \`management\` is for a client with a secret`)
+    // Only a client that says what else it does may leave them out.
+    const { redirectUris = management === null ? null : [] } = client
+    if (!Array.isArray(redirectUris) || (redirectUris.length === 0 && isPublic === true) || !redirectUris.every(isRedirect)) {
+      return wrong(`${at}.redirectUris must list the app's callback paths (such as /auth/callback) or full URLs; [] is for a server that ` +
+        'signs nobody in')
+    }
+    if (!Array.isArray(logoutUris) || !logoutUris.every(uri => isRedirect(uri) && !uri.includes('*')))
+      return wrong(`${at}.logoutUris must list where the app sends a browser after signing out: paths (such as /) or full URLs, without *`)
     if (typeof isPublic !== 'boolean') return wrong(`${at}.public must be true or false`)
     if (clientId !== null && (!isText(clientId) || clientId.trim() !== clientId))
       return wrong(`${at}.clientId must be the client id in the app's code; leave it out and Kovo makes one up`)
@@ -161,8 +178,10 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
       return wrong(`${at}.organizationUsage must be one of ${ORGANIZATION_USAGES.join(', ')}`)
     if (client.organizationUsage !== undefined && organizations.length === 0)
       return wrong(`${at}.organizationUsage needs \`organizations\` in signIn.auth0`)
-    parsed.push({ name, redirectUris, public: isPublic, clientId, organizationUsage })
+    parsed.push({ name, redirectUris, logoutUris, public: isPublic, clientId, organizationUsage, management })
   }
+  if (parsed.every(c => c.redirectUris.length === 0))
+    return wrong('.auth0.clients has none that signs anybody in: one needs `redirectUris`')
   const twice = parsed.map(c => c.name).find(isTwice)
   if (twice !== undefined) return wrong(`.auth0.clients has two named "${twice}"`)
   if (parsed.flatMap(c => c.clientId ?? []).some(isTwice)) return wrong('.auth0.clients has one clientId twice')
@@ -174,7 +193,8 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
     const unknown = unknownKey(api, API_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; an API takes ${API_KEYS.join(', ')}`)
     if (api.audience.startsWith(`https://${domain}/`))
-      return wrong(`${at}.audience is an address of the tenant itself: its Management API is not in the lab, and /userinfo needs no entry`)
+      return wrong(`${at}.audience is an address of the tenant itself: a client's rights at the Management API are its ` +
+        '`management`, and /userinfo needs no entry')
     if (api.permissions !== undefined && !(Array.isArray(api.permissions) && api.permissions.every(isScope)))
       return wrong(`${at}.permissions must list the rights the API has, one name each (such as "read:reports")`)
     if (api.rbac !== undefined && typeof api.rbac !== 'boolean') return wrong(`${at}.rbac must be true or false`)
@@ -194,6 +214,7 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
     kind: 'provider',
     provider: {
       kind: 'auth0', domain, clients: parsed, defaultAudience, organizations, organizationNames,
+      roles: parsed.some(c => c.management !== null) ? roles.map(name => ({ id: `rol_${madeId('role', name)}`, name })) : [],
       apis: apis.map(({ audience, permissions = [], rbac = false }) => ({ audience, permissions, rbac })),
       claimNames: { roles: named.roles ?? null, groups: named.groups ?? null },
     },
@@ -220,13 +241,14 @@ export function parseAuth0Account(raw, at, provider) {
 }
 
 /**
- * The tenant as `labIdpConfigSchema` on the server side takes it. A lab file that turns no organizations on says nothing of them: a
- * service from before them refuses a setting it does not know.
+ * The tenant as `labIdpConfigSchema` on the server side takes it. A lab file that turns no organizations on says nothing of them, nor
+ * of roles without `management`: a service from before them refuses a setting it does not know.
  * @template C
  * @param {Auth0Provider} provider @param {(Auth0Account & { email: string })[]} accounts
  * @param {(client: Auth0Client) => C} clientOf the client with its made-up values and whole addresses
  */
-export function planAuth0({ organizations, organizationNames, clients, ...tenant }, accounts, clientOf) {
+export function planAuth0({ organizations, organizationNames, clients, roles, ...rest }, accounts, clientOf) {
+  const tenant = { ...rest, ...(roles.length > 0 && { roles }) }
   if (organizations.length === 0)
     return { ...tenant, clients: clients.map(clientOf), accounts: accounts.map(({ organizations: _none, ...account }) => account) }
   return {
@@ -249,12 +271,46 @@ export const auth0Spec = domain => ({
   tokeninfo: [],
 })
 
-/** Whether Auth0 leaves out roles or groups that the lab file gives the account. @param {Auth0Provider} provider */
-export const losesRoles = ({ claimNames }) => (/** @type {{ roles: string[], groups: string[] }} */ { roles, groups }) =>
-  (roles.length > 0 && claimNames.roles === null) || (groups.length > 0 && claimNames.groups === null)
+/** Requests to sign out that ask for a `foreign` address. @param {string} domain @param {string} clientId @param {string} foreign */
+export const auth0ForeignSignOuts = (domain, clientId, foreign) =>
+  [['/v2/logout', 'returnTo'], ['/oidc/logout', 'post_logout_redirect_uri']].map(([path, name]) =>
+    new URL(`https://${domain}${path}?${new URLSearchParams({ client_id: clientId, [name]: foreign })}`))
+
+/**
+ * Whether Auth0 leaves out roles or groups that the lab file gives the account. The app can ask the Management API for roles, never for
+ * groups. @param {Auth0Provider} provider
+ */
+export const losesRoles = ({ claimNames, clients }) => (/** @type {{ roles: string[], groups: string[] }} */ { roles, groups }) =>
+  (roles.length > 0 && claimNames.roles === null && clients.every(c => c.management === null))
+  || (groups.length > 0 && claimNames.groups === null)
+
+/**
+ * What a boot asks about the Management API: a good token of the app's server reads the users, and the same request is refused with an
+ * altered token (401), one for another API (401) and one without the right (403). Nothing is changed. Empty when no client has it.
+ * @param {{ domain: string, clients: { clientId: string, clientSecret: string | null, management?: string[] }[],
+ *   apis: { audience: string }[] }} tenant as `planAuth0` makes it
+ * @returns {{ name: string, url: URL, token: Record<string, string>, alter: boolean, expects: 200 | 401 | 403 }[]} `token`: the form
+ *   that gets the token at `/oauth/token`
+ */
+export function auth0ManagementChecks({ domain, clients, apis }) {
+  const reads = 'read:users'
+  const client = clients.find(c => c.management?.includes(reads)) ?? clients.find(c => c.management !== undefined)
+  if (client === undefined || client.clientSecret === null) return []
+  const api = `https://${domain}/api/v2/`
+  const own = { grant_type: 'client_credentials', client_id: client.clientId, client_secret: client.clientSecret }
+  const url = new URL('users?per_page=1', api)
+  const ask = (name, form, expects, alter = false) => ({ name, url, token: { ...own, ...form }, alter, expects })
+  return [
+    ...(client.management?.includes(reads) ? [ask('a good server token', { audience: api }, /** @type {const} */ (200))] : []),
+    ask('an altered server token', { audience: api }, /** @type {const} */ (401), true),
+    ...apis.slice(0, 1).map(({ audience }) => ask('a server token for another API', { audience }, /** @type {const} */ (401))),
+    // A right that no client has is left out, so this token has none.
+    ask('a server token without the right', { audience: api, scope: 'kovo:none' }, /** @type {const} */ (403)),
+  ]
+}
 
 /** @param {Auth0Provider} provider @returns {string} the ready message's sentence */
-export function auth0Note({ domain, clients, organizations }) {
+export function auth0Note({ domain, clients, organizations, roles }) {
   const variables = clients.flatMap(({ name, clientId, public: isPublic }) => {
     const names = auth0EnvNames(name)
     return [...(clientId === null ? [names.clientId] : []), ...(isPublic ? [] : [names.clientSecret])]
@@ -262,5 +318,6 @@ export function auth0Note({ domain, clients, organizations }) {
   const where = variables.length === 0 ? '' : `; its clients' made-up values are ${variables.join(', ')} in .kovo/.env`
   const listed = organizations.map(({ id, name, tenant }) => `${name} is ${id}${tenant === name ? '' : ` (tenant ${tenant})`}`)
   const numbers = listed.length === 0 ? '' : `; its organizations: ${listed.join(', ')}`
-  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}${numbers}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}`
+  const ids = roles.length === 0 ? '' : `; its roles: ${roles.map(({ id, name }) => `${name} is ${id}`).join(', ')}`
+  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}${numbers}${ids}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}`
 }

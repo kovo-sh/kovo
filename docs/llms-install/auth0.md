@@ -15,7 +15,7 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
   "signIn": {
     "auth0": {
       "domain": "app-a.eu.auth0.com",
-      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"] }],
+      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "logoutUris": ["/"] }],
       "apis": [
         { "audience": "https://api.app-a.test", "permissions": ["read:reports"], "rbac": true }
       ]
@@ -40,6 +40,8 @@ the lab leads that host to Kovo. You only turn it on. Never write a service for 
 - `clients` has one entry per app of the tenant. `name` is yours, in lower case. `redirectUris` are the app's callback paths or full
   URLs: the library sends one of them, and it has to be the same to the letter. An app without a server of its own is
   `"public": true` and has no secret. `clientId` is only for an app that has its client id in its code: copy it from there.
+  `logoutUris` are the paths or full URLs the app sends a browser to after signing out ("Signing out" below). `management` is for a
+  client whose server calls the Management API ("Users and roles through the Management API" below).
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.
   `"rbac": true` stands for "Enable RBAC" together with "Add Permissions in the Access Token" in Auth0's settings: then a token holds
   only the rights of its account. Without it, **every account gets every right of that API it asks for**, as at Auth0. The code does not
@@ -90,6 +92,45 @@ Only when the app uses Auth0's organizations: it sends `organization` with the s
 An app that takes the organization from the address of its sign-in needs it in each account's own `--login-url`
 (`<data.origin>/auth/login?organization=org_...`), so add those accounts one by one (`kovo guide test-accounts`).
 
+## Users and roles through the Management API
+
+Only when the app's own server calls Auth0 for itself: `ManagementClient` of the library `auth0`, `/api/v2/`, or
+`grant_type=client_credentials`. Then give that client the rights it has in production, from the app's documents or its set-up script
+(the scopes of the client's grant for the "Auth0 Management API"); **ask the user when neither says, and do not add rights to make a
+call work**:
+
+```json
+{
+  "signIn": {
+    "auth0": {
+      "domain": "app-a.eu.auth0.com",
+      "clients": [
+        { "name": "web", "redirectUris": ["/auth/callback"] },
+        { "name": "server", "management": ["read:users", "update:users"] }
+      ]
+    }
+  }
+}
+```
+
+- An app often has a client of its own for this, which signs nobody in: it needs no `redirectUris`. When one client does both, put
+  `management` there. Hand its id and secret over as in "What the app keeps". A `public` client gets no such token.
+- Without `management` a client gets no token for the Management API. For an API in `apis` every client with a secret gets one, with
+  **all** rights of that API: the lab file does not say which ones it has in production.
+- The calls: list users (`page`, `per_page`, `include_totals`, and `q` only as `email:"..."`), get, create, change and delete one,
+  `users-by-email`, a user's roles (list, add, take away), all roles, one role, and a user's permissions (list). Another call answers 404,
+  and another filter or field 400: Kovo ignores none, because the app would see too many users.
+- What the app changes counts at once: a new name or role is in the next token, and a blocked or deleted user neither signs in nor renews.
+  It stays over a restart.
+- **With `management`, `accounts` are made at the lab's first start only.** After a change to them run `kovo lab down --json` (it deletes
+  the lab's data) and boot again.
+- The roles are those the accounts have in the lab file. Kovo makes each id (`rol_...`) from the name, so it stays the same; the Auth0 line
+  in `data.vendors` lists them. If the app has a role's id in a variable, set it to that one. A role brings no permissions here.
+- Users live in one connection, `Username-Password-Authentication`. The lab sends no mail (`verify_email` has to be false), does not
+  check how strong a password is, and keeps no `last_login` or `logins_count`.
+- 403 `insufficient_scope` names the right that is missing. 401 means that the token is not for `https://<domain>/api/v2/`, or is
+  a user's own.
+
 ## What the app keeps, and what it gets
 
 Only the client id, the client secret and the app's own address change. Kovo makes the first two up once, in `.kovo/.env`:
@@ -104,22 +145,44 @@ services:
       AUTH0_CLIENT_ID: ${KOVO_AUTH0_WEB_CLIENT_ID}
       AUTH0_CLIENT_SECRET: ${KOVO_AUTH0_WEB_CLIENT_SECRET}
       AUTH0_SECRET: 7c1e0a94b2d85f3660e1c79ad4283b5f7c1e0a94b2d85f3660e1c79ad4283b5f # made up; seals the app's own cookie
-      APP_BASE_URL: http://app-a-0123abcd-web:3000 # data.origin
+      APP_BASE_URL: ${KOVO_APP_URL}
   api:
     environment:
       ISSUER_BASE_URL: https://app-a.eu.auth0.com
       AUDIENCE: https://api.app-a.test
 ```
 
-- `APP_BASE_URL` is `data.origin` of `kovo lab boot --plan --service web --port 3000 --json`. The callback paths of `redirectUris` are
-  taken on that origin. Version 4 of the library uses `/auth/callback` and starts the sign-in at `/auth/login`; version 3 uses
+- `APP_BASE_URL` is `${KOVO_APP_URL}`, the address Kovo opens the app at (`kovo guide lab-file`). The callback paths of `redirectUris`
+  are taken on it. Version 4 of the library uses `/auth/callback` and starts the sign-in at `/auth/login`; version 3 uses
   `/api/auth/callback` and `/api/auth/login`, `AUTH0_BASE_URL` and `AUTH0_ISSUER_BASE_URL`.
 - Every service trusts the lab's certificate for the tenant's host by itself, except Java and a few more: "Faked vendor hosts" in
   `kovo guide external-services`.
 - The issuer is `https://<domain>/`, with the slash at the end. Do not change how the app compares it.
 
-Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`
-(`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
+Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`, where `<data.origin>` comes
+from the boot (`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
+
+## An app that takes the ID token as a form
+
+`express-openid-connect` asks for no code unless the app sets `response_type: 'code'`: the tenant's page posts an ID token to the app
+(`response_mode=form_post`). The lab does that too, for `code` and for `id_token`. Such an app often has no client secret; then its entry
+in `clients` is `{ "name": "web", "redirectUris": ["/callback"], "public": true }`.
+
+```yaml
+services:
+  web:
+    environment:
+      ISSUER_BASE_URL: https://app-a.eu.auth0.com
+      CLIENT_ID: ${KOVO_AUTH0_WEB_CLIENT_ID}
+      SECRET: 7c1e0a94b2d85f3660e1c79ad4283b5f7c1e0a94b2d85f3660e1c79ad4283b5f # made up; seals the app's own cookie
+      BASE_URL: ${KOVO_APP_URL}
+```
+
+- The sign-in starts at `/login`, so that is the path of `--login-url`.
+- An ID token needs a `nonce`, the scope `openid` and the form; the library sends all three. There is no access token with it.
+- **The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.** The library sets a second cookie without
+  `SameSite` for that, which the browser sends for two minutes. Leave `legacySameSiteCookie` on. If the app says that its
+  `auth_verification` cookie was not found, it was off or the sign-in took longer: start it again.
 
 ## What the tokens say
 
@@ -134,13 +197,28 @@ An API answers 401: compare the `audience` the app asks for with the one the API
 check. The picture is a link to Gravatar, which the lab does not reach. An access token stays good for its day whatever happens to the
 session: Auth0 means it that way, so it is no flaw of the app.
 
+## Signing out
+
+The app ends its own session and sends the browser to the tenant, which sends it back. `logoutUris` is Auth0's "Allowed Logout URLs", so
+list what the app asks for: `@auth0/nextjs-auth0` and `express-openid-connect` return to the app's own address (`/`) unless its code says
+otherwise. Write each one out: a `*` is not taken. The lab has no list for the whole tenant, so the app has to send its client id or an ID token.
+
+- `/v2/logout` with `returnTo`: the path has to be the same to the letter, capitals too. The query and the part after `#` do not count.
+- `/oidc/logout` with `post_logout_redirect_uri` and `state`, which the discovery document names: here **the query counts too**, so list
+  the address with it. `id_token_hint` has to be an ID token of this app; an expired one is fine.
+- Without an address the browser goes to the first one listed. Any other address gets a page with status 400 and no redirect: add it to
+  `logoutUris` only if the app's own code sends browsers there.
+- `/oauth/revoke` ends a refresh token of the client that asks. The access token stays good for its day, as at Auth0.
+
+**The lab's tenant keeps no session of its own**, so after signing out nothing else has to end, and every sign-in asks for the account
+again. It asks nobody to confirm signing out, and `logout_hint` and `federated` change nothing.
+
 ## What the lab does not have
 
-- **Signing out at Auth0** (`/v2/logout`, `/oidc/logout`) and `/oauth/revoke`: the app ends its own session, and then the browser gets a 404.
-- **The Management API (`/api/v2`)** and tokens for a server of its own (`client_credentials`).
+- The rest of the Management API: clients, connections, organizations, tickets, logs, bulk jobs, and making or changing roles.
 - Invitations to an organization (`invitation`), and Auth0's own page to choose one.
-- **`response_mode=form_post`.** `express-openid-connect` uses it unless the app asks for a code (`response_type: 'code'`). Do not change
-  the app for it.
+- An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
+  (`response_mode` `fragment` and `web_message`).
 - Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not
   have yet.
 - Auth0's sign-in inside the app's own form (auth0.js, Lock, the password grant), sign-up, password reset and second factors on the
@@ -156,5 +234,7 @@ path, without keys, codes or tokens.
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, the tenant has to refuse forged tokens, a forged code, a wrong secret, an unknown client, a return address
-and an API that are not listed, and one sign-in request has to end at Kovo's own page. Anything else fails the boot.
+and an API that are not listed, and a foreign address after signing out. One sign-in request has to end at Kovo's own page. With
+`management`, a good token of the app's server has to read the users, and one that is altered, for another API or without the right must
+not. Anything else fails the boot.
 `data.credentialChecks` lists the checks; those with forged values are in the log too.

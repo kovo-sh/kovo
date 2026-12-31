@@ -135,15 +135,36 @@ export const labJobResult = poll =>
     : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.', fixes: [] }
 
 /**
+ * Setup as its last background job left it. A job that prepared the sandbox or started Kovo, and ended well, has done its step, also
+ * while no `kovo setup` has read that end yet: the answer that says so names the next step. For the lab see {@link withLastLabStart}.
+ * Pure: nothing is written.
+ * @param {string} home @param {SetupState} state @returns {ReturnType<typeof withLastLabStart>}
+ */
+export function withLastStart(home, state) {
+  const step = nextStep(state)
+  if (step !== 'runtime' && step !== 'start') return withLastLabStart(home, state)
+  const job = state.restartPending ? null : readJob(home, step === 'start' ? START_JOB : RUNTIME_JOB)
+  const told = state.steps[step]
+  if (job?.kind !== 'finished' || job.result.kind !== 'ready') return { state, bootUnread: false }
+  if ('at' in told && job.startedAt <= Date.parse(told.at)) return { state, bootUnread: false }
+  return { state: doneBy(state, step, job), bootUnread: false }
+}
+
+/** @param {SetupState} state @param {JobStep} step @param {{ startedAt: number, finishedAt?: number }} job that ended well */
+function doneBy(state, step, { startedAt, finishedAt = startedAt }) {
+  return applyOutcome(state, step, { kind: 'done', details: {} }, finishedAt, Math.max(0, Math.floor(finishedAt - startedAt)))
+}
+
+/**
  * Setup as the last start of its app's lab left it. Until `kovo lab boot` or `kovo setup` reads how a start ended, only the record of its
  * job says so, and what the setup state still has of the lab step is of an earlier start: that one counts for nothing any more. A boot
- * that ended well has done the step. After any other start it is only open: one at work, or that failed, tells its own end, and with a
- * restore setup goes on itself. A start that asked something first has started nothing. Pure: nothing is written.
+ * or a restore that ended well has done the step. After any other start it is only open: one at work, or that failed, tells its own end.
+ * A start that asked something first has started nothing.
  * @param {string} home @param {SetupState} state
  * @returns {{ state: SetupState, bootUnread: boolean }} `bootUnread`: a boot that ended well did the step, and no command has read its
  *   end yet
  */
-export function withLastStart(home, state) {
+function withLastLabStart(home, state) {
   const same = { state, bootUnread: false }
   const repo = appRepo(state)
   if (repo === null || nextStep(state) !== 'lab_boot') return same
@@ -151,11 +172,9 @@ export function withLastStart(home, state) {
   const { lab_boot: told } = state.steps
   if (job === null || ('at' in told && job.startedAt <= Date.parse(told.at))) return same
   if (job.kind === 'finished' && isAsking(job.result)) return same
-  if (job.kind !== 'finished' || job.result.kind !== 'ready' || job.task.kind !== 'lab_boot')
+  if (job.kind !== 'finished' || job.result.kind !== 'ready')
     return { state: applyOutcome(state, 'lab_boot', { kind: 'pending' }, job.startedAt), bootUnread: false }
-  const endedAt = job.finishedAt ?? job.startedAt
-  const done = applyOutcome(state, 'lab_boot', { kind: 'done', details: {} }, endedAt, Math.max(0, Math.floor(endedAt - job.startedAt)))
-  return { state: done, bootUnread: true }
+  return { state: doneBy(state, 'lab_boot', job), bootUnread: job.task.kind === 'lab_boot' }
 }
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */
@@ -426,7 +445,6 @@ export function labData(result) {
           projectId: result.projectId,
           hostPorts: result.hostPorts,
           externalServices: result.externalServices,
-          warnings: result.warnings,
           blockedHosts: result.blockedHosts,
           blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'ready' }),
           baseImageRegistries: result.baseImageRegistries,

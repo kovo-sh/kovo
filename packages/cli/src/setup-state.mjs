@@ -69,13 +69,15 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   modelKeyChoice?:ModelKeyChoice, runtime?:RuntimeSelection, signInFailure?:SignInFailure, driver?:SetupDriver,
  *   labBootedAt?:string, labBoots?:Record<string, string>, leftLabs?:string[], keptKey?:Record<string, unknown>,
  *   passedKeys?:string[], askedKey?:AskedKey, namedApp?:NamedApp, modelProvider?:import('./model-providers.mjs').ModelPlace,
+ *   declinedKeyPlace?:import('./model-providers.mjs').ModelPlace,
  *   steps:Record<SetupStep, StepRecord>}} SetupState
  *   `runtime` is absent until Linux setup selects its sandbox; `signInFailure` is absent unless a browser sign-in
  *   failed since the key step last finished; `labBootedAt` is when the app's lab last booted, while its boot
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
- *   step has run again; `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
+ *   step has run again; `declinedKeyPlace` says whose that key was, once the user has said no to it, until a key is saved;
+ *   `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
  *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
  *   `askedKey` is the found key of the last question, the only one a later `--found-key yes` is about, until a key is saved;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
@@ -236,6 +238,7 @@ export function validateSetupState(value) {
   if (value.labBoots !== undefined && !(isObj(value.labBoots) && Object.values(value.labBoots).every(isStr))) return 'invalid labBoots'
   if (value.leftLabs !== undefined && !(Array.isArray(value.leftLabs) && value.leftLabs.every(isStr))) return 'invalid leftLabs'
   if (value.keptKey !== undefined && !isObj(value.keptKey)) return 'invalid keptKey'
+  if (value.declinedKeyPlace !== undefined && !isPlace(value.declinedKeyPlace)) return 'invalid declinedKeyPlace'
   if (value.passedKeys !== undefined && !(Array.isArray(value.passedKeys) && value.passedKeys.every(isStr))) return 'invalid passedKeys'
   if (value.askedKey !== undefined && !validAskedKey(value.askedKey)) return 'invalid askedKey'
   if (value.namedApp !== undefined && !validNamedApp(value.namedApp)) return 'invalid namedApp'
@@ -332,6 +335,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   if (settled && record.status === 'done') delete base.askedKey
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
+  if (settled && record.status === 'done') delete base.declinedKeyPlace
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
   return { ...base, restartPending, app, steps: { ...state.steps, [step]: record } }
 }
@@ -533,7 +537,7 @@ function reopenFromRuntime(state) {
   const steps = { ...state.steps }
   for (const step of SETUP_STEPS.slice(SETUP_STEPS.indexOf('runtime'))) steps[step] = { status: 'pending' }
   const { restart, ...rest } = state
-  const place = placeInUse(state)
+  const place = state.steps.model_key.status === 'done' ? placeInUse(state) : null
   const choice = place === null || isOpenRouter(place) ? {} : { modelProvider: place }
   return { ...choice, ...rest, steps, restartPending: false }
 }

@@ -30,7 +30,10 @@ const RUN_NEEDS_HUMAN = 3
  * @param {string} command as the envelope names it, such as `lab boot` @param {import('./agent-envelope.mjs').AgentStatus} status
  */
 export function agentExitCode(command, status) {
-  return status === 'needs_human' && RUN_COMMANDS.includes(command.split(' ')[0]) ? RUN_NEEDS_HUMAN : AGENT_EXIT_CODES[status]
+  if (status === 'needs_human' && RUN_COMMANDS.includes(command.split(' ')[0])) return RUN_NEEDS_HUMAN
+  // A build runs `kovo scan`. A wait that tells what a good scan found has not failed.
+  if (status === 'findings_or_reproduced' && command === 'wait') return AGENT_EXIT_CODES.ok
+  return AGENT_EXIT_CODES[status]
 }
 
 /** @template {{exitCode: number}} T @param {T} envelope @param {{write(chunk: string): unknown}} stdout */

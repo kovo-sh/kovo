@@ -8,13 +8,14 @@
  * upstream list. Plain single-label TLDs are covered by the PSL's implicit `*`
  * default rule, so they are not stored.
  *
- * This module is intentionally dependency-free. ICANN vs. PRIVATE classification comes
+ * Its one import beside the data says which names are a lab's. ICANN vs. PRIVATE classification comes
  * straight from the upstream PSL section marker kept in the vendored data, so shared
  * platform tenants (`github.io`, `vercel.app`, `fly.dev`, `pages.dev`,
  * `s3.amazonaws.com`, …) are isolated while ICANN multi-part ccTLDs (`co.uk`,
  * `com.au`, `com.co`) resolve accurately.
  */
 import { domainToASCII } from 'node:url'
+import { secureLabAppOf } from './core/ports/floor-and-load.ts'
 import { publicSuffixRules } from './public-suffix-list.ts'
 
 /**
@@ -216,7 +217,8 @@ export function icannRegistrableDomain(hostname: string): string | null {
 /**
  * Canonical PSL-backed registrable apex for either a bare hostname or a full URL/origin
  * (e.g. `https://api.acme.co.uk:8443/v1` -> `acme.co.uk`, `deep.staging.acme.com.au` ->
- * `acme.com.au`, `co.uk` -> `null`, `vercel.app` -> `null`, `127.0.0.1` -> `null`).
+ * `acme.com.au`, `co.uk` -> `null`, `vercel.app` -> `null`, `127.0.0.1` -> `null`). A lab's secure name has none: its
+ * services are as separate as they are under their containers' names, though a browser takes them for one site.
  */
 export function registrableApex(hostOrOrigin: string): string | null {
   const raw = hostOrOrigin.trim()
@@ -236,6 +238,7 @@ export function registrableApex(hostOrOrigin: string): string | null {
   }
   const normalized = normalizeHostname(host)
   if (!normalized || normalized === 'localhost' || isIpLiteralHost(normalized)) return null
+  if (secureLabAppOf(normalized) !== null) return null
   return registrableDomain(normalized)
 }
 

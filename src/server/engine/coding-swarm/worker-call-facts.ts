@@ -43,6 +43,8 @@ function moveOf(before: BoardLeadRow | undefined, { lead, state }: BoardLeadRow)
       return [...posted, { kind: state.kind, seq, route }]
     case 'settled_confirmed':
       return [...posted, { kind: 'confirmed', seq, route }]
+    case 'settled_policy_sealed':
+      return [...posted, { kind: 'policy_sealed', seq, route }]
     default:
       return assertNever(state, 'BoardLeadState')
   }
@@ -93,12 +95,14 @@ class ProofRequestCollector {
 interface EndedProof {
   readonly stage: ProveRunStage
   readonly requests: ProofRequests
+  /** The leads whose effect it sealed for the policy review. */
+  readonly sealed: readonly LeadMove[]
   /** Null unless a receipt reached the board. */
   readonly boarded: { readonly scored: boolean; readonly leads: readonly LeadMove[] } | null
 }
 
 /** A verdict the host or the kernel reached is a result; a script that never got one failed. */
-export function proofEndOf({ stage, boarded }: EndedProof): CallEnd {
+export function proofEndOf({ stage, boarded }: Omit<EndedProof, 'sealed'>): CallEnd {
   const record = proveRunRecordOf('', stage)
   const { disposition, reasonCode, failedStage, errorClass, receiptId } = record
   const code = reasonCode ?? failedStage ?? errorClass ?? 'no_reason_code'
@@ -201,7 +205,7 @@ export class CallObserver {
       return {
         ...{ kind: 'proof', proofId: `p${seq}`, script: this.scriptOf(`p${seq}`) },
         ...{ oracle, mode: mode ?? null, target: opKey },
-        ...{ requests: proof.requests, leads: proof.boarded?.leads ?? [] },
+        ...{ requests: proof.requests, leads: [...proof.sealed, ...(proof.boarded?.leads ?? [])] },
       }
     })
     facts.settle(() => proofEndOf(proof))

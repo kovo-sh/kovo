@@ -658,8 +658,10 @@ class MinimalCodingWorker {
     }
     const target = args.op ?? outcome.pathTemplate ?? args.path
     const seq = ++this.proveSeq
-    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])]
-    this.o.board.leads.observeProof(this.o.workerId, rounds, outcome)
+    const rounds = [`p${seq}`, ...(args.from === null ? [] : [args.from])] as const
+    const { board, workerId } = this.o
+    const observe = () => board.leads.observeProof(workerId, rounds, outcome)
+    const { leads: sealed } = watchLeads(board, observe)
     const req = {
       oracle,
       dryRun: args.dryRun,
@@ -677,17 +679,21 @@ class MinimalCodingWorker {
       // A confirmation without a host receipt can be neither audited nor cited: fail closed (count, never score).
       this.counter('prove.confirmed_without_receipt')
     } else if (r.confirmed && outcome.receiptId) {
-      // A universal proof (bare `--prove`) boards the one oracle its set settlement confirmed.
-      const settled = settledOracleOf(oracle, outcome)
-      const subject = confirmedSubjectOf(outcome, args.op ?? undefined)
-      const origin = attestedOriginOf(outcome)
-      const settles = settledOracleRefsOf(settled, args.mode ?? null, outcome)
-      const { receiptId } = outcome
-      boarded = this.boardConfirmation(
-        { oracle: settled, subject, origin, receiptId },
-        settles,
-        script,
-      )
+      // A universal proof (bare `--prove`) boards every claim its set settlement confirmed, each under its own receipt.
+      const board = (claim: ProofScriptOutcome, receiptId: string) => {
+        const settled = settledOracleOf(oracle, claim)
+        const subject = confirmedSubjectOf(claim, args.op ?? undefined)
+        const origin = attestedOriginOf(claim)
+        const settles = settledOracleRefsOf(settled, args.mode ?? null, claim)
+        return this.boardConfirmation(
+          { oracle: settled, subject, origin, receiptId },
+          settles,
+          script,
+        )
+      }
+      boarded = board(outcome, outcome.receiptId)
+      for (const claim of outcome.additionalConfirmations ?? [])
+        if (claim.receiptId !== undefined) board(claim, claim.receiptId)
     }
     if (r.confirmed && outcome.escalation)
       rt.telemetry.recordCounter('coding_prove.confirm_escalation_rendered')
@@ -704,7 +710,7 @@ class MinimalCodingWorker {
         return { exitCode: r.exitCode, text: `${r.text}\n${notice}` }
       }
     } finally {
-      this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), boarded })
+      this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), sealed, boarded })
     }
     return { exitCode: r.exitCode, text: r.text }
   }

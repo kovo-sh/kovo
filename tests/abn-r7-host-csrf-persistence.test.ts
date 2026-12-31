@@ -72,7 +72,7 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
       brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
       execute: async () =>
         ({ ...EXCHANGE, csrfWireBinding: CSRF }) as unknown as BrokerExchangeResult,
-      grant: { personas: [], secrets: [] },
+      grant: { personas: new Map(), secrets: [] },
       actorTenant: null,
       onRecordedUnadmitted: () => undefined,
       onWireBodyRecorded: () => undefined,
@@ -92,12 +92,30 @@ describe('ABN R7: broker prove hop forwards the CSRF wire binding', () => {
         scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
         brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
         execute: async () => ({ ...EXCHANGE, ...reported }) as unknown as BrokerExchangeResult,
-        grant: { personas: [], secrets: [] },
+        grant: { personas: new Map(), secrets: [] },
         actorTenant: null,
         onRecordedUnadmitted: () => undefined,
         onWireBodyRecorded: () => undefined,
       } as unknown as Parameters<typeof sendBrokerProveHop>[0])
       assert.deepEqual(factLog.getExchange('hop-2')?.csrfWireBinding, recorded)
+    }
+  })
+
+  test("a retest fact attests the grant's typed privilege, never the role label", async () => {
+    for (const privilege of ['member', 'admin', null] as const) {
+      const factLog = new HostFactLog()
+      await sendBrokerProveHop({
+        factLog,
+        exchangeIdOf: () => 'hop-3',
+        scriptRequest: { url: `${ORIGIN}/api/notes`, method: 'POST', headers: {} },
+        brokerRequest: { url: `${ORIGIN}/api/notes`, method: 'POST' },
+        execute: async () => EXCHANGE as unknown as BrokerExchangeResult,
+        grant: { personas: new Map([['alice', { roleLabel: 'member', privilege }]]), secrets: [] },
+        actorTenant: null,
+        onRecordedUnadmitted: () => undefined,
+        onWireBodyRecorded: () => undefined,
+      } as unknown as Parameters<typeof sendBrokerProveHop>[0])
+      assert.equal(factLog.getExchange('hop-3')?.actorPrivilege ?? null, privilege)
     }
   })
 })

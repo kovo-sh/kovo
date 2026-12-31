@@ -136,6 +136,28 @@ describe('a followed document redirect is brokered (real Chromium, loopback app)
     )
   })
 
+  test('a bearer token rides no hop of a followed document redirect', async t => {
+    const token = 'loopbackBearerOnlyToken42'
+    const bearer = { authKind: 'bearer', headerName: null, secret: token } as const
+    const app = await loopbackLivePages(
+      t,
+      notesApp(303, hit => hit.headers.authorization !== undefined),
+      bearer,
+    )
+    if (app === null) return
+    const { heading, hops } = await submit(app)
+    assert.equal(heading, 'Forbidden')
+    assert.deepEqual(hops.at(-1), ['/notes/7', 403])
+    assert.deepEqual(
+      app.hits.map(h => [h.method, h.path, h.headers.authorization]),
+      [
+        ['GET', '/new', undefined],
+        ['POST', '/notes', undefined],
+        ['GET', '/notes/7', undefined],
+      ],
+    )
+  })
+
   test('a 307 repeats the write with its exact body, and stays authenticated', async t => {
     const app = await loopbackLivePages(t, notesApp(307, carriesSession))
     if (app === null) return

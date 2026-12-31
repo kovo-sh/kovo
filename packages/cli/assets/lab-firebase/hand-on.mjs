@@ -18,7 +18,7 @@ export function handOn({ host, port }, req, body) {
   return new Promise((resolve, reject) => {
     const asked = http.request({ host, port, method: req.method, path: req.url, headers, agent: false }, async answer => {
       try {
-        const read = await readMessageBody(answer)
+        const read = await readMessageBody(answer, null)
         resolve({ status: answer.statusCode ?? 502, headers: ofTheMessage(answer.headers), body: read })
       } catch (error) {
         reject(error)

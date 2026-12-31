@@ -44,12 +44,19 @@ type T = Pick<TestContext, 'after'>
 /** The run id of every loopback prove host and its KIS sink (a target's lab egress preamble binds callbacks to it). */
 export const LOOPBACK_RUN_ID = 'run-universal-prove-loopback'
 
-/** One configured persona of a loopback run (its session token rides `X-Fixture-Session`). */
+/** The cookie a `signIn: 'cookie'` persona's session token rides. */
+export const FIXTURE_SESSION_COOKIE = 'fixture_session'
+
+/** One configured persona of a loopback run (its session token rides `X-Fixture-Session` unless it signs in by cookie). */
 export interface LoopbackPersona {
   readonly handle: string
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
+  readonly privilege?: ResolvedPersona['privilege']
+  /** `cookie`: a page viewer, since a browser attaches only cookies to a document it loads. */
+  readonly signIn?: 'cookie'
   /** The rows a lab DB plant seeded for the persona (absent: none). */
   readonly seedRows?: readonly PersonaPlantedRow[]
   /** The planted markers the grant attests for the persona (absent: none). */
@@ -110,12 +117,21 @@ function resolvedPersona(
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
     tenantRef: p.tenant,
+    privilege: p.privilege ?? null,
     originAllowlist: [origin, ...also],
-    authKind: 'header',
-    headerName: 'X-Fixture-Session',
-    secret: p.token,
     canaryMarkers: [],
-    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+    ...(p.signIn === 'cookie'
+      ? {
+          authKind: 'cookie',
+          headerName: 'Cookie',
+          secret: `${FIXTURE_SESSION_COOKIE}=${p.token}`,
+        }
+      : {
+          authKind: 'header',
+          headerName: 'X-Fixture-Session',
+          secret: p.token,
+          session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+        }),
   } as ResolvedPersona
 }
 
@@ -342,6 +358,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
+  const counters = new Map<string, number>()
   const storage = withKisReadBack({
     insertKernelInputSnapshot: (row: KernelInputSnapshotInsert) => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
@@ -367,7 +384,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const { port, captureHostGap, saved, close } = seamKernelSnapshotPort(
     createTestExecutionSeam({ storage, swarmRuntime }),
     LOOPBACK_RUN_ID,
-    () => undefined,
+    name => void counters.set(name, (counters.get(name) ?? 0) + 1),
     Number.MAX_SAFE_INTEGER,
   )
   // Each open capture holds a save thread of its own, which costs over a CPU second to start.
@@ -394,6 +411,8 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     saved,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
+    /** The seam's own counters (`kis.*`). */
+    counters: counters as ReadonlyMap<string, number>,
     read,
     readResult,
   }

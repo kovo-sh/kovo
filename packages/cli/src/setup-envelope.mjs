@@ -4,6 +4,7 @@ import { WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { nameKeyTurn, withModelKey } from './model-key-state.mjs'
+import { overviewData } from './overview-block.mjs'
 import { resolveHome } from './rpc.mjs'
 import { isNewOverview, overviewLines, setupOverview } from './setup-overview.mjs'
 import { isReadByPerson, personFix, personText } from './setup-person.mjs'
@@ -18,9 +19,13 @@ import { answersWith, keepTold } from './told.mjs'
  */
 const SETUP_COMMANDS = Object.freeze(['setup', 'status', 'wait'])
 
-/** For the agent, not the user: one that starts the wait first leaves the user without the link. */
-const SHOW_FIRST = 'Agent: first write all of the text above, with its link or command in full, in your own reply to the user, who ' +
-  `cannot see it here. Only then run ${WAIT_COMMAND}: it ends by itself as soon as there is something for you to do.${WAIT_AGAIN}`
+/**
+ * For the agent, not the user, who would be left without the link: some tools show the text before a further command as one line, and
+ * others show nothing while a command runs.
+ */
+const SHOW_IT = 'Agent: the user cannot see the text above until you write it, all of it, with its link or command in full. If your ' +
+  `tool can run \`${WAIT_COMMAND}\` in the background and tells you when it ends (Claude Code: \`run_in_background\`), start it first, ` +
+  `and write the text last, as the end of your turn. Else write the text first, and only then run \`${WAIT_COMMAND}\`.${WAIT_AGAIN}`
 
 /** Error hints that are themselves the exact command to run. */
 const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])
@@ -80,16 +85,16 @@ export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
   const emit = (status, message, data = {}, ...rest) => {
     const asks = status === 'needs_human' || data.next?.kind === 'needs_human'
-    const showsFirst = flags.json && asks && data.next?.command === WAIT_COMMAND
-    const withShowFirst = said => (showsFirst ? `${said}\n\n${SHOW_FIRST}` : said)
+    const showsIt = flags.json && asks && data.next?.command === WAIT_COMMAND
+    const withShowIt = said => (showsIt ? `${said}\n\n${SHOW_IT}` : said)
     if (!SETUP_COMMANDS.includes(command)) {
-      return emitOnboarding(ctx, flags, command, started, status, withShowFirst(message), data, ...rest)
+      return emitOnboarding(ctx, flags, command, started, status, withShowIt(message), data, ...rest)
     }
     const home = resolveHome(ctx, flags.dir)
     const { message: said, ...key } = withModelKey(ctx, home, message, flags.json ? 'agent' : 'person')
-    const text = withShowFirst(said)
+    const text = withShowIt(said)
     // What the user reads in their own terminal, the agent has not heard.
-    if (flags.json && key.modelKey.kind !== 'unknown') nameKeyTurn(ctx, home, text)
+    if (flags.json) nameKeyTurn(ctx, home, text)
     const all = { ...data, ...key }
     // `kovo status --url` is about a server, and an answer with a run about a scan; setup has its own display for a person, and a
     // person's wait says one sentence.
@@ -98,7 +103,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
     if (overview === null) return emitOnboarding(ctx, flags, command, started, status, text, all, ...rest)
     if (flags.json) {
       const lines = overviewLines(overview, { now: ctx.now(), columns: Number.POSITIVE_INFINITY, marks: CHAT_MARKS })
-      const shown = { ...all, overview: lines.join('\n'), overviewChanged: isNewOverview(home, overview, all) }
+      const shown = { ...all, ...overviewData(lines.join('\n'), isNewOverview(home, overview, all)) }
       return emitOnboarding(ctx, flags, command, started, status, text, shown, ...rest)
     }
     const screen = screenOf(status === 'ok' ? process.stdout : process.stderr, ctx)

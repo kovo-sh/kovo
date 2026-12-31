@@ -6,8 +6,9 @@ import tls from 'node:tls'
 import { readMessageBody } from './read-message.mjs'
 
 /**
- * @typedef {{ host: string, method: 'GET' | 'POST', path: string, headers: Record<string, string>, body: string }} Question
- * @typedef {{ status: number, body: any }} Reply `status` 0: no answer; `body`: null when it is no JSON
+ * @typedef {{ host: string, method: 'GET' | 'POST' | 'DELETE', path: string, headers: Record<string, string>, body: string }} Question
+ * @typedef {{ status: number, body: any, location: string | null }} Reply `status` 0: no answer; `body`: null when it is no JSON;
+ *   `location`: where a redirect leads
  * @typedef {(question: Question) => Promise<Reply>} Ask
  * @typedef {{ tried: string, result: 'refused' | 'accepted' | 'unproven', said: string, answered: boolean }} Check `said`: the
  *   answer's status and code; `answered`: false when there was none, or one of a server in trouble
@@ -18,6 +19,8 @@ import { readMessageBody } from './read-message.mjs'
 /** @param {Reply} reply */
 const isAnswer = ({ status }) => status !== 0 && status < 500
 const isSuccess = ({ status }) => status >= 200 && status < 300
+/** A redirect leads a browser on, so what was asked was taken. @param {Reply} reply */
+const isTaken = ({ status }) => status >= 200 && status < 400
 
 /** What must work did not. */
 export class NotWorking extends Error {
@@ -35,19 +38,22 @@ export function bootCheck(codeOf) {
     const code = codeOf(reply)
     return reply.status === 0 ? 'gave no answer' : `answered ${reply.status}${code === null ? '' : ` ${code}`}`
   }
-  /** @param {string} tried @param {Promise<Reply>} asked @returns {Promise<any>} the answer's body */
-  const must = async (tried, asked) => {
+  /** @param {string} tried @param {Promise<Reply>} asked @param {(reply: Reply) => boolean} isRight */
+  const expects = async (tried, asked, isRight) => {
     const reply = await asked
-    if (!isSuccess(reply) || reply.body === null) throw new NotWorking(tried, answerText(reply), isAnswer(reply))
-    return reply.body
+    if (!isRight(reply)) throw new NotWorking(tried, answerText(reply), isAnswer(reply))
+    return reply
   }
+  /** @param {string} tried @param {Promise<Reply>} asked @returns {Promise<any>} the answer's body */
+  const must = async (tried, asked) =>
+    (await expects(tried, asked, reply => isSuccess(reply) && reply.body !== null)).body
   /** @type {Check[]} */
   const checks = []
   /** @param {string} tried @param {Promise<Reply>} asked @param {number} status @param {string} code the one right refusal */
   const refuses = async (tried, asked, status, code) => {
     const reply = await asked
     const isRefusal = reply.status === status && codeOf(reply) === code
-    const result = isSuccess(reply) ? 'accepted' : isRefusal ? 'refused' : 'unproven'
+    const result = isTaken(reply) ? 'accepted' : isRefusal ? 'refused' : 'unproven'
     checks.push({ tried, result, said: answerText(reply), answered: isAnswer(reply) })
   }
 
@@ -75,7 +81,7 @@ export function bootCheck(codeOf) {
     }
     return found
   }
-  return { must, refuses, report }
+  return { expects, must, refuses, report }
 }
 
 /**
@@ -86,7 +92,7 @@ export function throughGate({ gate, caFile, timeoutMs }) {
   const ca = readFileSync(caFile, 'utf8')
   return ({ host, method, path, headers, body }) =>
     new Promise(resolve => {
-      const none = () => resolve({ status: 0, body: null })
+      const none = () => resolve({ status: 0, body: null, location: null })
       const tunnel = http.request({ ...gate, method: 'CONNECT', path: `${host}:443`, timeout: timeoutMs, agent: false })
       tunnel.on('error', none).on('timeout', () => tunnel.destroy(new Error('timeout')))
       tunnel.on('response', none)
@@ -100,7 +106,8 @@ export function throughGate({ gate, caFile, timeoutMs }) {
           const options = { createConnection: () => secure, method, path, headers: { host, connection: 'close', ...headers, ...length } }
           const asked = http.request({ ...options, timeout: timeoutMs }, async answer => {
             try {
-              resolve({ status: answer.statusCode ?? 0, body: jsonOrNull((await readMessageBody(answer)).toString('utf8')) })
+              const json = jsonOrNull((await readMessageBody(answer, null)).toString('utf8'))
+              resolve({ status: answer.statusCode ?? 0, body: json, location: answer.headers.location ?? null })
             } catch {
               none() // cut short: no answer
             }

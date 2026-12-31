@@ -37,10 +37,11 @@ import {
 } from './kovo-dispatch-job-fields.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
 import { REVIEW_MODEL_CHOICES } from './kovo-dispatch-kernel-review-brief.mts'
+import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
 import { parseAfterBranches, queueFlagProblem } from './kovo-dispatch-lease-queue.mts'
 import { PREMERGE_FLAGS } from './kovo-dispatch-preflight-review.mjs'
 import { CRITICAL_REASON_FLAG } from './kovo-dispatch-pressure.mts'
-import { expandRepoDir, REPO_FLAG } from './kovo-dispatch-repo.mts'
+import { expandRepoDir, isExternalRepo, REPO_FLAG } from './kovo-dispatch-repo.mts'
 import { KovoDispatchUsageError } from './kovo-dispatch-results.mjs'
 import {
   applyDagSignoffOrigin,
@@ -310,11 +311,12 @@ export function parseDispatchArgs(
   for (const job of opts.jobs) jobMergeLane(job, opts) // every drum vs its enqueued lane before any node runs
   // The one per-job validator --append also runs (agent-docs leases, repeat-patch tripwire, sign-off origin).
   validateDispatchJobs(opts.dag ?? opts.jobs.map(job => ({ job, lease: job.lease })), {
-    origin: { kind: 'launch' },
+    origin: { kind: 'launch', allowKernel: opts.allowKernel, kernelReview: opts.kernelReview },
     readFile,
     UsageError: KovoDispatchUsageError,
     notice: line => notice?.(line),
     repoDir: opts.repo ?? cwd,
+    externalRepo: opts.repo !== undefined && isExternalRepo(opts.repo, defaultGit),
     env,
   })
   if (

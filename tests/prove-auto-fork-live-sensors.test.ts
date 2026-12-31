@@ -32,7 +32,13 @@ type Twin = 'vulnerable' | 'clean'
 type Order = 'minted_first' | 'minted_after_a_hop'
 
 const PERSONAS: readonly LoopbackPersona[] = [
-  { handle: 'alice', tenant: 't-a', role: 'member', token: 'sess-alice-51c0d2' },
+  {
+    handle: 'alice',
+    tenant: 't-a',
+    role: 'member',
+    privilege: 'member',
+    token: 'sess-alice-51c0d2',
+  },
 ]
 /** The brokered hops of this run: a concurrent suite's stray dial of a recycled loopback port carries no session of it. */
 const isRunHop = (headers: IncomingHttpHeaders): boolean =>

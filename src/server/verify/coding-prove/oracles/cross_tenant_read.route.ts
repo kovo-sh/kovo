@@ -1,14 +1,13 @@
 /** The `cross_tenant_read` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { TENANCY_SEED } from '../oracle-spec-recipe-copy.ts'
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle } from '../oracle-module-contract.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   egressExfilClaimOf,
   hasExclusiveNonAuthzMint,
   minted,
   singleProbe,
   singleTenantRound,
-  unwitnessed,
   type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
 
@@ -51,8 +50,10 @@ const postDisclosure = (f: SealedRoundFacts): boolean =>
  * `egress_exfil` claim (`egressExfilClaimOf`).
  */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   !hasExclusiveNonAuthzMint(f) &&
   egressExfilClaimOf(f) === null &&
   !singleTenantRound(f) &&
   (singleProbe(f)?.read === true || (singleProbe(f) !== null && postDisclosure(f)))
+
+/** A tenancy read replays the probe's own read. */
+export const admitModes: RouteAdmitModes = () => [{ mode: null, phase: 'read_only_prep' }]

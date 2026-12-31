@@ -74,6 +74,7 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
     'boot',
     'canonicalDemanded',
     'explore',
+    'oobPeers',
     'raceTwins',
     'scopes',
     'sentinels',
@@ -82,6 +83,8 @@ test('the kovo SDK surface advertises kovo.fork and host twins only over the liv
   ])
   assert.deepEqual(fork.universe, { kind: 'uncommitted' })
   assert.deepEqual(fork.raceTwins, { kind: 'none' })
+  // Data, never a port: whose callbacks are the dialed fork's own (none before a fork is dialed).
+  assert.equal(fork.oobPeers, null)
   // A ledger, never a port: the round's planted FS sentinel trees and the universe their drop listings read.
   assert.deepEqual(fork.sentinels, { universe: { kind: 'live' }, planted: [] })
   // pmr-7c16aefc05ef: the bound fork port's depth-1 standby prewarm is started (never hollow) on the run signal by

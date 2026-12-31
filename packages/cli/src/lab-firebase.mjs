@@ -13,12 +13,13 @@ import { GOOGLE_SIGN_IN_HOST, OWN_HOSTS, SHARED_HOSTS } from '../assets/lab-fire
 import { parseSettings } from '../assets/lab-firebase/settings.mjs'
 import { FIRESTORE_HOST } from '../assets/lab-firestore/names.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { readLabFirebase } from './lab-firebase-config.mjs'
+import { labFirebaseAccounts, readLabFirebase } from './lab-firebase-config.mjs'
 import {
-  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE, SERVICE_ACCOUNT_PATH,
+  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE,
+  SERVICE_ACCOUNT_PATH,
 } from './lab-firebase-names.mjs'
 import {
-  FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices,
+  FIRESTORE_EMULATOR_VARIABLE, FIRESTORE_NOT_COVERED, firestoreFiles, firestoreNote, firestoreServices, rulesRefusal,
 } from './lab-firestore.mjs'
 
 /**
@@ -88,6 +89,32 @@ function beside(firebase) {
   }]
 }
 
+/** @type {import('./lab-sign-in-services.mjs').OwnContainer['mistake']} */
+function rulesMistake(logTail, { again, retry }) {
+  const mistake = rulesRefusal(logTail)
+  if (mistake === null) return null
+  return `The lab's Firestore did not start${again}, because the app's security rules have a mistake: ${mistake}. ` +
+    `Google refuses such a file too. If the file is a copy of what production has, save that text again; else fix it, ${retry}.`
+}
+
+const FIRESTORE = Object.freeze({
+  what: 'the Firestore it runs', turnOn: '`firebase.firestore` in .kovo/lab.json if the app needs Firestore',
+})
+/** What {@link beside} may add. */
+const MORE = Object.freeze({
+  containers: [
+    // The server waits for the emulator and ends with it.
+    { ...FIRESTORE, name: FIRESTORE_SERVICE, failing: "Kovo's Firestore", endsWith: FIRESTORE_EMULATOR_SERVICE, mistake: rulesMistake },
+    {
+      ...FIRESTORE, name: FIRESTORE_EMULATOR_SERVICE, failing: "Google's Firestore emulator, which Kovo runs", endsWith: null, mistake: null,
+    },
+  ],
+  volumes: [
+    { name: FIRESTORE_EMULATOR_VOLUME, what: "Google's Firestore emulator" },
+    { name: FIRESTORE_DATA_VOLUME, what: 'the saved data of its Firestore' },
+  ],
+})
+
 /**
  * The services of the lab file that turn on what the real service does not do, and why the lab does not start with them.
  * @param {FirebaseOn} firebase @param {any} model the lab file's normalized model
@@ -137,8 +164,11 @@ function report(firebase) {
 export const FIREBASE = Object.freeze({
   name: 'firebase',
   label: LABEL,
+  product: 'Firebase',
   read: readLabFirebase,
   alsoReads: ({ firestore }) => (firestore.kind === 'on' ? [{ what: `its rules file ${firestore.rulesFile}`, text: firestore.rules }] : []),
+  // Its own are in its volume, and the web key is the app's.
+  makeKeys: () => {},
   service: FIREBASE_SERVICE,
   volume: FIREBASE_VOLUME,
   program: ['lab-firebase', 'lab-sign-in', 'emulate-compat/resend/smtp.mjs'],
@@ -146,6 +176,9 @@ export const FIREBASE = Object.freeze({
   routes,
   appFolders: [{ folder: APP_FOLDER, at: posix.dirname(SERVICE_ACCOUNT_PATH) }],
   beside,
+  more: MORE,
+  signInVia: 'form',
+  accounts: labFirebaseAccounts,
   refuses,
   report,
 })

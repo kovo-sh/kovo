@@ -10,7 +10,7 @@ import { creditWarning } from './model-credit.mjs'
 import { savedModels, switchToSaved, useOnly } from './model-in-use.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import {
-  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeOfModel, placeRecord, providerAt, recordedPlace,
+  aKey, changesPlace, isOpenRouter, keyName, OPENROUTER_PLACE, placeInUse, placeOfModel, placeRecord, providerAt, recordedPlace,
   untestedNote, wantedPlace,
 } from './model-providers.mjs'
 import { typedKeyRequest } from './openrouter-auth.mjs'
@@ -181,21 +181,22 @@ const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.ma
  *   restart, when no server can save a key; `command`: the call that takes the key up; `inChat`: the user's coding agent, not this
  *   call, explains what the user has to do; `ask`: the terminal of a person; `say`: what goes into the answer besides the outcome
  * @returns {Promise<{ kind: 'staged' } | { kind: 'after_restart' }
- *   | { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome> }>} `after_restart`: only the server can tell whether it
- *   has the kept key; `question`: Kovo found a key that it may only use once the user has agreed
+ *   | { kind: 'question' | 'outcome', outcome: ReturnType<typeof modelOutcome>, note: string | null }>} `after_restart`: only the server
+ *   can tell whether it has the kept key; `question`: Kovo found a key that it may only use once the user has agreed; `note`: what the
+ *   final message says besides, and nothing before it
  */
 export async function modelKeyStep(ctx, home, state, flags, deps, how) {
   const taken = await takeModelKey(ctx, home, state, flags, deps, how)
-  if (taken.kind !== 'outcome' || taken.outcome.kind !== 'done') return taken
+  if (!('outcome' in taken)) return taken
+  if (taken.kind !== 'outcome' || taken.outcome.kind !== 'done') return { ...taken, note: null }
   const { details } = taken.outcome
-  if (details.source === 'kept') return taken
+  if (details.source === 'kept') return { ...taken, note: null }
   // A new key in the environment shows that the user has changed it. Else an older one can still be there, and is not taken again.
   const before = ['env', 'user_env'].includes(details.source) ? [] : savedKeys(state)
   const marks = [...before, ...(taken.mark === undefined ? [] : [taken.mark])]
-  const note = details.source === 'saved_before' ? null : untestedNote(recordedPlace(details))
-  if (note !== null) how.say(note)
+  const note = details.source === 'saved_before' ? null : untestedNote(recordedPlace(details), placeInUse(state))
   await useOnly(ctx, home, state, details, deps, how.say)
-  return { kind: taken.kind, outcome: completed({ ...details, ...(marks.length === 0 ? {} : { savedKeys: marks }) }) }
+  return { kind: taken.kind, outcome: completed({ ...details, ...(marks.length === 0 ? {} : { savedKeys: marks }) }), note }
 }
 
 /** The key of {@link modelKeyStep}; `mark`: of the key it has saved, when Kovo has seen that one. */
@@ -237,7 +238,9 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: place }
-    if (declines) saveSetupState(home, { ...choice, ...rest, ...(passedKeys === undefined ? {} : { passedKeys }) })
+    // The server still has that key, and uses it until there is another.
+    const declined = keptKey === undefined ? {} : { declinedKeyPlace: recordedPlace(keptKey) }
+    if (declines) saveSetupState(home, { ...choice, ...rest, ...declined, ...(passedKeys === undefined ? {} : { passedKeys }) })
     else {
       const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
       saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })

@@ -400,6 +400,7 @@ async function exploreHopDialOf(
   if (universe.kind === 'uncommitted' || universe.kind === 'live') {
     core.onCounter?.(`${FORK_COUNTER}.explore_checked_out`)
     enterForkSentinels(ledger.sentinels, out.fork)
+    ledger.oobPeers = out.fork.oobPeers
     ledger.universe = {
       kind: 'explore_fork',
       dial: forkHopDialOf('explore', out.fork, core.targetOrigin, out.s0Epoch),
@@ -518,6 +519,7 @@ async function onFork<T>(
   const dial = forkHopDialOf(role, fork, core.targetOrigin, s0Epoch)
   try {
     enterForkSentinels(state.fork.sentinels, fork)
+    state.fork.oobPeers = fork.oobPeers
     setScopeDial(state.fork, dial)
     return await body(fork)
   } finally {

@@ -44,8 +44,10 @@ export type ExploreOobCredit =
 /** The sensors of one explore round, read once when its script phase ended and before any `afterEach` cleanup ran. */
 export interface ExploreSensorFacts {
   readonly digest: HostSensorDigest
-  /** `fork`: a lab fork served the round. The host credits callbacks of the live target only, so its OOB silence says nothing. */
+  /** `fork`: a lab fork served the round. */
   readonly universe: 'canonical' | 'fork'
+  /** Whether the host could credit a callback on every live `oobCanary` mint of the round, from where its carrier dialed. */
+  readonly oobCredit: ExploreOobCredit
   /** Callbacks on the round's live tokens whose peer the host does not admit as the target. */
   readonly unadmittedOobCallbacks: number
 }

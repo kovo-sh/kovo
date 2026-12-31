@@ -14,6 +14,7 @@ import {
   AUTHZ_CANARIES,
   NO_CLAIM_FACTS,
   NO_CROSS_SITE_SURFACE,
+  SILENT_HOST_SENSORS,
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
 
@@ -34,6 +35,7 @@ const mintOnlyFacts = (kind: string) =>
     new Set(),
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
 
 /** Every mint kind that names a non-AuthZ claim (module doc). */

@@ -6,7 +6,9 @@
 //   `kovo-firestore-emulator`   Google's emulator, which judges the app's rules and is reached by that server alone
 //
 // The server gives the emulator the rules before it opens its own port, and ends when the emulator does: one that comes back has no
-// rules, and is open to everybody. So a rules file with a mistake is a server that does not start ({@link rulesRefusal}).
+// rules, and is open to everybody. A server that crashes starts again inside its container (`server.mjs`), beside the emulator. Neither
+// has a `restart` policy, like everything else that Kovo adds: Docker would give the server a network space without the emulator.
+// A rules file with a mistake is a server that does not start ({@link rulesRefusal}).
 import { posix } from 'node:path'
 import { FIRESTORE_HOST, RULES_REFUSED } from '../assets/lab-firestore/names.mjs'
 import { ranThrough } from './lab-boot-diagnostics.mjs'
@@ -125,7 +127,8 @@ export async function stopHalfFirestore(engine, project, override) {
 
 /**
  * The warning that the lab's Firestore started without the data it had, or without the last of it: nothing was saved for this project,
- * the emulator could not read what was, or the last save was cut off. A boot runs the lab's seeds, a restart does not.
+ * the emulator could not read what was, the last save was cut off, or there was none before it ended. A boot runs the lab's seeds, a
+ * restart does not.
  * @param {LabEngine} engine
  * @param {{ project: string, override: string, attempt: 'boot' | 'restart', before: import('./lab-boot-diagnostics.mjs').ContainerStops }}
  *   lab `before`: the lab's containers just before this start @returns {Promise<FirestoreEmptyWarning[]>}
@@ -143,9 +146,13 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
   }
   const start = await asked()
   if (start.kind === 'loaded_older') {
+    const why = {
+      cut_off: 'saving it took longer than the lab had to stop',
+      not_saved: 'the lab ended without saving it, as in a crash or a power cut',
+    }[start.why]
     const message =
-      `What was changed in the lab's Firestore since ${start.savedAt.toISOString()} is lost: saving it took longer than the lab had to ` +
-      'stop. The lab has the data of that time, from the last whole save.'
+      `What was changed in the lab's Firestore since ${start.savedAt.toISOString()} is lost: ${why}. The lab has the data of that time, ` +
+      'from the last whole save.'
     return [{ code: 'lab_firestore_older', message }]
   }
   const isFirst = before.kind === 'known' && !before.rows.some(row => row.service === FIRESTORE_EMULATOR_SERVICE)

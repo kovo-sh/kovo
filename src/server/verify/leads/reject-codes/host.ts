@@ -31,9 +31,10 @@ export const HOST_REJECT_CODES: OracleRejectCodes = {
     throttled_503: 'glue',
     tier3_approval_required: 'safety_blocked_destructive',
     tier3_redirect_approval_required: 'safety_blocked_destructive',
-    // Universal `kovo-run --prove`: >= 2 oracle ids confirmed the same transcript (fail closed, never a refutation),
-    // or no oracle admits the round (the script marks its probe with kovo.prove / adds a typed witness).
-    ambiguous_multi_oracle: 'inconclusive',
+    // Universal `kovo-run --prove`: two confirmations of one probe contradict each other, or the two rounds confirmed no
+    // claim in common (both fail closed, never a refutation); or no oracle admits the round (the script marks its probe).
+    premise_conflict: 'inconclusive',
+    round2_divergence: 'inconclusive',
     universal_no_candidate: 'flash_suppliable',
     // Several exchanges fill the ONE probe slot (e.g. two kovo.prove calls): the script marks exactly one.
     ambiguous_probe_tag: 'flash_suppliable',

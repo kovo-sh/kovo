@@ -100,7 +100,10 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
 })
 
 describe('an unconfirmed universal set attributes its reject to the verdict-bearing twin', () => {
-  const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts
+  const FACTS = {
+    proveCalls: 1,
+    arms: { kind: 'none' },
+  } as unknown as SealedRoundFacts
   const rbacPremiseGap: RoundExecutionResult = {
     confirmed: false,
     reasonCode: 'missing_role_restriction_premise',
@@ -118,8 +121,8 @@ describe('an unconfirmed universal set attributes its reject to the verdict-bear
     const out = settleUniversalSet(
       FACTS,
       [
-        { oracle: 'intra_tenant_rbac', settle: async () => rbacPremiseGap },
-        { oracle: 'tenancy_canary', settle: async () => tenancy },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => rbacPremiseGap },
+        { oracle: 'tenancy_canary', mode: null, settle: async () => tenancy },
       ],
       n => void counters.push(n),
     )

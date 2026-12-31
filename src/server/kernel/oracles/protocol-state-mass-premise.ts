@@ -11,7 +11,12 @@
  * mint's bare completion seq: the probe may have been sent before the mint landed).
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type {
   EvidenceView,
@@ -21,6 +26,7 @@ import type {
 import type { EvidenceBindingDimension } from '../support/evidence-binding.ts'
 import type { HostCanaryMintRecord } from '../support/tenancy-types.ts'
 import { isValidBaselineObjectId } from './tenancy-secondary-fk.ts'
+import { readOwnPrimaryId } from '../support/shared-authz-bedrock.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import * as H from './protocol-state-helpers.ts'
 
@@ -115,6 +121,10 @@ export const MASS_PREMISE_REJECTS = {
     'premise_bound_to_operation_and_field',
     'Restricted-field premise is for another operation or field.',
   ],
+  restricted_premise_identity_field: [
+    'non_identity_field_or_foreign_tenant_host_mint',
+    "The field is the record's own id; choosing it crosses no boundary without a foreign-record proof.",
+  ],
   elevated_writer_role_dependent_premise: [
     'low_priv_writer_for_role_dependent_premise',
     'Role-dependent premise needs a low-privilege writer.',
@@ -162,7 +172,10 @@ export function templateMatches(template: string, path: string): boolean {
   return ts.every((t, i) => (isParamSeg(t) ? plainSeg(ps[i]!) : t === ps[i]))
 }
 
-type WireArm = H.ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> }
+type WireArm = H.ProtocolExchange & {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+}
 
 const ARM_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise' })
 const OPERATION: readonly EvidenceBindingDimension[] = ['operation']
@@ -272,6 +285,79 @@ function mintPrecedes(mintedSeq: number, probe: H.ProtocolExchange): boolean {
   return !('kind' in mint) && !('kind' in prb) && view.order(mint, prb) === 'before'
 }
 
+const WRAPPER_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise-wrapper' })
+
+/**
+ * The readback's decoded payload root (matching `readView`: REST JSON directly; GraphQL / tRPC unwrapped through
+ * `decodeProtocolResponse`), read from the sealed wire text. A cut, repeated-key, non-JSON or unobserved-operation
+ * body yields `null` (never assumed to be a bare wrapper).
+ */
+function readbackRoot(ex: WireArm): unknown {
+  const d = observedOp(ex)
+  if (!d) return null
+  const view = sealLiveEvidenceView({
+    kind: 'protocol_state_arms',
+    epoch: WRAPPER_EPOCH,
+    custody: 'legacy_host_window',
+    exchanges: [{ ...ex, exchangeId: 'readback', seq: 0, sentOrder: null, doneOrder: null }],
+  })
+  const r = view.ref('readback')
+  if ('kind' in r) return null
+  const text = view.rawBodyText(r, 'response')
+  if ('kind' in text) return null
+  const rawText = view.read(text)
+  const root = creditReading(parseWireJsonText(rawText))?.value
+  if (root === undefined) return null
+  if (d.transport === 'rest') return root
+  if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
+  const decoded = decodeProtocolResponse(d, {
+    status: view.read(view.status(r)),
+    headers: ex.responseHeaders ?? {},
+    body: rawText,
+    json: root,
+  })
+  return decoded.outcome === 'ok' ? decoded.dataPayload : null
+}
+
+/**
+ * Every readback payload is an object whose sole member `key` holds the record: a wrapper with no id or field of its
+ * own. Read from the sealed wire text; a cut, repeated-key or non-JSON body is no wrapper.
+ */
+function soleWrapper(key: string, readbacks: readonly WireArm[]): boolean {
+  return readbacks.every(ex => {
+    const root = readbackRoot(ex)
+    if (!root || typeof root !== 'object' || Array.isArray(root)) return false
+    const keys = Object.keys(root)
+    return keys.length === 1 && keys[0] === key
+  })
+}
+
+/** The readback addresses the written resource itself or a path below it, never a parent that embeds it. */
+function readsWrittenResource(probe: WireArm, readback: WireArm): boolean {
+  const [w, r] = [H.targetOf(probe), H.targetOf(readback)]
+  if (!w || !r) return false
+  const [ws, rs] = [H.pathSegments(w.path), H.pathSegments(r.path)]
+  return ws.length <= rs.length && ws.every((seg, i) => seg === rs[i])
+}
+
+/**
+ * The write sets the record's own primary id: a root request field read back at the root, or inside one bare wrapper
+ * (`{ data: { id } }`) served by the written resource. An id beside any outer field (`{ id, role: { id } }`), or embedded
+ * in a parent of the written sub-resource, is a relation's. The key (case, `_` and `-` ignored) is judged by the kernel's
+ * shared own-id reader (`id` / `_id` / `uuid`); `uid` or `object_id` can reference another record beside the own id.
+ */
+function isOwnRecordId({ wp, rp, arms }: MassPremiseContext): boolean {
+  if (wp.length !== 1) return false
+  const key = wp[0]!.trim().toLowerCase().replaceAll('_', '').replaceAll('-', '')
+  if (readOwnPrimaryId({ [key]: key }) === null) return false
+  if (rp.length === 1) return true
+  return (
+    rp.length === 2 &&
+    readsWrittenResource(arms[3]!, arms[4]!) &&
+    soleWrapper(rp[0]!, [arms[0]!, arms[2]!, arms[4]!])
+  )
+}
+
 /**
  * Restricted-field premise gate (run LAST, after the persistence twin passed): host-verified writer authority bound
  * to the writing principal, a host-verified premise bound to the probe operation and exact DTO path, writer
@@ -317,6 +403,10 @@ export function assessMassPremise(
   if (!op || !twinOp || op.operationKey !== twinOp.operationKey) return 'twin_operation_mismatch'
   if (!PATH_BOUND.has(op.transport) && H.cleanStr(p.target?.opId) !== op.opId)
     return 'restricted_premise_unbound'
+  // These kinds only prove the server normally sets the field. For a record's own primary id that is no boundary: a
+  // caller choosing an unused id for its own record gains nothing, so only a foreign host mint proves harm.
+  const serverSet = p.kind === 'schema_read_only' || p.kind === 'whitebox_server_managed'
+  if (serverSet && isOwnRecordId(ctx)) return 'restricted_premise_identity_field'
   // R3-05 review: only an explicit schema `readOnly` is role-independent; a closed-DTO omission documents the input
   // surface a role-branching permit list may widen for an elevated writer (an admin setting `role` is not an FP proof).
   const roleDependent =

@@ -105,7 +105,7 @@ export async function runPersonaSessionSentinel(
   const trigger = x.autoReauth ? sessionExpiryTrigger(signal.reason, ended) : null
   // An expected 401 (auth mutation, `disableAutoReauth`, post-reauth retry) is no session evidence: no re-fence.
   if (trigger === null) return null
-  // A caller-set credential override's rejection is that credential's evidence, never the persona session's.
+  // The rejection of a caller-set credential, or of a hop sent without the persona's, is never its session's evidence.
   if (callerCarrierRejected(exchange, host)) return null
   custody.rearmDegradedFence(exchange, host)
   // One custody generation for every shared-session recovery path (broker-wide re-auth included).

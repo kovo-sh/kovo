@@ -28,7 +28,8 @@ environment:
 
 Better Auth sends no mail itself: the app's own functions do, such as `sendResetPassword`, `sendVerificationEmail` or `sendMagicLink`.
 Point the mailer they use at Kovo's mail catcher (SMTP `mock-smtp:2525`, or the `resend` fake), as `kovo guide external-services` says,
-and read the mail with `kovo lab mail --json`. For accounts that sign in by a mailed link or code, see `kovo guide test-accounts`.
+and read the mail with `kovo lab mail --json`. For accounts that sign in by a mailed link or code, see
+`kovo guide test-accounts-more`.
 
 ## Google
 
@@ -53,5 +54,5 @@ Better Auth compares `Origin` (else `Referer`) with `trustedOrigins` on requests
 
 ## An old version
 
-`old_better_auth` in `data.warnings` means that a lockfile names a version before 1.7.16. The lab runs all the same. Tell the user, and
+`old_better_auth` in `warnings` means that a lockfile names a version before 1.7.16. The lab runs all the same. Tell the user, and
 offer to update the library before the scan: a finding may come from the library and not from the app.

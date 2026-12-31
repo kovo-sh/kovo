@@ -184,13 +184,14 @@ describe('reviewer contract', () => {
   // owning that record does not excuse, and, in the prompts, the create rule a request gets past, and the shared tenant
   // that is no grant over live authority, and, in `system` and the tool, the entity a conviction under (a) to (c)
   // states), not
-  // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
+  // re-measured on held-out decoys. The data class a conviction may state, in `system` and the tool, had one live run over
+  // 14 held-out decoys: no false positive, but too few to settle the rate. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '0efbf996f6979def3d86b1fbb050fe227772af551d3063247f06d60d95d5b8fe',
-      'e15d44aebb253e474a99ccd875506bf220b20577e83e54d07e33c8c0fdf5b5a2',
+      '5fc94e28c183c8bb447febe81e2fbbd9b24b29c766b685c64d0c25a538ba433c',
+      '970d2831f22255ec6db36aa152fe0eca7df203eb4bb41dac7d42b6eeaa4992d6',
       '5b63594a0c6c80bdc88d67354c33cf348d2a79930db56e820e7dec1c80922919',
     ])
   })

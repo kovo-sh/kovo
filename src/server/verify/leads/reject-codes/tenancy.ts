@@ -7,7 +7,12 @@ import type { FlowCanaryRejectCode } from '../../../kernel/oracles/flow-canary.t
 import type { TenancyCanaryRejectCode } from '../../../kernel/support/tenancy-verdict.ts'
 import type { TenancyHandleSquatRejectCode } from '../../../kernel/oracles/tenancy-handle-squat.ts'
 import type { SharedRejectCode } from './shared.ts'
-import type { NonRefutedRejectClass, OracleRejectCodes, RefutedReading } from './types.ts'
+import type {
+  NonRefutedRejectClass,
+  OracleRejectCodes,
+  RefutedReading,
+  SiblingVetoKind,
+} from './types.ts'
 
 /**
  * C111 W1-D k2 Stage E (`assessWireEffectWitness`) drop reasons: a 2xx write whose canary never reached the complete
@@ -218,6 +223,20 @@ const REFUTED = {
   witness_session_unbound: 'attempt_defect',
   write_delete_probe_is_read_op: 'attempt_defect',
 } as const satisfies Record<string, RefutedReading>
+
+/**
+ * The refutations that name whose object, or whose channel, the probe reached (`sibling-vetoes.ts`). A code about a
+ * control's own exchange (`handle_publicly_readable`), or one that mixes two readings (`victim_anchor_public_or_shared`),
+ * stays out.
+ */
+export const TENANCY_SIBLING_VETOES = {
+  owner_is_probe_principal: 'own_object',
+  baseline_object_belongs_to_attacker: 'own_object',
+  public_resource: 'public_access',
+  public_route_or_anon_canary_leak: 'public_access',
+  anon_replay_not_inert: 'public_access',
+  shared_channel_bidirectional: 'bidirectional_shared_channel',
+} as const satisfies Partial<Record<keyof typeof REFUTED, SiblingVetoKind>>
 
 const KERNEL = {
   // S-N2: a same-tenant probe that missed the equal-rank peer tier (or the peer seed/anchor) never tested the claim.

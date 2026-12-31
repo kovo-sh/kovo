@@ -41,6 +41,8 @@ import { recordDagAppendRejection, settleWrittenAppend } from './kovo-dispatch-d
 import { leaseOverlapIsDagExempt } from './dispatch-lease-overrun.mts'
 import { dagOwnerRoom, pickLatestLiveRun } from './kovo-dispatch-dag-room.mts'
 import { validateDispatchJobs } from './kovo-dispatch-job-validate.mts'
+import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
+import { isExternalRepo } from './kovo-dispatch-repo.mts'
 import { rejectAppendSignoffOrigin, type DispatchSignoffs } from './kovo-dispatch-signoff.mts'
 import type { RepeatPatchExemptionFields } from './repeat-patch-tripwire.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
@@ -238,6 +240,7 @@ function planAppend(
     UsageError,
     notice: o.companion.say,
     repoDir: o.companion.repoRoot,
+    externalRepo: isExternalRepo(o.companion.repoRoot, defaultGit),
     env: o.companion.env,
   }
   validateDispatchJobs(nodes, { ...io, origin: { kind: 'append', live } })

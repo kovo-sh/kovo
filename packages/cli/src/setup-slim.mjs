@@ -39,7 +39,7 @@ function runtimeNotice(steps) {
 
 /**
  * Project a full setup/status `data` onto the slim one: `next` {kind, step, command}, `done`, `pending`, `skipped`,
- * `complete`, and the step-specific essentials (sign-in URL, `remote`, `job`, `candidates`, `dashboardUrl`, ...).
+ * `complete`, and the step-specific essentials (sign-in URL, `remote`, `job`, `candidates`, ...).
  * @param {Record<string, unknown>} data @returns {Record<string, unknown>}
  */
 export function slimSetupData(data) {

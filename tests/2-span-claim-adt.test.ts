@@ -408,7 +408,7 @@ describe('3. every recorded exchange names the fork it ran on', () => {
         ...{ executedBranchData: 'tenant_private_or_state_change' },
         ...{ executedBranchPolicy: 'restricted_or_bypassed' },
         ...{ restrictionBasis: 'same_entity_read_restricted' },
-        ...{ requirementBasis: 'executable_production_code' },
+        ...{ requirementBasis: 'executable_production_code', effectDataClass: 'metadata' },
       },
       'standard',
     ).user

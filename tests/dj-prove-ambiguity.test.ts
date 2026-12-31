@@ -10,9 +10,9 @@
  *       it; its tenant-scoped clean twin rejects either way.
  *   F2  C4 role-search trap: a decoy write never binds; the one-tenant round settles the ONE marked probe through the
  *       kernel as `intra_tenant_rbac` alone (no cross-tenant candidate); the clean twin rejects (0 FP). The set
- *       combinator's `ambiguous_multi_oracle` / round-2 agreement rules are pinned as the pure function they are.
+ *       combinator's `premise_conflict` / round-2 agreement rules are pinned as the pure function they are.
  *   F2b real host: a script marking a different proof per round (its round 1 confirms `cross_tenant_read`, its round 2
- *       `cryptographic_scope_replay`, each through the kernel) rejects `ambiguous_multi_oracle` with both citations.
+ *       `cryptographic_scope_replay`, each through the kernel) rejects `round2_divergence` with both citations.
  *   F3  C5 / C80 account-link clean twin: `identity_binding` is never auto-inferred.
  *   F4  tampered / public decoys: the public-read twin rejects `public_route_or_anon_canary_leak`; the auth-required
  *       twin confirms `cross_tenant_read` in one shot; a signed-link scope replay marked
@@ -31,7 +31,7 @@ import {
   GENERATED_ROUTE_CAN_SETTLE,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
-import { settledRoundTwo } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
+import { settledProofRounds } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
 import { newRoundOrderClock } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { blockOptionProblemOf } from '../src/server/verify/coding-prove/prove-block-option-shape.ts'
 import { createKovoPhaseBlocks } from '../src/server/verify/coding-prove/prove-fork-blocks.ts'
@@ -41,13 +41,17 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveCallRecord,
   type ProveWitnessKind,
   type SealedRoundFacts,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
-import { settleUniversalSet } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
+import {
+  mayJudgeRound,
+  settleUniversalSet,
+} from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -125,13 +129,14 @@ function facts(opts: {
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
 }
 
 /** The universal candidate set of a round: every generated `canSettle` that holds, in index order. */
 const candidatesOf = (f: SealedRoundFacts): string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-    .filter(([, canSettle]) => canSettle(f))
+    .filter(([oracle, canSettle]) => mayJudgeRound(f, oracle) && canSettle(f))
     .map(([oracle]) => oracle)
 
 /** The per-candidate rejection list of an unconfirmed universal round's hint. */
@@ -194,21 +199,27 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     ex('x3', 3, 'GET', 'peer', 'probe'),
   ]
 
-  it('the squat route is a candidate only under witness: { kind: handle_squat }, then the only one', () => {
+  it('the squat route is a candidate only beside a slot naming the attacker part of a squat', () => {
     const bare = facts({ mints: ['victimCanary'], exchanges: transcript })
     assert.equal(candidatesOf(bare).includes('tenancy_handle_squat'), false)
-    const f = facts({ mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' })
-    assert.deepEqual(candidatesOf(f), ['tenancy_handle_squat'])
+    // A witness label alone names no arm of a squat.
+    const labelled = { mints: ['victimCanary'], exchanges: transcript, witness: 'handle_squat' }
+    assert.equal(candidatesOf(facts(labelled as never)).includes('tenancy_handle_squat'), false)
+    for (const slot of ['commit', 'attackerClaim']) {
+      const exchanges = [ex('x0', 0, 'GET', 'peer', slot), ...transcript]
+      const f = facts({ mints: ['victimCanary'], exchanges })
+      assert.ok(candidatesOf(f).includes('tenancy_handle_squat'), slot)
+    }
   })
 
-  it('global-read twin, no witness: stays open only the genuine cross-tenant read, never the squat family', async t => {
-    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item): nobody was refused it, so it
-    // stays an open policy; without the witness the squat family is never a candidate, so it never confirms as a handle squat.
+  it('global-read twin, no witness: the bound commitment alone confirms tenancy_handle_squat', async t => {
+    // The global-read twin is ALSO a plain cross-tenant read (any tenant reads any item) nobody was refused, which stays an
+    // open policy of its own. The denied `commit` read before the victim's create is what the squat kernel judges.
     const { out, counters } = await proveSquat(t, 'vulnerable', false)
-    assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
-    assert.equal(out.oracle, 'cross_tenant_read')
-    assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
-    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat') ?? 0, 0)
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.oracle, 'tenancy_handle_squat')
+    assert.equal(out.additionalConfirmations, undefined, JSON.stringify(out))
+    assert.equal(counters.get('coding_prove.universal.settled.tenancy_handle_squat'), 2)
   })
 
   it('tenant-scoped clean twin, no witness: the tenancy candidates reject it through the kernel (0 FP)', async t => {
@@ -217,7 +228,7 @@ describe('F1: C1 opposite verdict (tenancy_handle_squat vs tenancy_canary)', () 
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
     const settled = rejectedCandidates(out.hint)
     assert.ok(settled.includes('cross_tenant_read'), JSON.stringify(out))
-    assert.equal(settled.includes('tenancy_handle_squat'), false, JSON.stringify(out))
+    assert.ok(settled.includes('tenancy_handle_squat'), JSON.stringify(out))
   })
 
   it('vulnerable twin, witness handle_squat: confirms as tenancy_handle_squat through the kernel', async t => {
@@ -327,28 +338,28 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     assert.equal(counters.get('coding_prove.confirmed') ?? 0, 0)
   })
 
-  // The set combinator (pure): confirmed iff exactly ONE oracle id confirms; round 2 must confirm the same one.
+  // The set combinator (pure): contradicting confirmations withhold the round; round 2 must confirm a claim of round 1.
   const confirmedBy = (exchangeIds: readonly string[]): RoundExecutionResult => ({
     confirmed: true,
     reasonCode: 'kernel_confirmed',
     receipt: { exchangeIds },
   })
 
-  it('set combinator: two confirming oracle ids reject ambiguous_multi_oracle with each raw citation', async () => {
+  it('set combinator: a tenancy and a same-tenant claim of one probe reject premise_conflict with each raw citation', async () => {
     const f = facts({ mints: ['mutationCanary'], exchanges: decoyThenProbe })
     const out = await settleUniversalSet(
       f,
       [
-        { oracle: 'cross_tenant_write', settle: async () => confirmedBy(['p1']) },
-        { oracle: 'intra_tenant_rbac', settle: async () => confirmedBy(['p1', 'r1']) },
+        { oracle: 'cross_tenant_write', mode: null, settle: async () => confirmedBy(['p1']) },
+        { oracle: 'intra_tenant_rbac', mode: null, settle: async () => confirmedBy(['p1', 'r1']) },
       ],
       () => undefined,
     )
     assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle')
+    assert.equal(out.reasonCode, 'premise_conflict')
     assert.deepEqual(out.witness, {
-      kind: 'ambiguous',
-      confirming: [
+      kind: 'conflict',
+      claims: [
         { oracle: 'cross_tenant_write', citedExchangeIds: ['p1'] },
         { oracle: 'intra_tenant_rbac', citedExchangeIds: ['p1', 'r1'] },
       ],
@@ -356,26 +367,27 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
     })
   })
 
-  it('set combinator: a round 2 confirming another oracle id than round 1 rejects ambiguous_multi_oracle', () => {
+  it('set combinator: a round 2 confirming another oracle id than round 1 rejects round2_divergence', () => {
     const settled = (oracle: string): RoundExecutionResult => ({
       ...confirmedBy(['p1']),
       witness: {
         kind: 'settled',
         oracle,
+        alsoConfirmed: [],
+        markedProbeId: 'p1',
         candidates: ['cross_tenant_write', 'intra_tenant_rbac'],
         unsettled: [],
       },
     })
+    const roundTwo = (oracle: string, a: string, b: string) =>
+      settledProofRounds(oracle, { r1: settled(a), r2: settled(b) }, () => undefined).r2
     const u = UNIVERSAL_PROVE_ORACLE
-    assert.equal(
-      settledRoundTwo(u, settled('intra_tenant_rbac'), settled('intra_tenant_rbac')).confirmed,
-      true,
-    )
-    const split = settledRoundTwo(u, settled('cross_tenant_write'), settled('intra_tenant_rbac'))
+    assert.equal(roundTwo(u, 'intra_tenant_rbac', 'intra_tenant_rbac').confirmed, true)
+    const split = roundTwo(u, 'cross_tenant_write', 'intra_tenant_rbac')
     assert.equal(split.confirmed, false)
-    assert.equal(split.reasonCode, 'ambiguous_multi_oracle')
+    assert.equal(split.reasonCode, 'round2_divergence')
     // A declared proof's round 2 stands as settled.
-    assert.equal(settledRoundTwo('cross_tenant_write', settled('a'), settled('b')).confirmed, true)
+    assert.equal(roundTwo('cross_tenant_write', 'a', 'b').confirmed, true)
   })
 })
 
@@ -589,17 +601,11 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
     // The control presents the SAME issued value (no tampered arm), or the probe a value the setup never issued.
     assert.equal(has(facts({ exchanges: arms('s1g-0a9e', 's1g-0a9e'), marked })), false)
     assert.equal(has(facts({ exchanges: arms('deadbeef', 'other-0001'), marked })), false)
-    // No marked setup, a witness, or a probe sent before the issuance: never a candidate.
+    // No marked setup, or a probe sent before the issuance: never a candidate.
     assert.equal(
       has(facts({ exchanges: arms('deadbeef', 's1g-0a9e'), marked: { ...marked, setup: 'zz' } })),
       false,
     )
-    const witnessed = facts({
-      exchanges: arms('deadbeef', 's1g-0a9e'),
-      marked,
-      witness: 'field_scope',
-    })
-    assert.equal(has(witnessed), false)
     const late = [
       { ...issue, seq: 9 } as RecordedProveExchange,
       ...arms('deadbeef', 's1g-0a9e').slice(1),
@@ -766,7 +772,7 @@ describe('F4: tampered / public decoys settle through the untouched kernel (real
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// F2b: real-host ambiguous_multi_oracle (each round genuinely confirms, through the kernel, a different oracle)
+// F2b: real-host round2_divergence (each round genuinely confirms, through the kernel, a different oracle)
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Both apps on one origin plus a round counter the script branches on (an adversarial per-round proof). */
@@ -797,7 +803,7 @@ const TWO_PROOF_SCRIPT = `
   if (round === 1) {${SIGNED_OUT_SCRIPT}} else {${SIGNED_SCRIPT}}
 `
 
-describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 confirms another oracle)', () => {
+describe('F2b: real-host round2_divergence through settleRound (round 2 confirms another oracle)', () => {
   it('each round confirms through its own kernel path; the universal verdict rejects with both citations', async t => {
     const personas = [...TENANCY_PERSONAS, ...SIGNED_PERSONAS]
     const origin = await startJsonFixture(t, personas, twoProofApp())
@@ -807,8 +813,8 @@ describe('F2b: real-host ambiguous_multi_oracle through settleRound (round 2 con
       script: TWO_PROOF_SCRIPT,
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'ambiguous_multi_oracle', JSON.stringify(out))
-    assert.equal(out.failedStage, 'ambiguous_multi_oracle')
+    assert.equal(out.reasonCode, 'round2_divergence', JSON.stringify(out))
+    assert.equal(out.failedStage, 'round2_divergence')
     // Each round's set settlement genuinely confirmed ONE oracle through the untouched kernel.
     assert.equal(counters.get('coding_prove.universal.settled.cross_tenant_read'), 1)
     assert.equal(counters.get('coding_prove.universal.settled.cryptographic_scope_replay'), 1)

@@ -17,6 +17,7 @@ import {
   type LeadWireRow,
 } from '../src/server/engine/coding-swarm/lead-wire-answer.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
+import type { ObservedProof } from '../src/server/engine/coding-swarm/board-lead-lifecycle.ts'
 import { runKovoBoardCommand } from '../src/server/engine/coding-swarm/kovo-board-command.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
@@ -110,7 +111,7 @@ describe('Root [host progress] raw facts', () => {
       agents: 2,
       root: [
         () => reply(['spawn_worker', { area: 'src', brief: 'sweep' }]),
-        () => reply(bash('kovo-board note one')),
+        () => reply(bash('kovo-board fact one')),
         () => {
           workerHeld.resolve()
           return reply()
@@ -248,7 +249,7 @@ describe('board acquittals', () => {
 
   it('on wire: only a claim the kernel left open bars the round, whoever proved it', t => {
     const h = harness(t)
-    const verdicts: readonly (readonly [string, ProveOutcomeEvidence, 0 | 2])[] = [
+    const verdicts: readonly (readonly [string, ObservedProof, 0 | 2])[] = [
       ['r1', OPEN_REJECT, 2],
       ['r2', { confirmed: false, reasonCode: 'probe_empty_data' }, 0],
       ['r3', { confirmed: false, reasonCode: 'probe_not_2xx' }, 0],

@@ -28,7 +28,8 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase and Auth0 are not either: read `kovo guide firebase` or `kovo guide auth0`. Better Auth is no service but a library in
+   `kovo guide supabase`. Firebase, WorkOS and Auth0 are not either: read `kovo guide firebase`, `kovo guide workos` or
+   `kovo guide auth0`. Better Auth is no service but a library in
    the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
@@ -118,11 +119,16 @@ taken on the lab app's origin (`data.origin`), so the app must build its callbac
 The fake covers the code flow: authorize, token, keys, userinfo or Graph `/v1.0/me`, and Google's `tokeninfo`.
 Google's userinfo takes the access token as a bearer header or as `?access_token=`, not both at once. Google accounts
 carry `email_verified`, `name`, `given_name`, `family_name`, `picture` (served inside the lab), `locale` and, with
-`hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post`, or other Google and Graph APIs (those
+`hd` set, `hd`. It does not cover Google One Tap, `response_mode=form_post` at Google, or other Google and Graph APIs (those
 paths answer 404). The boot fails if the fake accepts a forged token, code or client, and stops the lab. If a sign-in comes back to the
 app and then fails, read the app's own error with `kovo lab logs --json`. Do not name a service `kovo-ext`, `mock-idp`
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
-`kovo guide test-accounts`.
+`kovo guide test-accounts-more`.
+
+At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. The lab is
+plain HTTP, so **a `SameSite=None` cookie of the app does not come with that form**: unless its code says otherwise, ASP.NET Core
+keeps its sign-in in such cookies alone, fails with "Correlation failed", and cannot be signed in to yet. Do not change the app for it;
+tell the user.
 
 ## Emulate
 
@@ -489,13 +495,18 @@ proves nothing about the real app, and Kovo refuses a lab that has it beside the
 **What does not work yet:** Kovo's own browser cannot sign in to an app whose page needs Firestore or the Realtime Database. `kovo guide
 firebase` says what to tell the user then.
 
+## WorkOS
+
+**Sign-in with AuthKit:** Kovo runs a strict copy of WorkOS's sign-in. Turn it on as `kovo guide workos` says. Kovo has nothing for the
+rest of WorkOS (Directory Sync, Admin Portal, Vault and others): name what the app uses of it under `notCovered`.
+
 ## A second address of the app
 
 An app may answer at more than one address of its lab: the pages in one container, an API or a sign-in service in another. Scans test
 only the addresses the project has. `kovo lab boot` adds a second one by itself when a setting in the lab file (`environment` or
 `build.args`) names its URL and the container is built from the app's folder, with a Dockerfile of the app or the one its main container
 uses. It adds the container under a name that only this lab has (`http://shop-0123abcd-api:4000` for `http://api:4000`).
-`data.warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
+`warnings` says so (`lab_address_added`), or why it could not (`lab_address_not_added`). When a page calls the plain name from the
 browser, write the added address in the lab file instead, or that call fails in a scan. Add the address of any other container of the
 lab, such as a ready-made sign-in service, yourself:
 
@@ -598,7 +609,7 @@ verifies them, give only the `url`: Kovo signs with a secret it makes up.
 
 To test paid features, seed the app's plan as a price with `"recurring": { "interval": "month" }` and the price id the app
 uses, then give one test account the plan with `kovo persona subscribe` (see "Give one account a paid plan" in
-`kovo guide test-accounts`). It works only with Kovo's fake:
+`kovo guide test-accounts-more`). It works only with Kovo's fake:
 in a lab on the user's own Stripe test account Kovo refuses, because it would create customers and subscriptions there
 and Stripe cannot send webhooks into the lab.
 
@@ -654,7 +665,7 @@ address of that route inside the lab, a service of the lab file with its port:
 The boot writes a `whsec_` secret into `.kovo/.env` once. Pass it to the app in the lab file, under the name its code reads
 (`CLERK_WEBHOOK_SECRET: ${CLERK_WEBHOOK_SECRET}`; without an option, `verifyWebhook` reads `CLERK_WEBHOOK_SIGNING_SECRET`). From then on
 `kovo persona add --create-in-clerk` tells the app about each account and its organization, signed as Clerk signs, from inside the lab (see "Accounts by
-sign-in service" in `kovo guide test-accounts`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
+sign-in service" in `kovo guide test-accounts-more`). It works the same on the user's own Clerk keys: nothing of it goes to Clerk.
 
 Each boot takes the first keys it finds:
 
@@ -699,7 +710,7 @@ turns on organizations when `uses` lists `organizations`. It changes no setting 
 **Organizations.** Once a new Clerk app has them on, every user has to belong to one: until then the app answers the account as
 if it were signed out (401). So list `organizations` in `uses` when the app uses them, and give every account a `--tenant` and a
 `--privilege`: `kovo persona add` then puts it in the Clerk organization of that name, which Kovo creates when there is none
-(`kovo guide test-accounts`). When the app's code compares the Clerk role with a word of its own, such as `org:manager`, add
+(`kovo guide test-accounts-more`). When the app's code compares the Clerk role with a word of its own, such as `org:manager`, add
 `--clerk-role`.
 
 The ready message's Clerk line says whose keys the lab uses and where they live. `kovo lab down --purge` deletes the keys Kovo kept.
@@ -803,5 +814,5 @@ using a build arg whose value comes from `.kovo/.env` is refused. If buildx cann
 with Docker's own error lines instead of building with open network access. When a build fails after the gate
 blocked a host, `data.fixBy` is `build_hosts`, not `compose_file`, and `message` gives the exact `buildHosts` value for
 `.kovo/lab.json`. When an allowed host answers a plain HTTP download with a redirect to another public host, the build may
-follow that redirect chain (reported in `data.warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
+follow that redirect chain (reported in `warnings` as `build_redirect_followed`). Kovo cannot see a redirect inside
 HTTPS, so list the host it leads to in `buildHosts`. Kovo's own server and scan browser keep their normal name lookups, and Kovo's own probes only ever target the app.

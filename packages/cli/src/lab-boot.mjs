@@ -424,7 +424,12 @@ async function bootLab(ctx, input, secrets, egress) {
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const appHosts = Object.keys(model.services).map(service => labAlias(project, service))
   const leading = planTransparentMode(input.home, project, routes, ctx.now())
-  const transparent = withServiceFiles(leading, signInServices, { appHosts, signIn: signInFile })
+  const appOrigins = targets.map(({ origin }) => origin)
+  const transparent = withServiceFiles(leading, signInServices, {
+    appHosts,
+    appOrigins,
+    signIn: signInFile,
+  })
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labAlias(project, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
