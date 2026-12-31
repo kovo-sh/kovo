@@ -23,7 +23,7 @@ function openRound(run: DisposableRunPool, policy: 'honor' | 'raw_429', counters
     placeholders: new Map(),
     watch: () => {},
     atRoundEnd: fn => deferred.push(fn),
-    rotation: disposableRotationOf(policy, 0, {}),
+    rotation: disposableRotationOf(policy, {}),
     round: {},
     onCounter: name => counters.push(name),
   })

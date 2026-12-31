@@ -10,7 +10,7 @@
  *  - `vaultOnlyWire`: the pool user's credential is the vault's (broker-injected on the wire), never script-visible.
  *  - FP-2 (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`): a `429` on the pool user never rotates
  *    it; Round 2 of the same proof re-holds Round 1's user (the limiter keeps counting the same account), and it
- *    retires at Round 2's end.
+ *    retires when the proof call ends.
  *  - P1-A: a retest's fresh host core under the same `runId` inherits the run's retired pool users (never re-issued),
  *    an unheld pool user's `loginAs` is refused with zero hops, and only the run scope's disposal clears the slots.
  */
@@ -320,7 +320,7 @@ describe('RSR P1 #5a: kovo.users.disposableUser rotates through the vault pool',
       assert.deepEqual(r2['statuses'], [429, 429], 'the limiter keeps counting the same account')
       assert.ok(h.counters.includes(DISPOSABLE_VAULT_PINNED_REUSED_COUNTER))
 
-      // Retired at Round 2's end: the next round gets pool user 2, never pool user 1 again.
+      // Pinned to its own proof call: another proof's round gets pool user 2, never pool user 1 again.
       const r3 = await h.round(1, new Set(), ROUND_PROBE('pool-1'), oracle)
       assert.equal(r3['held'], 'pool-2')
       assert.equal(r3['other'], 'refused')
