@@ -236,7 +236,8 @@ async function scanServer(t, status) {
     const name = byId.get(url.pathname.split('/').at(-1))
     const raw =
       req.method === 'GET' ? url.searchParams.get('payload') : Buffer.concat(chunks).toString()
-    if (raw) decodePayload(JSON.parse(raw))
+    // Only a server function's payload has the RPC form: the request for a dashboard link is plain JSON.
+    if (raw && name !== undefined) decodePayload(JSON.parse(raw))
     if (!Object.hasOwn(answers, name)) return res.writeHead(404).end('{}')
     res.writeHead(200, { 'content-type': 'application/json' })
     res.end(JSON.stringify(encodePayload({ result: answers[name] }).t))
