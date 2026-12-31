@@ -244,8 +244,6 @@ describe('early start', { concurrency: true }, () => {
 
   it('run-wide kernel switches, no kernel file in either change: starts early', async () => {
     const f = fixture()
-    let working = () => {}
-    const downWorks = new Promise<void>(r => (working = r))
     const r = await run(f, {
       jobs: [
         { ...UP, lease: ['docs/up.md'] },
@@ -253,16 +251,13 @@ describe('early start', { concurrency: true }, () => {
       ],
       work: {
         up: writes({ 'docs/up.md': 'up\n' }, 'up'),
-        down: (wt, fx) => {
-          working()
-          fx.put(wt, { 'docs/down.md': 'down\n' }, 'down')
-        },
+        down: writes({ 'docs/down.md': 'down\n' }, 'down'),
       },
-      landing: { up: { when: downWorks } },
       argv: ['--kernel-review', '--allow-kernel'],
     })
     assert.equal(r.code, 0, r.log)
-    assert.ok(r.events.indexOf('work:down') < r.events.indexOf('landed:up'), r.events.join())
+    // No gate on the landing: a job that waits for it fails here instead of hanging.
+    assert.match(r.log, /DAG_EARLY_START id=down upstreams=up@/)
     assert.ok(r.events.indexOf('landed:up') < r.events.indexOf('enqueue:down'), r.events.join())
     assert.deepEqual(r.enqueued.down!.files, ['docs/down.md'])
     // The guards and the kernel review of the early job judge its replayed change, after the landing.
