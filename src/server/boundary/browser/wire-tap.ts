@@ -587,7 +587,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     const send = async (): Promise<BrokerExchangeResult> => {
       await admitCrossOriginSend(route.request(), url, !tokenAlone, sendPreflight)
       const asked = tokenAlone ? tokenPersonaOf(route.request(), persona, hopGrant.personas) : persona
-      speaker = tokenAlone ? undefined : persona // the broker says whether a token is sent
+      speaker = attached === 'every' ? persona : undefined // the broker says whether any of the login is sent
       return site.broker.executeHttp({
         origin: url.origin,
         method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -603,7 +603,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         ...brokerCookieFieldsOf(attached),
         ...lease, hopCustody: admitted.hopCustody,
         onQuiesceAdmitted: sender => {
-          if (tokenAlone) speaker = sender ?? undefined
+          if (attached !== 'every') speaker = sender ?? undefined
           hop.onQuiesceAdmitted()
         },
         // Chromium follows each 3xx by its own CORS rules, and the next hop is tapped again (`wire-tap-native-hops.ts`).

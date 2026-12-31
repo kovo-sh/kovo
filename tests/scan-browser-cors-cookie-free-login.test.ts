@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { markerCookiesOf } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
@@ -106,11 +107,23 @@ function pageOf(
   } as unknown as Grant
   const broker = new SealedRunBroker({ rejectUnauthorized: false })
   t.after(() => broker.closeTransport())
-  /** Send one request; `origin`: the page's (`null`: none, a request of the app to itself). */
-  const send = async (path: string, origin: string | null, as = 'viewer', method = 'GET') => {
+  /**
+   * Send one request; `origin`: the page's (`null`: none, a request of the app to itself); `cookie`: what Chromium showed.
+   */
+  const send = async (
+    path: string,
+    origin: string | null,
+    as = 'viewer',
+    method = 'GET',
+    cookie?: string,
+  ) => {
     let status = 0
     let speaker: string | null | undefined
-    const headers = { authorization: 'Bearer page-token', ...(origin === null ? {} : { origin }) }
+    const headers = {
+      authorization: 'Bearer page-token',
+      ...(origin === null ? {} : { origin }),
+      ...(cookie === undefined ? {} : { cookie }),
+    }
     const route: WireTapRoute = {
       request: () => ({
         ...{ url: () => `${target}${path}`, method: () => method, headers: () => headers },
@@ -279,6 +292,40 @@ test('a request that fails on the wire is listed as whoever it was sent for', as
   const page = pageOf(t, origin, { ...byCookie, session: null })
   assert.equal((await page.send('/items', PAGE)).ledger, null)
 })
+
+for (const [sameSite, rides] of [
+  ['Lax', false],
+  ['Strict', false],
+  ['None', true],
+] as const)
+  test(`a request from another site is listed as whoever it was sent for: a ${sameSite} session`, async t => {
+    for (const breaks of [false, true]) {
+      const cookies: (string | undefined)[] = []
+      const { origin } = await listenDisposable(t, (req, res) => {
+        const permits = {
+          'access-control-allow-origin': PAGE,
+          'access-control-allow-headers': 'authorization',
+          'access-control-allow-credentials': 'true',
+        }
+        if (req.method !== 'OPTIONS') cookies.push(req.headers.cookie)
+        if (req.method !== 'OPTIONS' && breaks) return void res.destroy()
+        res.writeHead(200, permits).end('ok')
+      })
+      const [name, value] = cookieOf(1).split('=') as [string, string]
+      const held = {
+        ...{ name, value, domain: '127.0.0.1', path: '/', sameSite, issuedSameSite: sameSite },
+        ...(rides ? { secure: true } : {}),
+      }
+      const session = { ...sessionOf(1), bundle: { cookies: [held], headers: {} } }
+      const page = pageOf(t, origin, { session } as unknown as Partial<ResolvedPersona>)
+      const marker = markerCookiesOf('127.0.0.1').find(m => m.sameSite === 'None')!
+      const shown = `${marker.name}=${marker.value}`
+      const got = await page.send('/items', PAGE, 'viewer', 'GET', shown)
+      const who = rides ? 'viewer' : null
+      assert.deepEqual([cookies.at(-1), got.ledger], [rides ? cookieOf(1) : undefined, who])
+      if (!breaks) assert.deepEqual([got.status, got.speaker], [200, who])
+    }
+  })
 
 test('neither a proof script nor an agent request reaches the fields', async () => {
   const sent: ProveHopRequest[] = []
