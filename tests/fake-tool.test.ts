@@ -58,7 +58,7 @@ test('a Bash tool is run by Bash, with its arguments, stdin, `$0` and process id
 [[ "$1" == a* ]] && args=("\${@:2}")
 set -- "$1" 30s "\${args[@]}"
 printf '<%s>' "$#" "$@" "\${!#}" "$0" "$PPID"
-[[ "$(bash -c 'echo $PPID')" == "$$" ]]
+bash -c '[[ "$PPID" == "$1" ]]' child "$$"
 cat
 exit 7
 `,
