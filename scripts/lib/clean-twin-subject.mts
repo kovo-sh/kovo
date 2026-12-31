@@ -192,6 +192,9 @@ export const isBrowserExecCapsule = (s: FuzzSubject): boolean =>
 /** The skip a response-body-only mutator returns on a {@link isBrowserExecCapsule} subject. */
 export const BROWSER_EXEC_BODY_SKIP =
   'browser_exec verdict is a CDP-witnessed sink call, not a body read'
+/** The skip of a mutator that only signs the page load out, on a {@link isBrowserExecCapsule} subject. */
+export const BROWSER_EXEC_SIGNED_OUT_SKIP =
+  "browser_exec: a signed-out visitor's page still ran the sink call, so no cookie makes no clean twin"
 
 export const subjectRoot = (s: FuzzSubject): unknown => (s.kind === 'kis' ? s.snapshot : s.input)
 export const withRoot = (s: FuzzSubject, root: unknown): FuzzSubject =>
