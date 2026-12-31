@@ -198,9 +198,9 @@ describe('rendering', () => {
   }
   const facts = (
     digest: Partial<HostSensorDigest>,
-    universe: ExploreSensorFacts['universe'] = 'canonical',
+    oobCredit: ExploreSensorFacts['oobCredit'] = { kind: 'credited' },
   ): ExploreSensorFacts => ({
-    ...{ digest: { ...QUIET, ...digest }, universe, unadmittedOobCallbacks: 0 },
+    ...{ digest: { ...QUIET, ...digest }, universe: 'fork', oobCredit, unadmittedOobCallbacks: 0 },
   })
   const lines = (f: ExploreSensorFacts) => renderExploreSensors(f, id => `#${id}`).slice(1)
 
@@ -230,10 +230,18 @@ describe('rendering', () => {
     }
   })
 
-  test('silence on a lab fork is never presented as silence of the target', () => {
+  test('silence is caveated exactly when the host could credit no callback', () => {
     const silent = { oob: { kind: 'minted_silent', liveCount: 1 } } as const
-    assert.match(lines(facts(silent, 'fork'))[0]!, /lab fork.*not evidence of silence/)
-    assert.doesNotMatch(lines(facts(silent))[0]!, /fork/)
+    const said = 'oob: no credited callback on 1 live oobCanary mint(s)'
+    const uncredited = (reason: 'fork_no_egress_sink' | 'lab_relay_absent') =>
+      lines(facts(silent, { kind: 'uncredited', reason }))
+    assert.deepEqual(lines(facts(silent)), [`  ${said}`])
+    assert.deepEqual(uncredited('fork_no_egress_sink'), [
+      `  ${said} (this fork has no host egress sink: not evidence of silence)`,
+    ])
+    assert.deepEqual(uncredited('lab_relay_absent'), [
+      `  ${said} (lab relay absent: not evidence of silence)`,
+    ])
   })
 
   test('--json carries the raw sensor facts of an armed round only', () => {
