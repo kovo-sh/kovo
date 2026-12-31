@@ -1,9 +1,13 @@
 /**
  * One gate of one merge-batch group (scripts/merge-batch.mjs): compose the members on the base, gate the tip and start
  * its post-gate checks beside the gate (a lane of them that fails on the tip ends the gate); plus the re-gate plan of a group whose base moved or whose gate was flaky.
+ *
+ * `shortRun` gates one member on a few named test files instead. Its `ShortRun` is no `GroupGate`, so nothing that lands
+ * or re-gates a group (`land`, `settleFail`, `regateOf`) accepts one: a short run can only fail a branch or say nothing.
  */
 import { blameBranchDefect } from './merge-batch-defect-blame.mts'
 import { git } from './merge-batch-git.mts'
+import type { ShortRunOutcome } from './merge-batch-decision-ledger.mts'
 import { gateRunMs, planRegate } from './merge-batch-regate.mts'
 import {
   type BatchOpts,
@@ -78,6 +82,26 @@ export type TestGroup = (
   regate?: Regate | null,
 ) => Promise<GroupGate>
 export type GroupGates = Made<typeof createGroupGate>
+
+/** A lone member's gate on a few named test files. A green one carries nothing: no tip, no log, no checks. */
+export type ShortRun = { readonly runMs: number } & (
+  | {
+      readonly kind: 'red'
+      readonly baseSha: string
+      readonly tip: string
+      readonly logPath: string
+      readonly host: string
+      /** Every failure is an open-FLAKY test (`mayLandRed`): a whole gate red like this might still land. */
+      readonly flakyOnly: boolean
+    }
+  | {
+      readonly kind: 'undecided'
+      readonly why: Extract<
+        ShortRunOutcome,
+        'green' | 'conflict' | 'branch_defect' | 'machine_fault' | 'nothing_gated'
+      >
+    }
+)
 
 export function createGroupGate(d: {
   readonly repo: string
@@ -211,6 +235,58 @@ export function createGroupGate(d: {
       refused: g.refused === true || end.refused(outcome),
     }
   }
+  const batchEnd = new AbortController()
+  const shortRuns = new Set<Promise<ShortRun>>()
+  /**
+   * Gate `member` alone on the current base, on those of `files` its tree holds. It settles no row, starts no landing
+   * check and leaves no tip behind. It composes outside `composeTurn`: a group's gate never waits for it.
+   */
+  function shortRun(member: Member, files: readonly string[]): Promise<ShortRun> {
+    const run = gateShort(member, files)
+    shortRuns.add(run)
+    const done = () => void shortRuns.delete(run)
+    run.then(done, done)
+    return run
+  }
+  async function gateShort(member: Member, files: readonly string[]): Promise<ShortRun> {
+    type Why = Extract<ShortRun, { kind: 'undecided' }>['why']
+    const rec: PhaseMs = {}
+    const undecided = (why: Why): ShortRun => ({ kind: 'undecided', why, runMs: gateRunMs(rec) })
+    const baseSha = state.base
+    const built = await timing.timeAsync(rec, 'compose', () =>
+      buildTipInChild(repo, baseSha, [member]),
+    )
+    if (built.conflicts.length) return undecided('conflict')
+    if (built.faults.length || built.generatedReset.kind === 'infra_fault')
+      return undecided('machine_fault')
+    if (built.generatedReset.kind === 'branch_defect') return undecided('branch_defect')
+    if (built.tip === baseSha) return undecided('nothing_gated')
+    // A failed file only another member adds is not in this tree: running it would be red for that alone.
+    const tree = git(repo, ['ls-tree', '-r', '--name-only', built.tip, '--', ...files])
+    const held = new Set(tree.out.split('\n'))
+    const run = files.filter(f => held.has(f))
+    if (!run.length) return undecided('nothing_gated')
+    state.gateCalls += 1
+    const g = await timing.timeAsync(rec, 'gate', () =>
+      gate({
+        baseSha,
+        tipSha: built.tip,
+        label: label([member]),
+        hint: 'any',
+        branches: [member.name],
+        priorityLane: 'landing',
+        shardRequest: { kind: 'residual', files: run },
+        dropped: batchEnd.signal,
+      }),
+    )
+    const outcome = gateResultOutcome({ ...g })
+    const at = { host: g.host || '', logPath: g.logPath || '' }
+    health.gate({ ...at, sha: built.tip, unavailable: outcome.kind === 'infra_fault' })
+    if (outcome.kind === 'pass') return undecided('green')
+    if (outcome.kind === 'infra_fault') return undecided('machine_fault')
+    const flakyOnly = mayLandRed(at.logPath)
+    return { kind: 'red', baseSha, tip: built.tip, ...at, flakyOnly, runMs: gateRunMs(rec) }
+  }
   /** Pre-landing checks of the exact (base, tip, members) (lib/merge-batch-spec-checks.mts): the merge-stream.sh parity
    *  lanes + R3-05 bound to the tip. The only lease held is the early Layer-1 pool placement: a lapse is `fault: 'infra'`. */
   const tipChecks = createTipChecks({
@@ -234,9 +310,13 @@ export function createGroupGate(d: {
     void checks.settled.then(() => running.delete(checks))
     return checks
   }
-  /** The end of the batch run: nothing lands any more, so no check may keep the consumer (and its lock) waiting. */
+  /**
+   * The end of the batch run: nothing lands any more, so no check may keep the consumer (and its lock) waiting. A short
+   * run is still open here only when the run ended on an error.
+   */
   const stopChecks = async (): Promise<void> => {
-    await Promise.all([...running].map(c => c.stop()))
+    batchEnd.abort()
+    await Promise.allSettled([...[...running].map(c => c.stop()), ...shortRuns])
   }
   /** One REGATE line + the re-gate plan of `res` (last gated on res.baseSha) re-gating on `to`. */
   const regateOf = (
@@ -254,5 +334,5 @@ export function createGroupGate(d: {
       git: args => git(repo, [...args], { allowFail: true }),
       tickets: () => readQueue(rawOpts.trainQueueFile || queuePath()).entries,
     })
-  return { test: test as TestGroup, postGateChecks, regateOf, stopChecks }
+  return { test: test as TestGroup, shortRun, postGateChecks, regateOf, stopChecks }
 }

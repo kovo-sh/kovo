@@ -3,16 +3,17 @@
  * triage model or the failing tests name, else priority split, solo fan-out with rolling groups, or binary split; plus
  * `solve`, the gate -> land / settle step every group goes through.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { localGateState } from './merge-local-gate-state.mts'
-import type { createBatchDecisionLedger } from './merge-batch-decision-ledger.mts'
+import type { createBatchDecisionLedger, ShortRunOutcome } from './merge-batch-decision-ledger.mts'
 import { testReachIn } from './merge-batch-flake-attribution.mts'
 import type { createFlakyTracker } from './merge-batch-flaky.mts'
 import { git } from './merge-batch-git.mts'
-import type { GroupGate, GroupGates, TestGroup } from './merge-batch-group-gate.mts'
+import type { GroupGate, GroupGates, ShortRun, TestGroup } from './merge-batch-group-gate.mts'
 import type { Land, Split } from './merge-batch-land-group.mts'
 import {
   type createMainRedClassifier,
+  failingTestFilesFromGateLog,
   MAIN_RED_UNKNOWN,
   type MainRedVerdict,
 } from './merge-batch-main-red.mts'
@@ -31,7 +32,11 @@ import type {
   RunState,
   SetRow,
 } from './merge-batch-run-state.mts'
-import { type createSmartTriage, newFailureIn } from './merge-batch-smart-triage.mts'
+import {
+  batchFailuresNotIn,
+  type createSmartTriage,
+  newFailureIn,
+} from './merge-batch-smart-triage.mts'
 import {
   type FanoutSlot,
   runBinarySplit,
@@ -75,6 +80,7 @@ export function createSettleRed(d: {
   readonly smartTriage: Made<typeof createSmartTriage>
   readonly preflight: Preflight
   readonly test: TestGroup
+  readonly shortRun: GroupGates['shortRun']
   readonly regateOf: GroupGates['regateOf']
   readonly land: Land
   readonly isAncestor: (repo: string, a: string, b: string) => boolean
@@ -101,10 +107,13 @@ export function createSettleRed(d: {
     smartTriage,
     preflight,
     test,
+    shortRun,
     regateOf,
     land,
     isAncestor,
   } = d
+  const gateFailedNote = (host: string, logPath: string) =>
+    `gate failed${host ? ` @${host}` : ''}; log: ${logPath || '-'}`
   function fail(res: GroupGate, baseRedTests: readonly string[]): void {
     if (res.outcome.kind === 'infra_fault') {
       const detail =
@@ -117,11 +126,21 @@ export function createSettleRed(d: {
         { logPath: res.logPath },
       )
     }
-    const note =
-      res.landingFault ||
-      `gate failed${res.host ? ` @${res.host}` : ''}; log: ${res.logPath || '-'}`
+    const note = res.landingFault || gateFailedNote(res.host, res.logPath)
     for (const b of res.group)
       set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRedTests)
+  }
+  /** What main says of a red gate; the flaky tests it names are noted. */
+  async function askMain(red: Parameters<typeof redGateOf<Member>>[0]): Promise<MainRedVerdict> {
+    // A lone ticket's type errors that no changed line explains may be main's own: ask it before the ticket is blamed.
+    const typecheck =
+      red.group.length === 1 && lineOwnership(git, repo, redGateOf(red)).kind === 'unnamed'
+        ? 'rerun'
+        : 'not_asked'
+    const { baseSha, logPath } = red
+    const verdict = await mainRed.classify({ baseSha, logPath, typecheck })
+    if (verdict.flaky.length) flaky.note(verdict.flaky)
+    return verdict
   }
   /** Failed gate: all failing tests red on base too -> MAIN_RED; blame unknown (base re-run errored) -> GATE_UNAVAILABLE
    *  (bounded retry, never branch blame), and so is a flaky test whose reach nobody computed; else blame/`split`. */
@@ -133,15 +152,7 @@ export function createSettleRed(d: {
     if (!res.group.length) return // test()'s empty result (conflicts / setup fault / NOOP): no outcome, members settled
     if (res.refused) return land(res, retries) // its landing check failed first: the landing step settles that
     const unavailable = res.outcome.kind === 'infra_fault'
-    // A lone ticket's type errors that no changed line explains may be main's own: ask it before the ticket is blamed.
-    const typecheck =
-      res.group.length === 1 && lineOwnership(git, repo, redGateOf(res)).kind === 'unnamed'
-        ? 'rerun'
-        : 'not_asked'
-    const red = unavailable
-      ? null
-      : await mainRed.classify({ baseSha: res.baseSha, logPath: res.logPath, typecheck })
-    if (red?.flaky.length) flaky.note(red.flaky)
+    const red = unavailable ? null : await askMain(res)
     const regateFlaky = !!red?.flakyOnly && !res.landingFault && !res.flakyRegate
     // A red tip lands only as FLAKY_UNREACHABLE (below), which reuses its checks; no other end reads them.
     if (regateFlaky || red?.mainRed || red?.unknown) await res.checks?.stop()
@@ -233,6 +244,40 @@ export function createSettleRed(d: {
   const poolBusy = deps.poolBusy || (deps.gate ? POOL_HAS_ROOM : trainPoolBusy)
   const roomBeside = async () =>
     (deps.gate || remotePlacement) && (await poolBusy.read()).kind === 'room'
+  /** Members whose commits a landing of this run already brought in have nothing left to fail: NOOP. Returns the others. */
+  const settleLanded = (group: readonly Member[]): readonly Member[] => {
+    const landed = group.filter(b => isAncestor(repo, b.sha, state.base))
+    for (const b of landed) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
+    return group.filter(b => !landed.includes(b))
+  }
+  /** The red short run of `culprit`: GATE_FAILED at once when the red is its own, else why its whole gate decides. */
+  async function settleShortRed(
+    culprit: Member,
+    files: readonly string[],
+    run: Extract<ShortRun, { kind: 'red' }>,
+    batch: { readonly logPath: string; readonly baseRed: readonly string[] },
+  ): Promise<ShortRunOutcome> {
+    const { logPath, host } = run
+    const red = await askMain({
+      ...run,
+      group: [culprit],
+      outcome: { kind: 'violation', note: '' },
+    })
+    if (red.flakyOnly || run.flakyOnly) return 'flaky'
+    if (red.mainRed) return 'main_red'
+    if (red.unknown) return 'main_unknown'
+    const log = readFileSync(logPath, 'utf8')
+    if (!failingTestFilesFromGateLog(log).length && gateFindings(log).kind === 'other')
+      return 'unnamed_red'
+    const others = batchFailuresNotIn(log, readFileSync(batch.logPath, 'utf8'), files)
+    const head = `merge-batch: failed in the batch gate, not in this short run; log: ${batch.logPath}`
+    if (others.length) appendFileSync(logPath, ['', head, ...others, ''].join('\n'))
+    const baseRed = [...new Set([...batch.baseRed, ...red.tests])]
+    const note = gateFailedNote(host, logPath)
+    for (const b of settleLanded([culprit]))
+      set(b.name, 'GATE_FAILED', b.sha, note, logPath, null, baseRed)
+    return 'failed_alone'
+  }
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */
   const triage = (
     res: GroupGate,
@@ -249,6 +294,21 @@ export function createSettleRed(d: {
       land: r => land(r, retries),
       record: d => ledger.triage(d, res.baseSha),
       roomBeside,
+      shortRun: async (culprit, files) => {
+        let runMs = 0
+        try {
+          const run = await shortRun(culprit, files)
+          runMs = run.runMs
+          if (run.kind === 'undecided') return { outcome: run.why, runMs }
+          const batch = { logPath: res.logPath, baseRed: red?.tests ?? [] }
+          return { outcome: await settleShortRed(culprit, files, run, batch), runMs }
+        } catch (err) {
+          const why = JSON.stringify(err instanceof Error ? err.message : String(err))
+          say(`SHORT_RUN_FAILED branch=${culprit.name} error=${why} (its whole gate decides)`)
+          return { outcome: 'machine_fault', runMs }
+        }
+      },
+      settleLanded,
       restFailed: r => {
         const { isNew, seen } = newFailureIn(
           gateLogOf(r),
@@ -256,15 +316,9 @@ export function createSettleRed(d: {
         )
         return settleFail({ ...r, triaged: !isNew, triagedTests: seen }, retries) // a new failing test: the model names again
       },
-      culpritsFailed: r => {
-        // gated beside the rest: a culprit whose commits the rest just landed has nothing left to fail
-        const landed = r.group.filter(b => isAncestor(repo, b.sha, state.base))
-        for (const b of landed) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
-        return settleFail(
-          { ...r, group: r.group.filter(b => !landed.includes(b)), triaged: true },
-          retries,
-        )
-      },
+      // gated beside the rest: a culprit whose commits the rest just landed has nothing left to fail
+      culpritsFailed: r =>
+        settleFail({ ...r, group: settleLanded(r.group), triaged: true }, retries),
     })
   async function ejectOrFanout(
     res: GroupGate,

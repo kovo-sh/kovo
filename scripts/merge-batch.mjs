@@ -270,8 +270,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   state.base = startBase
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
-  const { test, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health, timing, landingChecks,
-    kernelReview, passed, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }), now, say, set, fault })
+  const { test, shortRun, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health,
+    timing, landingChecks, kernelReview, passed, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }),
+    now, say, set, fault })
   const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault,
     beginPublish, endPublish,
     landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase: fastForward,
@@ -279,7 +280,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     solve: (...a) => settle.solve(...a), bisect: (...a) => settle.bisect(...a), soloFanout: (...a) => settle.soloFanout(...a),
     settleFail: (...a) => settle.settleFail(...a) }) // land and settle call each other: bound at call time
   const settle = createSettleRed({ repo, opts, rawOpts, deps, state, lockFile, remotePlacement, trainPoolBusy, bisectHosts, soloHosts,
-    now, say, set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, regateOf, land, isAncestor })
+    now, say, set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, shortRun, regateOf, land,
+    isAncestor })
   try { await settle.solve(state.candidates, 1) } finally { await stopChecks() }
 
   return finishBatch({ repo, opts, deps, state, startBase, lockFile, waivedRedLock, publisher, rerunOnBase, flaky, mainRed, health,

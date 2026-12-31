@@ -4,6 +4,7 @@
  * anything. A red re-gate falls back to today's path (blame -> binary split; <= 2 members solo). The culprits then gate on their own:
  * waiting tickets may join the rest's re-gate (merge-batch-top-up.mts; train side: merge-batch-top-up.test.ts).
  * the model's claim never fails a ticket, only a red gate the member rode in does;
+ * a lone culprit first gates on just the failed test files (`short` below; merge-batch-culprit-short-run.test.ts);
  * a malformed reply, a timeout / spawn error, or no culprit takes today's path on the original batch.
  * Hermetic: real temp git repos + real runMergeBatch; injected fake model + fake gate; the default reviewer model is
  * exercised for real through its `KOVO_OPUS_REVIEW_CMD` bash stub. No network, no real LLM.
@@ -36,6 +37,7 @@ import {
   BATCH_DECISION_LEDGER_FILE,
   type BatchDecisionRow,
 } from '../scripts/lib/merge-batch-decision-ledger.mts'
+import type { ShardRequest } from '../scripts/lib/merge-batch-shard-request.mts'
 import { gitScript } from './helpers/git-script.ts'
 import { spawnFromSmallParent } from './helpers/spawn-from-small-parent.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -167,21 +169,47 @@ git checkout -q main`
 type Env = ReturnType<typeof setup>
 type Row = { branch: string; status: string; note: string }
 
-/** Gate: red whenever the tip holds `bad`; records every gated member list and every passing one. */
+type GateReq = { tipSha: string; branches: string[]; shardRequest: ShardRequest }
+/** The files of a lone culprit's short run; null for a whole gate. */
+const shortFiles = (req: GateReq) =>
+  req.shardRequest.kind === 'residual' ? req.shardRequest.files : null
+
+/**
+ * Gate: red whenever the tip holds `bad`; records the member list of every whole gate and every passing one, and the
+ * branch of every short run (always on exactly the failed file). A green one is never in `passed`: it may land nothing.
+ */
 function gateOf(env: Env, bad: string) {
   const gated: string[][] = []
   const passed: string[][] = []
-  const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
-    gated.push(branches)
+  const short: string[][] = []
+  const gate = async (req: GateReq) => {
+    const { tipSha, branches } = req
+    const files = shortFiles(req)
+    if (files) assert.deepEqual(files, [FAILING])
+    ;(files ? short : gated).push(branches)
     if (!env.members(tipSha).includes(bad)) {
-      passed.push(branches)
+      if (!files) passed.push(branches)
       return { ok: true }
     }
-    const logPath = join(env.stateDir, `gate-${gated.length}.log`)
+    const logPath = join(env.stateDir, `gate-${gated.length}-${short.length}.log`)
     writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
     return { ok: false, logPath }
   }
-  return { gate, gated, passed }
+  return { gate, gated, passed, short }
+}
+/**
+ * `gate`, but the whole gate of `rest` ends only once `culprit`'s whole gate has begun beside it (its short run had to
+ * end without a verdict first).
+ */
+function restWaitsFor<R>(gate: (req: GateReq) => Promise<R>, rest: string, culprit: string) {
+  const { promise: begun, resolve: begin } = Promise.withResolvers<void>()
+  return async (req: GateReq) => {
+    if (shortFiles(req)) return gate(req)
+    const r = await gate(req)
+    if (req.branches.join() === culprit) begin()
+    if (req.branches.join() === rest) await begun
+    return r
+  }
 }
 
 const reply = (members: Array<[string, string]>) =>
@@ -276,7 +304,7 @@ const endToEndCases = () => {
     'a named culprit leaves, the rest re-gates ONCE and lands, the culprit fails on its own gate',
     async t => {
       const env = setup(t, ['b1', 'b2', 'b3'])
-      const { gate, gated, passed } = gateOf(env, 'b2')
+      const { gate, gated, passed, short } = gateOf(env, 'b2')
       const model: TriageModel = async () => ({
         ok: true,
         text: reply([
@@ -286,14 +314,18 @@ const endToEndCases = () => {
         ]),
       })
       const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
+      assert.deepEqual(gated, [
+        ['b1', 'b2', 'b3'],
+        ['b1', 'b3'],
+      ])
+      assert.deepEqual(short, [['b2']])
       assert.deepEqual(s.merged, ['b1', 'b3'])
       assertLandedOnlyOnPass(s.merged, passed)
       assert.equal(row('b2').status, 'GATE_FAILED')
       assert.match(
         row('b2').note,
         /^gate failed/,
-        'the verdict rests on the solo gate, not on model text',
+        'the verdict rests on its own short run, not on model text',
       )
       assert.doesNotMatch(row('b2').note, /smart triage/)
       assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
@@ -302,19 +334,25 @@ const endToEndCases = () => {
       assert.match(prompts[0], /AssertionError: expected 1 got 2/)
       assert.match(prompts[0], /### branch b2 @ [0-9a-f]{40}[\s\S]*\+b2/)
       assert.deepEqual(
-        ledger.map(r => r.kind),
-        [
-          'triage_verdict',
-          'triage_verdict',
-          'triage_verdict',
-          'triage_eject',
-          'triage_regate',
-          'triage_regate',
-        ],
+        ledger.slice(0, 4).map(r => r.kind),
+        ['triage_verdict', 'triage_verdict', 'triage_verdict', 'triage_eject'],
       )
-      const [rest, culprit] = ledger.slice(-2)
-      assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
-      assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
+      // The rest's gate and the short run end in either order.
+      const [rest, culprit] = ledger.slice(4).sort((a, b) => (a.kind < b.kind ? -1 : 1))
+      assert.equal(ledger.length, 6)
+      assert.deepEqual(rest, {
+        ...rest,
+        kind: 'triage_regate',
+        branches: ['b1', 'b3'],
+        outcome: 'pass',
+      })
+      assert.deepEqual(culprit, {
+        ...culprit,
+        kind: 'triage_short_run',
+        branch: 'b2',
+        files: [FAILING],
+        outcome: 'failed_alone',
+      })
     },
   )
 
@@ -343,7 +381,7 @@ const endToEndCases = () => {
     const { gate, gated, passed } = gateOf(env, 'w1')
     const w = waitingTickets(env, ['w1', 'w2'])
     // The first gate is red without `w1` (a wrongly named or real culprit alike); every later one only with it.
-    const firstRed = async (req: { tipSha: string; branches: string[] }) => {
+    const firstRed = async (req: GateReq) => {
       if (gated.length) return gate(req)
       gated.push(req.branches)
       const logPath = join(env.stateDir, 'gate-first.log')
@@ -366,8 +404,10 @@ const endToEndCases = () => {
       const gated: string[][] = []
       const passed: string[][] = []
       // b2 breaks the first test and hides b4, which breaks another one (2026-12-26 07:38Z).
-      const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
-        gated.push(branches)
+      const short: string[][] = []
+      const gate = async (req: GateReq) => {
+        const { tipSha, branches } = req
+        ;(shortFiles(req) ? short : gated).push(branches)
         const inTip = env.members(tipSha)
         const failing = inTip.includes('b2')
           ? FAILING
@@ -375,7 +415,7 @@ const endToEndCases = () => {
             ? 'tests/b4.test.ts'
             : ''
         if (!failing) return (passed.push(branches), { ok: true })
-        const logPath = join(env.stateDir, `gate-${gated.length}.log`)
+        const logPath = join(env.stateDir, `gate-${gated.length}-${short.length}.log`)
         writeFileSync(logPath, `FAIL ${failing}\n  AssertionError: expected 1 got 2\n`)
         return { ok: false, logPath }
       }
@@ -386,7 +426,9 @@ const endToEndCases = () => {
       })
       const { s, row, stderr, prompts } = await run(env, model, names, gate, { drumLeads: ['b1'] })
       assert.equal(prompts.length, 2)
-      assert.deepEqual(gated, [names, ['b1', 'b3', 'b4'], ['b2'], ['b1', 'b3'], ['b4']])
+      // b4's failing file is on no branch here, so nothing is there for a short run: its whole gate decides.
+      assert.deepEqual(gated, [names, ['b1', 'b3', 'b4'], ['b1', 'b3'], ['b4']])
+      assert.deepEqual(short, [['b2']])
       assert.deepEqual(s.merged, ['b1', 'b3'])
       assertLandedOnlyOnPass(s.merged, passed)
       assert.deepEqual([row('b2').status, row('b4').status], ['GATE_FAILED', 'GATE_FAILED'])
@@ -410,7 +452,8 @@ const endToEndCases = () => {
       const critical = setup(t, names)
       const c = gateOf(critical, 'b3')
       const k = await run(critical, model, names, c.gate, { priorities: { b1: 'critical' } })
-      assert.deepEqual(c.gated, [names, ['b1', 'b2'], ['b3']], 'a critical batch asks first too')
+      assert.deepEqual(c.gated, [names, ['b1', 'b2']], 'a critical batch asks first too')
+      assert.deepEqual(c.short, [['b3']])
       assert.doesNotMatch(k.stderr, /PIGGYBACK_EJECT/)
       assert.deepEqual(k.s.merged, ['b1', 'b2'])
       assert.equal(k.row('b3').status, 'GATE_FAILED')
@@ -465,7 +508,9 @@ const endToEndCases = () => {
       // The batch red is a fresh flake: only the first gate fails. The model still names b2.
       const gated: string[][] = []
       const passed: string[][] = []
-      const gate = async ({ branches }: { branches: string[] }) => {
+      const gate = async (req: GateReq) => {
+        const { branches } = req
+        if (shortFiles(req)) return { ok: true }
         gated.push(branches)
         if (gated.length > 1) return (passed.push(branches), { ok: true })
         const logPath = join(env.stateDir, 'gate-1.log')
@@ -473,7 +518,8 @@ const endToEndCases = () => {
         return { ok: false, logPath }
       }
       const model: TriageModel = async () => ({ ok: true, text: reply([['b2', 'culprit']]) })
-      const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      const held = restWaitsFor(gate, 'b1,b3', 'b2')
+      const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], held)
       // Its pass beside the rest's gate is on the old base: it lands only on a gate over what the rest landed.
       assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2'], ['b2']])
       assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3'])
@@ -490,7 +536,8 @@ const endToEndCases = () => {
       // Wrong culprit: b1 leaves and passes its own gate beside the re-gate (b2 + b3), which is red on the known test ->
       // blame is ambiguous -> solo fan-out of b2, b3; b3 lands first, so b1 lands on one more gate over the new base.
       const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
-      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+      const held = restWaitsFor(gate, 'b2,b3', 'b1')
+      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], held)
       assert.deepEqual(gated.slice(0, 3), [['b1', 'b2', 'b3'], ['b2', 'b3'], ['b1']])
       assert.deepEqual(
         gated.slice(3, 5).sort(),
@@ -608,6 +655,9 @@ suite('runSmartTriage (pure orchestration)', () => {
         },
         isPass: (x: { pass: boolean }) => x.pass,
         land: async () => void calls.push('land'),
+        failing: [] as string[],
+        shortRun: async () => assert.fail('no failing test file: no short run'),
+        settleLanded: (members: readonly { name: string; sha: string }[]) => members,
         roomBeside: async () => false,
         restFailed: async () => void calls.push('restFailed'),
         culpritsFailed: async () => void calls.push('culpritsFailed'),
