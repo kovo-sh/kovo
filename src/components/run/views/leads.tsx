@@ -89,8 +89,8 @@ export function LeadsView({
         <p data-slot="leads-summary" className="m-0 text-[12.5px] leading-[19px] text-fg-muted">
           {plural(open.length + judged.length, 'reviewed lead')}
           {dismissed.length > 0 ? ` · ${dismissed.length} dismissed` : ''}
-          {judged.length > 0 ? `. ${TIER2_BASIS} ${TIER2_IMPACT}` : '.'} Leads are advisory: they are
-          never counted as findings.
+          {judged.length > 0 ? `. ${TIER2_BASIS} ${TIER2_IMPACT}` : '.'} Leads are advisory: they
+          are never counted as findings.
         </p>
       )}
       <ReviewedTierSections
@@ -130,8 +130,8 @@ export function ReportLeadsSection(props: { headingClassName: string; bodyClassN
       <div>
         <h2 className={props.headingClassName}>Reviewed leads</h2>
         <p className={props.bodyClassName}>
-          {judged.length > 0 ? `${TIER2_BASIS} ${TIER2_IMPACT} ` : ''}Leads are advisory: they are not
-          counted as findings.
+          {judged.length > 0 ? `${TIER2_BASIS} ${TIER2_IMPACT} ` : ''}Leads are advisory: they are
+          not counted as findings.
         </p>
       </div>
       {failed && <LeadsReadError what="the reviewed leads" />}

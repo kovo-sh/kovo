@@ -80,17 +80,22 @@ async function seedFinishedRun(store: Store): Promise<string> {
   const [lead] = reconcileOpenLeads({ storage: store }, run, evidence)
   evidence.release()
   assert.ok(lead)
-  store.recordPolicyCorroboratedAssessment(run.id, lead, {
-    ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    steelmanDefense: 'Notes may be shared.',
-    citedSpans: [
-      {
-        ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
-        ...{ commitSha: 'c'.repeat(40), fileSha256: DIGEST, spanSha256: DIGEST },
-      },
-    ],
-    packetSha256: DIGEST,
-  } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2], GRADE)
+  store.recordPolicyCorroboratedAssessment(
+    run.id,
+    lead,
+    {
+      ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
+      steelmanDefense: 'Notes may be shared.',
+      citedSpans: [
+        {
+          ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
+          ...{ commitSha: 'c'.repeat(40), fileSha256: DIGEST, spanSha256: DIGEST },
+        },
+      ],
+      packetSha256: DIGEST,
+    } as unknown as Parameters<Store['recordPolicyCorroboratedAssessment']>[2],
+    GRADE,
+  )
   store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
     ...{ leadId: lead.id, packetSha256: DIGEST, violationCase: CASE },
     effect: { kind: 'state_delta', probeExchangeId: probe, changed: ['text'] },

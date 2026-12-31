@@ -171,19 +171,24 @@ test('a live run that left board posts alone skips the review, whatever it settl
   const teams = leadOn('/api/teams/:id', 'bola')
   storage.setVerificationLeadDisposition(runId, teams.id, 'dismissed')
   const digest = 'a'.repeat(64)
-  storage.recordPolicyCorroboratedAssessment(runId, teams, {
-    tier: 'judged',
-    ciExitPolicy: 0,
-    label: 'EXPLICIT_RESTRICTION_VIOLATED',
-    steelmanDefense: 'none',
-    citedSpans: [
-      {
-        ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },
-        ...{ commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
-      },
-    ],
-    packetSha256: digest,
-  } as unknown as JudgedAssessmentRecord, null)
+  storage.recordPolicyCorroboratedAssessment(
+    runId,
+    teams,
+    {
+      tier: 'judged',
+      ciExitPolicy: 0,
+      label: 'EXPLICIT_RESTRICTION_VIOLATED',
+      steelmanDefense: 'none',
+      citedSpans: [
+        {
+          ...{ spanId: 's1', path: 'src/docs.js', startLine: 1, endLine: 1 },
+          ...{ commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
+        },
+      ],
+      packetSha256: digest,
+    } as unknown as JudgedAssessmentRecord,
+    null,
+  )
 
   const board = bindSwarmLeadPersistence(storage, storage.run(runId), session.secrets)
   for (const [route, oracle] of [

@@ -300,12 +300,7 @@ test('pre-upgrade store: a read-only snapshot and an upgraded store both export 
       .all()
       .map(r => r.token)
   assert.deepEqual(tokenOf(), [null], 'the reopened store regains the column, unfilled')
-  const replayed = upgraded.recordPolicyCorroboratedAssessment(
-    h.runId,
-    h.reviewed,
-    h.verdict,
-    null,
-  )
+  const replayed = upgraded.recordPolicyCorroboratedAssessment(h.runId, h.reviewed, h.verdict, null)
   assert.deepEqual(replayed, h.assessment, 'a replayed close returns the first row')
   assert.deepEqual(tokenOf(), [null], 'and does not restamp it')
 })
@@ -356,7 +351,9 @@ test('the CVSS grade reads back as recorded on every surface, and Tier 3 carries
 test('a store without the grade columns reads the row ungraded; reopened, it is not regraded', async t => {
   const h = await harness(t)
   h.alter(
-    GRADE_COLUMNS.map(c => `ALTER TABLE policy_corroborated_assessments DROP COLUMN ${c};`).join(''),
+    GRADE_COLUMNS.map(c => `ALTER TABLE policy_corroborated_assessments DROP COLUMN ${c};`).join(
+      '',
+    ),
   )
   const read = (store: Store) => store.listPolicyCorroboratedAssessmentsForRun(h.runId)
   const ungraded = [{ ...h.assessment, grade: null }]

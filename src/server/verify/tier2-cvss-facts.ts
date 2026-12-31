@@ -31,15 +31,11 @@ import { hydrateKisTenantHierarchy } from './replay/kis-tenant-hierarchy-codec.t
 const actorOf = (snapshot: KernelInputSnapshotV1, f: KisFact): BoundaryActor => ({
   actorPersona: f.actorPersona,
   actorTenant: principalOf(snapshot, f).tenant,
-  actorRole:
-    f.actorRole ?? snapshot.personas.find(p => p.handle === f.actorPersona)?.role ?? null,
+  actorRole: f.actorRole ?? snapshot.personas.find(p => p.handle === f.actorPersona)?.role ?? null,
 })
 
 /** `unauthenticated` only where the broker attested at egress that the request carried no account. */
-function actorTierOf(
-  snapshot: KernelInputSnapshotV1,
-  probe: KisFact,
-): Tier2CvssFacts['actorTier'] {
+function actorTierOf(snapshot: KernelInputSnapshotV1, probe: KisFact): Tier2CvssFacts['actorTier'] {
   if (isAnonymousKisFact(snapshot, probe)) {
     const { armIdentity: arm } = probe
     return arm?.kind === 'attested' && arm.principal.kind === 'anonymous'

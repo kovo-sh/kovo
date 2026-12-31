@@ -344,7 +344,8 @@ describe('Tier 2 Live Verified row -> CVSS (advisory)', () => {
   const gradeOf = (
     snapshot: KernelInputSnapshotV1 | null,
     over: { effect?: LiveEffectWitness; method?: string; vulnClass?: string } = {},
-  ) => tier2CvssOf({
+  ) =>
+    tier2CvssOf({
       ...{ vulnClass: 'tenancy_canary', method: 'GET', effect: DISCLOSED, snapshot },
       ...over,
     })!.components

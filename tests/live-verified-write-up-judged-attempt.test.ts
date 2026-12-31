@@ -59,17 +59,22 @@ async function twoAttempts(t: TestContext) {
   assert.equal(lead.exchangeIds[0], first)
   assert.ok(!lead.exchangeIds.includes(other), 'the lead lists its first attempt only')
 
-  store.recordPolicyCorroboratedAssessment(run.id, lead, {
-    ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-    steelmanDefense: 'Notes may be shared.',
-    citedSpans: [
-      {
-        ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
-        ...{ commitSha: 'c'.repeat(40), fileSha256: PACKET, spanSha256: PACKET },
-      },
-    ],
-    packetSha256: PACKET,
-  } as unknown as Parameters<typeof store.recordPolicyCorroboratedAssessment>[2], null)
+  store.recordPolicyCorroboratedAssessment(
+    run.id,
+    lead,
+    {
+      ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
+      steelmanDefense: 'Notes may be shared.',
+      citedSpans: [
+        {
+          ...{ spanId: 's1', path: 'src/notes.js', startLine: 1, endLine: 2 },
+          ...{ commitSha: 'c'.repeat(40), fileSha256: PACKET, spanSha256: PACKET },
+        },
+      ],
+      packetSha256: PACKET,
+    } as unknown as Parameters<typeof store.recordPolicyCorroboratedAssessment>[2],
+    null,
+  )
   /** The event of the judgement (`null`: it was not recorded), then the steps the handler gives. */
   const judgedOn = (probeExchangeId: string | null) => {
     if (probeExchangeId !== null)

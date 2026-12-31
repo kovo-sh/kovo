@@ -120,11 +120,18 @@ export async function repeatableRun(t, origin = APP) {
     const digest = 'd'.repeat(64)
     const span = { spanId: 's1', path: 'src/notes.js', startLine: 12, endLine: 14 }
     // SYNTHETIC: the shape the Tier 2 gate mints.
-    const row = store.recordPolicyCorroboratedAssessment(run.id, lead, {
-      ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
-      ...{ steelmanDefense: 'Notes may be shared by design.', packetSha256: digest },
-      citedSpans: [{ ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest }],
-    }, null)
+    const row = store.recordPolicyCorroboratedAssessment(
+      run.id,
+      lead,
+      {
+        ...{ tier: 'judged', ciExitPolicy: 0, label: 'EXPLICIT_RESTRICTION_VIOLATED' },
+        ...{ steelmanDefense: 'Notes may be shared by design.', packetSha256: digest },
+        citedSpans: [
+          { ...span, commitSha: 'c'.repeat(40), fileSha256: digest, spanSha256: digest },
+        ],
+      },
+      null,
+    )
     store.event(run.id, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {
       ...{ leadId: lead.id, packetSha256: digest, violationCase },
       effect: { probeExchangeId: exchangeIds[0], kind: 'disclosure' },
