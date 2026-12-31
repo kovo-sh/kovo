@@ -5,7 +5,7 @@
  * catalogs name nothing. Driven end to end through the ONE mounted spec walk over a loopback broker.
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 
 import {
   API_CATALOG_WELL_KNOWN_PATH,
@@ -18,6 +18,7 @@ import {
   runRuntimeDeclaredSpecDiscovery,
   type RuntimeSpecDiscoveryParams,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const base = (path: string): URL => new URL(path, ORIGIN)
@@ -170,16 +171,11 @@ interface Served {
 /** Run Phase-0 runtime spec discovery against a loopback broker serving `served` (all else a 404 with `notFoundLink`). */
 async function discover(served: Readonly<Record<string, Served>>, notFoundLink = '') {
   const probed: string[] = []
-  const events: { kind: string; data: unknown }[] = []
+  const { store, events } = realRunStore(after, { runs: ['run-rfc'] })
   const params = {
-    storage: {
-      event: (_run: string, kind: string, _label: string, data: unknown) =>
-        events.push({ kind, data }),
-      upsertEndpoint: () => ({ id: 'ep' }),
-      upsertEndpointParam: () => undefined,
-    },
+    storage: store,
     runId: 'run-rfc',
-    scopeRevision: 1,
+    scopeRevision: 0,
     tier: 1,
     budgetRequests: 0,
     broker: {
@@ -215,7 +211,7 @@ async function discover(served: Readonly<Record<string, Served>>, notFoundLink =
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
-  const summary = events.find(e => e.kind === 'discovery.static_coverage')?.data as {
+  const summary = events('discovery.static_coverage')[0]?.detail as unknown as {
     static_coverage: string
     specs: { path: string; endpoints: number }[]
   }

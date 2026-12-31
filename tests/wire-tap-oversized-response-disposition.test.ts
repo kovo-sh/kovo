@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, test } from 'node:test'
+import { after, describe, test } from 'node:test'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import {
   classifyBrowserHttpRequest,
@@ -20,6 +20,7 @@ import {
 } from '../src/server/discovery/providers/index.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const APP = 'https://app.example'
 const grant: Grant = {
@@ -74,19 +75,14 @@ async function tapExport(answer: (maxBodyBytes: number) => RawHttpResponse) {
       onRecord: () => undefined,
     },
   )
-  const endpoints: string[] = []
-  const params: string[] = []
+  const { store } = realRunStore(after, { runs: [runId] })
   foldOperationLedgerIntoSurface({
     runId,
     grant,
-    storage: {
-      upsertEndpoint: (e: { method: string; pathTemplate: string }) => {
-        endpoints.push(`${e.method} ${e.pathTemplate}`)
-        return { id: 'ep-1' }
-      },
-      upsertEndpointParam: (p: { name: string }) => void params.push(p.name),
-    },
+    storage: store,
   } as unknown as Phase0SurfaceFinalizeInput)
+  const endpoints = store.listEndpoints(runId).map(e => `${e.method} ${e.pathTemplate}`)
+  const params = store.listEndpointParams(runId).map(p => p.name)
   const rows = operationLedgerForRun(runId).snapshot().rows
   assert.equal(rows.length, 1)
   const { disposition, delivery, denyReason } = rows[0]!
