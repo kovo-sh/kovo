@@ -94,10 +94,30 @@ async function assess(
   }
 }
 
-/** How one conversation ended; `challenged`: the span-claim check withheld a conviction in it for good. */
-interface ConversationEnd {
+/** One submission assessed inside a conversation. */
+interface Assessed {
+  readonly args: string
   readonly end: Adjudication
-  readonly challenged: boolean
+}
+
+/**
+ * Where one conversation stands. `open`: the submissions assessed so far, in order, and which of its two corrections it has
+ * used; each is given once, in either order. `refuted`: the check withheld a conviction for good, and nothing submitted
+ * later replaces it.
+ */
+type Conversation =
+  | {
+      readonly kind: 'open'
+      readonly assessed: readonly Assessed[]
+      readonly sentBack: boolean
+      readonly clarified: boolean
+    }
+  | { readonly kind: 'refuted'; readonly end: Adjudication }
+
+/** What the same call already settled in this conversation. */
+const endOf = (assessed: readonly Assessed[], args: unknown): Adjudication | undefined => {
+  const text = JSON.stringify(args)
+  return assessed.find(a => a.args === text)?.end
 }
 
 /**
@@ -112,32 +132,30 @@ async function converse(
   pass: ConversationPass,
   sealed: BriefedCase,
   tally: ReviewTally,
-): Promise<ConversationEnd> {
-  /** The submissions assessed inside the conversation, in order. */
-  const assessed: { readonly args: string; readonly end: Adjudication }[] = []
-  /** The conviction the check withheld for good: nothing submitted later replaces it. */
-  let refuted: Adjudication | null = null
-  /** Whether a finding already sent a conviction back. */
-  let sentBack = false
-  let clarified = false
-  const endOf = (args: unknown): Adjudication | undefined => {
-    const text = JSON.stringify(args)
-    return assessed.find(a => a.args === text)?.end
-  }
-  const correctionOf: VerdictCorrection = async args => {
-    if (refuted !== null || endOf(args) !== undefined) return null
-    const end = await assess(pass, sealed, args, tally.checked)
-    assessed.push({ args: JSON.stringify(args), end })
+): Promise<Adjudication> {
+  let state: Conversation = { kind: 'open', assessed: [], sentBack: false, clarified: false }
+  /** Moves the conversation on by one assessed submission; it reads the state only after the check has ended. */
+  const correctionAfter = (args: unknown, end: Adjudication): string | null => {
+    switch (state.kind) {
+      case 'refuted':
+        return null
+      case 'open':
+        break
+      default:
+        return assertNever(state, 'Conversation')
+    }
+    const open = { ...state, assessed: [...state.assessed, { args: JSON.stringify(args), end }] }
+    state = open
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
     switch (spanClaim.kind) {
       case 'contradicted':
       case 'not_established':
-        if (sentBack) {
-          refuted = end
+        if (open.sentBack) {
+          state = { kind: 'refuted', end }
           return null
         }
-        sentBack = true
+        state = { ...open, sentBack: true }
         tally.sentBack()
         return spanClaim.kind === 'contradicted'
           ? contradictedCorrectionOf(spanClaim.detail)
@@ -148,47 +166,57 @@ async function converse(
       default:
         return assertNever(spanClaim, 'SpanClaimFinding')
     }
-    if (clarified) return null
-    if (!isWellCitedInsufficient(end.reply, end.checks)) return null
-    clarified = true
+    if (open.clarified || !isWellCitedInsufficient(end.reply, end.checks)) return null
+    state = { ...open, clarified: true }
     tally.clarified()
     return MISSING_FACT_QUESTION
   }
-  const settled = async (): Promise<Adjudication> => {
-    let invocation: AttorneyInvocation
-    try {
-      invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
-    } catch (err) {
-      pass.timeline.threw(sealed, err)
-      return hostReviewFaultOf('attorney', err)
-    }
-    switch (invocation.kind) {
-      case 'host_fault':
-      case 'wall_exhausted':
-      case 'not_paid':
-        return invocation
-      case 'no_verdict':
-        return assessed.at(-1)?.end ?? { kind: 'failed', detail: invocation.detail }
-      case 'submitted':
-        return (
-          refuted ??
-          endOf(invocation.args) ??
-          (await assess(pass, sealed, invocation.args, tally.checked))
-        )
+  const correctionOf: VerdictCorrection = async args =>
+    state.kind === 'refuted' || endOf(state.assessed, args) !== undefined
+      ? null
+      : correctionAfter(args, await assess(pass, sealed, args, tally.checked))
+  /** What a conversation that reached no limit settles with. */
+  const settledBy = async (
+    last: Extract<AttorneyInvocation, { kind: 'submitted' | 'no_verdict' }>,
+  ): Promise<Adjudication> => {
+    switch (state.kind) {
+      case 'refuted':
+        return state.end
+      case 'open':
+        return last.kind === 'no_verdict'
+          ? (state.assessed.at(-1)?.end ?? { kind: 'failed', detail: last.detail })
+          : (endOf(state.assessed, last.args) ??
+              (await assess(pass, sealed, last.args, tally.checked)))
       default:
-        return assertNever(invocation, 'AttorneyInvocation')
+        return assertNever(state, 'Conversation')
     }
   }
-  const end = await settled()
-  return { end, challenged: refuted !== null }
+  let invocation: AttorneyInvocation
+  try {
+    invocation = await pass.attorney.argue(sealed.brief, pass.signal, correctionOf)
+  } catch (err) {
+    pass.timeline.threw(sealed, err)
+    return hostReviewFaultOf('attorney', err)
+  }
+  switch (invocation.kind) {
+    case 'host_fault':
+    case 'wall_exhausted':
+    case 'not_paid':
+      return invocation
+    case 'no_verdict':
+    case 'submitted':
+      return settledBy(invocation)
+    default:
+      return assertNever(invocation, 'AttorneyInvocation')
+  }
 }
 
 /** The second review of a reopened case (`sibling-policy-reopen.ts`): one conversation, and no retry of it. */
-export const adjudicateReopened = async (
+export const adjudicateReopened = (
   pass: ConversationPass,
   reopened: BriefedCase,
   tally: ReviewTally,
-): Promise<Adjudication> => (await converse(pass, reopened, tally)).end
+): Promise<Adjudication> => converse(pass, reopened, tally)
 
 /** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
 export async function adjudicate(
@@ -196,25 +224,25 @@ export async function adjudicate(
   sealed: BriefedCase,
   tally: ReviewTally,
 ): Promise<Adjudication> {
-  const first = await converse(pass, sealed, tally)
-  const { end } = first
+  const end = await converse(pass, sealed, tally)
   const undecided = end.kind === 'replied' && isWellCitedInsufficient(end.reply, end.checks)
-  if (!undecided || first.challenged || pass.signal.aborted) return end
+  // A conviction withheld for good is no `INSUFFICIENT_EVIDENCE`, so it never earns the retry.
+  if (!undecided || pass.signal.aborted) return end
   tally.retried()
   const retry = await converse(pass, sealed, tally)
-  switch (retry.end.kind) {
+  switch (retry.kind) {
     case 'replied':
     case 'wall_exhausted':
-      return retry.end
+      return retry
     case 'host_fault':
       // Reported beside the first answer, which it does not erase.
-      if (!pass.signal.aborted) tally.checked(retry.end)
+      if (!pass.signal.aborted) tally.checked(retry)
       return end
     case 'failed':
     case 'malformed':
     case 'not_paid':
       return end
     default:
-      return assertNever(retry.end, 'Adjudication')
+      return assertNever(retry, 'Adjudication')
   }
 }
