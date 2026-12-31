@@ -177,7 +177,10 @@ export class RunSurfaceLedger {
     unbound_exchange: 0,
   }
 
-  /** Moves whenever an answer, a live path or a mount sighting is added: what tells where the app is mounted. */
+  /**
+   * Moves whenever an answer, a live path, a mount sighting, a source route or its handler is added: what tells where the
+   * app is mounted.
+   */
   get answerRevision(): number {
     return this.answerMoves
   }
@@ -201,7 +204,10 @@ export class RunSurfaceLedger {
   recordDiscovery(discovery: SurfaceDiscovery): SurfaceRecordResult {
     const result = this.discoveredIdentityOf(discovery)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.addSource(this.entryOf(result.identity), discovery.source)
+    const entry = this.entryOf(result.identity)
+    if (discovery.source === 'source_attested' && !entry.sources.has('source_attested'))
+      this.answerMoves += 1
+    this.addSource(entry, discovery.source)
     return { kind: 'recorded', key: result.identity.key }
   }
 
@@ -279,7 +285,9 @@ export class RunSurfaceLedger {
   recordSourceHandler(route: OperationSpelling, at: string): SurfaceRecordResult {
     const result = sourceIdentityOf(route)
     if (result.kind === 'rejected') return this.reject(result.reason)
-    this.entryOf(result.identity).handlers.add(at)
+    const { handlers } = this.entryOf(result.identity)
+    if (!handlers.has(at)) this.answerMoves += 1
+    handlers.add(at)
     return { kind: 'recorded', key: result.identity.key }
   }
 

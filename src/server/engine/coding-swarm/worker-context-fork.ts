@@ -8,6 +8,7 @@
  *     fork one snapshot: it never changes, and each fork has its own workspace and board claims.
  *   - The fork appends ONE user message (`renderForkHandoff`) to the inherited history; nothing before it is rewritten.
  *   - A fork that would open at the checkpoint ratio of its window is started fresh instead, and the Root is told so.
+ *     So is a prover on the lead of an auditor that has published no snapshot yet.
  *
  * Run-scoped: `AuditorSnapshots.dispose()` drops every snapshot when the run ends.
  */
@@ -95,15 +96,20 @@ export function renderForkHandoff(
 /** A spawn's context, and what the Root is told of it. */
 export interface OpenedContext {
   readonly context: WorkerContext
-  /** Suffix of the `spawn_worker` reply (`''`: nothing was forked). */
+  /** Suffix of the `spawn_worker` reply (`''`: there was no auditor to fork). */
   readonly facts: string
   /** `coding_swarm.<name>` to count, or `null`. */
   readonly counter: string | null
 }
 
+/** A prover with no auditor to fork: it named none, and its lead (if any) is another worker's. */
+const NOT_FORKED: OpenedContext = { context: { kind: 'fresh' }, facts: '', counter: null }
+
 /** The run's published auditor contexts, and who forked each. */
 export class AuditorSnapshots {
   private readonly byAuditor = new Map<string, AuditorContextSnapshot>()
+  /** Every auditor opened, with a snapshot or not. */
+  private readonly auditors = new Set<string>()
   private readonly forksOf = new Map<string, string[]>()
   private disposed = false
 
@@ -130,11 +136,12 @@ export class AuditorSnapshots {
   open(duty: SubWorkerDuty, parent: string | null, r: ForkRequest): OpenedContext {
     switch (duty) {
       case 'auditor':
+        this.auditors.add(r.workerId)
         return {
           ...{ context: { kind: 'publishes', publish: this.publish }, facts: '', counter: null },
         }
       case 'prover':
-        return this.fork(parent === null ? undefined : this.byAuditor.get(parent), r)
+        return parent === null || !this.auditors.has(parent) ? NOT_FORKED : this.fork(parent, r)
       default:
         return assertNever(duty, 'SubWorkerDuty')
     }
@@ -143,12 +150,19 @@ export class AuditorSnapshots {
   dispose(): void {
     this.disposed = true
     this.byAuditor.clear()
+    this.auditors.clear()
     this.forksOf.clear()
   }
 
-  private fork(snapshot: AuditorContextSnapshot | undefined, r: ForkRequest): OpenedContext {
-    if (snapshot === undefined) return { context: { kind: 'fresh' }, facts: '', counter: null }
-    const { workerId: parent, lastUsageTokens, contextWindow } = snapshot
+  private fork(parent: string, r: ForkRequest): OpenedContext {
+    const snapshot = this.byAuditor.get(parent)
+    if (snapshot === undefined)
+      return {
+        context: { kind: 'fresh' },
+        facts: ` fork_skipped_no_snapshot=${parent} (no completed turn of it to fork yet; ${r.workerId} starts fresh)`,
+        counter: 'root.spawn.fork_skipped_no_snapshot',
+      }
+    const { lastUsageTokens, contextWindow } = snapshot
     const handoff = renderForkHandoff(snapshot, r)
     const projected =
       lastUsageTokens + Math.ceil(Buffer.byteLength(handoff, 'utf8') / LLM_CHARS_PER_TOKEN)

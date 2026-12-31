@@ -22,6 +22,10 @@ import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-
 import { ROUND_TARGET_FACT } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE } from '../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
 import {
+  attestedOperationOf,
+  attestedOriginOf,
+} from '../src/server/engine/coding-swarm/prove-rejection-disposition.ts'
+import {
   AuditorSnapshots,
   endsOnAnsweredBatch,
   renderForkHandoff,
@@ -42,6 +46,12 @@ import {
 } from '../src/server/engine/live-turn-driver.ts'
 import { disposeRunScope } from '../src/server/run-disposers.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
+import {
+  crossScript,
+  proveOnForks,
+  TWO_WORKSPACES,
+  useAuthzLoopbackHost,
+} from './helpers/authz-core-loopback.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { tapExchanges } from './helpers/route-hops.ts'
 import { storeScratchDir } from './helpers/store-scratch-root.ts'
@@ -55,6 +65,7 @@ import { setupApprovedRun } from './v4-tier-helpers.ts'
 const TARGET = 'http://app-a.test'
 const env = withEnv({ KOVO_OFFLINE: undefined, KOVO_NETWORK_FIXTURE: undefined })
 after(() => env[Symbol.dispose]())
+useAuthzLoopbackHost()
 
 type Call = readonly [name: string, args: object]
 let callSeq = 0
@@ -204,6 +215,32 @@ describe('a prover forked from its auditor', () => {
     assert.match(r.rootText(), /^spawned w2 .* fork_skipped_near_window=w1 projected_tokens=\d+ /m)
     const [first] = r.of('w2')
     assert.match(first!.messages[0]!.content!, /^You are a prover/)
+    assert.equal(first!.conversation!.forkedFrom, undefined)
+  })
+
+  it('starts fresh, and says so, when the auditor of its lead has published no context yet', async () => {
+    const r = await scan({
+      coordinator: [
+        () => act(spawn({ duty: 'auditor' })),
+        waiting,
+        () => act(spawn({ lead: 2 }), spawn({ duty: 'prover' })),
+        waiting,
+        waiting,
+      ],
+      // `end_task` cuts its only batch, so no whole batch was ever answered.
+      w1: [() => act(bash(LEAD), end(), bash('ls'))],
+    })
+    assert.equal(r.c('root.spawn.fork_skipped_no_snapshot'), 1, 'a plain spawn skips no fork')
+    assert.equal(r.c('root.spawn.context_forked'), undefined)
+    const root = r.rootText()
+    assert.match(
+      root,
+      /^spawned w2 .* lead=#2 fork_skipped_no_snapshot=w1 \(no completed turn .*; w2 starts fresh\); /m,
+    )
+    assert.doesNotMatch(root, /^spawned w3 .*fork_skipped/m)
+    const [first] = r.of('w2')
+    assert.match(first!.messages[0]!.content!, /^You are a prover/)
+    assert.match(textOf(first!.messages), /#2 lead \(w1\) \[high\] -> src/)
     assert.equal(first!.conversation!.forkedFrom, undefined)
   })
 
@@ -408,7 +445,7 @@ it('on the wire: a fork reads its parent’s cache shard on its parent’s provi
   assert.ok(sessions.includes('w12@0') && sessions.includes('w12@1'), sessions.join())
 })
 
-function boardHarness(t: TestContext) {
+function boardHarness(t: TestContext, target = TARGET) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-arm-b-v5-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   mkdirSync(join(dir, 'shared'))
@@ -416,7 +453,7 @@ function boardHarness(t: TestContext) {
   const ledger = new RunSurfaceLedger()
   board.leads.bindDeclaredVariants(ledger)
   const routeLedger = new RunSurfaceAdapter({
-    ...{ ledger, target: TARGET, counter: () => {}, onAnomaly: () => {} },
+    ...{ ledger, target, counter: () => {}, onAnomaly: () => {} },
     personas: [{ id: 'olga', authenticated: true }],
   })
   const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
@@ -439,13 +476,30 @@ function boardHarness(t: TestContext) {
       }
     })
     routeLedger.foldExplore({
-      ...{ workerId: 'w4', roundId, personaCount: 1, plane: plane.hostDir },
-      exchanges: tapExchanges(routeLedger, TARGET, exchanges),
+      ...{ workerId: 'w1', roundId, personaCount: 1, plane: plane.hostDir },
+      exchanges: tapExchanges(routeLedger, target, exchanges),
     })
     return roundId
   }
+  /** Asks, each time it is called, whether one recorded answer on `op` is on the route of a lead spelled `route`. */
+  const matcher = (route: string, op: string): (() => boolean) => {
+    const { event } = board.postLead(
+      'w1',
+      'src',
+      `${route} ${op}`,
+      { kind: 'model_authored' },
+      {
+        ...{ origin: null, route: route as never, oracle: 'access_control' },
+      },
+    )
+    const roundId = explore([op, 403])
+    const rows = readWire(0).rows.filter(r => r.roundId === roundId)
+    assert.equal(rows.length, 1)
+    const { lead } = board.leads.rows().find(r => r.lead.seq === event.seq)!
+    return () => board.leads.rowsOnRoute(rows, lead).length === 1
+  }
   return {
-    ...{ board, ledger, run, explore },
+    ...{ board, ledger, run, explore, matcher },
     ok: (...argv: string[]) => {
       const out = run(...argv)
       assert.equal(out.exitCode, 0, out.text)
@@ -454,26 +508,11 @@ function boardHarness(t: TestContext) {
     source: (...ops: string[]) => {
       for (const op of ops) {
         const [method = '', path = ''] = op.split(' ')
-        ledger.recordDiscovery({ source: 'source_attested', origin: TARGET, method, path })
+        ledger.recordDiscovery({ source: 'source_attested', origin: target, method, path })
       }
     },
     /** Whether an answer on `op` is one on the route of a lead spelled `route`. */
-    matches: (route: string, op: string): boolean => {
-      const { event } = board.postLead(
-        'w1',
-        'src',
-        `${route} ${op}`,
-        { kind: 'model_authored' },
-        {
-          ...{ origin: null, route: route as never, oracle: 'access_control' },
-        },
-      )
-      const roundId = explore([op, 403])
-      const rows = readWire(0).rows.filter(r => r.roundId === roundId)
-      assert.equal(rows.length, 1)
-      const { lead } = board.leads.rows().find(r => r.lead.seq === event.seq)!
-      return board.leads.rowsOnRoute(rows, lead).length === 1
-    },
+    matches: (route: string, op: string): boolean => matcher(route, op)(),
   }
 }
 
@@ -529,6 +568,65 @@ describe('mounts shown by facts, not by their share of the traffic', () => {
         h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams/7`, 403])
       for (const site of sites) assert.ok(h.matches('GET /users/:id', `GET ${site}/users/7`), site)
     }
+  })
+
+  it('are seen as soon as source spells the routes, after the wire was already read without them', t => {
+    const h = boardHarness(t)
+    const sites = SITES.slice(0, 2)
+    for (const site of sites) h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams/7`, 403])
+    const onSites = sites.map(site => h.matcher('GET /users/:id', `GET ${site}/users/7`))
+    const read = () => onSites.map(isMatch => isMatch())
+    assert.deepEqual(read(), [false, false])
+    h.source('GET /projects')
+    assert.deepEqual(read(), [false, false], 'one route shows no mount')
+    h.source('GET /teams/:id')
+    assert.deepEqual(read(), [true, true])
+
+    const moves = h.ledger.answerRevision
+    h.source('GET /projects', 'GET /teams/:id')
+    assert.equal(h.ledger.answerRevision, moves, 'a route named again is no news')
+  })
+
+  it('are dropped as soon as other handler files turn out to register the live paths', t => {
+    const h = boardHarness(t)
+    h.source('GET /projects', 'GET /teams')
+    h.explore(['GET /admin/projects', 200], ['GET /admin/teams', 200])
+    const isMatch = h.matcher('GET /users/:id', 'GET /admin/users/7')
+    assert.equal(isMatch(), true)
+    const handle = (path: string, at: string) =>
+      h.ledger.recordSourceHandler({ origin: TARGET, method: 'GET', path }, at)
+    for (const [i, path] of ['/projects', '/teams'].entries()) {
+      handle(path, `src/public.ts:${i + 1}`)
+      handle(`/admin${path}`, `src/admin.ts:${i + 1}`)
+    }
+    assert.equal(isMatch(), false)
+    const moves = h.ledger.answerRevision
+    handle('/projects', 'src/public.ts:1')
+    assert.equal(h.ledger.answerRevision, moves, 'a handler named again is no news')
+  })
+
+  it('close a lead on either of two equal siblings: by a refusal, and by a proof sealed there', async t => {
+    const script = crossScript(false).replaceAll('%72eports', 'reports')
+    const { out, why } = await proveOnForks({
+      ...{ oracle: 'cross_tenant_read', tenants: TWO_WORKSPACES, script, guard: 'none' },
+    })
+    assert.equal(out.reasonCode, 'effect_policy_open', why)
+    assert.match(attestedOperationOf(out) ?? '', /^GET \/api\/reports\//)
+    const h = boardHarness(t, attestedOriginOf(out) ?? assert.fail(why))
+    h.source('GET /projects', 'GET /teams')
+    for (const site of ['/api', '/site-b'])
+      h.explore([`GET ${site}/projects`, 200], [`GET ${site}/teams`, 200])
+    const lead = ['lead', 'src', '--route', 'GET /reports/:id', '--oracle'] as const
+    h.ok(...lead, 'access_control', 'any member reads it')
+    h.ok(...lead, 'tenancy_canary', 'any workspace reads it')
+    for (const seq of ['1', '2']) h.ok('claim', seq)
+    const round = h.explore(['GET /site-b/reports/7', 403])
+    h.ok('acquit', '1', '--basis', 'wire', '--round', round, 'the member is refused')
+    h.board.leads.observeProof('w1', ['p1'], out)
+    assert.deepEqual(
+      h.board.leads.rows().map(r => r.state.kind),
+      ['acquitted', 'settled_policy_sealed'],
+    )
   })
 
   it('one route under a prefix, or live paths no source route spells, show none', t => {
