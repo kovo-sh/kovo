@@ -11,6 +11,7 @@ import { describe, test, type TestContext } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
+import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const TARGET = 'http://app-a.test'
@@ -54,7 +55,10 @@ function surface(t: TestContext) {
     return adapter.foldExplore(fold).facts.map(f => f.kind)
   }
   const crossPersona = () =>
-    adapter.coverage().unproved_cross_persona_2xx.map(r => `${r.op} ${r.personas.join(',')}`)
+    adapter
+      .coverage()
+      .open_operations.filter(r => r.personaCoverage === 'cross_persona_2xx')
+      .map(r => `${openOpOf(r)} ${r.servedOwners.map(s => s.prober).join(',')}`)
   return { explore, posted, counts, crossPersona }
 }
 

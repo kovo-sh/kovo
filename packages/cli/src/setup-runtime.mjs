@@ -7,14 +7,14 @@ import { userInfo } from 'node:os'
 import { discardJob, readJob, runningJobs } from './background-job.mjs'
 import { hasLeft } from './lab-folders.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
-import { leaveDocker } from './lab-without-record.mjs'
+import { leaveDocker, leaveMachineOff } from './lab-without-record.mjs'
 import { osProcessPort } from './openrouter-signin.mjs'
 import { sessionPath } from './rpc.mjs'
 import { engineThatAnswers } from './runtime/linux.mjs'
 import { haltEngine } from './runtime/linux-engine.mjs'
 import { probeKvm, recordKvmGroupAsk } from './runtime/linux-kvm.mjs'
 import {
-  endWslKeeper, lastDocker, linuxVmStatus, machineProvenOff, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
+  endWslKeeper, lastDocker, linuxVmStatus, machineContent, otherDockers, ownSandboxHere, runtimeCommandContext, stopMachine,
 } from './runtime/index.mjs'
 import { machineHere } from './runtime/own-machine.mjs'
 import { machineDisk } from './sandbox-disk.mjs'
@@ -329,8 +329,9 @@ export function withNote(emit, note) {
 /**
  * Stop the sandbox Kovo is leaving: its machine (its stack stops with it), or the native stack (frees the dashboard port)
  * and then Kovo's own rootless Docker daemon. Installed files stay, so switching back is quick. The machine stays on while something
- * runs in it that is not Kovo's, as with `kovo down`. It stops only when it is proven to be off, or when Docker in it lists only Kovo's
- * containers. When Kovo does not know, nothing stops, and this throws.
+ * runs in it that is not Kovo's, as with `kovo down`. It stops only when nothing of the user's can be in it, when it is proven to be off,
+ * or when Docker in it lists only Kovo's containers. When Kovo does not know, nothing stops, and this throws. A machine that is off stays
+ * off.
  * @type {RuntimeChoiceDeps['stopSandbox']}
  */
 async function stopSandbox(ctx, home, engine, unchanged) {
@@ -338,19 +339,32 @@ async function stopSandbox(ctx, home, engine, unchanged) {
   let done = { kind: 'stopped' }
   if (engine === 'vm') {
     const there = { ...ctx, leavesEngine: engine }
-    // Nothing of the user's runs in a machine that is off. The look at the labs can start it, and then it goes off again.
-    const mayBeInUse = !(await machineProvenOff(ctx))
-    const stop = async () => {
-      const why = mayBeInUse ? await stopBesideUsersOwn(there, home, unchanged) : null
-      if (why !== null) {
-        done = { kind: 'left_on', why }
-        return
-      }
+    const end = async () => {
       const stopped = await stopMachine(ctx)
       if (stopped.kind === 'failed') throw new CliError(`Kovo did not leave ${machineHere(ctx)}: ${stopped.reason}`)
     }
-    const isThere = ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent'
-    await (isThere ? leaveDocker(there, home, stop) : stop())
+    const look = async () => {
+      const why = await stopBesideUsersOwn(there, home, unchanged)
+      if (why === null) await end()
+      else done = { kind: 'left_on', why }
+    }
+    const content = await machineContent(ctx)
+    switch (content) {
+      case 'nothing':
+        await end()
+        break
+      case 'off':
+        leaveMachineOff(ctx, home)
+        await end()
+        break
+      case 'unknown': {
+        const isThere = ctx.platform !== 'linux' || (await linuxVmStatus(ctx)).kind !== 'absent'
+        await (isThere ? leaveDocker(there, home, look) : look())
+        break
+      }
+      default:
+        assertNever(content, 'content of the machine')
+    }
   } else {
     const stack = await nativeStack(ctx, home)
     if (stack.kind === 'none') await stopNativeDaemon(ctx)

@@ -1,24 +1,22 @@
 /**
- * The open work is one interleaved list (Rung 1, `$0`, no internal mocks): directories nobody read and object paths only
- * `GET` was sent to take turns with the operations however many there are, and two personas served in two forks move an
- * operation up without ever counting as one state's evidence. The writes nobody was served take turns too, so any number
- * of served reads leaves them near the top.
+ * The open work over the real surface ledger (Rung 1, `$0`, no internal mocks): an object path only `GET` was sent to keeps a
+ * row until a write is sent or named there, rows stay in first-seen order, and two personas served in two forks never count
+ * as one state's evidence.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
 import type { SurfaceSighting } from '../src/server/core/coverage/surface-ledger-types.ts'
+import { claimNameOf } from '../src/server/engine/coding-swarm/board-claim-names.ts'
 import {
-  claimNameOf,
   claimOf,
   frontierItemNamed,
   renderFrontierItem,
-  wireStateOf,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { readyCodeGraph } from './helpers/ready-code-graph.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { crossPersonaOps, unjudgedPersonasOn } from './helpers/open-rows.ts'
 
 const ORIGIN = 'https://app-a.test'
 const CANONICAL = { kind: 'canonical' } as const
@@ -30,13 +28,12 @@ const ADMIN = { id: 'root', authenticated: true, role: 'admin' }
 const word = (i: number): string =>
   [...String(i).padStart(3, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')
 
-function surface(files: readonly string[] = []) {
+function surface() {
   const ledger = new RunSurfaceLedger()
   const adapter = new RunSurfaceAdapter({
     ...{ target: ORIGIN, ledger, counter: () => {}, onAnomaly: () => {} },
     personas: [...['mia', 'max'].map(id => ({ id, authenticated: true })), ADMIN],
   })
-  if (files.length > 0) adapter.bindCodeGraph(() => readyCodeGraph(files))
   let n = 0
   const spelled = (op: string) => {
     const [method = '', path = ''] = op.split(' ')
@@ -55,12 +52,6 @@ function surface(files: readonly string[] = []) {
         const out = ledger.recordDiscovery({ source: 'served_spec', ...spelled(op) })
         assert.equal(out.kind, 'recorded')
       }
-    },
-    /** A write the host read in the source file it was anchored at. */
-    spell: (op: string) => {
-      const { method, path } = spelled(op)
-      adapter.declareSource([{ method, pathTemplate: path }])
-      adapter.recordSourceSpelling({ method, pathTemplate: path })
     },
     answer: (
       op: string,
@@ -109,25 +100,7 @@ function surface(files: readonly string[] = []) {
   }
 }
 
-describe('the interleaved frontier', () => {
-  it('lists unread directories and get-only object paths beside the first of hundreds of operations', () => {
-    const s = surface(['src/aa/read.ts', 'src/bb/b.ts', 'src/cc/c.ts'])
-    s.adapter.noteNamedSource(['src/aa/read.ts'])
-    const reads = Array.from({ length: 300 }, (_, i) => `GET /${word(i)}`)
-    for (const op of reads) s.answer(op, 'mia', 200)
-    s.answer('GET /items/7', 'mia', 200)
-    s.answer('GET /notes/7', 'mia', 403) // no source names it and nobody was served
-    const names = s.names()
-    assert.deepEqual(names.slice(0, 7), [
-      ...[reads[0], 'src/bb/', 'GET /items/:id'],
-      ...[reads[1], 'src/cc/', 'GET /notes/:id'],
-      reads[2],
-    ])
-    assert.equal(names.at(-1), 'src/aa/', 'a directory some file of which was read follows')
-    assert.equal(names.length, 305, 'nothing is clipped')
-    assert.equal(new Set(names).size, names.length, 'every row has a name of its own')
-  })
-
+describe('the open work', () => {
   it('prints that no write was sent, until one is', () => {
     const s = surface()
     s.answer('GET /items/7', 'mia', 200)
@@ -158,92 +131,44 @@ describe('the interleaved frontier', () => {
     )
   })
 
-  it('leaves the place to a write another row already names', () => {
+  it('adds no row for a path whose write another row already names, and keeps first-seen order', () => {
     const s = surface()
     s.source('DELETE /items/:id')
     s.answer('POST /drafts', 'mia', 201)
     s.answer('GET /items/7', 'mia', 200)
-    assert.deepEqual(s.names(), ['POST /drafts', 'DELETE /items/:id', 'GET /items/:id'])
+    assert.deepEqual(s.names(), ['DELETE /items/:id', 'POST /drafts', 'GET /items/:id'])
   })
-})
 
-describe('unsent writes beside many served reads', () => {
-  const SPEC = ['PUT /settings', 'POST /invites', 'PUT /items/:id']
-
-  for (const readers of [['mia'], ['mia', 'max']])
-    it(`stand in the top ten under 100 GETs served to ${readers.join(' and ')}`, () => {
-      const s = surface(['src/aa/a.ts', 'src/bb/b.ts', 'src/cc/c.ts'])
-      for (let i = 0; i < 100; i += 1)
-        for (const persona of readers) s.answer(`GET /${word(i)}`, persona, 200)
-      s.spec(...SPEC)
-      s.answer('GET /settings', ADMIN.id, 200) // only the admin is served there
-      const names = s.names()
-      const top = names.slice(0, 10)
-      for (const op of SPEC) assert.ok(top.includes(op), `${op}: ${top.join()}`)
-      assert.ok(top.indexOf('PUT /settings') < top.indexOf('POST /invites'), 'a live path leads')
-      assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
-      assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')
-      assert.equal(new Set(names).size, names.length)
-    })
-
-  it('that only an Allow header declares stand there too', () => {
+  it('names every unsent write once beside a hundred served reads, whoever declared it', () => {
+    const SPEC = ['PUT /settings', 'POST /invites', 'PUT /items/:id']
     const s = surface()
     for (let i = 0; i < 100; i += 1) s.answer(`GET /${word(i)}`, 'mia', 200)
+    s.spec(...SPEC)
+    s.answer('GET /settings', ADMIN.id, 200) // only the admin is served there
     s.allow('/uploads', ['GET', 'DELETE'])
     const names = s.names()
-    assert.equal(names.indexOf('DELETE /uploads'), 1)
-    assert.equal(
-      names.at(-1),
-      'GET /uploads',
-      'an unsent read keeps its place after the served ones',
-    )
-  })
-
-  it('from source and from a spec take turns, however many families either names', () => {
-    for (const [many, one] of [
-      ['spell', 'spec'],
-      ['spec', 'spell'],
-    ] as const) {
-      const s = surface()
-      for (let i = 0; i < 50; i += 1) s[many](`POST /${word(i)}`)
-      s[one]('PUT /settings')
-      const at = s.names().indexOf('PUT /settings')
-      assert.ok(at === 0 || at === 1, `${one} beside 50 ${many}: ${at}`)
-    }
+    for (const op of [...SPEC, 'GET /uploads', 'DELETE /uploads']) assert.ok(names.includes(op), op)
+    assert.match(s.line('PUT /settings'), /\tsibling2xxPersonas=root(\t|$)/)
+    assert.equal(new Set(names).size, names.length, 'every row has a name of its own')
+    // The reads, the admin's read, the spec's writes, `OPTIONS /uploads` and the two methods it allows.
+    assert.equal(names.length, 100 + 1 + SPEC.length + 3, 'nothing is clipped')
   })
 })
 
 describe('personas served the same operation in separate forks', () => {
-  it('move it up and merge nothing', () => {
+  it('merge nothing', () => {
     const s = surface()
-    s.answer('POST /solo', 'mia', 201)
-    s.answer('GET /solo-read', 'mia', 200)
-    s.answer('GET /split', 'mia', 200, fork('f1'))
-    assert.equal(s.names().at(-1), 'GET /split', 'one persona is no hint')
-    s.answer('GET /split', 'mia', 200, fork('f2'))
-    assert.equal(s.names().at(-1), 'GET /split', 'nor is the same one in two forks')
-    s.answer('GET /split', 'max', 403, fork('f2'))
-    assert.equal(s.names().at(-1), 'GET /split', 'nor a refusal')
-    s.answer('GET /split', 'max', 200, fork('f2'))
-    s.answer('GET /split', 'mia', 200, fork('f1'))
-    s.answer('GET /both', 'mia', 200)
-    s.answer('GET /both', 'max', 200)
-    // `mia` and `max` now share `f2`: that is one state's coverage, so a second operation keeps them apart.
     s.answer('GET /apart', 'mia', 200, fork('f1'))
     s.answer('GET /apart', 'max', 200, fork('f2'))
-    assert.deepEqual(s.names(), [
-      ...['GET /split', 'GET /both', 'GET /apart'],
-      ...['POST /solo', 'GET /solo-read'],
-    ])
     const apart = s.adapter
       .frontier()
       .flatMap(i => (i.kind === 'operation' && i.row.pathTemplate === '/apart' ? [i] : []))
     assert.deepEqual(
-      apart.map(i => [wireStateOf(i), i.row.personaCoverage]),
-      [['cross_universe_read_unproved', 'single_persona_2xx']],
+      apart.map(i => [i.row.personaCoverage, i.row.answeringPersonas]),
+      [['single_persona_2xx', { mia: [200], max: [200] }]],
     )
     const coverage = s.adapter.coverage()
-    assert.ok(!coverage.unproved_cross_persona_2xx.some(r => r.op === 'GET /apart'))
+    assert.ok(!crossPersonaOps(coverage.open_operations).includes('GET /apart'))
     const evidence = coverage.operations.find(o => o.op === 'GET /apart')?.authEvidence
     assert.deepEqual(
       evidence?.map(a => [a.persona, a.universe]),
@@ -260,9 +185,6 @@ describe('personas served the same operation in separate forks', () => {
     s.answer('GET /apart', 'mia', 200, fork('f1'))
     s.answer('GET /apart', 'max', 200, fork('f2'))
     s.judge('GET /apart', 'mia', 'intra_tenant_rbac')
-    assert.deepEqual(
-      s.adapter.coverage().partly_judged.map(r => r.unjudgedPersonas),
-      [['max']],
-    )
+    assert.deepEqual(unjudgedPersonasOn(s.adapter.tally().open, 'GET /apart'), ['max'])
   })
 })

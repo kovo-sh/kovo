@@ -37,7 +37,8 @@ const CREATE_RULE =
   'and one on the executed path that the recorded request gets past establishes the restriction too.'
 const TENANT_RULE =
   'Nor is a shared tenant, or a role in it, when violationCase rests on live authentication or authorization authority, ' +
-  'unless that role both authorizes managing that target in scope and holds or dominates the target principal or granted tier.'
+  'unless that role both authorizes managing that target in scope and holds or dominates the target principal and any ' +
+  'granted tier.'
 
 describe('1. what the reviewer and the claim check are told', () => {
   const creates = between(REVIEWER, ' CREATES. ', ' OPEN READS. ')

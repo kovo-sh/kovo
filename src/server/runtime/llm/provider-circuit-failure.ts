@@ -15,6 +15,7 @@ export type ProviderCircuitFailureKind =
   | 'context_overflow'
   | 'request_rejected'
   | 'request_size_limit'
+  | 'no_allowed_host'
   | 'other'
 
 export interface ProviderCircuitFailureInput {
@@ -39,11 +40,12 @@ export function classifyFailure(
   failure: ProviderCircuitFailureInput,
   stallTimeoutMs: number,
 ): FailureSeverity {
-  // The request's own fault, never the profile's health.
+  // The request's own fault or the user's settings, never the profile's health.
   if (
     failure.kind === 'context_overflow' ||
     failure.kind === 'request_rejected' ||
-    failure.kind === 'request_size_limit'
+    failure.kind === 'request_size_limit' ||
+    failure.kind === 'no_allowed_host'
   )
     return 'neutral'
   if (failure.kind === 'stall_timeout' || failure.isStallTimeout === true) return 'stall'

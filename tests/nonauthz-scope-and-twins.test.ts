@@ -180,16 +180,17 @@ describe('reviewer contract', () => {
   // alone, the mail or webhook the probe caused, which the case file already stated, and, in the prompts, that leave to call
   // an operation is not leave to set a withheld field, and that an equivalent anonymous read makes the data public, and, in
   // `system` and the tool, what the check an acquittal cites as its grant decides, and, in all three, that a grant over live
-  // authority has to cover its target and tier, and the privilege an actor raises on its own record, and, in the prompts,
-  // the create rule a request gets past, and the shared tenant that is no grant over live authority), not
+  // authority has to cover its target and any tier it grants, and the privilege an actor raises on its own record, which
+  // owning that record does not excuse, and, in the prompts, the create rule a request gets past, and the shared tenant
+  // that is no grant over live authority), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'd5ccc8b64b09455cfbb7dcf5fcb672d2405072c59145175df9a95f2801e13fa8',
+      '1d1756bd6e12857dbf05774c243ee3e0331ba156a7f6a7836ddab56fe3255c5f',
       '49dfd91967c4db57e1ea8bfc8cce2cc669f03f0831e6f1a4038f5eeac40e775b',
-      'dbd3930880660d6a9c152a8c152537783b7bf18dc109f3b3f09bce4dd5e1316d',
+      '5b63594a0c6c80bdc88d67354c33cf348d2a79930db56e820e7dec1c80922919',
     ])
   })
 })

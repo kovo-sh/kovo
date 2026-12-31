@@ -17,7 +17,10 @@ import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir
 import { isUnauthenticatedPersonaId } from '../../../src/server/core/auth/unauthenticated-persona.ts'
 import { kernelRoute } from '../../../src/server/core/url/route-shape.ts'
 import { safeJsonParse } from '../../../src/server/core/ports/store-primitives.ts'
-import { readSurfaceCheckpoint } from '../../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import {
+  readSurfaceCheckpoint,
+  type SurfaceCheckpointRead,
+} from '../../../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { LoopReader } from '../../../src/server/observability/loop-timeline-reader.ts'
 import { ROOT_AGENT_ID } from '../../../src/server/observability/loop-timeline.ts'
 import {
@@ -152,12 +155,14 @@ function readScore({ dataDir, runId }: RunRecords): Score {
   }
 }
 
-function scoreOf(score: Score, caseId: string): KnownVuln['score'] {
+/** The report may name a flaw by its solution's ID (`scoreId`), not by the key's own. */
+function scoreOf(score: Score, known: KnownCase): KnownVuln['score'] {
+  const id = known.scoreId ?? known.caseId
   const { found, foundByReview, missed, notCounted } = score
-  if (notCounted.has(caseId)) return { kind: 'not_counted', text: say('notCounted') }
-  if (found.has(caseId)) return { kind: 'found', text: say('found') }
-  if (foundByReview.has(caseId)) return { kind: 'found', text: say('foundByReview') }
-  if (missed.has(caseId)) return { kind: 'missed', text: say('missed') }
+  if (notCounted.has(id)) return { kind: 'not_counted', text: say('notCounted') }
+  if (found.has(id)) return { kind: 'found', text: say('found') }
+  if (foundByReview.has(id)) return { kind: 'found', text: say('foundByReview') }
+  if (missed.has(id)) return { kind: 'missed', text: say('missed') }
   return { kind: 'not_scored', text: say('notScored') }
 }
 
@@ -167,8 +172,14 @@ function scoreOf(score: Score, caseId: string): KnownVuln['score'] {
 const DECLARED: ReadonlySet<string> = new Set(['declared_spec', 'served_spec', 'source_attested'])
 
 function declaredRoutes(db: DatabaseSync, runId: string): DeclaredRoute[] {
-  if (columnsOf(db, 'frontier_items').size === 0) return []
-  const read = readSurfaceCheckpoint({ db, runId })
+  let read: SurfaceCheckpointRead
+  try {
+    read = readSurfaceCheckpoint({ db, runId })
+  } catch (error) {
+    // The page says less without these routes, but everything else it shows is still on record.
+    console.error(`run viewer: the declared routes of run ${runId} cannot be read:`, error)
+    return []
+  }
   if (read.kind !== 'loaded') return []
   return read.surface.operations
     .filter(({ sources }) => sources.some(source => DECLARED.has(source)))
@@ -620,7 +631,7 @@ export function knownVulnsOf(
       expectedCheck: known.expectedCheck ? codeLabel(known.expectedCheck) : null,
       parameter: isSolutionConfirmed(known) ? textOrNull(known.parameter) : null,
       routes: endpointsOf(known).map(({ method, pathTemplate }) => `${method} ${pathTemplate}`),
-      score: scoreOf(score, caseId),
+      score: scoreOf(score, known),
       headline: isUnmatchable
         ? say('matchingUnavailable')
         : furthest === undefined

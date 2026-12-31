@@ -3,11 +3,13 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
 import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { noteKeyLine } from './key-line.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { dropPendingKey, isPidAlive, pendingKeyRecord, readSignInState, waitingResult } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { joinNotices, restartNotice } from './runtime/sick-vm.mjs'
+import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, remediation, RESUME, SKIPPABLE_STEPS, STEP_COMMANDS, stoppedData } from './setup-state.mjs'
 import { recordSignInFailure, signInFailureMessage } from './signin-failure.mjs'
 import { resolveStackConfig } from './stack-engine.mjs'
@@ -39,6 +41,8 @@ export const waitForKey = (command, text = AFTER_SIGN_IN) => ({
   ...remediation('Once the user has the text above: this ends by itself when the key is there', WAIT_COMMAND),
   byHand: remediation(text, command),
 })
+/** What an agent does while a job of Kovo's is at work. */
+export const WAIT_FIX = remediation('Wait until it is over or needs you', WAIT_COMMAND)
 /** `next` of the answer that goes with {@link waitForKey}. @param {string} reason @param {string} action */
 const waitNext = (reason, action) => {
   const [kind, step] = /** @type {const} */ (['needs_human', 'model_key'])
@@ -87,7 +91,7 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
     }
   }
   if (result.kind === 'remote') {
-    // Once the step has passed, no record says that a new key was asked for.
+    // Once the step has passed, only this command takes up a key. A `kovo wait` for it waits all the same (`key-line.mjs`).
     const waits = command === STEP_COMMAND_RESUME
     const after = 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
     return {
@@ -162,7 +166,7 @@ export function modelKeyProgress(source) {
     case 'env':
       return 'Saving the OpenRouter key from OPENROUTER_API_KEY'
     case 'browser':
-      return 'Connecting OpenRouter (sign-in continues in the browser)'
+      return `${STEP_TITLES.model_key.title} (sign-in continues in the browser)`
     default:
       throw new CliError(`Unexpected OpenRouter key source: ${String(source)}`)
   }
@@ -196,6 +200,13 @@ async function saveKeptKey(ctx, home, conn, deps) {
  *   | {kind:'blocked', reason:string, remediation:object[]}>}
  */
 export async function connectModel(ctx, home, flags, deps, inChat) {
+  const result = await connectFrom(ctx, home, flags, deps, inChat)
+  if (result.kind === 'remote') noteKeyLine(home, ctx.now())
+  return result
+}
+
+/** {@link connectModel} without the note that the user gets the line for the key. @type {typeof connectModel} */
+async function connectFrom(ctx, home, flags, deps, inChat) {
   const conn = localConnection(ctx, home)
   const source = modelKeySource(ctx, home, flags)
   switch (source) {

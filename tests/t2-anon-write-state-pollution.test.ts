@@ -155,6 +155,59 @@ describe('TP: anonymous writes no recorded fact links to an anonymous probe', ()
   })
 })
 
+describe('an earlier anonymous try of the probed route, then an unrelated grant by a signed-in owner', () => {
+  const publish = fact('w', 40, 'owner_a', 'PATCH /api/settings', 200, sending({ isPublic: true }))
+  const tried = (status: number, body: unknown, over: Partial<KisFact> = {}): KisFact =>
+    fact('d', 5, null, EVENTS, status, { ...sending(body), ...over })
+  const to = (location: string): Partial<KisFact> => ({
+    responseHeaders: { location },
+    responseBody: '',
+  })
+  const malformed = { title: 7 }
+  const same = event('second')
+  const code = { error: { code: 'UNAUTHENTICATED' } }
+
+  // `d` itself reads as a grant when it was accepted with a public event, so the accepted writes carry a plain body.
+  const shown: readonly (readonly [string, KisFact])[] = [
+    ['a write accepted with a redirect', tried(303, { title: 'first' }, to('/events/1'))],
+    ['the same with a 302', tried(302, { title: 'first' }, to('/events/1'))],
+    ['a malformed request (400)', tried(400, malformed)],
+    ['an invalid request (422)', tried(422, malformed)],
+    ['a throttled request', tried(429, same)],
+  ]
+  for (const [name, d] of shown)
+    test(`TP: ${name} was never refused, so the grant is shown`, () => {
+      assert.equal(isGrantOnWire(d), false, 'the try is no grant itself')
+      assert.equal(weigh(round([publish, d])), 'w')
+    })
+
+  const vetoed: readonly (readonly [string, KisFact])[] = [
+    ['a redirect to the sign-in page', tried(303, same, to('/login'))],
+    ['a redirect that returns to the request', tried(302, same, to('/gate?next=/api/events'))],
+    ['a redirect with no recorded target', tried(303, same)],
+    ['a hidden route (404)', tried(404, same)],
+    ['a conflict with the state (409)', tried(409, same)],
+    ['a server failure', tried(500, same)],
+    ['a typed denial under a 400', tried(400, malformed, answering(code))],
+    ['a 400 to the very request later served', tried(400, same)],
+  ]
+  for (const [name, d] of vetoed)
+    test(`CLEAN: ${name} may be a refusal the grant lifted`, () =>
+      assert.equal(weigh(round([publish, d])), 'polluted'))
+
+  test('CLEAN: a safe read bounced to another page was not served', () => {
+    const probe = fact('p', 90, null, 'GET /api/events/n2048', 200, custody())
+    const d = fact('d', 5, null, 'GET /api/events/n2048', 302, to('/'))
+    assert.equal(weigh(round([publish, d], probe)), 'polluted')
+    assert.equal(weigh(round([publish], probe)), 'w', 'the same read, never bounced')
+  })
+  test('CLEAN: a real refusal beside a malformed try still counts', () =>
+    assert.equal(
+      weigh(round([publish, tried(400, malformed), { ...tried(403, same), exchangeId: 'd2' }])),
+      'polluted',
+    ))
+})
+
 describe('CLEAN: a write the wire links to the anonymous probe stays a veto', () => {
   const publish = fact('w', 40, 'owner_a', 'PATCH /api/settings', 200, sending({ isPublic: true }))
   const refused = fact('d', 5, null, EVENTS, 403, sending(event('second')))

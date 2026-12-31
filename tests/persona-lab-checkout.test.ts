@@ -142,6 +142,7 @@ const signsIn = (page: AuthBrowserPage) => {
       adapterUsed: 'browser_session',
       headerType: 'cookie',
       pageGets: [],
+      accountAnswers: [],
       heldBack: [],
     }
   }

@@ -24,7 +24,7 @@ import {
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import { asRawCallerHeaders, toLosslessHeaderList } from '../src/server/core/http/header-planes.ts'
-import { ACCOUNT, signInAt } from './helpers/form-login-driver.ts'
+import { ACCOUNT, signInResultAt } from './helpers/form-login-driver.ts'
 import { routedProvider, signInFlowApp } from './helpers/sign-in-flow-app.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -120,8 +120,23 @@ async function libraryLab(t: TestContext, options: LabOptions = {}) {
       return guarded && !known ? { status: 307, headers: { location: '/login' } } : html
     },
   })
-  const signIn = () => signInAt(app.origin, { vendorRoutes: provider.routes, timeoutMs: 8_000 })
-  return { ...app, homes, signIn }
+  /** What Kovo held back in the last sign-in that worked: the path, and whether it can have made nothing. */
+  const heldBack: [string, boolean][] = []
+  const signIn = async () => {
+    const options = { vendorRoutes: provider.routes, timeoutMs: 8_000 }
+    try {
+      const { session, heldBack: held } = await signInResultAt(app.origin, options)
+      heldBack.splice(
+        0,
+        Infinity,
+        ...held.map(one => [new URL(one.url).pathname, one.makesNothing] as [string, boolean]),
+      )
+      return session ?? new Error('no session')
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error))
+    }
+  }
+  return { ...app, homes, heldBack, signIn }
 }
 
 describe('a page that ends its sign-in with a POST to the app, in Chromium', () => {
@@ -147,6 +162,10 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
       assert.deepEqual(lab.writes, [], 'neither its last step nor the write of the signed-in page')
       assert.deepEqual(new Set(lab.seen), new Set(['landing=refused']))
       assert.equal(lab.homes.at(-1), 'signed in', 'the app itself answered the session')
+      assert.deepEqual(lab.heldBack, [
+        ['/login', true],
+        ['/graphql', false],
+      ])
     })
 
   test('any other write of that page is refused, before its last step and after it', async t => {
@@ -162,6 +181,16 @@ describe('a page that ends its sign-in with a POST to the app, in Chromium', () 
       new Set(lab.seen),
       new Set(['orders=refused', 'second=refused', 'landing=refused']),
     )
+    // The app's own writes stay a loss, beside the library's.
+    assert.deepEqual(
+      lab.heldBack.filter(([, makesNothing]) => makesNothing),
+      [['/login', true]],
+    )
+    for (const path of ['/api/orders', '/api/second', '/graphql'])
+      assert.ok(
+        lab.heldBack.some(held => held[0] === path && !held[1]),
+        path,
+      )
   })
 
   test('is no sign-in when the provider then knows no session, and only what Kovo saw is said', async t => {
@@ -221,10 +250,17 @@ describe('what the gate remembers of a provider that said yes', () => {
   const send = async (
     gate: SignInCustodyGate,
     href: string,
-    ask: { method?: string; cookie?: string; body?: unknown; navigates?: boolean } = {},
-    answer: { status?: number; json?: unknown } = {},
+    ask: {
+      method?: string
+      cookie?: string
+      body?: unknown
+      navigates?: boolean
+      /** It calls that function of the app's server. */
+      action?: string
+    } = {},
+    answer: { status?: number; json?: unknown; setsCookie?: boolean } = {},
   ) => {
-    const { method = 'POST', cookie, body = {}, navigates = false } = ask
+    const { method = 'POST', cookie, body = {}, navigates = false, action } = ask
     const url = new URL(href, APP)
     const read = method === 'GET'
     const request = await readSignInRequest({
@@ -234,21 +270,23 @@ describe('what the gate remembers of a provider that said yes', () => {
       headers: asRawCallerHeaders({
         ...(read ? {} : { 'content-type': 'application/json' }),
         ...(cookie === undefined ? {} : { cookie }),
+        ...(action === undefined ? {} : { 'next-action': action }),
       }),
       body: read ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(JSON.stringify(body)) },
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
     const ruling = await gate.onBeforeRequest(request)
     if (ruling.kind === 'refuse') return ruling
-    const { status = 200, json = {} } = answer
-    const everything = gate.inspects(request) === 'everything'
+    const { status = 200, json = {}, setsCookie = false } = answer
+    const inspected = gate.inspects(request)
     const headers = toLosslessHeaderList({})
     const values = deliveredValues({ url, status, headers, body: JSON.stringify(json) })
     gate.onBeforeResponse(request, {
       ...{ kind: 'answered', status, redirect: null },
-      delivery: everything
-        ? { kind: 'read', setsCookie: false, values }
-        : { kind: 'not_inspected' },
+      delivery:
+        inspected === 'nothing'
+          ? { kind: 'not_inspected' }
+          : { kind: 'read', setsCookie, values: inspected === 'everything' ? values : [] },
     })
     return ruling
   }
@@ -322,6 +360,36 @@ describe('what the gate remembers of a provider that said yes', () => {
     })
     assert.equal(gate.stoppedAfterProvider(), false)
     assert.equal(gate.cameWithProviderYes(['p-1']), false)
+  })
+
+  test('of its refused writes only a call without argument, before the page holds the session, makes nothing', async () => {
+    const gate = await known()
+    const call = { cookie: `${JAR}; seen=1`, action: 'a1', body: [] }
+    const makesNothing = async (ask: Parameters<typeof send>[2], path = '/sign-in?to=%2Fhome') => {
+      const ruled = await send(gate, path, ask)
+      assert.ok(ruled.kind === 'refuse', path)
+      return ruled.makesNothing
+    }
+    await gate.withSubmit(SECRET, 5, async () => {
+      assert.equal(await makesNothing(call), false, 'before the provider said yes')
+      await send(gate, `${IDP}/attempt`, typed(SECRET), yes)
+      assert.equal(await makesNothing(call), true)
+      const { action: _, ...plain } = call
+      for (const [what, ask] of Object.entries({
+        'an argument': { ...call, body: ['ada'] },
+        'an empty argument': { ...call, body: [[]] },
+        'the same text as an argument': { ...call, body: ['[]'] },
+        'an object': { ...call, body: {} },
+        'no server function': plain,
+        'the session as a cookie': { ...call, cookie: `${JAR}; app_session=${SESSION_TOKEN}` },
+        'another method': { ...call, method: 'PUT' },
+      }))
+        assert.equal(await makesNothing(ask), false, what)
+      assert.equal(await makesNothing(call), true)
+      // The app may know who that is by a cookie of its own, which nobody can tell from another.
+      await send(gate, '/callback', { method: 'GET', cookie: JAR }, { setsCookie: true })
+      assert.equal(await makesNothing(call), false)
+    })
   })
 
   test('a hand-off the app answered is a sign-in at the app, and nothing is opened again', async () => {

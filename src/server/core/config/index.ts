@@ -16,6 +16,7 @@ import {
   buildEngineRunConfig,
   buildKovoConfig,
   buildKovoVersion,
+  buildLicenseKey,
   buildModelEnvBootstrapConfig,
   buildSafetyConfig,
 } from './schema.ts'
@@ -102,6 +103,11 @@ export function readTier2AttorneyConfig(env?: ConfigEnv): Readonly<Tier2Attorney
 /** `KOVO_VERSION` from `env`, else the live env (rebuilt per call); `null` when unset, blank or `dev`. */
 export function readKovoVersion(env?: ConfigEnv): string | null {
   return buildKovoVersion(env ?? runtimeEnv())
+}
+
+/** `KOVO_LICENSE_KEY` from `env`, else the live env (rebuilt per call); `null` when unset or blank. */
+export function readLicenseKeyConfig(env?: ConfigEnv): string | null {
+  return buildLicenseKey(env ?? runtimeEnv())
 }
 
 /** A fresh frozen `KovoConfig` built from the live runtime env. */

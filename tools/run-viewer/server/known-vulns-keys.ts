@@ -25,6 +25,8 @@ const keySchema = z
       .array(
         z.object({
           ...{ caseId: text, title: text, description: z.string(), severity: text },
+          /** The flaw's ID in the run's report, where that is another one than `caseId`. */
+          scoreId: text.nullish(),
           ...{ vulnClass: text, expectedCheck: z.string().nullable(), ...endpoint },
           matchEndpoints: z.array(z.object(endpoint)).default([]),
           solutionRef: z.string().nullish(),
@@ -122,6 +124,12 @@ export function createAnswerKeyStore(dir: string, whyRefused: () => string | nul
   }
 }
 
+/**
+ * The worker setups the gauntlet adds to a cell's folder name. Nothing else is ever taken off a name: a clean twin or a
+ * negative control must not get the key of its vulnerable pair.
+ */
+const WORKER_SETUP = /-(?:burn_sized|multi_worker)$/
+
 /** Null: a clean twin, or an app without a key. */
 export function keysOf(
   keys: AnswerKeys,
@@ -129,7 +137,7 @@ export function keysOf(
 ): readonly AnswerKey[] | null {
   const { name, variant } = splitCaseVariant(app)
   if (app === null || name === null || variant === 'clean') return null
-  return keys.get(app) ?? keys.get(name) ?? null
+  return keys.get(app) ?? keys.get(name) ?? keys.get(name.replace(WORKER_SETUP, '')) ?? null
 }
 
 /** The version the run was scored with when that is known and still there, else the newest one. */

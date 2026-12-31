@@ -89,9 +89,10 @@ import {
   runtimeOutcome,
   skippedFixes,
   STEP_COMMAND_RESUME,
+  WAIT_FIX,
 } from './setup-recovery.mjs'
 import { LAB_FILE_GONE, notCoveredNote } from './lab-boot-result.mjs'
-import { goneLabFileBoot, LAB_BOOT, labJobResult } from './setup-job-report.mjs'
+import { goneLabFileBoot, LAB_BOOT, labJobResult, setupRunsText } from './setup-job-report.mjs'
 import {
   bootSource,
   dropReadyOfDownLab,
@@ -208,7 +209,7 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
     let typed = null
     if (flags['key-prompt']) {
       const got = await deps.promptKey()
-      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, got)
+      if (got.kind !== 'key') return emitKeyPromptIssue(ctx, emit, home, got)
       // From here on the typed key takes the exact `--key-stdin` path.
       typed = got.key
       const readStdin = async () => typed ?? ''
@@ -229,15 +230,16 @@ export async function cmdSetup(ctx, flags, overrides = {}) {
       }
       return withCreditWarning(emit, home, () => ctx.now())(
         'needs_human',
-        `Kovo setup is already running (step: ${step ?? 'starting'}). Wait a few seconds, then check progress.`,
+        setupRunsText(lock.owner, step ?? 'starting', { platform: ctx.platform, now: ctx.now() }),
         { setupRun },
-        [remediation('Check setup progress', 'kovo status --json')],
+        // The message names the wait; a person can also look how far it is.
+        [{ ...WAIT_FIX, byHand: remediation('Check setup progress', 'kovo status --json') }],
       )
     }
     const window = surface.kind === 'resume_window'
     /** `print`: false for a step that is skipped or already answered (only steps that run are printed). */
     const show = (step, print) => {
-      lock.setStep(step)
+      lock.setStep(step, base.now())
       // The window re-polls a running job: a step that is shown goes on.
       if (!print || !shown.show(step)) return
       if (interactive && step === 'runtime' && ctx.platform === 'win32') ctx.err(`[kovo] ${ADMIN_PROMPT}`)
@@ -394,7 +396,12 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
-  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text) }
+  /** How long the background jobs of the step worked: one can be from before this call. @type {number | null} */
+  let jobsMs = null
+  const onJobEnded = tookMs => {
+    jobsMs = (jobsMs ?? 0) + tookMs
+  }
+  const local = { ...ctx, env: { ...ctx.env, KOVO_HOME: home }, onJobRestarted: text => say(text), onJobEnded }
   /** @type {string[]} */
   const told = []
   /** Tell the user at once, and again in this call's final message. */
@@ -636,6 +643,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
       (step === 'lab_boot' && state.app?.kind === 'url')
     show(step, !answered)
     const stepStarted = ctx.now()
+    jobsMs = null
+    const callMs = () => Math.max(0, Math.floor(ctx.now() - stepStarted))
     let outcome
     switch (step) {
       case 'preflight': {
@@ -661,11 +670,11 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         if (outcome.kind === 'restart_required') {
           const bootId = await deps.bootId(ctx)
           state = {
-            ...applyOutcome(state, step, outcome, ctx.now()),
+            ...applyOutcome(state, step, outcome, ctx.now(), jobsMs ?? callMs()),
             restart: withChat(ctx, surface, { ...state.restart, bootId, choice: 'pending' }),
           }
           saveSetupState(home, state)
-          appendSetupLog(home, `step=runtime outcome=restart_required ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
+          appendSetupLog(home, `step=runtime outcome=restart_required ms=${callMs()}`)
           return handleRestart(ctx, flags, deps, runtime, state, home, interactive, show, emit, keyPrompt)
         }
         break
@@ -740,7 +749,7 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
         if (task.kind === 'error') {
           // Setup again, not `kovo lab boot`: that would run the seeds again on the data of the kept lab.
           const fixes = [remediation('Try again once Docker answers', STEP_COMMAND_RESUME)]
-          state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now())
+          state = advance(home, step, { ...failed(task.reason, fixes), command: STEP_COMMAND_RESUME }, ctx.now(), callMs())
           return emit('error', task.reason, dataOf(state), fixes)
         }
         if (poll.kind === 'running') return emitRunning(emit, state, step, poll)
@@ -781,8 +790,8 @@ async function runSetup(ctx, flags, deps, home, surface, { show, over, addNews }
 
     // Another terminal brought a key while this step looked for one: the step takes it now.
     if (step === 'model_key' && outcome.kind !== 'done' && kept === null && keyReceived(home)) continue
-    state = advance(home, step, outcome, ctx.now())
-    appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${Math.max(0, Math.floor(ctx.now() - stepStarted))}`)
+    state = advance(home, step, outcome, ctx.now(), jobsMs ?? callMs())
+    appendSetupLog(home, `step=${step} outcome=${outcome.kind} ms=${callMs()}`)
     // The last step stays open until this call answers: the lab may still have to come back.
     if ((outcome.kind === 'done' && step !== 'ready') || outcome.kind === 'skipped') over(step)
     if (outcome.kind === 'skipped') continue

@@ -89,6 +89,7 @@ const specRow = (method: string, pathTemplate: string): OpenapiRouteRow => ({
   line: 1,
   security: { kind: 'undeclared' },
   paramSlots: [],
+  paramRead: 'whole',
 })
 
 describe('RunSurfaceAdapter declared-spec seeding', () => {

@@ -127,12 +127,12 @@ function FlawRow({
           aria-expanded={isOpen}
           onClick={onToggle}
           className={cn(
-            'flex h-auto min-w-0 flex-1 items-baseline gap-3 rounded-none border-0',
+            'flex h-auto min-w-0 flex-1 items-baseline gap-3 whitespace-normal rounded-none border-0',
             'bg-transparent px-[18px] py-2 text-left font-normal text-fg shadow-none hover:bg-transparent',
           )}
         >
           <Chevron className={cn(isOpen && 'rotate-90')} />
-          <span className={cn('w-[150px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
+          <span className={cn('w-[190px] flex-none', SCORE_COLOR[score.kind])}>{score.text}</span>
           <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
             <span className="block font-medium">{title}</span>
             <span className="block text-fg-muted">{headline}</span>

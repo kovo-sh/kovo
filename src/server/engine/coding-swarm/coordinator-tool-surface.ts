@@ -134,7 +134,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
     'scan: while active_children > 0 it waits at no cost for the next worker event; with active_children=0, call ' +
     'this tool to finish. The host ends the scan at the wall deadline itself. Finishing with ' +
     'idle worker slots while open_work ([host progress]) and runway remain leaves that surface untested; ' +
-    'the frontier row of [worker events] names it (untriedServedWrites, unsentMutatingOps, unreadSiblingDirs).',
+    'the frontier row of [worker events] names it (untriedServedWrites, unsentMutatingOps).',
   parameters: {
     type: 'object',
     properties: {
@@ -144,7 +144,7 @@ export const FINISH_SCAN_PI_TOOL: Tool = {
         description:
           'Use verified when high-value areas have been proven or ruled out (ruled out = an observed live wire ' +
           'differential, never a source reading): while runway remains, first check ' +
-          'the open surface in [host progress] (open_work, open_leads, unproved_*, unsent_operations, refused_writes, ' +
+          'the open surface in [host progress] (open_work, open_leads, unsent_operations, refused_writes, ' +
           'anchored_dirs, live_routes; ' +
           'route_coverage is the jq-able file with one raw row per operation).',
       },

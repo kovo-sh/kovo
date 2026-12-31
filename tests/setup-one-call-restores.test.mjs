@@ -20,7 +20,6 @@ import { recordStartedLab } from './helpers/started-lab.mjs'
 
 const SETUP = 'kovo setup --json'
 const WAIT = 'kovo wait --json'
-const STATUS = 'kovo status --json'
 const READY_LAB = {
   kind: 'ready',
   origin: 'http://web:3000',
@@ -105,10 +104,10 @@ async function afterRestart(t, { lab = 'down', restored = READY_LAB } = {}) {
   return { ...h, world, doors, runSetup: setup, status, labJob: labJobName(h.repo) }
 }
 
-function assertRunning(out, step, command) {
+function assertRunning(out, step) {
   assert.equal(out.envelope.status, 'ok', out.stdout)
   assert.equal(out.data.complete, false, out.stdout)
-  assert.deepEqual(out.data.next, { kind: 'running', step, command }, out.stdout)
+  assert.deepEqual(out.data.next, { kind: 'running', step, command: WAIT }, out.stdout)
   assert.equal(out.data.job.kind, 'running')
   assert.equal(out.data.live, undefined, 'never reported as down while it is being restored')
 }
@@ -128,20 +127,20 @@ async function runningUntil(h, until) {
 test('one setup call, then only status polls, brings back Kovo and the lab', async t => {
   const h = await afterRestart(t)
   const first = await h.runSetup()
-  assertRunning(first, 'start', SETUP)
-  assertRunning(await h.status(), 'start', STATUS)
+  assertRunning(first, 'start')
+  assertRunning(await h.status(), 'start')
 
   h.doors.start.open()
   await runningUntil(h, h.doors.probe.reached)
   // Kovo answers again, and the job still looks at the lab.
   assert.equal(h.world.kovo, true)
   const between = await h.status()
-  assertRunning(between, 'start', STATUS)
+  assertRunning(between, 'start')
   assert.match(between.data.message, /checking the lab/)
 
   h.doors.probe.open()
   await runningUntil(h, h.doors.lab.reached)
-  assertRunning(await h.status(), 'lab_boot', STATUS)
+  assertRunning(await h.status(), 'lab_boot')
 
   h.doors.lab.open()
   await Promise.all(h.world.jobs)
@@ -176,13 +175,13 @@ test('the lab job is running before the start job ends', async t => {
 test('a second setup call during the recovery starts nothing new, whichever part is under way', async t => {
   const h = await afterRestart(t)
   await h.runSetup()
-  assertRunning(await h.runSetup(), 'start', SETUP)
+  assertRunning(await h.runSetup(), 'start')
   h.doors.start.open()
   await h.doors.probe.reached
-  assertRunning(await h.runSetup(), 'start', SETUP)
+  assertRunning(await h.runSetup(), 'start')
   h.doors.probe.open()
   await h.doors.lab.reached
-  assertRunning(await h.runSetup(), 'lab_boot', SETUP)
+  assertRunning(await h.runSetup(), 'lab_boot')
   assert.deepEqual(h.world.spawned, ['start'])
   assert.equal(h.world.restores, 1)
   h.doors.lab.open()

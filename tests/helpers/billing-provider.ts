@@ -42,6 +42,8 @@ export const profile = (over: Partial<ResolvedModelProfile> = {}): ResolvedModel
   inputCostPerMtok: 1,
   cachedInputCostPerMtok: 0.1,
   outputCostPerMtok: 10,
+  retention: 'none',
+  region: 'any',
   healthState: 'closed',
   cooldownUntil: null,
   lastError: null,

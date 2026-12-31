@@ -178,6 +178,17 @@ export const providerRoutingSchema = /* @__PURE__ */ z.strictObject({
 })
 export type ProviderRouting = z.output<typeof providerRoutingSchema>
 
+/**
+ * Prompt storage of a model on OpenRouter. `none`: only hosts that store no prompts and do not collect them may serve it.
+ * `allowed`, which only the user chooses: any host.
+ */
+export const promptRetentions = ['none', 'allowed'] as const
+export type PromptRetention = (typeof promptRetentions)[number]
+
+/** Where the OpenRouter hosts that serve a model must be. */
+export const hostRegions = ['any', 'us', 'eu'] as const
+export type HostRegion = (typeof hostRegions)[number]
+
 const providerSettingsFields = /* @__PURE__ */ z.object({
   id: /* @__PURE__ */ id.optional(),
   name: /* @__PURE__ */ shortText.default(DEFAULT_PROVIDER.name),
@@ -209,6 +220,10 @@ const providerSettingsFields = /* @__PURE__ */ z.object({
   outputCostPerMtok: /* @__PURE__ */ z.number().min(0).max(500).optional(),
   /** Sent to OpenRouter only. On a save, absent keeps the stored routing and `null` clears it. */
   providerRouting: /* @__PURE__ */ providerRoutingSchema.nullable().optional(),
+  /** On a save, absent keeps the stored value; a new profile gets `none`. */
+  retention: /* @__PURE__ */ z.enum(promptRetentions).optional(),
+  /** On a save, absent keeps the stored value; a new profile gets `any`. */
+  region: /* @__PURE__ */ z.enum(hostRegions).optional(),
 })
 
 function requireProviderKey(
@@ -260,6 +275,8 @@ export const providerSettings = /* @__PURE__ */ providerSettingsFields
       .min(0)
       .max(500)
       .default(DEFAULT_PROVIDER.outputCostPerMtok),
+    retention: /* @__PURE__ */ z.enum(promptRetentions).default('none'),
+    region: /* @__PURE__ */ z.enum(hostRegions).default('any'),
   })
   .superRefine(requireProviderKey)
   .transform(val => ({
@@ -288,6 +305,8 @@ export interface PublicModelProfile {
   outputCostPerMtok: number
   /** OpenRouter provider routing; `null` or absent = OpenRouter's own default routing. */
   providerRouting?: ProviderRouting | null
+  retention: PromptRetention
+  region: HostRegion
   healthState: 'closed' | 'open' | 'half_open'
   cooldownUntil: number | null
   lastError: string | null

@@ -102,6 +102,8 @@ export interface HeldBackRequest {
   /** `origin + pathname`. */
   readonly url: string
   readonly reason: string
+  /** It called a function of the app's server without any argument and before the page held its session: the app lacks nothing by it. */
+  readonly makesNothing: boolean
 }
 
 export interface SignInBlockedRequest {

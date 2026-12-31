@@ -151,16 +151,17 @@ function rootOver() {
     return {
       writes: s.untriedServedWrites,
       reads: s.unprovedServedReads,
-      single: s.singlePersonaServedOps,
     }
   }
-  return { answer, judge, call, frontier, root }
+  const coverageOf = (path: string) =>
+    adapter.tally().open.find(r => r.pathTemplate === path)?.personaCoverage
+  return { answer, judge, call, coverageOf, frontier, root }
 }
 
 describe('the pushed read frontier', () => {
-  it('names unproved served reads and single-persona-only operations until judged, and holds nothing', async () => {
+  it('names unproved served reads until judged, and holds nothing', async () => {
     const { answer, judge, call, frontier } = rootOver()
-    assert.deepEqual(frontier(), { writes: [], reads: [], single: [] })
+    assert.deepEqual(frontier(), { writes: [], reads: [] })
     answer('GET /orders/7', 'mia', 200)
     answer('GET /orders/7', 'max', 403)
     for (const persona of ['mia', 'max']) answer('GET /reports', persona, 200)
@@ -169,25 +170,23 @@ describe('the pushed read frontier', () => {
     answer('GET /missing', 'mia', 404)
     assert.deepEqual(frontier(), {
       writes: ['PATCH /orders/:id'],
-      reads: ['GET /reports', 'GET /orders/:id'],
-      single: ['GET /orders/:id', 'PATCH /orders/:id'],
+      reads: ['GET /orders/:id', 'GET /reports'],
     })
     judge('GET /orders/7', 'mia')
     judge('GET /reports', 'mia')
     assert.deepEqual(frontier(), {
       writes: ['PATCH /orders/:id'],
       reads: ['GET /reports'],
-      single: ['PATCH /orders/:id'],
     })
     const done = { disposition: 'inconclusive', summary: 'done' }
     assert.deepEqual(await call('finish_scan', done), { kind: 'finished', ...done })
   })
 
   it('never pairs a fork answer with a live one', () => {
-    const { answer, frontier } = rootOver()
+    const { answer, coverageOf } = rootOver()
     answer('GET /orders/7', 'mia', 200)
     answer('GET /orders/7', 'max', 200, { kind: 'fork', forkId: 'f1' })
-    assert.deepEqual(frontier().single, ['GET /orders/:id'])
+    assert.deepEqual(coverageOf('/orders/:id'), 'single_persona_2xx')
   })
 
   it('is documented: the legend names every frontier list', () => {

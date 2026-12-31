@@ -300,7 +300,13 @@ async function productionOutboundBody(withTools: boolean): Promise<Record<string
     },
     ...{ contextWindow: 128_000, maxTokens: 4096, thinkingLevel: 'medium', roleAffinity: 'any' },
     ...{ inputCostPerMtok: 0.1, cachedInputCostPerMtok: 0.01, outputCostPerMtok: 0.2 },
-    ...{ healthState: 'closed', cooldownUntil: null, lastError: null },
+    ...{
+      retention: 'none',
+      region: 'any',
+      healthState: 'closed',
+      cooldownUntil: null,
+      lastError: null,
+    },
   }
   const timeouts = { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 5_000 } as const
   const { models, model } = providerPool(

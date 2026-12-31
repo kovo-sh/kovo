@@ -121,8 +121,10 @@ async function startRun(t: TestContext, isOwnerChecked: boolean) {
   const crossPersonaReads = (): (readonly string[])[] =>
     adapter
       .coverage()
-      .unproved_cross_persona_2xx.filter(r => r.op === 'GET /api/doc')
-      .map(r => r.personas)
+      .open_operations.filter(
+        r => r.pathTemplate === '/api/doc' && r.personaCoverage === 'cross_persona_2xx',
+      )
+      .map(r => r.servedOwners.map(s => s.prober))
   return { get, crossPersonaReads }
 }
 

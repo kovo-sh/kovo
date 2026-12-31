@@ -571,6 +571,8 @@ export interface RunWorkbenchHarness {
   readonly seeded: Seeded | undefined
   /** Uncaught page errors from every page this suite opened. */
   readonly pageErrors: readonly string[]
+  /** Write extra rows into the served database. */
+  withDb(fn: (db: DatabaseSync) => void): void
   open(
     combo: Combo,
     path: string,
@@ -636,6 +638,11 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
     await kovo?.stop().catch(() => undefined)
   })
 
+  const writeDb = (fn: (db: DatabaseSync) => void): void => {
+    assert.ok(kovo, 'the server runs')
+    withDb(kovo.dataDir, fn)
+  }
+
   async function open(
     combo: Combo,
     path: string,
@@ -683,6 +690,7 @@ export function useRunWorkbenchHarness(): RunWorkbenchHarness {
       return seeded
     },
     pageErrors,
+    withDb: writeDb,
     open,
   }
 }

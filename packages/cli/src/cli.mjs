@@ -25,7 +25,7 @@ Usage: kovo <command> [options]
 Setup:
   setup     Install the sandbox, connect OpenRouter, and choose an app
   status    Show setup progress (pass --url for stack health)
-  wait      Wait until you have signed in to OpenRouter or typed the key
+  wait      Wait until setup, the lab, a scan or a step of yours is over
   lab       Boot the selected app in its sandbox (boot | stop | down | logs | mail | vendor | address)
   uninstall Remove Kovo (pass --purge to remove its data)
 
@@ -180,29 +180,37 @@ Projects, runs and findings do not move along: they stay in the old one, and the
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   status: {
-    options: { ...DIR, url: str, json: bool, full: bool },
+    options: { ...DIR, url: str, json: bool, full: bool, watch: bool },
     // `full`: the stack report is all there is, so nothing of it is left out.
-    load: flags => (flags.url ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
+    load: flags => (flags.url && !flags.watch ? Promise.all([runs(), import('./stack.mjs')]) : import('./setup-status.mjs')),
     run: (code, ctx, flags, overrides) => {
       if (!Array.isArray(code)) return code.cmdSetupStatus(ctx, flags, overrides.setup)
       const [{ agentCommand }, { cmdStatus }] = code
       return agentCommand(ctx, { ...flags, full: true }, 'status', emit => cmdStatus(ctx, flags, emit))
     },
-    help: `Usage: kovo status [--json] [--full] [--dir <path>]
+    help: `Usage: kovo status [--watch | --json] [--full] [--dir <path>]
 
 Show setup progress and the next command. Pass --url <url> for the stack health report.
+With --watch, your terminal shows the steps live while setup runs somewhere else, such as in your coding agent. It ends when
+setup is complete or needs you, or with Ctrl+C, and changes nothing.
 With --json, the envelope holds only what comes next; add --full for every step's record and details.`,
   },
   wait: {
-    options: { json: bool },
+    options: { ...DIR, ...CONN, json: bool },
     load: () => import('./wait.mjs'),
-    run: ({ cmdWait }, ctx, flags, overrides) => cmdWait(ctx, flags, overrides.setup),
-    help: `Usage: kovo wait [--json]
+    run: ({ cmdWait }, ctx, flags, overrides, _argv, positionals) => cmdWait(ctx, flags, overrides.setup, positionals),
+    positionals: 1,
+    help: `Usage: kovo wait [<run-id>] [--json]
 
-Wait until you have signed in to OpenRouter, or typed the key in your own terminal. It ends when the key is there,
-when it was refused, and when the sign-in link has ended (after 15 minutes); with nothing to wait for, at once. It starts and
-changes nothing: you can stop it at any time, and several can wait at once.
-With --json, the envelope is that of \`kovo status --json\`, with what happened and the next command. It prints nothing before.`,
+Wait for what is going on now: a step of setup at work, the start of a lab, a scan with the judging after it, and what only you can
+do (sign in to OpenRouter or type the key, the Windows permission, a restart, the admin script, a vendor's key in your own terminal).
+It ends at the first of them that is over, failed or asks something, and names what still goes on; with nothing to wait for, at
+once. With a run id it waits for that scan only.
+It has no time limit, and starts and changes nothing: you can stop it at any time, and several can wait at once. When Kovo's server
+goes away while a scan runs, it ends and says so.
+With --json, the envelope is that of \`kovo status --json\`, or after a scan that of \`kovo scan --json\`. It prints nothing before.
+
+Options: --url <url>, --token <hex>, --dir <path>`,
   },
   lab: {
     subcommands: {
@@ -272,7 +280,8 @@ before the lab file exists, so the app's own public URL variables can be set in 
 --force: start the lab again although it is healthy and nothing it is made of changed (its seeds then run again).
 Without it, such a boot only answers that the lab is healthy.
 --same-app: the folder there now is the app this lab was started with. Only for a lab of an older Kovo, when a boot asks.
-stop: stop the lab and keep its containers and data. Nothing starts it by itself after that; boot starts it again.
+stop: stop the lab and keep its containers and data, except data in memory only: the lab's Firestore is empty after it.
+Nothing starts it by itself after that; boot starts it again.
 Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
 and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).

@@ -1,0 +1,54 @@
+// @ts-check
+// `kovo status --watch`: the overview of setup, redrawn in place while setup runs somewhere else (a coding agent's chat, another
+// terminal). It only reads the files that setup and its jobs write, so it changes nothing and asks neither Docker nor the server.
+import { keyReceived, modelKeyState, withReceivedKey } from './model-key-state.mjs'
+import { workNow } from './setup-job-report.mjs'
+import { activeSetupRun } from './setup-lock.mjs'
+import { overviewLines, standingOf } from './setup-overview.mjs'
+import { loadSetupState, statusData } from './setup-state.mjs'
+import { liveBlock, screenOf } from './terminal-progress.mjs'
+import { CliError } from './util.mjs'
+
+/** How often it looks. */
+const LOOK_MS = 1_000
+
+/** Setup as its files have it now. @param {{ now: () => number, platform: NodeJS.Platform }} ctx @param {string} home */
+function look(ctx, home) {
+  const now = ctx.now()
+  const recorded = loadSetupState(home, now)
+  const modelKey = modelKeyState(ctx, home)
+  // As in `kovo status`: a key that came since settles what its step had asked for.
+  const state = keyReceived(home) || modelKey.kind === 'saved' ? withReceivedKey(recorded) : recorded
+  const work = workNow(home, state, activeSetupRun(home), { platform: ctx.platform, now })
+  const data = { ...statusData(state, 'boot'), modelKey, ...(work?.kind === 'running' ? work.data : {}) }
+  const standing = standingOf('ok', data, state)
+  if (standing === null) throw new CliError('Setup is not finished, but no step of it is open.')
+  return { state, standing }
+}
+
+/**
+ * Redraw the overview until setup is complete or needs the user; Ctrl+C ends it before that.
+ * @param {ReturnType<typeof import('./util.mjs').createContext>} ctx @param {string} home
+ * @param {{ json?: boolean, url?: string }} flags
+ * @param {{ watchScreen?: import('./terminal-progress.mjs').Screen }} overrides for hermetic tests
+ * @returns {Promise<string>} what to say at the end
+ */
+export async function watchSetup(ctx, home, flags, overrides) {
+  const screen = overrides.watchScreen ?? screenOf(process.stdout, ctx)
+  const refuse = (/** @type {string} */ why) => new CliError(`${why} Leave out --watch.`, { exitCode: 8 })
+  if (flags.url !== undefined) throw refuse('--watch shows the setup of this computer, not a server at a --url.')
+  if (flags.json || screen.kind !== 'console') throw refuse('--watch redraws its lines in place, which needs a terminal.')
+  const block = liveBlock({ screen, print: ctx.out })
+  try {
+    for (;;) {
+      const overview = look(ctx, home)
+      const { kind } = overview.standing
+      block.draw(overviewLines(overview, { now: ctx.now(), columns: screen.columns(), marks: screen.marks }))
+      if (kind === 'done') return 'Kovo setup is complete.'
+      if (kind === 'person') return 'Setup waits for you. `kovo status` says what to do.'
+      await ctx.sleep(LOOK_MS)
+    }
+  } finally {
+    block.end()
+  }
+}

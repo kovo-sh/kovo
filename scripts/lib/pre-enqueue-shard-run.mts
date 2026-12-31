@@ -20,6 +20,7 @@
  *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
  *     exactly head + finished batches (a lost shard without a failure of its own, `settleLostShard`, or one that
  *     left a claimed batch unfinished, is inconclusive and hands back everything it was given), so the coordinator can prove an exact cover of the selection.
+ *     A primary that is placed later (`LatePrimary`, pre-enqueue-mac-first.mts) joins the same queue when it comes.
  *
  * Shard side (`runPreEnqueueShardCli`, routed from the `pre-enqueue-check.mts tree` CLI entry):
  *   - `stream` (`--test-only --files <head> --files-stream <token>`): one `run-fast-tests.sh --files-stream --json` runs
@@ -107,7 +108,7 @@ interface ShardNodeRef {
   readonly node: string
   readonly host: string
 }
-interface PeerPick extends ShardNodeRef {
+export interface PeerPick extends ShardNodeRef {
   readonly leaseId: string
   /** Free core-equivalents at the pick (`shardPickCapacity`: floor picks raised toward the shard floor, within room). */
   readonly capacity: number
@@ -203,6 +204,37 @@ export function headroomRetryPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]): Re
   if (d.action === 'wait' || d.action === 'refuse') return { action: d.action, reason }
   throw new Error(`pre-enqueue retry pick: unleased decision ${JSON.stringify(d.action)}`)
 }
+
+/** One retry node among `candidates` within the bounded wait; `leased` hears of its lease at once. */
+export const pickRetryNode = (
+  lib: PreEnqueuePoolLibs,
+  candidates: PoolRow[],
+  label: string,
+  signal: AbortSignal,
+  leased: (id: string) => void,
+): Promise<RetryPick> =>
+  withCriticalWaitScope(lib, () =>
+    lib.pickWithBoundedWait(
+      async (): Promise<RetryPick> => {
+        if (signal.aborted) return { action: 'wait', reason: 'cancelled' }
+        const state = await lib.probePool({ nodes: candidates })
+        if (signal.aborted) return { action: 'wait', reason: 'cancelled' }
+        const next = headroomRetryPick(lib, state.nodes)
+        if (next.action === 'place') leased(next.leaseId)
+        return next
+      },
+      {
+        tag: `pre-enqueue retry ${label}`,
+        sleep: async (ms: number) => {
+          try {
+            await delay(ms, undefined, { signal })
+          } catch (err) {
+            if (!signal.aborted) throw err
+          }
+        },
+      },
+    ),
+  )
 
 /** A place decision as a peer pick (shared `shardPickCapacity` weight); throws when it carries no probed capacity. */
 function peerPick(decision: Decision, leaseId: string, minRatio: number): PeerPick {
@@ -405,12 +437,21 @@ export interface LateJoin {
   /** No further probe will run: the check stops waiting for nodes. */
   done(): void
 }
+/** A worker that comes while the stream runs. The stream stays open for it, also when no shard runs any more. */
+export interface LatePrimary {
+  /** null: it will not come (the check is cancelled). */
+  readonly node: Promise<ShardNodeRef | null>
+  /** Files only it may run. */
+  readonly head: readonly string[]
+}
 interface StreamRun {
   /** Per-fanout id in every shard token (`streamToken`). */
   readonly gate: string
   readonly shards: readonly StreamShard[]
   readonly batches: readonly (readonly string[])[]
   readonly late: LateJoin | null
+  /** null: the first shard's node is the primary. */
+  readonly primary: LatePrimary | null
   /** `<dir>/shard-<k>.log` per shard. */
   readonly dir: string
   readonly signal: AbortSignal
@@ -453,6 +494,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   const exits: (number | null)[] = []
   const settled: (SettledShard | null)[] = []
   let failed = false
+  let awaited = run.primary !== null
   const stopAll = () => {
     dispatch.stop()
     for (const l of launches) l.cancel()
@@ -470,7 +512,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
   const msOf = medianExpectedMs(readGateTimings(gateTimingsPath()))
   const running = () => exits.filter(e => e === null).length
   const live = () =>
-    !failed && !run.signal.aborted && running() > 0 && dispatch.pending().length > 0
+    !failed && !run.signal.aborted && (awaited || running() > 0) && dispatch.pending().length > 0
   /** A joiner reserves the next batch as its head: worth it only while next_ms < queued_ms / running shards. */
   const widens = () => {
     const ms = dispatch.pending().map(b => b.reduce((sum, f) => sum + msOf(f), 0))
@@ -535,6 +577,23 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     }
     return joined
   }
+  /** The late primary takes its own files and the next batch; with neither it runs no shard. */
+  const joinPrimary = ({ node, head }: LatePrimary) =>
+    node.then(at => {
+      awaited = false
+      if (!at || ended.signal.aborted) return
+      const k = shards.length + 1
+      const token = streamToken(run.gate, k)
+      const member = { token, logPath: `${run.dir}/shard-${k}.log`, host: at.host }
+      const batch = dispatch.attach(member) ?? []
+      if (!batch.length && (!head.length || !dispatch.adopt(member))) return
+      const files = [...head, ...batch]
+      const shard = { node: at, leaseId: null, head: files, token, logPath: member.logPath }
+      shards.push({ ...shard, checks: false })
+      start(shards[k - 1])
+      run.say(`PRE_ENQUEUE_PRIMARY_JOIN shard=${k}@${at.node} head=${files.length}`)
+    })
+  const primaryJoin = run.primary ? joinPrimary(run.primary) : null
   const attaching = run.late
     ? attach(run.late)
         .catch((err: unknown) => {
@@ -544,7 +603,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
         .finally(run.late.done)
     : Promise.resolve(0)
   try {
-    while (settled.some(s => s === null)) {
+    while (awaited || settled.some(s => s === null)) {
       // Exits recorded before this poll: the poll reads those logs to their end.
       if (!failed && run.refused()) {
         failed = true
@@ -553,7 +612,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
       const exited = exits.flatMap((e, i) => (e !== null && settled[i] === null ? [i] : []))
       for (const i of await dispatch.poll()) launches[i].cancel()
       for (const i of exited) settle(i, null)
-      if (settled.some(s => s === null)) await delay(BATCH_POLL_MS)
+      if (awaited || settled.some(s => s === null)) await delay(BATCH_POLL_MS)
     }
   } catch (err) {
     stopAll()
@@ -564,6 +623,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     ended.abort()
     run.signal.removeEventListener('abort', stopAll)
   }
+  await primaryJoin
   const joined = await attaching
   return {
     settled: settled.filter((s): s is SettledShard => s !== null),

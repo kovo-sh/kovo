@@ -24,7 +24,7 @@ export function readStopTimes(text) {
 }
 
 /** The time of day, with the day when that is not today's. @param {number} ms @param {number} now */
-function clock(ms, now) {
+export function clock(ms, now) {
   const [then, today] = [new Date(ms), new Date(now)]
   const day = then.toDateString() === today.toDateString() ? {} : /** @type {const} */ ({ day: 'numeric', month: 'short' })
   return then.toLocaleString('en-GB', { ...day, hour: '2-digit', minute: '2-digit' })

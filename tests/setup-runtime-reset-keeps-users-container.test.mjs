@@ -1,7 +1,8 @@
 /**
  * `kovo setup --reset` moves Kovo from its own machine to a Docker of the user's that answers, and on Linux `--runtime native` does, with
  * and without `--reset`. A container of the user's in that machine goes on, as with `kovo down`: Kovo and its labs stop there, the machine
- * stays on, and the answer names what keeps it on.
+ * stays on, and the answer names what keeps it on. A machine that is off stays off, and one whose first start never ended holds nothing of
+ * the user's.
  * The real commands and runtimes run on the stand-in computers of `helpers/lab-computer.mjs`.
  */
 import assert from 'node:assert/strict'
@@ -10,16 +11,18 @@ import * as fs from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { guestWallCommand, labWallScript } from '../packages/cli/src/runtime/lab-wall.mjs'
+import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { linuxPaths } from '../packages/cli/src/runtime/linux-host.mjs'
 import { vmPaths, vmProvenOff } from '../packages/cli/src/runtime/linux-vm.mjs'
 import { macPaths } from '../packages/cli/src/runtime/macos-host.mjs'
 import { wslIsGone } from '../packages/cli/src/runtime/windows-features.mjs'
 import { loadSetupState, setupStatePath } from '../packages/cli/src/setup-state.mjs'
 import { recordStartedStack } from '../packages/cli/src/stack-fingerprint.mjs'
+import { sandboxJobAtWork } from './helpers/lab-jobs.mjs'
 import { PROJECT, SYSTEMS } from './helpers/kovo-machines.mjs'
 import { labComputer } from './helpers/lab-computer.mjs'
-import { NONE } from './helpers/lab-docker.mjs'
-import { withDesktop } from './helpers/two-dockers.mjs'
+import { NONE, POLICIES } from './helpers/lab-docker.mjs'
+import { backInMachine, contextOf, withDesktop } from './helpers/two-dockers.mjs'
 
 /** A Windows computer where Kovo ran in its own distro, and where a Docker of the user's answers. */
 async function windowsWithDocker(t) {
@@ -31,6 +34,15 @@ async function windowsWithDocker(t) {
 
 /** A Linux computer where Kovo ran in its VM, which holds the port of the dashboard, and where a Docker of the user's answers. */
 async function linuxWithDocker(t) {
+  const pc = await linuxPortFree(t)
+  const { publish } = await runtimeFor(contextOf(pc), false).ensureRunning()
+  await publish({ hostPort: 8000, guestPort: 8000 })
+  assert.deepEqual(pc.world.ports(), [8000])
+  return pc
+}
+
+/** {@link linuxWithDocker}, but the VM does not hold that port. */
+async function linuxPortFree(t) {
   const pc = await labComputer(t, SYSTEMS.Linux.make)
   pc.world.system = { containers: new Map(), did: [] }
   const { runner } = pc.world
@@ -101,11 +113,34 @@ for (const { system, skip, make } of ways) {
 
   test(`${system}: a reset leaves a machine off that was off`, { skip }, async t => {
     const pc = await make(t)
+    const { world, labs } = pc
     await pc.offByRestart()
-    // Docker starts it together with itself, when Kovo starts the machine to look at its labs.
-    pc.world.containers.set('my-registry', { [PROJECT]: 'mine' })
+    labs.asOlderKovoLeftIt(pc.shopProject)
+    // Docker would start it together with itself.
+    world.containers.set('my-registry', { [PROJECT]: 'mine' })
+    const comeBack = backInMachine(pc)
+    // Another Docker has the port of the dashboard already.
+    world.takePort?.(8000)
     const { said } = await reset(pc)
-    assert.equal(pc.world.on, false, said)
+    assert.deepEqual([world.on, world.did.includes('the machine started')], [false, false], said)
+    assert.doesNotMatch(said, /may start/)
+
+    // Once Kovo starts it again, what Docker starts of its labs stops, and none of them starts by itself any more.
+    world.freePort?.(8000)
+    const back = await comeBack()
+    assert.equal(world.on, true, back.said)
+    assert.match(
+      back.said,
+      /Docker started the lab of \S+shop together with itself, because this machine was off when Kovo left it\. Kovo stopped it/,
+    )
+    for (const project of [pc.deskProject, pc.shopProject])
+      assert.deepEqual([labs.runs(project), labs.policies(project)], [false, NONE], project)
+    assert.ok(world.containers.has('my-registry'))
+    // Once: a lab that was started since is one like any other.
+    labs.asOlderKovoLeftIt(pc.shopProject)
+    labs.up(pc.shopProject)
+    await pc.cli('up', '--no-wait', '--json')
+    assert.deepEqual([labs.runs(pc.shopProject), labs.policies(pc.shopProject)], [true, POLICIES])
   })
 
   test(
@@ -152,6 +187,62 @@ test(
     assert.equal(loadSetupState(pc.home, 0).steps.start.status, 'done')
   },
 )
+
+// ---- What Kovo has written down about its VM ----
+
+for (const { system, skip, make } of ways.filter(way => way.system.startsWith('Linux')))
+  for (const [what, { firstStart, provisioned, leaves }] of Object.entries({
+    'is in its very first boot': { firstStart: true, provisioned: false, leaves: true },
+    'boots again, once provisioned': { provisioned: true, leaves: false },
+    'has lost the record that it was provisioned': { provisioned: false, leaves: false },
+  }))
+    test(
+      `${system}: the VM ${what}, and Docker in it does not answer: Kovo ${leaves ? 'leaves it' : 'stays'}`,
+      { skip },
+      async t => {
+        const pc = await make(t)
+        const { instance, provisioned: record } = vmOf(pc)
+        writeFileSync(instance, JSON.stringify({ instanceId: 'kovo-1', firstStart }))
+        if (!provisioned) rmSync(record)
+        pc.world.broken = true
+        const job = await sandboxJobAtWork(t, pc)
+        const { said, envelope } = await reset(pc)
+        assert.equal(await job.isOver(), true, 'the job that starts it ends first')
+        assert.equal(pc.world.on, !leaves, said)
+        assert.equal(envelope.status === 'error', !leaves, said)
+        if (leaves) assert.doesNotMatch(said, /may start/)
+        if (!leaves)
+          assert.match(said, /does not know whether something that is not Kovo's runs in it/)
+        else assert.notEqual(loadSetupState(pc.home, 0).runtime?.engine, 'vm')
+      },
+    )
+
+for (const [what, { isOn, container }] of Object.entries({
+  'is off': { isOn: false, container: true },
+  'runs with only the containers of Kovo': { isOn: true, container: false },
+  'runs with a container of the user': { isOn: true, container: true },
+}))
+  test(
+    `Linux: a reset whose record cannot be read, while Kovo in native Docker holds the port of the dashboard: the VM ${what}`,
+    onLinux,
+    async t => {
+      const pc = { ...(await linuxPortFree(t)), leave: [...RESET, ...NATIVE] }
+      const { world } = pc
+      if (!isOn) await pc.offByRestart()
+      if (container) world.containers.set('my-registry', { [PROJECT]: 'mine' })
+      recordStartedStack(pc.home, { fingerprint: null, engine: 'docker', host: null })
+      world.takePort(8000)
+      writeFileSync(setupStatePath(pc.home), '{')
+      const { said, envelope } = await reset(pc)
+      assert.notEqual(envelope.status, 'error', said)
+      assert.doesNotMatch(said, /may start/)
+      assert.deepEqual(
+        [world.on, world.did.includes('the machine started')],
+        [isOn && container, false],
+      )
+      if (isOn && container) assert.match(said, STAYS_ON)
+    },
+  )
 
 // ---- Kovo does not know what runs in the machine, or cannot stop there: the machine stays on ----
 

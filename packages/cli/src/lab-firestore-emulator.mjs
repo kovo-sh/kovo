@@ -8,12 +8,15 @@
 //   apart    it shares the network space of `kovo-firestore` and listens on 127.0.0.1 there. {@link proveEmulatorHidden} proves from
 //            each lab network, at every boot and restart, that nothing but that server answers under the name
 //
-// It keeps its data in memory. What an app stored there is gone when it stops.
+// It keeps its data in memory, so what starts it also saves that data when the lab stops (`lab-firestore-save.mjs`).
 import { readFileSync } from 'node:fs'
 import { missingImages, ociArch } from './image-prefetch.mjs'
 import { FAKE_TLS_PORT, GATE_IMAGE, readOverride } from './lab-egress.mjs'
 import { HARDENED, HELPER_HEALTH_TIMING } from './lab-ext.mjs'
-import { FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE, SHARED_LABEL } from './lab-firebase-names.mjs'
+import {
+  FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME, FIRESTORE_SERVICE, SHARED_LABEL,
+} from './lab-firebase-names.mjs'
+import { SAVES_MOUNT, savingEntrypoint } from './lab-firestore-save.mjs'
 import { lastLine, LAB_PROBE_ATTEMPT_TIMEOUT_MS, LAB_PROBE_PAUSE_MS, output, serviceContainer } from './lab-network.mjs'
 import { ownDownloadFailure, pullImage } from './lab-own-images.mjs'
 import { RETRY_PAUSES_MS } from './stack-release.mjs'
@@ -53,25 +56,30 @@ const LISTENING = `exec 3<>/dev/tcp/${EMULATOR_ADDRESS.host}/${EMULATOR_ADDRESS.
 /**
  * The emulator as compose runs it. @param {Record<string, string>} labels those of `kovo-firestore`: whatever makes that container
  * anew makes this one anew too, which would else stay in the network space of the old one
+ * @param {string} projectId the app's, in Firebase
  */
-export const emulatorService = labels => ({
+export const emulatorService = (labels, projectId) => ({
   ...HARDENED,
   image: JAVA_IMAGE,
   user: '1000:1000',
   network_mode: `service:${FIRESTORE_SERVICE}`,
   // Java writes there what it unpacks for itself.
   tmpfs: ['/tmp'],
-  entrypoint: [
+  entrypoint: savingEntrypoint(projectId, EMULATOR_ADDRESS, [
     'java', '-jar', `${FOLDER}/${EMULATOR_FILE.name}`, '--host', EMULATOR_ADDRESS.host, '--port', String(EMULATOR_ADDRESS.port),
     '--websocket_port', String(WEBSOCKET_PORT),
-  ],
+  ]),
   labels: { ...labels, [FILE_OF_SERVICE]: JSON.stringify(EMULATOR_FILE) },
-  volumes: [{ type: 'volume', source: FIRESTORE_EMULATOR_VOLUME, target: FOLDER, read_only: true, volume: { nocopy: true } }],
+  volumes: [
+    { type: 'volume', source: FIRESTORE_EMULATOR_VOLUME, target: FOLDER, read_only: true, volume: { nocopy: true } },
+    { ...SAVES_MOUNT },
+  ],
   healthcheck: { test: ['CMD', 'bash', '-c', LISTENING], ...HELPER_HEALTH_TIMING },
 })
-/** The volume all labs share. It is no lab's own, so no `kovo lab down` removes it; a purge does (`volumeOwner`). */
+/** The volume all labs share, which is no lab's own: no `kovo lab down` removes it, a purge does (`volumeOwner`). And the lab's own. */
 export const EMULATOR_VOLUMES = Object.freeze({
   [FIRESTORE_EMULATOR_VOLUME]: { external: true, name: FIRESTORE_EMULATOR_VOLUME },
+  [FIRESTORE_DATA_VOLUME]: {},
 })
 
 /** Its name keeps two starts from writing the same file. */

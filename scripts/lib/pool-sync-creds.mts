@@ -147,6 +147,8 @@ export const MIRRORED_ROW_FIELDS: readonly string[] = Object.freeze([
   'cachedInputCostPerMtok',
   'outputCostPerMtok',
   'providerRouting',
+  'retention',
+  'region',
 ])
 
 /** Local `model_profiles p JOIN model_providers v` select list: camelCase key -> SQLite column. */
@@ -156,8 +158,15 @@ const PROFILE_COLUMNS = Object.freeze({
   priority: 'p.priority', enabled: 'p.enabled', contextWindow: 'p.context_window', maxTokens: 'p.max_tokens',
   thinkingLevel: 'p.thinking_level', roleAffinity: 'p.role_affinity', inputCostPerMtok: 'p.input_cost_per_mtok',
   cachedInputCostPerMtok: 'p.cached_input_cost_per_mtok', outputCostPerMtok: 'p.output_cost_per_mtok',
-  providerRouting: 'p.provider_routing', healthState: 'p.health_state', cooldownUntil: 'p.cooldown_until',
+  providerRouting: 'p.provider_routing', retention: 'p.retention', region: 'p.region', healthState: 'p.health_state', cooldownUntil: 'p.cooldown_until',
 }) // prettier-ignore
+
+/** Columns a store the current code has not opened yet may lack, and what such a row stands for. */
+const LATER_COLUMNS: Readonly<Record<string, string>> = Object.freeze({
+  providerRouting: 'NULL',
+  retention: "'none'",
+  region: "'any'",
+})
 
 export type ProfileRow = { id: string; name: string; credentialId: string } & Record<
   string,
@@ -434,11 +443,11 @@ export function readLocalProfiles(dataDir: string, { home = homedir() } = {}): L
   let rows: Array<Record<string, unknown>>
   try {
     const present = db.prepare("SELECT 1 FROM pragma_table_info('model_profiles') WHERE name = ?")
-    // A store the current code has not opened yet lacks the additive column: no routing is configured there.
-    const hasRouting = present.get('provider_routing') !== undefined
-    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) =>
-      k === 'providerRouting' && !hasRouting ? `NULL AS ${k}` : `${c} AS ${k}`,
-    )
+    const cols = Object.entries(PROFILE_COLUMNS).map(([k, c]) => {
+      const absent = LATER_COLUMNS[k]
+      const isAbsent = absent !== undefined && present.get(c.slice('p.'.length)) === undefined
+      return `${isAbsent ? absent : c} AS ${k}`
+    })
     rows = db
       .prepare(
         `SELECT ${cols.join(', ')} FROM model_profiles p JOIN model_providers v ON v.id = p.provider_id ` +

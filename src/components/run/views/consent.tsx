@@ -225,7 +225,7 @@ export function ConsentView() {
         <div className="flex flex-none items-center gap-2">
           {!discovery && <label className="flex cursor-pointer select-none items-center gap-1.5 whitespace-nowrap text-[11.5px] text-fg-muted">
             <input data-testid="consent-save-default" className={CHK} type="checkbox" disabled={approving} checked={saveProject} onChange={e => setSaveProject(e.target.checked)} />
-            Save as project default
+            Save hosts as project default
           </label>}
           <Link
             to="/projects/$projectId"
@@ -386,7 +386,7 @@ export function ScopeOverlay() {
             {editable
               ? <label className="mr-auto flex cursor-pointer select-none items-center gap-2 text-[12px] text-fg-subtle">
                 <input className={CHK} type="checkbox" disabled={saving} checked={saveProject} onChange={e => setSaveProject(e.target.checked)} />
-                Save as the project default
+                Save hosts as project default
               </label>
               : <span className="mr-auto text-[12px] text-fg-subtle">{discovery ? 'Scope is reviewed after discovery.' : `Scope can’t change while the run is ${runStatusLabel(r.status).toLowerCase()}.`}</span>}
             {r.phase !== 'complete' && !discovery && !adding && <button type="button" className={runBtn({ variant: 'ghost' })} disabled={saving} onClick={() => setAdding(true)}><Icon name="plus" />Add host</button>}

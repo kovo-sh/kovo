@@ -36,14 +36,14 @@ async function captureWireBody(settings: ProviderConfig): Promise<Record<string,
 
 describe('OpenRouter provider choice stays with OpenRouter', () => {
   for (const protocol of ['responses', 'chat-completions'] as const) {
-    test(`${protocol} body carries no provider routing on OpenRouter`, async () => {
+    test(`${protocol} body names no host on OpenRouter, only that prompts are not stored`, async () => {
       const body = await captureWireBody({
         endpoint: OPENROUTER,
         protocol,
         model: DEFAULT_PROVIDER.model,
         key: 'sk-test',
       })
-      assert.equal('provider' in body, false)
+      assert.deepEqual(body.provider, { zdr: true, data_collection: 'deny' })
     })
   }
 })

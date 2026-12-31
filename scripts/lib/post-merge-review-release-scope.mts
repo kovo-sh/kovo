@@ -16,6 +16,9 @@
  * (`restored_by_revert`), and an X that is no commit in the repo blocks as `unknown_ancestry`. Each X counts on its own.
  * Git cannot tell which part of a revert a finding is about, so this can block a release without the defect.
  *
+ * A revert that takes back only what its own range brought restores nothing older than the range, so it is ignored
+ * (post-merge-review-own-reverts.mts says what git must prove for that).
+ *
  * A landing brings several branches at once, so its range can name a revert that has nothing to do with the finding. Such
  * a revert is ignored for the finding when all of these hold, and counts as above when one does not:
  *   1. `blame` is `blame`: the commit that git blame names for the finding's line came with the finding's branch. `hunk`
@@ -58,6 +61,7 @@ import {
   GateGitReadError,
 } from './gate-git.mts'
 import { isLandingSubject } from './kovo-dispatch-wait-merged.mts'
+import { withoutOwnReverts } from './post-merge-review-own-reverts.mts'
 import { parseFixesPostMergeIds } from './post-merge-p0-fixes-line.mts'
 import type { FindingRecord, FoldedFinding } from './post-merge-review-ledger.mts'
 import {
@@ -396,6 +400,21 @@ interface Placed {
   readonly place: Place
 }
 
+/** `placed` without the reverts that take back only what the reviewed range itself brought. */
+function withoutOwn(root: string, release: Release, placed: readonly Placed[]): Placed[] {
+  const ranges = placed.map(({ f, place }) => {
+    const [base, head] = [release.commitOf(f.base), release.commitOf(f.head)]
+    const reverts = place.kind === 'absent' ? place.reverts : []
+    const range = reverts.length > 0 ? (release.range(base, head) ?? []) : []
+    return { base, head, range, reverts }
+  })
+  const left = withoutOwnReverts(root, ranges)
+  return placed.map(({ f, place }, i) => ({
+    f,
+    place: place.kind === 'absent' ? { ...place, reverts: left[i]! } : place,
+  }))
+}
+
 /** One commit of a reviewed range. */
 interface Landed {
   readonly parents: readonly string[]
@@ -722,7 +741,8 @@ export function judgeRelease(
     const fixes = fixReverts(root, release, undoers)
     const located = open.map(f => ({ f, place: placeOf(root, release, f) }))
     const undecided = unfixedOf(root, release, closed, fixes)
-    const places = relatedPlaces(root, release, [...located, ...undecided])
+    const outside = withoutOwn(root, release, [...located, ...undecided])
+    const places = relatedPlaces(root, release, outside)
     const placed = located.map(p => ({ ...p, place: places.get(p.f.id)! }))
     const unfixed = undecided.map(u => ({ ...u, place: places.get(u.f.id)! }))
     const asked = [...placed, ...unfixed].flatMap(({ place }) =>

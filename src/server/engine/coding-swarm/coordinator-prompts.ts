@@ -122,8 +122,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
       "was sent to (stateChangingSent=none). GQL: a root field the repo's GraphQL schema declares whose serving path no " +
       'answered request has shown (graphqlSeenAt: the paths that answered GraphQL, where to try it, never proof that it is ' +
       "served there; unsentParams: its arguments), claimed as '<opType> <field>'. " +
-      'DIR: an indexed source directory with readFiles/indexedFiles and anchoredFiles: raw counts, never proof that it was reviewed. ' +
-      "kovo-board claim 'METHOD /path' or kovo-board claim <dir>/ takes a row for one session; a stopped worker's rows " +
+      "kovo-board claim 'METHOD /path' takes a row for one session; a stopped worker's rows " +
       'reopen by themselves.',
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
       'out. Spawn into an idle slot for an independent area, and claim a row yourself before you work on it.',

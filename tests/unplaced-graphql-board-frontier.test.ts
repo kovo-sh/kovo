@@ -125,7 +125,7 @@ describe('GQL rows of kovo-board open', () => {
     )
   })
 
-  it('takes turns with the other lanes and leaves every other row and its order as it was', t => {
+  it('follows the operations and leaves every other row and its order as it was', t => {
     const [plain, seeded] = [harness(t), harness(t)]
     for (const h of [plain, seeded])
       h.adapter.declareSource(
@@ -140,12 +140,12 @@ describe('GQL rows of kovo-board open', () => {
       seeded.open().filter(row => !row.startsWith('GQL\t')),
       plain.open(),
     )
-    assert.deepEqual(seeded.names().slice(0, 3), [`GET /a @${B}`, `POST /c @${B}`, UPDATE])
+    assert.equal(seeded.names().indexOf(UPDATE), plain.open().length)
   })
 })
 
 describe('kovo-board claim on a GQL row', () => {
-  it('takes the short or the full name for one worker, and counts it as its open work', t => {
+  it('takes the short or the full name for one worker', t => {
     const h = harness(t)
     h.adapter.seedDeclaredGraphql(rowsOf({ [FILE]: SDL }))
     const claimed = h.run('w1', 'claim', 'mutation', 'updateItem')
@@ -159,12 +159,9 @@ describe('kovo-board claim on a GQL row', () => {
     const contended = h.run('w2', 'claim', UPDATE)
     assert.equal(contended.exitCode, 2)
     assert.match(contended.text, / is claimed by w1$/)
-    const claims = h.board.leads.frontierLeases().map(l => l.claim)
-    const countOf = (area: string, held: typeof claims): number =>
-      h.adapter.openWorkOf({ workerId: 'w1', area, claims: held }).unplacedGraphqlCount
     assert.deepEqual(
-      [countOf('src', []), countOf('src', claims), countOf('schema', claims)],
-      [0, 1, 3],
+      h.board.leads.frontierLeases().map(l => [l.workerId, l.claim.kind]),
+      [['w1', 'unplaced_graphql']],
     )
   })
 

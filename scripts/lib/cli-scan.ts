@@ -12,6 +12,7 @@ import {
   defaultWorkerMaxTurns,
   type CapabilityTier,
 } from '../../src/domain.ts'
+import { defaultScanGoal } from './cli-scan-goal.ts'
 import {
   buildReviewedLeadsDocument,
   formatReviewedLeadsJson,
@@ -544,20 +545,19 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       : []
     approvedPersonaIds.push(...seededPersonas.flatMap(p => (p.personaId ? [p.personaId] : [])))
 
-    const defaultGoalParts = [
-      `Perform a Tier ${tier} defensive security assessment`,
-      validatedOrigins.length
-        ? `of ${validatedOrigins.join(', ')}`
-        : 'over mounted source repositories',
-      mountedRepos.length ? `with mounted repos: ${mountedRepos.join(', ')}.` : '.',
-      diffScopes.length
-        ? `PR-diff mode (${opts.diffBase}...HEAD): prioritize changed files and their callers: ${diffScopes
-            .flatMap(d => d.changedFiles)
-            .slice(0, 40)
-            .join(', ')}.`
-        : '',
-    ]
-    const goal = opts.goal || defaultGoalParts.filter(Boolean).join(' ')
+    const goal =
+      opts.goal ||
+      defaultScanGoal({
+        tier,
+        origins: validatedOrigins,
+        mountedRepos,
+        diff: diffScopes[0]
+          ? {
+              base: diffScopes[0].diffBase,
+              changedFiles: diffScopes.flatMap(d => d.changedFiles),
+            }
+          : null,
+      })
 
     const { id: runId } = storage.createRun({
       requestId: randomUUID(),

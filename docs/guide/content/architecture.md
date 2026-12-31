@@ -334,8 +334,8 @@ Multiple AI workers run in parallel, sharing one board of routes and findings so
 </figure>
 
 <kovo-example title-html="Example: Live progress status shown to workers each turn" tag="Progress footer" caption="Simple live counters let each worker decide whether to keep exploring or test a route.">
-<pre><code class="language-kovo">[host progress] left=18m/$4.20 | active_children=3/4 | unproved_source_routes=7
-  unproved_cross_persona_2xx=2 | proves_run=14 (authz=9 non_authz=5)
+<pre><code class="language-kovo">[host progress] left=18m/$4.20 | active_children=3/4 | unsent_mutating_ops=7
+  unproved_2xx_reads=2 | proves_run=14 (authz=9 non_authz=5)
   confirmed=3 (authz=2 non_authz=1) | open_leads=4</code></pre>
 </kovo-example>
 
