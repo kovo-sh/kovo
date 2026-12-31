@@ -292,10 +292,7 @@ test('personas sign in to the app through Google, Microsoft, Auth0 and the lab i
   const into = (organization: string) => `/start/auth0?organization=${organization}`
   await signIn('ada-org', into(ofAda), ADA)
   await signIn('mallory-org', into(ofMallory), MALLORY)
-  const inOrganizations = [
-    `auth0 ${ADA.email} ${ofAda}`,
-    `auth0 ${MALLORY.email} ${ofMallory}`,
-  ]
+  const inOrganizations = [`auth0 ${ADA.email} ${ofAda}`, `auth0 ${MALLORY.email} ${ofMallory}`]
   assert.deepEqual(app.signedIn.slice(5), inOrganizations)
   app.failed.length = 0
   await assert.rejects(signIn('mallory-astray', into(ofAda), MALLORY))

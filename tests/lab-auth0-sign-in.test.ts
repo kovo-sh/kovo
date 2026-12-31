@@ -464,7 +464,7 @@ test('accounts of two organizations sign in, each to its own', async t => {
   })
 
   await t.test('without the parameter the client decides', () => {
-    for (const none of [{}, { organization: '' }])
+    for (const none of [{}, { organization: '' }] as Query[])
       assert.deepEqual(organizationIn(lab.tokens({ audience: REPORTS, scope, ...none })), [
         undefined,
         undefined,
@@ -474,7 +474,10 @@ test('accounts of two organizations sign in, each to its own', async t => {
     assert.deepEqual(organizationIn(got), [ofBob, undefined], 'require: the first of the account')
     assert.equal(refusal(lab.signIn({ client_id: SPA_ID }, CLEO))[0], 'access_denied')
     const kiosk = { client_id: KIOSK_ID }
-    assert.equal(refusal(locationOf(lab.authorize({ ...kiosk, organization: ofAda })))[0], 'invalid_request')
+    assert.equal(
+      refusal(locationOf(lab.authorize({ ...kiosk, organization: ofAda })))[0],
+      'invalid_request',
+    )
     const plain = lab.post('/oauth/token', { ...kiosk, ...lab.exchange(lab.codeFor(kiosk)) })
     assert.equal('org_id' in lab.read(parse(plain)['id_token']), false)
   })
