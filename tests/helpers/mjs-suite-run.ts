@@ -76,7 +76,8 @@ export function settleMjsSuite(
 ): void {
   assertMjsSuitePassed(file, r)
   const left = Number(/^# skipped (\d+)$/m.exec(r.stdout)?.[1] ?? 0)
-  if (platform !== 'linux' && left > 0) t.skip(`${left} case(s) cannot run on ${platform}: give the file a // @linux-only line`)
+  if (platform !== 'linux' && left > 0)
+    t.skip(`${left} case(s) cannot run on ${platform}: give the file a // @linux-only line`)
 }
 
 export function defineMjsSuiteShard(shardFileUrl: string): void {

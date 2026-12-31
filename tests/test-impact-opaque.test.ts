@@ -310,7 +310,8 @@ test('the shard files are exactly 0..count-1 of each kind, and together own ever
 
 test('a suite that says it needs Linux belongs to one Linux shard file alone, any other never does', t => {
   const root = makeFixture(t)
-  const owners = (suite: string) => ALL_SHARDS.filter(f => mjsSuitesOfShard(root, f).includes(suite))
+  const owners = (suite: string) =>
+    ALL_SHARDS.filter(f => mjsSuitesOfShard(root, f).includes(suite))
   // Many names, so that the marked ones would come from every hash.
   const names = Array.from({ length: 60 }, (_, i) => `tests/s${i}.test.mjs`)
   for (const name of names) write(root, name, '// What it checks.\nrun()\n')
@@ -352,8 +353,14 @@ test('the test selector reaches a shard from its files and from what they import
     for (const f of ALL_SHARDS) writeFileSync(join(root, f), '')
     const { forward } = buildImportGraph(root, ALL_SHARDS)
     const owners = (file: string) => ALL_SHARDS.filter(f => forward.get(f)?.get(file) === 'import')
-    assert.deepEqual(owners('tests/a.test.mjs').map(f => mjsShard(f)?.kind), ['shard'])
-    assert.deepEqual(owners('tests/l.test.mjs').map(f => mjsShard(f)?.kind), ['linux'])
+    assert.deepEqual(
+      owners('tests/a.test.mjs').map(f => mjsShard(f)?.kind),
+      ['shard'],
+    )
+    assert.deepEqual(
+      owners('tests/l.test.mjs').map(f => mjsShard(f)?.kind),
+      ['linux'],
+    )
     for (const file of ['tests/a.test.mjs', 'tests/l.test.mjs'])
       assert.equal(forward.get(file)?.get('src/dep.ts'), 'import')
   } finally {
