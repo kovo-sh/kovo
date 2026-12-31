@@ -132,8 +132,8 @@ describe('the effect of a redirect', () => {
       '__Host-sid=issued-1; Path=/',
       'HttpOnly',
     ]) {
-      assert.equal(effectOf('/login', cookie), 'sign_in_bounce', cookie)
-      assert.equal(effectOf('/', cookie), 'none', cookie)
+      assert.equal(effectOf('/login', cookie), 'sign_in_bounce', cookie ?? 'no cookie')
+      assert.equal(effectOf('/', cookie), 'none', cookie ?? 'no cookie')
     }
   })
 })
@@ -215,7 +215,14 @@ describe('a write answered by Post/Redirect/Get', () => {
     for (const op of ['POST /bounced', 'POST /cleared', 'POST /visitor'])
       assert.equal(s.row(op).noWriteCarriedOut, true, op)
     assert.deepEqual(s.servedWrites(), [])
-    const ops = ['POST /bounced', 'POST /cleared', 'POST /visitor', 'POST /moved', 'GET /read', 'POST /nowhere']
+    const ops = [
+      'POST /bounced',
+      'POST /cleared',
+      'POST /visitor',
+      'POST /moved',
+      'GET /read',
+      'POST /nowhere',
+    ]
     assert.deepEqual(s.leadRows(...ops), [])
   })
 

@@ -59,7 +59,10 @@ describe('F5: redirects stay visible', () => {
     assert.equal(at('/index.php?action=slug-9f').dispatch, '')
     assert.deepEqual(at('/x?slug-9f=1').queryKeys, [':id'])
     const login = at('/login?next=/secret')
-    assert.deepEqual([login.dispatch, login.queryKeys, login.effect], ['', ['next'], 'sign_in_bounce'])
+    assert.deepEqual(
+      [login.dispatch, login.queryKeys, login.effect],
+      ['', ['next'], 'sign_in_bounce'],
+    )
     const away = at('https://other.test/index.php?action=view')
     assert.deepEqual([away.relation, away.dispatch], ['cross_origin', ''])
     assert.equal(locationTemplateOf(away), 'https://other.test/index.php')

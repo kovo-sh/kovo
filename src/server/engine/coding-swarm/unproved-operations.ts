@@ -374,16 +374,16 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   const target = a.redirectTarget
   if (target?.relation === 'cross_origin' && carriesValue) return true
   const handsOver = to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
-  switch (target?.effect) {
+  if (target === undefined) return handsOver
+  switch (target.effect) {
     case 'sign_in_bounce':
       return false
     case 'session_cookie_issued':
       return handsOver || !isAuthRedirectTarget(to)
     case 'none':
-    case undefined:
       return handsOver
     default:
-      return assertNever(target?.effect, 'RedirectEffect')
+      return assertNever(target.effect, 'RedirectEffect')
   }
 }
 

@@ -46,7 +46,8 @@ describe('a 3xx that sets a cookie', () => {
   })
 
   test('clean twin: without a cookie, a redirect to the sign-in page stays a bounce', () => {
-    for (const status of [302, 303, 307]) assert.equal(effectOf('/login', {}, status), 'sign_in_bounce')
+    for (const status of [302, 303, 307])
+      assert.equal(effectOf('/login', {}, status), 'sign_in_bounce')
     assert.equal(effectOf('/app', {}), 'none')
   })
 })
