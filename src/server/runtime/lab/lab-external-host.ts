@@ -390,7 +390,9 @@ export class LabExternalServicesHost {
     if (this.#listeners.length > 0) throw new Error('lab external host: already started')
     const socketMode = await socketModeForDir(this.#runtime.socketDir)
     return {
-      oidc: await this.#bindHttp('oidc', socketMode, req => this.#handleOidc(req, this.#state.signIn)),
+      oidc: await this.#bindHttp('oidc', socketMode, req =>
+        this.#handleOidc(req, this.#state.signIn),
+      ),
       smtp: await this.#bindSmtp(socketMode),
       http: await this.#bindHttp('http', socketMode, (req, peer) => this.http.handle(req, peer)),
     }
