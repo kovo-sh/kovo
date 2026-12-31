@@ -36,7 +36,12 @@ import {
 } from './merge-gate-phases.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
-import { DEFAULT_REPAIR_LINES } from './kernel-review-prompts.mts'
+import {
+  DEFAULT_REPAIR_LINES,
+  type RejectNote,
+  rejectHistorySection,
+  WHOLE_CLASS_REPAIR_LINES,
+} from './kernel-review-prompts.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
 import { carryDeliverableCheck } from './deliverable-check-carry.mts'
@@ -544,6 +549,7 @@ export function buildKernelRevisionPrompt({
   kernelFiles,
   fixesTrailers,
   excerpt,
+  rejectNotes,
   alsoFailed,
   attempt,
   maxRevisions,
@@ -555,6 +561,7 @@ export function buildKernelRevisionPrompt({
   kernelFiles: readonly string[]
   fixesTrailers: readonly string[]
   excerpt: string
+  rejectNotes: readonly RejectNote[]
   /** The pre-enqueue failure of the same head, when it is known by now. */
   alsoFailed: PreEnqueueFailure | null
   attempt: number
@@ -574,13 +581,14 @@ export function buildKernelRevisionPrompt({
     excerpt,
     '```',
     '',
+    ...rejectHistorySection(rejectNotes),
     ...alsoFailedSection(alsoFailed),
     `## Kernel-lane files on this branch (\`git diff ${base}...HEAD\`)`,
     ...kernelFiles.map((f, i) => `  ${i + 1}. \`${f}\``),
     '',
     ...kernelRepairScopeSection(scope),
     '## Required',
-    '1. Fix the counterexample minimally in the kernel-lane files so the kernel fails closed on it.',
+    ...WHOLE_CLASS_REPAIR_LINES,
     ...DEFAULT_REPAIR_LINES.map(l => `   ${l}`),
     scope
       ? '2. If both paths are in scope, add a rejecting FP corpus pin `tests/parity/corpus/<case-id>.json` (`"side": "fp"`,'

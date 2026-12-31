@@ -4,9 +4,7 @@
  * read, so a brief that only names the path hides the counterexamples. Both brief builders quote the files instead: the
  * dispatch pass (a continuation, a reclaim, or a finding that used to ride a rejected lead) and the lease-widened retry.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { reviewRejectsDir, reviewRejectStream } from './kernel-review-reject-log.mts'
+import { reviewRejectsDir, savedRejects } from './kernel-review-reject-log.mts'
 import { p0Stream, p0WidenedStream } from './post-merge-p0-superseded.mts'
 import type { LedgerRecord } from './post-merge-review-ledger.mts'
 
@@ -33,20 +31,5 @@ export function p0Rejections(
   const dir = reviewRejectsDir(env)
   if (dir === null) return []
   const streams = withLeads(ids, records).flatMap(id => [p0Stream(id), p0WidenedStream(id)])
-  let names: string[]
-  try {
-    names = readdirSync(dir)
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
-    throw err
-  }
-  const isOurs = (name: string): boolean => {
-    const stream = reviewRejectStream(name)
-    return stream !== null && streams.includes(stream)
-  }
-  return names
-    .filter(isOurs)
-    .map(name => ({ name, at: statSync(join(dir, name)).mtimeMs }))
-    .sort((a, b) => a.at - b.at)
-    .map(({ name }) => ({ name, text: readFileSync(join(dir, name), 'utf8').trim() }))
+  return savedRejects(dir, stream => streams.includes(stream))
 }
