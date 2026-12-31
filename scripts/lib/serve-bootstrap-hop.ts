@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { bootstrapParam } from './serve-local-session.ts'
-import { isAllowedSecFetchSite } from './serve-http-guards.ts'
+import { isAllowedSecFetchSite, rejectSession, runOfPath, type SignedOutPage } from './serve-http-guards.ts'
 
 /**
  * Content-Security-Policy of the bootstrap hop page: no scripts, styles, subresources, forms, frames or `<base>`.
@@ -55,15 +55,40 @@ export function sendBootstrapHandoff(
   origin: string,
   cookie: string,
 ): void {
-  const path = bootstrapHandoffPath(requested)
   res.setHeader('set-cookie', cookie)
-  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) {
-    res.writeHead(303, { location: path })
-    res.end()
-    return
-  }
+  if (isAllowedSecFetchSite(req.headers['sec-fetch-site'], true)) return openWithoutToken(res, requested)
+  sendHopPage(res, 200, origin, bootstrapHandoffPath(requested))
+}
+
+/** Send the browser to what a token link asks for, without its token. */
+export function openWithoutToken(res: ServerResponse, requested: URL): void {
+  res.writeHead(303, { location: bootstrapHandoffPath(requested) }).end()
+}
+
+/**
+ * Answer a token link that is used or too old, in a request without a session.
+ *
+ * A browser that is signed in sends no SameSite=Strict cookie with a link opened from another site (a chat in the browser), so it looks
+ * signed out here. The hop page asks again from Kovo's own page: a browser with a session gets the page, any other the sign-in page.
+ * It leads only to a run or the start page, and without the query: another site must not reach any other address this way.
+ */
+export function refuseSpentLink(
+  req: IncomingMessage,
+  res: ServerResponse,
+  requested: URL,
+  origin: string,
+  page: Omit<SignedOutPage, 'runId'>,
+): void {
+  const runId = runOfPath(requested.pathname)
+  const target = runId !== null ? `/runs/${runId}` : requested.pathname === '/' ? '/' : null
+  if (target === null || isAllowedSecFetchSite(req.headers['sec-fetch-site'], true))
+    return rejectSession(res, { ...page, runId })
+  sendHopPage(res, 401, origin, target)
+}
+
+function sendHopPage(res: ServerResponse, status: 200 | 401, origin: string, path: string): void {
   const body = bootstrapHopPage(origin, path)
-  res.writeHead(200, {
+  res.writeHead(status, {
     'content-type': 'text/html; charset=utf-8',
     'content-length': Buffer.byteLength(body),
     'content-security-policy': bootstrapHopCsp,

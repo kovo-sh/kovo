@@ -12,9 +12,11 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { listCandidates, resolveChoice } from '../packages/cli/src/app-pick.mjs'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
+import { httpRequest } from '../packages/cli/src/http.mjs'
 import * as windows from '../packages/cli/src/runtime/windows.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { renderPinFile } from '../packages/cli/src/stack-files.mjs'
+import { encodePayload, serverFnId } from '../packages/cli/src/wire.mjs'
 import { createKovoLocalServer } from '../scripts/serve.ts'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
 import { listenOnFreePort } from './helpers/kovo-server.ts'
@@ -415,4 +417,75 @@ test('the signed-out dashboard names `kovo login`, and the Docker command only w
   const [fresh, used] = await signedOut(undefined)
   assert.match(fresh, /<pre>docker compose exec kovo cat \/data\/bootstrap<\/pre>/)
   assert.match(used, /<pre>docker compose restart kovo<\/pre>/)
+})
+
+test('`kovo login --run` against a real server: the link opens the run once, and used it still leads there', async t => {
+  const before = process.env.KOVO_STARTED_BY
+  t.after(() => (before === undefined ? delete process.env.KOVO_STARTED_BY : (process.env.KOVO_STARTED_BY = before)))
+  process.env.KOVO_STARTED_BY = 'kovo-cli'
+  const [run, old, unknown] = ['1', '2', '3'].map(n => `${n.repeat(8)}-1111-4111-8111-111111111111`)
+  const recent = { id: run, status: 'complete', projectName: 'app-a' }
+  const answers = new Map([
+    [serverFnId('workspaceData'), { recentRuns: [recent] }],
+    [serverFnId('runShellData'), { runs: [recent, { id: old }] }],
+  ])
+  const app = {
+    fetch: request => {
+      const { pathname } = new URL(request.url)
+      const result = answers.get(pathname.split('/').at(-1))
+      if (result === undefined) return new Response(`page ${pathname}`)
+      return Response.json(encodePayload({ result }).t)
+    },
+  }
+  const directory = mkdtempSync(join(tmpdir(), 'kovo-run-link-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const { local, origin } = await listenOnFreePort(port => createKovoLocalServer({ app, directory, port }))
+  t.after(() => {
+    local.server.closeAllConnections()
+    local.server.close()
+  })
+  const h = harness(t)
+  const at = ['--url', origin, '--token', local.token, '--no-save', '--json']
+  const login = id => h.cli(['login', '--run', id, ...at], { request: httpRequest })
+
+  const told = await login(run)
+  assert.equal(told.code, 0, told.stdout)
+  const { url, expiresAt } = told.data.dashboardLink
+  assert.ok(Date.parse(expiresAt) > Date.now())
+  assert.ok(told.data.message.includes(url))
+  assert.deepEqual([...new Set(told.stdout.match(new RegExp(`${origin}[^\\s"]*`, 'g')))], [url], 'no second address')
+  assert.equal((await login(old)).code, 0, 'an older run than the newest ones')
+
+  const missing = await login(unknown)
+  assert.equal(missing.envelope.status, 'error')
+  assert.ok(missing.data.message.includes(`${run} (complete, app-a)`), missing.data.message)
+  assert.equal(missing.envelope.remediation[0].command, 'kovo runs list --json')
+  assert.doesNotMatch(missing.stdout, /bootstrap=/)
+
+  const open = (address, headers = {}) => fetch(address, { headers, redirect: 'manual' })
+  const page = `/runs/${run}`
+  const first = await open(url)
+  assert.deepEqual([first.status, first.headers.get('location')], [303, page])
+  const cookie = first.headers.get('set-cookie').split(';')[0]
+  assert.equal(await (await open(origin + page, { cookie })).text(), `page ${page}`)
+
+  // More often than wrong tokens may be tried: a browser that is signed in tries none.
+  for (let time = 0; time < 25; time++) {
+    const again = await open(url, { cookie })
+    assert.deepEqual([again.status, again.headers.get('location')], [303, page])
+    assert.equal(again.headers.get('set-cookie'), null)
+  }
+
+  for (const address of [url, origin + page]) {
+    const signedOut = await open(address)
+    assert.equal(signedOut.status, 401)
+    assert.ok((await signedOut.text()).includes(`<pre>kovo login --run ${run}</pre>`))
+  }
+
+  // Opened from a chat in the browser, which sends no cookie along: Kovo's own page asks again, for a run or the start page only.
+  const elsewhere = { 'sec-fetch-site': 'cross-site' }
+  const hop = async path => (await open(`${origin}${path}bootstrap=${'0'.repeat(64)}`, elsewhere)).text()
+  assert.ok((await hop(`${page}?x=1&`)).includes(`content="0;url=${origin}${page}"`))
+  assert.ok((await hop('/?')).includes(`content="0;url=${origin}/"`))
+  assert.doesNotMatch(await hop('/settings?'), /http-equiv="refresh"/)
 })

@@ -422,6 +422,13 @@ export async function listWorkspace(ctx, conn) {
   }
 }
 
+/** Every run of the workspace, newest first, not only the newest ones. @param {any[]} recentRuns of its `workspaceData` */
+export async function everyRun(ctx, conn, recentRuns) {
+  if (recentRuns.length === 0) return []
+  const shell = await rpcCall(ctx, conn, 'runShellData', { runId: recentRuns[0].id })
+  return Array.isArray(shell?.runs) && shell.runs.length > 0 ? shell.runs : recentRuns
+}
+
 /**
  * The server's plain title and steps for each finding of a run, or for the one named. `not_given`: an older server, or one that
  * cannot read them now; the finding itself is still good, so a caller goes on without them and says why.
