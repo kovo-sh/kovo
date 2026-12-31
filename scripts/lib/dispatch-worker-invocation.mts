@@ -9,6 +9,7 @@
  */
 import { existsSync } from 'node:fs'
 import { WORKER_GUARD_ENV } from './claude-hooks.mts'
+import { ATTACHMENTS_DIR_ENV } from './dispatch-attachments.mts'
 import { CYBER_SHADOWING_ENV } from './dispatch-cyber-env.mts'
 import { resolveGateBaseEnv } from './dispatch-gate-base.mts'
 import { HEADLESS_CLAUDE_ARGS, HEADLESS_CLAUDE_ENV } from './dispatch-headless-claude.mts'
@@ -151,13 +152,16 @@ export function buildClaudeInvocation({
 }): WorkerInvocation {
   assertChoice('--mode', mode, MODES)
   assertChoice('--effort', effort, CLAUDE_EFFORT_LEVELS)
+  // The shipped attachments lie outside the worktree, where a `--safe-mode` worker is refused every read.
+  const attachments = baseEnv[ATTACHMENTS_DIR_ENV]?.trim()
+  const safeMode = ['--safe-mode', ...(attachments ? ['--add-dir', attachments] : [])]
   const modeArgs =
     mode === OPS_MODE
       ? opsClaudeModeArgs()
       : mode === 'research'
-        ? ['--safe-mode', '--tools', RESEARCH_TOOLS]
+        ? [...safeMode, '--tools', RESEARCH_TOOLS]
         : READ_ONLY_MODES.includes(mode)
-          ? ['--safe-mode', '--tools', REVIEW_TOOLS]
+          ? [...safeMode, '--tools', REVIEW_TOOLS]
           : ['--permission-mode', 'bypassPermissions']
   const args = [
     '-p',
