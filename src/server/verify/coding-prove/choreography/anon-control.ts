@@ -51,6 +51,7 @@ import {
 } from './control-arm-builders.ts'
 import {
   madeUpTwinLaneOf,
+  madeUpTwinPageOf,
   noteUnobservedTwin,
   SESSION_ENDED,
   type MadeUpTwinLane,
@@ -379,7 +380,8 @@ async function sendMadeUpTwin(
   const answers = (e: RecordedRoundExchange): boolean =>
     (isMadeUpTwin(e) && isSettledStatus(e.status)) || is2xx(e)
   if (calls.length === 0 || calls.some(answers)) return
-  const unobserved = (reason: string): void => noteUnobservedTwin(core, state, probe, reason)
+  const unobserved = (reason: string): void =>
+    noteUnobservedTwin(core, state, probe, { kind: 'no_response', reason })
   const lane = madeUpTwinLaneOf(core, probe)
   if (lane === null) return unobserved(SESSION_ENDED)
   const url = `${probe.origin}${probe.pathAndQuery}`
@@ -398,9 +400,12 @@ async function sendMadeUpTwin(
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === twin.exchangeId ? { ...e, [MADE_UP_TWIN]: true } : e,
   )
-  if (!isSettledStatus(twin.status)) return unobserved(`http_${twin.status}`)
+  const { status, exchangeId } = twin
+  if (!isSettledStatus(status))
+    return noteUnobservedTwin(core, state, probe, { kind: 'http_status', status })
   const isPublic = is2xx(twin) && planted.some(value => responseShows(twin, value))
-  madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId: twin.exchangeId, isPublic })
+  const page = madeUpTwinPageOf(probe)
+  madeUpTwins.set(probe.exchangeId, { kind: 'settled', page, exchangeId, isPublic })
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
 }
 
@@ -564,7 +569,7 @@ async function sendAbsentObjectControls(
       ? madeUpTwinLaneOf(core, probe)
       : 'absent'
     if (lane === null) {
-      noteUnobservedTwin(core, state, probe, SESSION_ENDED)
+      noteUnobservedTwin(core, state, probe, { kind: 'no_response', reason: SESSION_ENDED })
       continue
     }
     const ask = (id: string): Promise<RecordedRoundExchange | null> =>

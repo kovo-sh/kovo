@@ -5,7 +5,7 @@
  * (exchanges, events, endpoints, facts, coverage entries, open proof gaps, OOB subscriptions).
  * Gaps are NEVER fabricated or hidden: if authentication failed, the broker throttled or opened a circuit,
  * prod_readonly refused mutations, OOB was unreachable, preconditions emptied a class queue,
- * hosts were skipped/quarantined, or discovered `(method, route, class)`
+ * a proof left a page unjudged, hosts were skipped/quarantined, or discovered `(method, route, class)`
  * tuples went untested, the report states it plainly with exchange/event counts.
  */
 import {
@@ -18,6 +18,7 @@ import { routePatternForPath } from '../../../core/scope/policy.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../../protocol/operation-key.ts'
 import { erasedRoute, kernelRoute, matchesTemplate } from '../../../core/url/route-shape.ts'
 import { createGapBuckets, formatRouteLabel, normalizeMethodAndRoute } from './coverage-gaps-capped.ts'
+import { notJudgedGaps } from './coverage-gaps-not-judged.ts'
 import { exchangeOperationId, operationRoutePattern } from './coverage-gaps-operation.ts'
 import type { Store } from '../../../store.ts'
 import type { RunCoverageTelemetry } from '../../../storage/repos/run-telemetry-rows.ts'
@@ -30,6 +31,7 @@ export const coverageGapKinds = [
   'uncovered_routes',
   'precondition_unmet',
   'host_skipped',
+  'not_judged',
 ] as const
 export type CoverageGapKind = typeof coverageGapKinds[number]
 
@@ -85,6 +87,22 @@ function gapEventBucketOf(kind: string): GapEventBucket | null {
     default:
       return null
   }
+}
+
+/** How many gaps of each kind `gaps` holds. */
+export function countGapsByKind(gaps: readonly CoverageGapEntry[]): Record<CoverageGapKind, number> {
+  const counts: Record<CoverageGapKind, number> = {
+    auth_failed: 0,
+    waf_blocked: 0,
+    prod_readonly_skipped: 0,
+    oob_unreachable: 0,
+    uncovered_routes: 0,
+    precondition_unmet: 0,
+    host_skipped: 0,
+    not_judged: 0,
+  }
+  for (const gap of gaps) counts[gap.kind] += 1
+  return counts
 }
 
 /** Origin label of a gap that belongs to the whole run (sign-in, session, relay), not to one target origin. */
@@ -218,7 +236,10 @@ export function buildCoverageGapReport(
   gaps.push(...hostSkipped.emit('host_skipped', (b, extra) =>
     `Host quarantined (${b.count} event(s))${extra}.`))
 
-  // 7. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
+  // 7. not_judged: pages whose claim a proof left open, since the host's read with made-up credentials got no usable answer.
+  gaps.push(...notJudgedGaps(runEvents, eventOrigin, policy))
+
+  // 8. uncovered_routes: keyed per (origin, method, route, class) — never marks a route covered
   //    across HTTP methods or untested sink classes after a single unrelated exchange.
   //    Templated routes (`/orgs/{orgId}/items/:itemId`) join concrete exchanges (`/orgs/42/items/99`) through
   //    `matchesTemplate` over each (origin, method, protocol opId)'s distinct kernel-view exchange paths.
@@ -371,23 +392,11 @@ export function buildCoverageGapReport(
     })
   }
 
-  const countsByKind: Record<CoverageGapKind, number> = {
-    auth_failed: 0,
-    waf_blocked: 0,
-    prod_readonly_skipped: 0,
-    oob_unreachable: 0,
-    uncovered_routes: 0,
-    precondition_unmet: 0,
-    host_skipped: 0,
-  }
-  for (const gap of gaps) {
-    countsByKind[gap.kind] += 1
-  }
-
+  const countsByKind = countGapsByKind(gaps)
   const totalGaps = gaps.length
   const activeKinds = coverageGapKinds.filter(k => countsByKind[k] > 0)
   const honestSummary = totalGaps === 0
-    ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, or untested discovered routes) were recorded in run telemetry.'
+    ? 'No operational coverage gaps (auth failures, WAF blocks, read-only skips, OOB unreachability, unmet preconditions, skipped hosts, pages not judged, or untested discovered routes) were recorded in run telemetry.'
     : `Recorded ${totalGaps} operational coverage gap(s) across ${activeKinds.map(k => `${k}=${countsByKind[k]}`).join(', ')}. Absent findings in these areas must not be interpreted as clean passes.`
 
   return {
