@@ -2,7 +2,7 @@
  * The operations of the run's surface with a proof family still open, as one raw read of the ledger's records. Only a
  * confirmation, a refutation or, for access control, an effect sealed for the policy review settles (`isSettling`), and
  * only what its {@link SettledClaim} covers: a rejected header proof leaves access control open, and so does a round as one
- * persona while another one served `2xx` there has had none.
+ * persona while another one served `2xx` there has had none, or on one of several served ids sent together.
  * Nothing is ranked, clipped or gated (Harness Law 3), and no path is guessed: a source route is listed under its mounted
  * spellings, one row each, only on mounts the app named or its handler file's own routes show (`mountedSpellingsOf`).
  * An operation is `(method, path template, wireObservedServedIdParams)`: requests that sent served object ids in different
@@ -33,7 +33,7 @@ import {
   type ProvedParam,
   type UnsentParams,
 } from './param-frontier.ts'
-import type { DeclaredParam, ParamName } from '../../protocol/param-name.ts'
+import { type DeclaredParam, type ParamName, schemaParamNameOf } from '../../protocol/param-name.ts'
 import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
@@ -56,7 +56,8 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | Issuan
  * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
  *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
- * - `object`: who may reach the served object, for the persona the probe was sent as.
+ * - `object`: who may reach the served object its round `addressed`, for the persona the probe was sent as. A request that
+ *   sent several served ids is judged for that persona once each has a verdict of its own ({@link isAccessJudged}).
  */
 export type SettledClaim =
   | {
@@ -64,7 +65,12 @@ export type SettledClaim =
       readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
     }
   | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probed: ProbedInput }
-  | { readonly scope: 'object'; readonly family: 'authz'; readonly persona: string }
+  | {
+      readonly scope: 'object'
+      readonly family: 'authz'
+      readonly persona: string
+      readonly addressed: ProbedInput
+    }
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
@@ -140,9 +146,12 @@ export interface OpenOperationRow {
    * (`[]`: no owner attested).
    */
   readonly proberOwnerPairs: readonly ProberOwnerPair[]
-  /** What each persona answered `2xx` there, with no settled access-control probe of its own, was served. */
+  /** What each persona answered `2xx` there, its access not yet judged on every served id sent there, was served. */
   readonly servedOwners: readonly ServedOwner[]
-  /** Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
+  /**
+   * Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement
+   * of its own on each served id.
+   */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
@@ -162,7 +171,7 @@ function settledClaimOf(
   family: ProofFamily,
   { persona, probedInput = { kind: 'unattributed' } }: SurfaceProof,
 ): SettledClaim {
-  if (family === 'authz') return { scope: 'object', family, persona }
+  if (family === 'authz') return { scope: 'object', family, persona, addressed: probedInput }
   if (family === 'input_execution') return { scope: 'input', family, probed: probedInput }
   return { scope: 'operation', family }
 }
@@ -228,8 +237,10 @@ function servedIdVariantsOf(
     return {
       wireObservedServedIdParams,
       ...own,
-      settled: settledCoverageOf(own, o?.identity.operation ?? null, tested =>
-        arityOf(elsewhere, tested),
+      settled: settledCoverageOf(
+        { ...own, wireObservedServedIdParams },
+        o?.identity.operation ?? null,
+        tested => arityOf(elsewhere, tested),
       ),
     }
   })
@@ -250,7 +261,7 @@ export function testedInputsOf(o: SurfaceOperationRecord): readonly ParamName[] 
 
 /** What this run's verdicts settled on one operation. */
 interface SettledCoverage {
-  /** Who was answered `2xx` there and sent no access-control probe that settled, first-seen order. */
+  /** Who was answered `2xx` there and has no access-control verdict on every served id sent there, first-seen order. */
   readonly unjudgedPersonas: readonly string[]
   /** {@link OpenOperationRow.outstandingProofFamilies}. */
   readonly outstanding: readonly AskedProofFamily[]
@@ -299,9 +310,45 @@ function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolea
   return left.observed + pathIds <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
+/** The served-id parameter `param` is, as the row spells it: a GraphQL argument is read off the variable of its own name. */
+const servedNameOf = ({ plane, name }: ParamName): string | null => {
+  switch (plane) {
+    case 'query':
+    case 'body':
+      return name
+    case 'graphql_arg':
+      return `variables.${name}`
+    case 'header':
+    case 'cookie':
+      return null
+    default:
+      return assertNever(plane, 'ParamPlane')
+  }
+}
+
+/**
+ * Whether one persona's settling verdicts (`addressed`: what each tested) judge its access to every object a request with
+ * `servedIdParams` names. A refusal says nothing of the ids sent beside the one it was drawn by, so each needs a verdict
+ * that varied it and no other served id. Verdicts that name none of them may all have tested the same one: however many
+ * settled, they cover a single id, and only where it is the last one left.
+ */
+function isAccessJudged(
+  servedIdParams: readonly string[],
+  addressed: readonly ProbedInput[],
+): boolean {
+  if (addressed.length === 0) return false
+  const left = new Set(servedIdParams.map(schemaParamNameOf))
+  const varied = addressed.map(a => {
+    const names = a.kind === 'params' ? a.params.map(servedNameOf) : []
+    return new Set(names.flatMap(name => (name !== null && left.has(name) ? [name] : [])))
+  })
+  for (const ids of varied) if (ids.size === 1) for (const id of ids) left.delete(id)
+  return left.size <= (varied.some(ids => ids.size === 0) ? 1 : 0)
+}
+
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
-  o: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>,
+  o: Omit<ServedIdVariant, 'settled'>,
   operation: SurfaceOperation | null,
   arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
@@ -317,24 +364,37 @@ function settledCoverageOf(
   const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
   const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
   const isInputClosed = closesInputs(probes, arity)
-  const closed = new Set(
-    claims.filter(c => c.scope !== 'input' || isInputClosed).map(c => c.family),
+  const accessClaims = Map.groupBy(
+    claims.flatMap(c => (c.scope === 'object' ? [c] : [])),
+    c => canonicalPersonaId(c.persona),
   )
-  const judged = new Set(
-    claims.flatMap(c => (c.scope === 'object' ? [canonicalPersonaId(c.persona)] : [])),
-  )
+  const isJudged = (persona: string): boolean =>
+    isAccessJudged(
+      o.wireObservedServedIdParams,
+      (accessClaims.get(canonicalPersonaId(persona)) ?? []).map(c => c.addressed),
+    )
+  const isClosedBy = (c: SettledClaim): boolean => {
+    switch (c.scope) {
+      case 'operation':
+        return true
+      case 'input':
+        return isInputClosed
+      case 'object':
+        return isJudged(c.persona)
+      default:
+        return assertNever(c, 'SettledClaim')
+    }
+  }
+  const closed = new Set(claims.filter(isClosedBy).map(c => c.family))
   const tried = new Set(
     o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(p => proofFamiliesOf(p.oracle)),
   )
   const served = o.answers.filter(isServedAnswer)
-  const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
-    p => !judged.has(canonicalPersonaId(p)),
-  )
+  const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(p => !isJudged(p))
   // A write answered by Post/Redirect/Get reached its persona too, and a redirect that issued a cookie handed it one: each
   // owes the same verdict as an answer of `2xx`.
   const isAccessOwed =
-    operation !== null &&
-    o.answers.some(a => hasActed(a, operation) && !judged.has(canonicalPersonaId(a.persona)))
+    operation !== null && o.answers.some(a => hasActed(a, operation) && !isJudged(a.persona))
   const outstanding = askedProofFamiliesOf({ answers: o.answers, operation }).filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
