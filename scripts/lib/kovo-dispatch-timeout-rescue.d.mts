@@ -4,6 +4,7 @@ export declare const AUTO_RESUME_TIMEOUT_KEY: 'autoResumeTimeout'
 export declare const HANDOFF_POSTCOMMIT_STATUS: 'handoff-postcommit'
 export declare const REMOTE_CMD_PID_LINE: string
 export declare const REMOTE_SIGNAL_PID_WAIT_MS: number
+export declare const REMOTE_RESCUE_GRACE_MS: number
 export declare function buildRemoteCmdSignalScript(remoteTmp: string): string
 export declare const createRemoteRescue: RemoteRescueKit['create']
 export declare const remoteJobExitCode: RemoteRescueKit['exitCode']

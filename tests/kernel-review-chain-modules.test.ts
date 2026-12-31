@@ -96,6 +96,7 @@ function chain(t: TestContext, sessions: Session[] = []) {
     attestedHead: head,
     reviewedSession: null,
     memoPass: { pass: 'full' } as const,
+    settleChecks: () => null,
   }
   const job = { stream: 'feat', branch: BRANCH, localWorktree: repo }
   return { repo, env, git, commit, head, ran, lines, deps, job }
@@ -358,4 +359,20 @@ test('session: a Neon fix-up without a node fails as unavailable, never as anoth
   const got = runReviewerSession(c.job, 'fix', 'kovo-x-', c.deps, at)
   assert.equal(got.kind === 'unavailable' && got.cause, 'no_qualified_node')
   assert.equal(c.ran.length, 0)
+})
+
+test('author revision: the repair waits for a node as the coding job it is', t => {
+  const c = neonChain(t, [], [])
+  const picked: string[] = []
+  const pool = c.deps.spawnSync
+  c.deps.spawnSync = ((cmd: string, args: string[], opts: object) => {
+    if (args[1] === 'pick') picked.push(args[args.indexOf('--job') + 1]!)
+    return pool(cmd, args, opts as never)
+  }) as unknown as typeof spawnSync
+  runAuthorRevision(c.job, 'fix it', c.deps, null, c.head)
+  assert.deepEqual(picked, ['coding-worker'])
+  const { argv } = c.ran[0]!
+  assert.equal(argv[argv.indexOf('--job-kind') + 1], 'coding-worker')
+  assert.match(c.log(), /POST_JOB_PLACEMENT job=feat kind=coding-worker host=w9/)
+  assert.match(c.log(), /KERNEL_REVIEW_STEP job=feat step=repair ms=/)
 })

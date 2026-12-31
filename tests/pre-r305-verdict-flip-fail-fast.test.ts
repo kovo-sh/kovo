@@ -83,9 +83,9 @@ test('a pre-R3-05 verdict-flip failure short-circuits before the review and the 
   const out = await runKernelReviewOverlap(
     { stream: 'kernel-fix', branch: 'agents/kernel-fix' },
     {
-      runReview: () => {
+      startReview: () => {
         started.push('review')
-        return { ok: true }
+        return { done: Promise.resolve({ ok: true }), cancel: async () => {} }
       },
       startPreEnqueue: () => {
         started.push('pre-enqueue')
@@ -97,6 +97,7 @@ test('a pre-R3-05 verdict-flip failure short-circuits before the review and the 
       reviewFailureDetail: 'kernel review failed',
       git: () => ({ code: 0, stdout: head, stderr: '' }),
       repoRoot: ROOT,
+      env: process.env,
       say: line => void lines.push(line),
     },
   )
