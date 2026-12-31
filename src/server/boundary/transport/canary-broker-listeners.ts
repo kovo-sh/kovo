@@ -4,12 +4,22 @@
  * start-up stays in the `canary-broker.ts` facade.
  */
 import type { Socket as DgramSocket } from 'node:dgram'
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
 import { randomBytes } from 'node:crypto'
 import { ListenerDropLedger, type ListenerDrop } from './canary-broker-listener-drops.ts'
 import { writeStaticCanaryResponse } from './canary-broker-static-response.ts'
-import { listenCanaryServer } from './canary-broker-listener-bind.ts'
+import {
+  type BoundCallbackListener,
+  type BoundDnsListener,
+  type CallbackServer,
+  closeListener,
+  type InternalListener,
+  listenCanaryServer,
+  type PublicBase,
+  UNBOUND,
+  type Unbound,
+} from './canary-broker-listener-bind.ts'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { CallbackBodyCapture, registerServedPlanSource } from './canary-broker-egress-capture.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
@@ -66,7 +76,6 @@ import type {
   CanaryListenerInfo,
   CanaryRelay,
   InternalSentinelPort,
-  InternalSentinelUnavailableReason,
   MintedCanary,
 } from './canary-broker-types.ts'
 
@@ -89,8 +98,6 @@ interface CanaryRedirectReply {
 type CallbackListenerRole = 'external' | 'internal'
 /** Wire transport of an HTTP callback listener (stamped on every hit and receipt it records). */
 type CallbackListenerProtocol = 'http' | 'https'
-/** A bound HTTP(S) callback listener. */
-type CallbackServer = Server | HttpsServer
 
 /**
  * IPv4 address class: `true` loopback / RFC1918 / link-local, `null` for non-unicast-public space whose reachability
@@ -152,23 +159,15 @@ export function toReadbackJsonUrl(readbackUrl: string): string {
 export abstract class CanaryBrokerListenerBase {
   protected abstract readonly now: () => number
   protected abstract readonly oobRelayInstance: CanaryRelay
-  protected server: Server | undefined
-  protected dnsSocket: DgramSocket | undefined
-  protected boundHost: string | null = null
-  protected boundPort: number | null = null
-  protected dnsBoundHost: string | null = null
-  protected dnsBoundPort: number | null = null
-  protected localBaseUrl: string | null = null
-  protected publicBaseUrl: string | null = null
-  /** Separate internal metadata listener; while bound (or a public base exists) the external one 404s `/i/`. */
-  protected imdsServer: Server | undefined
-  protected imdsBoundPort: number | null = null
-  protected imdsLocalBaseUrl: string | null = null
+  /** External callback listener. */
+  protected http: Unbound | BoundCallbackListener = UNBOUND
+  /** External TLS callback listener (same routes as `http`, `https` hits); unused under a public base. */
+  private https: Unbound | BoundCallbackListener = UNBOUND
+  protected dns: Unbound | BoundDnsListener = UNBOUND
+  /** Separate internal metadata listener; the external one always 404s `/i/`. */
+  protected internal: InternalListener = { phase: 'unbound', tls: null, refusal: null }
+  protected publicBase: PublicBase = { phase: 'absent' }
   private internalHttpRequests = 0
-  /** Topology that bound the internal listener (null while unbound). */
-  protected internalSentinelSource: CanaryInternalSentinelSource | null = null
-  /** The last co-bind refusal (a wildcard / non-private OS address beside a public base), reported while unbound. */
-  protected internalSentinelRefusal: InternalSentinelUnavailableReason | null = null
   /** Operator-configured internal metadata base (`KOVO_OOB_IMDS_BASE_URL`); validated on every use. */
   protected configuredImdsBaseUrl: string | null = null
   protected dnsDomain!: string
@@ -182,12 +181,6 @@ export abstract class CanaryBrokerListenerBase {
   protected readonly imdsTargets = new Map<string, CanaryImdsTarget>()
   /** Persistent post-listen `error` sink: accept/recv faults are counted + logged, never uncaught. */
   protected readonly listenerErrors = new CanaryListenerErrorSink()
-  /** External TLS callback listener (same routes as `server`, `https` hits); unused under a public base. */
-  protected httpsServer: CallbackServer | undefined
-  protected httpsLocalBaseUrl: string | null = null
-  /** Internal TLS listener (same internal routes as `imdsServer`, `https` receipts). */
-  protected internalHttpsServer: CallbackServer | undefined
-  protected internalHttpsLocalBaseUrl: string | null = null
   /** Internal TCP sentinel ports (one private port per sentinel); closed with their plan or the internal listener. */
   protected readonly tcpSentinels = new TcpSentinelPorts({
     plan: token => this.responsePlans.get(token),
@@ -197,6 +190,19 @@ export abstract class CanaryBrokerListenerBase {
     attachErrors: server => this.listenerErrors.attach(server, 'imds'),
   })
   private tls: CanaryTlsCredentials | null = null
+  protected get server(): CallbackServer | undefined {
+    return this.http.phase === 'bound' ? this.http.server : undefined
+  }
+  protected get dnsSocket(): DgramSocket | undefined {
+    return this.dns.phase === 'bound' ? this.dns.socket : undefined
+  }
+  protected get localBaseUrl(): string | null {
+    return this.http.phase === 'bound' ? this.http.baseUrl : null
+  }
+  protected get publicBaseUrl(): string | null {
+    return this.publicBase.phase === 'resolved' ? this.publicBase.url : null
+  }
+
   /** Every listener receipt the broker dropped (throttled ingress, per-token hit ceiling), by window. */
   protected readonly listenerDrops = new ListenerDropLedger()
   /** Dropped listener receipts overlapping `[openMs, closeMs]`: a silence check over that watch fails closed. */
@@ -220,20 +226,19 @@ export abstract class CanaryBrokerListenerBase {
    * listener itself. `null` without a bound internal listener — the external callback listener never serves them.
    */
   imdsBaseUrl(): string | null {
-    if (!this.imdsServer) return null
-    return privateBaseUrl(this.configuredImdsBaseUrl ?? this.imdsLocalBaseUrl)
+    if (this.internal.phase === 'unbound') return null
+    return privateBaseUrl(this.configuredImdsBaseUrl ?? this.internal.plain.baseUrl)
   }
 
   /** External TLS callback base (`https://<host>:<port>`), else null (unbound, or a public base fronts the broker). */
   httpsBaseUrl(): string | null {
-    return this.httpsServer && !this.publicBaseUrl ? this.httpsLocalBaseUrl : null
+    return this.https.phase === 'bound' && !this.publicBaseUrl ? this.https.baseUrl : null
   }
 
   /** Private internal TLS base the internal sentinel routes are also served under, else null. */
   internalHttpsBaseUrl(): string | null {
-    return this.imdsServer && this.internalHttpsServer
-      ? privateBaseUrl(this.internalHttpsLocalBaseUrl)
-      : null
+    const { phase, tls } = this.internal
+    return phase === 'bound' && tls ? privateBaseUrl(tls.baseUrl) : null
   }
 
   /** The broker's in-process ephemeral TLS credentials (one self-signed key pair per broker). */
@@ -377,7 +382,8 @@ export abstract class CanaryBrokerListenerBase {
 
   /** Hand `token` the armed private TCP sentinel port: `tcp://<internal host>:<port>`, or null (fail closed). */
   protected bindTcpSentinel(token: string): string | null {
-    const base = this.imdsServer ? privateBaseUrl(this.imdsLocalBaseUrl) : null
+    const { internal } = this
+    const base = internal.phase === 'bound' ? privateBaseUrl(internal.plain.baseUrl) : null
     const port = base ? this.tcpSentinels.take(token) : null
     return base && port !== null ? `tcp://${new URL(base).hostname}:${port}` : null
   }
@@ -440,40 +446,43 @@ export abstract class CanaryBrokerListenerBase {
    */
   addressClass(): CanaryAddressClass {
     return {
-      externalIsPrivate: isCoBoundInternalSource(this.internalSentinelSource)
-        ? null
-        : baseIsPrivate(this.effectiveBaseUrl()),
+      externalIsPrivate:
+        this.internal.phase === 'bound' && isCoBoundInternalSource(this.internal.source)
+          ? null
+          : baseIsPrivate(this.effectiveBaseUrl()),
       internalIsPrivate: baseIsPrivate(this.imdsBaseUrl()),
     }
   }
 
   /** The socket-verified internal sentinel: the internal listener's live OS-bound address, never a configured name. */
   internalSentinelPort(): InternalSentinelPort {
-    const addr = this.imdsServer?.address()
+    const { internal } = this
+    const addr = internal.phase === 'bound' ? internal.plain.server.address() : null
     return internalSentinelPortOf({
       address: addr && typeof addr !== 'string' ? addr.address : null,
-      source: this.internalSentinelSource,
-      refusal: this.internalSentinelRefusal,
+      source: internal.phase === 'bound' ? internal.source : null,
+      refusal: internal.refusal,
       tls: this.internalHttpsBaseUrl() !== null,
       basePrivate: this.imdsBaseUrl() !== null,
     })
   }
 
   listenerInfo(): CanaryListenerInfo {
+    const { http, dns, internal } = this
     return {
       ...this.addressClass(),
-      running: Boolean(this.server),
-      host: this.boundHost,
-      port: this.boundPort,
+      running: http.phase === 'bound',
+      host: http.phase === 'bound' ? http.address : null,
+      port: http.phase === 'bound' ? http.port : null,
       localBaseUrl: this.localBaseUrl,
       publicBaseUrl: this.publicBaseUrl,
       effectiveBaseUrl: this.effectiveBaseUrl(),
       dnsDomain: this.dnsDomain,
-      dnsRunning: Boolean(this.dnsSocket),
-      dnsHost: this.dnsBoundHost,
-      dnsPort: this.dnsBoundPort,
-      imdsRunning: Boolean(this.imdsServer),
-      imdsPort: this.imdsBoundPort,
+      dnsRunning: dns.phase === 'bound',
+      dnsHost: dns.phase === 'bound' ? dns.address : null,
+      dnsPort: dns.phase === 'bound' ? dns.port : null,
+      imdsRunning: internal.phase === 'bound',
+      imdsPort: internal.phase === 'bound' ? internal.plain.port : null,
       imdsBaseUrl: this.imdsBaseUrl(),
       internalHttpRequests: this.internalHttpRequests,
       internalSentinel: this.internalSentinelPort(),
@@ -488,12 +497,7 @@ export abstract class CanaryBrokerListenerBase {
     advertiseHost: string,
     kind: 'http' | 'imds' | 'https',
     tls: CanaryTlsCredentials | null = null,
-  ): Promise<{
-    server: CallbackServer
-    address: string
-    port: number
-    baseUrl: string
-  }> {
+  ): Promise<BoundCallbackListener> {
     const create = (): CallbackServer => {
       const server = tls ? createHttpsServer(tls, handler) : createServer(handler)
       return server
@@ -508,7 +512,7 @@ export abstract class CanaryBrokerListenerBase {
     }
     const urlHost = formatHostForUrl(canaryUrlHost(addr.address, advertiseHost))
     const baseUrl = `${tls ? 'https' : 'http'}://${urlHost}:${addr.port}`
-    return { server, address: addr.address, port: addr.port, baseUrl }
+    return { phase: 'bound', server, address: addr.address, port: addr.port, baseUrl }
   }
 
   /**
@@ -529,7 +533,7 @@ export abstract class CanaryBrokerListenerBase {
     options: CanaryImdsListenerOptions,
     source: CanaryInternalSentinelSource,
   ): Promise<InternalSentinelPort> {
-    if (this.imdsServer) return this.internalSentinelPort()
+    if (this.internal.phase === 'bound') return this.internalSentinelPort()
     const { host, advertiseHost } = canaryListenerHosts(options)
     const bound = await this.bindCanaryHttpServer(
       this.callbackHandler(host, 'internal'),
@@ -544,19 +548,21 @@ export abstract class CanaryBrokerListenerBase {
     if (isCoBoundInternalSource(source) && (verified.kind === 'rejected' || !advertisedPrivate)) {
       // Co-binds beside a public base are opportunistic: refuse (reported, never thrown) so the external start holds.
       await closeBound()
-      this.internalSentinelRefusal =
-        verified.kind === 'rejected' ? verified.reason : 'internal_base_not_private'
+      const refusal = verified.kind === 'rejected' ? verified.reason : 'internal_base_not_private'
+      this.internal = { ...this.internal, refusal }
       return this.internalSentinelPort()
     }
     if (!advertisedPrivate) {
       await closeBound()
       throw new Error('Internal metadata listener must advertise a private or internal host.')
     }
-    this.internalSentinelSource = source
-    this.internalSentinelRefusal = null
-    this.imdsServer = bound.server as Server
-    this.imdsBoundPort = bound.port
-    this.imdsLocalBaseUrl = bound.baseUrl
+    this.internal = {
+      phase: 'bound',
+      plain: bound,
+      source,
+      tls: this.internal.tls,
+      refusal: null,
+    }
     const tls = await this.bindCanaryHttpServer(
       this.callbackHandler(host, 'internal', 'https'),
       bound.address,
@@ -565,20 +571,17 @@ export abstract class CanaryBrokerListenerBase {
       'https',
       this.tlsCredentials(),
     )
-    this.internalHttpsServer = tls.server
-    this.internalHttpsLocalBaseUrl = tls.baseUrl
+    this.internal = { ...this.internal, tls }
     await this.tcpSentinels.open(bound.address, bound.server.headersTimeout)
     return this.internalSentinelPort()
   }
 
   /** Bind the external TLS callback listener beside the plain one (same host, own ephemeral port). */
   protected async startTlsCallbackListener(host: string, advertiseHost: string): Promise<void> {
-    if (this.httpsServer) return
+    if (this.https.phase === 'bound') return
     const handler = this.callbackHandler(host, 'external', 'https')
     const tls = this.tlsCredentials()
-    const bound = await this.bindCanaryHttpServer(handler, host, 0, advertiseHost, 'https', tls)
-    this.httpsServer = bound.server
-    this.httpsLocalBaseUrl = bound.baseUrl
+    this.https = await this.bindCanaryHttpServer(handler, host, 0, advertiseHost, 'https', tls)
   }
 
   /** Shared UDP/TCP DNS query handler: records token hits and consults the provider hook. */
@@ -634,9 +637,7 @@ export abstract class CanaryBrokerListenerBase {
 
   async stopDnsListener(): Promise<void> {
     const sock = this.dnsSocket
-    this.dnsSocket = undefined
-    this.dnsBoundHost = null
-    this.dnsBoundPort = null
+    this.dns = UNBOUND
     if (!sock) return
     await new Promise<void>(resolve => {
       try {
@@ -745,45 +746,34 @@ export abstract class CanaryBrokerListenerBase {
   }
 
   async stopImdsListener(): Promise<void> {
-    const internal = [this.internalHttpsServer, this.imdsServer]
-    this.imdsServer = undefined
-    this.imdsBoundPort = null
-    this.imdsLocalBaseUrl = null
-    this.internalSentinelSource = null
+    const { internal } = this
+    this.internal = { phase: 'unbound', tls: null, refusal: internal.refusal }
     this.tcpSentinels.closeAll()
-    this.internalHttpsServer = undefined
-    this.internalHttpsLocalBaseUrl = null
-    for (const server of internal) {
-      if (!server) continue
-      server.closeAllConnections()
-      await new Promise<void>(resolve => server.close(() => resolve()))
-    }
+    if (internal.tls) await closeListener(internal.tls)
+    if (internal.phase === 'bound') await closeListener(internal.plain)
   }
 
   async stopListener(): Promise<void> {
     await this.stopImdsListener()
     await this.stopDnsListener()
-    const https = this.httpsServer
-    this.httpsServer = undefined
-    this.httpsLocalBaseUrl = null
-    if (https) {
-      https.closeAllConnections()
-      await new Promise<void>(resolve => https.close(() => resolve()))
-    }
-    const srv = this.server
-    this.server = undefined
-    this.boundHost = null
-    this.boundPort = null
-    this.localBaseUrl = null
-    if (!srv) return
-    srv.closeAllConnections?.()
-    await new Promise<void>(resolve => srv.close(() => resolve()))
+    const { https } = this
+    this.https = UNBOUND
+    if (https.phase === 'bound') await closeListener(https)
+    const { http } = this
+    this.http = UNBOUND
+    if (http.phase === 'bound') await closeListener(http)
   }
 
   /** Backwards-compatible alias for stopListener(). */
   async stop(): Promise<void> {
     await this.stopListener()
-    this.publicBaseUrl = null
+    const base = this.publicBase
+    // A static base is dropped; a template stays configured and waits for the next port.
+    if (base.phase === 'resolved')
+      this.publicBase =
+        base.configured === base.url
+          ? { phase: 'absent' }
+          : { phase: 'waiting', configured: base.configured }
     this.configuredImdsBaseUrl = null
   }
 }
