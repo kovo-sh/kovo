@@ -224,34 +224,25 @@ interface CustodyHop {
   readonly wireAuthCustody: SealedWireAuthCustody
 }
 /**
- * Whether `last` rides the session `first` rode, renewed since: every bound cookie of `last` is the one `first` carried,
- * or was minted for it link by link by `Set-Cookie` transitions the transcript holds. The first link is `first`'s own
- * response or a later hop's; every hop past `first` is a renewed hop of the same persona, vault values, jar and cookie
- * slots, so a value renewed before the window, in another jar or at another path is never reached. `between`: the
- * exchanges sent after `first` completed and completed before `last` was sent, in completion order. The caller admits
- * only `2xx` hops: no other response renews a session.
+ * Whether `last` rides the session `first` rode, renewed directly by `first`'s own response: every bound cookie of
+ * `last` is the one `first` carried, or was minted for it by the sole `Set-Cookie` for that name on `first` (with no
+ * cookie cleared on `first`), in the same persona, vault values, jar, cookie slots and other wire atoms. An intervening
+ * hop between `first` and `last` that re-mints the session cookie (e.g. a step-up or scope-switch `GET`) is never
+ * bridged here. The caller admits only a `2xx` `first` strictly ordered before `last`.
  */
-export function renewedWithin(
-  first: CustodyHop,
-  between: readonly CustodyHop[],
-  last: CustodyHop,
-): boolean {
+export function renewedWithin(first: CustodyHop, last: CustodyHop): boolean {
   const from = sealedPersonaSession(first.wireAuthCustody),
     to = sealedPersonaSession(last.wireAuthCustody)
   if (!from || !to || to.renewedIn === null) return false
   if (from.session !== to.session || from.others !== to.others) return false
   if (from.renewedIn !== null && from.renewedIn !== to.renewedIn) return false
+  const sets = first.wireAuthCustody?.setCookieTransitions ?? []
+  if (sets.some(t => t.kind === 'cleared')) return false
   const key = (name: string, valueHmac: string) => JSON.stringify([name, valueHmac])
   const reached = new Set(from.bound.map(a => key(a.name, a.valueHmac)))
-  for (const hop of [first, ...between]) {
-    const s = sealedPersonaSession(hop.wireAuthCustody)
-    if (!s) continue
-    if (hop !== first && (s.session !== to.session || s.renewedIn !== to.renewedIn)) continue
-    const sets = hop.wireAuthCustody?.setCookieTransitions ?? []
-    for (const { name } of s.bound.filter(a => reached.has(key(a.name, a.valueHmac)))) {
-      const [only, ...more] = sets.filter(t => t.name === name)
-      if (only?.kind === 'minted' && more.length === 0) reached.add(key(name, only.valueHmac))
-    }
+  for (const { name } of from.bound) {
+    const [only, ...more] = sets.filter(t => t.name === name)
+    if (only?.kind === 'minted' && more.length === 0) reached.add(key(name, only.valueHmac))
   }
   return to.bound.every(a => reached.has(key(a.name, a.valueHmac)))
 }

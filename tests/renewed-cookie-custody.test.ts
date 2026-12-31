@@ -28,6 +28,7 @@ import {
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import {
+  renewedWithin,
   sealedPersonaSession,
   sealWireAuthCustody,
   sharesSealedLineage,
@@ -705,5 +706,45 @@ describe('the kernel reads a renewed session through one helper', () => {
     assert.equal(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root'))
     assert.notEqual(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root-2'))
     assert.notEqual(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root', 'peer_b'))
+  })
+  it('renewedWithin links only direct single-hop renewals with no cleared cookie', () => {
+    const hop = (
+      atom: string,
+      setCookieTransitions: HostWireAuthCustody['setCookieTransitions'] = [],
+    ) => ({
+      wireAuthCustody: renewedCustody({
+        wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: h(atom) }],
+        setCookieTransitions,
+        hostPersonaBinding: {
+          ...{ kind: 'renewed_persona', personaHandle: 'Member_A', jarId: h('hm-jar') },
+          ...{ atomHmacs: [h(atom)], rootHmacs: [h('hm-root')] },
+          cookieScopes: ['["sid","/","app-a.example"]'],
+        },
+      }),
+    })
+    assert.equal(
+      renewedWithin(
+        hop('hm-r1', [{ kind: 'minted', name: 'sid', valueHmac: h('hm-r2') }]),
+        hop('hm-r2'),
+      ),
+      true,
+    )
+    assert.equal(
+      renewedWithin(
+        hop('hm-r1', [
+          { kind: 'minted', name: 'sid', valueHmac: h('hm-r2') },
+          { kind: 'cleared', name: 'other' },
+        ]),
+        hop('hm-r2'),
+      ),
+      false,
+    )
+    assert.equal(
+      renewedWithin(
+        hop('hm-r1', [{ kind: 'minted', name: 'sid', valueHmac: h('hm-r2') }]),
+        hop('hm-r3'),
+      ),
+      false,
+    )
   })
 })
