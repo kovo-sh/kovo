@@ -146,12 +146,14 @@ export async function signInAs(
     html,
     answers = {},
     service = signsInAs(sub),
+    account = ADA,
     afterSignIn,
   }: {
     readonly sub: string
     readonly html: string
     readonly answers?: Answers
     readonly service?: Service
+    readonly account?: { readonly email: string; readonly password: string }
     readonly afterSignIn?: AfterSignIn
   },
 ) {
@@ -162,7 +164,7 @@ export async function signInAs(
     ...answers,
   })
   const kovo = kovoProject(t, asProjectLab(lab), app)
-  const ended: Ended = await kovo.signIn('ada', ADA, '/login', afterSignIn).then(
+  const ended: Ended = await kovo.signIn('ada', account, '/login', afterSignIn).then(
     ({ heldBack, session }) => ({
       ...{ kind: 'signed_in', heldBack },
       cookies: (session?.bundle?.cookies ?? []).map(({ name }) => name),

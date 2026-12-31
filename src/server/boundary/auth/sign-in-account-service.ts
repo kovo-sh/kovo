@@ -14,8 +14,9 @@
  * Each of the two may leave once, and neither uses up the other. A page that names its user in a side call and then hands over its
  * token signs in only because that side call does not take the place of the token. The token never waits for such a call.
  *
- * Both are the app's page's own (`SignInRequest.sentBy`), and neither has a secret beside it: not what Kovo typed, and without a token
- * none of the service's tokens either. An app may hand over the refresh token beside the ID token; alone it is no hand-off.
+ * Both are the app's page's own (`SignInRequest.sentBy`). Whoever sends the ID token has it already, so nothing is searched for beside
+ * it: an app may post the library's whole user object, with the refresh token in it. Without the ID token neither what Kovo typed nor
+ * any token of the service may stand in the request, and the refresh token alone is no hand-off.
  *
  * Nothing else of the page's writes, and a token goes nowhere but to the app and back to the service. Beside that, the lab's
  * Firestore: a page may read there at any time, and change data from the first token on until the sign-in is over.
@@ -187,14 +188,9 @@ export class AccountServiceTokens {
     const foreign = this.#foreignLine(request)
     if (foreign) return signedWith(foreign[0])
     if (request.sentBy !== 'app_page') return NOT_BY_ITS_PAGE
-    const [secrets, them] =
-      what === 'token'
-        ? [this.#typed, 'the password or a one-time code that Kovo had typed']
-        : [
-            [...this.#typed, ...this.given()],
-            'the password or a one-time code that Kovo had typed, or a token of the account',
-          ]
-    const found = secretsIn(request, secrets)
+    if (what === 'token') return null
+    const them = 'the password or a one-time code that Kovo had typed, or a token of the account'
+    const found = secretsIn(request, [...this.#typed, ...this.given()])
     switch (found) {
       case 'clean':
         return null

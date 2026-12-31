@@ -4,11 +4,20 @@
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type {
+  AuthBrowserContext,
+  AuthBrowserPage,
+} from '../src/server/boundary/auth/auth-browser-driver.ts'
 import {
   SignInCustodyGate,
   type SignInStepIntent,
 } from '../src/server/boundary/auth/form-login-write-guard.ts'
-import { readSignInRequest } from '../src/server/boundary/auth/sign-in-write-surface.ts'
+import { attachSignInCdpGate } from '../src/server/boundary/auth/sign-in-cdp-gate.ts'
+import { ListedHostGate } from '../src/server/boundary/auth/sign-in-listed-hosts.ts'
+import {
+  readSignInRequest,
+  type SignInRequest,
+} from '../src/server/boundary/auth/sign-in-write-surface.ts'
 import { asRawCallerHeaders } from '../src/server/core/http/header-planes.ts'
 import { ADA } from './helpers/firebase-sign-in-lab.ts'
 import { SIGN_IN_URL } from './helpers/firebase-sign-in-review-lab.ts'
@@ -65,4 +74,61 @@ test('7: a one-time code that Kovo typed does not leave beside the id', async ()
     assert.equal(await send(TELL, { ...who, code: '123456' }), 'stays')
     assert.equal(await send(TELL, { ...who, code: '654321' }), 'leaves')
   })
+})
+
+/** Who the CDP gate says sent a write to the app; the page of the sign-in is the frame `main`, and `standsAt` where each frame stands. */
+async function senderOf(
+  hop: { readonly frameId: string; readonly resourceType: string; readonly origin: string },
+  standsAt: Readonly<Record<string, string>>,
+): Promise<SignInRequest['sentBy']> {
+  const listeners = new Map<string, (event: unknown) => void>()
+  const session = {
+    send: async () => ({ targetInfo: { targetId: 'main' } }),
+    on: (event: string, listener: (event: unknown) => void) => void listeners.set(event, listener),
+  }
+  const context = {
+    browser: () => ({ newBrowserCDPSession: async () => session }),
+    ...{ newCDPSession: async () => session, cookies: async () => [] },
+  } as unknown as AuthBrowserContext
+  const { promise, resolve } = Promise.withResolvers<SignInRequest['sentBy']>()
+  class Told extends SignInCustodyGate {
+    override async onBeforeRequest(request: SignInRequest) {
+      resolve(request.sentBy)
+      return { kind: 'continue' } as const
+    }
+  }
+  const NO_HEADERS = { operator: asRawCallerHeaders({}), lab: [] }
+  const gate = await attachSignInCdpGate(context, {
+    ...{ writes: new Told({ allowLocalLab: true }), timeoutMs: 1_000, hidden: () => [] },
+    destinationOf: ({ origin }) => (origin === new URL(TELL).origin ? 'exact' : 'other'),
+    ...{ refusesHop: async () => null, declaredHeaders: NO_HEADERS },
+    ...{ observeRefusedWrite: () => undefined, onRefusedWrite: () => undefined },
+    listedHosts: new ListedHostGate(new Set(), 1_000),
+  })
+  assert.ok(gate.kind === 'attached')
+  await gate.attachPage({} as AuthBrowserPage)
+  for (const [targetId, url] of Object.entries(standsAt))
+    listeners.get('Target.targetInfoChanged')?.({ targetInfo: { targetId, url } })
+  const { origin, ...rest } = hop
+  const request = { url: TELL, method: 'POST', headers: { Origin: origin } }
+  listeners.get('Fetch.requestPaused')?.({ requestId: 'hop', ...rest, request })
+  return await promise
+}
+
+test('8: a request without an origin is of the page only as a form of its main frame, while that stands at the app', async () => {
+  const AT_APP = { main: 'https://app-a.example/login', frame: 'https://app-a.example/framed' }
+  const form = { frameId: 'main', resourceType: 'Document', origin: 'null' }
+  assert.equal(await senderOf(form, AT_APP), 'app_page')
+  assert.equal(await senderOf({ ...form, origin: 'https://app-a.example' }, AT_APP), 'app_page')
+  for (const [hop, standsAt] of [
+    [{ ...form, frameId: 'frame' }, AT_APP],
+    [{ ...form, frameId: 'nobody-told-of-it' }, AT_APP],
+    [{ ...form, resourceType: 'Fetch' }, AT_APP],
+    [{ ...form, origin: 'https://other.example' }, AT_APP],
+    [form, { main: 'https://other.example/page' }],
+    [form, { main: 'about:blank' }],
+    [form, { main: 'no address' }],
+    [form, {}],
+  ] as const)
+    assert.equal(await senderOf(hop, standsAt), 'unknown', JSON.stringify([hop, standsAt]))
 })

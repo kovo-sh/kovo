@@ -239,21 +239,33 @@ export async function attachSignInCdpGate(
   let pageFrame: string | null = null
 
   const isApp = (url: URL | null): boolean => url !== null && config.destinationOf(url) === 'exact'
-  /** The origin the browser gives for a write is the app's. A page's script cannot write that header. */
-  const isFromApp = (headers: LosslessHeaderList): boolean => {
+  /** The origin the browser gives for a write. A page's script cannot write that header. */
+  const originOf = (headers: LosslessHeaderList): string | null => {
     const origin = singleHeaderValue(headers, 'origin')
-    return origin.kind === 'unique' && isApp(URL.parse(origin.value))
+    return origin.kind === 'unique' ? origin.value : null
   }
+  const isFromApp = (headers: LosslessHeaderList): boolean =>
+    isApp(URL.parse(originOf(headers) ?? ''))
+  /** A form of the sign-in's own page, while it stands at the app, that says it comes from nowhere: `Referrer-Policy: no-referrer`. */
+  const isOwnFormWithoutOrigin = (
+    { frameId, resourceType }: PausedHop,
+    headers: LosslessHeaderList,
+  ): boolean =>
+    originOf(headers) === 'null' &&
+    resourceType === 'Document' &&
+    frameId === pageFrame &&
+    isApp(standsAt.get(frameId) ?? null)
   /**
    * Whether a script or a form of the app's pages asked for a write. Its origin has to be the app's, and so has the address of its
    * frame and of the sign-in's page. A frame without a process of its own, or at an address without an origin (`about:srcdoc`),
-   * is known by the origin of the request alone. A form of a page that tells nobody where it comes from (`Referrer-Policy: no-referrer`) has no origin.
+   * is known by the origin of the request alone. Only a form of the sign-in's own page may have no origin.
    */
   const sentByOf = (hop: PausedHop, headers: LosslessHeaderList): SignInSender => {
     const stand = [hop.frameId, pageFrame].map(id => (id === null ? null : standsAt.get(id)))
     const isElsewhere = stand.some(url => url != null && url.origin !== 'null' && !isApp(url))
     const isAsked = isAskedByPage(hop.resourceType, headers)
-    return isFromApp(headers) && !isElsewhere && isAsked ? 'app_page' : 'unknown'
+    const isOfApp = isFromApp(headers) || isOwnFormWithoutOrigin(hop, headers)
+    return isOfApp && !isElsewhere && isAsked ? 'app_page' : 'unknown'
   }
 
   const lose = (id: string): void => {

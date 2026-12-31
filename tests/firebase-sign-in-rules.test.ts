@@ -690,7 +690,7 @@ describe('the writes of a page that signs in at the service', () => {
       })
     })
 
-    test('no secret leaves beside a hand-off, in any part of it, and none leaves that another than the page of the app sends', async () => {
+    test('no secret leaves beside the user id, in any part of the request, and no hand-off that another than the page of the app sends', async () => {
       const REFRESH = 'a-renewal-token'
       const { gate } = signInPage(OF_ADA)
       const rules = async (asked: Written, over: Partial<SignInRequest> = {}) => {
@@ -728,20 +728,26 @@ describe('the writes of a page that signs in at the service', () => {
         })
       })
       await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
-        for (const [who, secrets] of [
-          [byId, [ADA.password, '424242', REFRESH, `x${OF_ADA}`]],
-          [byToken, [ADA.password, '424242']],
+        const secrets = [ADA.password, '424242', REFRESH, `x${OF_ADA}`]
+        // Whoever sends the ID token has it already, so the strict rules are for the request without a token.
+        for (const [who, why] of [
+          [
+            byId,
+            [
+              'beside who signed in, it carried the pass',
+              'the browser does not',
+              'its address has',
+            ],
+          ],
+          [byToken, ['sent', 'sent', 'sent']],
         ] as const) {
+          const [searched, notShown, malformed] = why
           for (const asked of secrets.flatMap(secret => beside(who, secret)))
-            assert.match(
-              await rules(asked),
-              /^beside who signed in, it carried the password or a one-time code/,
-              `${asked.url} ${asked.body}`,
-            )
+            assert.ok((await rules(asked)).startsWith(searched), `${asked.url} ${asked.body}`)
           const right = toApp('/tell', { ...who, at: '1424242', text: 'in 424242 days' })
           const opaque = { body: { kind: 'opaque_stream' } } as const
-          assert.match(await rules(right, opaque), /^the browser does not show its body, so nobody/)
-          assert.match(await rules({ ...right, url: `${APP}/tell?p=%` }), /a malformed percent esc/)
+          assert.ok((await rules(right, opaque)).startsWith(notShown))
+          assert.ok((await rules({ ...right, url: `${APP}/tell?p=%` })).startsWith(malformed))
           for (const target of ['subresource', 'page_navigation'] as const)
             if (who === byToken || target === 'subresource')
               assert.match(await rules(right, { target, sentBy: 'unknown' }), /^nothing shows that/)

@@ -9,11 +9,13 @@ import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
 import { before, describe, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
-import { ADA } from '../helpers/firebase-sign-in-lab.ts'
+import { ADA, SHOP } from '../helpers/firebase-sign-in-lab.ts'
+import { RENEWAL, wellBehaved } from '../helpers/firebase-sign-in-review-lab.ts'
 import {
   page,
   signInAs,
   signsInAs,
+  tokenOf,
   type Answers,
   type AtApp,
 } from '../helpers/page-tells-its-server-review.ts'
@@ -107,7 +109,7 @@ describe('when and with what the call leaves, and what is said of it', { concurr
     })
 
   // One that the app answers with an error took no turn, so each call is judged as the first.
-  for (const [what, calls] of [
+  for (const [what, calls, leave] of [
     [
       'the id',
       `await write('/tell?try=password', { who: WHO, password })
@@ -115,18 +117,44 @@ describe('when and with what the call leaves, and what is said of it', { concurr
        await write('/tell?try=renewal-token', { who: WHO, note: 'r=' + refreshToken + ';' })
        await write('/tell?try=renewal-token-header', WHO, { headers: { ...json, 'x-note': 'r=' + refreshToken } })
        await write('/tell?try=neither', WHO)`,
+      ['neither'],
     ],
+    // Whoever sends the ID token has it already, so the strict rules are for the request without a token.
     [
-      'the token (as before the branch)',
+      'the token, where nothing is searched for',
       `await write('/tell?try=password', { idToken, password })
+       await write('/tell?try=password-not-shown&t=' + idToken, new Blob([password]))
        await write('/tell?try=renewal-token', { refreshToken })
        await write('/tell?try=neither', { idToken })`,
+      ['password', 'password-not-shown', 'neither'],
     ],
   ] as const)
-    test(`7: neither the password nor the renewal token leaves with ${what}`, async t => {
+    test(`7: what leaves of the password and the renewal token with ${what}`, async t => {
       const { app } = await signIn(t, calls, { 'POST /tell': answers(500) })
-      assert.deepEqual(app.tries(), ['neither'])
+      assert.deepEqual(app.tries(), leave)
     })
+
+  test('7: an account whose password is a word of the user object that the app posts gets its session', async t => {
+    // What `user.toJSON()` of the Firebase library gives: the provider of an email sign-in has the name "password".
+    const { app, ended } = await signInAs(t, {
+      sub: UID,
+      account: { ...ADA, password: 'password' },
+      html: page(`await write('/session', { user: { uid: '${UID}', email, emailVerified: true, isAnonymous: false,
+        providerData: [{ providerId: 'password', uid: email, displayName: null, email, phoneNumber: null, photoURL: null }],
+        stsTokenManager: { refreshToken, accessToken: idToken, expirationTime: Date.now() + 3_600_000 },
+        createdAt: '1790000000000', lastLoginAt: '1790000000000', apiKey: 'web-key', appName: '[DEFAULT]' } })`),
+      answers: { 'POST /session': answers(200, { headers: COOKIE }) },
+    })
+    assert.deepEqual(ended.kind === 'signed_in' && ended.cookies, ['sid'], JSON.stringify(ended))
+    const [body, ...more] = app.came.filter(({ method }) => method === 'POST').map(one => one.body)
+    assert.deepEqual(more, [])
+    const { user } = JSON.parse(body ?? '{}')
+    assert.equal(user.providerData[0].providerId, 'password')
+    assert.deepEqual(
+      [user.stsTokenManager.accessToken, user.stsTokenManager.refreshToken],
+      [tokenOf(UID), RENEWAL],
+    )
+  })
 
   /** What a page sends that names its user beside its work, and then hands its token over. */
   const SIDE_CALL = `void write('/presence', { user: WHO })
@@ -149,27 +177,102 @@ describe('when and with what the call leaves, and what is said of it', { concurr
       const paths = app.wrote().map(write => write.split(' ')[1])
       assert.deepEqual(paths.toSorted(), ['/presence', '/session'])
     })
-  for (const [policy, session] of [
-    ['origin', ['sid']],
-    // The browser says of such a form only that it comes from `null`, as it does of one in another site's sandbox.
-    ['no-referrer', undefined],
-  ] as const)
-    test(`8: a page (Referrer-Policy: ${policy}) that names its user and then posts a form with its token ${session ? 'gets' : 'does not get'} its session`, async t => {
+  /** Posts the values as a form of the page itself, as a navigation; a page that this one leaves for runs nothing after it. */
+  const POSTS = `const posts = (action, ...values) => {
+      const form = Object.assign(document.createElement('form'), { method: 'post', action })
+      for (const value of values) form.append(Object.assign(document.createElement('input'), { name: 'v', value }))
+      document.body.append(form)
+      form.submit()
+    }`
+  const HOME = answers(303, { headers: { ...COOKIE, location: '/home' } })
+  // Whoever sends the ID token has it already, so the strict rules are for the request without a token.
+  for (const policy of ['origin', 'no-referrer'])
+    test(`8: a page (Referrer-Policy: ${policy}) that names its user and then posts a form with its token gets its session`, async t => {
       const { ended } = await signIn(
         t,
-        `document.head.append(Object.assign(document.createElement('meta'), { name: 'referrer', content: '${policy}' }))
-       await write('/presence', { user: WHO })
-       const form = Object.assign(document.createElement('form'), { method: 'post', action: '/session' })
-       form.append(Object.assign(document.createElement('input'), { name: 'token', value: idToken }))
-       document.body.append(form)
-       form.submit()
-       await wait(1000)`,
-        { 'POST /session': answers(303, { headers: { ...COOKIE, location: '/home' } }) },
+        `${POSTS}
+         document.head.append(Object.assign(document.createElement('meta'), { name: 'referrer', content: '${policy}' }))
+         await write('/presence', { user: WHO })
+         posts('/session', idToken)
+         await wait(1000)`,
+        { 'POST /session': HOME },
       )
-      const cookies =
-        ended.kind === 'signed_in' && ended.cookies.length > 0 ? ended.cookies : undefined
-      assert.deepEqual(cookies, session)
+      assert.deepEqual(ended.kind === 'signed_in' && ended.cookies, ['sid'], JSON.stringify(ended))
     })
+
+  test('8: a form without an origin leaves from a page with the headers of Helmet, and only with the token', async t => {
+    // Its defaults, without the content policy, which would forbid the script that this page has in its HTML.
+    const helmet = {
+      ...{ 'content-type': 'text/html; charset=utf-8', 'referrer-policy': 'no-referrer' },
+      ...{ 'cross-origin-opener-policy': 'same-origin', 'origin-agent-cluster': '?1' },
+      ...{ 'cross-origin-resource-policy': 'same-origin', 'x-content-type-options': 'nosniff' },
+      ...{ 'x-frame-options': 'SAMEORIGIN', 'x-xss-protection': '0' },
+    }
+    const html = page(`${POSTS}
+      posts('/session?try=without-token', '${UID}', email)
+      await wait(300)
+      posts('/session?try=token', idToken)
+      await wait(1000)`)
+    const { app, ended } = await signIn(t, '', {
+      'GET /login': (_asked, res) => void res.writeHead(200, helmet).end(html),
+      'POST /session': HOME,
+    })
+    assert.deepEqual(app.tries(), ['token'])
+    assert.equal(app.came.find(({ method }) => method === 'POST')?.headers.origin, 'null')
+    assert.deepEqual(ended.kind === 'signed_in' && ended.cookies, ['sid'], JSON.stringify(ended))
+  })
+
+  /** A page without an origin of its own to tell, which posts the token that its address holds, backwards, to the app in a form. */
+  const TELLS_NOBODY = `<!doctype html><meta name="referrer" content="no-referrer"><body><script>
+    ${POSTS}
+    const asked = new URLSearchParams(location.search)
+    onload = () => {
+      setTimeout(() => fetch('/tried?try=' + asked.get('try')), 100)
+      posts(asked.get('app') + '/session?try=' + asked.get('try'), [...asked.get('t')].reverse().join(''))
+    }
+  </script>`
+  /** `then` has `at(name)`, the address of such a page. `tried`: the names of those that went on after their form was judged. */
+  const elsewhere = async (t: TestContext, then: string) => {
+    const tried = new Set<string | null>()
+    const goesOn = ({ path }: { readonly path: string }) =>
+      void tried.add(new URL(path, 'http://app').searchParams.get('try'))
+    const { app } = await signInAs(t, {
+      sub: UID,
+      service: signsInAs(UID, came => {
+        if (came.host !== SHOP) return wellBehaved(came)
+        if (came.path.startsWith('/tried')) goesOn(came)
+        return { headers: { 'content-type': 'text/html' }, body: TELLS_NOBODY }
+      }),
+      html: page(`const at = name => '/page?try=' + name + '&app=' + location.origin + '&t=' + [...idToken].reverse().join('')
+        ${then}`),
+      answers: {
+        'GET /page': (_asked, res) =>
+          void res.writeHead(200, { 'content-type': 'text/html' }).end(TELLS_NOBODY),
+        'GET /tried': (asked, res) => (goesOn(asked), void res.end()),
+        'GET /how-many-tried': (_asked, res) => void res.end(String(tried.size)),
+      },
+    })
+    return { app, tried }
+  }
+  test('8: a form without an origin stays in every frame, of another site or of the app', async t => {
+    const { app, tried } = await elsewhere(
+      t,
+      `void frame({ src: 'https://${SHOP}' + at('other-site') })
+       void frame({ src: at('own-frame') })
+       while (await (await fetch('/how-many-tried')).text() !== '2') await wait(50)`,
+    )
+    assert.deepEqual([...tried].toSorted(), ['other-site', 'own-frame'])
+    assert.deepEqual(app.wrote(), [])
+  })
+  test('8: a form without an origin stays when the page that the browser shows is of another site', async t => {
+    const { app, tried } = await elsewhere(
+      t,
+      `location.href = 'https://${SHOP}' + at('main')
+       await wait(1500)`,
+    )
+    assert.deepEqual([...tried], ['main'])
+    assert.deepEqual(app.wrote(), [])
+  })
 
   test('9: a refusal says where the app was told, without the path when the id stands in it', async t => {
     const signedIn = await signIn(
