@@ -131,7 +131,9 @@ describe('selectNode', () => {
     for (const nodes of pools({})) {
       assert.match(String(selectNode(nodes, CHECK).node), /^mac-/)
       const full = nodes.map(n => (n.testsOnly ? { ...n, ...load(10) } : n))
-      inTier2(selectNode(full, CHECK))
+      const shard = { cores: 0, ramGb: 0, jobs: 1 }
+      const held = Object.fromEntries(full.filter(n => n.testsOnly).map(n => [n.name, shard]))
+      inTier2(selectNode(full, CHECK, held))
     }
   })
 
