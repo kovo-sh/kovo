@@ -58,8 +58,6 @@ export function loadRunLogins(
     directory: dataDir,
     /** The login loader notes what it attached; nothing is recorded in a finished run. */
     event: () => {},
-    /** A finished run sends nothing, so no rule of a lab about where a login may go is read. */
-    project: () => ({ environment: 'not-read' }),
     boundaryRows: {
       runKeyringPersonaIds: () => loginIdsOf(db, run.id),
       listProjectPersonaRows: () => loginRowsOf(db, run.projectId),

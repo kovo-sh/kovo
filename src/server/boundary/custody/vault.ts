@@ -9,6 +9,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
+  LabGateway,
   PersonaLoginConfig, PersonaPrivilege, PublicPersona, createPersona, deletePersona, updatePersona,
 } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, type PersonaPlantedRow } from '../../../domain.ts'
@@ -570,7 +571,8 @@ export function loadRunPersonaKeyring(
 ): KeyringLoad<NamedSecret> {
   return loadKeyring('persona_secrets', () => {
     const everApprovedIds = storage.boundaryRows.runKeyringPersonaIds(run.id)
-    const resolved = resolveRunPersonas(storage, run.projectId, everApprovedIds)
+    // Needles only: nothing is sent, so no rule of the lab's gateway is read.
+    const resolved = resolvePersonasFor(storage, run.projectId, everApprovedIds, { kind: 'none' })
     const resolvedIds = new Set([...resolved.values()].map(persona => persona.id))
     const missing = everApprovedIds.filter(id => !resolvedIds.has(id))
     if (missing.length > 0) {
@@ -581,10 +583,19 @@ export function loadRunPersonaKeyring(
 }
 
 export function resolveRunPersonas(storage: Store, projectId: string, approvedPersonaIds: readonly string[]): Map<string, ResolvedPersona> {
+  if (!approvedPersonaIds.length) return new Map()
+  return resolvePersonasFor(storage, projectId, approvedPersonaIds, projectLabGateway(storage, projectId))
+}
+
+function resolvePersonasFor(
+  storage: Store,
+  projectId: string,
+  approvedPersonaIds: readonly string[],
+  gateway: LabGateway,
+): Map<string, ResolvedPersona> {
   const allowed = new Set(approvedPersonaIds)
   const map = new Map<string, ResolvedPersona>()
   if (!allowed.size) return map
-  const gateway = projectLabGateway(storage, projectId)
   // Approved order, never SQLite row order.
   const rows = storage.boundaryRows.listProjectPersonaRows(projectId)
     .sort((a, b) => approvedPersonaIds.indexOf(a.id) - approvedPersonaIds.indexOf(b.id))
