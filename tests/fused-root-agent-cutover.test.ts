@@ -359,7 +359,12 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       `${openWork(n)} route_coverage=`
     assert.ok(appended(rootTurns, 1).includes(footer(3)))
     const UNSENT = '[host facts] unsent_source_reads='
-    const [first, ...facts] = appended(rootTurns, 1).split('\n')
+    /** The turn's `[host progress]` line, and every line under it. */
+    const progressOf = (n: number): string[] => {
+      const text = appended(rootTurns, n)
+      return text.slice(text.indexOf('[host progress]')).split('\n')
+    }
+    const [first, ...facts] = progressOf(1)
     assert.ok(first!.endsWith('/route-coverage.json'))
     assert.deepEqual(facts, [`${UNSENT}3 (rows: .unsent_source_reads in route-coverage.json)`])
     // After a session's first footer only the runway, the coverage file pointer and
@@ -369,7 +374,7 @@ describe('C47-MWPI W1-S4: fused Universal Root Agent cutover', () => {
       delta,
       / · left=\S+ \(\d+%\) \/ \S+ route_ledger=4d\/1s unsent_operations=4 declared_spec_ops=4 open_work\(/,
     )
-    const [line, ...changed] = delta.split('\n')
+    const [line, ...changed] = progressOf(2)
     assert.deepEqual(changed, [`${UNSENT}4 +1 -0`])
     const coverage = line!.slice(line!.indexOf(`${openWork(4)} route_coverage=`))
     assert.match(coverage, /^open_work\(.*\) route_coverage=\S+\/route-coverage\.json$/)
