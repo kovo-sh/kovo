@@ -20,9 +20,9 @@
  *   - Accounting: the proven files join the exact cover of the gate beside the pool shards' files, so a file nobody
  *     proved, or two did, leaves the gate without a verdict.
  *
- * Never handed out (`openTestsOnlySide`): files with a recorded second run (`filesKeptOff`), files that read build/, UI
- * suites, and files that name Docker's or KVM's own switches (`POOL_ONLY_RE`). Kernel tests are handed out like any other,
- * also when the diff touches the kernel. An entry marked `gateDisabled` never joins a gate.
+ * Never handed out (`openTestsOnlySide`): files that name Docker's or KVM's own switches or have a recorded second run
+ * (`filesKeptOff`, as in the pre-queue check), files that read build/, and UI suites. Kernel tests are handed out like any
+ * other, also when the diff touches the kernel. An entry marked `gateDisabled` never joins a gate.
  *
  * What a machine printed stays in its own file beside the gate log. The gate log gets our words only (`shareLines`): the
  * readers of a gate log (blame, machine health, flake ledger, timings) must find nothing of it there.
@@ -43,7 +43,6 @@ import type { HeldMachines } from './gate-shard-balance.mts'
 import { newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
-import { execFilePromise } from './pool-remote-run.mts'
 import type { ShardHandle } from './remote-sharded-gate.mts'
 import { shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { shellQuote } from './shell-quote.mts'
@@ -392,11 +391,6 @@ function passedFiles(output: string): ReadonlySet<string> {
 
 // --- production -----------------------------------------------------------------------------------------------
 
-/**
- * A test file that names one of these needs a pool node: the switch and header of the Docker suites, and the KVM device.
- * Whatever else skips cases elsewhere is found by its first run (`filesKeptOff`).
- */
-const POOL_ONLY_RE = `KOVO_REQUIRE_DOCKER_TESTS|@landing-docker-images|/dev/kvm`
 const UI_SUITES = 'tests/ui/'
 
 const gateMachines = () =>
@@ -455,15 +449,7 @@ export async function openTestsOnlySide(
   const entries = gateMachines()
   if (entries.length === 0) return null
   const { repo, baseSha: main, tipSha: tip, baseRef } = req
-  const grep = ['grep', '-lzE', '--full-name', POOL_ONLY_RE, tip, '--', 'tests']
-  const poolOnly = await execFilePromise('git', ['-C', repo, ...grep], {
-    maxBuffer: Number.POSITIVE_INFINITY,
-  })
-  // 1: no file names one.
-  if (poolOnly.code !== 0 && poolOnly.code !== 1)
-    throw new Error(`git grep: ${poolOnly.stderr.trim() || poolOnly.error}`)
   const barred = new Set([
-    ...poolOnly.stdout.split('\0').map(l => l.slice(tip.length + 1)),
     ...(selection.buildConsumers ?? []),
     ...filesKeptOff({ repo, commit: tip, env: process.env, say }, selection.files),
   ])

@@ -15,6 +15,7 @@
  * machine or skipped cases there (`SecondRunRow`). It is no flake ledger: no timeout or flake rate reads it. A file with
  * a row for its present content (git blob) stays off tests-only machines (`filesKeptOff`), also when the other machine
  * skipped just as many cases: the counts do not say that they were the same cases, and one run elsewhere settles it.
+ * A file that names Docker's or KVM's own switches stays off them without a row.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
@@ -163,7 +164,30 @@ function readRecord(path: string, say: Say): Pick<SecondRunRow, 'file' | 'blob'>
   return rows
 }
 
-/** The files of `tests` with a row for the content they have at `commit`. */
+/**
+ * A test file that names one of these needs a pool node: the switch and header of the Docker suites, and the KVM device.
+ * Whatever else skips cases elsewhere is found by its first run.
+ */
+const POOL_ONLY_RE = `KOVO_REQUIRE_DOCKER_TESTS|@landing-docker-images|/dev/kvm`
+
+/** The files under tests/ at `commit` that match `POOL_ONLY_RE`. Throws when git cannot tell. */
+function poolOnlyFiles(repo: string, commit: string): string[] {
+  const grep = ['grep', '-lzE', '--full-name', POOL_ONLY_RE, commit, '--', 'tests']
+  const r = spawnSync('git', ['-C', repo, ...grep], {
+    encoding: 'utf8',
+    maxBuffer: Number.POSITIVE_INFINITY,
+  })
+  // 1: no file names one.
+  if (r.status !== 0 && r.status !== 1)
+    throw new Error(`git grep ${commit}: ${r.stderr || String(r.error)}`)
+  const hits = r.stdout.split('\0').filter(Boolean)
+  return hits.map(hit => hit.slice(commit.length + 1))
+}
+
+/**
+ * The files of `tests` that no tests-only machine may get, in the pre-queue check and in the merge gate alike: those that
+ * need Docker or KVM (`POOL_ONLY_RE`), and those with a row for the content they have at `commit`.
+ */
 export function filesKeptOff(
   at: { readonly repo: string; readonly commit: string; readonly env: Env; readonly say: Say },
   tests: readonly string[],
@@ -171,7 +195,10 @@ export function filesKeptOff(
   const selected = new Set(tests)
   const rows = readRecord(secondRunRecordPath(at.env), at.say).filter(r => selected.has(r.file))
   const blobs = blobsAt(at.repo, at.commit, [...new Set(rows.map(r => r.file))])
-  return new Set(rows.filter(r => blobs.get(r.file) === r.blob).map(r => r.file))
+  return new Set([
+    ...poolOnlyFiles(at.repo, at.commit).filter(f => selected.has(f)),
+    ...rows.filter(r => blobs.get(r.file) === r.blob).map(r => r.file),
+  ])
 }
 
 /**
