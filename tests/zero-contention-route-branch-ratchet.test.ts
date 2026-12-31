@@ -170,6 +170,61 @@ export function holdOf(kind: string): number {
     assert.ok(r.stderr.includes(`FAIL canonical_literal_branch:${variant} 2/1`), r.stderr)
   })
 
+  it('a kernel switch is out of scope; the same switch in the prove layer is still caught', t => {
+    const root = tempRoot(t)
+    put(root, 'src/server/kernel/oracles/fixture-oracle.ts', VIOLATING_HUB)
+    const clean = run(['--root', root])
+    assert.equal(clean.status, 0, clean.stderr)
+
+    put(root, HUB, VIOLATING_HUB)
+    const r = run(['--root', root])
+    assert.equal(r.status, 1, r.stdout)
+    assert.ok(r.stderr.includes(`FAIL switch_case_arms:${HUB} 2/0`), r.stderr)
+    assert.ok(!r.stderr.includes('src/server/kernel/oracles/fixture-oracle.ts'), r.stderr)
+  })
+
+  it('a retired hub anchor inside the kernel still fails', t => {
+    const root = tempRoot(t)
+    put(root, 'src/server/kernel/fixture-hub.ts', 'export const settlementArms = { terminal: 1 }\n')
+    const r = run(['--root', root])
+    assert.equal(r.status, 1, r.stdout)
+    assert.ok(r.stderr.includes('FAIL prove-host-settlement-arms 1/0'), r.stderr)
+  })
+
+  it('an exhaustive causal-family codec switch is not a route hub; every near miss still counts', t => {
+    const root = tempRoot(t)
+    put(
+      root,
+      'src/server/verify/replay/kis-closed-tags.ts',
+      'export const CAUSAL_FAMILIES: Record<string, true> = {\n' +
+        '  tenancy: true,\n  fixture_route: true,\n  kernel_only_family: true,\n}\n',
+    )
+    const codec = 'src/server/verify/replay/fixture-codec.ts'
+    const switchOver = (on: string, labels: readonly string[], fallback: string): string =>
+      'const assertNever = (x: never): never => {\n  throw new Error(String(x))\n}\n' +
+      `export function codeOf(c: any): number {\n  switch (${on}) {\n` +
+      labels.map(l => `    case '${l}':\n`).join('') +
+      `      return 1\n    default:\n      ${fallback}\n  }\n}\n`
+    const families = ['tenancy', 'fixture_route', 'kernel_only_family']
+    const never = 'return assertNever(c as never)'
+    put(root, codec, switchOver('c.family', families, never))
+    const clean = run(['--root', root])
+    assert.equal(clean.status, 0, clean.stderr)
+
+    const nearMisses: readonly (readonly [string, string])[] = [
+      ['route identity discriminant', switchOver('c.settlement', families, never)],
+      ['only route constants', switchOver('c.family', ['tenancy', 'fixture_route'], never)],
+      ['a label outside the union', switchOver('c.family', [...families, 'other'], never)],
+      ['no assertNever', switchOver('c.family', families, 'return 0')],
+    ]
+    for (const [why, text] of nearMisses) {
+      put(root, codec, text)
+      const r = run(['--root', root])
+      assert.equal(r.status, 1, `${why}: ${r.stdout}`)
+      assert.ok(r.stderr.includes(`FAIL switch_case_arms:${codec} 2/0`), `${why}: ${r.stderr}`)
+    }
+  })
+
   it('fails closed when the coding-prove tree lost its settlement-kind vocabulary', t => {
     const root = tempRoot(t)
     rmSync(join(root, CP, 'oracle-spec-compile.ts'))
@@ -193,6 +248,14 @@ describe('retired hub anchors', () => {
 })
 
 describe('shrink-only ceilings vs --base', () => {
+  const PINNED = `${CP}/prove-control-replay.ts`
+  const pinnedTuple = (ceiling: number) => `  ['${PINNED}', 'switch_case_arms', ${ceiling}],\n`
+  /** `text` with the pinned tuple (frozen at 2) replaced; fails when the fixture tuple left the table. */
+  const editPinned = (text: string, to: string): string => {
+    assert.ok(text.includes(pinnedTuple(2)), 'fixture tuple missing from ROUTE_BRANCH_DEBT')
+    return text.replace(pinnedTuple(2), to)
+  }
+
   function commitBase(root: string, edit: (rel: string, text: string) => string): void {
     for (const rel of TABLES) put(root, rel, edit(rel, readFileSync(join(REPO, rel), 'utf8')))
     const git = (...args: string[]) => {
@@ -227,8 +290,7 @@ describe('shrink-only ceilings vs --base', () => {
               'const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [\n' +
                 "  { id: 'retired-fixture-hub', kind: 'absent_anchor', ceiling: 0 },",
             )
-        : text
-            .replace("'switch_case_arms', 16],", "'switch_case_arms', 15],")
+        : editPinned(text, pinnedTuple(1))
             // A base-only debt tuple: dropping it tightens to the implicit ceiling (passes).
             .replace(
               'export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [',
@@ -238,7 +300,7 @@ describe('shrink-only ceilings vs --base', () => {
     const r = run(['--root', root, '--base', 'main'])
     assert.equal(r.status, 1, r.stdout)
     assert.ok(r.stderr.includes('standalone-check-scripts ceiling raised 66 -> 67'), r.stderr)
-    assert.ok(r.stderr.includes('oracle-availability.ts ceiling raised 15 -> 16'), r.stderr)
+    assert.ok(r.stderr.includes('prove-control-replay.ts ceiling raised 1 -> 2'), r.stderr)
     assert.ok(
       r.stderr.includes('registry retired-fixture-hub (ceiling 0 at main) was dropped'),
       r.stderr,
@@ -247,21 +309,17 @@ describe('shrink-only ceilings vs --base', () => {
   })
 
   it('a ROUTE_BRANCH_DEBT tuple absent at the base fails closed; shrinking or deleting one passes', t => {
-    const NEW_TUPLE =
-      "  ['src/server/verify/replay/kis-causal-capsule.ts', 'switch_case_arms', 17],\n"
     const added = tempRoot(t)
-    // The base lacks a tuple the working tree carries: a file's implicit ceiling 0 raised to 17.
+    // The base lacks a tuple the working tree carries: a file's implicit ceiling 0 raised to 2.
     commitBase(added, (rel, text) => {
       if (rel.endsWith('check-zero-contention-registries.ts')) return text
-      assert.ok(text.includes(NEW_TUPLE), 'fixture tuple missing from ROUTE_BRANCH_DEBT')
-      return text.replace(NEW_TUPLE, '')
+      return editPinned(text, '')
     })
     const r = run(['--root', added, '--base', 'main'])
     assert.equal(r.status, 1, r.stdout)
     assert.ok(
       r.stderr.includes(
-        'ROUTE_BRANCH_DEBT: new debt tuple switch_case_arms:src/server/verify/replay/kis-causal-capsule.ts ' +
-          '(ceiling 17) is absent at main',
+        `ROUTE_BRANCH_DEBT: new debt tuple switch_case_arms:${PINNED} (ceiling 2) is absent at main`,
       ),
       r.stderr,
     )
@@ -271,12 +329,10 @@ describe('shrink-only ceilings vs --base', () => {
     commitBase(shrunk, (rel, text) =>
       rel.endsWith('check-zero-contention-registries.ts')
         ? text
-        : text
-            .replace("'switch_case_arms', 17],", "'switch_case_arms', 18],")
-            .replace(
-              'export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [',
-              "export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [\n  ['src/gone.ts', 'switch_case_arms', 3],",
-            ),
+        : editPinned(text, pinnedTuple(3)).replace(
+            'export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [',
+            "export const ROUTE_BRANCH_DEBT: readonly RouteBranchDebt[] = [\n  ['src/gone.ts', 'switch_case_arms', 3],",
+          ),
     )
     const ok = run(['--root', shrunk, '--base', 'main'])
     assert.equal(ok.status, 0, ok.stderr)

@@ -14,6 +14,11 @@
  * the ratchet over-counts rather than under-counts). A per-sub-route `oracles/**\/*.variant.ts` module may hold ONE
  * self-identity guard (`ctx.plan.route.canonical !== <its own route>`): it is a per-item file, never a hub.
  *
+ * Two closed-union shapes share words with the route vocabulary but are not route hubs, so they are never counted:
+ *   - `src/server/kernel/**`: `check-layer-boundaries` forbids it from importing a route row, so its switches cannot
+ *     move onto one (retired anchors are still scanned there);
+ *   - an exhaustive codec switch over the kernel's causal families ({@link isCausalFamilyCodec}).
+ *
  * Retired hub anchors (`src/**`, `tests/**`, `scripts/**`, `worker/**`): every declaration whose name contains the
  * anchor case- and underscore-insensitively (`settlementArms` also matches `SETTLEMENT_ARMS`, `settlementArmsTable`),
  * in ANY file, so moving or renaming a retired hub still fails closed.
@@ -56,6 +61,8 @@ const CODING_PROVE = 'src/server/verify/coding-prove'
 const SETTLEMENT_KINDS_FILE = `${CODING_PROVE}/oracle-spec-compile.ts`
 const ROUTE_ROW_DIR = `${CODING_PROVE}/oracles`
 const ROUTE_ROW_SUFFIX = '.route.ts'
+const KERNEL_ROOT = 'src/server/kernel/'
+const CAUSAL_FAMILIES_FILE = 'src/server/verify/replay/kis-closed-tags.ts'
 const VARIANT_SUFFIX = '.variant.ts'
 const BRANCH_ROOTS = ['src'] as const
 const ANCHOR_ROOTS = ['src', 'tests', 'scripts', 'worker'] as const
@@ -121,6 +128,60 @@ function loadVocabulary(root: string): Vocabulary {
     for (const f of readdirSync(rows))
       if (f.endsWith(ROUTE_ROW_SUFFIX)) names.add(f.slice(0, -ROUTE_ROW_SUFFIX.length))
   return { kind: 'loaded', names }
+}
+
+/** The kernel's causal family tags (`CAUSAL_FAMILIES` keys). Empty when absent: no switch is then exempt. */
+function loadCausalFamilies(root: string): ReadonlySet<string> {
+  const path = join(root, CAUSAL_FAMILIES_FILE)
+  if (!existsSync(path)) return new Set()
+  const sf = parse(CAUSAL_FAMILIES_FILE, readFileSync(path, 'utf8'))
+  const decl = declarationsOf(sf).get('CAUSAL_FAMILIES')
+  const init = decl?.initializer === undefined ? undefined : unwrapExpression(decl.initializer)
+  if (!init || !ts.isObjectLiteralExpression(init)) return new Set()
+  return new Set(
+    init.properties.flatMap(p =>
+      ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+        ? [p.name.text]
+        : [],
+    ),
+  )
+}
+
+/** A `default` clause that itself runs `assertNever(...)`, as a `return` or a bare statement. */
+function defaultAssertsNever(n: ts.SwitchStatement): boolean {
+  const clause = n.caseBlock.clauses.find(ts.isDefaultClause)
+  return (
+    clause !== undefined &&
+    clause.statements.some(s => {
+      const e = ts.isReturnStatement(s) || ts.isExpressionStatement(s) ? s.expression : undefined
+      return (
+        e !== undefined &&
+        ts.isCallExpression(e) &&
+        ts.isIdentifier(e.expression) &&
+        e.expression.text === 'assertNever'
+      )
+    })
+  )
+}
+
+/**
+ * An exhaustive switch over the causal-family union: every label is a causal family, at least one of them is no route
+ * constant (so the discriminant cannot be a route), and `default` asserts never.
+ */
+function isCausalFamilyCodec(
+  n: ts.SwitchStatement,
+  families: ReadonlySet<string>,
+  vocab: ReadonlySet<string>,
+): boolean {
+  const labels = n.caseBlock.clauses.filter(ts.isCaseClause).map(c => {
+    const x = unwrapExpression(c.expression)
+    return ts.isStringLiteralLike(x) ? x.text : null
+  })
+  return (
+    labels.every(l => l !== null && families.has(l)) &&
+    labels.some(l => l !== null && !vocab.has(l)) &&
+    defaultAssertsNever(n)
+  )
 }
 
 function parse(file: string, text: string): ts.SourceFile {
@@ -199,6 +260,7 @@ type BranchScan = (file: string, text: string) => BranchSite[]
 
 /** The route-identity branch scanner over one vocabulary (its one-hop import facts are cached per walk). */
 function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
+  const families = loadCausalFamilies(root)
   const importCache = new Map<string, FileFacts | null>()
   const factsOfImport = (fromFile: string, spec: string): FileFacts | null => {
     const abs = resolve(root, dirname(fromFile), spec)
@@ -261,9 +323,12 @@ function branchScannerOf(root: string, vocab: ReadonlySet<string>): BranchScan {
         const arms = n.caseBlock.clauses.filter(
           (c): c is ts.CaseClause => ts.isCaseClause(c) && isRouteConstant(facts, c.expression),
         )
-        // A switch over a route identity, or one whose labels name >= 2 route constants (any discriminant).
-        if (isRouteIdentity(facts, n.expression) || arms.length >= 2)
-          for (const clause of arms) site('switch_case_arms', clause)
+        // A switch over a route identity, or one whose labels name >= 2 route constants (any other discriminant,
+        // except the causal-family codec).
+        const counted =
+          isRouteIdentity(facts, n.expression) ||
+          (arms.length >= 2 && !isCausalFamilyCodec(n, families, vocab))
+        if (counted) for (const clause of arms) site('switch_case_arms', clause)
       } else if (ts.isBinaryExpression(n)) {
         const op = n.operatorToken.kind
         const eq =
@@ -323,7 +388,8 @@ export function scanZeroContentionTree(root: string, anchors: readonly string[])
   for (const file of files) {
     const text = readFileSync(join(root, file), 'utf8')
     for (const [a, s] of anchorSitesOf(file, text, anchors)) anchorSites.get(a)!.push(s)
-    const branchScoped = BRANCH_ROOTS.some(r => file.startsWith(`${r}/`))
+    const branchScoped =
+      BRANCH_ROOTS.some(r => file.startsWith(`${r}/`)) && !file.startsWith(KERNEL_ROOT)
     // No text prefilter: a switch over route constants imported one hop away, or labelled by backtick literals,
     // names no identity marker and no single-quoted vocabulary word, yet the scanner must still count it.
     if (scanner === null || !branchScoped) continue
