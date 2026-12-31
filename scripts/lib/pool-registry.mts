@@ -739,6 +739,31 @@ export function loadPoolConfig({
 }
 
 /**
+ * `nodes` with the lifecycle the registry gives each of them now. A waiting job keeps the node list it started with, so
+ * every probe asks again: a node drained meanwhile takes nothing more, and one that is back takes jobs again. A node
+ * the registry does not name keeps its own state, as does every node while the registry cannot be read (one `warn`).
+ */
+export function withCurrentLifecycle<T extends Pick<PoolNodeConfig, 'name' | 'state'>>(
+  nodes: readonly T[],
+  { warn = stderrWarn, ...io }: RegistryIo & { warn?: Warn } = {},
+): T[] {
+  try {
+    const spec = poolSource(io)
+    if (!spec) return [...nodes]
+    const parsed = parsePoolSpec(spec.text, spec.source, { warn: () => {}, includeDisabled: true })
+    const now = new Map(parsed.map(n => [n.name, n.state]))
+    return nodes.map(n =>
+      now.has(n.name) && now.get(n.name) !== n.state ? { ...n, state: now.get(n.name) } : n,
+    )
+  } catch (err) {
+    warn(
+      `compute pool lifecycle not re-read, waiting jobs keep the last one: ${(err as Error).message}`,
+    )
+    return [...nodes]
+  }
+}
+
+/**
  * Fail closed (PoolConfigError) when a remote run's ssh `host` or placed `nodeName` names (by name, ssh alias, or
  * `poolNodeName`) a `brokerNode: true` entry (`BROKER_NODE_FORBIDDEN`), or a `testsOnly: true` one without
  * `allowTestsOnly` (`TESTS_ONLY_NODE_FORBIDDEN`): the last-mile guard every remote run resolves through (kovo-paths
