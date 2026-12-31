@@ -115,13 +115,18 @@ test('a merge fills a missing statement and never weakens a wrong confirmation',
   }
 })
 
-test('the friction route files a missed finding, and keeps a statement that says otherwise', () => {
+test('a friction row must say its defect too: its words never say it, also not for a row already there', () => {
   const friction = { track: 'systemic', priority: 'p2', source: 'x' } as const
   const summary = 'QA friction: reject: some_code'
-  const filed = (over: Partial<BacklogInput>) =>
-    addItem([], input({ ...friction, summary, ...over }), TS).item
+  const filed = (over: Partial<BacklogInput>, there: BacklogItem[] = []) =>
+    addItem(there, input({ ...friction, summary, ...over }), TS).item
+  assert.throws(() => filed({}), /--defect/)
+  assert.throws(() => filed({ summary: 'recall-friction: confirmed' }), /--defect/)
+  assert.throws(() => filed({}, [row('older', { summary })]), /--defect/)
   assert.deepEqual(
-    [filed({}), filed({ defect: 'wrong_confirmation' })].map(i => [i.track, i.priority, i.defect]),
+    [filed({ defect: 'missed_finding' }), filed({ defect: 'wrong_confirmation' })].map(i => [
+      ...[i.track, i.priority, i.defect],
+    ]),
     [
       ['recall', 'p0', 'missed_finding'],
       ['recall', 'p0', 'wrong_confirmation'],

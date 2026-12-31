@@ -91,7 +91,7 @@ type Flags = Record<string, string | true>
 const USAGE = `usage: node scripts/coord-backlog.mts <add|list|next|triage-c100|claim|done|defect|release|reconcile-orphans|prune-stale-merge-noise|reconcile-pmr> [options] [--file <path>]
   add   --json '<obj>' | --source <room> --track <t> --priority p0|p1|p2|p3 --urgency pull|interrupt
         --files a,b --summary <text> [--id <id>] [--ref <ref>] [--brief <path>] [--allow-kernel]
-        [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0)
+        [--origin-room <slug>] [--keep-track]  (QA friction reject:/proveResult: rows filed on systemic auto-route to recall/p0 and need --defect)
         [--defect missed_finding|wrong_confirmation]  required for --track recall --priority p0
   list  [--track <t>] [--status open|claimed|done] [--source <s>] [--json]
   next  [--track <t>] [--limit <n>] [--json] [--emit-dag <out.dag.json> [--brief-dir <dir>] [--model <m>]]

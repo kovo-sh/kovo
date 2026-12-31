@@ -332,9 +332,9 @@ const FRICTION_TAG_RE = /\brecall-friction\b/
 /**
  * Intake routing: a `systemic` row carrying a live-proof friction census signal (`QA friction`/`friction-census`
  * plus `reject:`/`proveResult:`, or an explicit `recall-friction` tag in summary/ref) is Lane-0 recall work, so it
- * is promoted to `track: recall`, `priority: p0`, and is a missed finding unless it says otherwise: only rejected proofs
- * come this way. Every other row (c60, merge-train, slow/flake tests, plain
- * systemic) passes through unchanged; `preserveTrack` opts out.
+ * is promoted to `track: recall`, `priority: p0`, and must say its defect like every such row: its words never say it for
+ * it. Every other row (c60, merge-train, slow/flake tests, plain systemic) passes through unchanged; `preserveTrack` opts
+ * out.
  */
 export function classifyBacklogIntake(
   input: BacklogInput,
@@ -344,9 +344,7 @@ export function classifyBacklogIntake(
   const text = `${input.summary}\n${input.ref ?? ''}`
   const friction =
     FRICTION_TAG_RE.test(text) || (FRICTION_SOURCE_RE.test(text) && FRICTION_SIGNAL_RE.test(text))
-  return friction
-    ? { ...input, track: 'recall', priority: 'p0', defect: input.defect ?? 'missed_finding' }
-    : input
+  return friction ? { ...input, track: 'recall', priority: 'p0' } : input
 }
 
 /** A P0 of track `recall` that does not say whether it is a missed finding or a wrong confirmation. */
