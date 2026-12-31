@@ -28,6 +28,11 @@ export interface JarCookieEntry {
   /** Epoch ms of the most recent Set-Cookie write for this jar entry. */
   setAt: number
   /**
+   * Epoch ms since when the cookie holds its value, as RFC 6265bis counts its creation: a write that repeats the value
+   * keeps the time. `null`: it repeats the value of a vault cookie, which is older than the jar.
+   */
+  heldSince: number | null
+  /**
    * Q4: True when this cookie entry was explicitly issued by a server `Set-Cookie` response.
    * Paired with `vaultValueAtWrite` and timestamp checks so the very first server-issued
    * rotation supersedes a stale Persona Vault cookie immediately while untouched Vault seed

@@ -80,6 +80,8 @@ interface CreatedObject {
 
 interface OriginCustody {
   readonly baselineIds: Set<string>
+  /** Every segment of a path that was read, of any shape (monotone): the last may be a row's ID, or only a word. */
+  readonly readSegments: Set<string>
   /** Collection paths read without seeing every ID (monotone). */
   readonly taintedCollections: Set<string>
   /** Keyed by `<collectionPath>/<resourceId>`. */
@@ -104,8 +106,15 @@ function isSelfIdKey(key: string): boolean {
   }
 }
 
+/**
+ * An ID under a self-ID key needs no familiar shape (`eb47467206` and a slug name an object as a UUID does), only to be
+ * one path segment as it stands: anything else could name another path.
+ */
 function idValue(value: unknown): string | null {
-  if (typeof value === 'string') return isConcreteApprovalIdSegment(value) ? value : null
+  if (typeof value === 'string') {
+    const segments = pathnameSegments(`/${value}`)
+    return segments?.length === 1 && segments[0] === value ? value : null
+  }
   if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
   return null
 }
@@ -248,7 +257,10 @@ export class RunDisposableObjectLedger {
     const key = normalizeOriginKey(origin)
     let custody = this.#origins.get(key)
     if (!custody) {
-      custody = { baselineIds: new Set(), taintedCollections: new Set(), created: new Map() }
+      custody = {
+        ...{ baselineIds: new Set(), readSegments: new Set() },
+        ...{ taintedCollections: new Set(), created: new Map() },
+      }
       this.#origins.set(key, custody)
     }
     return custody
@@ -278,6 +290,7 @@ export class RunDisposableObjectLedger {
     for (const id of [...segments.filter(isConcreteApprovalIdSegment), ...observed.ids]) {
       if (!createdIds.has(id)) custody.baselineIds.add(id)
     }
+    for (const segment of segments) custody.readSegments.add(segment)
   }
 
   /**
@@ -295,6 +308,7 @@ export class RunDisposableObjectLedger {
     const bind = (collectionSegments: readonly string[], resourceId: string) => {
       // A parent ID named by the POST route itself (`POST /api/items/7/archive`) is never the created object.
       if (custody.baselineIds.has(resourceId) || postSegments.includes(resourceId)) return
+      if (custody.readSegments.has(resourceId)) return
       const collectionPath = joinPath(collectionSegments)
       const unseen =
         mayNameExistingRow(exchange.status) && custody.taintedCollections.has(collectionPath)
@@ -333,7 +347,8 @@ export class RunDisposableObjectLedger {
     const segments = pathnameSegments(`${url.pathname}${url.search}`)
     if (segments === null || segments.length <= postSegments.length) return null
     const resourceId = segments.at(-1)!
-    if (!isConcreteApprovalIdSegment(resourceId)) return null
+    // A `201` names what it created; a redirect may lead to any page.
+    if (exchange.status !== 201 && !isConcreteApprovalIdSegment(resourceId)) return null
     const collection = segments.slice(0, -1)
     if (!postSegments.every((seg, i) => collection[i] === seg)) return null
     return { collection, resourceId }
@@ -353,7 +368,8 @@ export class RunDisposableObjectLedger {
       if (!created) continue
       const trailing = segments.slice(end)
       if (custody.baselineIds.has(created.resourceId)) return NOT_DISPOSABLE_TARGET
-      if (trailing.some(isConcreteApprovalIdSegment)) return NOT_DISPOSABLE_TARGET
+      if (trailing.some(seg => isConcreteApprovalIdSegment(seg) || custody.baselineIds.has(seg)))
+        return NOT_DISPOSABLE_TARGET
       return { kind: 'disposable_run_created', ...created }
     }
     return NOT_DISPOSABLE_TARGET

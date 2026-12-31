@@ -11,6 +11,7 @@ import {
   httpEquivalentOf,
   isTappablePageWebSocketRoute,
   relayTappedWebSocket,
+  watchPageSocketEnd,
   WS_POLICY_VIOLATION,
 } from './scoped-browser-ws-tap.ts'
 import { ROUTED_SOCKET_SEAL_SCRIPT } from './routed-socket-seal.ts'
@@ -417,10 +418,11 @@ async function guardBrowserWebSocket(ws: BrowserGuardWebSocketRoute, options: Br
     const plaintextAllowed = url.protocol === 'ws:' && options.allowPlaintextWebSocket?.(url) === true
     if (url.protocol !== 'wss:' && !plaintextAllowed) return await block()
     if (typeof ws.connectToServer !== 'function') return await block()
+    const relayed = isTappablePageWebSocketRoute(ws) ? { page: ws, end: watchPageSocketEnd(ws) } : null
     if (await options.allowWebSocket(httpEquivalentOf(url)) !== true) return await block()
     // Fail closed: a socket whose frames cannot be relayed is never connected unread.
-    if (!isTappablePageWebSocketRoute(ws)) return await block()
-    await relayTappedWebSocket(ws, options.wsRelay, options.blockedReason)
+    if (relayed === null) return await block()
+    await relayTappedWebSocket(relayed.page, options.wsRelay, options.blockedReason, relayed.end)
   } catch (err) {
     // Fail closed: any parse/scope/connect error closes the socket instead of letting it through.
     void err
@@ -453,7 +455,8 @@ export async function installBrowserContextEgressGuards(
   options: BrowserContextEgressGuardOptions,
 ): Promise<void> {
   await context.addInitScript?.(WEBRTC_GUARD_SCRIPT)
-  if (options.wsRelay.dial.kind !== 'open') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
+  const { kind } = options.wsRelay.dial
+  if (kind !== 'open' && kind !== 'unjudged') await context.addInitScript?.(SECURE_WORKER_DENY_SCRIPT)
   const gate = options.requestGate
   if (gate && typeof context.route === 'function') {
     await context.route('**/*', route => guardBrowserRequest(route, gate))

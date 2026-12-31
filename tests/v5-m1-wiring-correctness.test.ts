@@ -421,5 +421,5 @@ test('M4 wiring: Patch Gate 6 passes labRetest with an authorized baseline calle
   const patchSource = readFileSync(join(repoRoot, 'src/server/orchestration/execution-patch-workflow.ts'), 'utf8')
   assert.match(patchSource, /const labHandle = host\.getLabTargetHandle\(run\.id\)/)
   assert.match(patchSource, /labRunner: host\.labRunner,[\s\S]{0,1200}?baselineExpectStatus: \[200, 201, 204\]/)
-  assert.ok(patchSource.includes('...(labRetest ? { labRetest } : {}),'))
+  assert.ok(patchSource.includes("...(retest.kind === 'ready' ? { labRetest: retest.input } : {}),"))
 })

@@ -23,7 +23,10 @@ import {
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { feedDisposableObjects } from '../src/server/engine/live-egress-disposable.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
-import { openRunDisposableObjects } from '../src/server/orchestration/run-disposable-objects-seed.ts'
+import {
+  openRunDisposableObjects,
+  type RunDisposableObjectSeeds,
+} from '../src/server/orchestration/run-disposable-objects-seed.ts'
 import type { Run } from '../src/server/store.ts'
 
 const LAB = requireCanonicalOrigin('http://127.0.0.1:4013')
@@ -159,6 +162,57 @@ describe('RunDisposableObjectLedger binds only host-attested run-created objects
     assert.equal(ledger.lookup(LAB, '/api/tags/kovo_other5678efgh').kind, 'not_disposable')
   })
 
+  // Recorded live miss (2026-12-31): the app's IDs were 10 hex characters, so the run's own row was refused to it.
+  it('an ID of any shape binds from the create answer, and stays refused once it was seen before', () => {
+    for (const id of ['eb47467206', 'V1StGXR8_Z', 'c3f9a1', 'my-first-post']) {
+      const ledger = new RunDisposableObjectLedger()
+      const read = (pathAndQuery: string, json: unknown) =>
+        ledger.recordReadExchange({
+          ...{ origin: LAB, method: 'GET', pathAndQuery, status: 200 },
+          response: decodedIdReading(json),
+        })
+      create(ledger, '/api/bookmarks', { id, ownerId: 'ufd354d7478', title: 't' })
+      create(ledger, '/api/files', null, { location: `/api/files/${id}` })
+      for (const at of [`/api/bookmarks/${id}`, `/api/files/${id}`]) {
+        const target = ledger.lookup(LAB, at)
+        assert.equal(target.kind, 'disposable_run_created', at)
+        assert.equal(exploreWrite('DELETE', at, target).approved, true, at)
+      }
+      // The same ID in another collection was never created there.
+      assert.equal(ledger.lookup(LAB, `/api/boards/${id}`).kind, 'not_disposable')
+
+      // A seeded row, seen in a list or only by its address, is never the run's own, also when a create names it.
+      const listed = new RunDisposableObjectLedger()
+      listed.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery: '/api/bookmarks', status: 200 },
+        response: decodedIdReading([{ id }]),
+      })
+      const addressed = new RunDisposableObjectLedger()
+      addressed.recordReadExchange({
+        ...{ origin: LAB, method: 'GET', pathAndQuery: `/api/bookmarks/${id}`, status: 200 },
+        response: decodedIdReading({ title: 't' }),
+      })
+      for (const seen of [listed, addressed]) {
+        create(seen, '/api/bookmarks', { id }, { status: 200 })
+        assert.equal(seen.lookup(LAB, `/api/bookmarks/${id}`).kind, 'not_disposable')
+      }
+
+      // A row of somebody else below the run's own object stays theirs; an action on the object does not.
+      read('/api/me', { id: 'bo' })
+      read(`/api/bookmarks/${id}/tags`, [])
+      assert.equal(ledger.lookup(LAB, `/api/bookmarks/${id}/members/bo`).kind, 'not_disposable')
+      assert.equal(ledger.lookup(LAB, `/api/bookmarks/${id}/tags`).kind, 'disposable_run_created')
+    }
+    const odd = new RunDisposableObjectLedger()
+    for (const id of ['7/comments', '..', 'a?b', 'a#b', '*', ''])
+      create(odd, '/api/bookmarks', { id })
+    for (const at of ['7/comments', 'a', '..', ''])
+      assert.equal(odd.lookup(LAB, `/api/bookmarks/${at}`).kind, 'not_disposable', at)
+    // A redirect after a create may lead to any page.
+    create(odd, '/api/orders', null, { status: 303, location: '/api/orders/thanks' })
+    assert.equal(odd.lookup(LAB, '/api/orders/thanks').kind, 'not_disposable')
+  })
+
   it('fails closed on globs, nested concrete IDs and parent IDs named by the POST route', () => {
     const ledger = new RunDisposableObjectLedger()
     create(ledger, '/api/items', { id: 9876 })
@@ -292,6 +346,55 @@ describe('isPrivilegeOrCredentialPath', () => {
   })
 })
 
+type Phase0Frame = RunDisposableObjectSeeds['phase0Frames'][number]
+
+const phase0Frame = (over: Partial<Phase0Frame>): Phase0Frame => ({
+  ...{ origin: LAB, method: 'GET', pathAndQuery: '/api/home', status: 200, entityIds: [] },
+  ...{ responseHeaders: {}, rawResponseBody: null, responseBodyTruncated: false },
+  ...over,
+})
+
+describe('rows seen on the wire before the session are baseline whatever their ID looks like', () => {
+  const ledgerAfter = (frame: Partial<Phase0Frame>): RunDisposableObjectLedger => {
+    const port = openRunDisposableObjects({
+      ...{ environment: 'local-lab', approvedOrigins: [LAB], personas: new Map() },
+      phase0Frames: [phase0Frame(frame)],
+    })
+    assert.ok(port.kind === 'tracked')
+    return port.ledger
+  }
+  // `entityIds` stays empty below: its grammar takes neither ID.
+  for (const id of ['V1StGXR8_Z', 'general']) {
+    const at = `/api/boards/${id}`
+    const bodies: [string, Partial<Phase0Frame>][] = [
+      ['listed', { pathAndQuery: '/api/boards', rawResponseBody: JSON.stringify([{ id }]) }],
+      ['named by a write', { method: 'POST', rawResponseBody: JSON.stringify({ board: { id } }) }],
+      ['addressed', { pathAndQuery: at, rawResponseBody: '{"title":"t"}' }],
+    ]
+    for (const [how, frame] of bodies)
+      it(`${id}, ${how}: a create answer naming it never makes it the run's own`, () => {
+        const ledger = ledgerAfter(frame)
+        create(ledger, '/api/boards', { id })
+        assert.equal(ledger.lookup(LAB, at).kind, 'not_disposable')
+        create(ledger, '/api/boards', { id: 'fresh-one' })
+        assert.equal(ledger.lookup(LAB, '/api/boards/fresh-one').kind, 'disposable_run_created')
+      })
+  }
+
+  it('a listing the host could not read in full binds a 201 only', () => {
+    for (const frame of [
+      { rawResponseBody: '[{"id":"gen', responseBodyTruncated: true },
+      { rawResponseBody: '<a href="/api/boards/general">General</a>' },
+    ]) {
+      const ledger = ledgerAfter({ pathAndQuery: '/api/boards', ...frame })
+      create(ledger, '/api/boards', { id: 'general' }, { status: 200 })
+      assert.equal(ledger.lookup(LAB, '/api/boards/general').kind, 'not_disposable')
+      create(ledger, '/api/boards', { id: 'fresh-one' })
+      assert.equal(ledger.lookup(LAB, '/api/boards/fresh-one').kind, 'disposable_run_created')
+    }
+  })
+})
+
 describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (end to end)', () => {
   function labGrant(disposableObjects: RunDisposableObjectPort) {
     const events: { kind: string; meta: Record<string, unknown> }[] = []
@@ -382,7 +485,7 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
           },
         ],
       ]),
-      phase0Frames: [{ origin: LAB, entityIds: ['43'] }],
+      phase0Frames: [phase0Frame({ entityIds: ['43'] })],
     })
     // The run reads a seeded list, then creates two objects (JSON body + same-origin Location redirect).
     egress(port, 'GET', '/api/items', 200, [{ id: 44 }])

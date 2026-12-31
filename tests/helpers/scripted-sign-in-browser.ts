@@ -15,7 +15,7 @@ import type { PlaywrightStorageState } from '../../src/server/boundary/custody/v
 import type { SignInTimers } from '../../src/server/boundary/auth/sign-in-page-activity.ts'
 import { SIGN_IN_STEP_BUDGET } from '../../src/server/core/budgets/run-safety-budgets-auth.ts'
 import { fakeRoleButtons } from './fake-sign-in-page.ts'
-import { evaluateFieldOf } from './auth-browser-driver-fake.ts'
+import { evaluateFieldOf, inFormField } from './auth-browser-driver-fake.ts'
 import { virtualHostRuntime } from './virtual-host-runtime.ts'
 
 /** Where a page signs in with a password at Firebase. */
@@ -165,6 +165,7 @@ export function scriptedSignInBrowser(
           else filled.set(field!, value)
         },
         evaluateAll: evaluateFieldOf(script.formless ? null : {}),
+        elementHandle: inFormField.elementHandle,
         pressSequentially: async (text: string) => typeKeys(text),
         click: submit,
         press: script.formless ? async () => {} : submit,

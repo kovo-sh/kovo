@@ -68,6 +68,7 @@ export function parseSetCookieHeaderEntries(
         },
         liveSeeded: false,
         setAt: now,
+        heldSince: now,
         rotatedFromResponse: true,
         writeCount: 0,
       },

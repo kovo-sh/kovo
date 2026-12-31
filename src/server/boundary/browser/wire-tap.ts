@@ -51,6 +51,7 @@ import {
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
 import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
+import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
 import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
 import {
@@ -569,12 +570,12 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       ...jarlessScope(scope), ...lease, hopCustody: admitted.hopCustody, followRedirects: false, egress,
       discardResponseCookies: true, disableAutoReauth: true, secrets: site.secrets, timeoutMs: site.timeoutMs,
     }, hopGrant, site.signal)
-    const includes = site.validatedFetch?.origin === url.origin && site.validatedFetch.credentials === 'include'
+    const attached = attachedCookiesOf(route.request(), url, site.pageOrigin)
+    const tokenAlone = attached === 'none'
     const send = async (): Promise<BrokerExchangeResult> => {
-      const cors = await admitCrossOriginSend(route.request(), url, includes, sendPreflight)
-      const tokenAlone = cors === 'no_ambient_credentials'
+      await admitCrossOriginSend(route.request(), url, !tokenAlone, sendPreflight)
       const asked = tokenAlone ? tokenPersonaOf(route.request(), persona, hopGrant.personas) : persona
-      speaker = tokenAlone ? undefined : persona // the broker says whether a token is sent
+      speaker = attached === 'every' ? persona : undefined // the broker says whether any of the login is sent
       return site.broker.executeHttp({
         origin: url.origin,
         method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -587,10 +588,10 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
           ? { browserInitiator: { kind: 'app_js', resourceType } }
           : {}),
         ...scope,
-        ...(tokenAlone ? { hostTokenAlone: true as const } : {}),
+        ...brokerCookieFieldsOf(attached),
         ...lease, hopCustody: admitted.hopCustody,
         onQuiesceAdmitted: sender => {
-          if (tokenAlone) speaker = sender ?? undefined
+          if (attached !== 'every') speaker = sender ?? undefined
           hop.onQuiesceAdmitted()
         },
         // Chromium follows each 3xx by its own CORS rules, and the next hop is tapped again (`wire-tap-native-hops.ts`).
@@ -694,8 +695,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   }
   const url = URL.parse(rawUrl)
   if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(onAbortFailed); return }
-  const headers = request.headers()
-  const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
+  const headers = withoutMarkers(request.headers())
+  const wireBody = tappedBodyOf(method, headers, request)
   if (wireBody.kind === 'unavailable') {
     // B5: a declared body Chromium neither exposes nor attests empty is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
@@ -729,7 +730,8 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const assetHydration = allowed && decision.assetHydration
   const persona = allowed ? deps.resolvePersona({
     persona: site.persona, pageOrigin: site.pageOrigin, targetOrigin: url.origin, grant, assetHydration,
-    resourceType: req.resourceType, requestHeaders: req.headers, validatedFetch: site.validatedFetch ?? null,
+    // With the markers: a request Chromium attaches cookies to speaks for the persona, whatever loads it.
+    resourceType: req.resourceType, requestHeaders: shownHeadersOf(request), validatedFetch: site.validatedFetch ?? null,
   }) : undefined
   let denyReason = allowed ? null : (decision.reason ?? 'denied')
   if (!denyReason && persona && site.readOnlyPrivileged && url.href !== site.readOnlyPrivileged.primaryHref) {

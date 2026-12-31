@@ -87,6 +87,8 @@ export interface InProcessPersonaConfig {
   readonly secret: string
   /** The operator-attested identity a static credential represents. */
   readonly principalIdentifier?: string
+  /** The page this persona's sign-in is checked on (`--verify-path`); absent = none. */
+  readonly verifyPath?: string
   /** Static headers sent beside the primary credential (validated by `normalizePersonaExtraHeaders`). */
   readonly extraHeaders?: Readonly<Record<string, string>>
   /**
@@ -393,6 +395,7 @@ function approveRun(
         ...(p.principalIdentifier !== undefined
           ? { principalIdentifier: p.principalIdentifier }
           : {}),
+        ...(p.verifyPath !== undefined ? { verifyPath: p.verifyPath } : {}),
         canaryMarkers: seed.canaryMarkers,
       }),
       Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,

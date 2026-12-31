@@ -123,7 +123,8 @@ function noteClearedSlot(jar: SessionJar, { key, cookie }: JarCookieEntry, opts:
  * `frozen_jar` session (`roundReadbackJarSessionKey`) absorbs nothing: its sends keep presenting their first-use
  * snapshot however the server rotates its cookies. Every absorbed write moves the jar incarnation unless the whole
  * response is an `allSetCookiesToleratedForJar` re-issue; a cut raw `Set-Cookie` line (unparsed) moves it too (DJ-RCP S2).
- * `vaultCookiesAtPath`: the vault cookies the persona presents to a cookie path of `url`'s origin (empty: none ride there).
+ * `vaultCookiesAtPath`: the vault cookies the persona holds for a cookie path of `url`'s origin, whether or not this
+ * request carried them (empty: none).
  */
 export function captureJarCookiesAndCsrf(
   host: JarCaptureHost,
@@ -166,6 +167,9 @@ export function captureJarCookiesAndCsrf(
     const { name, path } = item.entry.cookie
     item.entry.vaultValueAtWrite =
       vaultCookiesAtPath(path).get(name) ?? vaultCookiesAtRequest?.get(name)
+    const { value } = item.entry.cookie
+    if (existing?.cookie.value === value) item.entry.heldSince = existing.heldSince
+    else if (item.entry.vaultValueAtWrite === value) item.entry.heldSince = null
     const write = { kind: 'set', key: item.entry.key, entry: item.entry } as const
     writeJarCookies(host.lineage, jar, [write], tolerated ? 'tolerated_rotation' : 'bump')
     const token = doubleSubmitTokenOf(jar, url, item.entry.cookie, host.decodeToken)

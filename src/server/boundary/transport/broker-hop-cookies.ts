@@ -27,7 +27,8 @@ export interface CookieSlotScope {
 }
 
 /** Scope of one credential cookie the vault (or an isolated login) holds. */
-export interface VaultCookieScope extends CookieSlotScope {
+export interface VaultCookieScope
+  extends CookieSlotScope, Pick<CustodyCookie, 'sameSite' | 'partition'> {
   readonly name: string
   readonly value: string
 }
@@ -35,8 +36,9 @@ export interface VaultCookieScope extends CookieSlotScope {
 /** A held cookie's scope. A `Cookie` request pair (no attribute was ever recorded) names no `Domain` of its own. */
 export function vaultCookieScopeOf(record: PersonaCookieRecord): VaultCookieScope {
   const { name, value, path } = record
-  const isRequestPair = custodyCookieOfRecord(record).sameSite.kind === 'unknown'
-  return { name, value, path, domain: isRequestPair ? null : record.domain }
+  const { sameSite, partition } = custodyCookieOfRecord(record)
+  const domain = sameSite.kind === 'unknown' ? null : record.domain
+  return { name, value, path, domain, sameSite, partition }
 }
 
 /** Every `name=value` pair of a `Cookie` header in wire order, repeated names included. */
@@ -63,7 +65,7 @@ export interface VaultHopCookies {
  */
 export function selectVaultHopCookies(
   cookieHeader: string | undefined,
-  scopes: readonly VaultCookieScope[],
+  scopes: readonly Omit<VaultCookieScope, 'sameSite' | 'partition'>[],
   url: Pick<URL, 'pathname'>,
 ): VaultHopCookies {
   const cookies = new Map<string, string>()

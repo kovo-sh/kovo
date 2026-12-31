@@ -12,15 +12,14 @@ Planning spec: [`council-plan/SKILL.md`](../../council-plan/SKILL.md) · Full-sp
 ## Fast migration playbook
 
 - **Phase 0:** land missing shared adapters and plumbing first, so slices do not bounce with `no-commits`.
-- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`; the reviewer model stays pinned).
+- **Phase 1:** files over 700 LOC go one per PR; batch 2–3 related 350–700 LOC siblings up to ~1,000 LOC per PR; order by open QA/recall P1s first. Kernel slices pass `--review-effort high` (DAG job field `reviewEffort`; it only affects an Opus reviewer; Neon always runs high).
 - **Phase 2:** batch 3–4 small sibling files (≤ 200 LOC each, ≤ 600 LOC total) per PR to cut fixed review and gate overhead.
 - **Split kernel diffs:** land pure mechanical moves and adapters separately from tiny behavioral kernel diffs, so R3-05 reviews only the behavior.
-- **Pipeline waves:** when 2+ remote workers go idle, dispatch the next wave without waiting for the current one to finish.
 - **Generated ratchets:** baseline/ratchet JSONs in `scripts/` change only with scoped guard or parity tests, landed as companion artifacts (auto-admitted outside the lease; `scripts/lib/dispatch-lease-overrun.mts`).
 
 ## Aggressive all-at-once DAG & trunk-first landing
 
-Partition strictly by hard DAG dependencies (never slow calendar phases), launch ALL disjoint streams simultaneously, auto-chain blockers, and declare `Landing: main | cutover` on every stream:
+Launch streams per [`parallelism-and-merging.md`](parallelism-and-merging.md) item 2 and declare `Landing: main | cutover` on every stream:
 
 1. **`Landing: main` (default, ~80–90% of streams):** prep/refactors and wired vertical slices (producer + real caller on `main`) auto-merge straight to `main` by default via `kovo-dispatch.mjs` (`pipelineFlags == []`, zero unwired files; never add default-OFF pipeline feature flags).
 2. **`Landing: cutover` (thin `agents/c<N>-cutover` ONLY):** reserve strictly for final default-path swap + deleting replaced legacy dual paths in the same merge (never accumulate mega-branches). Immediately after the **first** compiling commit on `agents/c<N>-cutover`, run Layer 1+2 `scripts/verify-flip-gates.sh` AND the ~3m 4-lens seam audit in parallel so all fixes land in one batch.

@@ -368,6 +368,13 @@ describe(
       )
     })
 
+    test('check 1: a reply too long for one line reaches the host, and the session goes on', async () => {
+      // JSON writes each zero byte as six characters, so the reply goes through a `/kovo-ipc` file.
+      const long = await sh('head -c 30000 /dev/zero', 32_768)
+      assert.equal(stdoutOf(long), '\0'.repeat(30_000))
+      assert.equal(stdoutOf(await sh('echo alive')).trim(), 'alive')
+    })
+
     test('check 2: worker toolchain parity as uid 10001 (no exit 127) and prompt-documented absences hold', async () => {
       const tools = [
         'node --version',
