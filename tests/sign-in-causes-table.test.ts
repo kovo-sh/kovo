@@ -400,6 +400,16 @@ describe('the order of the causes', () => {
     assert.equal(kindOf({ networkChanged, limited: LIMITED }), 'rate_limited')
   })
 
+  test('at a code step only a limit that turned the typed code away is one', () => {
+    const errorResponses = [refusal({ status: 429 })]
+    const at = { step: 'one_time_code', stop: told('MFA_REQUIRED'), errorResponses } as const
+    const elsewhere = { ...LIMITED, stoppedSignIn: false }
+    assert.equal(kindOf({ ...at, codeTyped: true, limited: LIMITED }), 'rate_limited')
+    assert.equal(kindOf({ ...at, codeTyped: true, limited: elsewhere }), 'error_answer')
+    for (const limited of [LIMITED, elsewhere])
+      assert.equal(kindOf({ ...at, limited }), 'code_step')
+  })
+
   test('a form Kovo could not act on asked for nothing, so no step is advised on', () => {
     const stop = { kind: 'covered', message: 'A window lay over it.' } as const
     for (const step of ['open_sign_in', 'identifier', 'password', 'one_time_code'] as const)
