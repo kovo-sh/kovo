@@ -4,6 +4,7 @@
 //   server that runs on that data before it asks the user. The server never gives the key itself back.
 // - One that is on this computer (`found-model-key.mjs`): in the environment, or saved by another tool.
 import { findModelKey, keyEnding } from './found-model-key.mjs'
+import { noteKeyLine } from './key-line.mjs'
 import { creditWarning } from './model-credit.mjs'
 import { OPENROUTER_DEFAULT_PROFILE } from './openrouter-auth.mjs'
 import { readSignInState } from './openrouter-signin.mjs'
@@ -180,6 +181,7 @@ export async function modelKeyStep(ctx, home, state, flags, deps, { sink, comman
   const signed = await deps.browserSignIn(ctx, home, {
     ...{ sink, conn: sink === 'stage' ? null : { url, origin }, forceBrowser: Boolean(flags['browser-signin']), inChat },
   })
+  if (signed.kind === 'remote') noteKeyLine(home, ctx.now())
   if (signed.kind !== 'staged') return ends(signed)
   if (sink === 'save') throw new CliError('Unexpected staged OpenRouter sign-in.')
   return { kind: 'staged' }

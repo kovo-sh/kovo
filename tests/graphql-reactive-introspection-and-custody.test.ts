@@ -244,7 +244,7 @@ describe('a path that answered as GraphQL is asked for its schema', () => {
       status: 200,
       exchangeId: 'x-fork',
     })
-    const answered = { ...envelope, dataKeys: ['viewer'], forbiddenPaths: [] }
+    const answered = { ...envelope, dataKeys: ['viewer'], forbiddenPaths: [], errorReading: null }
     r.adapter.recordHop({ ...hop, fork: fork as never, graphqlEnvelope: answered })
     await r.adapter.introspection.drain()
     assert.deepEqual([r.introspected.length, r.outcomes()], [1, ['folded=1']])

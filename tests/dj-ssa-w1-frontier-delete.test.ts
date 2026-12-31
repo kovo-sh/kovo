@@ -1,8 +1,9 @@
 /**
  * The open work without its ranking, its directory rows and its leftover-work counts (Rung 1, `$0`, < 5s, no internal mocks),
  * over the real surface ledger, adapter, verdict recorder, source-route sink, board command and Root footer:
- *   - an operation a spec or schema declares without a parameter, and one with several ids in its path, leave the open work
- *     once their verdicts settle, confirmed or refuted alike; nothing closes where no spec speaks or the attempt was at fault;
+ *   - an operation a spec or schema declares without a parameter, and one with a single id in its path, leave the open work
+ *     once their verdicts settle, confirmed or refuted alike; nothing closes where no spec speaks, the spec declares an input
+ *     the host could not read, several path ids share rounds that name none, or the attempt was at fault;
  *   - a row, its lease and the lead on it share one name (`board-claim-names.ts`), which imports neither of its readers;
  *   - rows stand in first-seen order, and the footer states an unchanged count once;
  *   - the run still has one surface ledger, and the deleted modules stay deleted.
@@ -41,6 +42,7 @@ import {
   parseSurfaceCheckpoint,
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
+import { servedSpecRoutesOf } from '../src/server/engine/coding-swarm/served-openapi-ops.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
@@ -150,7 +152,9 @@ type Surface = ReturnType<typeof surface>
 
 const param = (name: string, location: 'path' | 'query') => ({ name, location })
 const declare = (s: Surface, pathTemplate: string, ...slots: ReturnType<typeof param>[]) =>
-  s.adapter.seedDeclaredRoutes([{ method: 'GET', pathTemplate, paramSlots: slots }])
+  s.adapter.seedDeclaredRoutes([
+    { method: 'GET', pathTemplate, paramSlots: slots, paramRead: 'whole' },
+  ])
 
 describe('an operation its spec declares without a parameter', () => {
   const PATH = '/api/status'
@@ -183,7 +187,7 @@ describe('an operation its spec declares without a parameter', () => {
     s.adapter.declareSource([{ method: 'GET', pathTemplate: '/api/source' }])
     s.adapter.seedDeclaredRoutes([
       { method: 'GET', pathTemplate: '/api/silent' },
-      { method: 'POST', pathTemplate: '/api/write', paramSlots: [] }, // its body may be undescribed
+      { method: 'POST', pathTemplate: '/api/write', paramSlots: [], paramRead: 'whole' }, // its body may be undescribed
     ])
     for (const path of ['/api/source', '/api/silent']) {
       s.prove(path, 'xss_stored', 'refuted')
@@ -226,23 +230,90 @@ describe('an operation its spec declares without a parameter', () => {
   })
 })
 
-describe('an operation with several ids in its path', () => {
+describe('an operation whose served spec declares an input the host could not read', () => {
+  const PATH = '/api/status'
+  const MISSING = { $ref: './params.yaml#/Tenant' }
+  const Q = { name: 'q', in: 'query' }
+  /** Seed the rows a served document with this path item yields, through the production reader. */
+  const serve = (s: Surface, pathItem: Record<string, unknown>) => {
+    const spec = JSON.stringify({ openapi: '3.0.3', paths: { [PATH]: pathItem } })
+    const { rows } = servedSpecRoutesOf(spec, `${A}/openapi.json`, { served: A, target: A })
+    assert.equal(rows.length, 1)
+    s.adapter.seedDeclaredRoutes(rows.map(r => r.row))
+    return rows[0]!.row
+  }
+  const json = (schema: unknown) => ({ content: { 'application/json': { schema } } })
+
+  const UNREAD: Readonly<Record<string, Record<string, unknown>>> = {
+    'a parameter $ref': { get: { parameters: [MISSING] } },
+    'a parameter $ref of the path item': { parameters: [MISSING], get: {} },
+    'a parameter list $ref': { get: { parameters: MISSING } },
+    'an operation $ref': { get: MISSING },
+    'a path item $ref beside the operation': { ...MISSING, get: {} },
+    'a parameter in an unknown location': { get: { parameters: [{ name: 'q', in: 'elsewhere' }] } },
+    'an entry that is no object': { get: { parameters: ['q'] } },
+    'a request body $ref': { get: { requestBody: MISSING } },
+    'a body schema $ref': { get: { requestBody: json(MISSING) } },
+    'a body that names no key': { get: { requestBody: json({ type: 'object' }) } },
+  }
+  for (const [what, pathItem] of Object.entries(UNREAD))
+    it(`stays open: ${what}`, t => {
+      const s = surface(t)
+      const row = serve(s, pathItem)
+      assert.deepEqual([row.paramSlots, row.paramRead], [[], 'partial'])
+      s.prove(PATH, 'xss_stored', 'refuted')
+      assert.ok(s.owed(PATH)?.includes('input_execution'))
+      declare(s, PATH) // another spec's empty list does not name the unread input either
+      assert.ok(s.owed(PATH)?.includes('input_execution'))
+    })
+
+  it('stays open after a verdict on the one parameter that was read', t => {
+    const s = surface(t)
+    assert.equal(serve(s, { get: { parameters: [Q, MISSING] } }).paramRead, 'partial')
+    const [proof] = s.prove(`${PATH}?q=1`, 'xss_stored', 'refuted')
+    assert.equal(proof?.probedInput?.kind, 'params')
+    assert.ok(s.owed(PATH)?.includes('input_execution'))
+  })
+
+  it('clean twin: closes where every declaration was read', t => {
+    const none = surface(t)
+    assert.equal(serve(none, { get: { parameters: [] } }).paramRead, 'whole')
+    none.prove(PATH, 'xss_stored', 'refuted')
+    assert.deepEqual(none.owed(PATH), ['authz', 'header_contract'])
+    const one = surface(t)
+    assert.equal(serve(one, { get: { parameters: [Q] } }).paramRead, 'whole')
+    one.prove(`${PATH}?q=1`, 'xss_stored', 'refuted')
+    assert.deepEqual(one.owed(PATH), ['authz', 'header_contract'])
+  })
+})
+
+describe('an operation with ids in its path', () => {
   const [PATH, TEMPLATE] = ['/api/orgs/7/notes/9', '/api/orgs/:id/notes/:id']
   const IDS = [param('org', 'path'), param('note', 'path')]
 
-  for (const ending of ['confirmed', 'refuted'] as const)
-    it(`closes its input once a round per id is ${ending}, then leaves the open work`, t => {
+  for (const ending of ['confirmed', 'refuted'] as const) {
+    it(`closes its input once one round on its only id is ${ending}, then leaves the open work`, t => {
+      const s = surface(t)
+      declare(s, '/api/notes/{note}', param('note', 'path'))
+      s.answer('GET', '/api/notes/9')
+      s.prove('/api/notes/9', 'xss_stored', ending)
+      assert.deepEqual(s.owed('/api/notes/:id'), ['authz', 'header_contract'])
+      for (const oracle of ['intra_tenant_rbac', 'header_contract'])
+        s.prove('/api/notes/9', oracle, ending)
+      assert.equal(s.owed('/api/notes/:id'), null)
+    })
+
+    it(`stays open with two ids however many rounds are ${ending}: all may have tested one id`, t => {
       const s = surface(t)
       declare(s, '/api/orgs/{org}/notes/{note}', ...IDS)
       s.answer('GET', PATH)
-      s.prove(PATH, 'xss_stored', ending)
-      assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), 'one round tested one id at most')
-      const proofs = s.prove(PATH, 'xss_stored', ending)
-      assert.ok(proofs.every(p => p.probedInput?.kind === 'unattributed'))
-      assert.deepEqual(s.owed(TEMPLATE), ['authz', 'header_contract'])
-      for (const oracle of ['intra_tenant_rbac', 'header_contract']) s.prove(PATH, oracle, ending)
-      assert.equal(s.owed(TEMPLATE), null)
+      for (let round = 0; round < 3; round += 1) {
+        const proofs = s.prove(PATH, 'xss_stored', ending)
+        assert.ok(proofs.every(p => p.probedInput?.kind === 'unattributed'))
+        assert.ok(s.owed(TEMPLATE)?.includes('input_execution'), `round ${round + 1}`)
+      }
     })
+  }
 
   it('stays open while a declared parameter beside the ids has no verdict of its own', t => {
     const s = surface(t)

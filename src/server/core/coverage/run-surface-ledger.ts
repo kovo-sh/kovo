@@ -25,6 +25,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  isServedAnswer,
   surfaceOutcomeOf,
   type DeclaredParamSlot,
   type MountObservation,
@@ -116,6 +117,8 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.locationTemplate,
     a.locationCarriesValue === true,
     a.redirectTarget?.bounce ?? null,
+    a.graphqlErrors?.kind ?? null,
+    a.graphqlErrors?.erroredFields.toSorted() ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -160,6 +163,8 @@ export class RunSurfaceLedger {
   private readonly mounts = new Map<string, ObservedMountFact>()
   /** The operations a spec or schema read this session declares no parameter on. */
   private readonly inputless = new Set<ScopedOperationKey>()
+  /** The operations some spec read this session declares an input on that the host could not read. */
+  private readonly unreadParams = new Set<ScopedOperationKey>()
   /** Repo-relative files holding at least one registered route. */
   private readonly routeFiles = new Set<string>()
   /** Every file (repo-relative) of each directory a route file sits in, listed once. */
@@ -208,6 +213,16 @@ export class RunSurfaceLedger {
   /** `false` for an operation nothing declares: an empty parameter list is no word that it takes none. */
   declaresNoInput(key: ScopedOperationKey): boolean {
     return this.inputless.has(key)
+  }
+
+  /** A spec read this session may declare an input on the operation that `recordParamSlots` was not given. */
+  recordUnreadParams(key: ScopedOperationKey): void {
+    this.unreadParams.add(key)
+  }
+
+  /** Whether what is declared on the operation is known to be incomplete, whatever another spec says of it. */
+  hasUnreadParams(key: ScopedOperationKey): boolean {
+    return this.unreadParams.has(key)
   }
 
   /** The parameters a GraphQL schema or a page's form declares on an operation, recorded or not. */
@@ -273,8 +288,9 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
-    const isServed = sighting.status >= 200 && sighting.status < 300
-    const action = isServed ? undeclaredActionOf(exchange, result.identity.operation) : null
+    const action = isServedAnswer(sighting)
+      ? undeclaredActionOf(exchange, result.identity.operation)
+      : null
     if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const slot = answerSlot(answer)
@@ -386,6 +402,7 @@ export class RunSurfaceLedger {
     this.mounts.clear()
     this.routeFiles.clear()
     this.inputless.clear()
+    this.unreadParams.clear()
     this.routeDirs.clear()
   }
 

@@ -52,6 +52,10 @@ function universeOf(fork: unknown): LeadWireUniverse {
 const sentPathOf = (wireRoute: unknown): string | null =>
   typeof wireRoute === 'string' && !wireRoute.split('/').includes(':id') ? wireRoute : null
 
+/** Whether a ledger line's `graphqlErrors` (`GraphqlErrorReading`) says no field was served. */
+const isGraphqlRefused = (errors: unknown): boolean =>
+  typeof errors === 'object' && errors !== null && 'kind' in errors && errors.kind === 'refused'
+
 /** One `route-ledger.jsonl` line; `null` for a malformed row, one naming no origin included (it is no evidence on any route). */
 function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
   let r: Readonly<Record<string, unknown>>
@@ -73,7 +77,7 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
       ? `${splitLeadOperationKey(named).method} ${surfacePath}`
       : named
   const op = parseVariantOperationKey(spelled) ?? named
-  const answer = leadWireAnswerOf(status)
+  const answer = leadWireAnswerOf(status, isGraphqlRefused(r['graphqlErrors']))
   const universe = universeOf(r['fork'])
   return {
     workerId,

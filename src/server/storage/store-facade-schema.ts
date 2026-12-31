@@ -50,8 +50,16 @@ export const ALLOWED_LAZY_RUNTIME_COLUMNS: Readonly<
  */
 export type StoreSchemaOpen = 'migrated' | 'read_only_snapshot'
 
-/** Additive tables a pre-upgrade read-only snapshot may lack (their repositories read an absent table as empty). */
-const READ_ONLY_ADDITIVE_TABLES: ReadonlySet<string> = new Set([SOURCE_EVIDENCED_FINDINGS_TABLE])
+/**
+ * Additive tables a pre-upgrade read-only snapshot may lack. The source-evidence repository reads an absent table as
+ * empty; the team tables are read only by the server, which always opens its store writable.
+ */
+const READ_ONLY_ADDITIVE_TABLES: ReadonlySet<string> = new Set([
+  SOURCE_EVIDENCED_FINDINGS_TABLE,
+  ...[tables.users, tables.workspaceMemberships, tables.workspaceInvites, tables.userSessions].map(
+    table => getTableConfig(table).name,
+  ),
+])
 
 /** Typed fail-closed refusal: the confirmation-evidence / promoted-sync triggers require SQLite JSON1. */
 export class SqliteJson1UnavailableError extends Error {

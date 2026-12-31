@@ -90,7 +90,7 @@ export function modelOutcome(result, liveUrl, command = STEP_COMMAND_RESUME) {
     }
   }
   if (result.kind === 'remote') {
-    // Once the step has passed, no record says that a new key was asked for.
+    // Once the step has passed, only this command takes up a key. A `kovo wait` for it waits all the same (`key-line.mjs`).
     const waits = command === STEP_COMMAND_RESUME
     const after = 'Check again after the user ran it (or set OPENROUTER_API_KEY and restarted the agent)'
     return {

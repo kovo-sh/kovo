@@ -13,6 +13,7 @@ import {
   updateWorkspaceAction,
   workspaceData,
 } from '../actions.ts'
+import { getWorkspaceAccessAction } from '../actions-pro.ts'
 import { getTelemetryStateAction } from '../actions-telemetry.ts'
 import { useAction } from '../components/common.tsx'
 import { useGithubDeviceFlow } from '../components/github/useGithubDeviceFlow.ts'
@@ -32,6 +33,8 @@ import { ProvidersSection } from '../components/settings/ProvidersSection.tsx'
 import { poolSummary, toneDotClass, useLiveProfiles } from '../components/settings/model-pool-live.ts'
 import { deleteModelProviderSentence } from '../components/settings/delete-model-copy.ts'
 import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN, UpdatedElsewhereHint } from '../components/settings/settings-ui-shared.tsx'
+import { settingsTab, SettingsTabNav, SettingsTabPanel } from '../components/settings/SettingsTabs.tsx'
+import type { SettingsTab } from '../components/settings/SettingsTabs.tsx'
 import { TelemetrySettingsBand } from '../components/settings/TelemetrySettingsCard.tsx'
 import { useServerDraft } from '../components/settings/useServerDraft.ts'
 import { Badge } from '../components/ui/badge.tsx'
@@ -47,17 +50,21 @@ import { cn } from '../lib/cn.ts'
 export { HEALTH_POLL_MS } from '../components/settings/model-pool-live.ts'
 
 export const Route = createFileRoute('/settings')({
-  validateSearch: (search): { runId?: string } => ({ runId: id.safeParse(search.runId).data }),
+  validateSearch: (search): { runId?: string; tab?: SettingsTab } => ({
+    runId: id.safeParse(search.runId).data,
+    tab: settingsTab(search.tab),
+  }),
   loader: async () => {
-    const [profiles, providers, githubStatus, workspaceSummary, telemetry] = await Promise.all([
+    const [profiles, providers, githubStatus, workspaceSummary, telemetry, access] = await Promise.all([
       listModels(),
       listProviders(),
       getGithubStatus(),
       workspaceData(),
       // Telemetry must never break Settings: an unreadable state renders as "Unavailable".
       getTelemetryStateAction().catch(() => null),
+      getWorkspaceAccessAction(),
     ])
-    return { profiles, providers, githubStatus, workspace: workspaceSummary.workspace, telemetry }
+    return { profiles, providers, githubStatus, workspace: workspaceSummary.workspace, telemetry, access }
   },
   component: SettingsWorkbenchPage,
 })
@@ -452,10 +459,10 @@ function WorkspaceSettingsBand({ workspace }: { workspace: { id: string; name: s
 }
 
 function SettingsWorkbenchPage() {
-  const { profiles: loaderProfiles, providers, githubStatus, workspace, telemetry } = Route.useLoaderData()
+  const { profiles: loaderProfiles, providers, githubStatus, workspace, telemetry, access } = Route.useLoaderData()
   const live = useLiveProfiles(loaderProfiles)
   const profiles = live.profiles
-  const { runId } = Route.useSearch()
+  const { runId, tab = 'general' } = Route.useSearch()
   const navigate = useNavigate()
   const poolAction = useAction()
 
@@ -560,6 +567,7 @@ function SettingsWorkbenchPage() {
           )}
         </div>
       </header>
+      <SettingsTabNav current={tab} runId={runId} />
 
       {(poolAction.error || live.reorderError) && (
         <div
@@ -588,6 +596,7 @@ function SettingsWorkbenchPage() {
 
       <div className="min-h-0 flex-1 overflow-auto">
         <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-8 px-4 pt-6 pb-[72px] sm:px-6">
+        {tab !== 'general' ? <SettingsTabPanel tab={tab} access={access} /> : <>
         <section className="flex flex-col gap-3" aria-labelledby="model-pool-heading">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
@@ -653,9 +662,11 @@ function SettingsWorkbenchPage() {
         </section>
 
         <ProvidersSection providers={providers} onStatus={setPageStatus} />
-        <GithubConnectionBand initialStatus={githubStatus} />
+        {/* Before the first sign-in the GitHub flow makes an admin, so connecting repositories waits until then. */}
+        {access.actor.kind !== 'unclaimed' && <GithubConnectionBand initialStatus={githubStatus} />}
         <WorkspaceSettingsBand workspace={workspace} />
         <TelemetrySettingsBand initialState={telemetry} />
+        </>}
         </div>
       </div>
 

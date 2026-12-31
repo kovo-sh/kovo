@@ -59,6 +59,20 @@ export async function twoDockers(t) {
   return { ...pc, native, projects, change }
 }
 
+/**
+ * Kovo runs in its own machine now. What is returned: once it has left that machine, it is back there, and `kovo up` starts it.
+ * @returns {() => Promise<any>}
+ */
+export function backInMachine(pc) {
+  const state = loadSetupState(pc.home, 0)
+  const engine = { linux: 'kovo-vm', darwin: 'Kovo Colima profile', win32: 'wsl-kovo' }[pc.platform]
+  return () => {
+    saveSetupState(pc.home, state)
+    recordStartedStack(pc.home, { fingerprint: null, engine, host: null })
+    return pc.cli('up', '--no-wait', '--json')
+  }
+}
+
 /** A Mac where Kovo ran in its own machine, and where Docker Desktop answers. */
 export async function withDesktop(t) {
   const pc = await labComputer(t, SYSTEMS.macOS.make)

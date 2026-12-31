@@ -266,7 +266,13 @@ async function booted(t: TestContext, files: Readonly<Record<string, string>>) {
       wireObservedServedIdParams: [],
       // The answer executed every root field the opId names.
       graphqlEnvelope: {
-        ...{ kind: 'graphql_envelope', hasData: true, hasErrors: false, forbiddenPaths: [] },
+        ...{
+          kind: 'graphql_envelope',
+          hasData: true,
+          hasErrors: false,
+          forbiddenPaths: [],
+          errorReading: null,
+        },
         dataKeys: path.split(':').at(-1)!.split(','),
       },
       fork: { kind: 'canonical' },

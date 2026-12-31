@@ -2,7 +2,7 @@
 // it: it takes the word `owner` for the administrator and any text in the form of a token for a user, so it only ever hears of who asks
 // what `who.mjs` has decided. Its own words never go on: a refusal by the rules quotes them.
 import net from 'node:net'
-import { changedDocuments } from './calls.mjs'
+import { changedDocuments, isInTransaction } from './calls.mjs'
 import * as refusals from './refusals.mjs'
 
 /**
@@ -21,7 +21,10 @@ function jsonOrNull(text) {
   }
 }
 
-/** How long the server waits before it asks a starting emulator again. */
+/** The error in an answer; one that is a list holds it in a list. @param {any} body */
+const errorIn = body => (Array.isArray(body) ? body[0] : body)?.error
+
+/** How long the server waits before it asks the emulator again: one that starts, or one that holds a document for a transaction. */
 const PAUSE_MS = 100
 
 /** @param {object} value */
@@ -160,9 +163,26 @@ export function createEmulator({ emulator: { host, port }, database, log, reader
     return { status: answer.status, body: jsonOrNull(await answer.text()) }
   }
 
-  /** The answer to a request that was judged, read into a new one. @param {Asked} asked @param {Asker} asker @returns {Promise<object>} */
-  async function ask(asked, asker) {
-    const { status, body } = await send(asked, asker)
+  /**
+   * Asks, and again for as long as a transaction of somebody else holds the document: the real service lets a change that belongs to no
+   * transaction wait for its end, and the emulator gives up after a few seconds. A transaction that lost is its caller's to start again.
+   * @param {Asked} asked @param {Asker} asker @param {() => boolean} isAwaited
+   */
+  async function sendUntilFree(asked, asker, isAwaited) {
+    for (;;) {
+      const said = await send(asked, asker)
+      const isHeldUp = said.status === 409 && errorIn(said.body)?.status === 'ABORTED'
+      if (!isHeldUp || isInTransaction(asked) || !isAwaited()) return said
+      await new Promise(resolve => setTimeout(resolve, PAUSE_MS))
+    }
+  }
+
+  /**
+   * The answer to a request that was judged, read into a new one.
+   * @param {Asked} asked @param {Asker} asker @param {() => boolean} isAwaited whether the caller still waits @returns {Promise<object>}
+   */
+  async function ask(asked, asker, isAwaited) {
+    const { status, body } = await sendUntilFree(asked, asker, isAwaited)
     const { answer, streams } = asked.call
     /** @param {string} what never holds text of the request, of the rules or of the answer */
     const unknown = what => {
@@ -170,7 +190,7 @@ export function createEmulator({ emulator: { host, port }, database, log, reader
       return refusals.fault()
     }
     if (status !== 200) {
-      const error = (Array.isArray(body) ? body[0] : body)?.error
+      const error = errorIn(body)
       const code = typeof error?.status === 'string' && /^[A-Z_]+$/.test(error.status) ? error.status : 'without a code'
       const known = inRealWords(asked, database, { status, code, message: String(error?.message ?? '') })
       throw known ?? unknown(`${code} in words that Kovo does not know`)

@@ -45,7 +45,7 @@ export function factHostPersonaOf(fact: Readonly<HostExchangeFact>): HostPersona
  */
 export function attributeHostPersonaHop(
   evidence: ProveEvidenceBinding,
-  sent: RuntimeHttpRequest,
+  sent: Pick<RuntimeHttpRequest, 'method' | 'url'>,
   res: RuntimeHttpResponse,
   attribution: HostPersonaAttribution,
 ): boolean {

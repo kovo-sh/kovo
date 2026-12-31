@@ -1,15 +1,18 @@
 /**
  * Host-custodied auth jar (`kovo.jar()`) and fail-closed `AuthCredentialTransitionFact` sealing (`layer: verify`).
  *
- * Each `kovo.jar()` call opens one fresh, isolated anonymous broker session jar scoped to the round (`jar-1`, ...),
+ * Each `kovo.jar()` call opens one fresh, isolated, signed-out broker session jar scoped to the round (`jar-1`, ...),
  * disposed deterministically in `state.deferred` at round end. `jar.fetch(url, init?)` routes through the round's
- * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline as `anonymous` on that isolated session key with
+ * normal `prepareExchange` -> `dispatchPreparedExchange` pipeline, `anonymous` on the wire, on that isolated session key with
  * `disableAutoReauth: true` and refuses any script-injected cookies or principal credential headers (`CREDENTIAL_HEADERS`)
  * as well as `redirect: 'follow'`: every credential riding the jar must originate from a wire `Set-Cookie` transition, or
  * from the JSON response leaf `kovo.jar({ bearer })` names (`prove-auth-jar-bearer.ts`: the host holds, masks and sends it).
  * A login replay may carry the persona's vault values through `user.secret(slot)` placeholders in its headers / body:
  * the host substitutes them on the wire only (`prepareJarExchange`; the round records the labeled form) and the ledger
  * marks the hop, so a vault value never rides `beforeRead` or `afterRead` of a sealed transition.
+ *
+ * Hops are recorded as `anonymous` until the target proves the jar signed in, then as the jar's own account persona
+ * (`prove-auth-jar-account.ts`).
  *
  * `jar.fetch` calls of one jar are sent one at a time in call order (a per-jar FIFO queue), so each hop presents exactly
  * the cookies the hops before it left.
@@ -32,6 +35,7 @@ import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { setCookieAttributes } from '../../core/http/html-wire-codec.ts'
 import type { SetCookieTransition, WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import { JarAccountCustody, jarAccountPersonaOf } from './prove-auth-jar-account.ts'
 import {
   sealJarAtomAlgebra,
   wireAtomsFingerprint,
@@ -70,6 +74,7 @@ import { inAfterEachCleanup } from './prove-round-lifecycle.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import type { normalizeUserFetchCall, ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
+import { carriesPersonaSecret, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 
 type NormalizedUserFetchCall = ReturnType<typeof normalizeUserFetchCall>
 import {
@@ -177,6 +182,8 @@ interface JarRecord {
   /** Exchanges whose request carried >= 1 host-substituted `user.secret` vault value (a login replay). */
   readonly vaultSecretExchangeIds: Set<string>
   readonly bearer: JarBearer
+  /** Whom the jar is signed in as, once the target proved it. */
+  readonly account: JarAccountCustody
   /** Settles (never rejects) once every request queued on the jar so far is answered or failed. */
   tail: Promise<void>
 }
@@ -289,7 +296,10 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
   ROUND_AUTH_JARS.set(state, ledger)
   let afterEachRound: RoundState | null = null
   state.deferred.push(() => {
-    for (const jar of ledger.jars.values()) core.wire.endSession(jar.sessionKey)
+    for (const jar of ledger.jars.values()) {
+      jar.account.close()
+      core.wire.endSession(jar.sessionKey)
+    }
     ledger.jars.clear()
     ledger.byExchangeId.clear()
     ROUND_AUTH_JARS.delete(state)
@@ -307,6 +317,9 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
       answered: [],
       vaultSecretExchangeIds: new Set(),
       bearer,
+      account: new JarAccountCustody(core, state, sessionKey, () =>
+        bearer.kind === 'declared' ? bearer.custody.heldHeaders() : new Map(),
+      ),
       tail: Promise.resolve(),
     }
     ledger.jars.set(jarId, record)
@@ -328,7 +341,7 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
           ? (afterEachRound ??= postVerdictSubRound(state, armerCounterSinkOf(core)))
           : state
         const send = async (req: ProveHttpRequest) => {
-          const prepared = await prepareJarExchange(core, on, state, jarId, req)
+          const prepared = await prepareJarExchange(core, on, state, jarId, record.account, req)
           const recorded = await dispatchPreparedExchange(core, on, {
             ...prepared,
             jarBearer: hopBearerOf(record, prepared),
@@ -353,6 +366,15 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
             ledger.byExchangeId.set(recorded.exchangeId, record)
             if (bearer.kind === 'declared')
               bearer.custody.settle(core, state.session, recorded.exchangeId, prepared)
+            const { resolvedHeaders, resolvedBody } = prepared
+            record.account.settle({
+              exchange: recorded,
+              personaSecret: carriesPersonaSecret(roundSecretCustodyOf(state), [
+                ...Object.values(resolvedHeaders).map(String),
+                resolvedBody ?? '',
+              ]),
+              bearer: bearerOutcomeOf(record, recorded.exchangeId),
+            })
           }
           return { recorded, res: framed(recorded) }
         }
@@ -532,6 +554,21 @@ export function sealAuthJarTransition(
     return unattested(
       'intervening_jar_exchange',
       `jar ${jar.jarId} recorded exchange ${undeclared} inside beforeRead -> probe -> afterRead that is no ceremony hop`,
+    )
+  }
+  // A host replay as the jar's account rides the same cookies without a turn of the jar's queue.
+  const persona = jarAccountPersonaOf(jar.sessionKey)
+  const windowOpens = spans.get(beforeId)!.sent
+  const windowCloses = spans.get(afterId)!.done
+  const replay = state.exchanges.find(ex => {
+    if (ex.actorPersona !== persona || ledger.byExchangeId.has(ex.exchangeId)) return false
+    const span = hostSpanOf(state, ex.exchangeId)
+    return span === null || (span.sent < windowCloses && span.done > windowOpens)
+  })
+  if (replay !== undefined) {
+    return unattested(
+      'intervening_jar_exchange',
+      `jar ${jar.jarId} was also ridden by exchange ${replay.exchangeId} inside beforeRead -> probe -> afterRead`,
     )
   }
   if (
