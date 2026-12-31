@@ -23,8 +23,8 @@ import {
 } from './lib/serve-local-session.ts'
 import {
   allowedOrigins, BodyTooLargeError, isAllowedSecFetchSite, isBodyTooLargeError, isLoopbackOrigin, isTopLevelDocumentNavigation,
-  mime, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession, resolveListenHost, runOfPath,
-  sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
+  mime, openRouterReturnPathRegex, parseHttpsForwardedHost, parseOptionalPort, receiptExportPathRegex, reject, rejectSession,
+  resolveListenHost, runOfPath, sendJson, shouldReturnJsonAuthError, type ServeRouteContext,
 } from './lib/serve-http-guards.ts'
 import { handleKillSwitchRequest, handleQaAnomaliesRequest, handleReceiptExportRequest } from './lib/serve-ops-routes.ts'
 import { handleAuthCaptureActionRequest, handleAuthCaptureStartRequest } from './lib/serve-auth-capture-routes.ts'
@@ -101,7 +101,8 @@ export interface KovoLocalServer {
 /**
  * Build the production local server. Session issuance requires either an existing owner session
  * cookie or a single-use bootstrap secret that is only available to the owner (terminal URL or a
- * mode-0600 file). The application handler is never invoked for an unauthenticated document.
+ * mode-0600 file). The application handler is never invoked for an unauthenticated document, except the page an
+ * OpenRouter sign-in returns to.
  */
 export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalServer {
   const { app, directory, port } = options
@@ -319,8 +320,11 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
       return sendBootstrapHandoff(req, res, path, origin, sessionCookie(token, origin))
     }
 
-    const session = isSessionAuthorized(req.headers.cookie, token)
-    if (!isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
+    // OpenRouter sends the browser back from its own site, so no SameSite=Strict cookie comes along. The one-time id in
+    // the path and its `state` admit the request, and the answer shows nothing of the dashboard.
+    const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
+    const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
+    if (!signInReturn && !isAllowedSecFetchSite(req.headers['sec-fetch-site'], readOnly)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
     if (!session) {

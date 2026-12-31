@@ -197,7 +197,7 @@ export function ConsentView() {
           'You can sharpen it in the coordinator chat once the run starts.',
         ].join(' ')}</div>
       </div>}
-      {!hasModel && <ModelRequiredCallout className="mb-3.5" />}
+      {!hasModel && <ModelRequiredCallout className="mb-3.5" onKeySaved={quickAddModel.openSheet} />}
       <PhaseTrack phase={r.phase} variant="stepper" className="mb-4" />
       <ScopeCard
         editing={editing}

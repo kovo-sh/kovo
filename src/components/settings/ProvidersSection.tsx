@@ -1,13 +1,24 @@
 /**
  * Settings → Providers: one API key per provider account, shared by every model profile on it (decision
- * PROVIDER-KEYS a). Lists providers with their key health and the models using them, and adds a provider, rotates its
- * key or removes it. Saving a key checks it with the provider and the row shows the result; a stored key is never sent
+ * PROVIDER-KEYS a). Lists providers with their key health and the models using them, and adds a provider (one Kovo knows
+ * by name, or any address), rotates its key or removes it. Saving a key checks it with the provider and the row shows the result; a stored key is never sent
  * back to the browser.
  */
 import { useState } from 'react'
 import { removeProvider, rotateProviderKey, saveProvider } from '../../actions.ts'
-import { DEFAULT_PROVIDER, providerProtocols } from '../../domain.ts'
-import type { ProviderKeyCheck, PublicModelProvider } from '../../domain.ts'
+import {
+  DEFAULT_PROVIDER,
+  isOpenRouterEndpoint,
+  knownProviderAt,
+  knownProviders,
+  providerProtocols,
+} from '../../domain.ts'
+import type {
+  KnownProvider,
+  ProviderKeyCheck,
+  PublicModelProvider,
+  SignedInKey,
+} from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
@@ -17,19 +28,15 @@ import { Card } from '../ui/card.tsx'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogTitle } from '../ui/dialog.tsx'
 import { Input, NativeSelect } from '../ui/input.tsx'
 import { pickOption, PROTOCOL_LABEL } from './model-profile-form.ts'
-import {
-  API_KEY_INPUT_PROPS,
-  API_KEY_MASK_CLASS,
-  CLOSE_ICON_CLASS,
-  DANGER_OUTLINE_BTN,
-} from './settings-ui-shared.tsx'
+import { ProviderKeyEntry } from './ProviderKeyEntry.tsx'
+import { CLOSE_ICON_CLASS, DANGER_OUTLINE_BTN } from './settings-ui-shared.tsx'
 
 const TH_CLASS =
   'h-8 whitespace-nowrap border-b border-line bg-sunk px-3.5 text-[11.5px] font-medium text-fg-subtle'
 const ROW_BUTTON = 'h-6 rounded-[5px] px-[7px] text-[12px]'
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
-const KEY_HINT =
-  'Stored privately on your machine; never returned to the browser or target environments.'
+/** Choice of the add dialog for a provider Kovo does not know by name. */
+const OTHER_ADDRESS = 'other'
 
 /** Operator-facing label and tone of a provider's key health (a key problem shows once, on the provider). */
 export function providerKeyStatus(provider: Pick<PublicModelProvider, 'keyHealth'>): {
@@ -260,6 +267,12 @@ function ProviderRow({
   )
 }
 
+const rotatedMessage = (provider: PublicModelProvider, models: number, check: ProviderKeyCheck) =>
+  `${provider.name}: API key rotated for ${models} model${models === 1 ? '' : 's'}. ${keyCheckSentence(check)}`
+
+const addedMessage = (name: string, check: ProviderKeyCheck) =>
+  `Provider ${name} added. ${keyCheckSentence(check)}`
+
 const DIALOG_TITLE: Record<ProviderDialogState['kind'], string> = {
   add: 'Add provider',
   rotate: 'Rotate API key',
@@ -281,6 +294,17 @@ function ProviderDialog({
   const close = () => {
     if (!action.pending) onClose()
   }
+  /** The server already saved the key: show the fresh list, then say so. */
+  const onSignedIn = ({ models, keyCheck }: SignedInKey) =>
+    action.submit(
+      () => Promise.resolve(),
+      () =>
+        onDone(
+          state.kind === 'rotate'
+            ? rotatedMessage(state.provider, models, keyCheck)
+            : addedMessage('OpenRouter', keyCheck),
+        ),
+    )
   return (
     <Dialog
       open={open}
@@ -316,7 +340,8 @@ function ProviderDialog({
             const form = new FormData(event.currentTarget)
             const key = String(form.get('key') ?? '')
             if (state.kind === 'add') {
-              const data = {
+              const known = knownProviders.find(({ id }) => id === form.get('known'))
+              const { name, endpoint, protocol } = known ?? {
                 name: String(form.get('name') ?? '').trim(),
                 endpoint: String(form.get('endpoint') ?? ''),
                 protocol: pickOption(
@@ -324,27 +349,22 @@ function ProviderDialog({
                   form.get('protocol'),
                   DEFAULT_PROVIDER.protocol,
                 ),
-                key,
               }
+              const data = { name, endpoint, protocol, key }
               void action.submit(
                 () => saveProvider({ data }),
                 result =>
                   onDone(
                     result.kind === 'renamed'
                       ? `Provider ${data.name} saved.`
-                      : `Provider ${data.name} added. ${keyCheckSentence(result.keyCheck)}`,
+                      : addedMessage(data.name, result.keyCheck),
                   ),
               )
             } else if (state.kind === 'rotate') {
               const { provider } = state
               void action.submit(
                 () => rotateProviderKey({ data: { providerId: provider.id, key } }),
-                result => {
-                  const count = `${result.models} model${result.models === 1 ? '' : 's'}`
-                  onDone(
-                    `${provider.name}: API key rotated for ${count}. ${keyCheckSentence(result.keyCheck)}`,
-                  )
-                },
+                result => onDone(rotatedMessage(provider, result.models, result.keyCheck)),
               )
             } else {
               const { provider } = state
@@ -359,7 +379,7 @@ function ProviderDialog({
           }}
         >
           <DialogBody className="flex flex-col gap-3 p-4 text-[12.5px] leading-5 text-fg-muted">
-            <ProviderDialogFields state={state} />
+            <ProviderDialogFields state={state} busy={action.pending} onSignedIn={onSignedIn} />
             {action.error && (
               <p role="alert" className="m-0 text-[12px] text-danger [overflow-wrap:anywhere]">
                 {action.error}
@@ -389,76 +409,141 @@ function ProviderDialog({
   )
 }
 
-function KeyField({ label, placeholder }: { label: string; placeholder: string }) {
+/** Address, protocol and prompt storage of a provider Kovo knows, in place of the fields for them. */
+function KnownProviderSummary({ known }: { known: KnownProvider }) {
   return (
-    <label className={FIELD_CLASS}>
-      {label}
-      <Input
-        {...API_KEY_INPUT_PROPS}
-        className={cn('w-full font-mono', API_KEY_MASK_CLASS)}
-        name="key"
-        required
-        minLength={8}
-        maxLength={512}
-        placeholder={placeholder}
-      />
-      <small className="text-[11.5px] font-normal text-fg-subtle">{KEY_HINT}</small>
-    </label>
+    <div className="flex flex-col gap-1.5 rounded-lg border border-line bg-sunk px-[11px] py-[9px]">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Badge variant="neutral" className="bg-panel font-mono font-medium text-fg-muted">
+          {endpointLabel(known.endpoint)}
+        </Badge>
+        <Badge variant="neutral" className="font-medium">
+          {PROTOCOL_LABEL[known.protocol]}
+        </Badge>
+      </div>
+      <span className="text-[11.5px] leading-4 text-fg-subtle">
+        {known.promptStorage.says}{' '}
+        <a
+          className="font-medium text-accent-text no-underline hover:underline"
+          href={known.promptStorage.source}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {known.name} on prompt storage ↗
+        </a>
+      </span>
+    </div>
   )
 }
 
-function ProviderDialogFields({ state }: { state: ProviderDialogState }) {
+function OtherAddressFields() {
+  return (
+    <>
+      <label className={FIELD_CLASS}>
+        Provider name
+        <Input className="w-full" name="name" required maxLength={150} placeholder="My provider" />
+      </label>
+      <label className={FIELD_CLASS}>
+        Base URL
+        <Input
+          className="w-full font-mono"
+          name="endpoint"
+          type="url"
+          required
+          placeholder="https://api.example.com/v1"
+        />
+      </label>
+      <label className={FIELD_CLASS}>
+        Protocol
+        <NativeSelect
+          className="w-full bg-panel font-normal text-fg"
+          name="protocol"
+          defaultValue={DEFAULT_PROVIDER.protocol}
+        >
+          {providerProtocols.map(protocol => (
+            <option key={protocol} value={protocol}>
+              {PROTOCOL_LABEL[protocol]}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+    </>
+  )
+}
+
+function AddProviderFields({
+  busy,
+  onSignedIn,
+}: {
+  busy: boolean
+  onSignedIn: (saved: SignedInKey) => Promise<void>
+}) {
+  const [knownId, setKnownId] = useState(knownProviders[0]?.id ?? OTHER_ADDRESS)
+  const known = knownProviders.find(({ id }) => id === knownId)
+  return (
+    <>
+      <label className={FIELD_CLASS}>
+        Provider
+        <NativeSelect
+          className="w-full bg-panel font-normal text-fg"
+          name="known"
+          value={knownId}
+          onChange={event => setKnownId(event.target.value)}
+        >
+          {knownProviders.map(({ id, name }) => (
+            <option key={id} value={id}>
+              {name}
+            </option>
+          ))}
+          <option value={OTHER_ADDRESS}>Another address…</option>
+        </NativeSelect>
+      </label>
+      {known ? <KnownProviderSummary known={known} /> : <OtherAddressFields />}
+      <ProviderKeyEntry
+        key={knownId}
+        label={known ? `${known.name} API key` : 'API key'}
+        known={known}
+        signIn={
+          known && isOpenRouterEndpoint(known.endpoint)
+            ? { kind: 'add', protocol: known.protocol }
+            : null
+        }
+        busy={busy}
+        onSignedIn={onSignedIn}
+      />
+    </>
+  )
+}
+
+function ProviderDialogFields({
+  state,
+  busy,
+  onSignedIn,
+}: {
+  state: ProviderDialogState
+  busy: boolean
+  onSignedIn: (saved: SignedInKey) => Promise<void>
+}) {
   switch (state.kind) {
     case 'add':
-      return (
-        <>
-          <label className={FIELD_CLASS}>
-            Provider name
-            <Input
-              className="w-full"
-              name="name"
-              required
-              maxLength={150}
-              placeholder="OpenRouter"
-            />
-          </label>
-          <label className={FIELD_CLASS}>
-            Base URL
-            <Input
-              className="w-full font-mono"
-              name="endpoint"
-              type="url"
-              required
-              defaultValue={DEFAULT_PROVIDER.endpoint}
-            />
-          </label>
-          <label className={FIELD_CLASS}>
-            Protocol
-            <NativeSelect
-              className="w-full bg-panel font-normal text-fg"
-              name="protocol"
-              defaultValue={DEFAULT_PROVIDER.protocol}
-            >
-              {providerProtocols.map(protocol => (
-                <option key={protocol} value={protocol}>
-                  {PROTOCOL_LABEL[protocol]}
-                </option>
-              ))}
-            </NativeSelect>
-          </label>
-          <KeyField label="API key" placeholder="Enter your provider key" />
-        </>
-      )
+      return <AddProviderFields busy={busy} onSignedIn={onSignedIn} />
     case 'rotate': {
-      const count = state.provider.models.length
+      const { id: providerId, name, endpoint, models } = state.provider
       return (
         <>
           <p className="m-0">
-            Replace the key of <strong className="text-fg">{state.provider.name}</strong>. Every
-            model on this provider ({count === 1 ? '1 model' : `${count} models`}) uses the new key
-            from its next call, and the old key is deleted from this machine.
+            Replace the key of <strong className="text-fg">{name}</strong>. Every model on this
+            provider ({models.length === 1 ? '1 model' : `${models.length} models`}) uses the new
+            key from its next call, and the old key is deleted from this machine.
           </p>
-          <KeyField label="New API key" placeholder="Paste the new key" />
+          <ProviderKeyEntry
+            label="New API key"
+            placeholder="Paste the new key"
+            known={knownProviderAt(endpoint)}
+            signIn={isOpenRouterEndpoint(endpoint) ? { kind: 'replace', providerId } : null}
+            busy={busy}
+            onSignedIn={onSignedIn}
+          />
         </>
       )
     }

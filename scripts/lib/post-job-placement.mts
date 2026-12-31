@@ -132,13 +132,16 @@ const { readLeaseSnapshot, releasePlacementLease, transactPlacement } = (await i
   }) => { decision: { action: string }; lease: { id: string } | null }
 }
 
-/** Pool job kinds (scripts/lib/pool-profiles.mjs): pinned-Opus sessions, the preflight gate, the pre-enqueue check. */
+/** Pool job kinds (scripts/lib/pool-profiles.mjs): pinned sessions, the preflight gate, the pre-enqueue check. */
 export const POST_JOB_KIND = Object.freeze({
   session: 'kernel-review',
+  /** A session that writes the fix a review asked for: the coding job it is. */
+  repair: 'coding-worker',
   gate: 'preflight-review',
   preEnqueue: 'pre-enqueue-check',
 } as const)
 export type PostJobKind = (typeof POST_JOB_KIND)[keyof typeof POST_JOB_KIND]
+export type SessionKind = (typeof POST_JOB_KIND)['session' | 'repair']
 /** The heavy post-job gates (tsc + tests): the dispatcher host runs at most ONE of them at a time (`holdLocalGateSlot`). */
 const LOCAL_GATE_KINDS = Object.freeze([POST_JOB_KIND.gate, POST_JOB_KIND.preEnqueue] as const)
 const isLocalGateKind = (kind: unknown): boolean =>
@@ -186,6 +189,8 @@ export interface PostJobDeps {
   readonly clock?: WaitClock
   /** Called before each wait for a remote node (default: nothing): work that may start without one. */
   readonly onWait?: () => void
+  /** Called when the wait for a node is over (default: nothing), right before the work starts there. */
+  readonly onPlaced?: () => void
   /** True once that work is done and needs no node: the wait ends as `unplaced` (default: never). */
   readonly settled?: () => boolean
 }
@@ -214,6 +219,7 @@ interface Ctx {
   readonly spawn: SpawnFn
   readonly clock: WaitClock
   readonly onWait: () => void
+  readonly onPlaced: () => void
   readonly settled: () => boolean
   /** The caller supplied its own scheduler transport (scripted spawn or ssh shim + registry). */
   readonly injectedTransport: boolean
@@ -232,6 +238,7 @@ const ctxOf = (deps: PostJobDeps): Ctx => {
     spawn: deps.spawnSync ?? defaultSpawn,
     clock: deps.clock ?? wallClock,
     onWait: deps.onWait ?? (() => {}),
+    onPlaced: deps.onPlaced ?? (() => {}),
     settled: deps.settled ?? (() => false),
     injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
     localDisabled: () => (disabled ??= isLocalNodeDisabled(undefined, env)),
@@ -770,6 +777,7 @@ export function withPostJobPlacement<T>(
   const admitted = refuseDisabledLocal(placePostJob(job, kind, c, pin), c)
   const { placed, slot } = holdLocalGateSlot(job, kind, c, admitted)
   logPlacement(job, kind, placed, c.say)
+  c.onPlaced()
   const { p } = placed
   return holdLeaseForWork(placementHold(job, p, slot, kind, c), {
     kind: 'blocking_steps',
@@ -813,9 +821,9 @@ function git(c: Ctx, cwd: string, args: readonly string[]): GitRun {
   return gitRunOf(r, `git ${args.slice(0, 2).join(' ')}`)
 }
 
-const sessionPort = (c: Ctx): RemoteSessionPort => ({
+const sessionPort = (c: Ctx, jobKind: SessionKind): RemoteSessionPort => ({
   repoRoot: c.repoRoot,
-  jobKind: POST_JOB_KIND.session,
+  jobKind,
   scheduler: args => scheduler(c, args),
   git: (cwd, args) => git(c, cwd, args),
   say: c.say,
@@ -916,6 +924,7 @@ export function runSessionOnNodes(
     if (!able().includes(LOCAL_NODE))
       return { kind: 'unavailable', cause: 'no_qualified_node', detail: bypass.reason }
     logPlacement(job, kind, bypass, c.say)
+    c.onPlaced()
     return { kind: 'ran', result: spec.runLocal() }
   }
   const deadline = c.clock.now() + remoteWaitMaxMs(c.env)
@@ -924,12 +933,13 @@ export function runSessionOnNodes(
     if (got.kind === 'unavailable') return got
     const { p } = got.placed
     logPlacement(job, kind, got.placed, c.say)
+    c.onPlaced()
     const ran = holdLeaseForWork(placementHold(job, p, got.localLease, kind, c), {
       kind: 'blocking_steps',
       run: step =>
         step('unbounded', () =>
           p.where === 'remote'
-            ? runRemoteSession(job, spec, p, sessionPort(c))
+            ? runRemoteSession(job, spec, p, sessionPort(c, kind))
             : { result: spec.runLocal() },
         ),
     })
@@ -950,6 +960,7 @@ export function runPostJobSession(
   job: PostJobRef,
   spec: PostJobSessionSpec,
   deps: PostJobDeps,
+  kind: SessionKind = POST_JOB_KIND.session,
 ): SpawnResult {
   // Unplaced: EX_TEMPFAIL (no verdict, never a session result); the dispatcher host never runs it instead.
   const refused = (reason: string): SpawnResult => {
@@ -960,10 +971,11 @@ export function runPostJobSession(
   const run = (p: PostJobPlacement, step: BlockingStep): SpawnResult => {
     if (p.where === 'unplaced') return refused(p.reason)
     if (p.where === 'local') return step('unbounded', spec.runLocal)
-    const remote = step('unbounded', () => runRemoteSession(job, spec, p, sessionPort(ctxOf(deps))))
+    const port = sessionPort(ctxOf(deps), kind)
+    const remote = step('unbounded', () => runRemoteSession(job, spec, p, port))
     if ('result' in remote) return remote.result
-    const fb = logPostJobFallback(job, POST_JOB_KIND.session, p, remote.fellBack, deps)
+    const fb = logPostJobFallback(job, kind, p, remote.fellBack, deps)
     return fb.to === 'local' ? spec.runLocal() : refused(fb.reason)
   }
-  return withPostJobPlacement(job, POST_JOB_KIND.session, deps, run)
+  return withPostJobPlacement(job, kind, deps, run)
 }

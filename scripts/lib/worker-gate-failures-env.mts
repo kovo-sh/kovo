@@ -1,6 +1,6 @@
 /**
- * How the recorded gate failures of a branch reach its worker (consumer: worker-self-check-select.mts, whose header
- * tells the whole path): the dispatcher's job-command lines and worker-exec's env entry. No test selection here.
+ * How the recorded gate failures of a branch (its last failed pre-enqueue check included) reach its worker (consumer:
+ * worker-self-check-select.mts, whose header tells the whole path): the dispatcher's job-command lines and worker-exec's env entry. No test selection here.
  */
 import { type Git, forkDiff } from './fork-diff.mts'
 import { resolveSentGateFailures } from './pre-enqueue-gate-failures.mts'

@@ -2,7 +2,7 @@
  * Model sheet → provider choice: a model either uses an existing provider (its endpoint, protocol and saved API key,
  * so no key is asked for) or adds a new provider inline (endpoint + protocol + key fields in the sheet).
  */
-import { DEFAULT_PROVIDER } from '../../domain.ts'
+import { DEFAULT_PROVIDER, knownProviderAt } from '../../domain.ts'
 import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { Badge } from '../ui/badge.tsx'
 import { Button } from '../ui/button.tsx'
@@ -14,17 +14,14 @@ import { endpointLabel, ProviderKeyBadge } from './ProvidersSection.tsx'
 export const NEW_PROVIDER = ''
 
 const FIELD_CLASS = 'flex flex-col gap-1 text-[12px] font-medium text-fg-muted'
-const sameEndpoint = (a: string, b: string) =>
-  a.trim().replace(/\/+$/, '') === b.trim().replace(/\/+$/, '')
 
 /** The saved provider the default (OpenRouter) setup reuses, so a second default model never asks for the key. */
 export function defaultSetupProvider(
   providers: readonly PublicModelProvider[],
 ): PublicModelProvider | undefined {
+  const known = knownProviderAt(DEFAULT_PROVIDER.endpoint)
   const matches = providers.filter(
-    p =>
-      p.protocol === DEFAULT_PROVIDER.protocol &&
-      sameEndpoint(p.endpoint, DEFAULT_PROVIDER.endpoint),
+    p => p.protocol === DEFAULT_PROVIDER.protocol && knownProviderAt(p.endpoint) === known,
   )
   return matches.find(p => p.keyHealth.state === 'ok') ?? matches[0]
 }

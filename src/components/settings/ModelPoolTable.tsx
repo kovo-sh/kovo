@@ -7,7 +7,7 @@ import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { failoverRoleLabel } from '../../model-pool-presets.ts'
 import { toneDotClass } from './model-pool-live.ts'
-import { PROTOCOL_LABEL, ROLE_LABEL } from './model-profile-form.ts'
+import { formatRate, hostChoiceNotes, PROTOCOL_LABEL, ROLE_LABEL } from './model-profile-form.ts'
 import { providerKeyStatus } from './ProvidersSection.tsx'
 
 export function ModelProfilesEmptyIllustration() {
@@ -112,17 +112,6 @@ function formatK(value: number) {
   return value >= 1000 ? `${Math.round(value / 1000)}k` : String(value)
 }
 
-/** USD per 1M tokens with grouping ("$1,234.56"); sub-dime rates keep 2 significant digits. */
-function formatRate(value: number) {
-  if (value === 0) return '$0'
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: value >= 0.1 ? 2 : 0,
-    maximumSignificantDigits: value < 0.1 ? 2 : undefined,
-  }).format(value)
-}
-
 function shortEndpointHost(endpoint: string): string {
   try {
     const url = new URL(endpoint)
@@ -184,6 +173,11 @@ function ProfileMetaLine({
           </span>
         )}
         <span>Role: {ROLE_LABEL[profile.roleAffinity ?? 'any']}</span>
+        {hostChoiceNotes(profile).map(note => (
+          <span key={note} data-testid="profile-host-choice">
+            {note}
+          </span>
+        ))}
         {updated && (
           <span className="tabular-nums" title={formatFullDateTime(profile.updatedAt)}>
             Updated {updated}

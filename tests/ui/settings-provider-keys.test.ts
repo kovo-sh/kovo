@@ -9,6 +9,9 @@
  *   removes an unused provider after confirmation;
  * - a rejected key shows once on the provider, while each model row only points at it;
  * - adding a provider checks its key: a rejected key is saved but the row shows "Key rejected" after reload;
+ * - "Create a key with OpenRouter" makes and saves a key from the add dialog and the model sheet, against a stand-in for
+ *   openrouter.ai: said no, closed tab, came back twice; the key is in no answer to the browser and no log;
+ * - the model sheet says how many hosts the choices of prompt storage and region leave, and the table shows them;
  * - key inputs are not password fields, so browsers do not offer to save the key as a site password;
  * - no key is ever echoed into the DOM.
  *
@@ -17,7 +20,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdirSync, readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import type { Server } from 'node:http'
@@ -26,9 +29,11 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import { DEFAULT_PROVIDER } from '../../src/domain.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
 import type { KovoServerProcess } from '../helpers/kovo-server.ts'
+import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openrouter-stand-in.ts'
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
 
@@ -129,12 +134,30 @@ interface Booted {
   secret: string
 }
 
-async function bootKovo(): Promise<Booted> {
+const KEY_MADE = `sk-or-v1-made-${randomUUID().replace(/-/g, '')}`
+
+/** OpenRouter's own page, as far as the user sees it: yes or no. */
+function openRouterPage(standIn: OpenRouterStandIn, authUrl: string): string {
+  const link = (url: string, text: string) =>
+    `<p><a href="${url.replaceAll('&', '&amp;')}">${text}</a></p>`
+  return (
+    '<!doctype html><title>OpenRouter</title>' +
+    link(standIn.approve(authUrl), 'Authorize') +
+    link(standIn.refuse(authUrl), 'Cancel')
+  )
+}
+
+async function bootKovo(openRouterPort: number): Promise<Booted> {
   const dataDir = await mkdtemp(join(tmpdir(), 'kovo-provider-keys-ui-'))
   try {
     const server = await spawnKovoServer({
       dataDir,
-      env: { KOVO_ALLOW_LOCAL_MODEL: '1', KOVO_OFFLINE: '', KOVO_PUBLIC_ORIGIN: '' },
+      env: {
+        KOVO_ALLOW_LOCAL_MODEL: '1',
+        KOVO_OFFLINE: '',
+        KOVO_PUBLIC_ORIGIN: '',
+        KOVO_TEST_OPENROUTER_PORT: String(openRouterPort),
+      },
     })
     const secret = await server.readBootstrapSecret()
     return { server, dataDir, secret }
@@ -182,10 +205,13 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
   let skipReason: string | null = null
   let booted: Booted | undefined
   let mock: Awaited<ReturnType<typeof startMockProvider>> | undefined
+  let openRouter: OpenRouterStandIn | undefined
   let browser: Browser | undefined
   let context: BrowserContext | undefined
   let page: Page | undefined
   const pageErrors: string[] = []
+  /** Every text answer the browser got, read as it came. */
+  const answers: Array<Promise<string>> = []
 
   before(async () => {
     const chromium = await resolveSharedChromium()
@@ -195,14 +221,44 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     }
     ensureUiBuilt()
     mock = await startMockProvider()
-    const launched = await launchBesideBoot(chromium, bootKovo, async b => {
-      await b.server.stop()
-      await rm(b.dataDir, { recursive: true, force: true })
+    const host = (tag: string, name: string, prompt: string, storesPrompts = false) => ({
+      tag,
+      name,
+      prompt,
+      completion: '0.0000012',
+      storesPrompts,
     })
+    openRouter = await startOpenRouterStandIn({
+      key: KEY_MADE,
+      model: DEFAULT_PROVIDER.model,
+      hosts: [
+        host('host-a', 'Host A', '0.0000003'),
+        host('host-b/fp8/us', 'Host B', '0.00000015'),
+        host('host-c/us', 'Host C', '0.00000005', true),
+      ],
+      modelReply: responsesSseToolCall(),
+    })
+    const { port } = openRouter
+    const launched = await launchBesideBoot(
+      chromium,
+      () => bootKovo(port),
+      async b => {
+        await b.server.stop()
+        await rm(b.dataDir, { recursive: true, force: true })
+      },
+    )
     browser = launched.browser
     booted = launched.booted
     context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
     await installHydrationLatch(context)
+    const standIn = openRouter
+    await context.route('https://openrouter.ai/**', route =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: openRouterPage(standIn, route.request().url()),
+      }),
+    )
+    context.on('response', response => answers.push(response.text().catch(() => '')))
     page = await context.newPage()
     page.on('pageerror', err => pageErrors.push(err instanceof Error ? err.message : String(err)))
     await page.goto(`${booted.server.origin}/?bootstrap=${encodeURIComponent(booted.secret)}`, {
@@ -220,6 +276,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
       await booted.server.stop().catch(() => {})
       await rm(booted.dataDir, { recursive: true, force: true })
     }
+    await openRouter?.close()
     if (mock) {
       mock.server.closeAllConnections()
       await new Promise<void>(done => mock!.server.close(() => done()))
@@ -236,7 +293,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
 
   async function assertNoKeyInDom(p: Page): Promise<void> {
     const html = await p.content()
-    for (const key of [KEY_A, KEY_B, KEY_SPARE])
+    for (const key of [KEY_A, KEY_B, KEY_SPARE, KEY_MADE])
       assert.equal(html.includes(key), false, 'a stored API key reached the DOM')
   }
 
@@ -398,6 +455,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await page.getByRole('button', { name: 'Add provider' }).click()
     const add = page.getByRole('dialog').filter({ hasText: 'Add provider' })
     await add.waitFor({ state: 'visible' })
+    await add.locator('select[name="known"]').selectOption({ label: 'Another address…' })
     await add.locator('input[name="name"]').fill('Spare provider')
     await add.locator('input[name="endpoint"]').fill('https://spare.example/v1')
     await add.locator('select[name="protocol"]').selectOption('chat-completions')
@@ -431,6 +489,7 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await page.getByRole('button', { name: 'Add provider' }).click()
     const add = page.getByRole('dialog').filter({ hasText: 'Add provider' })
     await add.waitFor({ state: 'visible' })
+    await add.locator('select[name="known"]').selectOption({ label: 'Another address…' })
     await add.locator('input[name="name"]').fill('Bad key provider')
     await add.locator('input[name="endpoint"]').fill(`${mock.origin}/api/v1`)
     await assertNotAPasswordField(add.locator('input[name="key"]'))
@@ -458,6 +517,149 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await confirm.waitFor({ state: 'visible' })
     await confirm.getByRole('button', { name: 'Remove provider' }).click()
     await confirm.waitFor({ state: 'hidden', timeout: 10_000 })
+  })
+
+  /** Clicks the button and returns OpenRouter's page in its new tab. */
+  async function openSignIn(p: Page, from: Locator): Promise<Page> {
+    const opened = p.waitForEvent('popup')
+    await from.getByRole('button', { name: /^Create a key with OpenRouter/ }).click()
+    const tab = await opened
+    await tab.getByRole('link', { name: 'Authorize' }).waitFor({ state: 'visible' })
+    return tab
+  }
+
+  const keyOnDisk = (providerId: string) => {
+    const { credentialId } = providerRows(booted!.dataDir).find(row => row.id === providerId)!
+    return readFileSync(join(booted!.dataDir, 'credentials', credentialId), 'utf8').trim()
+  }
+
+  it('creates a key with OpenRouter: said no, closed the tab, said yes, came back twice', async t => {
+    if (skipReason || !page || !booted || !openRouter)
+      return t.skip(skipReason ?? 'browser setup unavailable')
+    withSqlite(booted.dataDir, db =>
+      db.prepare(`DELETE FROM model_providers WHERE endpoint LIKE 'https://openrouter.ai/%'`).run(),
+    )
+    await openSettings(page)
+    await page.getByRole('button', { name: 'Add provider' }).click()
+    const add = page.getByRole('dialog').filter({ hasText: 'Add provider' })
+    await add.waitFor({ state: 'visible' })
+    assert.deepEqual(await add.locator('select[name="known"] option').allTextContents(), [
+      'OpenRouter',
+      'Another address…',
+    ])
+    assert.equal(await add.locator('input[name="endpoint"]').count(), 0, 'no address to type')
+    await capture(page, 'add-openrouter')
+
+    const refused = await openSignIn(page, add)
+    await refused.getByRole('link', { name: 'Cancel' }).click()
+    await refused.getByRole('heading', { name: 'No key was made' }).waitFor()
+    await refused.close()
+    await add.getByRole('alert').filter({ hasText: 'without a key' }).waitFor()
+
+    const closed = await openSignIn(page, add)
+    await closed.close()
+    const opened = page.waitForEvent('popup')
+    await add.getByRole('link', { name: 'Open it again' }).click()
+    const tab = await opened
+    await tab.getByRole('link', { name: 'Authorize' }).click()
+    await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
+    assert.equal(new URL(tab.url()).hostname, 'localhost', 'the dashboard itself is on 127.0.0.1')
+    await capture(tab, 'returned')
+    await tab.reload()
+    await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
+    await tab.close()
+
+    await add.waitFor({ state: 'hidden', timeout: 15_000 })
+    await page.getByText('Provider OpenRouter added.', { exact: false }).waitFor()
+    const saved = providerRows(booted.dataDir).filter(row => row.name === 'OpenRouter')
+    assert.equal(saved.length, 1)
+    assert.equal(keyOnDisk(saved[0]!.id), KEY_MADE)
+    assert.deepEqual(openRouter.exchanges, [200], 'the code was exchanged once')
+    await assertNoKeyInDom(page)
+  })
+
+  it('model sheet: a new key from OpenRouter, and who may run the model', async t => {
+    if (skipReason || !page || !booted) return t.skip(skipReason ?? 'browser setup unavailable')
+    const [provider] = providerRows(booted.dataDir).filter(row => row.name === 'OpenRouter')
+    assert.ok(provider)
+    writeFileSync(join(booted.dataDir, 'credentials', provider.credentialId), KEY_SPARE)
+    await openSettings(page)
+    await page.getByRole('button', { name: 'Add model profile' }).first().click()
+    const sheet = page.getByRole('dialog').filter({ hasText: 'Add model profile' })
+    await sheet.waitFor({ state: 'visible', timeout: 10_000 })
+    await sheet.getByRole('button', { name: 'Use a different API key' }).click()
+    await capture(page, 'sheet-new-key')
+    const tab = await openSignIn(page, sheet)
+    await tab.getByRole('link', { name: 'Authorize' }).click()
+    await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
+    await tab.close()
+    await sheet.getByText('OpenRouter made a key and Kovo saved it.', { exact: false }).waitFor()
+    await sheet.getByTestId('model-provider-summary').waitFor()
+    assert.equal(keyOnDisk(provider.id), KEY_MADE, 'it replaced the key of the saved provider')
+
+    const left = sheet.getByTestId('hosts-left')
+    const region = sheet.getByLabel('Where the model runs')
+    const stores = sheet.getByRole('checkbox', { name: 'Hosts that store prompts' })
+    const says = (text: string) => left.filter({ hasText: text }).waitFor({ timeout: 5_000 })
+    await says('2 hosts left · $0.15 to $0.30 in, $1.20 out per 1M tokens')
+    assert.equal(await stores.getAttribute('aria-checked'), 'false')
+    await region.selectOption({ label: 'European Union' })
+    await says('No host is left')
+    await capture(page, 'sheet-no-host')
+    await region.selectOption({ label: 'United States' })
+    await says('1 host left')
+    await stores.focus()
+    await page.keyboard.press('Space')
+    await sheet.getByTestId('stores-prompts-meaning').waitFor()
+    await says('2 hosts left')
+
+    for (const [width, height, name] of [
+      [1280, 720, 'sheet-hosts'],
+      [1440, 900, 'sheet-hosts-1440'],
+      [390, 844, 'sheet-hosts-phone'],
+    ] as const) {
+      await page.setViewportSize({ width, height })
+      await left.scrollIntoViewIfNeeded()
+      const overflow = await sheet.evaluate(el => el.scrollWidth - el.clientWidth)
+      assert.ok(overflow <= 1, `the sheet fits ${width}px (${overflow}px over)`)
+      const save = await sheet.getByRole('button', { name: 'Save model' }).boundingBox()
+      assert.ok(save && save.y + save.height <= height + 1 && save.x + save.width <= width + 1)
+      const customize = await sheet.getByRole('button', { name: /^Customize/ }).boundingBox()
+      assert.ok(customize && customize.height >= 24, 'a tall sheet scrolls, it squeezes nothing')
+      await capture(page, name)
+    }
+    await page.setViewportSize({ width: 1280, height: 720 })
+
+    await sheet.getByRole('button', { name: 'Save model', exact: true }).click()
+    await sheet.waitFor({ state: 'hidden', timeout: 20_000 })
+    const notes = page.getByTestId('profile-host-choice')
+    await notes.first().waitFor()
+    assert.deepEqual(await notes.allTextContents(), [
+      'Hosts may store prompts',
+      'United States only',
+    ])
+    await capture(page, 'table-hosts')
+    // Editing shows what is stored, and the profile goes: the next case counts the models left.
+    const row = page
+      .locator('tr[data-profile-id]')
+      .filter({ has: page.getByTestId('profile-host-choice') })
+    await row.getByRole('button', { name: 'Edit' }).click()
+    const edit = page.getByRole('dialog').filter({ hasText: 'Edit profile' })
+    await edit.getByTestId('hosts-left').filter({ hasText: '2 hosts left' }).waitFor()
+    assert.equal(await edit.getByLabel('Where the model runs').inputValue(), 'us')
+    await page.keyboard.press('Escape')
+    await edit.waitFor({ state: 'hidden' })
+    await row.getByRole('button', { name: 'Delete' }).click()
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Delete profile' }).click()
+    await row.waitFor({ state: 'detached' })
+  })
+
+  it('the key made with OpenRouter was in no answer to the browser and no log', async t => {
+    if (skipReason || !booted) return t.skip(skipReason ?? 'browser setup unavailable')
+    const texts = await Promise.all(answers)
+    assert.ok(texts.some(text => text.includes('Kovo has your OpenRouter key')))
+    assert.equal(texts.filter(text => text.includes(KEY_MADE)).length, 0)
+    assert.equal(booted.server.output().includes(KEY_MADE), false)
   })
 
   it('a rejected key shows once on the provider; model rows only point at it', async t => {

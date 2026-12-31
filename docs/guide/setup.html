@@ -56,6 +56,8 @@
 
 <div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">npx @kovo-sh/cli setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">npx.cmd @kovo-sh/cli setup</code></pre></div></div>
 
+<p>If npx asks whether to install the package, type <code>y</code> and press Enter.</p>
+
 <p><strong>Without Node.js,</strong> run the installer as your normal user:</p>
 
 <div class="os-tabs"><div role="tablist" aria-label="Your system"><button type="button" role="tab" data-system="unix">macOS / Linux</button><button type="button" role="tab" data-system="windows">Windows (PowerShell)</button></div><div role="tabpanel" data-system="unix" aria-label="macOS / Linux"><pre><code class="language-sh">curl -fsSL https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.sh | KOVO_INSTALL_REF=main sh -s -- --no-setup</code></pre></div><div role="tabpanel" data-system="windows" aria-label="Windows (PowerShell)"><pre><code class="language-powershell">$env:KOVO_INSTALL_NO_SETUP=&#39;1&#39;; $env:KOVO_INSTALL_REF=&#39;main&#39;; irm https://raw.githubusercontent.com/kovo-sh/kovo/main/install/install.ps1 | iex</code></pre></div></div>
@@ -66,7 +68,7 @@
 
 <ol>
 <li>Read <code>kovo guide lab-file</code> and write the file.</li>
-<li>Run <code>kovo lab boot</code>, and again until it says that the lab is healthy.</li>
+<li>Run <code>kovo lab boot</code> and wait until it says that the lab is healthy.</li>
 <li>Run <code>kovo setup</code> once more.</li>
 </ol>
 
@@ -90,6 +92,7 @@
 <ul>
 <li><strong>OpenRouter:</strong> the link cannot get back to the other computer. Create a key at <a href="https://openrouter.ai/settings/keys">openrouter.ai/settings/keys</a> and type it into <code>kovo setup --key-prompt</code> in your own terminal.</li>
 <li><strong>Dashboard:</strong> ask your agent for the command that connects it to your browser.</li>
+<li><strong>Windows on the other computer:</strong> keep the ssh session open. Kovo stops a few minutes after it ends.</li>
 </ul>
 
 <h3 id="wsl">Inside WSL</h3>
