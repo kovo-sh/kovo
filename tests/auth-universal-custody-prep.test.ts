@@ -893,6 +893,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
     resolveHost: async () => ['127.0.0.1'],
     launchBrowser: async () => browser,
     launchBrowserSession: undefined,
+    beginWrites: () => () => undefined,
     mfaAbortMessage: (email: string) => `MFA required for ${email}`,
     async assertCredentialTarget(rawUrl: string) {
       return { url: new URL(rawUrl), addresses: ['127.0.0.1'], exactAllowlisted: true }

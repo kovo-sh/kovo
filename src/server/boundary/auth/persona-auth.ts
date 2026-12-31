@@ -51,6 +51,7 @@ import type { SignInFactorRun } from './factor-custody.ts'
 import { runSignInPair } from './sign-in-pair.ts'
 import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
 import { serverSignInMarks } from './sign-in-marks.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
 import { jsonLoginStrategy } from './persona-auth-json.ts'
@@ -201,6 +202,20 @@ function preferredVerifyOrigin(persona: ResolvedPersona, config: BrowserSessionL
   if (configured === null) return null
   const allowlisted = persona.originAllowlist.some(allowed => URL.parse(allowed)?.origin === configured.origin)
   return allowlisted ? configured.origin : null
+}
+
+/** A sign-in that names a run marks its list (`sign-in-marks.ts`). When the run has none, its events say so. */
+function sayWhenUnlisted(storage: Store, runId: string, handle: string): void {
+  if (serverSignInMarks().watches(runId)) return
+  const said =
+    `Persona "${handle}" signs in while this run has no list of requests to mark it on. ` +
+    'A proof that starts meanwhile gets the mark; one under way would not know of the sign-in.'
+  try {
+    storage.event(runId, 'persona.sign_in_unlisted', said, { persona: handle })
+  } catch (err) {
+    // The run is gone, or the store has closed: no reason to fail the sign-in.
+    reportCustodyFailure('event_sink')(err)
+  }
 }
 
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
@@ -354,14 +369,7 @@ export class PersonaAuthManager {
     if (adapter === null) {
       throw new PersonaAuthError('UNSUPPORTED_ADAPTER', `Unsupported login adapter "${String(config.adapter)}".`)
     }
-    if (runId !== undefined && adapter !== 'imported' && !serverSignInMarks().watches(runId))
-      storage.event(
-        runId,
-        'persona.sign_in_unlisted',
-        `Persona "${persona.handle}" signs in while this run has no list of requests to mark it on. ` +
-          'A proof that starts meanwhile gets the mark; one under way would not know of the sign-in.',
-        { persona: persona.handle },
-      )
+    if (runId !== undefined && adapter !== 'imported') sayWhenUnlisted(storage, runId, persona.handle)
     // Plaintext credentials only for Kovo's own lab: a local-lab project on a lab-enabled server, and then only to
     // exactly allowlisted lab origins (`isLabCredentialOrigin`); every other project stays HTTPS-only.
     const plaintext: CredentialPlaintextGrant =
