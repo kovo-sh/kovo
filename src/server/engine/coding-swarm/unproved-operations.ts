@@ -34,6 +34,7 @@ import {
   type UnsentParams,
 } from './param-frontier.ts'
 import type { DeclaredParam, ParamName } from '../../protocol/param-name.ts'
+import { catchAllProjectionOf, showsRoute } from './catch-all-projection.ts'
 import { assertNever } from './seam-contracts.ts'
 import { withServedIdParams } from './served-id-params.ts'
 import {
@@ -184,8 +185,6 @@ function isSettling(
       return assertNever(verdict, 'ProofSettlementState')
   }
 }
-
-export const is2xx = (status: number): boolean => status >= 200 && status < 300
 
 /** What this run drew and judged on one operation with one set of served-id parameters. */
 interface ServedIdVariant extends Pick<UnprovedOperationRow, 'wireObservedServedIdParams'> {
@@ -488,27 +487,22 @@ const spelledRowOf = ({ op, wireObservedServedIdParams }: UnprovedOperationRow):
 /** The one key every list closes a row by: its origin, method, path template and served-id parameters. */
 const rowKeyOf = (row: UnprovedOperationRow): string => placeOf(row.origin, spelledRowOf(row))
 
-/** Whether this run saw the operation answered `2xx`, a GraphQL refusal included, or by a redirect. */
-const isAnswered = (o: SurfaceOperationRecord): boolean =>
-  o.answers.some(a => a.phase !== 'prior_run' && (is2xx(a.status) || isRedirect(a.status)))
-
-/** The refusals that show an operation is there: of the sender (`401` / `403`), its input (`400` / `422`) or the method. */
-const REFUSED_THERE: ReadonlySet<number> = new Set([400, 401, 403, 405, 422])
-
 /**
  * Whether this run's answers alone hold the operation open, whoever named it: served, refused, or a `404` some persona of
  * `roster` has not been tried against (an app may hide from one persona what it serves another).
  */
 function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boolean {
-  if (isAnswered(o)) return true
+  if (o.answers.some(showsRoute)) return true
   const answers = o.answers.filter(a => a.phase !== 'prior_run')
-  if (answers.some(a => REFUSED_THERE.has(a.status))) return true
   if (!answers.some(a => a.status === 404)) return false
   const answered = new Set(answers.map(a => canonicalPersonaId(a.persona)))
   return roster.some(persona => !answered.has(canonicalPersonaId(persona)))
 }
 
-/** Every operation with a proof family still open, first-seen order. `roster`: every persona id of the run. */
+/**
+ * Every operation with a proof family still open, first-seen order, without the unsent catch-all routes whose concrete paths
+ * hold their work (`catchAllProjectionOf`). `roster`: every persona id of the run.
+ */
 export function openOperationsOf(
   operations: readonly SurfaceOperationRecord[],
   mounts: readonly ObservedMountFact[],
@@ -516,6 +510,7 @@ export function openOperationsOf(
   roster: readonly string[],
 ): readonly OpenOperationRow[] {
   const spellingsOf = mountedSpellingsOf(operations, mounts)
+  const catchAlls = catchAllProjectionOf(operations)
   const spelled = operations.map(o => ({ o, mounted: spellingsOf(o) }))
   /** Every record that spells an operation: its own, and each unmounted spelling that stands for it. */
   const declarers = new Map<string, SurfaceOperationRecord[]>()
@@ -532,6 +527,7 @@ export function openOperationsOf(
   const open = new Map<string, OpenOperationRow>()
   for (const { o, mounted } of spelled) {
     if (o.sources.length === 0 && !isAdmitted(o, roster)) continue
+    if (standsAsSpelled(mounted) && catchAlls.hides(o)) continue
     const { origin, operation } = o.identity
     // What the spelling stands for: each mounted operation with its own variants, unless the row stands as spelled.
     const named = standsAsSpelled(mounted) ? [{ operation, record: o }] : mounted

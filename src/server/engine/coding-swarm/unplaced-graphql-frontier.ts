@@ -8,7 +8,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { paramNamesOf } from '../../protocol/param-name.ts'
 import type { DeclaredGraphqlRow } from './declared-graphql-surface.ts'
 import { groupUnsentParamNames, parentsOf } from './param-frontier.ts'
-import { is2xx } from './unproved-operations.ts'
+import { is2xx } from './catch-all-projection.ts'
 
 /** One path that answered a GraphQL request. */
 export interface GraphqlEndpoint {
