@@ -85,6 +85,8 @@ export interface InProcessPersonaConfig {
   readonly authKind: 'bearer' | 'cookie' | 'header' | 'basic'
   readonly headerName?: string
   readonly secret: string
+  /** The operator-attested identity a static credential represents. */
+  readonly principalIdentifier?: string
   /** Static headers sent beside the primary credential (validated by `normalizePersonaExtraHeaders`). */
   readonly extraHeaders?: Readonly<Record<string, string>>
   /**
@@ -388,6 +390,9 @@ function approveRun(
         authKind: cred.authKind,
         ...(cred.headerName ? { headerName: cred.headerName } : {}),
         secret: cred.secret,
+        ...(p.principalIdentifier !== undefined
+          ? { principalIdentifier: p.principalIdentifier }
+          : {}),
         canaryMarkers: seed.canaryMarkers,
       }),
       Object.keys(extraHeaders).length > 0 ? extraHeaders : undefined,

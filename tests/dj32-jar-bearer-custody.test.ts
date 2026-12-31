@@ -142,7 +142,9 @@ async function runtimeOf(t: TestContext, mode: LoginMode) {
   const app = await startApp(t, mode)
   const rt = await createSeamScanRuntime({
     target: app.origin,
-    personas: { alice: { headers: { authorization: `Bearer ${VAULT}` } } },
+    personas: {
+      alice: { headers: { authorization: `Bearer ${VAULT}` }, principalIdentifier: 'alice' },
+    },
   })
   t.after(() => rt.dispose())
   return { rt, seen: app.seen }
@@ -183,7 +185,7 @@ describe('JSON token login elevation, end to end', () => {
     it(`clean twin: ${mode} fails closed with ${reason}`, async t => {
       const { out, counters } = await proveElevation(t, mode, script)
       assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+      assert.equal(out.reasonCode, 'step_up_bypass_jar_transition_unattested', JSON.stringify(out))
       assert.ok(out.hint?.includes(`kovo.jar() transition: ${reason}: `), String(out.hint))
       assert.equal(counters['coding_prove.auth_jar.bearer_minted'] ?? 0, 0)
     })
@@ -196,7 +198,9 @@ async function consoleOf(t: TestContext, script: string) {
   const { rt, seen } = await runtimeOf(t, 'mfa_bypass')
   const out = await rt.kernel.runProofScript({ oracle: 'step_up_bypass', args: ARGS, script })
   assert.equal(out.confirmed, false)
-  return { lines: (out.console?.round1 ?? []).join('\n'), out: JSON.stringify(out), seen }
+  const factLog = rt.cell.seam.swarmRuntime?.factLog
+  assert.ok(factLog)
+  return { lines: (out.console?.round1 ?? []).join('\n'), out: JSON.stringify(out), seen, factLog }
 }
 
 const signInAs = (email: string, password: string): string => `
@@ -211,9 +215,18 @@ console.log('canary', canary.kind, canary.reason)`
 describe('host sign-ins in a proof round', () => {
   it('passwordCanary never arms on a sign-in that sent a vault password', async t => {
     const alice = "kovo.users.all.find(u => u.id === 'alice')"
-    const { lines, out } = await consoleOf(t, signInAs("'alice'", `${alice}.secret('secret')`))
+    const { lines, out, factLog } = await consoleOf(
+      t,
+      signInAs("'alice'", `${alice}.secret('secret')`),
+    )
     assert.match(lines, /read 200/, out)
     assert.match(lines, /canary unarmed vault_account_shared/, out)
+    assert.ok(
+      factLog
+        .orderedExchanges()
+        .some(f => f.method === 'POST' && f.pathAndQuery === '/api/auth/login' && f.status === 200),
+      'loginAs sealed the sign-in response in the run fact log',
+    )
   })
 
   it('TP twin: it arms on an account of its own, beside a vault secret another request used', async t => {

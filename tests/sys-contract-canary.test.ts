@@ -1849,7 +1849,9 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${(srv.address() as AddressInfo).port}`,
-    personas: { alice: { headers: { authorization: 'Bearer alice-vault' } } },
+    personas: {
+      alice: { headers: { authorization: 'Bearer alice-vault' }, principalIdentifier: '7' },
+    },
   })
   t.after(() => rt.dispose())
 
@@ -1868,7 +1870,11 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     `,
   })
   assert.equal(withoutJar.confirmed, false)
-  assert.equal(withoutJar.reasonCode, 'missing_protocol_state_custody', JSON.stringify(withoutJar))
+  assert.equal(
+    withoutJar.reasonCode,
+    'step_up_bypass_jar_transition_unattested',
+    JSON.stringify(withoutJar),
+  )
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `

@@ -63,6 +63,8 @@ export interface SeamScanPersonaWire {
   readonly role?: string | null
   /** The operator's typed privilege the host attests on every hop; absent = a role label only (unattested). */
   readonly privilege?: InProcessPersonaConfig['privilege']
+  /** The operator-declared identity a static credential stands for; absent = the host attests none. */
+  readonly principalIdentifier?: string
   /** Grid privilege tier (default `mid`); the prove host reads only `tenant` + `role`. */
   readonly privilegeTier?: InProcessPersonaConfig['privilegeTier']
 }
@@ -186,6 +188,9 @@ function personaConfig(id: string, wire: SeamScanPersonaWire): InProcessPersonaC
     role: wire.role ?? 'member',
     privilegeTier: wire.privilegeTier ?? 'mid',
     privilege: wire.privilege ?? null,
+    ...(wire.principalIdentifier !== undefined
+      ? { principalIdentifier: wire.principalIdentifier }
+      : {}),
   } as const
   if (cookies.length > 0)
     return {

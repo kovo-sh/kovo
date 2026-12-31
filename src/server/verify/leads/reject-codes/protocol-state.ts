@@ -241,6 +241,12 @@ export const PROTOCOL_STATE_REJECT_CODES: OracleRejectCodes = {
     protocol_state_param_malformed: 'flash_suppliable',
     // Structural custody block (never a refutation): a live authenticated 2xx step-up probe may reach Tier 2 intake.
     missing_protocol_state_custody: 'structural_block',
+    // `step_up_bypass`: no sealed kovo.jar() sign-in, an identityPath value the host cannot tie to the user, another
+    // worker's write inside the proof window, or a window the host could not bound (never a refutation).
+    step_up_bypass_jar_transition_unattested: 'structural_block',
+    step_up_bypass_elevated_identity_unattested: 'premise_gap',
+    step_up_bypass_run_window_policy_write: 'inconclusive',
+    step_up_bypass_run_window_unattested: 'structural_block',
     protocol_state_benign_read_path_unresolved: 'flash_suppliable',
     race_burst_missing: 'flash_suppliable',
     race_fresh_state_unbound: 'flash_suppliable',

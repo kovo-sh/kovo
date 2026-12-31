@@ -284,4 +284,8 @@ describe('3. step_up_bypass effects', () => {
       assert.match(text, /CSRF tokens in kovo\.setup/)
     }
   })
+
+  it('the login-stage mode card names which identity leaf settles', () => {
+    assert.match(summaryOf('effect'), /identityPath \(leaf serving the enrolled login email or token subject, never a role\)/)
+  })
 })

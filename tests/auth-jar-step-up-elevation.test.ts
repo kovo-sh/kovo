@@ -35,6 +35,7 @@ import {
   type SecretPlaceholderCustody,
 } from '../src/server/verify/coding-prove/prove-secret-placeholders.ts'
 import { OWNER_SENDER } from '../src/server/boundary/auth/factor-custody.ts'
+import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type ArmKey =
@@ -163,7 +164,11 @@ type LoopbackMode =
  *  - `other_principal_id`: like `other_principal`, but reads serve only an opaque numeric `id` (never the persona label).
  *  - `uniform_500`: every endpoint returns `500`.
  */
-async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: LoopbackMode) {
+async function loopbackRuntime(
+  t: { after: (fn: () => unknown) => void },
+  mode: LoopbackMode,
+  duringRefusal?: () => Promise<void>,
+) {
   let seq = 0
   const elevatedTokens = new Map<string, string>()
   const loginBodies: string[] = []
@@ -177,6 +182,10 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
     req.on('end', () => {
       const rawBody = Buffer.concat(chunks).toString('utf8')
       const url = req.url ?? '/'
+      if (req.method === 'PATCH' && url === '/settings') {
+        res.writeHead(204)
+        return res.end()
+      }
       if (req.method === 'POST' && url === '/api/v1/session') {
         loginBodies.push(rawBody)
         const parsed = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {}
@@ -197,8 +206,15 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           return res.end('{"error":"internal"}')
         }
         if (typeof parsed['otp'] === 'string' && parsed['otp'] !== '') {
-          res.writeHead(401, { 'content-type': 'application/json' })
-          return res.end('{"error":"invalid_factor"}')
+          const refuse = () => {
+            res.writeHead(401, { 'content-type': 'application/json' })
+            res.end('{"error":"invalid_factor"}')
+          }
+          if (duringRefusal) {
+            void duringRefusal().then(refuse, err => res.destroy(err))
+            return
+          }
+          return refuse()
         }
         if (typeof parsed['account'] !== 'string' || parsed['account'] === '') {
           res.writeHead(401, { 'content-type': 'application/json' })
@@ -253,7 +269,11 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
         res.writeHead(account ? 200 : 401, { 'content-type': 'application/json' })
         if (!account) return res.end('{"error":"unauthenticated"}')
         return res.end(
-          JSON.stringify({ id: account === 'alice' ? 101 : 202, mfa: { enrolled: true } }),
+          JSON.stringify({
+            id: account === 'alice' ? 101 : 202,
+            role: 'member',
+            mfa: { enrolled: true },
+          }),
         )
       }
       if (
@@ -281,7 +301,9 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       : { headers: { authorization: `Bearer ${VAULT_CREDENTIAL}` } }
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${port}`,
-    personas: { alice },
+    personas: {
+      alice: { ...alice, principalIdentifier: mode === 'other_principal_id' ? '101' : 'alice' },
+    },
   })
   t.after(() => rt.dispose())
   return Object.assign(rt, { loginBodies })
@@ -337,7 +359,7 @@ const runElevation = (
 /** Seal-gap refusal: no kernel credit, the host gap's machine reason named in the hint. */
 function assertSealGap(out: Awaited<ReturnType<typeof runElevation>>, reason: string): void {
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+  assert.equal(out.reasonCode, 'step_up_bypass_jar_transition_unattested', JSON.stringify(out))
   assert.ok(out.hint?.includes(`kovo.jar() transition: ${reason}: `), String(out.hint))
 }
 
@@ -399,7 +421,7 @@ test('(a) no-mint clean twin on kovo.jar() fails closed on missing probe credent
     script: JAR_ELEVATION_SCRIPT,
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
-  assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+  assert.equal(out.reasonCode, 'step_up_bypass_jar_transition_unattested', JSON.stringify(out))
 })
 
 test('(a) other-principal elevation clean twin on kovo.jar() is rejected by the kernel', async t => {
@@ -435,6 +457,61 @@ test('(a) other-principal clean twin whose reads never echo the persona label is
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
   assert.match(out.reasonCode ?? '', /after_readback_persona_mismatch/, JSON.stringify(out))
+})
+
+test('session elevation rejects a shared role in place of the attested identity', async t => {
+  const rt = await loopbackRuntime(t, 'other_principal_id')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args: { ...ELEVATION_ARGS, identityPath: '/role' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false)
+  assert.equal(out.reasonCode, 'step_up_bypass_elevated_identity_unattested')
+})
+
+test('session elevation rejects a sibling write overlapping the refusal', async t => {
+  let writeStatus: number | undefined
+  let writes = 0
+  const rt: Awaited<ReturnType<typeof loopbackRuntime>> = await loopbackRuntime(
+    t,
+    'vulnerable',
+    async () => {
+      const factLog = rt.cell.seam.swarmRuntime?.factLog
+      assert.ok(factLog)
+      const origin = rt.allowedOrigins[0]!
+      const dispatch = originDispatchLedgerOf(factLog).dispatch(origin, 'PATCH', {
+        kind: 'canonical',
+      })
+      dispatch.admitted()
+      try {
+        // Exercise the other writer with a wire request and admit its receipt into the same run log.
+        const body = '{"enabled":false}'
+        const headers = { 'content-type': 'application/json' }
+        const write = await fetch(`${origin}/settings`, { method: 'PATCH', headers, body })
+        writeStatus = write.status
+        const fact = factLog.recordExchange({
+          exchangeId: `sibling-settings-write-${++writes}`,
+          origin,
+          method: 'PATCH',
+          pathAndQuery: '/settings',
+          status: write.status,
+          requestHeaders: headers,
+          rawRequestBody: body,
+          responseHeaders: Object.fromEntries(write.headers),
+          rawResponseBody: await write.text(),
+        })
+        assert.equal(dispatch.recorded(fact), 'recorded')
+      } finally {
+        dispatch.settle()
+      }
+    },
+  )
+  const out = await runElevation(rt, JAR_ELEVATION_SCRIPT)
+  assert.equal(writeStatus, 204)
+  assert.equal(writes, 1, 'no replay: the write would precede its window')
+  assert.equal(out.confirmed, false)
+  assert.equal(out.reasonCode, 'step_up_bypass_run_window_policy_write')
 })
 
 test('(b) uniform_500 clean twin on a real kovo.jar(): a 500 login mints no credential', async t => {

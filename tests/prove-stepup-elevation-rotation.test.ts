@@ -1,7 +1,7 @@
 /**
  * `step_up_bypass` settlement routes every kernel effect through one exhaustive switch. `session_elevation` fails closed
  * with a named custody gap before the kernel when a round lacks its login arms; `credential_rotation` always does, since a
- * round only holds fresh sign-ins (`prove-credential-rotation-loopback.test.ts`). An unknown effect names the full set.
+ * round only holds fresh sign-ins (`dj32-credential-rotation-loopback.test.ts`). An unknown effect names the full set.
  */
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'

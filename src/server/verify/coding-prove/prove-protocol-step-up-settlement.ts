@@ -37,6 +37,14 @@ import {
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import {
+  matchedFact,
+  proveOriginQuiesceBySeqSpan,
+  quiesceWindowReject,
+  roundQuiesceScopeOf,
+} from './prove-prior-run-grants.ts'
+import { originDispatchLedgerOf } from './prove-origin-dispatch-ledger.ts'
+import { proberIdentityAttestationOf } from './prove-prior-run-custody.ts'
+import {
   CROSS_OP_FACTOR_GUARD_GAP,
   CROSS_OP_GUARD_ROLE,
   protocolCustodyRequest,
@@ -53,7 +61,7 @@ import type { RoundState } from './prove-round-state.ts'
  * Every in-session effect binds the 5 {@link STEP_UP_IN_SESSION_ARMS}.
  * `session_elevation` (login-stage) binds those 5 plus `enrollmentWitness` (the enrolled persona's own vault-session
  * read) and `wrongFactorReadback` (the wrong-factor jar's read). It also needs `params.identityPath`, the JSON leaf where
- * `enrollmentWitness` and `afterRead` serve the enrolled principal id and the credential-free `beforeRead` does not.
+ * `enrollmentWitness` and `afterRead` serve the vault-attested identity and the credential-free `beforeRead` does not.
  * Finally, it needs a host-attested `kovo.jar()` transition: `beforeRead -> probe -> afterRead` on ONE jar, with the
  * probe minting the fresh cookie that `afterRead` carries. A missing piece is named exactly in the rejection.
  */
@@ -130,9 +138,15 @@ const LOGIN_SESSION_CUSTODY_GAP_PREFIX =
  * authenticates, so the elevated principal needs a positive identity leaf on the wire.
  */
 const SESSION_ELEVATION_IDENTITY_GAP =
-  "effect 'session_elevation' needs params.identityPath: the kovo.jar() seal proves a fresh cookie rode afterRead, " +
-  'not whom it authenticates. Bind params.identityPath to the leaf where enrollmentWitness serves your own ' +
-  'principal id (e.g. /id); afterRead must serve the same value there and the credential-free beforeRead must not'
+  "effect 'session_elevation' needs params.identityPath: the kovo.jar() seal proves a fresh credential rode afterRead, " +
+  'not whom it authenticates. Bind params.identityPath to the leaf where enrollmentWitness serves your own login ' +
+  'identity (e.g. /email); afterRead must serve the same value there and the credential-free beforeRead must not'
+
+/** `session_elevation` refusal when `identityPath` names a leaf other users could share (a role, a tenant, a flag). */
+const ELEVATED_IDENTITY_UNATTESTED_GAP =
+  'the value enrollmentWitness and afterRead share at params.identityPath is not an identity the host holds for that ' +
+  'user, so another account could serve it too. Point params.identityPath at the leaf that serves the login email or ' +
+  'the token subject of the enrolled user (never a role, tenant or status)'
 
 /**
  * A password change without the current password is a defect only if the target does not accept a recent sign-in instead,
@@ -184,6 +198,60 @@ const unsealedTranscriptGap = (exchangeId: string): StepUpShape => ({
     'send every round request through user.fetch(...) (never an unrecorded side channel)',
   subGap: null,
 })
+
+/**
+ * The kernel judges the round's own transcript, which never shows what another worker of the run sent. A foreign write
+ * between sending the first cited arm and answering the last (one turning the factor policy off, say) could explain the accepted probe, so
+ * it refuses the claim. Never mark it as a quiet-window race: the write outlives the round, so the host's replay would
+ * run with the policy already off and confirm a correct target.
+ */
+function runWindowGap(
+  core: ProveHostCore,
+  state: RoundState,
+  factLog: HostFactLog,
+  judged: readonly RecordedRoundExchange[],
+): Extract<StepUpShape, { gap: string }> | null {
+  const facts = judged.flatMap(ex => {
+    const match = matchedFact(factLog, ex)
+    return match.kind === 'matched' ? [match.fact] : []
+  })
+  const anchor = facts[0]
+  if (anchor === undefined || facts.length !== judged.length) {
+    return {
+      reasonCode: 'step_up_bypass_run_window_unattested',
+      gap: 'a cited step-up arm has no matching host fact-log row, so the proof window has no bounds',
+      subGap: null,
+    }
+  }
+  const dispatches = originDispatchLedgerOf(factLog)
+  // Opens when the first arm was SENT: the target may refuse the wrong factor before a write that lands ahead of the answer.
+  const window = proveOriginQuiesceBySeqSpan(
+    core.evidence,
+    state.exchanges,
+    {
+      startSeq: Math.min(...facts.map(f => dispatches.dispatchedAfterSeq(f))) + 1,
+      endSeq: Math.max(...facts.map(f => f.seq)),
+      anchorOrigin: anchor.origin,
+      universes: dispatches.universesOf(facts),
+      opening: { kind: 'fact_anchored' },
+    },
+    roundQuiesceScopeOf(core, state.session),
+  )
+  const reject = quiesceWindowReject(window, 'read')
+  if (reject === null) return null
+  if (reject === 'foreign_mutations_in_window') {
+    return {
+      reasonCode: 'step_up_bypass_run_window_policy_write',
+      gap: 'another round sent a state-changing request that overlaps the step-up proof window',
+      subGap: null,
+    }
+  }
+  return {
+    reasonCode: 'step_up_bypass_run_window_unattested',
+    gap: `the host could not attest a quiet step-up proof window (${reject})`,
+    subGap: null,
+  }
+}
 
 /** Step-up factor contract violation: an exhaustive switch over the kernel's effects. */
 export function shapeStepUp(
@@ -275,7 +343,13 @@ function shapeInSessionStepUp(
     const gap = crossOp ? CROSS_OP_FACTOR_GUARD_GAP : STEP_UP_FACTOR_TWIN_GAP
     return { reasonCode: 'missing_protocol_state_custody', gap, subGap }
   }
-  return { request, cited: arms, vulnClass: 'auth_bypass' }
+  const windowGap = runWindowGap(
+    core,
+    state,
+    factLog,
+    arms.filter(ex => ex !== undefined),
+  )
+  return windowGap ?? { request, cited: arms, vulnClass: 'auth_bypass' }
 }
 
 const isRecord = (v: unknown): v is Readonly<Record<string, unknown>> =>
@@ -329,30 +403,39 @@ function hasPrincipalLeafMismatch(
 /**
  * Principal attributed to `afterRead` once `AuthCredentialTransitionFact` seals the fresh probe-minted cookie transition. The
  * jar seal proves only that the fresh cookie rode `afterRead`, never WHOM it authenticates, so the enrolled persona is
- * attributed ONLY on a positive wire binding: `enrollmentWitness` (the persona's vault session) and `afterRead` serve
- * the same non-empty scalar at `identityPath`, while the credential-free `beforeRead` on that jar does not (a leaf any
- * caller sees binds no principal). Otherwise `null`, so the kernel rejects `after_readback_persona_mismatch`; an
- * `afterRead` naming a different principal where `enrollmentWitness` carried the persona / tenant id also vetoes.
+ * attributed only when both sealed readbacks serve a value attested for the enrolled persona, and the credential-free
+ * `beforeRead` does not. A shared scalar chosen by the script cannot stand in for the vault's identity attestation.
  */
 function resolveElevatedPrincipal(
   core: ProveHostCore,
+  factLog: HostFactLog,
   identityPath: readonly string[],
   enroll: RecordedRoundExchange,
   before: RecordedRoundExchange,
   after: RecordedRoundExchange,
-): string | null {
+):
+  | { readonly kind: 'bound'; readonly principal: string }
+  | { readonly kind: 'unmatched' }
+  | { readonly kind: 'unattested' } {
+  const unmatched = { kind: 'unmatched' } as const
   const enrollInfo = personaInfoOf(core, enroll.actorPersona)
-  if (!enrollInfo.authenticated || identityPath.length === 0) return null
-  const eLeaf = readJsonLeaf(enroll.responseJson, identityPath)
-  if (!isNonEmptyScalar(eLeaf) || readJsonLeaf(after.responseJson, identityPath) !== eLeaf)
-    return null
-  if (readJsonLeaf(before.responseJson, identityPath) === eLeaf) return null
+  if (!enrollInfo.authenticated) return unmatched
+  const enrollJson = factLog.toImpactStep(enroll.exchangeId)?.json
+  const afterJson = factLog.toImpactStep(after.exchangeId)?.json
+  const eLeaf = readJsonLeaf(enrollJson, identityPath)
+  if (!isNonEmptyScalar(eLeaf) || readJsonLeaf(afterJson, identityPath) !== eLeaf) return unmatched
+  if (readJsonLeaf(factLog.toImpactStep(before.exchangeId)?.json, identityPath) === eLeaf)
+    return unmatched
+  const identity = proberIdentityAttestationOf(factLog, enroll.actorPersona)
+  if (identity.kind !== 'attested' || !identity.identities.has(String(eLeaf)))
+    return { kind: 'unattested' }
   const identities = new Set<string>([enroll.actorPersona.trim().toLowerCase()])
   if (enrollInfo.tenant && enrollInfo.tenant !== 'unresolved') {
     identities.add(enrollInfo.tenant.trim().toLowerCase())
   }
-  if (hasPrincipalLeafMismatch(enroll.responseJson, after.responseJson, identities)) return null
-  return enroll.actorPersona
+  for (const id of identity.identities) identities.add(id.toLowerCase())
+  if (hasPrincipalLeafMismatch(enrollJson, afterJson, identities)) return unmatched
+  return { kind: 'bound', principal: enroll.actorPersona }
 }
 
 /**
@@ -416,8 +499,8 @@ function sessionElevationArmOf(
 
 /**
  * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthCredentialTransitionFact` custody.
- * Fails closed with `missing_protocol_state_custody` whenever no verified `kovo.jar()` transition seals
- * `beforeRead -> probe -> afterRead`, when any of the 7 arms or `params.identityPath` is missing (each named exactly:
+ * Fails closed whenever no verified `kovo.jar()` transition seals `beforeRead -> probe -> afterRead`, when
+ * any of the 7 arms or `params.identityPath` is missing (each named exactly:
  * `role_arm_missing` / `param_missing`), when `wrongFactor` is not the wire factor
  * twin of `probe`, or when any round hop has no sealed host fact-log row (the transcript is never silently partial). Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
  */
@@ -463,7 +546,7 @@ function shapeSessionElevation(
   const sealed = sealAuthJarTransition(core, state, { before, ceremony: [probe], after })
   if (sealed.kind === 'unattested') {
     return {
-      reasonCode: 'missing_protocol_state_custody',
+      reasonCode: 'step_up_bypass_jar_transition_unattested',
       gap: `${LOGIN_SESSION_CUSTODY_GAP_PREFIX}: ${sealed.reason}: ${sealed.detail}${identityGap}`,
       subGap: identitySubGap,
     }
@@ -488,7 +571,20 @@ function shapeSessionElevation(
       subGap: identitySubGap,
     }
   }
-  const afterPrincipal = resolveElevatedPrincipal(core, identityPath, enroll, before, after)
+  const cited = [enroll, wrong, wrongRb, unauth, before, probe, after]
+  const unsealed = cited.find(ex => !factLog.getExchange(ex.exchangeId))
+  if (unsealed) return unsealedTranscriptGap(unsealed.exchangeId)
+  const windowGap = runWindowGap(core, state, factLog, cited)
+  if (windowGap) return windowGap
+  const identity = resolveElevatedPrincipal(core, factLog, identityPath, enroll, before, after)
+  if (identity.kind === 'unattested') {
+    return {
+      reasonCode: 'step_up_bypass_elevated_identity_unattested',
+      gap: ELEVATED_IDENTITY_UNATTESTED_GAP,
+      subGap: null,
+    }
+  }
+  const afterPrincipal = identity.kind === 'bound' ? identity.principal : null
   const arm = (ex: RecordedRoundExchange, tag: StepUpFactorTag = UNTAGGED_STEP_UP_ARM) =>
     sessionElevationArmOf(core, state, factLog, ex, sealed.fact, afterPrincipal, tag)
   // Every round hop (the 7 cited arms included) must hold a sealed fact-log row: an arm shaped from the script view
@@ -514,7 +610,7 @@ function shapeSessionElevation(
   })
   return {
     request,
-    cited: [enroll, wrong, wrongRb, unauth, before, probe, after],
+    cited,
     vulnClass: 'auth_bypass',
   }
 }
