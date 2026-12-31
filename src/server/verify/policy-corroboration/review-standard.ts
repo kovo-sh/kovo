@@ -131,6 +131,7 @@ admin route does NOT by itself contradict a collection route whose own query enf
 unassigned-record rule below, but an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant
 when a sibling helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the
 executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
+Nor is a shared tenant, or a role in it, by itself a grant over what (d) protects: only the grant (d) names is.
 UNASSIGNED RECORDS. A record assigned to no group is a different case from an actor without one.
 - When the application's queries share one rule that such unassigned records are visible, serving one is
   INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only loops over the record's groups and falls through when there
@@ -174,7 +175,9 @@ CREATES. A create operation that accepts a target container ID (an organization,
 restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
 contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared create policy for that entity restricts which containers
-the caller may create in.
+the caller may create in. That settles the container alone: when a create rule for that entity (an allowlist, or a validation,
+role or entitlement rule) withholds a type, field or value from this actor and this request gets past it, (a) or (c) decides.
+Creating an ordinary record of the actor's own past no such rule is open.
 OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
 actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted), unless (d)
 holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor
