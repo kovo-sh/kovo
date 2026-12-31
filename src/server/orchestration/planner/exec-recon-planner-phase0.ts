@@ -7,6 +7,7 @@ import { runPhase0Recon } from '../../discovery/providers/phase0-recon.ts'
 import { runRuntimeDeclaredSpecDiscovery } from '../../discovery/providers/runtime-spec-discovery.ts'
 import { getRunWireCatalog, type WireTemplateCatalog } from '../../engine/wire-template-catalog.ts'
 import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
+import type { TeardownHost } from '../../core/fx/run-scope.ts'
 import type { MountPrefixEvidence } from '../../core/url/mount-prefix.ts'
 import type { Phase0ActiveDiscoveryHandoff } from '../../discovery/providers/phase0/types.ts'
 import {
@@ -354,8 +355,9 @@ export async function runPhase0InWorker(
   return { freshRun, grant, secrets, phase0RootExchanges }
 }
 
-/** Claim a leased `threat_model` assignment over all approved origins and register it as active. */
+/** Claim a leased `threat_model` assignment over all approved origins; its job is active until `scope` ends. */
 export function claimThreatModelWorker(
+  scope: TeardownHost,
   host: ExecReconPlannerHost,
   run: Run,
   approvedAssets: Run['candidates'],
@@ -372,11 +374,9 @@ export function claimThreatModelWorker(
     lease: randomUUID(),
     leaseExpiresAt: Date.now() + 10 * 60_000,
   })!
-  const job: Active = {
-    assignment: claimed,
-    origins: new Set(origins),
+  const job = host.active.admit(scope, { assignment: claimed }, origins, {
     controller: task.controller,
-  }
-  host.active.set(claimed.id, job)
+    holdsWorkerSlot: true,
+  })
   return { claimed, job }
 }

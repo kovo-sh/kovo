@@ -21,14 +21,13 @@ import {
   resolvePatchWorkflowRepo,
   runPatchWorkflowSingleFlight,
 } from './execution-patch-workflow-guards.ts'
-import { findFindingRow, findPatchableFindingRow, type ExecActiveJob } from './exec-exchange.ts'
+import { findFindingRow, findPatchableFindingRow, type ExecAdmittedJob } from './exec-exchange.ts'
 import type { generateAndReviewPatch as GenerateAndReviewPatch } from '../remediation/patch-workflow.ts'
 import type { LabTargetHandle } from '../lab-runner.ts'
 import type { WorkerBackend } from '../runtime/sandbox/worker-backend.ts'
 import type { PatchProposal, Run, Store } from '../store.ts'
+import type { ActiveJobs } from './active-jobs.ts'
 import { resolveRuntimeModelProfiles } from './resolve-runtime-profiles.ts'
-
-type Active = ExecActiveJob
 
 /** Gate-6 certified patch: the post-patch dynamic retest no longer reproduces and the reviewer did not reject/withhold it. */
 export function isGate6CertifiedPatch(
@@ -65,7 +64,12 @@ export interface PatchWorkflowHost {
   projectReposMount: (projectId: string) => { reposDir?: string; mountedRepos: string[] }
   getLabTargetHandle: (runId: string) => LabTargetHandle | undefined
   approvedOriginsSet: (run: Run) => Set<string>
-  buildGrant: (job: Active, run: Run, permittedAtAdmission: ReadonlySet<string>) => { grant: Grant }
+  active: Pick<ActiveJobs, 'admit'>
+  buildGrant: (
+    job: ExecAdmittedJob,
+    run: Run,
+    permittedAtAdmission: ReadonlySet<string>,
+  ) => { grant: Grant }
   /** Releases the temporary retest assignment's persona session clones once Gate 6 settles. */
   disposeWorkerSessionClones: (assignmentId: string) => void
   safeEvent: SafeEvent
@@ -142,6 +146,8 @@ async function runPatchWorkflowOnce(
 
   // Gate 6: when a local-lab target exists, rebuild the patched lab and replay the finding's spec.
   // A temporary `retest` assignment supplies the scoped grant (no interactive worker needed).
+  // Until `retestScope` ends the retest is an active job of the run, so no cleanup takes its lab or its permission.
+  using retestScope = new DisposableStack()
   let labRetest: Parameters<typeof GenerateAndReviewPatch>[0]['labRetest'] | undefined
   let retestClaim: ClaimHandle | null = null
   let retestAssignmentId: string | null = null
@@ -173,11 +179,10 @@ async function runPatchWorkflowOnce(
         })
         if (!retestClaim) throw new Error(`could not claim retest assignment ${retestWorker.id}`)
         const claimedRetest = retestClaim.assignment
-        const retestJob: Active = {
-          assignment: claimedRetest,
-          origins: new Set(specRow.sourceOrigins),
+        const retestJob = host.active.admit(retestScope, retestClaim, specRow.sourceOrigins, {
           controller: new AbortController(),
-        }
+          holdsWorkerSlot: false, // asked for by a person or the CLI, beside the run's own workers
+        })
         retestAssignmentId = claimedRetest.id
         const { grant: retestGrant } = host.buildGrant(retestJob, run, approvedOrigins)
         // Explicit Gate-4 baseline: a control arm that never mutates auth state (no probe/first-step fallback).
@@ -191,6 +196,7 @@ async function runPatchWorkflowOnce(
           replaySpec: specRow.spec,
           broker: host.broker,
           grant: retestGrant,
+          signal: retestJob.controller.signal,
           storage: host.storage,
           assignmentId: claimedRetest.id,
           ...(controlStep
@@ -211,6 +217,7 @@ async function runPatchWorkflowOnce(
         }
       }
     } catch (err) {
+      retestScope.dispose()
       // Fail closed: surface the setup error, release the retest assignment, and withhold the proposal below.
       gate6SetupError = failGate6Setup(host, {
         runId: run.id,
@@ -259,6 +266,7 @@ async function runPatchWorkflowOnce(
   } catch (error) {
     throw namePatchFailure(error, () => host.storage.run(run.id))
   } finally {
+    retestScope.dispose()
     retestClaim?.settle(retestOutcome)
     if (retestAssignmentId) host.disposeWorkerSessionClones(retestAssignmentId)
   }

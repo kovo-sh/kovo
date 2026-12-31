@@ -63,11 +63,14 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
   })
   assert.equal(inflight.started, true)
   const controller = new AbortController()
-  execution.active.set('retest-a', {
-    assignment: { id: 'retest-a', runId, phase: 'retest', lease: null, sourceOrigins: [] },
-    origins: new Set(),
-    controller,
-  } as unknown as Parameters<typeof execution.active.set>[1])
+  const retestScope = new DisposableStack()
+  const assignment = { id: 'retest-a', runId, phase: 'retest', lease: null, sourceOrigins: [] }
+  execution.active.admit(
+    retestScope,
+    { assignment } as unknown as Parameters<typeof execution.active.admit>[1],
+    [],
+    { controller, holdsWorkerSlot: true },
+  )
 
   const disposals: string[] = []
   const originalDispose = execution.disposeRun.bind(execution)
@@ -77,7 +80,7 @@ function setup(t: TestContext, persisted: Pick<Run, 'status' | 'phase'>) {
   }
 
   t.after(async () => {
-    execution.active.delete('retest-a')
+    retestScope.dispose()
     await execution.stop()
     try {
       store.close()

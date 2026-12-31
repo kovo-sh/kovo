@@ -6,6 +6,7 @@
  */
 import { and, eq } from 'drizzle-orm'
 import type { AccessPolicySnapshot } from '../../../access-policy.ts'
+import type { AdmittedJob } from '../../../shared/brands.ts'
 import type {
   BrokerExchangeResult,
   PublicObservation,
@@ -56,9 +57,13 @@ export type ExecActiveJob = {
   assignment: Assignment
   origins: Set<string>
   controller: AbortController
+  /** Whether the job takes one of the run's worker slots (`driveVerification`). */
+  holdsWorkerSlot: boolean
   /** Set when the provider-stream watchdog aborted this assignment (retry once). */
   stallAbort?: boolean
 }
+/** A job in the engine's list of active jobs: the only kind a broker grant is built for. */
+export type ExecAdmittedJob = AdmittedJob<ExecActiveJob>
 
 export type ExecCapture = { observation: PublicObservation | null; note: string }
 export type ExecReviewInput = {
