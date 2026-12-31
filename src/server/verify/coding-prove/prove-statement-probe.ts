@@ -40,6 +40,7 @@ import {
   type BooleanPairStyle,
 } from '../../kernel/support/boolean-pair.ts'
 import { booleanBaseClauseRejection } from '../../kernel/support/boolean-base-scalar.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import type { OrderEpochId } from '../../core/ports/kernel-host-ports.ts'
 import type {
   HostBreakoutCanary,
@@ -50,9 +51,8 @@ import type {
 import type {
   ForkStatement,
   ForkStatementRead,
-  ForkStatementSource,
 } from '../../runtime/lab/lab-fork-statement-journal.ts'
-import { readForkStatements } from '../../runtime/lab/lab-fork-statement-journal.ts'
+import { openForkStatementBracket } from '../../runtime/lab/lab-fork-statement-journal.ts'
 import type { LabSqliteStatementLog } from '../../runtime/lab/lab-sqlite-statement-log.ts'
 import type { LabTapStatementLog } from '../../runtime/lab/lab-tap-statement-log.ts'
 import { assertNever } from '../../run-status.ts'
@@ -68,7 +68,7 @@ import { operandSlotOf } from './prove-statement-probe-slot.ts'
 export type ProveStatementJournal =
   | {
       readonly kind: 'cloned_server'
-      readonly source: ForkStatementSource
+      readonly source: ForkStatementJournalSpec
       /** The admitted engine executor (`docker exec` boundary) the journal is read through. */
       readonly run: (argv: string[], signal: AbortSignal) => Promise<string>
     }
@@ -89,7 +89,7 @@ type SqlEngine = SqlStatementSource['engine']
 const engineOf = (j: ProveStatementJournal): SqlEngine => {
   switch (j.kind) {
     case 'cloned_server':
-      return j.source.engine === 'postgres' ? 'postgres' : 'mysql'
+      return j.source.kind === 'postgres' ? 'postgres' : 'mysql'
     case 'wire_tap':
     case 'host_sensor':
       return j.log.engine
@@ -181,10 +181,8 @@ async function openJournal(j: ProveStatementJournal, signal: AbortSignal): Promi
   const engine = engineOf(j)
   switch (j.kind) {
     case 'cloned_server': {
-      const before = await readForkStatements(j.run, j.source, 0, signal)
-      if (before.kind === 'unattested') return { engine, kind: j.kind, close: async () => before }
-      const since = before.cursor
-      return { engine, kind: j.kind, close: s => readForkStatements(j.run, j.source, since, s) }
+      const bracket = await openForkStatementBracket(j.run, j.source, signal)
+      return { engine, kind: j.kind, close: bracket.close }
     }
     case 'wire_tap':
     case 'host_sensor': {
@@ -219,8 +217,10 @@ function standingRead(engine: SqlEngine, ofEngine: readonly JournalRead[]): Stan
     ofEngine.find(r => r.kind === k && r.read.kind === 'complete')?.read
   const read = complete('cloned_server') ?? complete('wire_tap') ?? complete('host_sensor')
   if (read?.kind === 'complete') return { engine, kind: 'complete', statements: read.statements }
-  const why = ofEngine.find(r => r.read.kind === 'unattested')?.read
-  const reason = why?.kind === 'unattested' ? why.reason : 'no_journal'
+  // A `positive_only` read cannot say what is missing from it, so it never stands for the engine's whole journal.
+  const [reason = 'no_journal'] = ofEngine.flatMap(({ read: r }) =>
+    r.kind === 'unattested' || r.kind === 'positive_only' ? [r.reason] : [],
+  )
   return { engine, kind: 'unread', cause: `${engine}_unattested:${reason}` }
 }
 

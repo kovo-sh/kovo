@@ -39,6 +39,7 @@ import type {
   LabForkRelayImage,
 } from './lab-fork-cloned-server.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
+import type { ForkStatementJournalPort } from './lab-fork-journal-binding.ts'
 import { reapForkBuild, runLaunchPipeline } from './lab-fork-launch-pipeline.ts'
 import type { ForkBuild } from './lab-fork-launch-pipeline.ts'
 import { openForkLifetime } from './lab-fork-lifetime.ts'
@@ -84,6 +85,7 @@ import type {
   ForkCheckoutOutcome,
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
+import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
 import type { LabFsSentinelMount } from './lab-runner-types.ts'
 import { checkoutFaultOf, forkRefusal, standingOnPrimary, unsettled } from './lab-s0-forkability.ts'
 import type {
@@ -105,6 +107,10 @@ export interface LaunchedForkUniverse {
   readonly sql: BoundForkSql
   /** Where the host plants and lists this fork's FS sentinels (its own dir, never the live services'). */
   readonly fsSentinel: ForkFsSentinel
+  /** What its own cloned servers attest they ran. */
+  readonly statementJournal: ForkStatementJournalPort
+  /** What code that ran inside it left behind. */
+  readonly witness: ForkWitnessPort
   /** Its app container's own boot, or the VM template it woke from. */
   readonly entropy: CheckedOutForkEntropy
   /** Proof that no round has dialed it yet: the pool never takes one back. */

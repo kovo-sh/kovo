@@ -528,7 +528,13 @@ test('startForkIsolation runs a hardened clone only on a fresh --internal bridge
     'listen_addresses=*',
   ])
   const cloneName = clone[clone.indexOf('--name') + 1]!
-  assert.deepEqual(iso.clones, [{ live: LIVE, container: cloneName }])
+  const journal = {
+    kind: 'postgres',
+    container: cloneName,
+    dataDirectory: PG_FORK_ENGINE_DATA_DIR,
+    superuserRoles: ['postgres'],
+  }
+  assert.deepEqual(iso.clones, [{ live: LIVE, container: cloneName, journal }])
   // The clone volume is a copy of S_0 (an offline `cp -a` helper), mounted at the live data mount.
   const copy = h.calls.find(a => a[0] === 'run' && a.some(v => v.startsWith('kovo-lab-volclone-')))
   assert.ok(

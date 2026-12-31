@@ -11,11 +11,12 @@
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import { after, describe, it } from 'node:test'
-import type { ForkStatementSource } from '../src/server/runtime/lab/lab-fork-statement-journal.ts'
+import type { ForkStatementJournalSpec } from '../src/server/core/ports/guest-witness-ports.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import type { ProveStatementJournal } from '../src/server/verify/coding-prove/prove-statement-probe.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
+import { fencedCsvlogRun } from './helpers/pg-journal-fence.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const MISS = JSON.stringify({ items: [], total: 0 })
@@ -70,14 +71,14 @@ async function lab(app: App) {
   await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
   const addr = server.address()
   assert.ok(addr && typeof addr !== 'string')
-  const source: ForkStatementSource = {
-    engine: 'postgres',
+  const source: ForkStatementJournalSpec = {
+    kind: 'postgres',
     container: 'kovo-pgfork-app-a',
-    csvlogFile: '/var/lib/postgresql/data/kovo-journal/kovo-statements.csv',
+    dataDirectory: '/var/lib/postgresql/data',
     superuserRoles: ['postgres'],
   }
   const journals: ProveStatementJournal[] = [
-    { kind: 'cloned_server', source, run: async () => csv },
+    { kind: 'cloned_server', source, run: fencedCsvlogRun(() => csv) },
   ]
   const send = async (
     _persona: string,

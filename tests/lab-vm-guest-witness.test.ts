@@ -336,7 +336,9 @@ test('a clone carries its witness as its sentinel site; an occupied mount point 
   const portOf = (port: ForkWitnessPort): string => {
     switch (port.kind) {
       case 'bound':
-        return `${port.backend} ${port.witnessDir} ${port.witnessUrl}`
+        return port.backend === 'kvm_guest'
+          ? `${port.backend} ${port.witnessDir} ${port.witnessUrl}`
+          : port.backend
       case 'unavailable':
         return port.reason
       default:

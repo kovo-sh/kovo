@@ -250,7 +250,7 @@ function kvmHost(
       images: ['app-a:1'],
       cachedImages: [],
       start: async () => ({
-        ...{ containers: ['guest-app'], sql },
+        ...{ containers: ['guest-app'], sql, journals: [] },
         witness: { kind: 'mounted', netnsPids: [42] },
       }),
     },
@@ -350,6 +350,11 @@ describe('a kvm_snapshot host', () => {
       const forked = await lab.port.fork(signal(), need)
       const fork = forked.kind === 'forked' ? forked.fork : assert.fail(JSON.stringify(forked))
       assert.deepEqual([fork.backend, fork.sql], ['opaque_s0', { kind: 'none' }])
+      if (need === FRESH_STATE) {
+        const { fsSentinel, witness } = fork
+        assert.ok(fsSentinel.kind === 'guest_witness')
+        assert.equal(witness, fsSentinel.witness, 'a clone has one witness: its own guest')
+      }
       assert.deepEqual(labForkDbSnapshots(fork), {
         ...{ kind: 'unavailable', reason: 'fork_without_database' },
       })
