@@ -200,8 +200,15 @@ export function dropRevertBranch(repo: string, branch: string, sha: string): boo
  */
 export function durableGitEnv(): Record<string, string | undefined> {
   const n = Number(process.env.GIT_CONFIG_COUNT || 0)
-  const flush = { [`GIT_CONFIG_KEY_${n}`]: 'core.fsync', [`GIT_CONFIG_VALUE_${n}`]: 'committed' }
-  return { ...process.env, ...flush, GIT_CONFIG_COUNT: String(n + 1) }
+  return {
+    ...process.env,
+    [`GIT_CONFIG_KEY_${n}`]: 'core.fsync',
+    [`GIT_CONFIG_VALUE_${n}`]: 'committed',
+    // git's default everywhere but on macOS, where it only hands the data to the disk, which may still lose it.
+    [`GIT_CONFIG_KEY_${n + 1}`]: 'core.fsyncMethod',
+    [`GIT_CONFIG_VALUE_${n + 1}`]: 'fsync',
+    GIT_CONFIG_COUNT: String(n + 2),
+  }
 }
 
 /** The oldest first-parent commit of `ref` containing `sha`: `sha` itself when it is on that chain (fast-forward). */
