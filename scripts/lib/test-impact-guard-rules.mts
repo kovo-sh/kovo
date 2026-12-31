@@ -10,7 +10,8 @@
  * A directory edge counts only over versioned content (`unversionedDirs`): a diff never names a git-ignored file.
  */
 import { spawnSync } from 'node:child_process'
-import { posix } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { join, posix } from 'node:path'
 import ts from 'typescript-v6'
 import { importTable } from './test-impact-guard-syntax.mts'
 import { unwrap } from './test-impact-url-fold.mts'
@@ -147,6 +148,12 @@ export function unversionedDirs(root: string, dirs: readonly string[]): Readonly
     dirs.filter(d => ignored.some(p => p === d || p.startsWith(`${d}/`) || d.startsWith(`${p}/`))),
   )
   // Ignore patterns: also a directory that does not exist yet (a build output before the build ran).
+  // Git refuses the whole question when one path leads through a link (a linked `node_modules`), and a diff never names
+  // a file behind one.
+  const linked = (d: string): boolean =>
+    lstatSync(join(root, d), { throwIfNoEntry: false })?.isSymbolicLink() === true ||
+    (d.includes('/') && linked(posix.dirname(d)))
+  for (const d of dirs) if (linked(d)) out.add(d)
   const rest = dirs.filter(d => !out.has(d))
   if (rest.length === 0) return out
   const matched = git(['check-ignore', '-z', '--stdin'], rest.map(d => `${d}/`).join('\0'))
