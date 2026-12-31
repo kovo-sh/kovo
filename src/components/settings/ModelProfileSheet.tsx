@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { saveModel, testModel } from '../../actions.ts'
 import {
   DEFAULT_PROVIDER,
+  hostRegions,
   MIN_EXPLICIT_CONTEXT_WINDOW,
+  promptRetentions,
   providerProtocols,
   roleAffinities,
   thinkingLevels,
@@ -22,10 +24,14 @@ import {
   AUTO_LIMIT_FIELDS,
   type AutoLimitField,
   autoLimitPrefill,
+  isOpenRouterBaseUrl,
   pickOption,
   type ProfileFormDefaults,
   PROTOCOL_LABEL,
   readAutoLimitFields,
+  readHostLimitFields,
+  REGION_LABEL,
+  RETENTION_LABEL,
   ROLE_LABEL,
 } from './model-profile-form.ts'
 import {
@@ -115,9 +121,10 @@ const DEFAULT_PROVIDER_AUTO_LIMITS: Required<Pick<ProfileFormDefaults, AutoLimit
 function profileConfigKey(profile: PublicModelProfile): string {
   const { providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens } = profile
   const { thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok } = profile
+  const { retention, region } = profile
   return JSON.stringify([
     providerId, name, endpoint, model, protocol, priority, enabled, contextWindow, maxTokens,
-    thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok,
+    thinkingLevel, roleAffinity, inputCostPerMtok, cachedInputCostPerMtok, outputCostPerMtok, retention, region,
   ])
 }
 
@@ -158,7 +165,7 @@ export function ModelProfileSheet({
   const [formSource, setFormSource] = useState<PublicModelProfile>()
   // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
   const touchedAutoFields = useRef(new Set<string>())
-  // Model ID and base URL typed since the form was (re)keyed; only the Anthropic warning reads them.
+  // Model ID and base URL typed since the form was (re)keyed, for the Anthropic warning and the OpenRouter fields.
   const [typed, setTyped] = useState<{ model?: string; endpoint?: string }>({})
   const liveEditing = editing ? profiles.find(profile => profile.id === editing.id) ?? editing : undefined
   const [, , serverDraft] = useServerDraft(liveEditing ? profileConfigKey(liveEditing) : '', {
@@ -202,6 +209,8 @@ export function ModelProfileSheet({
     maxTokens: DEFAULT_PROVIDER.maxTokens,
     thinkingLevel: DEFAULT_PROVIDER.thinkingLevel,
     roleAffinity: DEFAULT_PROVIDER.roleAffinity,
+    retention: 'none',
+    region: 'any',
     ...(isDefaultMode ? DEFAULT_PROVIDER_AUTO_LIMITS : {}),
   }
 
@@ -311,6 +320,7 @@ export function ModelProfileSheet({
               thinkingLevel: pickOption(thinkingLevels, form.get('thinkingLevel'), DEFAULT_PROVIDER.thinkingLevel),
               roleAffinity: pickOption(roleAffinities, form.get('roleAffinity'), DEFAULT_PROVIDER.roleAffinity),
               ...readAutoLimitFields(form),
+              ...readHostLimitFields(form),
             }
             // A saved provider supplies endpoint, protocol and key. A new key for the saved default provider is an
             // explicit rotation (`providerId` + `key`); "Add a new provider…" sends endpoint, protocol and key, which
@@ -458,6 +468,7 @@ export function ModelProfileSheet({
                     <DisclosureContent keepMounted className="flex flex-col gap-2.5 border-t border-line p-3">
                       <ProfileBasicsFields defaults={defaults} />
                       <EnabledCheckbox defaultChecked={defaults.enabled} />
+                      <HostLimitFields defaults={defaults} />
                       <LimitsPricingFields defaults={defaults} />
                     </DisclosureContent>
                   </Disclosure>
@@ -523,6 +534,8 @@ export function ModelProfileSheet({
                     </small>
                   </label>
                 )}
+
+                {isOpenRouterBaseUrl(endpointInUse) && <HostLimitFields defaults={defaults} />}
 
                 <EnabledCheckbox defaultChecked={defaults.enabled} />
 
@@ -623,6 +636,31 @@ function EnabledCheckbox({ defaultChecked }: { defaultChecked: boolean }) {
       />
       Enable this profile for automatic failover
     </label>
+  )
+}
+
+/** Which OpenRouter hosts may serve the model. Another provider ignores both settings, so the sheet hides them there. */
+function HostLimitFields({ defaults }: { defaults: ProfileFormDefaults }) {
+  return (
+    <div className="flex flex-col gap-1" data-testid="openrouter-host-limits">
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <label className={FIELD_CLASS}>
+          Prompt storage
+          <NativeSelect className={SELECT_CLASS} name="retention" defaultValue={defaults.retention}>
+            {promptRetentions.map(option => <option key={option} value={option}>{RETENTION_LABEL[option]}</option>)}
+          </NativeSelect>
+        </label>
+        <label className={FIELD_CLASS}>
+          Region
+          <NativeSelect className={SELECT_CLASS} name="region" defaultValue={defaults.region}>
+            {hostRegions.map(option => <option key={option} value={option}>{REGION_LABEL[option]}</option>)}
+          </NativeSelect>
+        </label>
+      </div>
+      <small className="text-[11.5px] font-normal text-fg-subtle">
+        Limits which OpenRouter hosts may serve this model. If none fits, calls fail until you allow more hosts.
+      </small>
+    </div>
   )
 }
 
