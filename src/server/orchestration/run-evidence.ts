@@ -110,6 +110,8 @@ export interface RunEvidence {
   readonly snapshotOf: (
     witness: Pick<StoredWitnessRef, 'kisSnapshotId'>,
   ) => KernelInputSnapshotV1 | null
+  /** `snapshotOf` every attempt a kernel round confirmed, in attempt order, one capsule per step. */
+  readonly readConfirmedInSteps: () => Generator<void, readonly (KernelInputSnapshotV1 | null)[]>
   /** Probes settled so far that a flip or a grant reached only across universes, so they kept their own settlement. */
   readonly forkScoped: () => number
   readonly release: () => void
@@ -117,7 +119,7 @@ export interface RunEvidence {
 
 type CapsuleRow = Pick<
   ReturnType<RunEvidenceStore['listKernelInputSnapshots']>[number],
-  'id' | 'attemptIndex' | 'snapshotJson'
+  'id' | 'attemptIndex' | 'outcome' | 'snapshotJson'
 >
 
 /** What the readings of one run took in so far, bodies included: its owner drops it when it reads no more. */
@@ -215,11 +217,11 @@ export function readRunEvidence(
   const past = kept(history)
   const capsules = kept((): readonly CapsuleRow[] => {
     const held = past.get().capsules
-    for (const { id, attemptIndex, snapshotJson } of storage.listKernelInputSnapshots(
+    for (const { id, attemptIndex, outcome, snapshotJson } of storage.listKernelInputSnapshots(
       runId,
       held.at(-1)?.attemptIndex,
     ))
-      held.push({ id, attemptIndex, snapshotJson })
+      held.push({ id, attemptIndex, outcome, snapshotJson })
     return held
   })
   const sealed = keptInSteps(() => sealedSelectionOf(capsules.get(), past.get()))
@@ -393,7 +395,18 @@ export function readRunEvidence(
       }
   }
 
+  function* readConfirmedInSteps(): ReturnType<RunEvidence['readConfirmedInSteps']> {
+    const confirmed: (KernelInputSnapshotV1 | null)[] = []
+    for (const { id, outcome } of capsules.get()) {
+      if (outcome !== 'confirmed') continue
+      confirmed.push(snapshotOf({ kisSnapshotId: id }))
+      yield
+    }
+    return confirmed
+  }
+
   return {
+    readConfirmedInSteps,
     ...{ readInSteps, readSealedInSteps, readWireInSteps: wire.steps, readWitnessesInSteps },
     sealed: sealed.get,
     wire: wire.get,
