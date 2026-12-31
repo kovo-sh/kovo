@@ -79,13 +79,18 @@ export function lookAtState(home) {
   }
 }
 
+/** The `kovo up` of this home, to print. @param {string} home @param {string[]} [args] */
+export function upCommand(home, args = []) {
+  const isUsual = home === (process.env.KOVO_HOME ?? join(homedir(), '.kovo'))
+  return kovoCommand(['up', ...(isUsual ? [] : ['--dir', home]), ...args])
+}
+
 /** The settings in `<home>/kovo-cli.json`: `{}` when it is not there. Throws when it is damaged, so nothing writes over it. */
 export function readState(home) {
   const look = lookAtState(home)
   if (look.kind === 'none') return {}
   if (look.kind === 'read') return look.state
-  const isUsual = home === (process.env.KOVO_HOME ?? join(homedir(), '.kovo'))
-  const command = kovoCommand(['up', ...(isUsual ? [] : ['--dir', home])])
+  const command = upCommand(home)
   throw new CliError(`${look.file} is damaged (${look.why}). \`${command}\` repairs it.`, {
     hint: command,
     remediation: [{ code: 'state_file_damaged', message: 'Repair the file and start Kovo', command }],

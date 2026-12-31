@@ -268,7 +268,12 @@ async function uninstall(t, distros) {
   assert.equal(done.data.complete, true, done.stdout)
   writeFileSync(join(h.home, 'wsl-turned-on'), '')
   const runner = async (cmd, args) => {
-    if (cmd === 'wsl') return args[0] === '--version' ? ok(CURRENT) : args.join(' ') === '--list --quiet' ? ok() : fail()
+    if (cmd === 'wsl')
+      return args[0] === '--version'
+        ? ok(CURRENT)
+        : args.join(' ') === '--list --quiet'
+          ? ok()
+          : fail()
     if (cmd !== 'powershell') return fail()
     if (!args.join(' ').includes('KOVO_LISTED=')) return ok()
     return distros === null ? fail() : ok(distros.map(name => `KOVO_LISTED=${name}\r\n`).join(''))
@@ -293,8 +298,11 @@ function withDisk(t, { list, registered, wsl = true }) {
     if (cmd === 'wsl' && args[0] === '--list') return list
     if (cmd === 'wsl') did.push(line)
     if (line.includes('KOVO_LISTED='))
-      return registered ? ok(registered.map(name => `KOVO_LISTED=${name}\r\n`).join('')) : fail('Access is denied.')
-    if (line.includes('KOVO_WSL=')) return ok(`${wsl ? 'KOVO_WSL=service WSLService\r\n' : ''}KOVO_WSL=looked\r\n`)
+      return registered
+        ? ok(registered.map(name => `KOVO_LISTED=${name}\r\n`).join(''))
+        : fail('Access is denied.')
+    if (line.includes('KOVO_WSL='))
+      return ok(`${wsl ? 'KOVO_WSL=service WSLService\r\n' : ''}KOVO_WSL=looked\r\n`)
     return cmd === 'docker' ? fail() : ok()
   }
   return { ctx: { exec, fs: fsp, homedir: () => home, log: () => {}, notice: () => {} }, disk, did }
@@ -307,9 +315,17 @@ test('an uninstall deletes the disk only when the distro is removed, or Windows 
     ['there', { list: ok(utf16('Ubuntu\r\nkovo\r\n')), registered: ['Ubuntu', 'kovo'] }, true],
     ['there, and the list fails', { list: WSL_FAILS, registered: ['kovo'] }, true],
     ['not there', { list: ok(utf16('Ubuntu\r\n')), registered: ['Ubuntu'] }, false],
-    ['not there, and no other distro', { list: fail(utf16('Es sind keine Distributionen installiert.')), registered: [] }, false],
+    [
+      'not there, and no other distro',
+      { list: fail(utf16('Es sind keine Distributionen installiert.')), registered: [] },
+      false,
+    ],
     ['no WSL', { list: fail(), registered: [], wsl: false }, false],
-    ['no WSL, and Windows still lists the distro', { list: fail(), registered: ['kovo'], wsl: false }, false],
+    [
+      'no WSL, and Windows still lists the distro',
+      { list: fail(), registered: ['kovo'], wsl: false },
+      false,
+    ],
   ]) {
     const { ctx, disk, did } = withDisk(t, computer)
     assert.equal((await windows.cleanup(ctx, { purge: true })).kind, 'cleaned', name)
@@ -323,9 +339,15 @@ test('while neither WSL nor Windows says whether the distro is there, nothing is
   const kept = await windows.cleanup(ctx, { purge: true })
   assert.equal(kept.kind, 'blocked')
   assert.match(kept.reason, /could not find out .*Wsl\/Service\/E_UNEXPECTED/)
-  assert.deepEqual(kept.remediation.map(({ command }) => command), ['kovo uninstall --purge'])
+  assert.deepEqual(
+    kept.remediation.map(({ command }) => command),
+    ['kovo uninstall --purge'],
+  )
   const plain = await windows.cleanup(ctx, { purge: false })
-  assert.deepEqual(plain.remediation.map(({ command }) => command), ['kovo uninstall'])
+  assert.deepEqual(
+    plain.remediation.map(({ command }) => command),
+    ['kovo uninstall'],
+  )
   // Setup does not take it for a computer without the distro either: it would import a new, empty one.
   const found = await windows.detect(ctx)
   assert.equal(found.kind, 'blocked')

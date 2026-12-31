@@ -537,7 +537,11 @@ async function downloadingWsl(t, headers) {
     })
   const result = await windows.install({
     // No WSL: every command fails but the look at the registry, which finds no distro.
-    exec: async (_cmd, args) => ({ code: args.join(' ').includes('KOVO_LISTED=') ? 0 : 1, stdout: '', stderr: '' }),
+    exec: async (_cmd, args) => ({
+      code: args.join(' ').includes('KOVO_LISTED=') ? 0 : 1,
+      stdout: '',
+      stderr: '',
+    }),
     fetch: async () => new Response(body(), { headers }),
     fs: await import('node:fs/promises'),
     ...{

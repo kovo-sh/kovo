@@ -503,14 +503,15 @@ const KEPT = {
     },
     says: /it still runs, so setup installed nothing/,
   },
-  'a deleted VM folder while the damaged kovo-cli.json does not say where its server would answer': {
-    kind: 'the Kovo VM',
-    change: h => {
-      rmSync(join(h.home, 'vm'), { recursive: true })
-      writeFileSync(join(h.home, 'kovo-cli.json'), '{')
+  'a deleted VM folder while the damaged kovo-cli.json does not say where its server would answer':
+    {
+      kind: 'the Kovo VM',
+      change: h => {
+        rmSync(join(h.home, 'vm'), { recursive: true })
+        writeFileSync(join(h.home, 'kovo-cli.json'), '{')
+      },
+      says: /kovo-cli\.json is damaged .*cannot tell whether its server still runs.*delete that file, then run setup again/,
     },
-    says: /kovo-cli\.json is damaged .*cannot tell whether its server still runs.*delete that file, then run setup again/,
-  },
 }
 
 for (const [what, { kind, change = () => {}, says }] of Object.entries(KEPT)) {

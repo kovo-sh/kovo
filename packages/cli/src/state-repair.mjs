@@ -11,7 +11,7 @@ import {
 } from './stack-files.mjs'
 import { isKovoRef, isStackContainer, readEngine, repositoryOf } from './stack-owner.mjs'
 import { stackBind, stackPort, stackProject } from './stack-settings.mjs'
-import { CliError, lookAtState } from './util.mjs'
+import { CliError, lookAtState, upCommand } from './util.mjs'
 import { IMAGE_TAG_RE } from './version.mjs'
 
 /**
@@ -59,22 +59,21 @@ function tagOf(image) {
 
 /**
  * The question when Docker does not say enough.
- * @param {{ platform: string }} ctx @param {string} damage @param {string} file
+ * @param {{ platform: string }} ctx @param {string} home @param {string} damage @param {string} file
  * @param {string[]} running the projects of this home's containers
  * @param {string[]} withData the projects that have a data volume of a Kovo @param {Fact | null} project
  */
-function question(ctx, damage, file, running, withData, project) {
+function question(ctx, home, damage, file, running, withData, project) {
   const name = project?.value ?? (withData.length === 1 ? withData[0] : '<name>')
-  const command = ctx.platform === 'win32'
-    ? `$env:KOVO_COMPOSE_PROJECT='${name}'; kovo up --port ${DEFAULT_PORT}`
-    : `KOVO_COMPOSE_PROJECT=${name} kovo up --port ${DEFAULT_PORT}`
+  const setName = ctx.platform === 'win32' ? `$env:KOVO_COMPOSE_PROJECT='${name}';` : `KOVO_COMPOSE_PROJECT=${name}`
+  const command = `${setName} ${upCommand(home, ['--port', String(DEFAULT_PORT)])}`
   const seen = running.length > 1 ? `Docker has containers of this Kovo under more than one project name: ${running.join(', ')}.`
     : running.length === 1 ? `Its containers (project name ${running[0]}) do not say on which port it was.`
       : 'Docker has no containers of this Kovo.'
   const data = withData.length === 0 ? '' : ` There is data of a Kovo under the project name ${withData.join(', ')}.`
-  const message = `${damage} It held the project name and the port of this Kovo. ${seen}${data} Kovo started nothing, because it would be a `
-    + `second, empty Kovo. To go on with the earlier one, run \`${command}\`, with its project name and its port (${DEFAULT_PORT} unless `
-    + `you chose another). If there is none to keep, delete ${file} and run \`kovo up\`: that starts a new one.`
+  const message = `${damage} It held the project name and the port of this Kovo. ${seen}${data} Kovo started nothing, because that would `
+    + `be a second, empty Kovo. To go on with the earlier one, run \`${command}\`, with its project name and its port (${DEFAULT_PORT} `
+    + `unless you chose another). If there is none to keep, delete ${file} and run \`${upCommand(home)}\`: that starts a new one.`
   const answer = 'Run the command in the message, with the project name and the port this Kovo had'
   return new CliError(message, { status: 'needs_human', remediation: [{ code: 'state_file_damaged', message: answer, command: null }] })
 }
@@ -104,7 +103,7 @@ export async function repairState(ctx, home, flags = {}) {
   const port = firstOf([[flags.port, '--port'], [ctx.env.KOVO_PORT, 'KOVO_PORT'], [dotenv.KOVO_PORT, '.env'], [at.HostPort, CONTAINERS]])
   if (project === null || port === null) {
     const withData = volumes.map(v => v.labels[PROJECT_LABEL]).filter((name, i) => name && volumes[i].name === dataVolumeName(name))
-    throw question(ctx, damage, look.file, running, withData, project)
+    throw question(ctx, home, damage, look.file, running, withData, project)
   }
   const pins = pinnedImages(stackPaths(home).pin)
   const image = firstOf([[pins.kovoImage, PIN_FILE], [server?.ref, CONTAINERS]])
