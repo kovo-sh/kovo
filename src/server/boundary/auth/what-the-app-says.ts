@@ -203,11 +203,31 @@ const textsOf = (nodes: readonly PageNode[]): PageText[] =>
   nodes.flatMap(node => ('text' in node ? [node] : node.entries.flatMap(textsOf)))
 
 /**
+ * Whether `entry` has links or buttons like `pressable`, but none that says the same. "Edit" stands in each row; the role of a
+ * member, in a button that changes it, does not.
+ */
+function differsIn(entry: readonly PageText[], pressable: Pressable | null): boolean {
+  const alike = entry.flatMap(({ within }) =>
+    within !== null && within.name === pressable?.name ? [within.texts.join(' ')] : [],
+  )
+  return alike.length > 0 && !alike.includes(pressable?.texts.join(' ') ?? '')
+}
+
+/** Whether `text` is what an avatar shows for `name`: "O" or "OL" for "Olga Lovelace". It is no label. */
+function isInitials(text: string, name: string): boolean {
+  const letters = spaced(name)
+    .trim()
+    .split(' ')
+    .map(([letter = '']) => letter)
+  return letters.join('').startsWith(spaced(text).trim())
+}
+
+/**
  * Every text of a page. Where one row or item of a table or list names the account and says more of it, such as its role, the
  * others are strangers; where none names it, all of them are once two have an address. A row or item with only the account's
  * name, or a label and that ("Email", then its address), leaves the role to the others: they are about the account too, unless
- * they have an address of their own. A link or a button beside the name ("Edit") is something to press and says nothing of the
- * account; one that has the name in it does.
+ * they have an address of their own. A link or a button beside a label and the name ("Edit") is something to press and says
+ * nothing of the account; beside the name alone it may be the role, see `differsIn`.
  */
 function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
   return nodes.flatMap(node => {
@@ -222,8 +242,14 @@ function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | nul
     )
     const onlyNamesIt = texts.every((entry, at) => {
       if (!named[at]) return true
-      const [, ...rest] = entry.filter(({ within }) => within === null || within.texts.some(names))
-      return rest.every(({ text }) => names(text))
+      const isBeside = ({ within }: PageText) => within !== null && !within.texts.some(names)
+      const [first = '', ...rest] = entry.filter(text => !isBeside(text)).map(({ text }) => text)
+      if (!rest.every(names)) return false
+      const hasLabel = !names(first) && !rest.some(name => isInitials(first, name))
+      return (
+        hasLabel ||
+        !entry.some(text => isBeside(text) && texts.some(other => differsIn(other, text.within)))
+      )
     })
     const hasOwn = named.includes(true)
     const othersAreStrangers = hasOwn ? !onlyNamesIt : people.filter(Boolean).length > 1
