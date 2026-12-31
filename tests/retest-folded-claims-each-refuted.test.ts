@@ -157,7 +157,7 @@ describe('a retest of a finding that holds two claims of one proof', () => {
     })
   }
 
-  it('still reproduces while one held claim is open', async t => {
+  it('TP twin: still reproduces while one held claim is open', async t => {
     const state: AppState = { splices: true, preview: 'evaluates' }
     const { folded } = await proveBoth(t, state)
     const patched = await gate6(t, folded, () => Object.assign(state, { splices: false }))
