@@ -555,8 +555,24 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return super.releaseRoundSessionJar(runId, session)
   }
 
-  /** Always-on persona session sentinel + session-expiry auto-refresh (`runPersonaSessionSentinel`). */
+  /** Recover an expired persona session, then say what the hop's login stood for (`PersonaSessionWindows`). */
   protected async refreshExchangePersona(
+    ...args: Parameters<BrokerExchangeStagesBase['recoverExchangePersona']>
+  ): ReturnType<BrokerExchangeStagesBase['recoverExchangePersona']> {
+    const [, s, req, grant] = args
+    const windows = this.authCustody.sessionWindows
+    const answeredAt = windows.tick()
+    const recovery = await this.recoverExchangePersona(...args)
+    if (!s.includePersona || !s.personaHandle) return recovery
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const { recoveryKey } = s.effectivePersona
+    const personaKey = personaSessionKeeperKey(runKey, s.personaHandle, recoveryKey)
+    windows.settle(s, req, { personaKey, origin: s.url.origin }, answeredAt)
+    return recovery
+  }
+
+  /** Always-on persona session sentinel + session-expiry auto-refresh (`runPersonaSessionSentinel`). */
+  protected async recoverExchangePersona(
     ctx: ExchangeCtx,
     s: ExchangeHopState,
     req: BrokerHttpRequest,
@@ -600,6 +616,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       callerAuthHeaders: s.wireCredentialProvenance.callerAuthHeaderNames,
       withheldAuthHeaders: withheldPersonaHeaders(req, s.effectivePersona.personaHeaders),
     }
+    const { sessionWindows, identityReads: reads } = this.authCustody
+    const answered = { s, req, x: exchange, isExpired: read.expired, reads }
+    if (ctx.hop.index === 0) sessionWindows.noteAnswer(answered, s.sessionSentAt)
     // Session-end tripwire: a dead / superseded jar is never evidence. A dead one re-auths when a re-login exists; the
     // killing hop itself re-auths + retries only when its answer is an expiry too (never replays a 200 session end).
     // A mutating dead-jar hop whose answer is not an expiry may have been applied: it stays non-evidence and is never
@@ -624,6 +643,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const loginKey = personaLoginKey(exchange.personaKey, shared ? null : s.initialOrigin)
     const jar = this.observeSessionEnd(s, req, grant, exchange, loginKey, classified.expired)
     if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
+    sessionWindows.noteWireEnd({ ...answered, isExpired: classified.expired }, jar.kind)
     // The session was dead before this response (a session end this response itself attests is its own old login's).
     const killedBefore =
       jar.kind === 'dead_jar' ? this.sessionEnds.deadSince(runKey, loginKey) : null
@@ -851,6 +871,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       quiesceAdmitted: false,
       evidenceInvalid: null,
       sessionDoubt: false,
+      sessionSentAt: this.authCustody.sessionWindows.tick(),
+      ...{ sessionStanding: 'open', personaSession: null },
       personaLease: null,
       rawBody: '',
       wireRequestBody: null,

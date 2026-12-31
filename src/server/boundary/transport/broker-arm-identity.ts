@@ -95,6 +95,7 @@ export interface HopWireAuthInput {
     | 'companionHeaders'
     | 'hopCookieLineage'
     | 'livenessAblatedAtomHmac'
+    | 'sessionStanding'
     | 'jar'
     | 'response'
   >
@@ -204,6 +205,7 @@ function wireAuthJarOf(
     status: s.response.status,
     inRedirectChain,
     heldCookieNames: s.heldCookieNames,
+    standing: s.sessionStanding,
   }
 }
 

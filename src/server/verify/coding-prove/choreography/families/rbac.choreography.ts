@@ -437,8 +437,10 @@ export async function settleProveIntraTenantRbac(
         ) + note,
       )
     }
-    // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot.
-    const isAllowed = served.served
+    // A probe the target did not serve is no observed allow: it leaves no policy open and names no pivot. Nor is one
+    // answered once the prober's session was over: it was served to a visitor.
+    const isSignedOut = probe.sessionOver === true
+    const isAllowed = served.served && !isSignedOut
     if (!isAllowed) count('coding_prove.rbac.probe_not_served')
     // DET-REPLAYS a: the probe persona's host-witnessed wire refusal is the restriction the open policy lacks.
     const rtd = isAllowed
@@ -472,7 +474,9 @@ export async function settleProveIntraTenantRbac(
       ? gap.denialWitnessCount === 0
         ? 'the target served the lower-role probe and never refused it'
         : 'the target served the lower-role probe; the host also recorded role denials on this origin and tenant'
-      : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
+      : isSignedOut
+        ? "the lower-role persona's session was over when the target answered the probe: sign in again and re-run"
+        : 'the target did not serve the lower-role probe, so this round shows no allow to judge'
     const hint =
       rbacRejectHintHead(why, gap, probe, template, served) +
       (isAllowed ? writeDenialFactsNote(gap) : '') +

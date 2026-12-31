@@ -107,6 +107,10 @@ export interface RecordedProveExchange extends HostHopCarrier {
   readonly evidenceInvalid?: 'stale_generation'
   /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
   readonly sessionDoubt?: true
+  /** Broker counter when the persona hop was answered (`PersonaSessionStamp`); absent = the hop was not judged. */
+  readonly sessionAnsweredAt?: number
+  /** The persona's session was over, or may have been, when the hop was answered: its custody names nobody. */
+  readonly sessionOver?: true
   /** DJ-RCP S3: the hop's sealed session-jar lineage, recorded only beside a broker-attested fingerprint. */
   readonly jarLineage?: JarLineage
   /** The host's two absent-object controls of this anonymous soft error (`anon-control.ts`); absent = none were sent. */

@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import { isBinaryResource } from '../../core/http/binary-resource.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeHostAddedOriginLine,
@@ -183,6 +184,15 @@ export function responseSessionDoubtOf(res: { readonly sessionDoubt?: true | und
   readonly sessionDoubt?: true
 } {
   return res.sessionDoubt ? { sessionDoubt: true } : {}
+}
+
+/** The ONE projection of the broker's session stamp onto engine / prove responses; absent = the hop was not judged. */
+export function responsePersonaSessionOf(res: {
+  readonly personaSession?: PersonaSessionStamp | undefined
+}): {
+  readonly personaSession?: PersonaSessionStamp
+} {
+  return res.personaSession ? { personaSession: res.personaSession } : {}
 }
 
 /** The single token standing in for every broker-added persona-vault header name (never the configured name). */

@@ -47,7 +47,7 @@ function checkReadOf({ persona }: Pick<CustodyExchange, 'persona'>): LivenessTem
  * own; and of two credentials in one request nobody can tell which one the page looked at, so a token beside any cookie
  * proves nothing. All cookies of a request count as one credential.
  */
-function ridesWhatThePageProves(x: CustodyExchange, checkOrigin: string): boolean {
+export function ridesWhatThePageProves(x: CustodyExchange, checkOrigin: string): boolean {
   const { persona } = x
   if (persona === undefined || x.origin !== checkOrigin) return false
   const routing = new Set(Object.keys(persona.routingHeaders ?? {}).map(n => n.toLowerCase()))
