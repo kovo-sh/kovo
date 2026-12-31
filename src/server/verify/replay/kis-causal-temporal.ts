@@ -94,9 +94,7 @@ export function isRestartBoundary(v: unknown): boolean {
 }
 
 /** Every arm id a restart boundary cites (`undefined`: the round had no restart). */
-export const restartArmIds = (
-  b: TemporalRestartBoundary<string> | undefined,
-): readonly string[] =>
+export const restartArmIds = (b: TemporalRestartBoundary<string> | undefined): readonly string[] =>
   b === undefined ? [] : [b.postRevokeRefusal, b.unrevokedBefore, b.unrevokedAfter]
 
 /** Every arm id an ablation cites. */

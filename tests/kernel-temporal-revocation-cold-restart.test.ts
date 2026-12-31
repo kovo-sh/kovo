@@ -165,7 +165,11 @@ const SAFE: Readonly<Record<string, Readonly<Record<string, TemporalRevocationCa
     'the unrevoked control signed in again': round(swap('bob-after', { sends: ['token'] })),
     'the unrevoked control was never served': round(swap('bob-before', { status: 401, res: {} })),
     'the unrevoked control is a write': round(
-      swap('bob-before', { method: 'PATCH', body: '{}' }, swap('bob-after', { method: 'PATCH', body: '{}' })),
+      swap(
+        'bob-before',
+        { method: 'PATCH', body: '{}' },
+        swap('bob-after', { method: 'PATCH', body: '{}' }),
+      ),
     ),
   },
   cold_restart_control_shares_credential: {
@@ -190,7 +194,9 @@ const SAFE: Readonly<Record<string, Readonly<Record<string, TemporalRevocationCa
     'the revoke came after the restart': round(move(RESTART, 'revoke')),
     'the anonymous control came before the restart': round(move('anon', RESTART)),
     'the replay came before the restart': round(move('replay', RESTART)),
-    'the unrevoked control was first read after the restart': round(move('bob-before', 'bob-after')),
+    'the unrevoked control was first read after the restart': round(
+      move('bob-before', 'bob-after'),
+    ),
     'the unrevoked control was last read before the restart': round(move('bob-after', RESTART)),
     'the refusal was in flight at the restart': round(steps(), { restart: { sentOrder: 55 } }),
     'the replay was in flight at the restart': round(steps(), { restart: { doneOrder: 91 } }),
@@ -232,7 +238,11 @@ describe('safe twins', () => {
     }
   })
   test('an anonymous control of another page never stands in for the replayed one', () => {
-    const other = swap('anon', { path: ME }, swap('bob-before', { path: ME }, swap('bob-after', { path: ME })))
+    const other = swap(
+      'anon',
+      { path: ME },
+      swap('bob-before', { path: ME }, swap('bob-after', { path: ME })),
+    )
     assert.notEqual(judge(round(other)), 'confirmed')
   })
   test('an arm the ledger never recorded is refused', () => {
