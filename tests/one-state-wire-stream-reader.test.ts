@@ -5,10 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import { getEventListeners, once } from 'node:events'
-import { connect, createServer, Socket } from 'node:net'
-import type { AddressInfo } from 'node:net'
+import { connect, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
 import { SocketReader, wireFailureOf } from '../src/server/boundary/egress/wire-stream.ts'
+import { listenDisposable } from './helpers/disposable.ts'
 
 const CLOSED = /^Error: proxy closed the connection during handshake$/
 const CUT = Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })
@@ -27,13 +27,14 @@ function open() {
 }
 
 async function loopbackRead(t: TestContext, hangUp: (peer: Socket) => void): Promise<string> {
-  const server = createServer(peer => {
+  const { server, port } = await listenDisposable(t, () => undefined)
+  // A bare TCP peer: the HTTP parser never sees the socket.
+  server.removeAllListeners('connection')
+  server.on('connection', (peer: Socket) => {
     peer.on('error', () => {})
     peer.once('data', () => hangUp(peer))
   })
-  t.after(() => server.close())
-  await once(server.listen(0, '127.0.0.1'), 'listening')
-  const socket = connect((server.address() as AddressInfo).port, '127.0.0.1')
+  const socket = connect(port, '127.0.0.1')
   t.after(() => socket.destroy())
   await once(socket, 'connect')
   const read = new SocketReader(socket).readExactly(2, AbortSignal.timeout(2_000))
