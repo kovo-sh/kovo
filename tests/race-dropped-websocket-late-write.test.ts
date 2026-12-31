@@ -24,14 +24,39 @@ const CLOSE_1000 = Buffer.from([0x88, 0x02, 0x03, 0xe8])
 /** The script's own setup creates one order, then the serial twin's, then the burst twin's. */
 const ORDERS_PER_ROUND = 3
 
+interface Order {
+  readonly nth: number
+  balance: number
+  paid: boolean
+  underWay: Promise<Answer> | null
+}
+type Answer = readonly [status: number, body: unknown]
+
 /**
- * An order app. `pays_twice` looks, waits, then marks the order paid; `pays_once` marks it first. Work that a broken
+ * An order app. `pays_twice` looks, waits, then marks the order paid; `pays_once` gives a repeat of a payment that is still
+ * under way the answer of that one, so both arms of a burst are accepted and one is charged. Work that a broken
  * connection left behind charges the order of the burst twin while its race runs.
  */
 async function orderApp(t: TestContext, payment: Payment) {
-  const orders = new Map<string, { nth: number; balance: number; paid: boolean }>()
+  const orders = new Map<string, Order>()
   let leftBehind = 0
   let lateWrites = 0
+  const charge = async (order: Order): Promise<Answer> => {
+    await delay(25)
+    order.paid = true
+    order.balance -= 10
+    if (leftBehind > 0 && order.nth % ORDERS_PER_ROUND === 0) {
+      leftBehind -= 1
+      lateWrites += 1
+      order.balance -= 10
+    }
+    return [200, { ok: true }]
+  }
+  const pay = async (order: Order): Promise<Answer> => {
+    if (order.paid) return [409, { error: 'already_paid' }]
+    if (payment === 'pays_twice') return charge(order)
+    return (order.underWay ??= charge(order))
+  }
   const { origin, server } = await listenDisposable(t, (req, res) => {
     req.resume().on('end', () => {
       if (req.url === '/hang-up') {
@@ -42,26 +67,14 @@ async function orderApp(t: TestContext, payment: Payment) {
         return json(res, 401, { error: 'session' })
       if (req.method === 'POST' && req.url === '/orders') {
         const id = randomUUID()
-        orders.set(id, { nth: orders.size + 1, balance: 100, paid: false })
+        orders.set(id, { nth: orders.size + 1, balance: 100, paid: false, underWay: null })
         return json(res, 201, { id })
       }
       const [, , id = '', op] = (req.url ?? '').split('/')
       const order = orders.get(id)
       if (order === undefined) return json(res, 404, { error: 'not_found' })
       if (op !== 'pay') return json(res, 200, { balance: order.balance })
-      const seen = order.paid
-      if (payment === 'pays_once') order.paid = true
-      void delay(25).then(() => {
-        if (seen) return json(res, 409, { error: 'already_paid' })
-        order.paid = true
-        order.balance -= 10
-        if (leftBehind > 0 && order.nth % ORDERS_PER_ROUND === 0) {
-          leftBehind -= 1
-          lateWrites += 1
-          order.balance -= 10
-        }
-        json(res, 200, { ok: true })
-      })
+      void pay(order).then(([status, body]) => json(res, status, body))
     })
   })
   server.on('upgrade', (req, socket) => {
@@ -133,6 +146,13 @@ describe('a race beside a connection that broke', () => {
       assert.ok(sockets.every(f => f.status === 101))
       assert.equal(outcome.confirmed, true, told)
     })
+
+  test('the app that pays once, nothing: not confirmed', async t => {
+    const { prove } = await scanOf(t, 'pays_once')
+    const { outcome, told } = await prove('nothing')
+    assert.equal(outcome.confirmed, false, told)
+    assert.equal(outcome.reasonCode, 'serial_twin_race_parallel_delta_not_exceeding', told)
+  })
 
   test('the app that pays once, http_hung_up: not confirmed', async t => {
     const { app, prove } = await scanOf(t, 'pays_once')

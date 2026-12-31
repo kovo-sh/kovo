@@ -384,7 +384,10 @@ export class OriginDispatchLedger {
       ([exchangeId, seq]) =>
         this.mayReach({ exchangeId }, universes) &&
         overlapsWindow(
-          { dispatchedAfterSeq: this.dispatchedAfterSeq({ exchangeId, seq }), settledAfterSeq: seq },
+          {
+            dispatchedAfterSeq: this.dispatchedAfterSeq({ exchangeId, seq }),
+            settledAfterSeq: seq,
+          },
           window,
         ),
     )
