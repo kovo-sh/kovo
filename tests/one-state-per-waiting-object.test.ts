@@ -1,9 +1,8 @@
 /**
- * `scripts/static-invariants/one-state-per-waiting-object.mts`: a change adds no second loose state flag to code that
- * waits. The cases compare a tree with a base given as files; the last block runs the real CLI over real git repos.
+ * `scripts/static-invariants/one-state-per-waiting-object.mts`: code that waits keeps at most one loose state flag,
+ * whether the code is old or new.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,10 +10,10 @@ import { describe, test } from 'node:test'
 import type { TestContext } from 'node:test'
 import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/one-state-per-waiting-object.mts'
-import { blRepo, type BlRepo } from './helpers/bl-ratchet-fixture.ts'
 
 const F = 'src/server/app/feed.ts'
 
+/** `base` defaults to no files; the rule must not depend on it. */
 function judge(t: TestContext, now: FixtureFiles, base: FixtureFiles = {}): readonly string[] {
   const root = mkdtempSync(join(tmpdir(), 'kovo-one-state-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -33,7 +32,7 @@ const BUSY = '  let busy = false\n  const go = () => { if (busy) return\n busy =
 const TIMER =
   '  let timer: Timer | null = null\n  const arm = () => { if (timer) timer = null\n else timer = make() }'
 
-describe('a second flag fails', () => {
+describe('two flags fail', () => {
   const second: Record<string, string> = {
     'a boolean': BUSY,
     'a slot that can be null, written twice': TIMER,
@@ -53,23 +52,19 @@ describe('a second flag fails', () => {
   for (const [what, lines] of Object.entries(second))
     test(what, t => {
       const types = 'interface State { last?: () => void }\n'
-      const found = judge(t, { [F]: types + waits(DONE, lines) }, { [F]: types + waits(DONE) })
+      const found = judge(t, { [F]: types + waits(DONE, lines) })
       assert.equal(found.length, 1, found.join('\n'))
       assert.match(
         found[0]!,
-        /^src\/server\/app\/feed\.ts:2 `run` waits and keeps 2 loose state flags: done \(line 3\)/,
+        /^src\/server\/app\/feed\.ts:2 `run` waits and keeps 2 loose state flags: done \(line 3\), \S+ \(line [15]\)\. /,
       )
-      assert.match(found[0]!, /\(line [15], new\)/)
       assert.match(found[0]!, /`phase` union.*lab-db-tap-sidecar\.ts.*RunScope.*await using/)
     })
 
   test('two flags hidden in one record, and two fields of a class', t => {
     const record =
       '  const s = { done: false, busy: false }\n  const go = () => { if (!s.done && s.busy) s.done = s.busy = true }'
-    assert.match(
-      judge(t, { [F]: waits(record) }).join(),
-      /s\.done \(line 2, new\), s\.busy \(line 2, new\)/,
-    )
+    assert.match(judge(t, { [F]: waits(record) }).join(), /s\.done \(line 2\), s\.busy \(line 2\)/)
     const cls =
       'export class Feed {\n  #open = false\n  constructor(private timer?: Timer) {}\n' +
       '  async close() { if (this.#open) this.#open = false\n if (this.timer) this.timer = undefined\n' +
@@ -77,15 +72,18 @@ describe('a second flag fails', () => {
     assert.match(judge(t, { [F]: cls }).join(), /`Feed` .*this\.#open .*this\.timer/)
   })
 
-  test('new code in a folder whose existing code is frozen', t => {
-    const rel = 'src/server/verify/coding-prove/x.ts'
-    const old = { 'src/server/verify/coding-prove/old.ts': waits(DONE, BUSY) }
-    assert.equal(judge(t, { ...old, [rel]: waits(DONE, BUSY) }, old).length, 1)
+  test('an old object in which nothing changed', t => {
+    const old = { [F]: waits(DONE, BUSY) }
+    assert.equal(judge(t, old, old).length, 1)
   })
 
-  test('a copy: the base flags still belong to the original', t => {
+  test('a moved object, and both halves of an object split in two', t => {
     const old = { [F]: waits(DONE, BUSY) }
-    assert.equal(judge(t, { ...old, 'src/server/app/copy.ts': waits(DONE, BUSY) }, old).length, 1)
+    assert.equal(judge(t, { 'src/server/core/moved.ts': waits(DONE, BUSY) }, old).length, 1)
+    const four = [DONE, BUSY, TIMER, DONE.replaceAll('done', 'sent')] as const
+    const half = waits(four[2], four[3]).replace('run', 'rest')
+    const split = judge(t, { [F]: waits(four[0], four[1]) + half }, { [F]: waits(...four) })
+    assert.equal(split.length, 2, split.join('\n'))
   })
 
   for (const [what, line] of Object.entries({
@@ -101,8 +99,7 @@ describe('a second flag fails', () => {
 })
 
 describe('what passes', () => {
-  const pass = (t: TestContext, now: FixtureFiles, base: FixtureFiles = {}) =>
-    assert.deepEqual(judge(t, now, base), [])
+  const pass = (t: TestContext, now: FixtureFiles) => assert.deepEqual(judge(t, now), [])
 
   test('one flag', t => pass(t, { [F]: waits(DONE) }))
   test('a second flag in code that never waits', t =>
@@ -111,19 +108,6 @@ describe('what passes', () => {
     pass(t, {
       [F]: waits(DONE, BUSY).replace('await step()', "// await\n  log('setTimeout .then(')"),
     }))
-  test('the same object in another file', t =>
-    pass(t, { 'src/server/core/moved.ts': waits(DONE, BUSY) }, { [F]: waits(DONE, BUSY) }))
-  test('an object moved in from outside src/server', t =>
-    pass(t, { [F]: waits(DONE, BUSY) }, { 'scripts/lib/feed.ts': waits(DONE, BUSY) }))
-  test('a renamed flag', t =>
-    pass(t, { [F]: waits(DONE, BUSY.replaceAll('busy', 'active')) }, { [F]: waits(DONE, BUSY) }))
-  test('a renamed object', t =>
-    pass(t, { [F]: waits(DONE, BUSY).replace('run', 'pump') }, { [F]: waits(DONE, BUSY) }))
-  test('an object split in two', t => {
-    const four = [DONE, BUSY, TIMER, DONE.replaceAll('done', 'sent')] as const
-    const half = waits(four[2], four[3]).replace('run', 'rest')
-    pass(t, { [F]: waits(four[0], four[1]) + half }, { [F]: waits(...four) })
-  })
   test('a value set once and kept', t =>
     pass(t, {
       [F]: waits(
@@ -159,40 +143,4 @@ describe('what passes', () => {
     pass(t, { [rel]: readFileSync(join(import.meta.dirname, '..', rel), 'utf8') })
   })
   test('the kernel', t => pass(t, { 'src/server/kernel/x.ts': waits(DONE, BUSY) }))
-})
-
-describe('the base (real CLI, real git)', () => {
-  const RUNNER = join(import.meta.dirname, '../scripts/check-repo-invariants.mts')
-  const { KOVO_GATE_BASE_REF: _base, ...inherited } = process.env
-  const cli = (r: BlRepo, env: Record<string, string> = {}) =>
-    spawnSync(process.execPath, [RUNNER, '--root', r.dir, '--only', invariant.id], {
-      ...{ encoding: 'utf8', timeout: 30_000, env: { ...inherited, ...env } },
-    })
-
-  test('an added flag fails, committed or not; a moved object passes', t => {
-    const r = blRepo(t, { [F]: waits(DONE), 'src/server/app/two.ts': waits(DONE, BUSY) })
-    r.commit({ 'src/server/app/two.ts': null, 'src/server/core/two.ts': waits(DONE, BUSY) })
-    const moved = cli(r)
-    assert.equal(moved.status, 0, moved.stderr)
-    r.write({ [F]: waits(DONE, TIMER) })
-    assert.match(
-      cli(r).stderr,
-      /FAIL \[one-state-per-waiting-object\] src\/server\/app\/feed\.ts:1 /,
-    )
-    r.commit({})
-    assert.equal(cli(r).status, 1)
-  })
-
-  test('an untouched tree with old flags passes, and no readable base is a failure that says so', t => {
-    const r = blRepo(t, { [F]: waits(DONE, BUSY) })
-    const root = cli(r) // agents/x = main = the root commit
-    assert.equal(root.status, 1)
-    assert.match(root.stderr, /could not judge which state flags are new: .*has no parent/)
-    r.commit({ 'docs/x.md': 'x\n' })
-    assert.equal(cli(r).status, 0)
-    const unknown = cli(r, { KOVO_GATE_BASE_REF: 'no-such-ref' })
-    assert.equal(unknown.status, 1)
-    assert.match(unknown.stderr, /could not judge .*no-such-ref/)
-    assert.doesNotMatch(unknown.stdout, /OK/)
-  })
 })
