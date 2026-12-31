@@ -152,6 +152,35 @@ describe('each change is made while its turn lasts', () => {
     assert.equal(changesAt(lab.firestore).length, 0)
   })
 
+  for (const [who, listens] of [
+    ['nobody listens', false],
+    ['the page listens', true],
+  ] as const)
+    test(`when the server starts anew with a change in a channel, and ${who}`, async t => {
+      const { page, turns, openWrite, emulator, lab } = await startPage(t)
+      emulator.slow.changeMs = 300
+      const id = await openWrite()
+      const news = listens ? page.send(inWrite(waits(id, 0))) : null
+      const said = { streamToken: 'MA==', writes: [says('kc_signed/anew')] }
+      assert.equal((await page.send(saying(id, 1, [said]))).status, 200)
+      await until(() => changesAt(lab.firestore).length === 1)
+      assert.equal(turns[0]?.made, null, 'its turn lasts while its server is there')
+      const isOver = () => turns.every(({ made }) => made !== null)
+      // Nobody will ever tell what became of it: the turn ends, whether anybody asks while no server is there or afterwards.
+      await lab.firestore.startsAnew(async () => void (await until(isOver, 100)))
+      assert.ok((await until(isOver, 1_000)) !== null)
+      await news
+      // The page finds its channel gone, opens another one and says its change again, which has a turn of its own.
+      assert.equal((await page.send(inWrite(waits(id, 0)))).status, 400)
+      emulator.slow.changeMs = 0
+      const again = await openWrite()
+      const answered = page.send(inWrite(waits(again, 0)))
+      assert.equal((await page.send(saying(again, 1, [said]))).status, 200)
+      await answered
+      assert.ok((await until(isOver, 1_000)) !== null)
+      assert.deepEqual(turns[1], { documents: 'kc_signed/anew', made: ['kc_signed/anew'] })
+    })
+
   test('when a transaction is tried again, each try has a turn', async t => {
     const { page, turns, token, lab } = await startPage(t)
     const commit = { writes: [{ ...says('kc_signed/tried'), currentDocument: { exists: false } }] }

@@ -75,6 +75,7 @@ test('rendered visits are host fact-log stamped and reach the role-denial ledger
   const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant,
     count: () => undefined,
     factLog,
@@ -105,6 +106,7 @@ test('a hop with an absent or clipped request-body projection is never a host fa
   const ledger = new LiveRoleDenialLedger({})
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant,
     count: () => undefined,
     factLog,
@@ -137,6 +139,7 @@ test('a binary visit is stamped as binary custody; a text one is not', () => {
   const factLog = new HostFactLog()
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant,
     count: () => undefined,
     factLog,

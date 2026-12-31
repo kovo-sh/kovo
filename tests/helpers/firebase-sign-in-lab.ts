@@ -90,12 +90,12 @@ export async function startFirestore(
   behind?: { host: string; port: number },
 ) {
   const emulator = await startFakeEmulator(t)
-  const { ask, started, place, log } = await startFirestoreLab(t, {
+  const { ask, started, startsAnew, place, log } = await startFirestoreLab(t, {
     ...{ emulator: behind ?? emulator.address, rules: RULES, beside: rig },
   })
   const arrived: Omit<Arrived, 'status' | 'answer'>[] = []
   return {
-    ...{ emulator, arrived, log, port: started.port as number },
+    ...{ emulator, arrived, log, startsAnew, port: started.port as number },
     /** Where a scan asks for the same data by plain calls. */
     data: `http://127.0.0.1:${started.plainPort as number}`,
     /** How long a request in which a page waits for news is on its way to the server. */

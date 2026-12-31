@@ -7,6 +7,7 @@
  *            the live target. Most of them go by paths, so they are asked of each changed document too: the address of a `commit` names none.
  *            It is one list for every write that leaves (`askBeforeWire` in `transport/broker-exchange-hop-custody.ts`). A `guarded` visit only reads. Its guard is not asked, as for a message on a WebSocket: a veto of it would end the visit
  *   waits    until no proof of another worker holds the address, as a write that the broker sends does
+ *   counted  toward the rate of the scan at that address, and toward its budget of requests, as every write of a page is
  *   marked   as sent and without a record in the run's list of requests (`wire-tap-dispatch-span.ts`): a proof whose time it falls into
  *            reads it as a write of somebody else. It is no evidence, and nobody makes a record of a call that never left in this form.
  *            The round whose page it is hears of it as of a request without an answer
@@ -32,6 +33,8 @@ import {
   type WhyNoTurn,
 } from '../egress/lab-firestore-turns.ts'
 import type { BrokerHttpRequest, Grant, RequestBroker } from '../transport/broker.ts'
+import { KillSwitchTrippedError } from '../../kill-switch.ts'
+import { BrokerCircuitOpen } from '../transport/broker-errors.ts'
 import { isBrokerDenied } from '../transport/broker-denial.ts'
 import type { PlainWrite } from '../transport/broker-exchange-hop-custody.ts'
 import { egressRefusalReasonCode } from '../transport/live-egress-judge.ts'
@@ -42,7 +45,11 @@ import {
 } from '../transport/persona-principal-vetoes.ts'
 import type { NamedSecret } from '../../redact.ts'
 import type { LiveUnansweredHop } from './scoped-browser-live-page-types.ts'
-import { brokerLeaseOf, openBrowserHopDispatch } from './wire-tap-dispatch-span.ts'
+import {
+  brokerLeaseOf,
+  openBrowserHopDispatch,
+  type BrowserHopDispatch,
+} from './wire-tap-dispatch-span.ts'
 import { wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { BrowserQuiesceOf } from './wire-tap.ts'
 
@@ -117,6 +124,8 @@ function whyNoData({ code }: OriginQuiesceError): WhyNoTurn {
 function whyRefused(error: unknown, signal: AbortSignal): WhyNoTurn {
   if (signal.aborted) return 'over'
   if (error instanceof OriginQuiesceError) return whyNoData(error)
+  if (error instanceof KillSwitchTrippedError) return 'stopped'
+  if (error instanceof BrokerCircuitOpen) return 'no_room'
   if (!isBrokerDenied(error)) return 'not_allowed'
   const { reasonCode } = error
   if (reasonCode === egressRefusalReasonCode({ code: 'live_principal_write' }))
@@ -155,14 +164,14 @@ async function markedTurn(
   commit: URL,
   signal: AbortSignal,
   cut: () => void,
-  enter: () => Promise<() => void>,
+  enter: (mark: Pick<BrowserHopDispatch, 'chargeUnrecorded'>) => Promise<() => void>,
 ): Promise<ChangeTurn> {
   const mark = openBrowserHopDispatch({
     ...{ grant, url: commit, method: 'POST', assetHydration: false },
     universe: { kind: 'canonical' },
   })
   try {
-    const leave = await enter()
+    const leave = await enter(mark)
     mark.onQuiesceAdmitted()
     const run = runId === undefined ? {} : { runId }
     const forget = broker.untilRunEnds(run, grant, cut)
@@ -196,7 +205,7 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
     if (await visitRefuses(visit.requestGuard, commit)) return refused('visit')
     const headers = { 'content-type': 'application/json' }
     const body = JSON.stringify({ writes: change.writes })
-    return markedTurn(visit, commit, signal, cut, async () => {
+    return markedTurn(visit, commit, signal, cut, async mark => {
       const admitted = await visit.quiesceOf(commit.origin)
       const asked: BrokerHttpRequest = {
         ...{ origin: commit.origin, method: 'POST', pathAndQuery: commit.pathname, headers, body },
@@ -211,8 +220,14 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
           admitRepeatedWrite: async () => undefined,
         },
       }
-      await broker.admitPageWrite(asked, plainWrites(change, commit), grant, signal)
+      const changes = plainWrites(change, commit)
+      const { takesSlot } = await broker.admitPageWrite(asked, changes, grant, signal)
       const leave = await broker.enterPageWrite(asked, grant, signal)
+      await takesSlot().catch((error: unknown) => {
+        leave()
+        throw error
+      })
+      mark.chargeUnrecorded()
       visit.onLeaving({
         ...{ url: commit, headers: asRawCallerHeaders(headers) },
         ...{ body: { kind: 'text', text: body }, sentAtMs: Date.now() },

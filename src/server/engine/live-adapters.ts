@@ -364,6 +364,7 @@ export function buildV9LiveSeam(
         secrets,
         attribution: { workerId: assignment.id, ...(forkId !== undefined ? { forkId } : {}) },
       }).id,
+    chargeUnrecorded: () => host.storage.chargeRequest(run.id, assignment.id),
   })
 
   const finalizeRun = (result: Option7RunResult | null, failure: SeamRunFailure | null): void => {

@@ -19,7 +19,8 @@ export interface AskedChange {
  * Why a change does not leave. `no_address`: the scan has no address for this data; `visit`: the visit allows no such change;
  * `not_allowed`: the scan has no approval for it, or its account none for the address; `shared_account`: it names an account that every
  * test of the scan uses; `own_account`: it names the account of its page; `ended_session`: a change like it ended a session of the scan before; `signed_out`: its account cannot sign in
- * any more; `no_turn`: a test held the data for too long; `stopped`: the run or the round was stopped; `over`: the page is gone.
+ * any more; `no_turn`: a test held the data for too long; `no_room`: the scan sends nothing more there for now, as the answers were
+ * errors or it has sent too much; `stopped`: the run or the round was stopped; `over`: the page is gone.
  */
 export type WhyNoTurn =
   | 'no_address'
@@ -30,6 +31,7 @@ export type WhyNoTurn =
   | 'ended_session'
   | 'signed_out'
   | 'no_turn'
+  | 'no_room'
   | 'stopped'
   | 'over'
 
@@ -52,6 +54,8 @@ export function whyNoTurn(why: WhyNoTurn): string {
       return 'its account cannot sign in any more'
     case 'no_turn':
       return 'a test of the scan held the data for too long'
+    case 'no_room':
+      return "the scan sends no more requests to the lab's Firestore for now: it had too many of them, or too many errors"
     case 'stopped':
       return 'the scan, or the part of it that the page belongs to, was stopped'
     case 'over':

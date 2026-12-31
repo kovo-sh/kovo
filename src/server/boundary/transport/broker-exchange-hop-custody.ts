@@ -45,6 +45,7 @@ import {
   type StagedOutboundHeaders,
   type WireCredentialProvenance,
 } from './broker-types.ts'
+import { resolveGrantMaxRps } from './broker-admission-helpers.ts'
 import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
 import { authorizationCredentialOf } from './request-admission-headers.ts'
 import {
@@ -445,14 +446,14 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
   /**
    * Asks for a page's write that leaves by another way than this broker (one at the lab's Firestore) what is asked before each write
    * leaves (`askBeforeWire`). `req` is the call that it is, and `changes` are the plain writes that would change the same. Nothing is
-   * sent or recorded; a refusal throws.
+   * sent or recorded; a refusal throws. Resolves with `takesSlot`, to be called once the write has its turn (`enterPageWrite`).
    */
   async admitPageWrite(
     req: BrokerHttpRequest,
     changes: readonly PlainWrite[],
     grant: Grant,
     signal: AbortSignal,
-  ): Promise<void> {
+  ): Promise<{ readonly takesSlot: () => Promise<void> }> {
     const { url, initialOrigin: origin, ...prepared } = this.prepareHttpRequest(req, grant)
     const port = Number(url.port || (url.protocol === 'https:' ? '443' : '80'))
     const leaving = {
@@ -463,6 +464,35 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       dial: { kind: 'logical_unpinned', origin, port },
     } as const
     await this.askBeforeWire(leaving, changes, signal)
+    const route = routeScopeForHop(req.method, url.pathname, prepared.cleanHeaders)
+    return { takesSlot: () => this.takeSlotInRate(leaving, prepared, route, signal) }
+  }
+
+  /**
+   * Waits until the rate of the scan at the origin has room for one more request, and as long for it as every write does. The place
+   * among the requests under way is given back at once: nobody can say here when an answer comes, and a page must not keep proofs out.
+   */
+  private async takeSlotInRate(
+    {
+      grant,
+      runKey,
+      call,
+    }: { readonly grant: Grant; readonly runKey: string; readonly call: PlainWrite },
+    { maxRps, localLab, timeoutMs }: Pick<ExchangeHopState, 'maxRps' | 'localLab' | 'timeoutMs'>,
+    route: RouteScope,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const { origin } = call.url
+    const admission = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    const slot = {
+      targetClassOverride: this.resolveTargetClassOverride(grant),
+      ...{ storage: grant.storage, admissionBudgetMs: timeoutMs },
+    }
+    const rps = () => resolveGrantMaxRps(grant, maxRps)
+    const release = await this.admitWithinBudget(origin, signal, admission, () =>
+      this.acquireSlot(origin, rps, admission, false, route, localLab, runKey, slot),
+    )
+    release()
   }
 
   /**

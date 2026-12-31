@@ -119,6 +119,7 @@ function browserRun() {
   const counters: SeamCounter[] = []
   let n = 0
   const recorder = createBrowserVisitRecorder({
+    chargeUnrecorded: () => undefined,
     grant: { personas: new Map(), scopePolicy },
     count: name => counters.push(name),
     factLog: log,

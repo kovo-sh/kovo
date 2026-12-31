@@ -14,6 +14,7 @@
  *
  * A change that a page makes at the lab's Firestore leaves without the broker and ends without a fact (`lab-data-turns.ts`): its span is
  * admitted when its turn begins, and settled when its answer is here, so the ledger keeps it as one that may have changed something.
+ * The budget of the run counts a request when its record is written. This one has none, so it is counted when it leaves.
  */
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -36,14 +37,23 @@ export type BrowserDispatchOpener = (
   universe: EgressUniverse,
 ) => BrowserDispatchSpan
 
-const openersByRunScope = new WeakMap<ScopePolicy, BrowserDispatchOpener>()
+interface RunDispatches {
+  readonly open: BrowserDispatchOpener
+  readonly chargeUnrecorded: () => void
+}
 
-/** The run host's binding of its ledger opener to the run grant's scope policy (a rebind replaces it). */
+const dispatchesByRunScope = new WeakMap<ScopePolicy, RunDispatches>()
+
+/**
+ * The run host's binding of its ledger opener to the run grant's scope policy (a rebind replaces it). `chargeUnrecorded` counts one
+ * request, of which no record will be written, toward the budget of the run.
+ */
 export function bindBrowserDispatchOpener(
   runScope: ScopePolicy,
-  opener: BrowserDispatchOpener,
+  open: BrowserDispatchOpener,
+  chargeUnrecorded: () => void,
 ): void {
-  openersByRunScope.set(runScope, opener)
+  dispatchesByRunScope.set(runScope, { open, chargeUnrecorded })
 }
 
 /** What the wire tap attests of one recorded hop: the universe it dialed and its span (`null`: it opened none). */
@@ -58,6 +68,8 @@ const dispatchOfExchange = new WeakMap<BrokerExchangeResult, VisitDispatch>()
 export interface BrowserHopDispatch {
   /** The broker request's `onQuiesceAdmitted` hook. */
   readonly onQuiesceAdmitted: () => void
+  /** Counts the hop toward the run's budget: for one that leaves and will have no record. */
+  readonly chargeUnrecorded: () => void
   /** Hand the hop's universe and span to the run's visit recorder with its exchange ({@link takeVisitDispatch}). */
   bind(exchange: BrokerExchangeResult): void
   /** Called in the hop's `finally`. */
@@ -73,11 +85,12 @@ export function openBrowserHopDispatch(hop: {
   readonly universe: EgressUniverse
 }): BrowserHopDispatch {
   const scope = hop.grant.scopePolicy
-  const opener = hop.assetHydration || !scope ? undefined : openersByRunScope.get(scope)
+  const run = hop.assetHydration || !scope ? undefined : dispatchesByRunScope.get(scope)
   const { universe } = hop
-  const span = opener ? opener(hop.url.origin, hop.method, universe) : null
+  const span = run ? run.open(hop.url.origin, hop.method, universe) : null
   return {
     onQuiesceAdmitted: () => span?.admitted(),
+    chargeUnrecorded: () => run?.chargeUnrecorded(),
     bind: exchange => {
       dispatchOfExchange.set(exchange, { universe, span })
     },

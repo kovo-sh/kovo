@@ -291,6 +291,7 @@ async function buttonsSave({ run, app, task, told }: Run): Promise<void> {
   assert.deepEqual(heldBack, [])
   const marks = run.marks()
   assert.equal(marks.length, 3)
+  assert.equal(run.spent(), 3, "each counts toward the run's budget of requests")
   assert.ok(
     marks.every(({ method, settledAfterSeq }) => method === 'POST' && settledAfterSeq !== null),
   )

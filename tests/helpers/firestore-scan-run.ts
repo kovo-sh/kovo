@@ -89,6 +89,7 @@ export async function startScanRun(
   let recorded = 0
   const visits = createBrowserVisitRecorder({
     ...{ grant, factLog, count: () => undefined, persist: () => `page-${++recorded}` },
+    chargeUnrecorded: () => store.chargeRequest(runId, worker.id),
     liveRoleDenial: { ledger: new LiveRoleDenialLedger({}) },
   })
   const browser = await launchChromium({ env: process.env })
@@ -167,5 +168,7 @@ export async function startScanRun(
     })
     return { page, heldBack }
   }
-  return { runId, grant, broker, runtime, factLog, holds, proves, marks, open, secrets }
+  /** How many requests count toward the run's budget. Here only the changes at Firestore do: no record is written of the others. */
+  const spent = () => store.run(runId).spentRequests
+  return { spent, runId, grant, broker, runtime, factLog, holds, proves, marks, open, secrets }
 }
