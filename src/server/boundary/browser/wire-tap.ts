@@ -626,6 +626,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     }, assetHydration ? assetScopedGrant(site.grant, url.origin) : site.grant, site.signal)
     const exchange = await sendPageHop({
       runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method, followRedirects,
+      pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: o => site.broker.hasOriginAnswered(o),
       admission: admitted, signal: site.signal, onWait: err => site.onHopWait?.(url.href, err),
     }, send)
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror; a guarded
