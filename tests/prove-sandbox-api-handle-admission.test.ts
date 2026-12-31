@@ -207,7 +207,15 @@ describe('fetch takes a standard URL and the benign RequestInit fields', () => {
       } catch (e) { console.log('mint', e.reasonCode) }
     `)
     assert.equal(Object.keys(notes).length, 19)
-    for (const [k, v] of Object.entries(notes)) assert.equal(v, 'sandbox_api_misuse', k)
+    const NARROWED: Readonly<Record<string, string>> = {
+      role: 'misuse_legacy_role_option',
+      signal: 'misuse_unknown_fetch_option',
+      unknown: 'misuse_unknown_fetch_option',
+      referrer: 'misuse_unknown_fetch_option',
+      integrity: 'misuse_unknown_fetch_option',
+    }
+    for (const [k, v] of Object.entries(notes))
+      assert.equal(v, NARROWED[k.split('.')[1] ?? ''] ?? 'sandbox_api_misuse', k)
     assert.deepEqual(sent, [])
   })
 

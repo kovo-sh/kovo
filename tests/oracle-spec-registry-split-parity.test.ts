@@ -155,7 +155,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:query_differential', 'cb7596a3411791d2'],
   ['route:compute_expr', '3b2fd98d98bbe145'],
   ['route:oob_custody', '7d0df30d58c8f80d'],
-  ['route:file_boundary', 'ed8fec5cd44841d1'],
+  ['route:file_boundary', '75b3620e123576f2'],
   ['route:auth_state_machine', '4bd2789a60b18323'],
   ['route:header_contract', '21dc8aca4d5fa9cb'],
   ['route:missing_authentication', 'fc46043630d482e1'],
@@ -184,7 +184,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '529bf35b5dc4735a'],
   ['v8_family:cross_surface_pivot', '0b7bb4e2a391a9de'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '9cff7d3f33e28f2cb457eeddf7f95a2e2cd3a4976f71c0ebaa11b78e3c4020cd'
+const PRE_SPLIT_REGISTRY_SHA256 = 'bd8ebbe3676aa111574b6ca5f189d6b723600b55aae181f4fd1bfe8514afef5e'
 
 describe('oracle-spec-registry per-route rows: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

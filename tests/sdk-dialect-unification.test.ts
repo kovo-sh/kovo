@@ -122,7 +122,7 @@ await send('/x', { headers: new Headers({ 'x-a': '3' }) })`)
     ]) {
       const { out, sent } = await explore(`return await ${call}`)
       assert.equal(out.ok, false, call)
-      assert.equal(out.error?.reasonCode, 'sandbox_api_misuse', JSON.stringify(out.error))
+      assert.equal(out.error?.reasonCode, 'misuse_unknown_fetch_option', JSON.stringify(out.error))
       assert.deepEqual(sent, [], call)
     }
   })

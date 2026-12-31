@@ -16,7 +16,17 @@
  * over its own snapshot.
  */
 import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
-import { isPrimitive, type ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
+import { isPrimitive, ProveSandboxApiMisuseError } from './prove-sandbox-misuse.ts'
+
+const KOVO_HTTP_REQ_FIELDS =
+  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
+  'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
+  "skipOrigin?, csrf?: 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
+
+/** The one signature line every refused `user.fetch` init is answered with. */
+export const KOVO_HTTP_USAGE =
+  `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
+  'user = kovo.user(id) or a kovo.users member'
 
 const REDIRECT_MODES = { manual: true, error: true, follow: true } as const
 /** Fetch `RequestRedirect`. */
@@ -104,6 +114,27 @@ export type NormalizedFetchInit = Record<string, unknown> & {
   readonly redirect: FetchRedirectMode
 }
 
+/** A structured `kovo.mint` record: the one value of a script that owns a `Symbol.toPrimitive` guard (`structuredMint`). */
+const isMintRecord = (v: unknown): boolean =>
+  v !== null &&
+  typeof v === 'object' &&
+  typeof Object.getOwnPropertyDescriptor(v, Symbol.toPrimitive)?.value === 'function'
+
+/** Refuses a mint record sent as a header value. Data properties only: a getter of the script's never runs here. */
+function refuseMintRecords(headers: unknown): void {
+  if (headers === null || typeof headers !== 'object') return
+  for (const [name, { value }] of Object.entries(Object.getOwnPropertyDescriptors(headers))) {
+    const [field, sent] = Array.isArray(value) ? (value as unknown[]) : [name, value]
+    if (isMintRecord(sent))
+      throw new ProveSandboxApiMisuseError(
+        `user.fetch: "headers.${typeof field === 'string' ? field : name}" is a kovo.mint record, not a string: ` +
+          'send one of its string properties',
+        KOVO_HTTP_USAGE,
+        'misuse_mint_coercion',
+      )
+  }
+}
+
 /**
  * Fetch `HeadersInit` `[name, value]` pairs as one header record: a repeated name (any case) joins its values with
  * `, ` exactly as `Headers.append`; a record or a realm `Headers` passes through (the codec reads both).
@@ -136,8 +167,10 @@ export function normalizeFetchInit(
     delete rest[key]
   }
   if (Object.hasOwn(rest, 'role'))
-    throw misuse(
-      "no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+    throw new ProveSandboxApiMisuseError(
+      "user.fetch: no role option: send the request inside kovo.probe(fn), kovo.control(fn) or kovo.control('<slot>', fn)",
+      KOVO_HTTP_USAGE,
+      'misuse_legacy_role_option',
     )
   if (isRealmBodyStream(rest['body']))
     throw new TypeError(
@@ -146,13 +179,19 @@ export function normalizeFetchInit(
     )
   if (!isRedirectMode(redirect))
     throw misuse(`redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`)
+  refuseMintRecords(headers)
   const normalized = {
     ...rest,
     ...(headers === undefined ? {} : { headers: headersInitOf(headers, misuse) }),
     redirect,
   }
   const unknownKeys = Object.keys(normalized).filter(key => !KOVO_HTTP_OPTION_KEYS.has(key))
-  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
+  if (unknownKeys.length > 0)
+    throw new ProveSandboxApiMisuseError(
+      `user.fetch: unknown option key(s): ${unknownKeys.join(', ')}`,
+      KOVO_HTTP_USAGE,
+      'misuse_unknown_fetch_option',
+    )
   return normalized
 }
 

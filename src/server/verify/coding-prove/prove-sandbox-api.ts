@@ -13,7 +13,7 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError, binaryCarrierBodyOf, type ProveWireBody } from './prove-http-body.ts'
 import { formatProveValue } from './prove-console.ts'
 import { type CsrfBinding, parseCsrfBinding } from './prove-csrf-binding.ts'
-import { type FetchRedirectMode, normalizeFetchInit } from './prove-fetch-init.ts'
+import { type FetchRedirectMode, KOVO_HTTP_USAGE, normalizeFetchInit } from './prove-fetch-init.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { realmHeadersJoinedPairsOf } from './prove-realm-fetch-web.ts'
 import {
@@ -43,14 +43,6 @@ export {
   buildProveSandboxGlobals,
   type ProveScriptGlobals,
 } from './prove-sandbox-realm-membrane.ts'
-
-const KOVO_HTTP_REQ_FIELDS =
-  'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  'multipart?: [{ name, value? | base64?, filename?, contentType? }], ' +
-  "skipOrigin?, csrf?: 'omit' | { from, to }, raw429?, redirect?: 'manual' | 'error' | 'follow'"
-const KOVO_HTTP_USAGE =
-  `user.fetch(url: string | URL, { ${KOVO_HTTP_REQ_FIELDS} }); ` +
-  'user = kovo.user(id) or a kovo.users member'
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
