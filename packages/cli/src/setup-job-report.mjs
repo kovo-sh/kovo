@@ -20,6 +20,7 @@ import { assertNever } from './util.mjs'
  * @typedef {import('./setup-jobs.mjs').JobResult} JobResult
  * @typedef {import('./setup-jobs.mjs').LabJobResult} LabJobResult
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
+ * @typedef {Parameters<typeof markRead>[0]} Teller the context of a command, whose answer tells an end
  */
 
 /**
@@ -149,13 +150,13 @@ function stepJobName(state, step) {
 /**
  * `kovo status` has just shown that step `step` failed: that its job crashed, or `reason`, the failure setup recorded. The
  * job's own record of it counts as read then. A job that ended otherwise, or with another failure, has not been shown.
- * @param {string} home @param {SetupState} state @param {string} step @param {number} now
+ * @param {Teller} ctx @param {string} home @param {SetupState} state @param {string} step
  * @param {{ kind: 'crash' } | { kind: 'failure', reason: string }} shown
  */
-export function markFailureShown(home, state, step, now, shown) {
+export function markFailureShown(ctx, home, state, step, shown) {
   const name = stepJobName(state, step)
   if (name === null) return
-  markRead(home, name, now, end => {
+  markRead(ctx, home, name, end => {
     if (end.kind === 'crashed') return shown.kind === 'crash' || end.reason === shown.reason
     if (shown.kind === 'crash') return false
     // As `labOutcome` puts it in the setup state.
@@ -168,12 +169,12 @@ export function markFailureShown(home, state, step, now, shown) {
 /**
  * `kovo status` asks what one of setup's jobs, which has ended since the last call, has to ask the user. Once: the next call may find it
  * answered, and setup's own job asks again when it is not.
- * @param {string} home @param {SetupState} state @param {number} now
+ * @param {Teller} ctx @param {string} home @param {SetupState} state
  */
-export function askLeftQuestion(home, state, now) {
+export function askLeftQuestion(ctx, home, state) {
   for (const step of RESTORED_STEPS) {
     const name = stepJobName(state, step)
-    if (name !== null) throwQuestion(readQuestion(home, name, now))
+    if (name !== null) throwQuestion(readQuestion(ctx, home, name))
   }
 }
 

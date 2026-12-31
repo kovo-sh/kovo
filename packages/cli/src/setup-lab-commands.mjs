@@ -145,7 +145,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
         return job
       }, job => job !== null)
     }
-    const question = flags.plan ? null : readQuestion(home, labJobName(repo), ctx.now())
+    const question = flags.plan ? null : readQuestion(ctx, home, labJobName(repo))
     // It says what that job stopped, too. With a yes there is nothing left to ask.
     if (sameApp === null) throwQuestion(question)
     else if (question !== null) tellLabNews(ctx, newsOf(question))
@@ -204,7 +204,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     }
     const deadline = ctx.now() + JOB_WAIT_MS
     // How the start with the other app ended says nothing about this one.
-    if (place?.kind === 'back') markRead(home, labJobName(repo), ctx.now(), () => true)
+    if (place?.kind === 'back') markRead(ctx, home, labJobName(repo), () => true)
     // Before anything is stopped, dropped or started: a slip in the name changes nothing.
     let instead = isAboutJob() ? null : labFileInstead(home, repo, composeFile)
     if (instead === null) {
@@ -361,7 +361,7 @@ export async function cmdLabDown(caller, flags, overrides = {}) {
       return down
     })
     if (result.kind === 'failed') return emit('error', `${redactText(result.reason)}${offAgain}`, result, retry, warnings)
-    markRead(home, labJobName(repo), ctx.now(), isStop)
+    markRead(ctx, home, labJobName(repo), isStop)
     dropQuestion(ctx, home, repo)
     const stopped =
       stop.kind === 'stopped'

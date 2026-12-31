@@ -7,12 +7,14 @@ import { labProjectName } from './lab-engine.mjs'
 import { runDir } from './openrouter-signin.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { linuxPaths } from './runtime/linux-host.mjs'
+import { mtimeOrNull } from './setup-lock.mjs'
 import { nextStep } from './setup-state.mjs'
+import { nameEnd } from './told.mjs'
 import { CliError } from './util.mjs'
 
 /**
- * @typedef {{ kind: 'waiting', what: string } | { kind: 'over', said: string }} UserTurn `waiting`: only the user can go on, with `what`;
- *   `over`: it is the agent's turn
+ * @typedef {{ kind: 'waiting', what: string } | { kind: 'over', said: string, end: import('./told.mjs').End }} UserTurn `waiting`: only the
+ *   user can go on, with `what`; `over`: it is the agent's turn
  * @typedef {{ repo: string, vendor: string, label: string, said: string | null }} VendorKeyAsk `said`: what was recorded, null until
  *   then
  */
@@ -44,6 +46,7 @@ export function adminTurn(ctx, state) {
   if (code === '') return { kind: 'waiting', what: 'the admin script that the user runs' }
   return {
     kind: 'over',
+    end: { thing: 'admin_script', mark: `${mtimeOrNull(enableEnded)} ${code}` },
     said: code === '0' ? 'The admin script is done.' : 'The admin script ended with an error, which stands in the terminal it ran in.',
   }
 }
@@ -63,6 +66,23 @@ export async function bootIdNow(ctx, deps, state) {
 }
 
 /**
+ * The end of the boot in which Kovo asked for the restart.
+ * @param {{ bootId: string }} restart @returns {import('./told.mjs').End}
+ */
+const restartEnd = ({ bootId }) => ({ thing: 'restart', mark: bootId })
+
+/**
+ * A setup goes on after what the user had to do outside the chat, so its answer is about what comes then.
+ * @param {{ platform: string, homedir: string } & import('./told.mjs').Names} ctx @param {string} home
+ * @param {import('./setup-state.mjs').SetupState} state one that waits no more for the restart of Windows
+ */
+export function goesOnAfterUser(ctx, home, state) {
+  if (state.restartPending && state.restart !== undefined) nameEnd(ctx, home, restartEnd(state.restart))
+  const script = adminTurn(ctx, state)
+  if (script?.kind === 'over') nameEnd(ctx, home, script.end)
+}
+
+/**
  * The restart of Windows that setup needs.
  * @param {import('./setup-state.mjs').SetupState} state @param {string | null} bootId {@link bootIdNow}
  * @returns {UserTurn | null} null: none is needed, or the user has not said yet whether now or later
@@ -70,7 +90,7 @@ export async function bootIdNow(ctx, deps, state) {
 export function restartTurn(state, bootId) {
   if (!state.restartPending) return null
   if (bootId !== null && state.restart !== undefined && state.restart.bootId !== bootId)
-    return { kind: 'over', said: 'Windows has restarted.' }
+    return { kind: 'over', said: 'Windows has restarted.', end: restartEnd(state.restart) }
   const { choice = 'pending' } = state.restart ?? {}
   return choice === 'pending' ? null : { kind: 'waiting', what: 'the restart of Windows' }
 }
@@ -109,14 +129,17 @@ export function dropVendorKeys(home, repo) {
   for (const { file, ask } of vendorKeyAsks(home)) if (ask.repo === repo) rmSync(file, { force: true })
 }
 
+/** @param {string} repo @param {string} vendor */
+export const vendorKeyThing = (repo, vendor) => `vendor_key:${vendor}:${repo}`
+
 /**
  * The keys that the user types in their own terminal, by app.
  * @param {string} home @returns {{ repo: string, vendor: string, turn: UserTurn }[]}
  */
 export const vendorKeyTurns = home =>
-  vendorKeyAsks(home).map(({ ask: { repo, vendor, label, said } }) => ({
+  vendorKeyAsks(home).map(({ file, ask: { repo, vendor, label, said } }) => ({
     ...{ repo, vendor },
     turn: said === null
       ? { kind: /** @type {const} */ ('waiting'), what: `the ${label} key that the user types in their own terminal` }
-      : { kind: /** @type {const} */ ('over'), said },
+      : { kind: /** @type {const} */ ('over'), said, end: { thing: vendorKeyThing(repo, vendor), mark: `${mtimeOrNull(file)}` } },
   }))

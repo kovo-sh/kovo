@@ -19,9 +19,10 @@ import { exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
 import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
-import { isScanAtWork, readScan, recordScan, scanAnswered } from './scan-record.mjs'
+import { goneScan, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
+import { answersWith, endsWith, keepTold, nameEnd } from './told.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption, parseNumberOption, readState, table } from './util.mjs'
 
@@ -154,7 +155,9 @@ function checkFilledIn(ctx, flags) {
 export async function agentCommand(ctx, flags, command, body) {
   if (!flags.json) {
     checkFilledIn(ctx, flags)
-    return body(null)
+    const code = await body(null)
+    await keepTold(ctx)
+    return code
   }
   return onboardingCommand(ctx, flags, command, async emit => {
     try {
@@ -163,6 +166,7 @@ export async function agentCommand(ctx, flags, command, body) {
     } catch (error) {
       // A hint that is a `kovo …` command becomes the remediation command (onboardingCommand keeps hints as text).
       if (!(error instanceof CliError) || !String(error.hint ?? '').startsWith('kovo ')) throw error
+      answersWith(ctx, error)
       const status = error.exitCode === 8 ? 'usage' : 'error'
       const own = error.remediation.map(({ message, command }) => ({ text: message, command }))
       return emit(status, redactText(error.message), {}, own.length > 0 ? own : [{ text: 'Run instead', command: error.hint }])
@@ -489,23 +493,9 @@ const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reprodu
 /**
  * `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors.
  */
-export function cmdScan(ctx, flags) {
-  return agentCommand(ctx, flags, 'scan', async emit => {
-    const home = resolveHome(ctx, flags.dir)
-    /** @type {string | null} */
-    let made = null
-    try {
-      return await scan(ctx, flags, emit, runId => (made = runId))
-    } catch (error) {
-      // The error is the answer. Without its server the run may still go on, and then `kovo wait` tells how it ends.
-      if (made !== null && !isServerGone(error)) scanAnswered(home, made)
-      throw error
-    }
-  })
-}
+export const cmdScan = (ctx, flags) => agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
 
-/** @param {(runId: string) => void} onMade the server has the run from now on */
-async function scan(ctx, flags, emit, onMade) {
+async function scan(ctx, flags, emit) {
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
@@ -609,7 +599,6 @@ async function scan(ctx, flags, emit, onMade) {
   recordScan(home, runId, conn.url, {
     failOn, projectId, budget, target: targetSummary, personas, sarif: inCwd(flags.sarif), markdown: inCwd(flags.markdown),
   })
-  onMade(runId)
   log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
   // 3. Approve scope once discovery lands in review (bounded wait).
@@ -649,16 +638,19 @@ async function scan(ctx, flags, emit, onMade) {
       await rpcCall(ctx, conn, 'commandRun', approval)
     } catch (error) {
       // The server refused the start: end the run this command made for it. Its answer is what the user needs.
-      if (error instanceof RpcServerError)
+      if (!(error instanceof RpcServerError)) throw error
+      try {
         await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
-          .catch(e => log(`[kovo] Run ${runId} was not stopped: ${e.message}`))
-      throw error
+      } catch (e) {
+        log(`[kovo] Run ${runId} was not stopped: ${e.message}`)
+        throw error
+      }
+      throw endsWith(ctx, home, stoppedScan(runId, data), error)
     }
     log(`[kovo] Approved ${assetIds.length} origin(s); scan started.`)
   }
 
   if (flags.wait === false) {
-    scanAnswered(home, runId)
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
@@ -671,7 +663,7 @@ async function scan(ctx, flags, emit, onMade) {
   }
 
   // 4. Wait until it is over, or until the first hold only the user can lift (approval, budget, pause).
-  data = await runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), async () => {
+  data = await runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), async latest => {
     if (ctx.now() < deadline) return
     try {
       await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
@@ -680,14 +672,33 @@ async function scan(ctx, flags, emit, onMade) {
       throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: kovoCommand(['runs', 'stop', runId]) })
     }
     const hint = kovoCommand(['runs', 'inspect', runId, '--json'])
-    throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint })
+    const timedOut = new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint })
+    throw endsWith(ctx, home, stoppedScan(runId, latest), timedOut)
   })
   return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
 }
 
+/** `RunNotFoundError` of the server, whose errors have no code. */
+const RUN_NOT_FOUND = 'Run not found.'
+
+/**
+ * One look at a run. Only when the server does not know it (its project was deleted, say) is it over: any other error of a server that
+ * answers says nothing about the run, and the next look may do.
+ * @returns {Promise<{ kind: 'seen', data: any } | { kind: 'gone' | 'unknown', error: CliError }>} throws when the server gave no answer
+ */
+export async function lookAtRun(ctx, conn, runId) {
+  try {
+    return { kind: 'seen', data: await rpcCall(ctx, conn, 'runData', { runId }) }
+  } catch (error) {
+    if (!(error instanceof CliError) || error instanceof RpcError) throw error
+    return { kind: error instanceof RpcServerError && error.message === RUN_NOT_FOUND ? 'gone' : 'unknown', error }
+  }
+}
+
 /**
  * Look at a run until it is no longer at work.
- * @param {import('./scan-overview.mjs').RunProgressView} view @param {() => Promise<void>} [onLook] runs after each look that found it at work
+ * @param {import('./scan-overview.mjs').RunProgressView} view
+ * @param {(data: any) => Promise<void>} [onLook] runs after each look that found it at work, with its `runData`
  * @returns {Promise<any>} its `runData`
  */
 export async function runUntilTurn(ctx, conn, home, runId, view, onLook = async () => {}) {
@@ -701,20 +712,31 @@ export async function runUntilTurn(ctx, conn, home, runId, view, onLook = async 
 
 async function lookUntilTurn(ctx, conn, home, runId, view, onLook) {
   let hasLooked = false
+  /** The last look got an error for an answer. */
+  let isUnknown = false
   for (;;) {
-    let data
+    let look
     try {
-      data = await rpcCall(ctx, conn, 'runData', { runId })
+      look = await lookAtRun(ctx, conn, runId)
     } catch (error) {
       // The first look: nothing was waited for yet.
       if (!hasLooked || !isServerGone(error)) throw error
       throw new RpcError(serverGoneText(runId, error), error.failure, error.hint)
     }
+    if (look.kind === 'gone') throw endsWith(ctx, home, goneScan(runId), look.error)
+    if (look.kind === 'unknown') {
+      if (isUnknown) throw look.error
+      isUnknown = true
+      await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
+      continue
+    }
+    isUnknown = false
+    const { data } = look
     const turn = runTurn(data)
     if (turn.kind !== 'working' && !(turn.kind === 'scope_open' && isScanAtWork(home, runId))) return data
     view.show(data, turn.kind === 'working' ? turn.at : 'review/waiting')
     hasLooked = true
-    await onLook()
+    await onLook(data)
     await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
   }
 }
@@ -743,7 +765,8 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   const url = `${conn.origin}/runs/${runId}`
   const shown = emit ? shownScans(home, [data]) : {}
   const turn = runTurn(data)
-  scanAnswered(home, runId)
+  const end = scanEnd(runId, data)
+  if (turn.kind !== 'over') nameEnd(ctx, home, end)
   if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, { ...asked, url, ...shown })
   if (turn.kind === 'scope_open') return scopeOpen(ctx, emit, home, runId, { ...asked, url, ...shown })
   const written = {}
@@ -762,6 +785,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) 
   const exitCode = determineExitCode(reportable, failOn, data.run.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
+  nameEnd(ctx, home, end)
   if (emit) {
     const found = { ...summary, runId, budget, target: asked.target, personas, failOn, url, reports: written, export: exported, ...shown }
     const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)

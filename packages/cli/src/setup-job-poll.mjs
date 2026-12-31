@@ -2,7 +2,9 @@
 // Setup's background jobs as their callers see them: the name and the task of each, and the calls that start or poll one until
 // it ends or the caller's budget is spent. The work itself is in `setup-jobs.mjs`, what a poll says to the user in
 // `setup-job-report.mjs`.
-import { awaitJob, dropRead, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady } from './background-job.mjs'
+import {
+  awaitJob, dropRead, endOf, isStop, JOB_SCHEMA, markRead, peekJob, publishJob, readJob, takeOutdatedReady,
+} from './background-job.mjs'
 import { labProjectName } from './lab-engine.mjs'
 import { isYesFor } from './lab-folders.mjs'
 import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
@@ -11,6 +13,7 @@ import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
 import { dropVendorKeys } from './user-steps.mjs'
 import * as windows from './runtime/windows.mjs'
+import { nameEnd } from './told.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { assertNever, CliError } from './util.mjs'
 
@@ -83,10 +86,13 @@ export function keepYes(ctx, home, task) {
   const command = kovoCommand(['lab', 'boot', '--repo', task.repo, ...named, '--same-app', '--json'], ctx)
   const why = 'because it had to ask about another lab first'
   const reason = `Kovo did not start the lab of ${task.repo} yet, ${why}. Start it with \`${command}\`.`
-  publishJob(home, name, {
+  /** @type {import('./background-job.mjs').FinishedRecord} */
+  const record = {
     ...{ schema: JOB_SCHEMA, pid: process.pid, identity: null, task, startedAt: now, kind: 'finished' },
     result: { kind: 'error', status: 'needs_human', reason, fixes: [{ text: 'Start the lab', command }] },
-  })
+  }
+  publishJob(home, name, record)
+  nameEnd(ctx, home, endOf(name, record))
   return ` Kovo keeps the user's yes for the lab of ${task.repo}. After the answer, \`${command}\` starts that lab.`
 }
 
@@ -118,11 +124,14 @@ function sameStart(task, repo) {
 /** @param {Exclude<JobPoll, { kind: 'running' }>} end */
 const isQuestionEnd = end => end.kind === 'finished' && isAsking(end.result)
 
-/** The question that nobody has read yet, which counts as read from here on. @param {string} home @param {string} name @param {number} now */
-export function readQuestion(home, name, now) {
+/**
+ * The question that nobody has read yet, which counts as read from here on.
+ * @param {Parameters<typeof markRead>[0]} ctx @param {string} home @param {string} name
+ */
+export function readQuestion(ctx, home, name) {
   const job = readJob(home, name)
   if (job?.kind !== 'finished' || job.read === true || !isAsking(job.result)) return null
-  markRead(home, name, now, isQuestionEnd)
+  markRead(ctx, home, name, isQuestionEnd)
   return job.result
 }
 
@@ -134,13 +143,13 @@ export function keptStart(home, repo) {
 
 /**
  * Nobody has to answer it any more, and a start that was killed does not go on with its yes. What that job did to other labs is said.
- * @param {Pick<JobCtx, 'now' | 'labNews'>} ctx @param {string} home @param {string} repo
+ * @param {Pick<JobCtx, 'now' | 'labNews' | 'namedEnds'>} ctx @param {string} home @param {string} repo
  */
 export function dropQuestion(ctx, home, repo) {
   const name = labJobName(repo)
-  const question = readQuestion(home, name, ctx.now())
+  const question = readQuestion(ctx, home, name)
   if (question !== null) tellLabNews(ctx, newsOf(question))
-  markRead(home, name, ctx.now(), end => end.kind === 'crashed')
+  markRead(ctx, home, name, end => end.kind === 'crashed')
   dropRead(home, name, ctx.now(), end => end.kind === 'crashed' || isQuestionEnd(end))
 }
 
@@ -304,9 +313,9 @@ export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
     ? awaitJob(ctx, home, name, start, options)
     : awaitOrRestart(ctx, home, name, start, options, toStart))
   if (reader === 'window' && poll.kind !== 'running' && readJob(home, name)?.task?.kind === 'lab_restore')
-    markRead(home, name, ctx.now(), end => !isStop(end))
+    markRead(ctx, home, name, end => !isStop(end))
   if (poll.kind !== 'finished') return poll
-  if (reader !== 'window') readQuestion(home, name, ctx.now())
+  if (reader !== 'window') readQuestion(ctx, home, name)
   throwQuestion(poll.result)
   return poll
 }

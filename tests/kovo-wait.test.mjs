@@ -3,7 +3,7 @@
 // or `kovo scan` gives. The setup harness with temp homes and the real sign-in code; no network but this computer's loopback.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { get } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -11,6 +11,7 @@ import { agentWaits, startWait } from '../packages/cli/src/agent-wait.mjs'
 import { JOB_SCHEMA, publishJob, readJob } from '../packages/cli/src/background-job.mjs'
 import {
   browserSignIn,
+  pendingKeyFile,
   runDir,
   runSignInListener,
   stageModel,
@@ -24,8 +25,11 @@ import { recordScan } from '../packages/cli/src/scan-record.mjs'
 import { labJobName } from '../packages/cli/src/setup-job-poll.mjs'
 import { initialSetupState, saveSetupState, SETUP_STEPS } from '../packages/cli/src/setup-state.mjs'
 import { personText } from '../packages/cli/src/setup-person.mjs'
+import { forgetTold, keepTold, nameEnd, toldMark } from '../packages/cli/src/told.mjs'
+import { askVendorKey, vendorKeyCame } from '../packages/cli/src/user-steps.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
 import { decodePayload, encodePayload, SERVER_FNS, serverFnId } from '../packages/cli/src/wire.mjs'
+import { RunNotFoundError } from '../src/server/core/ports/oob-drain.ts'
 import { harness, parkedWindows } from './helpers/cli-setup-harness.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 
@@ -150,7 +154,8 @@ test('the answer with the link has it before the wait; two waits end with the ap
     assert.equal(out.data.modelKey.kind, 'received')
     assert.match(
       out.data.message,
-      /^Your OpenRouter key was received; Kovo saves it as soon as it runs\. Next setup step: model_key\.$/,
+      // The second one finds that the first has told it.
+      /^Your OpenRouter key was received; Kovo saves it as soon as it runs\. (What Kovo waited for is over\. )?Next setup step: model_key\.$/,
     )
     assert.equal(out.data.next.command, SETUP)
   }
@@ -429,7 +434,8 @@ async function sameAsStatus(h, out, more = {}) {
 /** Kovo's server, with these runs; `world.gone`: it does not answer. */
 function server(runs) {
   const names = new Map(Object.keys(SERVER_FNS).map(name => [serverFnId(name), name]))
-  const world = { runs, gone: false, asked: [] }
+  /** `failing`: the server functions that answer with an error now. */
+  const world = { runs, gone: false, asked: [], failing: new Set() }
   const answers = {
     workspaceData: () => ({
       ...{ projects: [], recentRuns: [] },
@@ -438,7 +444,7 @@ function server(runs) {
         .map(({ run }) => ({ id: run.id, status: run.status })),
     }),
     runData: ({ runId }) => {
-      if (world.runs[runId] === undefined) throw new Error('Run not found')
+      if (world.runs[runId] === undefined) throw new RunNotFoundError()
       return world.runs[runId]
     },
     exportSarifAction: () => ({ filename: 'a.sarif', content: '{"version":"2.1.0","runs":[]}' }),
@@ -464,6 +470,7 @@ function server(runs) {
     )
     let answer
     try {
+      if (world.failing.has(name)) throw new Error('The database is busy.')
       answer = { result: answers[name](data) }
     } catch (error) {
       answer = { error: { message: error.message } }
@@ -651,7 +658,8 @@ test('the admin script in the terminal of the user: done, or ended with an error
     assert.equal(out.data.message, said)
     assert.equal(out.data.next.command, SETUP)
     await sameAsStatus(h, out)
-    assert.equal((await wait(h)).data.message, said, 'also when it was over before')
+    const nothing = 'There is nothing to wait for now.'
+    assert.equal((await wait(h)).data.message, `${nothing} ${said}`, 'told')
     writeFileSync(enableEnded, '')
     const byHand = await wait(h, () => writeFileSync(enableEnded, `${code}\n`), { args: [] })
     const line = 'Kovo waits for the admin script that you run. Ctrl+C ends only this wait.\n'
@@ -848,4 +856,339 @@ test('a person sees the lines that setup and a scan have', async t => {
     'ok [3/7] Starting Kovo - 0 s',
   ])
   assert.match(out.stdout, /^Starting Kovo is done\. Not over yet: the scan .* Next: kovo setup\n$/)
+})
+
+// --- Each end is told once ---
+
+// Every answer of these commands says first that a key was received, until it is saved.
+const NOTHING =
+  /^(Your OpenRouter key was received; .* runs\. )?There is nothing to wait for now\. /
+const DISK_FULL = { result: { kind: 'error', reason: 'The disk is full.', fixes: [] } }
+/** The lab of another app, at work or over: what goes on beside the thing that a test is about. */
+function beside(h, more = {}) {
+  const repo = join(h.home, '..', 'beside')
+  job(h, labJobName(repo), { kind: 'lab_boot', repo, source: { kind: 'not_copied' } }, more)
+}
+const BESIDE_ENDS =
+  /^(Your OpenRouter key was received; .* runs\. )?Starting the app in the lab is done\. That is the lab of \S+beside\. /
+/** A wait that goes on until the job beside it ends, at its third look. */
+async function waitsForBeside(h, at) {
+  const out = await wait(h, look => look === 3 && beside(h, { result: { kind: 'ready' } }), at)
+  assert.equal(out.looks, 3)
+  assert.match(out.data.message, BESIDE_ENDS)
+}
+const adminScript = (h, code, second) => {
+  const { enableScript, enableEnded } = linuxPaths(join(h.home, '..'))
+  mkdirSync(runDir(h.home), { recursive: true })
+  writeFileSync(enableScript, '')
+  writeFileSync(enableEnded, code)
+  utimesSync(enableEnded, second, second)
+  const action = `Run \`sudo sh ${enableScript}\`.`
+  stateAt(h, 'runtime', {
+    status: 'needs_human',
+    at: new Date().toISOString(),
+    reason: 'One.',
+    action,
+  })
+}
+
+/** Each thing: at work (or with the user), and its n-th end. */
+const THINGS = {
+  'a job of setup': {
+    said: /^Starting Kovo failed: The disk is full\./,
+    going: h => (stateAt(h, 'start'), job(h, 'start', { kind: 'start' })),
+    ends: (h, n) => job(h, 'start', { kind: 'start' }, { ...DISK_FULL, startedAt: n }),
+  },
+  'the lab of another app': {
+    said: /^Starting the app in the lab failed: The build of web failed\. That is the lab of \S+other\./,
+    going: h => {
+      const repo = join(h.home, '..', 'other')
+      stateAt(h, null)
+      job(h, labJobName(repo), { kind: 'lab_boot', repo, source: { kind: 'not_copied' } })
+    },
+    ends: (h, n) => {
+      const name = labJobName(join(h.home, '..', 'other'))
+      job(h, name, readJob(h.home, name).task, { result: BLOCKED, startedAt: n })
+    },
+  },
+  'the admin script': {
+    said: /^The admin script is done\./,
+    going: h => adminScript(h, '', 1),
+    ends: (h, n) => adminScript(h, '0\n', n),
+  },
+  'the restart of Windows': {
+    platform: 'win32',
+    said: /^Windows has restarted\./,
+    going: h => {
+      h.setup.bootId = async () => 'now'
+      const restart = { bootId: 'now', choice: 'later' }
+      stateAt(h, 'runtime', undefined, { restartPending: true, restart })
+    },
+    // The boot in which Kovo asked for it.
+    ends: (h, n) => {
+      const restart = { bootId: `boot ${n}`, choice: 'later' }
+      stateAt(h, 'runtime', undefined, { restartPending: true, restart })
+    },
+    // One look at the boot id is enough for a wait, which a restart would end.
+    endsDuring: false,
+  },
+  'the key of a vendor': {
+    said: /^Stripe: recorded "test"\./,
+    going: h => (
+      stateAt(h, 'lab_boot'),
+      askVendorKey(h.home, { repo: h.repo, vendor: 'stripe', label: 'Stripe' })
+    ),
+    ends: (h, n) => {
+      vendorKeyCame(h.home, h.repo, 'stripe', 'Stripe: recorded "test".')
+      const file = readdirSync(runDir(h.home)).find(name => name.startsWith('vendor-key-'))
+      utimesSync(join(runDir(h.home), file), n, n)
+    },
+  },
+  'the OpenRouter key': {
+    said: /^Your OpenRouter key was received;/,
+    going: h => {
+      stateAt(h, 'start')
+      const open = {
+        kind: 'waiting',
+        sink: 'stage',
+        pid: process.pid,
+        url: 'x',
+        expiresAt: Date.now() + 600_000,
+      }
+      mkdirSync(runDir(h.home), { recursive: true })
+      writeFileSync(signInFile(h.home), JSON.stringify(open))
+    },
+    ends: async (h, n) => {
+      await stageModel({ platform: 'linux' }, h.home, {
+        key: KEY,
+        source: 'stdin',
+        credit: h.model.credit,
+      })
+      utimesSync(pendingKeyFile(h.home), n, n)
+      rmSync(signInFile(h.home), { force: true })
+    },
+  },
+  'a scan': {
+    said: new RegExp(`^Run ${RUN} spent its`),
+    going: (h, world) => (stateAt(h, null), void (world.runs[RUN] = runOf('running'))),
+    ends: (_h, n, world) => void (world.runs[RUN] = runOf('budget_paused', { budgetUsd: 10 * n })),
+  },
+}
+
+for (const [thing, { platform, said, going, ends, endsDuring = true }] of Object.entries(THINGS))
+  test(`${thing}: each end is told once, alone and beside a job that goes on`, async t => {
+    const h = harness(t, platform)
+    const world = server({})
+    const at = online(world)
+    going(h, world)
+    beside(h)
+    if (!endsDuring) await ends(h, 1, world)
+    const during = await wait(h, look => look === 2 && ends(h, 1, world), at)
+    assert.equal(during.looks, endsDuring ? 2 : 0)
+    assert.match(during.data.message, said)
+    assert.match(during.data.message, /Not over yet: the lab of \S+beside\./)
+
+    await waitsForBeside(h, at)
+    const told = await wait(h, undefined, at)
+    assert.match(told.data.message, NOTHING, 'told, and nothing goes on')
+
+    await ends(h, 2, world)
+    assert.match((await wait(h, undefined, at)).data.message, said, 'the second end is another one')
+    assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+
+    beside(h)
+    await ends(h, 3, world)
+    assert.match((await wait(h, undefined, at)).data.message, said, 'over before, beside a job')
+    await waitsForBeside(h, at)
+  })
+
+test('a fault that was told is still named when nothing goes on, and a person reads the same', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' }, DISK_FULL)
+  const byHand = await wait(h, undefined, { args: [] })
+  assert.equal(byHand.stdout, 'Starting Kovo failed: The disk is full. Next: kovo setup\n')
+  const fault = /^There is nothing to wait for now\. Starting Kovo failed: The disk is full\. /
+  for (const args of [['--json'], []])
+    assert.match((await wait(h, undefined, { args })).stdout, new RegExp(fault.source.slice(1)))
+})
+
+test('what `kovo setup` or `kovo status` told, or went on after, is no news for the wait', async t => {
+  // The user says in the chat that the script is done, and the agent runs setup: the sandbox is prepared then.
+  for (const command of ['setup', 'status']) {
+    const h = harness(t)
+    adminScript(h, '0\n', 1)
+    if (command === 'setup') job(h, 'runtime', { kind: 'runtime' })
+    else beside(h)
+    let now = Date.now()
+    const clock = { now: () => now, sleep: async ms => void (now += ms) }
+    const out = await h.cli([command, '--json'], clock)
+    assert.match(
+      out.data.message,
+      command === 'setup' ? /^Setup in progress: Preparing/ : /^The admin script is done\./,
+    )
+    if (command === 'status') await waitsForBeside(h)
+    else {
+      const result = { kind: 'blocked', reason: 'No KVM.', remediation: [] }
+      const over = await wait(
+        h,
+        look => look === 3 && job(h, 'runtime', { kind: 'runtime' }, { result }),
+      )
+      assert.equal(over.looks, 3)
+      assert.match(over.data.message, /^Preparing the sandbox failed: No KVM\./)
+    }
+  }
+
+  // `kovo status` finds a job that was killed; `kovo status` asks what a job has left to ask.
+  const reason = 'Is the folder still the app?'
+  const question = { result: { kind: 'error', status: 'needs_human', reason, fixes: [] } }
+  for (const [end, said] of [
+    [{ pid: GONE }, /stopped before it finished/],
+    [question, /still the app/],
+  ]) {
+    const h = harness(t)
+    stateAt(h, 'start')
+    job(h, 'start', { kind: 'start' }, end)
+    beside(h)
+    assert.match((await h.cli(['status', '--json'])).data.message, said)
+    await waitsForBeside(h)
+  }
+
+  // Setup says in its own answer that the key is saved.
+  const h = harness(t)
+  await h.cli(['setup', '--json', '--skip-model-key', '--app-current'])
+  assert.notEqual(toldMark(h.home, 'model_key'), null)
+})
+
+test('an agent that knew the key as open hears that the user typed it, also when no wait was there', async t => {
+  const h = harness(t)
+  h.setup.browserSignIn = browserSignIn
+  await h.cli(['setup', '--json', '--full'], { env: SSH })
+  await type(h, {}, SSH)
+  beside(h)
+  assert.match(
+    (await wait(h, undefined, { env: SSH })).data.message,
+    /^Your OpenRouter key is saved\. /,
+  )
+  await waitsForBeside(h, { env: SSH })
+})
+
+test('two waits at once: what one has told, the other does not tell again, and goes on with the rest', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' })
+  beside(h)
+  let release
+  const isTold = new Promise(resolve => (release = resolve))
+  const slow = wait(h, async look => {
+    if (look === 1) await isTold
+    if (look === 3) beside(h, { result: { kind: 'ready' } })
+  })
+  const quick = await wait(h, look => look === 2 && job(h, 'start', { kind: 'start' }, DISK_FULL))
+  assert.match(quick.data.message, /^Starting Kovo failed: The disk is full\./)
+  release()
+  const { looks, data } = await slow
+  assert.equal(looks, 3)
+  assert.match(data.message, BESIDE_ENDS)
+})
+
+test('an answer that cannot be printed has told nothing, and a damaged file costs one answer', async t => {
+  const h = harness(t)
+  stateAt(h, 'start')
+  job(h, 'start', { kind: 'start' }, DISK_FULL)
+  const said = /^Starting Kovo failed: The disk is full\. /
+  // Only the answer is lost, or whatever the command prints.
+  for (const isOnce of [true, false]) {
+    let lost = 0
+    const stdout = () => {
+      lost += 1
+      if (lost === 1 || !isOnce) throw new Error('EPIPE')
+    }
+    await assert.rejects(h.cli(['wait', '--json'], { stdout }))
+  }
+  const closed = { namedEnds: [], printed: async () => false }
+  nameEnd(closed, h.home, { thing: 'job:start', mark: 'x' })
+  await keepTold(closed)
+  assert.equal(toldMark(h.home, 'job:start'), null)
+  assert.match((await wait(h)).data.message, said)
+  assert.match((await wait(h)).data.message, NOTHING)
+  const told = join(runDir(h.home), 'told')
+  for (const name of readdirSync(told)) writeFileSync(join(told, name), '\0')
+  assert.match((await wait(h)).data.message, said)
+  assert.match((await wait(h)).data.message, NOTHING)
+})
+
+test('a scan that was cut off: a failed export, an error of the server and a wait that breaks off leave its result to tell', async t => {
+  const h = harness(t)
+  stateAt(h, null)
+  cutOff(h)
+  const world = server({ [RUN]: runOf('complete') })
+  const at = online(world)
+  world.failing.add('exportSarifAction')
+  const failed = await wait(h, undefined, { ...at, code: 1 })
+  assert.match(failed.data.message, /The database is busy/)
+  world.failing.clear()
+
+  // It stays so: the wait says it, and the scan is not told by that.
+  world.failing.add('runData')
+  const unknown = await wait(h, () => {}, at)
+  assert.equal(unknown.looks, 1, 'it looked again')
+  assert.match(
+    unknown.data.message,
+    new RegExp(`^Kovo's server does not say how run ${RUN} is: The database is busy\\. `),
+  )
+  const one = await h.cli(['wait', RUN, '--json'], { ...at, sleep: turn })
+  assert.match(one.data.message, /^The database is busy\.$/)
+  // Beside a job the wait goes on, and says it at the end.
+  beside(h)
+  const late = await wait(h, look => look === 3 && beside(h, { result: { kind: 'ready' } }), at)
+  assert.equal(late.looks, 3)
+  assert.match(late.data.message, /does not say how run/)
+
+  // One error, then a good answer; for the list of the scans, too.
+  for (const name of ['runData', 'workspaceData']) {
+    world.failing.add(name)
+    forgetTold(h.home, `scan:${RUN}`)
+    const out = await wait(h, () => world.failing.clear(), at)
+    assert.match(out.data.message, new RegExp(`^Run ${RUN} passed`))
+    assert.equal(out.looks, name === 'runData' ? 1 : 0)
+    world.failing.clear()
+  }
+  assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+  world.failing.add('runData')
+  const again = await h.cli(['wait', RUN, '--json'], {
+    ...at,
+    sleep: async () => world.failing.clear(),
+  })
+  assert.match(again.data.message, new RegExp(`^Run ${RUN} passed`))
+})
+
+test('a scan whose project is gone is told once, and one that ran on after `--no-wait` too', async t => {
+  for (const args of [['--json'], [RUN, '--json']]) {
+    const h = harness(t)
+    stateAt(h, null)
+    cutOff(h)
+    const at = online(server({}))
+    const gone = await h.cli(['wait', ...args], at)
+    assert.match(gone.data.message, /Run not found\./)
+    assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+  }
+
+  const h = harness(t)
+  stateAt(h, null)
+  cutOff(h)
+  const world = server({ [RUN]: runOf('paused') })
+  const at = online(world)
+  assert.equal((await wait(h, undefined, at)).data.hold.kind, 'paused')
+  assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+  // It went on, and pauses again: no other mark, but another end.
+  world.runs[RUN] = runOf('running')
+  const paused = await wait(h, look => look === 2 && (world.runs[RUN] = runOf('paused')), at)
+  assert.equal(paused.data.hold.kind, 'paused')
+  // It ended while nobody looked.
+  world.runs[RUN] = runOf('complete')
+  assert.match((await wait(h, undefined, at)).data.message, new RegExp(`^Run ${RUN} passed`))
+  world.asked.length = 0
+  assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+  assert.ok(!world.asked.includes('runData'), 'nobody asks for a scan that was told')
 })

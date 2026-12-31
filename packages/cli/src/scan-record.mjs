@@ -3,14 +3,15 @@
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { runMark, runTurn } from './run-hold.mjs'
 import { lockHolder, lockRecord } from './setup-lock.mjs'
+import { toldMark } from './told.mjs'
 
 /**
  * @typedef {{ failOn: string, projectId: string | null, budget: { kind: 'preset' | 'custom', preset: string | null, usd: number },
  *   target: object | null, personas: object | null, sarif: string | null, markdown: string | null }} ScanAsked what the answer needs of
  *   the call; `sarif`, `markdown`: the files it was to write, by their full path
- * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked, answered: boolean }} ScanRecord the process of that
- *   `kovo scan`; `answered`: somebody has got the answer
+ * @typedef {import('./setup-lock.mjs').LockRecord & { url: string, asked: ScanAsked }} ScanRecord the process of that `kovo scan`
  */
 
 const folder = home => join(home, 'scans')
@@ -26,18 +27,12 @@ export function readScan(home, runId) {
   }
 }
 
-const write = (home, runId, /** @type {ScanRecord} */ record) => writePrivateFile(fileOf(home, runId), `${JSON.stringify(record)}\n`)
-
 /** This process has made the run. @param {string} home @param {string} runId @param {string} url the server @param {ScanAsked} asked */
 export function recordScan(home, runId, url, asked) {
   mkdirSync(folder(home), { recursive: true, mode: 0o700 })
-  write(home, runId, { ...lockRecord(process.pid, Date.now()), url, asked, answered: false })
-}
-
-/** Somebody gets the answer about this run now. @param {string} home @param {string} runId */
-export function scanAnswered(home, runId) {
-  const record = readScan(home, runId)
-  if (record !== null && !record.answered) write(home, runId, { ...record, answered: true })
+  /** @type {ScanRecord} */
+  const record = { ...lockRecord(process.pid, Date.now()), url, asked }
+  writePrivateFile(fileOf(home, runId), `${JSON.stringify(record)}\n`)
 }
 
 /**
@@ -45,14 +40,35 @@ export function scanAnswered(home, runId) {
  * @param {string} home @param {string} runId
  */
 export const isScanAtWork = (home, runId) =>
-  readScan(home, runId)?.answered === false && lockHolder(fileOf(home, runId), process.pid, 'held') !== null
+  readScan(home, runId) !== null && lockHolder(fileOf(home, runId), process.pid, 'held') !== null
 
-/** The runs of the server at `url` whose `kovo scan` was cut off before it answered. @param {string} home @param {string} url */
-export function cutOffScans(home, url) {
+/** @param {string} runId */
+const scanThing = runId => `scan:${runId}`
+
+/**
+ * How far that run is, once nothing goes on without the user. The server gives no time, so `forgetTold` tells a pause from the next.
+ * @param {string} runId @param {any} data its `runData` @returns {import('./told.mjs').End}
+ */
+export const scanEnd = (runId, data) => ({ thing: scanThing(runId), mark: `${runTurn(data).kind} ${runMark(data)}` })
+
+/** `kovo scan` has stopped the run, whose `runData` was `data` before. @param {string} runId @param {any} data */
+export const stoppedScan = (runId, data) => scanEnd(runId, { ...data, run: { ...data.run, status: 'stopped' } })
+
+const GONE = 'gone'
+
+/** The server knows that run no more. @param {string} runId @returns {import('./told.mjs').End} */
+export const goneScan = runId => ({ thing: scanThing(runId), mark: GONE })
+
+/**
+ * The runs that a `kovo scan` of this computer made at the server at `url`, without those whose last end has been told, and those whose
+ * `kovo scan` is at work: it tells that itself. @param {string} home @param {string} url
+ */
+export function untoldScans(home, url) {
   if (!existsSync(folder(home))) return []
   const runs = readdirSync(folder(home)).filter(name => name.endsWith('.json')).map(name => name.slice(0, -'.json'.length))
   return runs.filter(runId => {
-    const record = readScan(home, runId)
-    return record !== null && record.url === url && !record.answered && !isScanAtWork(home, runId)
+    const told = toldMark(home, scanThing(runId))
+    if (told === GONE || told?.startsWith('over ')) return false
+    return readScan(home, runId)?.url === url && !isScanAtWork(home, runId)
   })
 }
