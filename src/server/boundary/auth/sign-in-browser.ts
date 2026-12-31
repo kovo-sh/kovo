@@ -24,6 +24,7 @@ import {
 import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { watchPageError } from './sign-in-page-error.ts'
 import { UnansweredChangeError } from './sign-in-proof.ts'
 import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
@@ -41,6 +42,8 @@ export interface SignInBrowser extends AuthBrowserSession {
    * at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
    */
   readonly endSignIn: (timeoutMs: number) => Promise<void>
+  /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
+  readonly pageError: () => string | null
 }
 
 export interface SignInBrowserRequest {
@@ -148,6 +151,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       },
     })
     blocks.attach(session.page)
+    const pageError = watchPageError(session.page)
     blocks.attachWindows(session.context)
     const close = async (): Promise<void> => {
       await session.close()
@@ -160,7 +164,17 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       if (changes !== 'none') throw new UnansweredChangeError()
       writes.markSignedIn()
     }
-    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt, endSignIn }
+    return {
+      ...session,
+      close,
+      policy,
+      writes,
+      observer,
+      isApp,
+      subtleAskedAt,
+      pageError,
+      endSignIn,
+    }
   } catch (error) {
     await relay.close()
     throw error

@@ -203,7 +203,7 @@ export function supabaseGateway(repo, supabase) {
     { name: 'authorization', value: `Bearer ${key}` },
     { name: 'apikey', value: key },
   ])
-  return { kind: 'gateway', origin: supabase.url, publicHeaders }
+  return { kind: 'gateway', origin: supabase.url, publicHeaders, tokens: { kind: 'as_sent' }, calledAs: { kind: 'itself' } }
 }
 
 /** What `probeLabSupabase` needs to know of this lab. @param {string} repo @param {SupabaseOn} supabase */

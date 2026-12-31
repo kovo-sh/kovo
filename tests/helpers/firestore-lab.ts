@@ -4,6 +4,7 @@
  */
 import { connect } from 'node:http2'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { request as httpsRequest, type RequestOptions } from 'node:https'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +22,10 @@ const { startLabFirestore }: any = await import(
 export { PROJECT }
 export const FIRESTORE = 'firestore.googleapis.com'
 
-/** `fetch` of one of Google's addresses, led to where `to` says. The answer comes piece by piece, as a listening page needs it. */
+/**
+ * `fetch` of one of Google's addresses, led to where `to` says, without TLS when it names `http:`. The answer comes piece by piece,
+ * as a listening page needs it.
+ */
 export const fetchTo =
   (to: (host: string) => RequestOptions): FirestorePlace['fetch'] =>
   (url, { method = 'GET', headers, body, signal }) =>
@@ -29,9 +33,10 @@ export const fetchTo =
       const { host, pathname, search } = new URL(url)
       const text = body === undefined || body === null ? '' : String(body)
       const sent = Object.fromEntries(new Headers(headers))
-      const req = httpsRequest(
+      const there = to(host)
+      const req = (there.protocol === 'http:' ? httpRequest : httpsRequest)(
         {
-          ...{ host: '127.0.0.1', servername: host, agent: false, ...to(host) },
+          ...{ host: '127.0.0.1', servername: host, agent: false, ...there },
           ...{ method, path: pathname + search },
           headers: { host, 'content-length': String(Buffer.byteLength(text)), ...sent },
         },
@@ -55,6 +60,8 @@ export function connectHttp2(port: number, trust: { ca: Buffer } | { rejectUnaut
 
 export interface FirestoreLab {
   readonly place: FirestorePlace
+  /** The same lab, its Firestore asked at the port for plain calls. */
+  readonly plain: FirestorePlace
   /** A request to the Firestore server. */
   readonly ask: (path: string, more?: object) => Promise<any>
   readonly rig: any
@@ -84,7 +91,7 @@ export async function startFirestoreLab(
   const started = await startLabFirestore({
     settings: {
       ...{ project: PROJECT, keysDir: rig.dir, rulesFile, rulesName: 'firestore.rules' },
-      ...{ emulator, listen },
+      ...{ emulator, listen, plain: { host: '127.0.0.1', port: 0 } },
     },
     now: () => rig.clock.at,
     log: (line: string) => log.push(line),
@@ -118,5 +125,13 @@ export async function startFirestoreLab(
     quietMs: 1000,
     passUntil: async second => void (rig.clock.at = Math.max(rig.clock.at, second * 1000)),
   }
-  return { place, ask, rig, log, lost: () => lost, started }
+  const plain: FirestorePlace = {
+    ...place,
+    fetch: fetchTo(host =>
+      host === FIRESTORE
+        ? { protocol: 'http:', port: started.plainPort }
+        : { port: rig.port(), rejectUnauthorized: false },
+    ),
+  }
+  return { place, plain, ask, rig, log, lost: () => lost, started }
 }

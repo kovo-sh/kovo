@@ -161,6 +161,12 @@ export interface MissedScripts {
   readonly scriptHosts: readonly string[]
 }
 
+/** `returnTo`: where the app asked to be sent back to; null when its request does not say. */
+export interface ProviderRefusal {
+  readonly answer: SignInResponderError
+  readonly returnTo: string | null
+}
+
 export type SignInCause =
   /** The sign-in page never opened, because its lab app is down. */
   | { readonly kind: 'app_not_running'; readonly app: LabAppNotRunning }
@@ -185,6 +191,8 @@ export type SignInCause =
   | { readonly kind: 'headers_unproven' }
   /** The last request with a typed value got no answer at all. */
   | { readonly kind: 'request_unanswered'; readonly request: SignInUnansweredRequest }
+  /** The lab's sign-in provider answered the app's own request with an error page, so it asked nobody for an account. */
+  | ({ readonly kind: 'provider_refused_app' } & ProviderRefusal)
   /** The lab's sign-in provider accepted the account, and the app then showed no session. */
   | { readonly kind: 'no_session_after_provider' }
   /**

@@ -9,19 +9,24 @@ import type { AuthWireObserver } from './auth-wire-observer.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import type { SettledExchanges } from './observed-custody-manifest.ts'
 import {
+  answerShown,
   appWords,
   hiddenValues,
   hideValues,
+  type HiddenValues,
   NOTHING_TYPED,
+  quotedWords,
   secretWentWithAccount,
+  shownAddress,
   signInErrorResponses,
   typedSecretAnswer,
   unansweredSignInMessage,
 } from './login-observation.ts'
+import { isLabIdpAddress, signInProviderOrigin } from './lab-idp-sign-in.ts'
 import { SET_SECURE_ADDRESS } from './lab-secure-cookie.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
-import { controlSelectors, otherWayIn, type ProviderSearch } from './provider-control.ts'
+import { controlSelectors, otherWayIn, pathOf, type ProviderSearch } from './provider-control.ts'
 import { loginInterstitialOf } from './session-liveness.ts'
 import { UnprovenSessionHeadersError } from './session-header-settlement.ts'
 import {
@@ -34,7 +39,13 @@ import {
 import { acceptedSecret } from './sign-in-accepted.ts'
 import { NoSessionError, otherFolderNote, UnansweredChangeError } from './sign-in-proof.ts'
 import { MailNotRequestedError, type Typing } from './sign-in-mail-form.ts'
-import { signInCause, subtleMissedAt, type SignInFacts, type SignInStop } from './sign-in-cause.ts'
+import {
+  pageErrorOf,
+  signInCause,
+  subtleMissedAt,
+  type SignInFacts,
+  type SignInStop,
+} from './sign-in-cause.ts'
 import { OTP_INPUT, SSO_HANDOFF_LINK, type LoginFieldSelector } from './sign-in-fields.ts'
 import {
   labAppNotRunning,
@@ -49,11 +60,14 @@ import {
   mayHideControls,
   neededByPage,
   observeSignInPage,
+  pageText,
   pageLoadOf,
 } from './sign-in-observation.ts'
+import { shownPageError } from './sign-in-page-error.ts'
 import { signInRateLimit } from './sign-in-rate-limit.ts'
 import type {
   FormChoice,
+  ProviderRefusal,
   SeenForm,
   SignInCause,
   SignInObservation,
@@ -93,6 +107,8 @@ interface FailedSignIn {
   /** One that the page made before it sent the password: the form may have lacked something for it. */
   readonly droppedBeforeSecret: boolean
   readonly subtleAskedAt: string | null
+  /** The first error the page threw and nobody caught, as the page wrote it. */
+  readonly pageError: string | null
   readonly responderOf: (origin: string) => SignInResponder | null
   readonly isLabFirebase: (origin: string) => boolean
   /** Every secret the sign-in handled, with what `exchanges` issued: that may be a live token. */
@@ -141,6 +157,16 @@ function unrefusedFormMessage(
     default:
       return assertNever(answer)
   }
+}
+
+/** The provider showed its error page in place of its sign-in page, whoever signs in. */
+function providerRefusedMessage(loginUrl: string, { answer, returnTo }: ProviderRefusal): string {
+  return (
+    `The lab's sign-in provider refused the request that ${loginUrl} led to, before it asked for any account: it answered ` +
+    `${answer.method} ${answer.url ?? 'the request'} with HTTP ${answer.status}` +
+    `${quotedWords(' and said ', answer)}.` +
+    (returnTo === null ? '' : ` The app asked to be sent back to ${returnTo}.`)
+  )
 }
 
 /** The identity provider was content with what Kovo typed, and the browser never came back to the app. */
@@ -211,6 +237,9 @@ const subtleNote = (said: string, origin: string | null): string =>
     ? ''
     : ` The page at ${origin} asked for crypto.subtle, which a browser gives only to a secure address, and got none. If the ` +
       `sign-in needs it, ${SET_SECURE_ADDRESS}.`
+
+const pageErrorNote = (thrown: string | null): string =>
+  thrown === null ? '' : ` The page itself threw an error: "${thrown}".`
 
 function stopOf(error: unknown, hidden: readonly string[]): SignInStop {
   if (error instanceof PersonaRateLimitedError) return { kind: 'rate_limited', limit: error }
@@ -324,6 +353,8 @@ export function describeCause(
       if (code === 'INVALID_CREDENTIALS') return { code: 'AUTH_FAILED', message: said }
       return { code, message: `${said} ${inFull(own)}` }
     }
+    case 'provider_refused_app':
+      return { code: 'AUTH_FAILED', message: inFull(providerRefusedMessage(loginUrl, cause)) }
     // Nobody refused the account.
     case 'no_session_after_provider':
       return { code: 'AUTH_FAILED', message: inFull(own) }
@@ -463,6 +494,33 @@ async function refusedSecret(
   return false
 }
 
+/**
+ * The error page of the lab's sign-in provider that a sign-in stands on which has not found its form yet. A service of Kovo's own
+ * writes its pages itself and repeats nothing it was asked, so what its page shows is its words; of any other only JSON is read.
+ */
+async function providerRefusal(
+  { page, step, providerSearch: { signIn } }: FailedSignIn,
+  exchanges: readonly CapturedExchange[],
+  hidden: HiddenValues,
+): Promise<ProviderRefusal | null> {
+  if (!findsControl(step) || signInProviderOrigin(signIn, page.url()) === null) return null
+  const shown = exchanges.findLast(
+    ({ resourceType, url }) => resourceType === 'document' && pathOf(url) === pathOf(page.url()),
+  )
+  if (shown === undefined || (shown.status ?? 0) < 400) return null
+  const answer = answerShown(shown, 'identity_provider', hidden)
+  if (answer.responder === 'kovo_proxy') return null
+  const asked = URL.parse(shown.url)?.searchParams.get('redirect_uri') ?? null
+  const returnTo = asked === null ? null : shownAddress(asked, hidden.everywhere)
+  const text = await pageText(page)
+  const json = appWords(text, hidden)
+  const isSaid = json.message !== null || json.codes.length > 0
+  if (isSaid || !isLabIdpAddress(signIn.vendorRoutes, shown.url))
+    return { answer: { ...answer, ...json }, returnTo }
+  // As a message it has the hidden values taken out, and stands on one line.
+  return { answer: { ...answer, ...appWords(JSON.stringify({ message: text }), hidden) }, returnTo }
+}
+
 /** The error to throw for a sign-in that failed on an open page. */
 export async function describeSignInFailure(failed: FailedSignIn): Promise<PersonaAuthError> {
   const { page, step, policy, observer, blocks, typed, responderOf, providerSearch } = failed
@@ -537,6 +595,9 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       failed.asksWithoutAddress &&
       (await secretWentWithAccount(exchanges, failed.typedSecrets, failed.account)),
     ...{ accepted, otherWayIn: null, subtleAskedAt: failed.subtleAskedAt },
+    pageError:
+      failed.pageError === null ? null : shownPageError(failed.pageError, { everywhere, asWords }),
+    providerRefusal: await providerRefusal(failed, exchanges, { everywhere, asWords }),
   }
   const beside: Beside = {
     ...{ loginUrl: validatedLoginUrl, inLab: policy.allowLocalLab },
@@ -563,7 +624,10 @@ export async function describeSignInFailure(failed: FailedSignIn): Promise<Perso
       ? shownForms(choice, text => hideValues(text, everywhere, asWords))
       : null
   const { code, message: described } = describeCause(cause, facts, beside)
-  const said = described + subtleNote(described, subtleMissedAt(cause, facts))
+  const said =
+    described +
+    pageErrorNote(pageErrorOf(cause, facts)) +
+    subtleNote(described, subtleMissedAt(cause, facts))
   const message = forms === null ? said : said + choiceMessage(forms)
   const { pageLoad, httpStatus } = pageLoadOf(opening)
   const toToken = accepted?.answer ?? null

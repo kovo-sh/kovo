@@ -95,6 +95,7 @@ async function failedSignIn(exchange: CapturedExchange, over: Partial<FailedSign
   const failed = {
     error: new PersonaAuthError('INVALID_CREDENTIALS', 'The app refused the credentials.'),
     ...{ page, step: 'completion', codeTyped: false, mailed: false, cover: null },
+    pageError: null,
     policy: {},
     observer: {
       settleCustody: async () => ({

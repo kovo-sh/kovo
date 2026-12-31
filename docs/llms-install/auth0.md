@@ -8,6 +8,11 @@ Kovo's own sign-in provider plays the app's Auth0 tenant in the lab. The app sta
 the lab leads that host to Kovo. You only turn it on. Never write a service for it in the lab file, never list the tenant under
 `externalServices`, and never use the user's real tenant, client secret or accounts.
 
+**An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**, because it signs in from the browser alone. Set it in
+`.kovo/lab.json` (`kovo guide lab-file`, "When the app needs a secure address"), and go on as for any other app: Kovo's own browser signs
+the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet, and that Kovo may have
+to sign in anew after a reload of the page.
+
 ## Turn it on in `.kovo/lab.json`
 
 ```json
@@ -232,9 +237,9 @@ services:
 
 - The sign-in starts at `/login`, so that is the path of `--login-url`.
 - An ID token needs a `nonce`, the scope `openid` and the form; the library sends all three. There is no access token with it.
-- **The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.** The library sets a second cookie without
-  `SameSite` for that, which the browser sends for two minutes. Leave `legacySameSiteCookie` on. If the app says that its
-  `auth_verification` cookie was not found, it was off or the sign-in took longer: start it again.
+- **The app's `SameSite=None` cookie comes with the form only when `secureAddress` is set** (`kovo guide lab-file`). Without it the
+  library's second cookie does, one without `SameSite`, which the browser sends for two minutes: leave `legacySameSiteCookie` on. If the
+  app says that its `auth_verification` cookie was not found, it was off or the sign-in took longer: set `secureAddress`, or start it again.
 
 ## What the tokens say
 
@@ -274,8 +279,6 @@ again. It asks nobody to confirm signing out, and `logout_hint` and `federated` 
 - Auth0's own page to choose an organization.
 - An access token without a code (`response_type` with `token`), `code id_token`, and answers after the `#` or to another window
   (`response_mode` `fragment` and `web_message`).
-- Apps that sign in in the browser alone (`@auth0/auth0-react`, `@auth0/auth0-spa-js`): they need a secure address, which a lab does not
-  have yet.
 - Auth0's sign-in inside the app's own form (auth0.js, Lock, the password grant), sign-up, password reset and second factors on the
   hosted page, one sign-in for several apps, silent sign-in (`prompt=none` answers `login_required`), device sign-in, token exchange,
   DPoP, mTLS, PAR, HS256, company connections, log streams, limits on tries, and what the tenant's Actions do beside the role claim.

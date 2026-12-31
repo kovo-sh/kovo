@@ -6,7 +6,9 @@
  * - `kovo persona add --all-lab-accounts` and `kovo persona test` say `ok` for three accounts of two organizations;
  * - with the session Kovo then holds each sees its own organization, and a member is refused the administrator's page;
  * - after a stop and a start of the lab Kovo goes on with the same sessions;
- * - a sign-out in the browser ends the one session and no other.
+ * - a sign-out in the browser ends the one session and no other;
+ * - two more accounts sign in with a code that Neon Auth mails them (`"via": "mail-code"`), in a lab where passwords need a confirmed
+ *   address (`confirmAddress`).
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine. It builds the image of `Dockerfile`, which gets
  * packages from npm and Debian and Chromium from Playwright.
@@ -18,6 +20,7 @@ import test from 'node:test'
 import type { Visit } from '../helpers/held-session-visits.ts'
 import { allocatePort } from '../helpers/kovo-server.ts'
 import {
+  account,
   ADA,
   block,
   BOB,
@@ -38,6 +41,15 @@ const { rpcCall } = await cli('rpc.mjs')
 
 const VISITS = 'tests/helpers/held-session-visits.ts'
 const HANDLES = ['ada', 'cleo', 'bob']
+const [DORA, EVE] = [account('dora', 'org-a', 'member'), account('eve', 'org-b', 'member')]
+/** The lab with these two as well, whose address is not confirmed before their first sign-in with a code. */
+function manifest() {
+  const { neon } = block(DB_PASSWORD)
+  const byCode = [DORA, EVE].map(one => ({ ...one, emailVerified: false }))
+  const accounts = [...neon.auth.accounts, ...byCode]
+  const auth = { ...neon.auth, confirmAddress: true, accounts }
+  return { secureAddress: true, neon: { ...neon, auth } }
+}
 
 /** Kovo's server as `packages/cli/assets/docker-compose.yml` runs it, without a way to an engine: signing in needs none. */
 async function kovoServer({ name, folder }: Parameters<Serve>[0]) {
@@ -81,7 +93,7 @@ test(
   },
   async t => {
     let kovo = { url: '', token: '' }
-    const lab = await startLab(t, { secureAddress: true, ...block(DB_PASSWORD) }, async at => {
+    const lab = await startLab(t, manifest(), async at => {
       kovo = await kovoServer(at)
       const { url, token } = kovo
       return (name, data) => rpcCall({ env: {} }, { url, origin: url, token }, name, data)
@@ -108,6 +120,8 @@ test(
     assert.equal(ready.kind, 'ready', JSON.stringify(ready, null, 1))
     assert.match(ready.origin, /^http:\/\/web\.app-[0-9a-f]{8}-[0-9a-f]{8}\.localhost:3000$/)
     assert.deepEqual(ready.warnings, [])
+    const { tried } = ready.credentialChecks[2]
+    assert.equal(tried, 'a sign-in with an address that is not confirmed')
     const visit = async (...leaves: string[]): Promise<Visit[]> => {
       const seen = await did('exec', lab.server, 'node', `/app/${VISITS}`, ready.origin, ...leaves)
       return (JSON.parse(seen) as Visit[]).sort((a, b) => (a.notes < b.notes ? -1 : 1))
@@ -147,11 +161,25 @@ test(
       'select distinct email from neon_auth.session join neon_auth."user" u on "userId" = u.id'
     assert.equal(await lab.sql(`${left} order by email`), `${BOB.email}\n${CLEO.email}`)
 
+    for (const { email, persona: labels } of [DORA, EVE])
+      await persona(
+        ...['add', '--handle', email.split('@')[0]!, '--kind', 'login', '--email', email],
+        ...['--tenant', labels.tenant, '--privilege', labels.privilege],
+        ...['--sign-in-via', 'mail-code', '--login-url', `${ready.origin}/code`],
+      )
+    assert.deepEqual(sessions(await persona('test', 'dora', 'eve')), [
+      ['dora', 'signed_in'],
+      ['eve', 'signed_in'],
+    ])
+    const notes = (await visit()).map(seen => seen.notes)
+    for (const own of ['[dora@org-a.test: note of org-a]', '[eve@org-b.test: note of org-b]'])
+      assert.ok(notes.includes(own), notes.join())
+
     const { stdout, stderr } = await docker(['logs', lab.server])
     said.push(stdout, stderr, JSON.stringify([ready, again]))
     const env = readFileSync(join(lab.repo, '.kovo/.env'), 'utf8')
     const secrets = [...env.matchAll(/[0-9a-f]{64}/g)].map(([value]) => value)
-    secrets.push(DB_PASSWORD, ...[ADA, BOB, CLEO].map(({ password }) => password))
+    secrets.push(DB_PASSWORD, ...[ADA, BOB, CLEO, DORA, EVE].map(({ password }) => password))
     for (const secret of secrets) assert.ok(!said.some(text => text.includes(secret)))
   },
 )

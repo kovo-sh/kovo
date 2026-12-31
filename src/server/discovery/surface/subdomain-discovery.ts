@@ -278,7 +278,7 @@ export function extractHackerTargetCandidates(
   return { hosts: rankAndCapCandidates(found, normalizedApex, maxCandidates), rateLimitedOrError: null }
 }
 
-/** System resolver. NXDOMAIN / NODATA resolve empty; an outage with no record found rejects (`mergeDnsLookups`). */
+/** System resolver. NXDOMAIN / NODATA resolve empty; an outage rejects or stays `failed` in `cnames` (`mergeDnsLookups`). */
 export async function defaultSubdomainDnsResolver(
   hostname: string,
   signal?: AbortSignal,
@@ -341,7 +341,8 @@ function seedHostsOf(origins: readonly string[]): Set<string> {
 }
 
 function cloneDiscoveredSubdomain(entry: DiscoveredSubdomain): DiscoveredSubdomain {
-  return { ...entry, cnames: [...entry.cnames], addresses: [...entry.addresses], ...(entry.sources ? { sources: [...entry.sources] } : {}) }
+  const cnames = Array.isArray(entry.cnames) ? [...entry.cnames] : { ...entry.cnames }
+  return { ...entry, cnames, addresses: [...entry.addresses], ...(entry.sources ? { sources: [...entry.sources] } : {}) }
 }
 
 function reuseRecentSubdomainDiscovery(
@@ -547,7 +548,10 @@ export async function discoverSubdomainsForOrigins(
           dnsTimeoutMs,
           { cnames: [], addresses: [] },
         )
-        const seedCnames = (seedDns.cnames ?? []).map(normalizeHostname).filter(Boolean)
+        if (!Array.isArray(seedDns.cnames)) {
+          warnings.push(`Seed CNAME ownership check for ${seedHost}: ${seedDns.cnames.reason}; ownership unknown.`)
+        }
+        const seedCnames = Array.isArray(seedDns.cnames) ? seedDns.cnames.map(normalizeHostname).filter(Boolean) : []
         if (classifyThirdPartyCname(seedCnames, seedHost).thirdParty) {
           skippedOrigins.push(origin)
           continue

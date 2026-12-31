@@ -20,6 +20,7 @@ import { requestBodySlots, type SignInOperationResult } from './observed-sign-in
 import type {
   SignInErrorResponse,
   SignInResponder,
+  SignInResponderError,
   SignInUnansweredRequest,
   TypedSecretAnswer,
 } from './sign-in-seen.ts'
@@ -327,6 +328,15 @@ export function appWords(text: string | undefined, hidden: HiddenValues): AppWor
     codes: shown([...new Set([...codes, ...[...own, ...inner].filter(isWordCode)])]),
     message: shown(message === null ? (sentences ?? []) : [message]).join('; ') || null,
   }
+}
+
+/** What an error answer said, as a quote after `lead`; '' when it said nothing. */
+export function quotedWords(
+  lead: string,
+  { codes, message }: Pick<SignInResponderError, 'codes' | 'message'>,
+): string {
+  const said = [codes.join(', '), message ?? ''].filter(words => words !== '')
+  return said.length === 0 ? '' : `${lead}"${said.join(': ')}"`
 }
 
 /** An answer of `responder` as Kovo shows it. Only an error answer has words. */

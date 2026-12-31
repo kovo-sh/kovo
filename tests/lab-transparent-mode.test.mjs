@@ -594,12 +594,12 @@ test('boot: the faked vendor host resolves to the gate and reaches the fake over
   // sidecar's holds its leaf key), read-only; a second run (a reboot) replaces them.
   const delivered = runTrustCopy(t, override)
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem', 'php'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem', 'php'],
   })
   assert.deepEqual(delivered(), {
-    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem'],
-    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem'],
+    'kovo-trust': ['ca-bundle.pem', 'certs', 'lab-ca.pem', 'php'],
+    'kovo-trust-emulate': ['ca-bundle.pem', 'certs', 'fake-tls.json', 'lab-ca.pem', 'php'],
   })
   assert.equal(
     override.services.web.environment.KOVO_COMPAT_TLS,

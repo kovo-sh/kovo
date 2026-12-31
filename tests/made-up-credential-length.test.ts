@@ -72,6 +72,14 @@ test('claims keep their dates and types, and no name, id or signature stays', ()
   assert.notEqual(signature, real)
 })
 
+test('a made-up signature is whole base64url, as every real one is, at any length', () => {
+  for (let bytes = 1; bytes <= 256; bytes += 5)
+    for (const madeUp of [madeUpAccountValue, madeUpLikeFitting]) {
+      const signature = madeUp(jwt(person, randomBytes(bytes).toString('base64url'))).split('.')[2]!
+      assert.equal(Buffer.from(signature, 'base64url').toString('base64url'), signature)
+    }
+})
+
 test("an account's made-up credential still makes a short id one that nobody has", () => {
   const { sub, uid } = claimsOf(madeUpHeaderLike(`Bearer ${jwt(person)}`))
   assert.match(String(sub), /^\d{16}$/)

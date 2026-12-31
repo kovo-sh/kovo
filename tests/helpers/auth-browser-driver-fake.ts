@@ -64,7 +64,11 @@ export const evaluateFieldOf =
         ownerDocument: {
           elementFromPoint: () => null,
           querySelectorAll: () => (owner === null ? [] : [owner]),
-          defaultView: { getComputedStyle: () => ({ display: 'block', visibility: 'visible' }) },
+          defaultView: {
+            getComputedStyle: () => ({ display: 'block', visibility: 'visible' }),
+            // Nothing presses here: the fake's own `click` and `press` submit.
+            addEventListener: () => {},
+          },
         },
       },
     ] as unknown as Element[])

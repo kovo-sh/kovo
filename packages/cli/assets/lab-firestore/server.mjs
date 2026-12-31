@@ -7,14 +7,17 @@
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
 // Calls come in two spellings at the same address: plain ones (REST), over HTTP/1.1 or HTTP/2 as the caller likes, and those of Google's
 // libraries for servers (`grpc.mjs`). Both become the same {@link Request}, and {@link startLabFirestore} has one judge for it.
+// A second port takes plain calls alone, over HTTP and under whatever name: a scan asks there, at an address that is the lab's own. The
+// same judge answers, in the same words, and there are no channels and no gRPC.
 // Start: `node server.mjs <settings.json>`:
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
-//     "emulator": { "host": "127.0.0.1", "port": 8080 },
+//     "emulator": { "host": "127.0.0.1", "port": 8082 }, "plain": { "host": "0.0.0.0", "port": 8080 },
 //     "listen": { "host": "0.0.0.0", "port": 9443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" } }
-// The port opens only when the rules are in force. A server that crashes starts again by itself ({@link keepRunning}). The log names calls
-// and answers, never a token, a document or an account.
+// The ports open only when the rules are in force, the one for Google's address last. A server that crashes starts again by itself
+// ({@link keepRunning}). The log names calls and answers, never a token, a document or an account.
 import { fork } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
+import http from 'node:http'
 import http2 from 'node:http2'
 import { fileURLToPath } from 'node:url'
 import { readJsonFile } from '../lab-sign-in/files.mjs'
@@ -34,7 +37,8 @@ import { writeInParts } from './write-in-parts.mjs'
 
 /**
  * @typedef {{ project: string, keysDir: string, rulesFile: string, rulesName: string, emulator: { host: string, port: number },
- *   listen: { host: string, port: number, certFile: string, keyFile: string } }} Settings `rulesName`: the app's name of the file
+ *   plain: { host: string, port: number }, listen: { host: string, port: number, certFile: string, keyFile: string } }} Settings
+ *   `rulesName`: the app's name of the file; `plain`: where plain calls are answered without TLS
  * @typedef {import('node:http').IncomingMessage | import('node:http2').Http2ServerRequest} Req
  * @typedef {import('node:http').ServerResponse | import('node:http2').Http2ServerResponse} Res
  * @typedef {{ call: string, streams: boolean, inAddress: boolean, asked: () => Promise<import('./calls.mjs').Asked>,
@@ -43,7 +47,7 @@ import { writeInParts } from './write-in-parts.mjs'
  *   the spelling of the call
  * @typedef {{ kind: 'nothing_here' } | { kind: 'said', call: string, who: string, body: Buffer }
  *   | { kind: 'refused', call: string, who: string, streams: boolean, refusal: Refusal }} Outcome
- * @typedef {{ kind: 'listening', port: number, close: () => Promise<void> } | { kind: 'rules_refused' }} Started
+ * @typedef {{ kind: 'listening', port: number, plainPort: number, close: () => Promise<void> } | { kind: 'rules_refused' }} Started
  */
 
 const NOT_KEPT = { 'cache-control': 'private', 'x-content-type-options': 'nosniff', vary: 'Origin, X-Origin, Referer' }
@@ -83,7 +87,7 @@ function cutOff(req, res) {
  * @returns {Promise<Started>}
  */
 export async function startLabFirestore({ settings, now = Date.now, log = console.log, onLost }) {
-  const { project, keysDir, rulesFile, rulesName, listen } = settings
+  const { project, keysDir, rulesFile, rulesName, plain, listen } = settings
   const keys = readKeys(keysDir, project)
   const database = `projects/${project}/databases/(default)`
   const reader = createReader(database)
@@ -173,28 +177,69 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
     return `call=${JSON.stringify(call)} who=${who} status=${status} code=${code}`
   }
 
-  const tls = { cert: readFileSync(listen.certFile), key: readFileSync(listen.keyFile) }
-  const server = http2.createSecureServer({ ...tls, allowHTTP1: true }, async (req, res) => {
+  /**
+   * What both ports do with a request, around the answer itself.
+   * @param {(req: Req, res: Res, headers: Record<string, string>, isAwaited: () => boolean) => Promise<void>} answer
+   * @returns {(req: Req, res: Res) => Promise<void>}
+   */
+  const answeredBy = answer => async (req, res) => {
     let isHere = true
     res.once('close', () => (isHere = false))
     cutOff(req, res)
     try {
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
+      await answer(req, res, headers, () => isHere)
+    } catch (error) {
+      log(`lab-firestore request broke off: ${error instanceof Error ? error.name : 'unknown'}`)
+      res.destroy()
+    }
+  }
+
+  const plainServer = http.createServer(
+    answeredBy(async (req, res, headers, isAwaited) => {
+      const outcome = await outcomeOf(req, () => plainRequest(req), isAwaited)
+      log(`lab-firestore ${noted(outcome)}`)
+      await sendPlain(res, outcome, headers)
+    }),
+  )
+  const tls = { cert: readFileSync(listen.certFile), key: readFileSync(listen.keyFile) }
+  const server = http2.createSecureServer(
+    { ...tls, allowHTTP1: true },
+    answeredBy(async (req, res, headers, isAwaited) => {
       const host = String(req.headers[':authority'] ?? req.headers.host).toLowerCase().replace(/:\d+$/, '')
       const isOurs = host === FIRESTORE_HOST
       if (isOurs && ((await channels.answer(req, res, headers)) || (await grpcStreams.answer(req, res)))) return
       const inGrpc = isOurs && isGrpc(req)
       const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : isOurs ? plainRequest(req) : null)
-      const outcome = await outcomeOf(req, open, () => isHere)
+      const outcome = await outcomeOf(req, open, isAwaited)
       log(`lab-firestore ${noted(outcome)}`)
       if (inGrpc) await sendGrpc(res, outcome)
       else await sendPlain(res, outcome, headers)
-    } catch (error) {
-      log(`lab-firestore request broke off: ${error instanceof Error ? error.name : 'unknown'}`)
-      res.destroy()
-    }
-  })
+    }),
+  )
+  // The lab waits for the port of Google's address (the container's health check), and by then the other one is open too.
+  const forPlain = await opened(plainServer, plain)
+  const forGoogle = await opened(server, listen)
+  log(`lab-firestore ready on ${listen.host}:${forGoogle.port} and, for plain calls, ${plain.host}:${forPlain.port} project=${project}`)
+  return {
+    kind: 'listening',
+    port: forGoogle.port,
+    plainPort: forPlain.port,
+    close: async () => {
+      letGo()
+      channels.close()
+      streams.close()
+      await Promise.all([forGoogle.close(), forPlain.close()])
+    },
+  }
+}
+
+/**
+ * Opens a server's port. Its end takes every connection along.
+ * @param {import('node:net').Server} server @param {{ host: string, port: number }} at
+ */
+async function opened(server, { host, port }) {
   /** @type {Set<import('node:net').Socket>} */
   const connections = new Set()
   server.on('connection', socket => {
@@ -203,22 +248,17 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
-    server.listen(listen.port, listen.host, () => {
+    server.listen(port, host, () => {
       server.off('error', reject)
       resolve(undefined)
     })
   })
-  const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
-  log(`lab-firestore ready on ${listen.host}:${port} project=${project}`)
   return {
-    kind: 'listening',
-    port,
+    port: /** @type {import('node:net').AddressInfo} */ (server.address()).port,
+    /** @returns {Promise<void>} */
     close: () =>
       new Promise(resolve => {
-        letGo()
-        channels.close()
-        streams.close()
-        server.close(() => resolve(undefined))
+        server.close(() => resolve())
         for (const socket of connections) socket.destroy()
       }),
   }

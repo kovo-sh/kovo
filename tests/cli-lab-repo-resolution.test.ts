@@ -137,6 +137,9 @@ test('lab boot --plan: nothing is put first in the chosen app, in another repo w
     assert.ok(out.data.message.startsWith('Kovo will open the lab at '), out.data.message)
   }
   await check(first, first)
+  // The service and the port stay those it was told last.
+  const again = await h.cli(['lab', 'boot', '--plan', '--json'], { cwd: first })
+  assert.deepEqual([again.data.service, again.data.port], ['web', 3000])
   await check(inFirst, first)
   await check(h.repo, h.repo)
   await check(outside, first)

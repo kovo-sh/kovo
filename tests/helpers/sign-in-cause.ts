@@ -32,7 +32,7 @@ export const signInFacts = (over: Partial<SignInFacts>): SignInFacts => ({
     mailed: false,
   },
   ...{ provider: 'not_asked', whereabouts: { kind: 'not_at_provider' }, otherWayIn: null },
-  subtleAskedAt: null,
+  ...{ subtleAskedAt: null, pageError: null, providerRefusal: null },
   ...over,
 })
 

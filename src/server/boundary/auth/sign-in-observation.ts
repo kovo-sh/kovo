@@ -6,6 +6,7 @@
  * `origin + pathname` only (never query, fragment, userinfo, headers, body or any typed value).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { AuthBrowserPage } from './auth-browser-driver.ts'
 import { shownAddress } from './login-observation.ts'
 import { canStopSignIn } from './sign-in-blocked-requests.ts'
@@ -142,6 +143,14 @@ export async function observeSignInPage(
   // A page that can no longer be read is no page without controls.
   const showedNone = findsControl(step) && !(await shown().catch(() => true))
   return { url: shownAddress(page.url(), hidden), inputs, showedNone }
+}
+
+/** The text the page shows; '' for one that can no longer be read. Whoever quotes it hides what may not be shown. */
+export async function pageText(page: Pick<AuthBrowserPage, 'evaluate'>): Promise<string> {
+  const text = await page
+    .evaluate(() => document.body.innerText)
+    .catch(reportCustodyFailure('page_settle'))
+  return text ?? ''
 }
 
 /** When the page showed no control at all, a request Kovo refused is what it lacked: needed, although no sign-in itself. */

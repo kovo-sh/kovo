@@ -87,6 +87,7 @@ import {
 } from './lab-idp-sign-in.ts'
 import { reachSignInProvider } from './provider-control.ts'
 import { reachSignInForm } from './sign-in-form-control.ts'
+import { failedReturn } from './sign-in-return.ts'
 import { SignInNetwork } from './sign-in-network-change.ts'
 import { mailFormOn, mailNotRequested, SignInForms, type Typing } from './sign-in-mail-form.ts'
 import { openMailedLink } from './sign-in-mailed-link.ts'
@@ -660,6 +661,12 @@ export async function browserLoginStrategy(
     })
     if (limited?.stoppedSignIn)
       throw new PersonaRateLimitedError(limited.message, limited.retryAfterSec)
+    if (proof.kind === 'lab_provider' || proof.kind === 'provider_page') {
+      const hidden = hiddenValues(secretsIn(seen.exchanges), typed)
+      const at = { exchanges: seen.exchanges, page, signIn: labSignIn, isApp, hidden }
+      const failed = await failedReturn(at)
+      if (failed !== null) throw new NoSessionError(refusalCode(proof), failed)
+    }
     // Structural completion check (vendor-agnostic): still on the login origin with the sign-in form rendered means
     // the login did not complete — rejected credentials, or any interactive challenge (CAPTCHA, anti-bot) blocking it.
     if (
@@ -688,7 +695,7 @@ export async function browserLoginStrategy(
     const { provenOrigins } = settled
     const signedIn = {
       ...{ holdings, observer, writes, targetOrigin, allowlist: persona.originAllowlist },
-      fallbackOrigin: loginTarget.url.origin,
+      ...{ fallbackOrigin: loginTarget.url.origin, gateway: labSignIn.gateway },
     }
     const found = await readSignedIn(signedIn, provenOrigins)
     const { capture, sentBearer } = found
@@ -737,9 +744,9 @@ export async function browserLoginStrategy(
         ...cookieRecords.map(c => c.value),
       ]),
       pageGets: signedInGets(capture.exchanges),
-      accountAnswers: accountAnswers(capture.exchanges, typed, email, isApp).filter(
-        ({ url }) => !isForOnce(url),
-      ),
+      accountAnswers: accountAnswers(capture.exchanges, {
+        ...{ typed, isApp, signInName: email, gateway: labSignIn.gateway },
+      }).filter(({ url }) => !isForOnce(url)),
       heldBack: blocks.heldBack(
         hiddenNow(capture.exchanges),
         origin => responderOf(origin) !== null || asksFirestore(new URL(origin)),
@@ -787,7 +794,7 @@ export async function browserLoginStrategy(
       ...{ typedInto: typing.into, asksWithoutAddress },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
-      subtleAskedAt: browser.subtleAskedAt(),
+      ...{ subtleAskedAt: browser.subtleAskedAt(), pageError: browser.pageError() },
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       atProvider: browser.writes.standsAtProvider(),
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },

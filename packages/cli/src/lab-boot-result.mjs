@@ -26,12 +26,14 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *       | import('./lab-firestore-save.mjs').NotSavedWarning
  *       | import('./lab-copy-gate.mjs').CopiesWarning
  *       | import('./lab-address.mjs').AddressWarning
+ *       | import('./lab-gateway-accounts.mjs').GatewayWarning
  *       | import('./lab-clerk.mjs').ClerkWarning
  *       | import('./lab-installed-library.mjs').OldLibraryWarning
  *       | import('./lab-own-names.mjs').OwnNameWarning
  *       | import('./lab-wrong-names.mjs').WrongNameWarning
  *       | import('./lab-register.mjs').ProjectChangedWarning
  *       | import('./lab-clerk-events.mjs').ForgottenUsersWarning
+ *       | import('./lab-sign-in-events.mjs').EventsWarning
  *       | import('./nested-labs.mjs').StartWarning
  *       | import('./lab-shutdown-warning.mjs').ShutdownWarning)[], blockedHosts: BlockedHost[],
  *     baseImageRegistries: string[], credentialChecks: CredentialCheck[], vendors: import('./lab-vendors.mjs').VendorReport[],

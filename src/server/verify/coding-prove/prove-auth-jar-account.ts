@@ -42,19 +42,19 @@ import {
   type HostPersonaIncarnation,
 } from './prove-host-persona-sessions.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { ANONYMOUS_PERSONA, AUTH_HANDSHAKE_PERSONA_PREFIX } from './persona-aliases.ts'
+import { ANONYMOUS_PERSONA, jarAccountPersonaOf } from './persona-aliases.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { headerOf } from './prove-wire-diff.ts'
+
+// The id's grammar lives in the import leaf `persona-aliases.ts`: the sealed round facts read it, and the route registry
+// this module loads is compiled from rows that import those facts.
+export { isJarAccountPersona, jarAccountPersonaOf } from './persona-aliases.ts'
 
 /** Live counters: a jar proved its account; a hop was recorded as it; the account ended before its round did. */
 export const JAR_ACCOUNT_ATTESTED_COUNTER = 'coding_prove.auth_jar.account_attested'
 export const JAR_ACCOUNT_HOP_COUNTER = 'coding_prove.auth_jar.account_hop'
 export const JAR_ACCOUNT_ENDED_COUNTER = 'coding_prove.auth_jar.account_ended'
-
-/** The persona id of the account signed in on the jar `sessionKey` (unique per round and jar, never a login label). */
-export const jarAccountPersonaOf = (sessionKey: string): string =>
-  `${AUTH_HANDSHAKE_PERSONA_PREFIX}kovo.jar:${sessionKey}`
 
 interface JarAccount {
   readonly persona: string

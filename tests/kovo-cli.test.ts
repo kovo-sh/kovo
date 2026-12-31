@@ -361,7 +361,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   // Pinned against the production TanStack Start build (build/server/server.js) of src/actions.ts.
   assert.equal(wire.serverFnId('runData'), '8211890cb2ef70bcbdc8acd02eab08dd3b1c2125aca12899a2ec51d0bd1d696b')
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
-    'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
+    'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'removeProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
     'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
     'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'listModels', 'listProviders', 'toggleModelProfile',
     'checkScanWorker',

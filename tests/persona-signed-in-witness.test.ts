@@ -11,6 +11,8 @@ import type { IncomingHttpHeaders } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { LabGateway } from '../src/domain.ts'
+import { accountAnswers, accountReadOf } from '../src/server/boundary/auth/account-answers.ts'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
@@ -476,4 +478,60 @@ test('a request saved before addresses were kept is asked at the first one', asy
   assert.deepEqual([outcome, path], ['ok', '/api/me'])
   assert.equal(origin, app.persona()?.originAllowlist[0])
   assert.equal(app.saved(), '/api/me')
+})
+
+test("an app without a server: the check proposes the account's own document at the lab's gateway", async t => {
+  const APP = requireCanonicalOrigin('http://app-a.test:3000')
+  const outside = 'https://data.example.test'
+  const dataPath = '/v1/projects/app-a/databases/(default)/documents'
+  const claims = Buffer.from(JSON.stringify({ sub: 'Uq81fZ' })).toString('base64url')
+  const token = `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${claims}.c2lnbmF0dXJl`
+  const gateway: LabGateway = {
+    kind: 'gateway',
+    ...{ origin: 'http://app-a-data:8080', publicHeaders: [], tokens: { kind: 'as_sent' } },
+    calledAs: { kind: 'other', origin: outside, dataPath },
+  }
+  const channel = `${outside}/google.firestore.v1.Firestore/Listen/channel`
+  const asked = (method: string, url: string, sent: string | null = null): CapturedExchange =>
+    ({
+      ...{ method, url, resourceType: 'fetch', responseHeaders: {} },
+      requestHeaders: {
+        authorization: `Bearer ${token}`,
+        'content-type': url === channel ? 'application/x-www-form-urlencoded' : 'application/json',
+      },
+      requestBody: sent === null ? { kind: 'empty' } : { kind: 'text', text: sent },
+    }) as unknown as CapturedExchange
+  const signIn = asked('POST', `${APP}/login`, JSON.stringify({ email: EMAIL, password: PASSWORD }))
+  const listen = (...documents: string[]) =>
+    new URLSearchParams({
+      count: '1',
+      req0___data__: JSON.stringify({ addTarget: { documents: { documents } } }),
+    })
+  const named = 'projects/app-a/databases/(default)/documents'
+  const proposed = (exchange: CapturedExchange, of: LabGateway = gateway) => {
+    const answers = accountAnswers([signIn, exchange], {
+      ...{ typed: [EMAIL, PASSWORD], signInName: EMAIL, gateway: of },
+      isApp: origin => origin === APP,
+    })
+    const origins = [APP, gateway.origin].map(requireCanonicalOrigin)
+    const checked = { checked: { origin: APP, path: '/' }, triedGets: true }
+    return accountReadOf(answers, origins, checked, () => true)
+  }
+  const own = { kind: 'record', path: `${dataPath}/users/Uq81fZ`, origin: gateway.origin }
+  for (const exchange of [
+    asked('GET', `${outside}${dataPath}/users/Uq81fZ`),
+    asked('POST', channel, String(listen(`${named}/users/Uq81fZ`))),
+  ]) {
+    assert.deepEqual(proposed(exchange), own)
+    assert.equal(proposed(exchange, { kind: 'none' }), null)
+    assert.equal(proposed(exchange, { ...gateway, calledAs: { kind: 'itself' } }), null)
+  }
+  // Somebody else's document, a list, and the same path at another address.
+  for (const exchange of [
+    asked('GET', `${outside}${dataPath}/users/Bx27kQ`),
+    asked('GET', `${outside}${dataPath}/users`),
+    asked('GET', `https://other.example.test${dataPath}/users/Uq81fZ`),
+    asked('POST', channel, String(listen(`${named}/teams/north`))),
+  ])
+    assert.equal(proposed(exchange), null)
 })

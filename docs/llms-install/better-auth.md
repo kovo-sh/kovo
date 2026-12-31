@@ -14,8 +14,8 @@ environment:
 - **`BETTER_AUTH_URL` is the lab's address of the app**: write `${KOVO_APP_URL}`, which Kovo fills in for each folder (lab-file page).
   Without it a production build gives its cookies the `Secure` flag. The lab is plain HTTP, so the browser drops them: the sign-in
   answers 200 and the next page is signed out. A `baseURL` in the code wins over the variable, so set what the code reads there.
-  With `advanced.useSecureCookies: true` in the code the cookies stay `Secure` whatever the address: look for a setting of
-  the app that turns it off, and tell the user when there is none.
+  With `advanced.useSecureCookies: true` in the code the cookies stay `Secure` whatever the address: leave the app as it is and set
+  `secureAddress` in `.kovo/lab.json` (`kovo guide lab-file`, "When the app needs a secure address").
 - When the app's pages read an address of their own, such as `NEXT_PUBLIC_BETTER_AUTH_URL`, pass `${KOVO_APP_URL}` in `build.args` too.
 - **`trustedOrigins`** holds the origin of `BETTER_AUTH_URL` already. When pages at another address of the lab call Better Auth, add
   that origin with `BETTER_AUTH_TRUSTED_ORIGINS` (`http://${KOVO_HOST_ADMIN}:3001` for service `admin`; separated by commas, no

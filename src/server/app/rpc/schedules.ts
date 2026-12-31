@@ -37,8 +37,8 @@ const FIRST_SCAN_GOAL =
 
 /**
  * A scheduled scan repeats the settings of the project's latest scan; a project without one gets a read-only scan with
- * the default limits. Nobody is watching it, so it never inherits the "run every write without asking" policy. Its scope
- * is the hosts the operator approved in Inventory.
+ * the default limits. Nobody is watching it, so the "run every write without asking" policy (`yolo`) becomes Auto-Review;
+ * Manual Approval (`strict`) is kept. Its scope is the hosts the operator approved in Inventory.
  */
 async function launchScheduledScan(
   ctx: ActionContext,
@@ -52,13 +52,13 @@ async function launchScheduledScan(
   const latest = latestLiveRunId(db.client, projectId)
   const preset =
     latest === null
-      ? { goal: FIRST_SCAN_GOAL, capabilityTier: 1 }
+      ? { goal: FIRST_SCAN_GOAL, capabilityTier: 1, approvalPolicy: 'auto_review' }
       : runControlsRpc.getRunRerunPreset(ctx, { runId: latest })
   const input = newRun.parse({
     ...preset,
     projectId,
     requestId: randomUUID(),
-    approvalPolicy: 'auto_review',
+    approvalPolicy: preset.approvalPolicy === 'yolo' ? 'auto_review' : preset.approvalPolicy,
   })
   const { id: runId } = await runsRpc.createRun(ctx, input)
   const run = db.run(runId)

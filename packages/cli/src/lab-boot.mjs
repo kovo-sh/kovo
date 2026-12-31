@@ -41,7 +41,7 @@ import {
 } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { redactText } from './fix-prompt.mjs'
-import { addNamedAddresses } from './lab-address.mjs'
+import { addNamedAddresses, namedOrigins } from './lab-address.mjs'
 import { chooseLabEntry } from './lab-compose-policy.mjs'
 import { validateLabCompose } from './lab-compose-validate.mjs'
 import {
@@ -119,6 +119,7 @@ import { halfFilledNote } from './lab-shared-volumes.mjs'
 import { copyRepo } from './lab-server-copy.mjs'
 import { missingServiceImages, pullServiceImages } from './lab-service-images.mjs'
 import { probeSignInService } from './lab-sign-in-checks.mjs'
+import { eventsNotTaken } from './lab-sign-in-events.mjs'
 import {
   checkServicesLab, serviceDownloads, serviceReports, serviceWarnings, withServiceFiles, withServiceRoutes, withSignInServices,
 } from './lab-sign-in-services.mjs'
@@ -130,7 +131,8 @@ import {
   labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import { labFirestore } from './lab-firebase.mjs'
-import { firestoreEmptied, stopHalfFirestore } from './lab-firestore.mjs'
+import { firestoreEmptied, firestoreGateway, stopHalfFirestore } from './lab-firestore.mjs'
+import { gatewayWarnings } from './lab-gateway-accounts.mjs'
 import { saveFirestore } from './lab-firestore-save.mjs'
 import { EMULATOR_ADDRESS, proveEmulatorHidden } from './lab-firestore-emulator.mjs'
 import {
@@ -146,6 +148,7 @@ import {
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { wrongNames, wrongNamesText } from './lab-wrong-names.mjs'
 import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
+import { listsLabAccounts } from './persona-add-lab-accounts.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -288,6 +291,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const {
     repoDir, composePath, shown, project, naming, git, signInFile, supabase, signInServices, prepared, vendors, clerk, clerked,
   } = files
+  const hostOf = (/** @type {string} */ name) => labHost(naming, name)
   const envFiles = LAB_ENV_FILES.map(file => file.split('/')).filter(segments => {
     const file = join(repoDir, ...segments)
     return existsSync(file) && statSync(file).isFile()
@@ -334,7 +338,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const { model } = read
   const policy = validateLabCompose(model, { root: labRoot, hostRoot: repoDir, project, text, shown })
   if (policy.kind === 'refused') return refuse(failed('validate', 'compose_file', policy.services, policy.hint))
-  const strict = checkServicesLab(signInServices, model)
+  const strict = checkServicesLab(signInServices, model, hostOf)
   if (strict.kind === 'refused') return refuse(failed('validate', 'compose_file', strict.services, strict.hint))
   const foreign = foreignAddresses(model, { repo: repoDir, naming, composeFile: shown, read: file })
   if (foreign.length > 0) {
@@ -361,7 +365,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const entry = chooseLabEntry(model, wantedLabEntry(input.home, project, model, flags))
   if (entry.kind === 'ambiguous')
     return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates, buildHosts: { kind: 'not_built' } }
-  const reachable = entryTargets(model, entry.kind === 'entry' ? [entry] : entry.candidates, s => labHost(naming, s))
+  const reachable = entryTargets(model, entry.kind === 'entry' ? [entry] : entry.candidates, hostOf)
   if (reachable.kind === 'unreachable') {
     return failed(
       'validate',
@@ -388,7 +392,8 @@ async function bootLab(ctx, input, secrets, egress) {
   const names = labImageNames(model, project)
   const toDownload = await missingServiceImages(engine, model, names)
   const downloads = toDownload.length > 0 ? 1 : 0
-  const checks = [emulate.probes.length > 0, signInFile.kind === 'on'].filter(Boolean).length + signInServices.length
+  const tellers = signInServices.filter(({ entry, on }) => entry.events(on) !== null)
+  const checks = [emulate.probes.length > 0, signInFile.kind === 'on'].filter(Boolean).length + signInServices.length + tellers.length
   const firestore = labFirestore(signInServices)
   const shared = serviceDownloads(signInServices)
   const total = builds.length + pulls + downloads + 5 + checks + (supabase.kind === 'on' ? 2 : 0) + shared.length
@@ -436,14 +441,15 @@ async function bootLab(ctx, input, secrets, egress) {
   const extPlace = await prepareLabExt(engine, project)
   if (extPlace.kind === 'failed') return failed('start', 'kovo', [], extPlace.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
-  const appHosts = Object.keys(model.services).map(service => labHost(naming, service))
+  const appHosts = Object.keys(model.services).map(hostOf)
   const leading = planTransparentMode(input.home, project, routes, ctx.now())
-  const transparent = withServiceFiles(leading, signInServices, { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile })
+  const around = { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile, names: file.names }
+  const transparent = withServiceFiles(leading, signInServices, around)
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labHosts(naming, s))
   const standIns = withStandInData(withSeedHash(withLabImages(named, model, names), repoDir, sidecars), model, sidecars)
   const full = withLabSupabase(standIns, model, supabase, own)
-  const aliases = withSignInServices(withLabExt(full.aliases, full.model, extPlace.place, idp), model, signInServices, transparent)
+  const aliases = withSignInServices(withLabExt(full.aliases, full.model, extPlace.place, idp), model, signInServices, transparent, hostOf)
   const recorded = egressOverride(aliases, full.model, externalServices, plan.subnets.lab, transparent)
   for (const { what, get } of shared) {
     stage(`checking ${what}`)
@@ -670,13 +676,23 @@ async function bootLab(ctx, input, secrets, egress) {
     if (proof.kind === 'failed') return failed('health', 'kovo', [], redactText(proof.hint) + (await stopAccepting(proof.checks)))
   }
   if (firestore.kind === 'on') {
-    const hidden = await proveEmulatorHidden(ctx, engine, { project, networks: labNetworkNames(model), deadline })
+    const hidden = await proveEmulatorHidden(ctx, engine, { project, override, networks: labNetworkNames(model), deadline })
     if (hidden.kind !== 'hidden')
       return failed('health', 'kovo', [], redactText(hidden.reason) + (await stop() || ' Kovo stopped the lab.'))
   }
 
+  const notTaken = []
+  for (const teller of tellers) {
+    stage(`telling the app about the accounts of the lab's ${teller.entry.label} service`)
+    notTaken.push(...(await eventsNotTaken(ctx, engine, teller, { project, repo: repoDir, deadline })))
+  }
+
   stage('registering the lab with Kovo')
-  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), supabaseGateway(repoDir, supabase))
+  // A project has one gateway, and Supabase's comes first.
+  const gateway = supabase.kind === 'off' && firestore.kind === 'on'
+    ? firestoreGateway(firestore.projectId, hostOf) : supabaseGateway(repoDir, supabase)
+  const lent = { model, root: labRoot, project, form: naming.form, entry: { service, network: network.name, alias, origin } }
+  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir), gateway, namedOrigins(lent))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
   const forgot = await forgetEndedSessions(input.rpc, input.home, project, registered.projectId)
   if (forgot.kind === 'failed') return failed('register', 'kovo', [], redactText(forgot.reason))
@@ -717,17 +733,19 @@ async function bootLab(ctx, input, secrets, egress) {
   writeLabRecord(input.home, project, record)
 
   const services = readyServices(await serviceStates(lab))
-  const lent = { model, root: labRoot, project, form: naming.form, entry: { service, network: network.name, alias, origin } }
   const to = { home: input.home, kovoId: kovo.id, projectId: registered.projectId, repo: repoDir }
   const addressed = await addNamedAddresses(ctx, engine, input.rpc, to, lent)
+  const { projectId, oldGateway, taken } = registered
+  const ofGateway = await gatewayWarnings(ctx, input.rpc, { repo: repoDir, projectId, origin, gateway, oldGateway, taken })
   const lost = await lostStandInData(engine, { project, probes: emulate.probes, after: { kind: 'boot' } })
   const emptied = await firestoreEmptied(engine, { project, override, attempt: 'boot', before })
   const unsaved = firestore.kind === 'on' ? await saveFirestore(engine, project, firestore.projectId, EMULATOR_ADDRESS) : []
   const noCopies = await recordReadyLab(engine, input.home, uncopied, { project, service, origin })
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile),
-    ...serviceWarnings(signInServices, naming.form), ...addressed, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings,
+    ...serviceWarnings(signInServices, naming.form), ...addressed, ...ofGateway, ...lost, ...emptied,
+    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered, () => listsLabAccounts(repoDir)),
+    ...clerkWarnings, ...forgotten.warnings, ...notTaken,
     ...(await oldBetterAuthWarnings(repoDir, git)), ...unusedOwnNames(repoDir, file.names),
   ]
   return {
@@ -735,7 +753,11 @@ async function bootLab(ctx, input, secrets, egress) {
     baseImageRegistries: [], credentialChecks: [],
     vendors: [
       ...clerked.vendors, LAB_MAIL_REPORT, ...signInReports(signInFile), ...supabaseReports(supabase),
-      ...serviceReports(signInServices, signInRoutes(signInFile), naming.form), ...notCoveredReports(prepared.notCovered),
+      ...serviceReports(
+        signInServices, signInRoutes(signInFile), naming.form,
+        supabase.kind === 'on' ? 'supabase' : taken === 'server_too_old' ? 'server_too_old' : 'none',
+      ),
+      ...notCoveredReports(prepared.notCovered),
     ],
     database,
     buildHosts: { kind: 'not_built' },

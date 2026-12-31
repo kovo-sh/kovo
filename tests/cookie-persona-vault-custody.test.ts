@@ -47,6 +47,7 @@ import {
 import { roundCredentialCustodyOf } from '../src/server/verify/coding-prove/prove-round-credential-custody.ts'
 import { bindProberIdentityPort } from '../src/server/verify/fact-log-prober-identity.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
@@ -193,6 +194,82 @@ test('vault-sent cookie jars bind host custody; only a vault JWT cookie sub atte
     kind: 'unattested',
     persona: 'peer_b',
   })
+})
+
+test('a renewed vault session keeps its own custody kind until a followed sign-out redirect ends it', async t => {
+  let issued = 0
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    const signOut = req.url === '/sign-out'
+    res.writeHead(signOut ? 302 : 200, {
+      'content-type': 'application/json',
+      'set-cookie': signOut
+        ? 'sid=; Path=/; Max-Age=0'
+        : `sid=renewed-${(issued += 1)}-c4d8; Path=/`,
+      ...(signOut ? { location: '/welcome' } : {}),
+    })
+    res.end('{"ok":true}')
+  })
+  const { origin } = listener
+  const peer = persona({ handle: 'peer_b', originAllowlist: [origin], secret: PEER_COOKIE })
+  const grant: Grant = {
+    origin,
+    tier: 3,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map([['peer_b', peer]]),
+    secrets: [{ value: PEER_COOKIE, placeholder: '[redacted:peer_b]' }],
+  }
+  const broker = new SealedRunBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  t.after(() => broker.closeTransport())
+  const factLog = new HostFactLog({})
+  const read = async (pathAndQuery: string, followRedirects = false) => {
+    const res = await broker.executeHttp(
+      {
+        hopCustody: 'host_choreography',
+        egress: { plane: 'script_http', roundId: null },
+        ...{ origin, method: 'GET', pathAndQuery, headers: {}, persona: 'peer_b' },
+        ...{ runId: 'run-renewed-sign-out', followRedirects },
+      },
+      grant,
+      new AbortController().signal,
+    )
+    assert.ok(res.wireAuth)
+    const wireAuthCustody = hostWireAuthCustodyOf(
+      res.wireAuth,
+      res.wireCredentialProvenance ?? null,
+    )
+    const exchangeId = `x${issued}-${pathAndQuery}`
+    factLog.recordExchange({
+      ...{ exchangeId, method: 'GET', origin, pathAndQuery, status: res.status },
+      ...{ actor: 'peer_b', actorTenant: null, wireAuthCustody },
+    })
+    return {
+      binding: wireAuthCustody.hostPersonaBinding,
+      redirects: res.redirectPaths?.length ?? 0,
+    }
+  }
+  const first = (await read('/api/me')).binding
+  assert.equal(first.kind, 'persona')
+  for (let i = 0; i < 2; i += 1) {
+    const { binding } = await read('/api/me')
+    assert.equal(binding.kind, 'renewed_persona')
+    assert.deepEqual(
+      binding.kind === 'renewed_persona' && [binding.personaHandle, binding.rootHmacs],
+      ['peer_b', first.kind === 'persona' && first.atomHmacs],
+    )
+  }
+  // Rules that need the literal vault value still see that value alone.
+  const vault = preRunVaultCustodyOf(factLog)
+  assert.deepEqual(
+    vault.kind === 'attested' && vault.atomsByPersona.get('peer_b'),
+    first.kind === 'persona' && first.atomHmacs,
+  )
+  const signOut = await read('/sign-out', true)
+  assert.ok(signOut.redirects > 0, 'the broker followed the redirect')
+  // The landing page answered the dead vault cookie with a new one: a visitor's, not the persona's.
+  assert.equal((await read('/api/me')).binding.kind, 'unbound')
 })
 
 describe('cookie persona vault custody fails closed (clean twin)', () => {

@@ -91,10 +91,14 @@ services:
 - `organizations`: set `true` when the app uses Neon's organizations. Each `tenant` is then one, with the tenant as its name and, in small
   letters with `-`, as its `slug`. The `privilege` `owner` or `admin` is also the role in it; every other one is `member`.
 - `"role": "admin"` beside the email makes an account Neon's administrator of the whole app. `id` (a UUID) is for an app whose seed has
-  rows with it. `name` and `emailVerified` (`false` when left out, as at Neon) may be given too.
+  rows with it. `name` and `emailVerified` (without `confirmAddress` `false` when left out, as at Neon) may be given too.
 - `trustedOrigins`: more addresses from which the app signs in, as listed at Neon. The app's address in the lab is in already.
-- `signUp` can only be `true` and `confirmAddress` only `false` yet. If production differs, tell the user.
-- An account that is there stays as it is. After a change to one, run `kovo lab down --json` (it deletes the lab's data) and boot again.
+- `confirmAddress`: set `true` when the user's Neon project has "Verify at Sign-up" on. A sign-in with a password then needs a confirmed
+  address: without one it gets 403 `EMAIL_NOT_VERIFIED`, and a new code by mail. The accounts here have a confirmed one, but for those with
+  `"emailVerified": false`, which `--all-lab-accounts` leaves out.
+- `signUp` can only be `true` yet. If production differs, tell the user.
+- An account that is there stays as it is. After a change to one or to `confirmAddress`, run `kovo lab down --json` (it deletes the lab's
+  data) and boot again.
 
 **Kovo sets the order.** Its service starts once the database is healthy, and everything else in the lab file waits for it, but for the
 database and what that waits for. So a seed finds the accounts in `neon_auth."user"` and the organizations, by their `slug`, in
@@ -104,11 +108,36 @@ Kovo refuses to boot a lab with another `NEON_AUTH_BASE_URL`, which may be the u
 
 The first boot gets the packages from npm (22 MB), once for all labs. `kovo uninstall --purge` removes them.
 
+## Codes and links by mail
+
+What Neon Auth mails goes to the lab's mail catcher: `kovo lab mail --to <address> --latest --json`. Sender and words are Kovo's own, not
+Neon's. A code has six digits, is good for 5 minutes, three tries and one use. There are codes to sign in, to confirm an address and for a
+new password.
+
+**An app that signs in with a code.** Kovo types it into the app's own form. List each account twice in `.kovo/lab.json`, in
+`neon.auth.accounts` as above (with a made-up password, also when the app asks for none) and with its `via`:
+
+```json
+{ "signIn": { "mail": [{ "email": "ada@app-a.test", "via": "mail-code" }] } }
+```
+
+Then add them all with `--all-lab-accounts` and the page that asks for the address as `--login-url`. When the app has passwords too, give
+such an account `"emailVerified": true`: at the first sign-in by code Better Auth takes the password from one whose address was not
+confirmed.
+
+**A link for a new password** leads through the app's own `/api/auth` to the page the app names. The lab cannot open it in two cases, so
+name it to the user as untested:
+
+- The app has the library's route at another path than `/api/auth`.
+- Its library is older than `@neon/auth` 0.10.0 or `@neondatabase/auth` 0.8.1-beta: the link then answers 404.
+
+A code for a new password works in both. The sessions of the account stay after a new password. If "Revoke sessions on password reset" is
+on in the user's project, tell the user that the lab does not have it.
+
 ## Whose answer it is
 
 **Answers with `x-neon-ret-request-id: kovo-lab-...` come from Better Auth and not from the app**, also when they come through the app's
-`/api/auth`. `kovo lab logs kovo-neon --json` shows each by that number, without passwords, cookies or codes. Codes that Neon Auth mails are
-in `kovo lab mail --to <address> --latest --json`.
+`/api/auth`. `kovo lab logs kovo-neon --json` shows each by that number, without passwords, cookies, codes or links.
 
 A session cookie that was copied works at the app for up to 5 minutes after the sign-out. That is by design: the app's library keeps the
 session for that long (`sessionDataTtl`). Do not call it a mistake of the app.
@@ -117,8 +146,9 @@ session for that long (`sessionDataTtl`). Do not call it a mistake of the app.
 
 Name what the app uses of this to the user as untested: `authToken` of the driver (it calls a host that starts with `apiauth.`), the Data
 API, a second database or project at Neon, queries that a page in the browser sends itself, pages that talk to Neon Auth directly (Vite,
-TanStack), Realtime, Functions and Object Storage, sign-in with Google, GitHub and others, mailed links, phone numbers, webhooks, Neon
-Auth as the provider for other apps, limits on tries, the older Neon Auth (Stack Auth), and Neon's console and API.
+TanStack), Realtime, Functions and Object Storage, sign-in with Google, GitHub and others, mailed links that sign in or confirm an
+address, phone numbers, webhooks, Neon Auth as the provider for other apps, limits on tries, the older Neon Auth (Stack Auth), and Neon's
+console and API.
 
 ## What Kovo checks at every boot
 
@@ -126,6 +156,6 @@ The driver's two ways each answer a query, and each has to refuse a wrong databa
 
 With `auth`, two accounts of Kovo's own sign in, read their session, get a token that fits the published key, and one makes an
 organization. Then the service has to refuse a wrong password, a made-up and an altered cookie, a session after its sign-out, a sign-in
-from a foreign address or from none, an administrator's call by an ordinary account, and the reading of a foreign organization. One that
-is accepted, or one unclear answer, fails the boot. Kovo then removes both accounts and the organization. `data.credentialChecks` lists
-the checks.
+from a foreign address or from none, with `confirmAddress` one before the address is confirmed, an administrator's call by an ordinary
+account, and the reading of a foreign organization. One that is accepted, or one unclear answer, fails the boot. Kovo then removes both
+accounts and the organization. `data.credentialChecks` lists the checks.
