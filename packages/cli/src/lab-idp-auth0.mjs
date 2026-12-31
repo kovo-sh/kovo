@@ -11,7 +11,7 @@
 // `"loginUri": "/auth/login"` is where the link of an invitation to an organization leads.
 // What the fake says and refuses is `src/server/runtime/lab/lab-idp-auth0.ts`. Leaf module: no I/O.
 import { createHash } from 'node:crypto'
-import { isHostName, isWebOrigin, WEB_ORIGINS_RULE } from './lab-repo-config.mjs'
+import { isHostName, isWebOrigin, WEB_ORIGINS_RULE, wrongVariable } from './lab-repo-config.mjs'
 
 /**
  * @typedef {{ name: string, redirectUris: string[], logoutUris: string[], webOrigins: string[], loginUri: string | null, public: boolean,
@@ -130,6 +130,12 @@ function parseOrganizations(raw, tenants) {
   return { kind: 'organizations', organizations }
 }
 
+/** The addresses of a client by their place, for `wrongVariable`. @param {Record<string, any>} client @param {number} i */
+const clientAddresses = (client, i) =>
+  Object.fromEntries(['redirectUris', 'logoutUris', 'webOrigins', 'loginUri'].map(key => [`.auth0.clients[${i}].${key}`, client[key]]))
+/** Those of every client. @param {Auth0Provider} provider @returns {Record<string, unknown>} */
+export const auth0Addresses = ({ clients }) => Object.assign({}, ...clients.map(clientAddresses))
+
 /**
  * @param {any} raw `signIn.auth0`, not checked yet @param {any} claimNames `signIn.claimNames` as the file has it
  * @param {{ isRedirect: (v: unknown) => boolean, isScope: (v: unknown) => boolean, takenHosts: string[], tenants: string[],
@@ -163,6 +169,8 @@ export function parseAuth0(raw, claimNames, { isRedirect, isScope, takenHosts, t
       return wrong(`${at} needs a \`name\` of lower-case letters, digits and "-", which starts with a letter (such as web)`)
     const unknown = unknownKey(client, CLIENT_KEYS)
     if (unknown !== undefined) return wrong(`${at} has "${unknown}"; a client takes ${CLIENT_KEYS.join(', ')}`)
+    const variable = wrongVariable(clientAddresses(client, i), null)
+    if (variable !== null) return wrong(variable)
     const { name, logoutUris = [], loginUri = null, public: isPublic = false, clientId = null } = client
     const { webOrigins = ['/'], organizationUsage = 'allow', management = null } = client
     if (management !== null && !(Array.isArray(management) && management.length > 0 && management.every(isScope)))

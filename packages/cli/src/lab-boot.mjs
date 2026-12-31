@@ -131,7 +131,7 @@ import { calledReadyTooEarly, engineTime, logsOfStart } from './lab-start-logs.m
 import { forgetStanding, savedLabEntry, saveLabEntry, wantedLabEntry } from './lab-state.mjs'
 import { registerLabVendorRoutes, vendorRoutesRequest } from './lab-vendor-routes.mjs'
 import {
-  labIssuerHosts, planLabIdp, probeLabIdp, signInReports, signInRoutes, signInWarnings,
+  labIssuerHosts, planLabIdp, probeLabIdp, signInAddressProblem, signInReports, signInRoutes, signInWarnings,
 } from './lab-idp.mjs'
 import { labFirestore } from './lab-firebase.mjs'
 import { firestoreEmptied, firestoreGateway, stopHalfFirestore } from './lab-firestore.mjs'
@@ -348,6 +348,8 @@ async function bootLab(ctx, input, secrets, egress) {
   if (liveInModel !== null) return failed('validate', 'compose_file', [], liveInModel)
   const strict = checkServicesLab(signInServices, model, hostOf)
   if (strict.kind === 'refused') return refuse(failed('validate', 'compose_file', strict.services, strict.hint))
+  const misnamed = signInAddressProblem(signInFile, model)
+  if (misnamed !== null) return failed('validate', 'compose_file', [], misnamed)
   const foreign = foreignAddresses(model, { repo: repoDir, naming, composeFile: shown, read: file })
   if (foreign.length > 0) {
     const { services, hint } = foreignRefusal(foreign)
@@ -445,13 +447,14 @@ async function bootLab(ctx, input, secrets, egress) {
   }
   const starting = stage('starting the lab')
   // Transparent mode: faked vendor hosts resolve inside the lab to the sidecar faking them, over lab-CA HTTPS.
-  const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), targets.map(t => t.origin)) : null
+  const appOrigins = targets.map(t => t.origin)
+  const idp = signInFile.kind === 'on' ? planLabIdp(repoDir, withSupabaseCallback(signInFile, supabase), appOrigins, file.names) : null
   const extPlace = await prepareLabExt(engine, project)
   if (extPlace.kind === 'failed') return failed('start', 'kovo', [], extPlace.reason)
   const routes = [...(await fakeVendorRoutes(repoDir, vendors, emulate.probes)), ...idpRoutes]
   const appHosts = Object.keys(model.services).map(hostOf)
   const leading = planTransparentMode(input.home, project, routes, ctx.now())
-  const around = { appHosts, appOrigins: targets.map(t => t.origin), signIn: signInFile, names: file.names }
+  const around = { appHosts, appOrigins, signIn: signInFile, names: file.names }
   const transparent = withServiceFiles(leading, signInServices, around)
   const own = { origin: targets[0].origin, inRepo: path => engineJoin(labRoot, path.split('/')) }
   const named = withLabNames(aliasesOverride(targets), model, s => labHosts(naming, s))

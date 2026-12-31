@@ -74,6 +74,9 @@ Microsoft, with roles and groups:
 }
 ```
 
+An address of another service of the lab has the variable of that service for its host, as in
+`http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
+
 Auth0 has a page of its own, because the app keeps its tenant's address: read `kovo guide auth0`.
 
 For any other OpenID Connect provider (Okta, Keycloak), use `"oidc"` the same way and set the app's issuer to

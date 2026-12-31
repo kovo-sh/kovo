@@ -9,6 +9,8 @@
  * - a wrong password of the database fails the boot, and the message names `neon.database`;
  * - without `auth` in the block the lab boots with Neon's database driver alone, and the app's container reaches the lab's database at
  *   Neon's two addresses (`lab-neon-driver.test.mjs` has the driver itself);
+ * - `pg`, `postgres`, `psql`, the migrations of Drizzle Kit with `pg` and of Prisma, and Neon's driver all take the app's one address,
+ *   with `sslmode=require` and without, and a wrong password fails in each; no other host and no other port leads anywhere;
  * - PHP's official image reaches that stand-in and a public host the lab lists, by the curl extension and by PHP's streams, and still
  *   reads the settings of the image.
  *
@@ -19,8 +21,9 @@
  * by the lockfile of `fixtures/lab-neon-client/`). A container stands in for Kovo's server.
  */
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
+import { connect } from 'node:net'
 import { join } from 'node:path'
 import test from 'node:test'
 import {
@@ -32,12 +35,25 @@ import {
   DB_PASSWORD,
   did,
   docker,
+  neonAddress,
   PROJECT_LABEL,
+  ROOT,
   standIn,
   startLab,
 } from './helpers/lab-neon-app.ts'
 
 const { LAB_COMPOSE_FILE } = await cli('lab-boot.mjs')
+const { GATE_IMAGE } = await cli('node-image.mjs')
+/** The clients an app may have, with what each needs on Debian: `prisma migrate` runs a program of its own that uses OpenSSL. */
+const CLIENTS_IMAGE = [
+  `FROM ${GATE_IMAGE}`,
+  'RUN apt-get update && apt-get install -y --no-install-recommends openssl',
+  'RUN mkdir /srv/app && chown node:node /srv/app',
+  'USER node',
+  'WORKDIR /srv/app',
+  'COPY --chown=node:node . ./',
+  'RUN npm ci --ignore-scripts --no-audit --no-fund && node node_modules/@prisma/engines/dist/scripts/postinstall.js',
+]
 /** In the app's container: a query as the driver sends it, over the lab's own way to a vendor's host, and its WebSocket. */
 const AS_DRIVER = `const address = new URL(process.env.DATABASE_URL)
 const { pathname, username, password } = address
@@ -110,7 +126,7 @@ test(
     const lab = await startLab(t, block(DB_PASSWORD), standIn)
     const ready = await lab.boot()
     assert.equal(ready.kind, 'ready', JSON.stringify(ready, null, 1))
-    assert.equal(ready.credentialChecks.length, 10)
+    assert.equal(ready.credentialChecks.length, 11)
     assert.deepEqual(
       ready.warnings.map(({ code }: { code: string }) => code),
       ['neon_needs_secure_address'],
@@ -175,7 +191,7 @@ test(
     assert.notEqual(wasStopped?.kind, 'failed', JSON.stringify(wasStopped))
     const again = await lab.restore()
     assert.equal(again.kind, 'ready', JSON.stringify(again, null, 1))
-    assert.equal(again.credentialChecks.length, 10)
+    assert.equal(again.credentialChecks.length, 11)
     // Without its own copy the app has to ask who that is.
     for (const { jar } of [ada, cleo, bob])
       assert.ok(jar.delete('__Secure-neon-auth.local.session_data'))
@@ -198,17 +214,88 @@ test(
     })
     const file = join(lab.repo, LAB_COMPOSE_FILE)
     const composed = JSON.parse(readFileSync(file, 'utf8'))
+    const clients = `${lab.project}-clients`
+    t.after(() => docker(['rmi', '-f', clients]))
+    const folder = join(lab.home, '..', 'clients')
+    cpSync(join(ROOT, 'tests/fixtures/lab-neon-clients'), folder, { recursive: true })
+    writeFileSync(join(folder, 'Dockerfile'), CLIENTS_IMAGE.join('\n'))
+    await did('build', '-q', '-t', clients, folder)
+    rmSync(folder, { recursive: true })
+    composed.services.clients = { image: clients, init: true, command: ['sleep', 'infinity'] }
     composed.services.php = { image: PHP_IMAGE, init: true, command: ['sleep', 'infinity'] }
     writeFileSync(file, JSON.stringify(composed))
     const driver = await lab.boot()
     assert.equal(driver.kind, 'ready', JSON.stringify(driver, null, 1))
-    assert.equal(driver.credentialChecks.length, 2)
+    assert.equal(driver.credentialChecks.length, 3)
     const asDriver = ['exec', lab.container('web'), 'node', '--input-type=module', '-e', AS_DRIVER]
     assert.deepEqual(JSON.parse(await did(...asDriver)), {
       status: 200,
       rows: [['note of org-a'], ['note of org-b']],
       opened: true,
     })
+
+    const right = neonAddress(DB_PASSWORD)
+    const wrongLogin = neonAddress('not-the-password')
+    const plain = (address: string) => address.replace('?sslmode=require', '')
+    const ask = async (address: string) =>
+      JSON.parse(await did('exec', lab.container('clients'), 'node', 'ask.mjs', address))
+    const every = ['pg', 'postgres', 'drizzle-kit', 'prisma', 'neon', 'neon-pool']
+    for (const address of [right, plain(right)]) {
+      const said = await ask(address)
+      assert.deepEqual(said, Object.fromEntries(every.map(client => [client, 'worked'])))
+      // Each migration made its table anew, in this database.
+      const tables = "select string_agg(tablename, ' ' order by tablename) from pg_tables"
+      const made = `${tables} where tablename in ('by_kit', 'by_prisma')`
+      assert.equal(await lab.sql(made), 'by_kit by_prisma')
+      await lab.sql('drop schema if exists drizzle cascade')
+      await lab.sql('drop table by_kit, by_prisma, _prisma_migrations')
+    }
+    const refusals = async () =>
+      (await docker(['logs', lab.container('db')])).stderr.split('password authentication failed')
+        .length
+    for (const address of [wrongLogin, plain(wrongLogin)]) {
+      const before = await refusals()
+      const expected = Object.fromEntries(every.map(client => [client, 'wrong password']))
+      assert.deepEqual(await ask(address), {
+        ...expected,
+        // Only the log of the database tells why.
+        'drizzle-kit': 'failed, no reason given',
+      })
+      assert.ok((await refusals()) - before >= every.length)
+      assert.equal(await lab.sql("select to_regclass('by_kit') is null"), 't')
+    }
+    // The database's own container has `psql`, and the same name server as every other service.
+    const psql = (address: string) =>
+      docker(['exec', lab.container('db'), 'psql', address, '-tAc', 'select count(*) from notes'])
+    for (const address of [right, plain(right)]) assert.equal((await psql(address)).stdout, '2\n')
+    for (const address of [wrongLogin, plain(wrongLogin)])
+      assert.match((await psql(address)).stderr, /password authentication failed/)
+    // As the guide says of it.
+    assert.match((await psql(`${right}&channel_binding=require`)).stderr, /channel binding/)
+
+    const reach = `const [host, port] = process.argv.slice(1)
+      require('net').connect(port, host).on('connect', () => { console.log('open'); process.exit() })
+        .on('error', error => console.log(error.code))`
+    const opens = (host: string, port: number) =>
+      did('exec', lab.container('clients'), 'node', '-e', reach, host, String(port))
+    const neonHost = new URL(right).hostname
+    assert.equal(await opens(neonHost, 5432), 'open')
+    for (const port of [5431, 5433, 6432]) assert.equal(await opens(neonHost, port), 'ECONNREFUSED')
+    assert.equal(await opens(neonHost.replace('kovo-lab', 'other'), 5432), 'ENOTFOUND')
+    // This computer has an address on the gate's other network, and finds nothing there.
+    const networks = '{{json .NetworkSettings.Networks}}'
+    const gate = JSON.parse(await did('inspect', '-f', networks, lab.container('kovo-egress')))
+    const [, out] = Object.entries<any>(gate).find(([name]) => name.endsWith('kovo-egress-out'))!
+    const seen = await new Promise(done => {
+      const socket = connect(5432, out.IPAddress)
+      socket.on('connect', () => done('open')).on('error', (error: any) => done(error.code))
+      t.after(() => socket.destroy())
+    })
+    assert.equal(seen, 'ECONNREFUSED')
+    const serviceLog = await docker(['logs', lab.container('kovo-neon')])
+    for (const secret of [DB_PASSWORD, 'not-the-password'])
+      assert.ok(!(serviceLog.stdout + serviceLog.stderr).includes(secret))
+
     const php = (...args: string[]) => did('exec', lab.container('php'), 'php', ...args)
     const asked = ['https://api.us-east-1.aws.neon.tech/sql', `https://${PUBLIC_HOST}/`]
     const [byCurl, byStream, ...publicHost] = JSON.parse(await php('-r', AS_PHP, ...asked))

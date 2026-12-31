@@ -43,6 +43,7 @@ const south = { name: 'South', slug: 'south', members: [{ email: cleo.email, rol
 const given = changes => ({
   origin: `https://${HOST}`,
   listen: { host: '0.0.0.0', port: 443, certFile: '/tls/cert.pem', keyFile: '/tls/key.pem' },
+  postgresPort: 6432,
   database: {
     host: '127.0.0.1',
     port: 5432,

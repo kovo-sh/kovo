@@ -332,13 +332,13 @@ await kovo.probe(() => ${who}.fetch(docs + '/notices'))`
         effect: name === 'changes' ? 'write' : 'read',
       })
     }
-    // A query is a POST. It is recognized as a read of Ada's data, and yet the reviewer is told of a write.
+    // A query is a POST. All it did was disclose Ada's data, so the reviewer is told of a read.
     const query = await broken.row('Bob asks for them by runQuery', { script: QUERY, cites }, [
       'review',
       200,
     ])
     assert.match(query.brief?.caseFile ?? '', /contract: cross_tenant_read/)
-    assert.deepEqual(query.brief?.operation, { kind: 'decoded', effect: 'write' })
+    assert.deepEqual(query.brief?.operation, { kind: 'decoded', effect: 'read' })
     // A gap: where nothing in the app says that tasks are private, the host asks all the same. It takes no conviction without a line that
     // restricts them, so what is left is the reviewer's.
     const unsaid: Round = {

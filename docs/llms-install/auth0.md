@@ -49,6 +49,8 @@ no session, so a page that is loaded anew may ask for the sign-in again.
   for Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins": whose pages may read the tenant's answers. **The address of a callback
   counts by itself, as at Auth0, and needs no line.** Leave `webOrigins` out when only the app's own pages and those at a callback's
   address read. Else list every other address with scheme, host and port, and `/` for the app's own: `["/", "http://localhost:5173"]`.
+  An address of another service of the lab has the variable of that service for its host, as in
+  `http://${KOVO_HOST_ADMIN}:4000` for service `admin`: that fits every folder, and a boot refuses any other variable there.
   `management` is for a client whose server calls the Management API ("Users and roles through the Management API" below), and
   `loginUri` for one that people are invited to ("Organizations and invitations through the Management API").
 - `apis` are the APIs that check the token, by the `audience` they expect. `permissions` are the rights such an API knows.

@@ -30,8 +30,8 @@
 //            (`lab-ca-dir.mjs`; those variables can replace the system store, so listed real hosts keep working), and
 //            PHP_INI_SCAN_DIR on a folder whose one setting names the bundle to PHP's curl extension. Never a
 //            `<NAME>_FILE` variable: apps read those as Docker secrets. The app keeps calling https://api.stripe.com; nothing
-//            of a faked host
-//            leaves the lab.
+//            of a faked host leaves the lab. A port beside 443 that the host's service answers (`ports` of its entry) is the
+//            gate's too, on the lab networks alone, and leads to that service and nowhere else.
 //            delivery: compose copies `configs` into a container through the engine API (no host path has to be shared
 //            with the engine, which a VM engine may not do), but refuses to copy into a `read_only: true` service. So a
 //            one-shot `kovo-trust` service (writable, no network) gets the configs and copies them into Kovo-owned named
@@ -349,7 +349,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
   // `labComposeViolations` refuses these first; the gate is the only way out, so never write an override around one.
   const bypass = Object.keys(services(model)).filter(name => !labNetworkModeAllowed(services(model), services(model)[name]?.network_mode))
   if (bypass.length > 0) throw new Error(`lab service(s) ${bypass.sort().join(', ')} use a network_mode outside the sealed lab networks`)
-  /** @type {{ listen: number, host: string, port: number }[]} */
+  /** @type {{ listen: number, address: string | null, host: string, port: number }[]} */
   const relays = []
   /** @type {object[]} */
   const ports = []
@@ -373,7 +373,7 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       const target = Number(port?.target)
       if ((port?.protocol ?? 'tcp') !== 'tcp' || !Number.isInteger(target)) continue
       const listen = RELAY_BASE_PORT + relays.length
-      relays.push({ listen, host: name, port: target })
+      relays.push({ listen, address: null, host: name, port: target })
       const published = port?.published ? { published: String(port.published) } : {}
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
@@ -388,6 +388,10 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
     if (leaves.some(l => l.composeService === name)) mountTrust(own, name, leaves)
   }
   const addresses = labNetworks.map(key => nets[key].gate)
+  // A faked host resolves to the gate, so what its service answers beside HTTPS has to be there too: for the lab's containers alone, so
+  // not on the ordinary network, where this computer has an address.
+  for (const { name, ports } of signInContainers().filter(({ name }) => added.includes(name)))
+    for (const port of ports) relays.push(...addresses.map(address => ({ listen: port, address, host: name, port })))
   const fakes = (transparent.kind === 'on' ? transparent.routes : []).map(r => ({
     name: r.host,
     host: r.composeService,
