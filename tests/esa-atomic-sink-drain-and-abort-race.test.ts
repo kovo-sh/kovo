@@ -462,6 +462,7 @@ async function poolHarness(t: TestContext, open: SwarmWorkspaceProvision['open']
       area: 'area',
       brief: 'verify',
       lead: UNANCHORED_LEAD,
+      duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()

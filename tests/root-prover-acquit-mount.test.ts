@@ -28,6 +28,7 @@ import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { discoveredRoutes } from './helpers/route-coverage.ts'
 import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factory.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app-a.test'
 const ORIGIN = toCanonicalOrigin(TARGET)!
@@ -74,7 +75,7 @@ async function runEngine(o: {
     runId: o.runId,
     target: TARGET,
     ...(o.kernel ? { kernel: o.kernel } : {}),
-    llm: {
+    llm: endsByTask({
       ...{ model: 'fixture', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
       complete: async req => {
         const { id, turn } = req.conversation!
@@ -91,7 +92,7 @@ async function runEngine(o: {
         const step = (child ? o.child : o.root)?.[turn]
         return step ? step() : child ? reply() : reply(FINISH)
       },
-    },
+    }),
   })
   await codingSwarmEngine.run(rt, {
     target: TARGET,

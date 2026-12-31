@@ -10,7 +10,10 @@ import {
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
 } from './coding-swarm/coordinator-tool-surface.ts'
-import { CODING_SWARM_BASH_PI_TOOL } from './coding-swarm/tool-surface.ts'
+import {
+  CODING_SWARM_BASH_PI_TOOL,
+  CODING_SWARM_END_TASK_PI_TOOL,
+} from './coding-swarm/tool-surface.ts'
 import type { Option7TurnRequest } from './engine-contracts.ts'
 import { bumpTraceCounter, type V9TurnDriverDeps } from './live-turn-driver-deps.ts'
 
@@ -24,11 +27,12 @@ export function isOneShotPlannerRequest(
 /**
  * Provider tool schemas the live driver can offer: the coding swarm's `CODING_SWARM_TOOLS` surface plus every Coordinator
  * tool (`COORDINATOR_SWARM_TOOLS`), in provider shape. A turn is offered only the schemas it names, so worker sessions
- * (`bash`) keep a byte-identical tool list. `scripts/check-seam-reachability.ts` fails any element outside both lists
+ * (`bash`, `end_task`) keep a byte-identical tool list. `scripts/check-seam-reachability.ts` fails any element outside both lists
  * and any Coordinator schema missing here (`stripped_coordinator_tool`).
  */
 export const OPTION7_PI_TOOLS: readonly Tool[] = [
   CODING_SWARM_BASH_PI_TOOL,
+  CODING_SWARM_END_TASK_PI_TOOL,
   SPAWN_WORKER_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,

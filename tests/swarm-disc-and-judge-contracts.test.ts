@@ -286,6 +286,7 @@ describe('worker sessions', () => {
     await withContractScope(scope, async () => {
       pool.launch({
         ...{ workerId: 'w1', area: 'src', brief: 'b', lead },
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
       })
       await pool.drain()

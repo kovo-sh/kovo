@@ -86,7 +86,7 @@ describe('D1–D7 lead pipeline', () => {
       board,
       workerId: 'w2',
       area: 'src/web',
-      role: { kind: 'subworker', brief: 'verify' },
+      role: { kind: 'subworker', duty: 'prover', brief: 'verify' },
       plane: hostOnlyPlaneOf(tmpdir()),
       ledger: { sourceRoutes: new SourceRouteSink() },
     })

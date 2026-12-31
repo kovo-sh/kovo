@@ -18,8 +18,10 @@ import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { proofRegistryContractOf } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ORACLES = [
@@ -51,7 +53,7 @@ function postedLead(oracle: string | null) {
 
 test('the brief template and the lead line name the oracle as a command the host accepts, at zero requests', () => {
   const template = '`kovo-run --oracle <id> --dry-run`'
-  assert.ok(AREA_WORKER_LINE.includes(template))
+  assert.ok(PROVER_LINE.includes(template))
   for (const oracle of ORACLES) {
     const line = renderSwarmBoardEvent(postedLead(oracle))
     assert.match(line, new RegExp(`^#1 lead .*\\b${oracle}\\b`))
@@ -80,7 +82,7 @@ test('the Root and area worker briefs point at the lead oracle instead of denyin
   assert.doesNotMatch(rootBrief, /no flag/)
   assert.match(rootBrief, /`kovo-run --oracle <id> --dry-run`/)
   assert.match(
-    AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,')),
+    PROVER_LINE.slice(PROVER_LINE.indexOf('Step B,')),
     /`kovo-run --oracle <id>` when the lead names an oracle/,
   )
 })
@@ -88,7 +90,11 @@ test('the Root and area worker briefs point at the lead oracle instead of denyin
 test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the oracle rides messages[2]', () => {
   const posted = postedLead('browser_cswsh')
   const messagesOf = (lead: typeof posted | null): readonly string[] => {
-    const brief = focusedWorkerBrief({ attempt: null, lead, packet: null }, null, 'B')
+    const brief = focusedWorkerBrief(
+      { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null },
+      null,
+      'B',
+    )
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],
@@ -98,7 +104,7 @@ test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the
         telemetry: { recordCounter: () => {} },
       },
       `${ORIGIN}/`,
-      sessionKindOf({ kind: 'subworker', brief }),
+      sessionKindOf({ kind: 'subworker', duty: 'prover', brief }),
     )
     return [system, 'shared plane facts', brief]
   }

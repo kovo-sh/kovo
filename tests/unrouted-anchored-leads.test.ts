@@ -71,7 +71,7 @@ async function harness(t: TestContext) {
   sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
-    const role = { kind: 'subworker', brief: 'verify leads' } as const
+    const role = { kind: 'subworker', duty: 'prover', brief: 'verify leads' } as const
     const emitter =
       emitters.get(workerId) ??
       new SourceLeadEmitter({

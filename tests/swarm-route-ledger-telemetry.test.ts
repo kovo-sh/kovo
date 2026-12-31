@@ -38,6 +38,7 @@ import {
   createSwarmRunLedger,
   type SwarmLlmPort,
   type SwarmLlmRequest,
+  type SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { chaosRuntime } from './helpers/engine-chaos-harness.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -242,7 +243,7 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
+    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null, 'black_box')
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]
@@ -255,31 +256,41 @@ describe('(e) browser coverage leads', () => {
   })
 })
 
-/** The external provider: one scripted prose reply per served turn. */
-function scripted(reply: (req: SwarmLlmRequest) => string): SwarmLlmPort {
+/** The external provider: one scripted reply per served turn, prose or an `end_task` report. */
+type Reply = Pick<SwarmLlmResponse, 'text' | 'toolCalls' | 'finishReason'>
+const says = (text: string): Reply => ({ text, toolCalls: [], finishReason: 'stop' })
+const ends = (summary: string): Reply => ({
+  text: '',
+  toolCalls: [
+    {
+      ...{ id: 'end', type: 'function' },
+      function: { name: 'end_task', arguments: JSON.stringify({ summary }) },
+    },
+  ],
+  finishReason: 'tool_calls',
+})
+function scripted(reply: (req: SwarmLlmRequest) => Reply): SwarmLlmPort {
   return {
     model: 'fixture',
     contextWindow: 200_000,
     calls: () => 0,
     spendUsd: () => 0,
     complete: async req => ({
-      text: reply(req),
-      toolCalls: [],
-      finishReason: 'stop',
+      ...reply(req),
       model: 'fixture',
       usage: { inputTokens: 100, cachedInputTokens: 0, outputTokens: 10, costUsd: 0 },
     }),
   }
 }
 
-describe('(f) a child re-reads the board before it exits', () => {
+describe('(f) a child that only talks reads the board on its next turn', () => {
   async function runChild(duringFirstReply: (board: SwarmBoard) => void) {
     const board = new SwarmBoard(() => {})
     const transcripts: string[] = []
     const llm = scripted(req => {
       transcripts.push(req.messages.map(m => m.content ?? '').join('\n'))
       if (transcripts.length === 1) duringFirstReply(board)
-      return `reply ${transcripts.length}`
+      return transcripts.length === 1 ? says('reply 1') : ends('reply 2')
     })
     const { rt } = chaosRuntime({
       runId: 'link3-child',
@@ -311,6 +322,7 @@ describe('(f) a child re-reads the board before it exits', () => {
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     pool.launch({
       ...{ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD },
+      duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()
@@ -320,22 +332,24 @@ describe('(f) a child re-reads the board before it exits', () => {
     return { transcripts, report: reports[0] }
   }
 
-  test('a lead that landed during the last reply gets one more turn', async () => {
+  test('a lead that landed during its prose is in front of it before it ends', async () => {
     const { transcripts, report } = await runChild(board =>
       board.postLead('w9', 'src/api', 'owner check skipped on PATCH', { kind: 'model_authored' }),
     )
     assert.equal(transcripts.length, 2)
     assert.match(transcripts[1]!, /Board update .*\n.*owner check skipped on PATCH/)
-    assert.equal(report?.summary, 'reply 1\n\nreply 2')
+    assert.equal(report?.summary, 'reply 2')
   })
 
-  test('a sibling lifecycle event or a Root-only note adds no turn past the one text-only warning', async () => {
+  test('a sibling lifecycle event is shown to it and a Root-only note is not', async () => {
     const { transcripts, report } = await runChild(board => {
       board.recordWorkerLifecycle('w9', { phase: 'spawned', area: 'src/api' })
       board.postNote('w9', 'plain note')
     })
     assert.equal(transcripts.length, 2)
-    assert.match(transcripts[1]!, /your next text-only reply ends this session/)
+    assert.match(transcripts[1]!, /The session stays open until end_task\./)
+    assert.match(transcripts[1]!, /Board update .*\n#\d+ w9 spawned on src\/api/)
+    assert.doesNotMatch(transcripts[1]!, /plain note/)
     assert.equal(report?.status, 'finished')
   })
 })

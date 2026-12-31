@@ -34,9 +34,11 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -51,7 +53,7 @@ const tempDir = (tag: string): string => {
 
 /** Every Turn-0 fan-out / lens / lane-split cue the cutover deleted. */
 // Unconditional host-style fan-out cues. The model-decided, condition-gated spawn opening (multiple disjoint areas
-// AND idle_worker_slots > 0) is asserted separately below: the model still decides, the host schedules nothing.
+// with source mounted) is asserted separately below: the model still decides, the host schedules nothing.
 const SCHEDULING_CUES = [
   /fan (them|it) out/i,
   /balance the first spawn_worker lanes/,
@@ -88,7 +90,7 @@ describe('(a) Turn-0 inline raw host facts, zero blind fan-out', () => {
     assert.doesNotMatch(head, /spawn_worker sub-workers/)
     assert.equal(brief.includes('Action for this turn:'), false)
     assert.match(SESSION_OPENING_TAIL.root, /multiple disjoint areas/)
-    assert.match(SESSION_OPENING_TAIL.root, /idle_worker_slots > 0/)
+    assert.match(SESSION_OPENING_TAIL.root, /within the remaining budget/)
     assert.match(SESSION_OPENING_TAIL.root, /one disjoint area each/)
     assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/)
   })
@@ -139,19 +141,25 @@ function orchestrator() {
 }
 
 describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
-  it('the schema offers no lens and no mode: every spawned worker is an area worker', () => {
+  it('the schema offers no lens and no mode: only the duty of the worker', () => {
     const params = SPAWN_WORKER_PI_TOOL.parameters as {
       properties: Record<string, unknown>
       required: string[]
     }
-    assert.deepEqual(Object.keys(params.properties).sort(), ['area', 'attempt', 'brief', 'lead'])
+    assert.deepEqual(Object.keys(params.properties).sort(), [
+      'area',
+      'attempt',
+      'brief',
+      'duty',
+      'lead',
+    ])
     assert.deepEqual(params.required, ['area', 'brief'])
     const text = JSON.stringify(SPAWN_WORKER_PI_TOOL)
-    for (const token of ['lens', 'audit', 'mode=', 'cross_tenant', 'browser_client'])
+    for (const token of ['lens', 'mode=', 'cross_tenant', 'browser_client'])
       assert.equal(text.includes(token), false, token)
     assert.match(
       SPAWN_WORKER_PI_TOOL.description,
-      /^Launch one parallel area worker on an independent area while you investigate another/,
+      /^Launch one parallel sub-worker while you investigate something else/,
     )
   })
 
@@ -164,7 +172,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area, s.brief]),
-      [['w1', 'src/api', `${AREA_WORKER_LINE}\ncheck owners`]],
+      [['w1', 'src/api', `${PROVER_LINE}\ncheck owners`]],
     )
     board.dispose()
   })

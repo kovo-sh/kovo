@@ -34,6 +34,7 @@ import {
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const roots: string[] = []
@@ -88,7 +89,7 @@ describe('raw Law-3 live worker facts', () => {
     const count = (n: string, d = 1) => void counters.set(n, (counters.get(n) ?? 0) + d)
     let release = (): void => {}
     const gate = new Promise<void>(r => (release = r))
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => 0,
@@ -106,7 +107,7 @@ describe('raw Law-3 live worker facts', () => {
         await gate
         return reply('worker done')
       },
-    }
+    })
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       runId: 'run-c46-s4a',
@@ -201,6 +202,7 @@ describe('raw Law-3 live worker facts', () => {
       area: 'items',
       brief: 'brief',
       lead: UNANCHORED_LEAD,
+      duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
     })
     // Let the worker run its explore + prove turns and block on the gate (still active).

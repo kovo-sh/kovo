@@ -264,6 +264,7 @@ function root(
   if (!seen.includes('spawned w1 '))
     return toolReply('spawn-worker', 'spawn_worker', {
       area: 'server.js',
+      duty: 'prover',
       brief:
         'Sweep the handlers of server.js, post each suspected flaw as a routed lead and prove it.',
     })
@@ -382,7 +383,12 @@ function castOf(family: Family) {
     outputs.proved = proved
     const turns = family.proofTurns?.() ?? [bashReply('prove', 'kovo-run', family.prove)]
     // A `proofTurns` script that ran out says nothing: the host sees an empty model reply.
-    return turns[proved.length] ?? textReply('report', family.proofTurns ? '' : 'lead settled')
+    return (
+      turns[proved.length] ??
+      (family.proofTurns
+        ? textReply('report', '')
+        : toolReply('report', 'end_task', { summary: 'lead settled' }))
+    )
   }
   return { plan, outputs }
 }

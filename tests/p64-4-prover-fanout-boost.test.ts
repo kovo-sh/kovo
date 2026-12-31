@@ -158,8 +158,11 @@ describe('Root prove fan-out onto unproved served routes', () => {
   }
 
   it('names the open rows and how a session takes one, with no worker count and no gate', () => {
-    for (const mode of modes) {
-      const line = lineOf(mode)
+    const [whitebox, blackbox] = modes
+    // With source mounted the open rows are the auditors' leads: no line sends a worker to the operation rows.
+    assert.ok(!briefOf(whitebox).some(line => line.includes('kovo-board open')))
+    {
+      const line = lineOf(blackbox)
       assert.match(line, /kovo-board open lists every row nobody else holds/)
       assert.match(
         line,
@@ -211,9 +214,9 @@ describe('Root prove fan-out onto unproved served routes', () => {
         telemetry: { recordCounter: () => {} },
       },
       `${TARGET}/`,
-      'child_verify',
+      'child_prover',
     )
-    for (const text of [child, SESSION_OPENING_TAIL.child_verify])
+    for (const text of [child, SESSION_OPENING_TAIL.child_prover])
       assert.doesNotMatch(text, /^Open work: |idle_worker_slots/m)
   })
 })

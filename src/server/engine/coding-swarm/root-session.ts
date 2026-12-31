@@ -5,11 +5,13 @@
  * the loop itself stays one code path:
  *
  *   - tools: the Root's list is `bash` + the run-constant Root control tools (`spawn_worker` stays offered even when
- *     `max_children === 0`: KV-prefix invariance); a child gets exactly `[bash]`;
+ *     `max_children === 0`: KV-prefix invariance); a child gets exactly
+ *     `[bash, end_task]`, whatever its duty;
  *   - board delivery: the Root reads every foreign board event no other channel already gives it (`isRootDelta`:
  *     every lead as it is posted, never a worker's lifecycle); a child reads its O(N) scoped view
  *     (`SwarmBoard.readScopedDeltaFor`: confirmations, notes addressed to it, overlapping-area lifecycle), counted as
- *     `coding_swarm.board.scoped_delivery`;
+ *     `coding_swarm.board.scoped_delivery`, and an auditor of that view only what bears on reading source
+ *     (`isAuditorDelta`);
  *   - control dispatch: Root control calls go to the run's `RootOrchestrator`; `spawn_worker` / `message_worker` /
  *     `stop_worker` are concurrent (several spawns in one turn fan out together), `finish_scan`
  *     stays an ordered barrier; an accepted `finish_scan` ends the Root session (in-flight sub-workers are drained by the engine);
@@ -20,8 +22,8 @@
  *   - worker events: settled reports and silent workers are pushed as one `user` message with the run's frontier
  *     lists (`renderWorkerEvents`);
  *   - narration: a tool-less Root reply is NEVER terminal (`afterReply`): it yields to running workers (the session parks
- *     until one has something for it), else one `[host notice]` fact line is appended; a child's first prose-only reply
- *     is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
+ *     until one has something for it), else one `[host notice]` fact line is appended; nor is a child's, whose session
+ *     ends only by `end_task`;
  *   - host facts: every Root `[host progress]` line carries the raw `active_children` / `max_children` /
  *     `proves_run` facts (`coding_swarm.root.host_facts_injected`).
  */
@@ -48,11 +50,14 @@ import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
 import {
-  CODING_SWARM_TOOLS,
+  BASH_TOOL,
+  CODING_SWARM_CHILD_TOOLS,
   codingSwarmCallScheduling,
+  END_TASK_TOOL,
   type CodingSwarmToolOutput,
   type ToolCallScheduling,
 } from './tool-surface.ts'
+import { dutyRefusal, type DutyCall, type SubWorkerDuty } from './worker-mode.ts'
 
 /** What one session is: the run's Root (control tools + direct work) or a Root-spawned sub-worker. */
 export type SwarmSessionRole =
@@ -64,6 +69,7 @@ export type SwarmSessionRole =
     }
   | {
       readonly kind: 'subworker'
+      readonly duty: SubWorkerDuty
       /** The full, untruncated Root brief (`renderRootWorkerBrief`), closing its opening facts. */
       readonly brief: string
     }
@@ -82,7 +88,7 @@ const toToolDef = (t: Tool): SwarmLlmToolDef => ({
 
 /** Run-constant Root tool list: `bash` + every Root control schema (all registered in `OPTION7_PI_TOOLS`). */
 export const ROOT_SESSION_TOOLS: readonly SwarmLlmToolDef[] = Object.freeze([
-  ...CODING_SWARM_TOOLS,
+  BASH_TOOL,
   ...COORDINATOR_SWARM_TOOLS.map(toToolDef),
 ])
 
@@ -97,7 +103,7 @@ export function sessionTools(role: SwarmSessionRole): readonly SwarmLlmToolDef[]
     case 'root':
       return ROOT_SESSION_TOOLS
     case 'subworker':
-      return CODING_SWARM_TOOLS
+      return CODING_SWARM_CHILD_TOOLS
     default:
       return assertNever(role, 'SwarmSessionRole')
   }
@@ -138,6 +144,22 @@ function isRootDelta(e: SwarmBoardEvent): boolean {
   }
 }
 
+/**
+ * Whether a scoped board event reaches an auditor: other leads, facts and messages tell it what to read or not to post
+ * again; who proves what, and which worker stopped, does not.
+ */
+function isAuditorDelta(e: SwarmBoardEvent): boolean {
+  switch (e.kind) {
+    case 'confirmed':
+    case 'lifecycle':
+      return false
+    case 'note':
+      return true
+    default:
+      return assertNever(e, 'SwarmBoardEvent')
+  }
+}
+
 const foreignEventsOf = ({ board, workerId }: BoardReader, cursor: number): SwarmBoardDelta => {
   const delta = board.readDeltaSince(cursor)
   return { cursor: delta.cursor, events: delta.events.filter(e => e.workerId !== workerId) }
@@ -158,6 +180,41 @@ export function openingBoardEvents(s: BoardReader, counter: SwarmCounter): Swarm
   }
 }
 
+function readsBoardEvent(duty: SubWorkerDuty, e: SwarmBoardEvent): boolean {
+  switch (duty) {
+    case 'auditor':
+      return isAuditorDelta(e)
+    case 'prover':
+      return true
+    default:
+      return assertNever(duty, 'SubWorkerDuty')
+  }
+}
+
+/** Whether the session is told what other workers' requests drew on the routes of its leads: an auditor settles none. */
+export function followsWireAnswers(role: SwarmSessionRole): boolean {
+  switch (role.kind) {
+    case 'root':
+      return true
+    case 'subworker':
+      return role.duty === 'prover'
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
+/** The refusal of a builtin call outside the session's duty (`null`: it is served; the Root has every one). */
+export function roleRefusal(role: SwarmSessionRole, call: DutyCall): string | null {
+  switch (role.kind) {
+    case 'root':
+      return null
+    case 'subworker':
+      return dutyRefusal(role.duty, call)
+    default:
+      return assertNever(role, 'SwarmSessionRole')
+  }
+}
+
 /**
  * Board events after `cursor` the running session has not seen: the Root reads another session's by `isRootDelta`; a
  * child reads its scoped view (each delivered event counted). The returned cursor is always the board head.
@@ -174,9 +231,10 @@ export function unseenBoardEvents(
       return { cursor: delta.cursor, events: delta.events.filter(isRootDelta) }
     }
     case 'subworker': {
-      const delta = board.readScopedDeltaFor(workerId, cursor)
-      if (delta.events.length > 0) counter('board.scoped_delivery', delta.events.length)
-      return delta
+      const scoped = board.readScopedDeltaFor(workerId, cursor)
+      const events = scoped.events.filter(e => readsBoardEvent(role.duty, e))
+      if (events.length > 0) counter('board.scoped_delivery', events.length)
+      return { cursor: scoped.cursor, events }
     }
     default:
       return assertNever(role, 'SwarmSessionRole')
@@ -293,13 +351,30 @@ export function roleProgressFacts(
   }
 }
 
-/** The fact line a tool-less reply appends (the session keeps looping); `null` = a child's reply (warned once, then final). */
-export function narrationNotice(role: SwarmSessionRole): string | null {
+/** What a sub-worker's narration is answered with; a prover reads how many leads still wait for one. */
+function childNarrationNotice(duty: SubWorkerDuty, board: SwarmBoard): string {
+  const notice =
+    '[host notice] No tool called (narration only). The session stays open until ' +
+    `${END_TASK_TOOL.function.name}.`
+  switch (duty) {
+    case 'auditor':
+      return notice
+    case 'prover': {
+      const open = board.leads.openRows().length
+      return open > 0 ? `${notice}\nopen_leads=${open}` : notice
+    }
+    default:
+      return assertNever(duty, 'SubWorkerDuty')
+  }
+}
+
+/** The fact line a tool-less reply appends; the session keeps looping. */
+export function narrationNotice(role: SwarmSessionRole, board: SwarmBoard): string {
   switch (role.kind) {
     case 'root':
-      return role.orchestrator.narrationOnly().notice
+      return `${role.orchestrator.narrationOnly().notice} The scan stays open until finish_scan.`
     case 'subworker':
-      return null
+      return childNarrationNotice(role.duty, board)
     default:
       return assertNever(role, 'SwarmSessionRole')
   }
@@ -319,24 +394,20 @@ export function workerEventsOf(role: SwarmSessionRole): RootEventsPort | null {
 
 /** What a session does after a prose-only reply. */
 export type AfterReply =
-  /** A child's: warned once, then final. */
-  | { readonly kind: 'may_end' }
   /** Workers owe the Root something: the next boundary pushes what has settled, or parks until something does. */
   | { readonly kind: 'await_workers' }
-  /** Nothing is running or unread: say that the scan is still open. */
+  /** Nothing is running or unread: say that the session is still open. */
   | { readonly kind: 'notice'; readonly text: string }
 
-export function afterReply(role: SwarmSessionRole): AfterReply {
+/** A prose-only reply never ends a session: the Root's scan ends by `finish_scan`, a child's work by `end_task`. */
+export function afterReply(role: SwarmSessionRole, board: SwarmBoard): AfterReply {
   const events = workerEventsOf(role)
   if (events?.hasUncollectedEvents()) return { kind: 'await_workers' }
   if (role.kind === 'root' && events?.hasActiveChildren()) {
     role.orchestrator.yieldToWorkers()
     return { kind: 'await_workers' }
   }
-  const notice = narrationNotice(role)
-  return notice === null
-    ? { kind: 'may_end' }
-    : { kind: 'notice', text: `${notice} The scan stays open until finish_scan.` }
+  return { kind: 'notice', text: narrationNotice(role, board) }
 }
 
 /** Park a Root whose last turn yielded to its workers until they have something for it (`$0`: no model call). */

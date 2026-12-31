@@ -35,6 +35,7 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -105,7 +106,7 @@ function start(w: World) {
   const transcript: RuntimeTranscriptTurn[] = []
   const rootTurnsBegun: number[] = []
   const agentOf = (id: string): string => id.split('.')[0]!
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => served.length,
@@ -125,7 +126,7 @@ function start(w: World) {
       })
       return Promise.race([script(n, req), stopped])
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     ...(w.runtime ? { hostRuntime: w.runtime } : {}),

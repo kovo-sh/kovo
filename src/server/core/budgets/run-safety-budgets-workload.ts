@@ -116,6 +116,38 @@ export const RUN_WORKER_CONCURRENCY_ENV_KEYS = {
   workerConcurrency: TARGET_LOAD_ENV_KEYS.workerConcurrency,
 } as const
 
+// ---- Source Auditors: admitted apart from the memory-bound provers ----
+
+/**
+ * Source Auditors only read `/repos` and post leads: they send nothing and hold no lab copy, so their count is a
+ * provider-concurrency bound of its own and never takes a prover's container slot.
+ */
+// kovo-cap: physical:SWARM_MAX_CONCURRENT_AUDITORS (parallel provider streams of read-only sessions; operator-set)
+const SWARM_MAX_CONCURRENT_AUDITORS = 16
+
+const MAX_CONCURRENT_AUDITORS_ENV_KEY = 'KOVO_MAX_CONCURRENT_AUDITORS'
+
+export interface MaxConcurrentAuditorsInput {
+  readonly explicit?: number
+  readonly env?: Readonly<Record<string, string | undefined>>
+}
+
+/**
+ * Source Auditors that may run at once: explicit option > positive integer `KOVO_MAX_CONCURRENT_AUDITORS` >
+ * `SWARM_MAX_CONCURRENT_AUDITORS`, clamped to the run's worker hard ceiling.
+ */
+export function resolveMaxConcurrentAuditors(input: MaxConcurrentAuditorsInput = {}): number {
+  const { explicit } = input
+  const requested =
+    explicit !== undefined && Number.isFinite(explicit) && explicit > 0
+      ? explicit
+      : parseBoundedBudgetEnv(MAX_CONCURRENT_AUDITORS_ENV_KEY, input.env ?? defaultRuntimeEnv().env)
+  return clampBoundedInt(
+    requested ?? SWARM_MAX_CONCURRENT_AUDITORS,
+    RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency,
+  )
+}
+
 // ---- Pre-investigator request share (Phase-0 live recon + the $0-LLM matrix sweep / baseline seeder) ----
 
 /**

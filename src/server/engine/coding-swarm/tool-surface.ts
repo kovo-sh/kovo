@@ -1,5 +1,5 @@
 /**
- * The coding swarm's ONE model-facing tool surface (C38 W3): the static provider schema list `CODING_SWARM_TOOLS` and
+ * The coding swarm's ONE model-facing session tool surface (C38 W3): the static provider schemas `CODING_SWARM_TOOLS` and
  * its exhaustive dispatcher `dispatchCodingSwarmToolCall`, plus the host builtin table `dispatchCodingSwarmBuiltin`
  * every `bash` command routes through. `scripts/check-seam-reachability.ts` reads these three declarations statically:
  * every offered tool is dispatched, every dispatched tool is offered, and every host builtin (the `kovo-run --prove`
@@ -150,6 +150,12 @@ export interface CodingSwarmToolHandlers {
   counter(name: string): void
 }
 
+/** The handlers of a swarm session's own tool calls: the host builtins and shell, and how the session ends. */
+export interface CodingSwarmSessionHandlers extends CodingSwarmToolHandlers {
+  /** `end_task`: a sub-worker's one way to finish; `summary` is its report to the Root. */
+  endTask(summary: string): CodingSwarmToolOutput
+}
+
 /**
  * What a workspace relay serves in-container builtins with: `run` answers one call with the handlers it is given, and
  * its own promise is returned.
@@ -164,7 +170,7 @@ export interface RelayedToolHandlers {
 /** The `command` parameter both `bash` surfaces (worker and attorney) share verbatim. */
 const BASH_COMMAND_PARAM = { type: 'string', description: 'The command line.' } as const
 
-const BASH_TOOL: SwarmLlmToolDef = {
+export const BASH_TOOL: SwarmLlmToolDef = {
   type: 'function',
   function: {
     name: 'bash',
@@ -174,6 +180,7 @@ const BASH_TOOL: SwarmLlmToolDef = {
       'Several bash calls in one turn run concurrently; results return in call order. A kovo-run proof call ' +
         '(a kovo.probe script, --oracle) or a compound command invoking a host builtin runs alone, in call order.',
       'Host builtins:',
+      '  kovo-run (Root and provers only; live kovo.* scripts; --prove is its proof mode):',
       `  kovo-run ${renderKovoRunArgs()} <<'EOF' ... EOF   run a kovo.* script:`,
       '    a script calling kovo.probe(...) is a verdict (two kernel-settled rounds; the host picks the oracle: no',
       '    flag); any other script explores once (never settles; output tagged [r<N>]). --oracle <o> names one',
@@ -212,12 +219,44 @@ const BASH_TOOL: SwarmLlmToolDef = {
 
 /**
  * The same `bash` schema in the provider (pi-ai `Tool`) shape the run's live turn driver offers: registered once in
- * `OPTION7_PI_TOOLS` so a coding-swarm turn served through the seam LLM port sees exactly `CODING_SWARM_TOOLS`.
+ * `OPTION7_PI_TOOLS` so a coding-swarm turn served through the seam LLM port sees exactly its session's schemas.
  */
 export const CODING_SWARM_BASH_PI_TOOL: Tool = {
   name: BASH_TOOL.function.name,
   description: BASH_TOOL.function.description,
   parameters: BASH_TOOL.function.parameters,
+}
+
+const END_TASK_SUMMARY_PARAM = {
+  type: 'string',
+  description:
+    'What you covered, each lead by its #N with its outcome, and what is still open or unread.',
+} as const
+
+/** `end_task`: how every sub-worker finishes. Accepted on its first call; the Root ends the scan with `finish_scan`. */
+export const END_TASK_TOOL: SwarmLlmToolDef = {
+  type: 'function',
+  function: {
+    name: 'end_task',
+    description:
+      'End your session and hand your report to the Root. Accepted at once. It is the only way your session finishes: ' +
+      'a text-only reply keeps it open.',
+    parameters: {
+      type: 'object',
+      properties: {
+        summary: END_TASK_SUMMARY_PARAM,
+      },
+      required: ['summary'],
+      additionalProperties: false,
+    },
+  },
+}
+
+/** `end_task` in the provider (pi-ai `Tool`) shape, registered once in `OPTION7_PI_TOOLS`. */
+export const CODING_SWARM_END_TASK_PI_TOOL: Tool = {
+  name: END_TASK_TOOL.function.name,
+  description: END_TASK_TOOL.function.description,
+  parameters: END_TASK_TOOL.function.parameters,
 }
 
 /**
@@ -258,20 +297,49 @@ export function attorneyBashPiToolOf(def: SwarmLlmToolDef): Tool {
   }
 }
 
-/** Provider tool schemas offered on every worker turn (a static list so the seam guard resolves every name). */
-export const CODING_SWARM_TOOLS: readonly SwarmLlmToolDef[] = [BASH_TOOL]
+/** Every session tool `dispatchCodingSwarmToolCall` serves (a static list so the seam guard resolves every name). */
+export const CODING_SWARM_TOOLS: readonly SwarmLlmToolDef[] = [BASH_TOOL, END_TASK_TOOL]
+
+/** The tools of a sub-worker, whatever its duty. */
+export const CODING_SWARM_CHILD_TOOLS: readonly SwarmLlmToolDef[] = CODING_SWARM_TOOLS
 
 /** Dispatch one model tool call; every name in `CODING_SWARM_TOOLS` has exactly one case. */
 export async function dispatchCodingSwarmToolCall(
   call: SwarmLlmToolCall,
-  h: CodingSwarmToolHandlers,
+  h: CodingSwarmSessionHandlers,
 ): Promise<CodingSwarmToolOutput> {
   switch (call.function.name) {
     case 'bash':
       return dispatchBash(call.function.arguments, h, { kind: 'tool_call', toolCallId: call.id })
+    case 'end_task': {
+      const summary = endTaskSummaryOf(call.function.arguments)
+      if (summary !== null) return h.endTask(summary)
+      h.counter('tool.malformed_args')
+      return usageError('end_task: arguments must be a JSON object with a string "summary"')
+    }
     default:
-      return usageError(`unknown tool '${call.function.name}'; the only tool is bash`)
+      return usageError(
+        `unknown tool '${call.function.name}'; the only tools are bash and end_task`,
+      )
   }
+}
+
+/** The report a turn hands over by `end_task`, its other calls aside (`null`: none). */
+export function endTaskReportOf(calls: readonly SwarmLlmToolCall[]): string | null {
+  const call = calls.find(c => c.function.name === END_TASK_TOOL.function.name)
+  return call === undefined ? null : endTaskSummaryOf(call.function.arguments)
+}
+
+/** The `summary` of one `end_task` call; `null`: malformed arguments. */
+function endTaskSummaryOf(rawArgs: string): string | null {
+  let args: unknown
+  try {
+    args = JSON.parse(rawArgs)
+  } catch {
+    return null
+  }
+  if (typeof args !== 'object' || args === null || !('summary' in args)) return null
+  return typeof args.summary === 'string' ? args.summary : null
 }
 
 async function dispatchBash(
@@ -348,11 +416,13 @@ function readBashArgs(rawArgs: string): BashArgs {
  * shared `last-run.out` file a sibling would overwrite). Every relay parse invokes a stateful builtin: every `kovo-run`
  * (help included) stages `last-run.out` and `kovo-board` writes the board, so no relay call is safely concurrent. A
  * compound command with no visible builtin is a `shell` parse and already `concurrent`. Every other call — including a
- * malformed one, which settles as a usage error without side effects — is `concurrent`.
+ * malformed one, which settles as a usage error without side effects — is `concurrent`. `end_task` is `ordered`: every
+ * earlier call of its turn settles first, and it ends the session before any later one.
  */
 export type ToolCallScheduling = 'concurrent' | 'ordered'
 
 export function codingSwarmCallScheduling(call: SwarmLlmToolCall): ToolCallScheduling {
+  if (call.function.name === END_TASK_TOOL.function.name) return 'ordered'
   if (call.function.name !== 'bash') return 'concurrent'
   const a = readBashArgs(call.function.arguments)
   if (typeof a === 'string') return 'concurrent' // dispatch settles it as a usage error (exit 2)

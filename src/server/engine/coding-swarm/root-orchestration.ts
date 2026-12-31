@@ -3,10 +3,11 @@
  * ONE `SwarmBoard`, consumed by the Root session of the worker loop (`worker-loop.ts` via `root-session.ts`, W1-S4).
  * Host-owned facts only; the Root (an LLM) owns every decision about what to spawn, message, or finish.
  *
- *   - `spawn_worker({ area, brief, lead?, attempt? })` (optional: the Root spawns only on its own judgment): an area
- *     worker with the full Script API on a canonical path-prefix area (`root-spawn-focus.ts`); running workers' areas may
- *     overlap. It proves the leads it posts itself (`worker-mode.ts`): the host starts no worker on a lead.
- *     When sub-workers hold every slot (`max_children === 0` included: the tool stays in the run-constant schema)
+ *   - `spawn_worker({ area, brief, duty?, lead?, attempt? })` (optional: the Root spawns only on its own judgment): a
+ *     Source Auditor (reads and posts leads) or a prover (`worker-mode.ts`) on a canonical path-prefix area
+ *     (`root-spawn-focus.ts`); running workers' areas may overlap. The host starts no worker on a lead.
+ *     The two are admitted apart (`liveSlots`): auditors by `resolveMaxConcurrentAuditors`, provers by money and memory.
+ *     When provers hold every slot (`max_children === 0` included: the tool stays in the run-constant schema)
  *     or a pass@k attempt group has no free slot, the call is refused with ONE raw `[host facts]` line, never an error.
  *   - Board leads are raw `kovo-board lead` notes (`boardLeadRows`): `board_leads` on the footer and the `open_lead`
  *     rows (each one's board-bounded text, route and oracle) of a `[worker events]` push.
@@ -36,6 +37,7 @@
  */
 import {
   resolveBurnBoundMaxSubWorkers,
+  resolveMaxConcurrentAuditors,
   resolveMaxSubWorkers,
   resolveSwarmAgentHostCeiling,
   type HostMemoryHeadroom,
@@ -75,9 +77,12 @@ import {
   COORDINATOR_SWARM_TOOLS,
   FINISH_SCAN_PI_TOOL,
   MESSAGE_WORKER_PI_TOOL,
+  nonEmpty,
   ROOT_TERMINAL_DISPOSITIONS,
+  rootToolArgs,
   SPAWN_WORKER_PI_TOOL,
   STOP_WORKER_PI_TOOL,
+  type RootToolArgs,
 } from './coordinator-tool-surface.ts'
 import type { LoopStepResult } from '../../observability/loop-call-facts.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
@@ -100,7 +105,14 @@ import { readLedgerRows } from './source-leads.ts'
 import type { SwarmLlmToolCall } from './swarm-llm-types.ts'
 import { AgentBurnMeter } from './root-burn-meter.ts'
 import type { PendingWorkerEventBatch, RootWorkerEventsPort } from './root-worker-events.ts'
+import {
+  auditorSlotFacts,
+  liveWorkerSlotsOf,
+  maxChildrenOf,
+  type LiveWorkerSlots,
+} from './root-worker-slots.ts'
 import { RouteCoverageSpill } from './route-coverage-spill.ts'
+import { workerSourceOf, type SubWorkerDuty } from './worker-mode.ts'
 import { forkBranchFactor, type SettleableLead } from './worker-prefix-fork.ts'
 
 // ---- Root orchestration port ----
@@ -118,9 +130,10 @@ export interface WorkerStart {
   readonly lead: FollowedLead | null
 }
 
-/** One sub-worker the Root launched (every one runs the full Script API). */
+/** One sub-worker the Root launched. */
 export interface RootWorkerSpec {
   readonly workerId: string
+  readonly duty: SubWorkerDuty
   /** Canonical area (scopes the board leads and lifecycle it reads). */
   readonly area: string
   readonly brief: string
@@ -148,8 +161,10 @@ export interface RootEventPush extends PendingWorkerEventBatch {
 }
 
 /** The pool's events as the Root's session reads them. */
-export interface RootEventsPort extends RootWorkerEventsPort {
+export interface RootEventsPort extends Omit<RootWorkerEventsPort, 'parkUntilEvent'> {
   peekEvents(): RootEventPush | null
+  /** {@link RootWorkerEventsPort.parkUntilEvent} over the run's live prover slots. */
+  parkUntilEvent(signal: AbortSignal): Promise<void>
 }
 
 /** Sub-worker results a `finish_scan` waits for. */
@@ -199,28 +214,8 @@ export interface RootNarrationOutcome {
   readonly notice: string
 }
 
-type ToolArgs = Readonly<Record<string, unknown>>
-
 const answer = (text: string, decision: LoopStepResult): RootAnswer => ({ text, decision })
 const refusal = (text: string): RootAnswer => answer(text, { kind: 'refused', reason: text })
-
-/** Raw call arguments as an object (blank = zero-parameter call); a string is the usage error text. */
-function rootToolArgs(call: SwarmLlmToolCall): ToolArgs | string {
-  const { name, arguments: raw } = call.function
-  if (raw.trim() === '') return {}
-  let value: unknown
-  try {
-    value = JSON.parse(raw)
-  } catch (err) {
-    return `${name}: arguments are not valid JSON (${err instanceof Error ? err.message : String(err)})`
-  }
-  if (typeof value !== 'object' || value === null || Array.isArray(value))
-    return `${name}: arguments must be a JSON object`
-  return Object.fromEntries(Object.entries(value))
-}
-
-const nonEmpty = (v: unknown): string | null =>
-  typeof v === 'string' && v.trim() !== '' ? v.trim() : null
 
 /** The Root Agent's control-tool state machine (one per run; holds counters only, no per-worker buffers). */
 export class RootOrchestrator {
@@ -228,6 +223,7 @@ export class RootOrchestrator {
   private readonly bootTopology: ResolvedMaxSubWorkers
   private readonly burnMeter: AgentBurnMeter
   private spawned = 0
+  private readonly auditorIds = new Set<string>()
   private finished: TerminalDisposition | null = null
   /** Tool results appended since the last served turn that read them (`acknowledgeDeliveries`). */
   private unreadToolResults = 0
@@ -289,7 +285,7 @@ export class RootOrchestrator {
         return batch === null ? null : { ...batch, frontier: rootFrontierOf(host.surfaceTally()) }
       },
       ackEvents: batchId => events.ackEvents(batchId),
-      parkUntilEvent: signal => events.parkUntilEvent(signal),
+      parkUntilEvent: signal => events.parkUntilEvent(signal, () => this.liveSlots()),
       hasActiveChildren: () => events.hasActiveChildren(),
       hasUncollectedEvents: () => events.hasUncollectedEvents(),
     }
@@ -412,11 +408,11 @@ export class RootOrchestrator {
   narrationOnly(): RootNarrationOutcome {
     const { o } = this
     o.host.counter('root.narration_only')
-    const active = o.host.activeChildren()
+    const { activeProvers, liveMaxProvers } = this.liveSlots()
     const elapsedSec = o.host.elapsedSec()
     const notice = renderNarrationOnlyNotice({
-      activeWorkers: active,
-      idleSlots: Math.max(0, this.liveMaxChildren().maxChildren - active),
+      activeWorkers: o.host.activeChildren(),
+      idleSlots: Math.max(0, liveMaxProvers - activeProvers),
       spendUsd: o.host.spendUsd(),
       money: o.host.mainPartMoney(),
       elapsedSec,
@@ -431,7 +427,7 @@ export class RootOrchestrator {
     return {
       host,
       board,
-      maxChildren: this.liveMaxChildren().maxChildren,
+      maxChildren: maxChildrenOf(this.liveSlots()),
       secondsLeft: this.secondsLeft(),
       routeCoverageFile: this.coverage?.file ?? null,
     }
@@ -441,7 +437,7 @@ export class RootOrchestrator {
     return rootFooterFactsOf(this.surface(), events)
   }
 
-  private spawn(args: ToolArgs, toolCallId: string): RootAnswer {
+  private spawn(args: RootToolArgs, toolCallId: string): RootAnswer {
     const { board, host } = this.o
     const brief = nonEmpty(args.brief)
     const rawArea = nonEmpty(args.area)
@@ -452,11 +448,12 @@ export class RootOrchestrator {
       return refusal(
         `spawn_worker: area '${rawArea}' is not a repo-relative path prefix or label (empty or '..')`,
       )
-    const focus = parseSpawnFocus(args, board, this.o.leadPacket)
+    const source = workerSourceOf(host.liveSourceDirs())
+    const focus = parseSpawnFocus(args, board, this.o.leadPacket, source)
     if (typeof focus === 'string') return refusal(focus)
-    const active = host.activeChildren()
-    const live = this.liveMaxChildren()
-    if (active >= live.maxChildren) return refusal(this.refuseSpawn(active, live))
+    const slots = this.liveSlots()
+    const refused = this.refuseFull(focus.duty, slots)
+    if (refused !== null) return refusal(refused)
     const openingWave = this.topologyNow().maxChildren
     const workerId = this.nextWorkerId()
     const lease = this.claimAttempt(workerId, area, focus)
@@ -468,6 +465,7 @@ export class RootOrchestrator {
     const opening = focusedWorkerBrief(focus, lease, brief)
     this.launch({
       workerId,
+      duty: focus.duty,
       area,
       brief: opening,
       lead,
@@ -476,18 +474,21 @@ export class RootOrchestrator {
         lead: focus.lead && { seq: focus.lead.seq, postedBy: focus.lead.workerId },
       },
     })
+    const after = this.liveSlots()
     // A spawn past the opening wave is a realized-burn widening (Harness Law #2): counted so live width is attributable.
-    if (active >= openingWave) host.counter('root.spawn.burn_widened')
+    if (focus.duty === 'prover' && slots.activeProvers >= openingWave)
+      host.counter('root.spawn.burn_widened')
     const forkRoom =
       focus.attempt === null
         ? ''
-        : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, live, active)}`
+        : ` attempt_fork_room=${forkBranchFactor(focus.attempt.k, slots.provers, slots.activeProvers)}`
     if (focus.attempt !== null) host.counter('root.spawn.attempt')
     if (focus.lead !== null) host.counter('root.spawn.lead_followup')
     if (focus.packet !== null) host.counter('root.spawn.anchor_packet_attached')
     return answer(
       `spawned ${workerId} area='${area}'${spawnFocusFacts(focus, lease)}; ` +
-        `active_children=${host.activeChildren()} max_children=${live.maxChildren}${forkRoom}`,
+        `active_children=${host.activeChildren()} max_children=${maxChildrenOf(after)}${forkRoom}` +
+        auditorSlotFacts(after),
       { kind: 'started', agentId: workerId },
     )
   }
@@ -496,6 +497,7 @@ export class RootOrchestrator {
   private launch(spec: RootWorkerSpec): void {
     const { board, host } = this.o
     const { workerId, area } = spec
+    if (spec.duty === 'auditor') this.auditorIds.add(workerId)
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     try {
       host.launch(spec)
@@ -531,7 +533,7 @@ export class RootOrchestrator {
     }
   }
 
-  private message(args: ToolArgs): RootAnswer {
+  private message(args: RootToolArgs): RootAnswer {
     const { board, host, rootId } = this.o
     const workerId = nonEmpty(args.workerId)
     const text = nonEmpty(args.message)
@@ -549,7 +551,7 @@ export class RootOrchestrator {
     )
   }
 
-  private stopWorker(args: ToolArgs): RootAnswer {
+  private stopWorker(args: RootToolArgs): RootAnswer {
     const { host } = this.o
     const workerId = nonEmpty(args.workerId)
     const reason = nonEmpty(args.reason)
@@ -580,7 +582,7 @@ export class RootOrchestrator {
    * every valid call but an unread-delivery hold (its facts spill on the next call) spills its facts.
    */
   private async finishScan(
-    args: ToolArgs,
+    args: RootToolArgs,
     output: (held: RootAnswer) => RootToolOutcome,
     decided: RootDecisionSink,
   ): Promise<RootToolOutcome> {
@@ -637,25 +639,63 @@ export class RootOrchestrator {
 
   /**
    * The topology a spawn is sized by right now: the lanes the main part's money left affords under the host-memory agent
-   * ceiling (never a per-second window clause).
+   * ceiling (never a per-second window clause). Auditors are left out of the census: what one does hold already left the
+   * live memory reading, and a slot reserved for one would starve a prover.
    */
   private topologyNow(): ResolvedMaxSubWorkers {
-    const { cfg, host, hostMemory } = this.o
-    const { containerless, unopened } = host.workerLeases()
+    const { host, hostMemory } = this.o
+    const agents = 1 + host.activeChildren() - this.activeAuditors()
+    const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory(), {
+      containerized: agents,
+      containerless: 0,
+      unopened: Math.min(host.workerLeases().unopened, agents),
+    })
+    return this.topologyUnder(hostCeiling)
+  }
+
+  private topologyUnder(hostAgentCeiling: number): ResolvedMaxSubWorkers {
+    const { cfg, host } = this.o
     const money = host.mainPartMoney()
     const leftUsd = money.kind === 'limited' ? money.leftUsd : undefined
-    const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory(), {
-      containerized: 1 + host.activeChildren() - containerless,
-      containerless,
-      unopened,
-    })
-    return resolveMaxSubWorkers(cfg.concurrencyTopology, leftUsd, hostCeiling, {
+    return resolveMaxSubWorkers(cfg.concurrencyTopology, leftUsd, hostAgentCeiling, {
       RUN_WORKER_CONCURRENCY_DEFAULTS,
       RUN_WORKER_CONCURRENCY_HARD_CEILINGS,
     })
   }
 
-  /** Live sub-worker ceiling: the topology, re-sized by the realized burn over the live runway. */
+  private activeAuditors(): number {
+    return [...this.auditorIds].filter(id => this.o.host.isRunning(id)).length
+  }
+
+  /** The sub-worker slots by duty, re-read from the live money, memory and burn. */
+  private liveSlots(): LiveWorkerSlots {
+    return liveWorkerSlotsOf({
+      activeChildren: this.o.host.activeChildren(),
+      activeAuditors: this.activeAuditors(),
+      auditorLimit: resolveMaxConcurrentAuditors(),
+      provers: this.liveMaxChildren(),
+      anyHost: this.topologyUnder(Number.MAX_SAFE_INTEGER),
+    })
+  }
+
+  /** The refusal of a spawn whose duty has no free slot (`null`: it has one). */
+  private refuseFull(duty: SubWorkerDuty, slots: LiveWorkerSlots): string | null {
+    switch (duty) {
+      case 'auditor':
+        if (slots.activeAuditors < slots.maxAuditors) return null
+        this.o.host.counter('root.spawn.refused_auditors_full')
+        return (
+          `[host facts] spawn_worker refused: active_auditors=${slots.activeAuditors} ` +
+          `max_auditors=${slots.maxAuditors}`
+        )
+      case 'prover':
+        return slots.activeProvers < slots.liveMaxProvers ? null : this.refuseSpawn(slots)
+      default:
+        return assertNever(duty, 'SubWorkerDuty')
+    }
+  }
+
+  /** Live prover ceiling: the topology, re-sized by the realized burn over the live runway. */
   private liveMaxChildren(): LiveMaxSubWorkers {
     const money = this.o.host.mainPartMoney()
     return resolveBurnBoundMaxSubWorkers(this.topologyNow(), this.burnMeter.burn(), {
@@ -664,12 +704,15 @@ export class RootOrchestrator {
     })
   }
 
-  /** Raw `[host facts]` refusal for a spawn past the live sub-worker bound (counted per bound). */
-  private refuseSpawn(active: number, { maxChildren, bound }: LiveMaxSubWorkers): string {
+  /** Raw `[host facts]` refusal for a prover past the live bound (counted per bound). */
+  private refuseSpawn(slots: LiveWorkerSlots): string {
     const { host } = this.o
+    const { bound } = slots.provers
     host.counter('root.spawn.refused_full')
     const topology = this.topologyNow()
-    const head = `[host facts] spawn_worker refused: active_children=${active} max_children=${maxChildren}`
+    const head =
+      `[host facts] spawn_worker refused: active_children=${host.activeChildren()} ` +
+      `max_children=${maxChildrenOf(slots)}${auditorSlotFacts(slots)}`
     switch (bound) {
       case 'topology':
         return head

@@ -35,6 +35,7 @@ import type {
 import { nextReports } from './helpers/worker-events.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
@@ -51,13 +52,13 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   // The sub-worker workflow line is a verify worker's; the Root fans areas out instead of probing solo.
   assert.ok(!prompt.includes(WORKER_WORKFLOW_LINE))
   assert.ok(
-    buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify').includes(
+    buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_prover').includes(
       WORKER_WORKFLOW_LINE,
     ),
   )
   assert.ok(prompt.includes(renderRootProgressLegend()))
   assert.ok(prompt.includes('unsent_operations: discovered operations'))
-  for (const kind of ['child_verify'] as const) {
+  for (const kind of ['child_prover'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
     assert.equal(child.includes(renderRootProgressLegend()), false, kind)
   }
@@ -108,7 +109,7 @@ test(
     ]
     let release = (): void => {}
     const gate = new Promise<void>(r => (release = r))
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'fixture',
       contextWindow: 200_000,
       calls: () => 0,
@@ -124,7 +125,7 @@ test(
         await gate
         return reply('worker done')
       },
-    }
+    })
     const hop = (i: number) => ({
       exchangeId: `p${i}`,
       persona: 'alice',
@@ -220,6 +221,7 @@ test(
         area: 'items',
         brief: 'brief',
         lead: UNANCHORED_LEAD,
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
       })
       const until = Date.now() + 4000

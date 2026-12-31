@@ -39,6 +39,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { spawnDisposable } from './helpers/disposable.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -101,7 +102,7 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
 async function runCommands(
   t: TestContext,
   commands: readonly string[],
-  role: SwarmSessionRole = { kind: 'subworker', brief: '' },
+  role: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' },
 ) {
   const proofs: ProofScriptInput[] = []
   const explores: ExploreScriptInput[] = []
@@ -109,7 +110,7 @@ async function runCommands(
   const progress: string[] = []
   const counters = new Map<string, number>()
   let turn = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => turn,
@@ -139,7 +140,7 @@ async function runCommands(
       }
       return res
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],

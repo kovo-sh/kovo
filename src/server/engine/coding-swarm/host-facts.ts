@@ -52,7 +52,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
     'paths whose 405 / OPTIONS Allow header named methods no request used there',
-  idle_worker_slots: 'area workers you can still spawn',
+  idle_worker_slots: 'provers you can still spawn (auditors have slots of their own)',
   max_children: 'live sub-worker ceiling',
   lab_copy: 'first lab copy, while being prepared',
   uncollected_reports: 'settled reports not pushed to you yet',
