@@ -14,7 +14,7 @@ import {
   seedAuthCustodyRoutes,
 } from '../src/server/engine/coding-swarm/mounted-source-spelling.ts'
 import { ParamFrontier } from '../src/server/engine/coding-swarm/param-frontier.ts'
-import { unprovedOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
+import { openOperationsOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import {
   parseSurfaceCheckpoint,
   surfaceCheckpointOf,
@@ -22,6 +22,7 @@ import {
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/seam-runtime-bridge.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { buildRunCoverageSummary } from '../src/server/orchestration/run-coverage-summary.ts'
+import { accessOpenOps } from './helpers/open-rows.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 const APP = 'http://app-a.test'
@@ -81,9 +82,11 @@ function appServing(...mounts: string[]) {
       const { operations, mounts: observed } = ledger.snapshot()
       return new MethodSiblingFrontier().read(operations, observed).unsentMutating
     },
+    /** The open operations, and the `DELETE`s among them whose access claim is open: the source route alone names any. */
     unproved: () => {
       const { operations, mounts: observed } = ledger.snapshot()
-      return unprovedOperationsOf(operations, observed, new ParamFrontier(ledger), [])
+      const open = openOperationsOf(operations, observed, new ParamFrontier(ledger), [])
+      return { open, deletes: accessOpenOps(open).filter(op => op.startsWith('DELETE ')) }
     },
     /** The routes the report found: the source one, under each mount it counts at. */
     report: () => {
@@ -105,7 +108,7 @@ describe('(a) one mount', () => {
     const app = appServing('/a')
     assert.deepEqual(app.spellings(), [ON_A])
     assert.deepEqual(opsOf(app.unsent()), [ON_A])
-    assert.deepEqual(opsOf(app.unproved().sourceRoutes), [ON_A])
+    assert.deepEqual(app.unproved().deletes, [ON_A])
     // No mount has the `DELETE` on record yet: the report lists it as spelled.
     assert.deepEqual(app.report().notRequested, [SPELLED])
 
@@ -130,7 +133,7 @@ describe('(b) two mounts, sent under one', () => {
     assert.deepEqual(app.spellings(), [ON_A, ON_B])
     // Neither mount has the `DELETE` on record yet: one open route, as spelled.
     assert.deepEqual(opsOf(app.unsent()), [SPELLED])
-    assert.deepEqual(opsOf(app.unproved().sourceRoutes), [SPELLED])
+    assert.deepEqual(app.unproved().deletes, [SPELLED])
     assert.deepEqual(app.report().notRequested, [SPELLED])
 
     app.send('DELETE /a/items/7', 'mia', 204)
@@ -142,19 +145,8 @@ describe('(b) two mounts, sent under one', () => {
     const app = appServing('/a', '/b')
     app.send('DELETE /a/items/7', 'mia', 204)
     app.judge('DELETE /a/items/7', 'mia')
-    assert.deepEqual(opsOf(app.unproved().sourceRoutes), [ON_B])
+    assert.deepEqual(app.unproved().deletes, [ON_B])
     assert.deepEqual(app.report(), { found: 2, requested: 1, proved: 1, notRequested: [ON_B] })
-  })
-
-  it('a refused collection opens the item of its own mount alone', () => {
-    const app = appServing('/a', '/b')
-    app.name(ON_A)
-    app.send('GET /a/items', 'max', 403)
-    const rows = app.unproved().deleteBesideCollection403
-    assert.deepEqual(
-      rows.map(r => [r.op, r.collection, r.refusedPersonas]),
-      [[ON_A, '/a/items', ['max']]],
-    )
   })
 })
 
@@ -185,20 +177,20 @@ describe('(d) each mount keeps its own personas', () => {
     app.send('DELETE /a/items/7', 'mia', 204)
     app.send('DELETE /b/items/7', 'max', 204)
     app.judge('DELETE /a/items/7', 'mia')
-    const { open, sourceRoutes } = app.unproved()
-    const deletes = open.filter(r => r.method === 'DELETE')
+    const { open, deletes } = app.unproved()
+    const rows = open.filter(r => r.method === 'DELETE')
     assert.deepEqual(
-      deletes.map(r => [r.pathTemplate, r.answeringPersonas, r.proveAttempts]),
+      rows.map(r => [r.pathTemplate, r.answeringPersonas, r.proveAttempts]),
       [
         ['/a/items/:id', { mia: [204] }, 1],
         ['/b/items/:id', { max: [204] }, 0],
       ],
     )
-    assert.deepEqual(opsOf(sourceRoutes), [ON_B])
+    assert.deepEqual(deletes, [ON_B])
 
     // `mia`'s verdict under `/a` answers neither for `max` there nor for anyone under `/b`.
     app.send('DELETE /a/items/7', 'max', 204)
-    assert.deepEqual(opsOf(app.unproved().sourceRoutes), [ON_A, ON_B])
+    assert.deepEqual(app.unproved().deletes, [ON_A, ON_B])
     const { found, requested, proved } = app.report()
     assert.deepEqual([found, requested, proved], [2, 2, 1])
   })

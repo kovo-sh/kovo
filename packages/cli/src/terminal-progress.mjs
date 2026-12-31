@@ -48,7 +48,9 @@ const CLEAR_REST_OF_LINE = '\x1b[K'
 const CLEAR_BELOW = '\x1b[J'
 
 /** @type {Marks} */
-const PLAIN_MARKS = { done: 'ok', failed: 'x', open: '>' }
+export const PLAIN_MARKS = { done: 'ok', failed: 'x', open: '>' }
+/** For a modern terminal, and for the chat of a coding agent. @type {Marks} */
+export const CHAT_MARKS = { done: '✓', failed: '✗', open: '>' }
 
 /**
  * What `stream` can show. `KOVO_CONSOLE_CHECK_MARK`: `resume.ps1` found the check mark of the old console's own fonts in its code page.
@@ -60,7 +62,7 @@ export function screenOf(stream, { env, platform }) {
   const utf8 = /utf-?8/i.test(env.LC_ALL || env.LC_CTYPE || env.LANG || '') && env.TERM !== 'linux'
   const modern = platform === 'win32' ? env.WT_SESSION !== undefined : utf8
   const marks = modern
-    ? { done: '✓', failed: '✗', open: '>' }
+    ? CHAT_MARKS
     : env.KOVO_CONSOLE_CHECK_MARK === '1' ? { ...PLAIN_MARKS, done: '√' } : PLAIN_MARKS
   return { kind: 'console', columns: () => stream.columns || 80, rows: () => stream.rows || 24, marks }
 }
@@ -71,6 +73,12 @@ export function elapsedText(ms) {
   if (seconds < 60) return `${seconds} s`
   const minutes = Math.floor(seconds / 60)
   return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
+}
+
+/** "[#####-----]" @param {{ done: number, total: number }} amount @param {number} size the columns between the brackets */
+export function barText({ done, total }, size) {
+  const filled = Math.floor((done / total) * size)
+  return `[${'#'.repeat(filled)}${'-'.repeat(size - filled)}]`
 }
 
 /** The columns a character takes at most: CJK and emoji take two. @param {string} char */
@@ -166,6 +174,59 @@ const realOnExit = restore => {
 }
 
 /**
+ * Lines at the bottom of a console that are redrawn in place.
+ * @param {Extract<Screen, { kind: 'console' }>} on @param {(text: string) => void} print writes text and a line end
+ */
+function livingLines(on, print) {
+  /** The widths of the lines that are on the screen. @type {number[]} */
+  let drawn = []
+  return {
+    isShown: () => drawn.length > 0,
+    /**
+     * Write `above` for good where the living lines are now, and `block` under it. One write, so nothing flickers.
+     * @param {string[]} above @param {string[]} block @param {string} cursor
+     */
+    paint(above, block, cursor) {
+      // A window made narrower since has broken the lines on the screen.
+      const height = drawn.reduce((sum, width) => sum + Math.max(1, Math.ceil(width / on.columns())), 0)
+      const up = height === 0 ? '' : `\r\x1b[${height}A`
+      // The cursor waits on the line under the block, and cannot go up to a line that has left the window.
+      const fits = block.slice(0, Math.max(1, on.rows() - 1))
+      drawn = fits.map(widthOf)
+      const lines = [...above, ...fits]
+      // `print` ends the line: with nothing to show, that line is the one above.
+      print(`${cursor}${up}${lines.join(`${CLEAR_REST_OF_LINE}\n`)}${CLEAR_BELOW}${lines.length === 0 ? '\x1b[1A' : ''}`)
+    },
+  }
+}
+
+/**
+ * One block of lines that is redrawn in place until `end`, or until this process ends: its last lines stay on the screen then.
+ * @param {{ screen: Extract<Screen, { kind: 'console' }>, print: (text: string) => void, onExit?: OnExit }} port
+ */
+export function liveBlock({ screen, print, onExit = realOnExit }) {
+  const living = livingLines(screen, print)
+  /** @type {string[] | null} */
+  let last = null
+  const leave = () => {
+    if (last !== null) living.paint(last, [], SHOW_CURSOR)
+    last = null
+  }
+  const forget = onExit(leave)
+  return {
+    /** @param {string[]} lines */
+    draw(lines) {
+      last = lines
+      living.paint([], lines, HIDE_CURSOR)
+    },
+    end() {
+      leave()
+      forget()
+    },
+  }
+}
+
+/**
  * The steps of one command on `screen`. At most one is open.
  * @param {{ screen: Screen, print: (text: string) => void, margin: string, now: () => number, every?: Every, onExit?: OnExit,
  *   goesOn?: string }} port
@@ -180,8 +241,8 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
    *   hasJob: boolean } | null}
    */
   let open = null
-  /** The widths of the lines of the open step that are on the screen. @type {number[]} */
-  let drawn = []
+  /** The lines of the open step. */
+  const living = screen.kind === 'console' ? livingLines(screen, print) : null
   /** The steps with a check mark on the screen. @type {Set<string>} */
   const listed = new Set()
   let frame = 0
@@ -209,8 +270,7 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     const spent = elapsedText(now() - at.began)
     const parts = [SIGNS[frame % SIGNS.length]]
     if (at.amount !== null) {
-      const filled = Math.floor((at.amount.done / at.amount.total) * size)
-      if (size > 0) parts.push(`[${'#'.repeat(filled)}${'-'.repeat(size - filled)}]`)
+      if (size > 0) parts.push(barText(at.amount, size))
       parts.push(`${String(percentOf(at.amount)).padStart(2)}%`)
     }
     parts.push(` ${spent}`)
@@ -219,26 +279,10 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     return wrapWords(parts.join(' '), Math.max(1, columns - 1 - lead.length)).map(line => `${lead}${line}`)
   }
 
-  /**
-   * Write `above` for good where the open step is now, and `block` under it. One write, so nothing flickers.
-   * @param {Extract<Screen, { kind: 'console' }>} on @param {string[]} above @param {string[]} block @param {string} cursor
-   */
-  const paint = (on, above, block, cursor) => {
-    // A window made narrower since has broken the lines on the screen.
-    const height = drawn.reduce((sum, width) => sum + Math.max(1, Math.ceil(width / on.columns())), 0)
-    const up = height === 0 ? '' : `\r\x1b[${height}A`
-    // The cursor waits on the line under the block, and cannot go up to a line that has left the window.
-    const fits = block.slice(0, Math.max(1, on.rows() - 1))
-    drawn = fits.map(widthOf)
-    const lines = [...above, ...fits]
-    // `print` ends the line: with nothing to show, that line is the one above.
-    print(`${cursor}${up}${lines.join(`${CLEAR_REST_OF_LINE}\n`)}${CLEAR_BELOW}${lines.length === 0 ? '\x1b[1A' : ''}`)
-  }
-
   /** @param {Extract<Screen, { kind: 'console' }>} on @param {NonNullable<typeof open>} at @param {string[]} above */
   const draw = (on, at, above) => {
     const first = at.standing ? [] : marked(on, on.marks.open, `${at.step.head} ${at.step.title}`)
-    paint(on, above, [...first, ...livingLine(on, at)], HIDE_CURSOR)
+    living?.paint(above, [...first, ...livingLine(on, at)], HIDE_CURSOR)
   }
 
   /** The last line of a step. @param {NonNullable<typeof open>} at @param {StepEnd} end */
@@ -255,7 +299,7 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
     if (how === 'done') listed.add(at.step.head)
     if (screen.kind === 'console') {
       const last = known ? [] : marked(screen, markOf(how, screen.marks), lastText(at, how))
-      if (last.length > 0 || drawn.length > 0) paint(screen, last, [], SHOW_CURSOR)
+      if (last.length > 0 || living?.isShown()) living?.paint(last, [], SHOW_CURSOR)
     }
     if (screen.kind === 'plain' && !known) print(`${margin}${markOf(how, PLAIN_MARKS)} ${lastText(at, how)}`)
     forget()
@@ -317,8 +361,8 @@ export function stepLines({ screen, print, margin, now, every = realEvery, onExi
      */
     async pausedFor(question) {
       if (screen.kind !== 'console' || open === null) return question()
-      if (!open.standing) paint(screen, marked(screen, screen.marks.open, `${open.step.head} ${open.step.title}`), [], SHOW_CURSOR)
-      else if (drawn.length > 0) paint(screen, [], [], SHOW_CURSOR)
+      if (!open.standing) living?.paint(marked(screen, screen.marks.open, `${open.step.head} ${open.step.title}`), [], SHOW_CURSOR)
+      else if (living?.isShown()) living.paint([], [], SHOW_CURSOR)
       open.standing = true
       paused = true
       try {

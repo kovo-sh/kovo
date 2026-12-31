@@ -307,49 +307,6 @@ export function rankPersonasLowestPrivFirst<T>(
 const sharesTenant = (a: readonly string[], b: readonly string[]): boolean =>
   a.some(tenant => b.includes(tenant))
 
-/** Tenants unknown on either side cannot prove a shared tenant, so they never disqualify a candidate. */
-const disjointTenants = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === 0 || b.length === 0 || !sharesTenant(a, b)
-
-/**
- * Stratified representative persona selection for the Phase-0 browser crawl: up to one highest-privilege
- * primary-tenant owner/admin, one same-tenant lower-privilege member, and one peer-tenant owner/admin, in that order.
- * The primary tenant is the lowest-privilege member's tenant (the default discovery actor); revoked/stale and
- * multi-tenant personas never qualify. Without any elevated persona, the low-privilege-first fallback is unchanged
- * (low-privilege personas, else every usable persona; `[]` means anonymous-only).
- */
-export function selectStratifiedCrawlPersonas(
-  ranked: readonly RankedPersona<string>[],
-  usable: (handle: string) => boolean = () => true,
-): string[] {
-  const live = ranked.filter(entry => usable(entry.item) && !entry.cls.revokedStale)
-  const lowPriv = live.filter(entry => isDefaultLowPrivPersona(entry.cls))
-  // Highest privilege first; configured order breaks ties (never alphabetical).
-  const elevated = live
-    .filter(entry => entry.cls.elevated && !entry.cls.multiTenant)
-    .sort((a, b) => b.cls.rank - a.cls.rank || a.configIndex - b.configIndex)
-  if (elevated.length === 0) {
-    const fallback = lowPriv.length > 0 ? lowPriv : live
-    return fallback.map(entry => entry.item)
-  }
-  const anchor = lowPriv[0]
-  const primaryTenants = anchor?.cls.tenants ?? []
-  const owner =
-    elevated.find(entry => sharesTenant(entry.cls.tenants, primaryTenants)) ?? elevated[0]!
-  const ownerTenants = owner.cls.tenants.length > 0 ? owner.cls.tenants : primaryTenants
-  // Same-tenant member first, then a member whose tenant is unknown, then the default discovery actor.
-  const member =
-    lowPriv.find(entry => sharesTenant(entry.cls.tenants, ownerTenants)) ??
-    lowPriv.find(entry => entry.cls.tenants.length === 0) ??
-    anchor
-  const peer = elevated.find(
-    entry => entry !== owner && disjointTenants(entry.cls.tenants, ownerTenants),
-  )
-  return [owner, member, peer]
-    .filter((entry): entry is RankedPersona<string> => Boolean(entry))
-    .map(entry => entry.item)
-}
-
 /** Why one persona cannot anchor a cross-account premise; `null` when it can. */
 export type PersonaAccessGap = 'untyped' | 'tenant' | 'revoked'
 
@@ -360,8 +317,6 @@ export interface PersonaAccessDescriptor {
   /** Typed privilege tier, or `untyped` when the persona carries no explicit privilege config (fails closed). */
   privilegeTier: PersonaPrivilegeTier | 'untyped'
   tenantRef: string | null
-  /** Picked by the Phase-0 stratified crawl selector itself, so the UI and the crawler never disagree. */
-  crawlSelected: boolean
   gap: PersonaAccessGap | null
 }
 
@@ -384,14 +339,12 @@ function accessGap(cls: PersonaPrivilegeClassification): PersonaAccessGap | null
 }
 
 /**
- * Typed access matrix over all `N` configured personas, derived from `classifyPersonaMetadata` and the same
- * `selectStratifiedCrawlPersonas` selector the Phase-0 crawl uses. Untyped personas report `gap: 'untyped'`
- * and never count toward cross-privilege / cross-tenant readiness.
+ * Typed access matrix over all `N` configured personas, derived from `classifyPersonaMetadata`. Untyped personas
+ * report `gap: 'untyped'` and never count toward cross-privilege / cross-tenant readiness.
  */
 export function personaAccessMatrix(personas: readonly PersonaMetadataInput[]): PersonaAccessMatrix {
   const byHandle = new Map(personas.map(p => [p.handle, p]))
   const ranked = rankPersonasLowestPrivFirst(byHandle.keys(), handle => byHandle.get(handle)!)
-  const crawl = new Set(selectStratifiedCrawlPersonas(ranked))
   const ready = ranked.filter(entry => accessGap(entry.cls) === null && !entry.cls.multiTenant)
   const elevated = ready.filter(entry => entry.cls.elevated)
   const lower = ready.filter(entry => isDefaultLowPrivPersona(entry.cls))
@@ -404,7 +357,6 @@ export function personaAccessMatrix(personas: readonly PersonaMetadataInput[]): 
       roleLabel: byHandle.get(item)!.roleLabel ?? byHandle.get(item)!.role ?? null,
       privilegeTier: cls.typed || cls.revokedStale ? cls.tier : 'untyped',
       tenantRef: byHandle.get(item)!.tenantRef ?? cls.tenants[0] ?? null,
-      crawlSelected: crawl.has(item),
       gap: accessGap(cls),
     })),
     tenants: [...tenants],

@@ -1,6 +1,6 @@
 // The two reviewed advisory tiers, shared by Findings → Reviewed leads and the Report:
 //   - Tier 2 — Live Verified: a blind reviewer corroborated an explicit source restriction the wire behavior violates;
-//   - Tier 3 — Source-Evidenced: a blind reviewer argued a defect over source spans the host re-read at the pinned
+//   - Tier 3 — Source-Evidenced (retired; only runs of older versions have rows): a blind reviewer argued a defect over source spans the host re-read at the pinned
 //     intake commit, explicitly NOT wire-proven (the card always says why no runtime proof exists).
 // Neither carries a severity, a "Confirmed" badge, Verify Fix or patch actions, and neither enters a confirmed count.
 import { useEffect, useState } from 'react'
@@ -288,9 +288,12 @@ export function ReviewedTierSections(props: {
       </TierSection>
       <TierSection
         slot="tier3-source-evidenced-section"
-        title={tierTitle('tier_3_source_evidenced')}
+        title={`${tierTitle('tier_3_source_evidenced')} (retired)`}
         count={sourceEvidenced.length}
       >
+        <p className="m-0 text-[12px] leading-[17px] text-fg-subtle">
+          From an older version of Kovo. New runs review a lead only after its effect was seen live.
+        </p>
         {sourceEvidenced.map(f => (
           <SourceEvidencedCard
             key={f.sourceFindingId}

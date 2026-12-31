@@ -67,7 +67,6 @@ work in a browser, listening (`onSnapshot`) included. Kovo's own browser is anot
 
 - Google's libraries for servers (`firebase-admin`, `@google-cloud/firestore`), which speak gRPC;
 - a query whose index is missing: the lab answers it, and production refuses it;
-- data after a stop: the emulator keeps nothing. Kovo says so when the lab starts again; `kovo lab boot --force --json` runs the seed again;
 - Kovo's own browser, which is refused every call there, so Kovo cannot sign in to an app whose page needs Firestore (above).
 
 For such an app leave the block out and run the emulator yourself ("Firebase" in `kovo guide external-services`), or tell the user what
@@ -93,6 +92,11 @@ stays untested.
   that file again, unless another Kovo or a container there uses it.
 - An access token that the app's server asks for with the scope `https://www.googleapis.com/auth/datastore` alone opens Firestore and no
   accounts, as in production.
+- **The data stays when the lab stops.** Kovo saves it when a boot is done and when the lab stops, so a crash or a power cut loses what
+  changed since the last of the two. After a stop every document has the time of the new start as its `createTime` and `updateTime`. When
+  Kovo says that the lab's Firestore started empty, `kovo lab boot --force --json` runs the lab's seed again.
+- Another `projectId` starts empty, without documents and with the `accounts` of the lab file. A changed rules file keeps the data.
+  `kovo lab down --json` deletes it with the rest of the lab's data.
 - `kovo lab logs kovo-firestore --json` shows every call and its answer, without tokens or documents.
 
 At every boot Kovo proves from the lab's networks that nothing but its own server reaches the emulator.
@@ -132,15 +136,18 @@ Kovo signs in again itself before a session ends, after an hour. So a scan does 
 account. In a scan no page gets a fresh token either: a page that asks for one on every visit stays signed in, but the call to its server
 that waits for that token is never made. Tell the user.
 
-After the sign-in the page may write once, to the app: apps swap the token for a cookie that way, or make the person in their own
+After the sign-in the page may hand its token over to the app: apps swap it for a cookie that way, or make the person in their own
 database. That request has to carry the token of this sign-in, as `Authorization` (`Bearer ...`) or as a value in the body or the query
-(`?token=...`), never as a part of its path. If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its
-reason in `data.check.signIn.blockedRequests`: a page that saves something else before it goes on cannot be signed in to yet. A session
-made by hand (`--storage-state`) does not help: outside the lab a browser asks the real Google.
+(`?token=...`), never as a part of its path. Once the app has answered it without an error, the page may send it again, also with a fresh
+token, but only to the same address with the same method. Every other write is refused.
 
-**An account may sign in although Kovo held back a request of its page**, such as a second write. `kovo persona test` then says that the
-app may lack what this request would have made, and `data.check.heldBack` lists each one with its reason. See in the app's code what it
-makes. If the app needs that, such as a record of the person, let the lab's seed make it.
+If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
+`data.check.signIn.blockedRequests`: a page that saves something else before it goes on cannot be signed in to yet. Do not change the
+app for it: tell the user. A session made by hand (`--storage-state`) does not help: outside the lab a browser asks the real Google.
+
+**An account may sign in although Kovo held back a request of its page**, such as a write to another address.
+`kovo persona test` then says that the app may lack what this request would have made, and `data.check.heldBack` lists each one with its
+reason. See in the app's code what it makes. If the app needs that, such as a record of the person, let the lab's seed make it.
 
 If `kovo persona test` says that Firebase accepted the password and the app did not finish its sign-in, do not change the password. The
 message has the app's answer to the token and the outside hosts that the page or the app's server asked in vain. An app that waits for

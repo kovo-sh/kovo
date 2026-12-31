@@ -6,6 +6,8 @@
  * The body is untrusted on read: any malformed field, or an operation whose key its own parts do not mint again, refuses
  * the whole checkpoint (`invalid`), so a resumed run starts from an empty ledger rather than a half-read one.
  */
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { sourceIdentityOf, type OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import {
@@ -23,7 +25,9 @@ import { declaredNamesReader, undeclaredSentCountOf } from './param-frontier.ts'
 import { assertNever } from './seam-contracts.ts'
 import { testedInputsOf } from './unproved-operations.ts'
 import { toCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { decodeOptionalRow, sqlText, type RowCodec } from '../../storage/repos/decode-row.ts'
 import { FrontierStore, type FrontierStoreOptions } from '../../storage/repos/frontier-store.ts'
+import { FRONTIER_ITEMS_TABLE } from '../../storage/schema-control-plane.ts'
 
 const CHECKPOINT_LANE = 'meta'
 const CHECKPOINT_ITEM_KEY = 'surface-checkpoint'
@@ -335,21 +339,13 @@ export function parseSurfaceCheckpoint(
   return { kind: 'loaded', surface: { operations, mounts } }
 }
 
-function withStore<T>(options: FrontierStoreOptions, use: (store: FrontierStore) => T): T {
-  const store = new FrontierStore(options)
-  try {
-    return use(store)
-  } finally {
-    store.close()
-  }
-}
-
 /** (Over)write the run's checkpoint row in one transaction. */
 export function writeSurfaceCheckpoint(
   options: FrontierStoreOptions,
   surface: RestorableSurface,
 ): void {
-  withStore(options, store =>
+  const store = new FrontierStore(options)
+  try {
     store.put({
       itemKey: CHECKPOINT_ITEM_KEY,
       lane: CHECKPOINT_LANE,
@@ -360,8 +356,10 @@ export function writeSurfaceCheckpoint(
       features: {},
       payload: surfaceCheckpointOf(surface),
       attempts: 0,
-    }),
-  )
+    })
+  } finally {
+    store.close()
+  }
 }
 
 /** The operations nothing was ever sent to, nor proved on. */
@@ -370,12 +368,41 @@ export const untestedIn = ({
 }: Pick<RunSurfaceSnapshot, 'operations'>): readonly SurfaceOperationRecord[] =>
   operations.filter(operation => !wasSent(operation))
 
-export function readSurfaceCheckpoint(options: FrontierStoreOptions): SurfaceCheckpointRead {
-  const row = withStore(options, store => store.get(CHECKPOINT_ITEM_KEY))
+const checkpointRowCodec: RowCodec<{ lane: string; payload_json: string }> = {
+  source: FRONTIER_ITEMS_TABLE,
+  columns: { lane: sqlText, payload_json: sqlText },
+}
+
+function readCheckpointRow(db: DatabaseSync, runId: string): SurfaceCheckpointRead {
+  const table = db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(FRONTIER_ITEMS_TABLE)
+  if (table === undefined) return { kind: 'absent' }
+  const found = db
+    .prepare(
+      `SELECT lane, payload_json FROM ${FRONTIER_ITEMS_TABLE} WHERE run_id = ? AND item_key = ?`,
+    )
+    .get(runId, CHECKPOINT_ITEM_KEY)
+  const row = decodeOptionalRow(checkpointRowCodec, found)
   if (row === undefined) return { kind: 'absent' }
   return row.lane === CHECKPOINT_LANE
-    ? parseSurfaceCheckpoint(row.payload)
+    ? parseSurfaceCheckpoint(JSON.parse(row.payload_json))
     : { kind: 'invalid', reason: 'wrong_lane' }
+}
+
+/**
+ * Only reads: a `FrontierStore` brings the table's schema up to date when it opens, which fails on a read-only database
+ * an older Kovo wrote.
+ */
+export function readSurfaceCheckpoint({ db, runId }: FrontierStoreOptions): SurfaceCheckpointRead {
+  if (typeof db !== 'string') return readCheckpointRow(db, runId)
+  if (!existsSync(db)) return { kind: 'absent' }
+  const own = new DatabaseSync(db, { readOnly: true })
+  try {
+    return readCheckpointRow(own, runId)
+  } finally {
+    own.close()
+  }
 }
 
 /**

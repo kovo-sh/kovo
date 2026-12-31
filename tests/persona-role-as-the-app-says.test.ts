@@ -444,19 +444,22 @@ test('the sign-in name shows as the handle, and only what stays the same and nob
 })
 
 /** What Kovo reads of olga, the owner, in a JSON answer: each fact as `name=text`, and whether the page only lists others. */
-function readOf(json: object, signedOut: object = {}) {
+function readOf(json: object | string, signedOut: object = {}) {
   const persona = {
     ...{ id: 'p-1', handle: 'olga', roleLabel: 'owner', authKind: 'login', headerName: null },
     ...{ originAllowlist: [], canaryMarkers: [], secret: 'pass', privilege: 'owner' },
     loginConfig: { adapter: 'browser_session', email: 'olga@app-a.test' },
   } as unknown as ResolvedPersona
-  const answer = (body: object) => ({
+  const answer = (body: object | string) => ({
     ...{ status: 200, redirectPath: null, throttled: null },
-    body: { kind: 'complete', text: JSON.stringify(body) } as const,
+    body: { kind: 'complete', text: reply(body).text } as const,
   })
   const seen = { account: [answer(json)], nobody: [answer(signedOut)] } as const
-  const { facts, listsOthers } = appSays(seen, persona, 'application/json')
-  return { facts: facts.map(({ name, text }) => `${name}=${text}`), listsOthers }
+  const { facts, listsOthers } = appSays(seen, persona, reply(json).type)
+  return {
+    facts: facts.map(({ name, text }) => (name === null ? text : `${name}=${text}`)),
+    listsOthers,
+  }
 }
 
 const person = (name: string, role: string) => ({
@@ -481,6 +484,42 @@ test("of a list of people only the account's own entry counts, wherever it stand
   // The id is the team's, not that of whoever is signed in.
   const team = readOf({ id: 't-1', name: 'Bright Bakery', members: [MAX, PIA] })
   assert.deepEqual(team, { facts: ['id=t-1', 'name=Bright Bakery'], listsOthers: true })
+})
+
+test("of a table or list in a page only the account's own row counts, wherever it stands", () => {
+  const cells = (name: string, role: string) => [name, `${name}@app-a.test`, role]
+  const [olga, max, pia] = [cells('olga', 'Owner'), cells('max', 'Manager'), cells('pia', 'Cook')]
+  const table = (rows: string[][], end = '</tr>') =>
+    `<table><thead><tr><th>Name<th>Email<th>Role</tr></thead><tbody>${rows
+      .map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}${end}`)
+      .join('')}</tbody></table>`
+  const list = (rows: string[][]) =>
+    `<ul>${rows.map(row => `<li>${row.map(cell => `<b>${cell}</b>`).join(' ')}`).join('')}</ul>`
+  const page = (people: string) => `<h1>Team</h1>${people}<p>3 seats</p>`
+  const own = { facts: ['Team', 'olga', 'olga', 'Owner', '3 seats'], listsOthers: false }
+  for (const rows of [
+    [olga, max, pia],
+    [max, pia, olga],
+  ])
+    for (const people of [table(rows), table(rows, ''), list(rows)])
+      assert.deepEqual(readOf(page(people)), own, people)
+  for (const people of [table([max, pia]), list([max, pia])]) {
+    const none = { facts: ['Team', '3 seats'], listsOthers: true }
+    assert.deepEqual(readOf(page(people)), none, people)
+  }
+  // A table inside the row of another one is judged by itself.
+  const nested = `<table><tr><td>Menu</td></tr><tr><td>${table([max, olga])}</td></tr></table>`
+  assert.deepEqual(readOf(nested).facts, ['olga', 'olga', 'Owner'])
+})
+
+test('a page keeps what is no list of people: labels with their values, and a menu', () => {
+  const row = (label: string, value: string) => `<tr><td>${label}</td><td>${value}</td></tr>`
+  const labels = row('Email', 'olga@app-a.test') + row('Role', 'Owner')
+  const boss = row('Reports to', 'max@app-a.test')
+  const { facts } = readOf(`<table>${labels}${boss}</table>`)
+  assert.deepEqual(facts, ['Email', 'olga', 'Role', 'Owner'])
+  const menu = readOf('<ul><li>Orders</li><li>Settings</li></ul><p>olga</p><i>Owner</i>')
+  assert.deepEqual(menu.facts, ['Orders', 'Settings', 'olga', 'Owner'])
 })
 
 test('colleagues inside the record of the account are left out, its own roles and memberships stay', () => {

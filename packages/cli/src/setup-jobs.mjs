@@ -67,7 +67,7 @@ export {
 } from './setup-job-poll.mjs'
 export {
   askLeftQuestion, dropShownFailures, emitRunning, kovoFixes, LAB_BOOT, labBootEntry, labBootFixes, labData, labJobResult, labOutcome,
-  markFailureShown, progressText, runningJobData, setupJobStatus, setupRunStatus, stepJobStatus, UAC_THEN,
+  markFailureShown, progressText, runningJobData, stepJobStatus, UAC_THEN, workNow,
 } from './setup-job-report.mjs'
 export {
   dropReadyOfDownLab, labHeld, labLiveness, labReturn, labWarnings, reviveLab, reviveStack, setupLabTask, setupLabWay, startRevival,
@@ -77,7 +77,8 @@ export {
 
 /**
  * @typedef {ReturnType<typeof createContext> & { stackRuntime?: import('./runtime/index.mjs').ReadyRuntime,
- *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress, sameApp?: SameApp }} JobCtx
+ *   onJobRestarted?: (sentence: string) => void, onJobProgress?: import('./background-job.mjs').OnJobProgress,
+ *   onJobEnded?: import('./background-job.mjs').OnJobEnded, sameApp?: SameApp }} JobCtx
  *   `onJobRestarted`: this command starts a killed job again by itself, and
  *   tells the user so, also that it restarted a sick VM; without it the command reports the job. `sameApp`: the user's yes, given to this
  *   very command, that the folder at the path of the lab is the lab's (`yesFor`)
@@ -273,7 +274,7 @@ export async function runJobTask(caller, home, name, task, deps, startedAt) {
   result = withNews(task, result, takeLabNews(ctx))
   logFailure(home, task, result)
   if (record.task.kind === 'lab_boot') result = { .../** @type {LabJobResult} */ (result), source: record.task.source }
-  publishJob(home, name, { ...record, kind: 'finished', result })
+  publishJob(home, name, { ...record, kind: 'finished', result, finishedAt: ctx.now() })
   // Only now: until then nobody can read how the start ended. One that failed before it began is made again.
   if (project !== null && (result.kind === 'ready' || lastStart(home, project) !== before)) clearStoppedByDown(home, project)
   // Only now: setup knows when a kept lab last booted from the mark alone, until its own state has a boot or a restore.

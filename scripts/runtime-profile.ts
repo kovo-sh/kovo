@@ -98,6 +98,11 @@ export function buildHermeticTestEnv(
   env.NODE_OPTIONS = [options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS, ...tracerImports(baseEnv.NODE_OPTIONS)].join(' ')
   // Hermetic suites never pace on (or join) the host-wide PSI burst gate (scripts/psi-burst-gate.mts).
   env.KOVO_PSI_BURST_GATE = '0'
+  // No background `git maintenance` after a commit: it renames folders under `.git` while a test copies the repository,
+  // and the copy then fails with ENOENT (seen on macOS).
+  env.GIT_CONFIG_COUNT = '1'
+  env.GIT_CONFIG_KEY_0 = 'maintenance.auto'
+  env.GIT_CONFIG_VALUE_0 = 'false'
   // Operator-selected leak-detector mode reaches the child's `--import` preload.
   if (baseEnv.KOVO_LEAK_DETECT !== undefined) env.KOVO_LEAK_DETECT = baseEnv.KOVO_LEAK_DETECT
 

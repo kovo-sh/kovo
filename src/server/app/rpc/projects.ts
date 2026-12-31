@@ -124,13 +124,6 @@ function importProjectDns({ store }: ActionContext, data: Parameters<Store['impo
   return store().importProjectDns(data)
 }
 
-function importProjectAccessPolicy(
-  { store }: ActionContext,
-  data: Parameters<Store['importProjectAccessPolicy']>[0],
-) {
-  return store().importProjectAccessPolicy(data)
-}
-
 function importSpec({ store }: ActionContext, data: z.output<typeof importProjectSpec>) {
   const db = store()
   if (data.origin) {
@@ -176,7 +169,6 @@ export const projectsRpc = Object.freeze({
   bulkUpdateProjectAssetScope,
   bulkRemoveProjectAssets,
   importProjectDns,
-  importProjectAccessPolicy,
   importSpec,
   readProjectSpec,
   removeProjectSpec,

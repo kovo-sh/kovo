@@ -290,7 +290,6 @@ const workersWord = (n: number) => `${grouped(n)} ${n === 1 ? 'worker' : 'worker
 export function deriveRunHero(input: {
   status: string
   phase: string
-  roundNo: number
   spentUsd: number
   budgetUsd: number
   spentRequests: number
@@ -339,7 +338,7 @@ export function deriveRunHero(input: {
         ...base,
         title: `Running — ${phase}`,
         detail: ctx([
-          input.liveSummary || `Round ${grouped(input.roundNo)}`,
+          input.liveSummary,
           failed.length > 0 && `${workersWord(failed.length)} failed`,
         ]),
         primary: null,
@@ -366,10 +365,7 @@ export function deriveRunHero(input: {
       return {
         ...base,
         title: 'Paused — ready to resume',
-        detail: ctx([
-          parked > 0 && `${workersWord(parked)} parked`,
-          `Round ${grouped(input.roundNo)}`,
-        ]),
+        detail: ctx([parked > 0 && `${workersWord(parked)} parked`]),
         primary: input.phase === 'complete' ? null : { id: 'resume', label: 'Resume' },
         secondary: showFailed,
       }

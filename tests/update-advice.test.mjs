@@ -22,7 +22,7 @@ import {
 import { maybePrintUpdateHint } from '../packages/cli/src/stack-release.mjs'
 import { cmdUpgrade } from '../packages/cli/src/stack-upgrade.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
-import { upgradeCommands } from '../src/components/shell/upgrade-commands.ts'
+import { upgradeCommand } from '../src/components/shell/upgrade-commands.ts'
 import { failedUpAnswer } from './helpers/compose-answer.mjs'
 import { withCause } from './helpers/sign-in-cause.ts'
 
@@ -332,14 +332,22 @@ test('no message or guide page offers `kovo setup` or `kovo upgrade` as the way 
   }
 })
 
-test("the dashboard's update hint names npx.cmd to a browser on Windows, and npx to every other", () => {
-  const cliOn = platform => upgradeCommands(platform).find(({ id }) => id === 'cli')
-  assert.equal(cliOn('win32').command, 'npx.cmd @kovo-sh/cli@latest upgrade')
-  assert.match(cliOn('win32').help, /runs Linux or macOS, type npx without \.cmd/)
-  assert.equal(cliOn('other').command, 'npx @kovo-sh/cli@latest upgrade')
-  assert.doesNotMatch(cliOn('other').help, /\.cmd/)
+test("the dashboard's update hint shows the one command of the install, and npx only for a Kovo run with npx", () => {
+  const hint = (install, platform) => upgradeCommand({ install, platform, latest: 'v9.9.9' })
+  for (const platform of ['win32', 'other'])
+    assert.equal(hint('cli', platform).command, 'kovo upgrade')
+  assert.match(
+    hint('cli', 'win32').help,
+    /Only if you run Kovo with npx: npx\.cmd @kovo-sh\/cli@latest upgrade$/,
+  )
+  assert.match(
+    hint('cli', 'other').help,
+    /Only if you run Kovo with npx: npx @kovo-sh\/cli@latest upgrade$/,
+  )
+  assert.equal(hint('compose', 'other').command, 'KOVO_VERSION=v9.9.9 docker compose up -d')
+  assert.equal(hint('compose', 'win32').command, "$env:KOVO_VERSION='v9.9.9'; docker compose up -d")
   // The dialog has no command of its own beside these.
   const dialog = readFileSync(join(ROOT, 'src/components/shell/UpdateAvailablePill.tsx'), 'utf8')
   assert.doesNotMatch(dialog, /@kovo-sh\/cli/)
-  assert.match(dialog, /upgradeCommands\(isWindows\(\) \? 'win32' : 'other'\)/)
+  assert.match(dialog, /platform: isWindows\(\) \? 'win32' : 'other'/)
 })

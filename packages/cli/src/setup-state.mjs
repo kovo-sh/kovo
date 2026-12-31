@@ -8,7 +8,7 @@ import { writeFileDurable } from './durable-write.mjs'
 import { readPrivateFile } from './private-file.mjs'
 import { CliError } from './util.mjs'
 
-/** Ordered setup steps. */
+/** Ordered setup steps. @type {readonly SetupStep[]} */
 export const SETUP_STEPS = Object.freeze([
   'preflight',
   'runtime',
@@ -40,12 +40,13 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  * @typedef {{text: string, command: string | null}} Remediation
  * @typedef {{kind:'repo', path:string} | {kind:'folder', path:string} | {kind:'github', url:string, path:string}
  *   | {kind:'url', url:string}} SetupApp
- * @typedef {{status:'pending'}
+ * @typedef {({status:'pending'}
  *   | {status:'done', at:string, details:Record<string, unknown>}
  *   | {status:'skipped', at:string, reason:string, command:string}
  *   | {status:'needs_human', at:string, reason:string, action:string}
- *   | {status:'failed', at:string, reason:string, remediation:Remediation[], command?:string}} StepRecord `failed.command`:
- *   what runs the step again after this failure; absent: the step's own command ({@link stepCommand})
+ *   | {status:'failed', at:string, reason:string, remediation:Remediation[], command?:string}) & {tookMs?:number}} StepRecord `failed.command`:
+ *   what runs the step again after this failure; absent: the step's own command ({@link stepCommand}). `tookMs`:
+ *   how long Kovo has worked on the step so far, without the time it waited for somebody; absent: not known
  * @typedef {{bootId:string, choice:'pending'|'now'|'later', chat?:import('./agent-chat.mjs').AgentChat}} SetupRestart `chat`: the
  *   chat whose agent asked for the restart, until an agent calls again after it (`setup-windows.mjs`)
  * @typedef {'ask'|'skip'} ModelKeyChoice `skip`: the user chose "later" for the key (survives a Windows restart)
@@ -181,6 +182,7 @@ function validNamedApp(app) {
 
 function validRecord(rec) {
   if (!isObj(rec)) return false
+  if (rec.tookMs !== undefined && !(Number.isSafeInteger(rec.tookMs) && rec.tookMs >= 0)) return false
   switch (rec.status) {
     case 'pending':
       return true
@@ -238,9 +240,11 @@ export function validateSetupState(value) {
  * A `restart_required` outcome (Windows only; a Linux restart is a plain `needs_human`) parks the step as `needs_human` and sets `restartPending`; the next outcome for that
  * step clears it. A `pending` outcome (the step waits for the agent's own next move) clears an earlier failure.
  * @param {SetupState} state @param {SetupStep} step @param {StepOutcome} outcome @param {number} nowMs
+ * @param {number | null} [workedMs] how long Kovo has worked on the step for this outcome; null: not known. A step that had passed
+ *   keeps its time
  * @returns {SetupState}
  */
-export function applyOutcome(state, step, outcome, nowMs) {
+export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   assertStep(step)
   const idx = SETUP_STEPS.indexOf(step)
   const blocker = SETUP_STEPS.slice(0, idx).find(s => !isPassed(state.steps[s]))
@@ -293,6 +297,9 @@ export function applyOutcome(state, step, outcome, nowMs) {
         exitCode: 8,
       })
   }
+  const before = state.steps[step]
+  const tookMs = workedMs === null || isPassed(before) ? before.tookMs : (before.tookMs ?? 0) + workedMs
+  if (tookMs !== undefined) record.tookMs = tookMs
   if (!validRecord(record))
     throw new CliError(`Invalid outcome for setup step "${step}".`, { exitCode: 8 })
   // A saved or skipped key settles the last sign-in failure.
@@ -341,9 +348,9 @@ export function saveSetupState(kovoHome, state) {
   writeFileDurable(setupStatePath(kovoHome), `${JSON.stringify(state, null, 2)}\n`, 0o600)
 }
 
-/** Load, apply `outcome` to `step`, persist atomically; returns the new state. */
-export function advance(kovoHome, step, outcome, nowMs) {
-  const next = applyOutcome(loadSetupState(kovoHome, nowMs), step, outcome, nowMs)
+/** Load, apply `outcome` to `step`, persist atomically; returns the new state. `workedMs`: see {@link applyOutcome}. */
+export function advance(kovoHome, step, outcome, nowMs, workedMs = null) {
+  const next = applyOutcome(loadSetupState(kovoHome, nowMs), step, outcome, nowMs, workedMs)
   saveSetupState(kovoHome, next)
   return next
 }

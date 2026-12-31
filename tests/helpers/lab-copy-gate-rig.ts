@@ -34,6 +34,7 @@ import { Engine } from '../../src/server/runtime/lab-copy-gate/engine.ts'
 import { LabCopyGate } from '../../src/server/runtime/lab-copy-gate/gate.ts'
 import { asList, asRecord } from '../../src/server/runtime/lab-copy-gate/refusal.ts'
 import { settled } from '../../src/server/runtime/lab-copy-gate/workshop.ts'
+import { linkFakeTool } from './fake-tool.ts'
 import { strangerOwned, strangerOwner } from './owner-labels.ts'
 
 /**
@@ -43,8 +44,7 @@ import { strangerOwned, strangerOwner } from './owner-labels.ts'
 export function pathWithWsl(folder: string): string {
   const programs = join(folder, 'programs')
   mkdirSync(programs)
-  const script = '#!/bin/sh\nwhile [ "$1" != --exec ]; do shift; done\nshift\nexec "$@"\n'
-  writeFileSync(join(programs, 'wsl'), script, { mode: 0o755 })
+  linkFakeTool(join(programs, 'wsl'), 'wsl.sh')
   return `${programs}:${process.env.PATH ?? ''}`
 }
 

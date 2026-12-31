@@ -5,9 +5,11 @@ import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
 import { resolveHome } from './rpc.mjs'
+import { isNewOverview, overviewLines, setupOverview } from './setup-overview.mjs'
 import { isReadByPerson, personFix, personText } from './setup-person.mjs'
 import { slimSetupData } from './setup-slim.mjs'
 import { remediation, withJsonFlag } from './setup-state.mjs'
+import { CHAT_MARKS, PLAIN_MARKS, screenOf } from './terminal-progress.mjs'
 
 /**
  * The commands an agent goes through setup with. Their `--json` data is slim by default (`--full` returns every step record).
@@ -33,6 +35,8 @@ function emitOnboarding(
   data = {},
   fixes = [],
   warnings = [],
+  /** What a person reads above the message. @type {string[]} */
+  above = [],
 ) {
   const exitCode = agentExitCode(command, status)
   if (flags.json) {
@@ -62,6 +66,7 @@ function emitOnboarding(
   const print = status === 'ok' ? ctx.out : ctx.err
   const byPerson = isReadByPerson(ctx, resolveHome(ctx, flags.dir))
   const words = text => (byPerson ? personText(text) : text)
+  if (above.length > 0) print(`${above.join('\n')}\n`)
   print(words(message))
   for (const warning of [...warnings, ...takeLabNews(ctx)]) print(words(warning.message))
   const byHand = fixes.map(fix => fix.byHand ?? fix)
@@ -73,11 +78,30 @@ function emitOnboarding(
 export async function onboardingCommand(ctx, flags, command, run) {
   const started = ctx.now()
   const emit = (status, message, data = {}, ...rest) => {
-    const { message: said, ...key } = SETUP_COMMANDS.includes(command)
-      ? withModelKey(ctx, resolveHome(ctx, flags.dir), message, flags.json ? 'agent' : 'person')
-      : { message }
-    const text = flags.json && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said
-    return emitOnboarding(ctx, flags, command, started, status, text, { ...data, ...key }, ...rest)
+    const withShowFirst = said => (flags.json && data.next?.command === WAIT_COMMAND ? `${said}\n\n${SHOW_FIRST}` : said)
+    if (!SETUP_COMMANDS.includes(command)) {
+      return emitOnboarding(ctx, flags, command, started, status, withShowFirst(message), data, ...rest)
+    }
+    const home = resolveHome(ctx, flags.dir)
+    const { message: said, ...key } = withModelKey(ctx, home, message, flags.json ? 'agent' : 'person')
+    const text = withShowFirst(said)
+    const all = { ...data, ...key }
+    // `kovo status --url` is about a server; setup has its own display for a person, and a person's wait says one sentence.
+    const hasOverview = flags.url === undefined && (flags.json || command === 'status')
+    const overview = hasOverview ? setupOverview(ctx, home, command, status, all) : null
+    if (overview === null) return emitOnboarding(ctx, flags, command, started, status, text, all, ...rest)
+    if (flags.json) {
+      const lines = overviewLines(overview, { now: ctx.now(), columns: Number.POSITIVE_INFINITY, marks: CHAT_MARKS })
+      const shown = { ...all, overview: lines.join('\n'), overviewChanged: isNewOverview(home, overview, all) }
+      return emitOnboarding(ctx, flags, command, started, status, text, shown, ...rest)
+    }
+    const screen = screenOf(status === 'ok' ? process.stdout : process.stderr, ctx)
+    const view = screen.kind === 'console'
+      ? { columns: screen.columns(), marks: screen.marks }
+      : { columns: Number.POSITIVE_INFINITY, marks: PLAIN_MARKS }
+    const [fixes, warnings] = rest
+    const above = overviewLines(overview, { now: ctx.now(), ...view })
+    return emitOnboarding(ctx, flags, command, started, status, text, all, fixes, warnings, above)
   }
   try {
     return await run(emit)

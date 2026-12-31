@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { SightingUniverse } from '../src/server/core/coverage/surface-ledger-types.ts'
 import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import { renderRootProgressLegend } from '../src/server/engine/coding-swarm/host-facts.ts'
 import type { SiblingPersona } from '../src/server/engine/coding-swarm/method-sibling-frontier.ts'
 import {
   RootOrchestrator,
@@ -14,6 +13,7 @@ import {
 } from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
+import { crossPersonaOps, singlePersonaOps } from './helpers/open-rows.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
@@ -126,88 +126,43 @@ function rootOver(dirs: readonly string[] = []) {
 const word = (i: number): string =>
   `area-${[...String(i).padStart(4, '0')].map(d => 'bcdfghjklm'[Number(d)]).join('')}`
 
-describe('unproved_single_persona_2xx', () => {
-  const KEY = 'unproved_single_persona_2xx'
-
-  it('names what one persona was served and no kernel judged, a 2xx beside a 403 first', () => {
+describe('operations served to one persona', () => {
+  it('are open until a kernel settles them for that persona', () => {
     const { adapter, answer, prove, root } = rootOver()
-    assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
+    const single = () => singlePersonaOps(adapter.coverage().open_operations)
     answer('GET /reports', 'mia', 200)
     answer('GET /reports', 'max', 403)
     answer('PATCH /orders/7', 'ada', 204)
     answer('GET /denied', 'mia', 403)
     for (const persona of ['mia', 'max']) answer('GET /both', persona, 200)
-    assert.ok(
-      root
-        .hostFacts()
-        .includes(
-          ` unproved_cross_persona_2xx=1 (reads=1 writes=0) ` +
-            `${KEY}=2 (reads=1 writes=1 untried_by_others=1) `,
-        ),
-      root.hostFacts(),
-    )
-    assert.deepEqual(adapter.coverage().unproved_single_persona_2xx, [
-      {
-        op: 'GET /reports',
-        origin: A,
-        wireObservedServedIdParams: [],
-        access: 'read',
-        personas: ['mia'],
-        otherPersonas: ['max'],
-        refusedElsewhere: ['mia'],
-      },
-      {
-        op: 'PATCH /orders/:id',
-        origin: A,
-        wireObservedServedIdParams: [],
-        access: 'write',
-        personas: ['ada'],
-        otherPersonas: [],
-        refusedElsewhere: [],
-      },
-    ])
+    assert.match(root.hostFacts(), / unsettled_2xx_writes=1 unproved_2xx_reads=2 /)
+    assert.deepEqual(crossPersonaOps(adapter.coverage().open_operations), ['GET /both'])
+    assert.deepEqual(single(), ['GET /reports', 'PATCH /orders/:id'])
+    const reports = adapter.tally().open.find(r => r.pathTemplate === '/reports')
+    assert.deepEqual(reports?.answeringPersonas, { mia: [200], max: [403] })
     prove('PATCH /orders/7')
-    assert.match(
-      root.hostFacts(),
-      / unproved_single_persona_2xx=2 /,
-      'ada was served and never judged',
-    )
+    assert.equal(single().length, 2, 'ada was served and never judged')
     prove('PATCH /orders/7', 'ada', 'baseline_already_authorized')
-    assert.match(
-      root.hostFacts(),
-      / unproved_single_persona_2xx=2 /,
-      'a defect of the attempt settles nothing',
-    )
+    assert.equal(single().length, 2, 'a defect of the attempt settles nothing')
     prove('PATCH /orders/7', 'ada')
     prove('GET /reports')
-    assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
+    assert.deepEqual(single(), [])
   })
 
-  it('a second persona moves the row to the cross-persona list; a fork answer never pairs with a live one', () => {
+  it('a second persona makes the row cross-persona; a fork answer never pairs with a live one', () => {
     const { adapter, answer } = rootOver()
-    const lists = () => {
-      const { unproved_single_persona_2xx: single, unproved_cross_persona_2xx: cross } =
-        adapter.coverage()
-      return [single.map(r => r.personas), cross.map(r => r.personas)]
-    }
+    const coverage = () => adapter.coverage().open_operations.map(r => r.personaCoverage)
     answer('GET /reports', 'mia', 200)
-    assert.deepEqual(lists(), [[['mia']], []])
+    assert.deepEqual(coverage(), ['single_persona_2xx'])
     answer('GET /reports', 'max', 200, { kind: 'fork', forkId: 'f1' })
-    assert.deepEqual(lists(), [[['mia', 'max']], []])
+    assert.deepEqual(coverage(), ['single_persona_2xx'])
     answer('GET /reports', 'max', 200)
-    assert.deepEqual(lists(), [[], [['mia', 'max']]])
-  })
-
-  it('the Root legend explains it', () => {
-    assert.match(
-      renderRootProgressLegend(),
-      /; unproved_single_persona_2xx: [^;]+; untried_by_others: /,
-    )
+    assert.deepEqual(coverage(), ['cross_persona_2xx'])
   })
 })
 
 describe('unsent_mutating_ops', () => {
-  it('ranks a write whose path already served a persona, an admin included, ahead of the rest', () => {
+  it('names who its path already served, an admin included, in first-seen order', () => {
     const { adapter, answer, declare, root } = rootOver()
     declare(
       ...[
@@ -229,13 +184,13 @@ describe('unsent_mutating_ops', () => {
     assert.deepEqual(
       rows.map(r => [r.op, r.sibling2xxPersonas]),
       [
-        ['PUT /items/:id', ['mia']],
+        ['POST /plain', []],
+        ['POST /refused', []],
         ['DELETE /by-admin', ['ada']],
         ['DELETE /by-tier', ['tess']],
         ['DELETE /by-scope', ['root']],
+        ['PUT /items/:id', ['mia']],
         ['DELETE /by-odd', ['odd']],
-        ['POST /plain', []],
-        ['POST /refused', []],
       ],
     )
     const text = ' unsent_mutating_ops=7 (sibling_2xx=5) '
@@ -254,7 +209,7 @@ describe('the footer stays compact', () => {
       for (const name of names) answer(`GET /${name}`, 'mia', 200)
       const coverage = adapter.coverage()
       assert.equal(coverage.unsent_mutating_ops.length, count)
-      assert.equal(coverage.unproved_single_persona_2xx.length, count)
+      assert.equal(singlePersonaOps(coverage.open_operations).length, count)
       const footer = root.hostFacts()
       assert.match(footer, new RegExp(` anchored_dirs=0/${count} `))
       assert.ok(!footer.includes('src/'), footer)
@@ -271,7 +226,7 @@ describe('finish_scan', () => {
     const { answer, declare, root } = rootOver(['src/'])
     declare('POST /reports')
     answer('GET /reports', 'mia', 200)
-    assert.match(root.hostFacts(), / unproved_single_persona_2xx=1 .* unsent_mutating_ops=1 /)
+    assert.match(root.hostFacts(), / unsent_mutating_ops=1 .* unproved_2xx_reads=1 /)
     const args = { disposition: 'inconclusive', summary: 'done' }
     const call = { name: 'finish_scan', arguments: JSON.stringify(args) }
     const answered = await root.dispatch({ id: 'f', type: 'function', function: call })

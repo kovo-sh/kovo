@@ -73,8 +73,8 @@ function session(declared: readonly string[] = [], ledger = new RunSurfaceLedger
     },
     /** Whether the row and the open-work counts, which must agree, still owe `input_execution`. */
     owes: (): boolean => {
-      const { unproved, openWork } = adapter.tally()
-      const [row, ...more] = unproved.rows.open
+      const { open, openWork } = adapter.tally()
+      const [row, ...more] = open
       assert.ok(row !== undefined && more.length === 0)
       const owed = row.outstandingProofFamilies.includes('input_execution')
       assert.equal(openWork.unprovedInputExecutionCount, owed ? 1 : 0)

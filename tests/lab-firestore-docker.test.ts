@@ -8,9 +8,11 @@
  * - the app's server signs Ada in, reads her note and is refused Bob's; another service reaches Kovo's server and not the emulator;
  * - in Chromium a page of `firebase/firestore`, of today and of version 8, signs Ada in, shows her note, hears of a change by somebody
  *   else, changes it, and is refused Bob's; 50 pages that listen at once cost both containers what the test then says;
- * - the emulator alone is killed, then the server alone: a restart brings both back, empty, with the rules in force, and says so;
+ * - the lab stops and starts twice: documents of every kind are the same, and the rules are in force;
+ * - the emulator alone is killed, then the server alone: a restart brings both back, with the last save, or with all of it;
+ * - a damaged save starts the lab empty, is named and stays;
  * - a rules file with a mistake fails the boot with the line and the column;
- * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves the download, which all labs share.
+ * - control: an emulator that listens on every address fails the boot; `kovo lab down` leaves only the download, which all labs share.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`, and then fails when there is no engine or no browser. It downloads two pinned images,
  * Google's emulator (140 MB, kept in a volume) and two pinned versions of one npm package. A container stands in for Kovo's server.
@@ -45,6 +47,7 @@ const cli = (file: string) => import(pathToFileURL(join(SRC, file)).href)
 const { GATE_IMAGE }: any = await cli('node-image.mjs')
 const { labBoot, labDown, labProjectName, LAB_COMPOSE_FILE }: any = await cli('lab-boot.mjs')
 const { labRestore }: any = await cli('lab-restore.mjs')
+const { restLab, stopLab }: any = await cli('lab-stop.mjs')
 const { currentOverride }: any = await cli('lab-egress.mjs')
 const { jwtOf }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
 
@@ -229,8 +232,12 @@ async function startLab(t: TestContext) {
       process.stdout.write(JSON.stringify(Object.fromEntries(files)))`
     return JSON.parse(await inside('web', print))
   }
+  const stops = {
+    'kovo down': () => stopLab(clock, engine, home, project, repo),
+    'kovo lab stop': () => restLab(clock, engine, home, project, 'end'),
+  }
   return {
-    ...{ home, project, stages, boot, down, restore, container, inside, writeRules, revise },
+    ...{ home, project, stages, boot, down, stops, restore, container, inside, writeRules, revise },
     libraryFiles,
   }
 }
@@ -299,6 +306,45 @@ async function noteOf(place: FirestorePlace, id: string) {
     asAdministrator: async () => (await place.fetch(url, { headers })).status,
     asVisitor: async () => (await place.fetch(url, {})).status,
   }
+}
+
+/** A document with a value of every kind, one without any, and one below a document that does not exist. */
+async function writeEveryKind(place: FirestorePlace) {
+  const names = `projects/${PROJECT}/databases/(default)/documents`
+  const fields = {
+    nothing: { nullValue: null },
+    flag: { booleanValue: true },
+    ...{ whole: { integerValue: '9007199254740993' }, double: { doubleValue: 3 } },
+    ...{ notANumber: { doubleValue: 'NaN' }, endless: { doubleValue: '-Infinity' } },
+    ...{ time: { timestampValue: '2026-01-02T03:04:05.123456Z' }, text: { stringValue: 'ü€😀' } },
+    ...{ early: { timestampValue: '0001-01-01T00:00:00Z' }, bytes: { bytesValue: 'AAEC/w==' } },
+    reference: { referenceValue: `${names}/kc_notes/ada` },
+    place: { geoPointValue: { latitude: 1.25, longitude: -2.5 } },
+    list: { arrayValue: { values: [{ integerValue: '1' }, { mapValue: { fields: {} } }] } },
+    map: { mapValue: { fields: { 'a.b': { mapValue: { fields: { c: { stringValue: '' } } } } } } },
+    long: { stringValue: 'x'.repeat(100_000) },
+  }
+  const writes = [
+    { update: { name: `${names}/kc_kinds/all`, fields } },
+    { update: { name: `${names}/kc_kinds/none`, fields: {} } },
+    { update: { name: `${names}/kc_missing/one/below/two`, fields: { is: fields.flag } } },
+  ]
+  const headers = { authorization: `Bearer ${await place.administrator()}` }
+  const body = JSON.stringify({ writes })
+  const answer = await place.fetch(`${DOCUMENTS}:commit`, { method: 'POST', headers, body })
+  assert.equal(answer.status, 200, await answer.text())
+}
+/** Those documents and the notes. Not their times: the emulator counts a document from when it was loaded. */
+async function storedIn(place: FirestorePlace) {
+  const headers = { authorization: `Bearer ${await place.administrator()}` }
+  const lists = ['kc_kinds', 'kc_missing', 'kc_missing/one/below', 'kc_notes'].map(async path => {
+    const answer = await place.fetch(`${DOCUMENTS}/${path}?showMissing=true&pageSize=300`, {
+      headers,
+    })
+    const { documents = [] }: any = await answer.json()
+    return documents.map(({ name, fields }: any) => ({ name, fields }))
+  })
+  return Promise.all(lists)
 }
 
 /** Tries ports of `kovo-firestore` from a service of the app. */
@@ -403,7 +449,13 @@ test(
     t.diagnostic(
       `ready after ${((Date.now() - began) / 1000).toFixed(1)} s: ${lab.stages.join('; ')}`,
     )
-    assert.ok(!ready.warnings.some(({ code }: any) => code === 'lab_firestore_empty'))
+    assert.ok(!ready.warnings.some(({ code }: any) => code.startsWith('lab_firestore_')))
+    const saved = `/home/ubuntu/${PROJECT}/current`
+    assert.match(
+      await did('exec', lab.container('kovo-firestore-emulator'), 'cat', saved),
+      /^save-/,
+      'the boot saved',
+    )
     await memory('after the boot')
 
     // The app comes first: the questions end with a clock that stands hours ahead.
@@ -445,21 +497,59 @@ test(
       `require('fs').rmSync('/home/node/projects/${PROJECT}/test-clock')`,
     )
 
-    for (const killed of ['kovo-firestore-emulator', 'kovo-firestore']) {
+    const emptied = ({ warnings }: any) =>
+      warnings.filter(({ code }: any) => code === 'lab_firestore_empty')
+    /** Starts the lab again, whose rules are then in force, and what it says about an empty Firestore. */
+    const startAgain = async () => {
+      const again = await lab.restore()
+      assert.equal(again.kind, 'ready', JSON.stringify(again))
+      place = await placeOf(lab)
+      assert.equal(await (await noteOf(place, 'ada')).asVisitor(), 403, 'the rules are in force')
+      return emptied(again)
+    }
+    place = await placeOf(lab)
+    await writeEveryKind(place)
+    // The questions have notes of their own.
+    await (await noteOf(place, 'ada')).write(ADA.id)
+    await (await noteOf(place, 'bob')).write(BOB.id)
+    const stored = await storedIn(place)
+    assert.deepEqual(
+      stored.slice(0, 3).map(list => list.length),
+      [2, 1, 1],
+    )
+    for (const [how, stop] of Object.entries(lab.stops)) {
+      const from = Date.now()
+      assert.equal((await stop()).kind, 'stopped')
+      t.diagnostic(`${how}: ${((Date.now() - from) / 1000).toFixed(1)} s`)
+      assert.deepEqual(await startAgain(), [], how)
+      assert.deepEqual(await storedIn(place), stored, how)
+      assert.equal((await app('ada')).exists, true)
+      assert.deepEqual(await app('bob'), { code: 'permission-denied' })
+    }
+
+    // Without a signal the emulator cannot save. When only the server ends, Kovo stops the emulator before it starts both.
+    for (const [killed, late] of [
+      ['kovo-firestore-emulator', 404],
+      ['kovo-firestore', 200],
+    ] as const) {
+      await (await noteOf(place, 'late')).write(ADA.id)
       await did('kill', lab.container(killed))
       if (killed === 'kovo-firestore-emulator')
         assert.equal(await did('wait', lab.container('kovo-firestore')), '1', 'the server ends too')
-      const again = await lab.restore()
-      assert.equal(again.kind, 'ready', JSON.stringify(again))
-      const told = again.warnings.filter(({ code }: any) => code === 'lab_firestore_empty')
-      assert.equal(told.length, 1, killed)
-      place = await placeOf(lab)
-      const note = await noteOf(place, 'ada')
-      assert.equal(await note.asAdministrator(), 404, 'it is empty')
-      await note.write(ADA.id)
-      assert.equal(await note.asVisitor(), 403, 'the rules are in force')
-      assert.equal((await app('ada')).exists, true)
+      assert.deepEqual(await startAgain(), [], killed)
+      assert.equal(await (await noteOf(place, 'late')).asAdministrator(), late, killed)
+      assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 200, 'the save is back')
     }
+
+    const folder = `/home/ubuntu/${PROJECT}`
+    const emulator = lab.container('kovo-firestore-emulator')
+    const cut = `truncate -s 100 ${folder}/save-*/data/all_namespaces/all_kinds/output-0`
+    await did('exec', emulator, 'bash', '-c', cut)
+    await did('kill', emulator)
+    const [told] = await startAgain()
+    assert.match(told.message, /could not read the data that Kovo saved/)
+    assert.equal(await (await noteOf(place, 'ada')).asAdministrator(), 404, 'it is empty')
+    assert.match(await did('exec', emulator, 'ls', folder), /^unreadable-/m)
 
     const boots = async () => {
       const failed = await lab.boot()
@@ -484,6 +574,8 @@ test(
     assert.equal(await did('ps', '-q', '--filter', `label=${PROJECT_LABEL}=${lab.project}`), '')
 
     assert.equal((await lab.down()).kind, 'down')
+    const ofLab = ['ls', '-q', '--filter', `label=${PROJECT_LABEL}=${lab.project}`]
+    assert.equal(await did('volume', ...ofLab), '', 'the saved data goes with the lab')
     assert.equal(
       await did('volume', 'ls', '-q', '--filter', 'name=^kovo-firestore-emulator$'),
       'kovo-firestore-emulator',

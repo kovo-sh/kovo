@@ -370,7 +370,7 @@ test('a refused write stays listed after the control it came from led nowhere, a
     blocks.onRefusedWrite({
       ...{ kind: 'write', method: 'POST' },
       ...{ url: `http://app-a:3000/api/start${query}`, origin: 'http://app-a:3000' },
-      ...{ code: 'scope_denied', reason: 'why', lostSignIn },
+      ...{ code: 'scope_denied', reason: 'why', lostSignIn, makesNothing: false },
     })
   const undo = blocks.checkpoint()
   refuse('?n=1', false)
@@ -385,15 +385,21 @@ test('a refused write stays listed after the control it came from led nowhere, a
   blocks.onRefusedWrite({
     ...{ kind: 'at_service', method: 'PUT', url: `${service}/me/secret-1?t=secret-1` },
     ...{ origin: service, code: 'scope_denied', reason: 'no secret-1', lostSignIn: false },
+    makesNothing: false,
     gotPast: () => past,
   })
   const url = 'http://app-a:3000/api/start'
-  const start = { method: 'POST', url, reason: 'why' }
+  const start = { method: 'POST', url, reason: 'why', makesNothing: false }
   const heldBack = (of: string) => blocks.heldBack(['secret-1'], origin => origin.startsWith(of))
   assert.deepEqual(heldBack('http://'), [start])
   assert.deepEqual(heldBack('http'), [
     start,
-    { method: 'PUT', url: `${service}/me/[redacted]`, reason: 'no [redacted]' },
+    {
+      method: 'PUT',
+      url: `${service}/me/[redacted]`,
+      reason: 'no [redacted]',
+      makesNothing: false,
+    },
   ])
   past = true
   assert.deepEqual(heldBack('http'), [start])
@@ -406,4 +412,23 @@ test('a refused write stays listed after the control it came from led nowhere, a
     [listed?.url, listed?.needed, listed?.reason, more.length],
     [...['http://app-a:3000/api/start', false, 'why', 0]],
   )
+})
+
+test('a held back write that makes nothing never hides another one to the same address', () => {
+  const url = 'http://app-a:3000/sign-in'
+  for (const order of [
+    [true, false],
+    [false, true],
+  ]) {
+    const blocks = createSignInBlockRecorder()
+    for (const makesNothing of order)
+      blocks.onRefusedWrite({
+        ...{ kind: 'write', method: 'POST', url, origin: 'http://app-a:3000' },
+        ...{ code: 'scope_denied', reason: 'why', lostSignIn: true, makesNothing },
+      })
+    assert.deepEqual(
+      blocks.heldBack([], () => true),
+      order.map(makesNothing => ({ method: 'POST', url, reason: 'why', makesNothing })),
+    )
+  }
 })

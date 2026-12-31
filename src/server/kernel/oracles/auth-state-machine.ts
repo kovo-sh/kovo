@@ -6,6 +6,9 @@
  * B < N < T with no non-denied exchange between N and T) must fail. R runs under B's credential or a rotated C' minted verbatim in T's response (Set-Cookie / JSON token); C'
  * never appears on another principal's exchange. No non-principal_a exchange inside the B..R window and no principal_b / third-party
  * consent anywhere targeting principal_a or T's operation.
+ * A state-changing R confirms only as a clean 2xx (JSON or empty) after an explicit `403` B, with every request header repeated
+ * across B / R and N / T and no masked request value (a write is refused for its anti-forgery token alone). A redirect or a
+ * page never confirms: a rejected form answers the same.
  * C-DENIED-COMMIT: a write T answered 401 / 403 confirms only as a committed side effect (`deniedCommitReject`).
  * C60-S6C: host order, custody windows and request bodies are read only through one sealed `EvidenceView`
  * (`sealFactCustodyView`, legacy host-window custody): an unstamped-vs-stamped or straddling pair is never `before`, and a
@@ -13,13 +16,7 @@
  */
 import { hasMediaType, headerCI } from '../../core/http/header-read.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
-import {
-  hasReflectionInRequest,
-  isHttp2xx,
-  isHttpAuthDenied,
-  isHttpDeniedOrNotFound,
-  isNotFoundOutcome,
-} from '../fact-graph/predicates.ts'
+import { hasReflectionInRequest, isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
@@ -55,9 +52,21 @@ import { extractWireLeafSet } from '../wire-leaves.ts'
 import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
-import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
-import { isMaskedWireValue, principalCredParity } from '../support/request-credentials.ts'
+import {
+  isMaskedWireValue,
+  nonCredHeadersMatch,
+  principalCredParity,
+} from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/shared-authz-bedrock.ts'
+import {
+  HTTP_ACCEPTED,
+  isAuthzDenied,
+  isCleanOk,
+  isDenied,
+  readbackCapabilityOf,
+  type SealedReq,
+  sealedReq,
+} from '../support/auth-state-machine-readback.ts'
 
 /** Type-only: the reject codes `leads/reject-codes/auth-state-machine.ts` must classify (it fails `tsc` on a gap). */
 export type AuthStateMachineRejectCode =
@@ -96,6 +105,7 @@ export type AuthStateMachineRejectCode =
   | 'principal_missing'
   | 'readback_not_ok'
   | 'readback_not_read'
+  | 'readback_persistence_unwitnessed'
   | 'readback_shape_mismatch'
   | 'transition_missing_flawed_parameter'
   | 'transition_not_successful'
@@ -132,14 +142,6 @@ export interface AuthStateMachineVerdict {
 }
 
 const MIN_PARAM_LEN = 4 // aligned with hasReflectionInRequest's 4-char floor so encoded short parameters cannot escape both checks
-const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
-  NO_SKIP: ReadonlySet<string> = new Set()
-/** Per-request volatile headers excluded from control / readback parity. */
-const VOLATILE_HDRS: ReadonlySet<string> = new Set(
-  'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
-    ' ',
-  ),
-)
 
 type Ctx = {
   attacker?: string
@@ -150,55 +152,30 @@ type Ctx = {
   rotated?: boolean
 }
 
+const CRED_SET: ReadonlySet<string> = new Set(CRED_HDRS),
+  NO_SKIP: ReadonlySet<string> = new Set()
+/** Per-request volatile headers excluded from control / readback parity. */
+const VOLATILE_HDRS: ReadonlySet<string> = new Set(
+  'date x-request-id x-correlation-id traceparent tracestate content-length idempotency-key x-csrf-token x-xsrf-token'.split(
+    ' ',
+  ),
+)
+
 type V = FactCustodyView
-/** A request as the sealed view decodes it. `ex` is the header / target projection (its body fields are the sealed ones);
- * `body: null` = kept only pre-parsed or unobservable, so its signature never matches and it never carries a parameter. */
-interface SealedReq {
-  readonly ex: FactExchange
-  readonly body: { readonly json: unknown; readonly text: string } | null
-}
-function sealedReq(v: V, ex: FactExchange): SealedReq {
-  const b = v.requestPayload(ex)
-  const body =
-    b.kind === 'wire'
-      ? { json: b.json, text: b.text }
-      : b.kind === 'none'
-        ? { json: undefined, text: '' }
-        : null
-  return { ex: { ...ex, requestBody: body?.text ?? null, requestJson: body?.json }, body }
-}
 /** `x` may lie before `close` (window unbounded on the open side): not provably after every arm. */
 const mayLieBefore = (v: V, x: FactExchange, arms: readonly FactExchange[]): boolean =>
   !arms.every(c => v.before(c, x))
 /** `y` may lie after `open` (window unbounded on the close side): not provably before it. */
 const mayLieAfter = (v: V, y: FactExchange, open: FactExchange): boolean => !v.before(y, open)
-const sigEq = (a: string | null, b: string | null): boolean => a !== null && a === b
 
+const sigEq = (a: string | null, b: string | null): boolean => a !== null && a === b
 const isRec = (v: unknown): v is Readonly<Record<string, unknown>> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
-const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 const sameOp = (a: FactExchange, b: FactExchange): boolean =>
   a.origin === b.origin && a.method === b.method && pathOnly(a) === pathOnly(b)
 const sameShape = (a: FactExchange, b: FactExchange): boolean =>
   sameOp(a, b) && a.pathAndQuery === b.pathAndQuery && reqBody(a) === reqBody(b)
-const isCleanOk = (ex: FactExchange): boolean =>
-  isHttp2xx(ex.status) &&
-  ex.semanticOutcome === 'ok' &&
-  !ex.hasTypedDenialError &&
-  !ex.isMasked &&
-  !ex.isJobStub
-/**
- * Canonical refusal (`canonical-refusal.ts`, c60-4dbb02aa5b) on a wire `401` / `403` / `404` or code basis (C70-W1A): a
- * soft-200 write error, message text (a prose-only GraphQL `data: null` included) or a partially committed GraphQL
- * mutation never manufactures a denied baseline / control or excuses an in-window exchange.
- */
-const wireOrCode = (ex: FactExchange): boolean =>
-  isHttpDeniedOrNotFound(ex.status) || ex.semanticOutcomeBasis === 'code'
-const HTTP_ACCEPTED = 202
-const isDenied = (ex: FactExchange): boolean => isRefusedExchange(ex) && wireOrCode(ex)
-/** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
-const isAuthzDenied = (ex: FactExchange): boolean =>
-  exchangeRefusal(ex) === 'auth_denied' && wireOrCode(ex)
+const norm = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '')
 /** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
  * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
 function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {
@@ -275,6 +252,18 @@ const resendsHeaders = (
   return Object.entries(of.requestHeaders).every(
     e => !keep(e[1]) || sent.includes(JSON.stringify(e)),
   )
+}
+/** `ex` without the request headers `requestSig` strips for `param` (by name or value). */
+const paramHdrsOff = (ex: FactExchange, param: string): FactExchange => {
+  const d = param.toLowerCase()
+  return {
+    ...ex,
+    requestHeaders: Object.fromEntries(
+      Object.entries(ex.requestHeaders).filter(
+        ([k, x]) => k.toLowerCase() !== d && x.toLowerCase() !== d,
+      ),
+    ),
+  }
 }
 /** Main's credential-plane view: credential / volatile headers (and `gone` header values) stripped, everything else raw. */
 const credHdrsOff = (q: SealedReq, gone: (v: unknown) => boolean = () => false): SealedReq => ({
@@ -495,6 +484,16 @@ function fieldValues(sr: SealedReq, raw: FactExchange): { vals: Set<string>; tru
   }
   return { vals, truncated: wire.truncated || body === null }
 }
+/** A path segment, query value or body field of `sr` is masked, or its body cannot be read whole (fail closed). */
+function hidesValue(sr: SealedReq): boolean {
+  const { ex, body } = sr
+  const { vals, truncated } = fieldValues(sr, ex)
+  if (body === null || truncated) return true
+  // A body no decoder reads has no fields: its whole text is the one value.
+  const wire = { body: body.text || null, json: body.json, headers: ex.requestHeaders }
+  const whole = extractWireLeafSet(wire).kind === 'opaque' ? [body.text] : []
+  return [...pathOnly(ex).split('/'), ...vals, ...whole].some(isMaskedWireValue)
+}
 /** `c` occurs in `s` as a whole token (no adjacent word / `-` character). */
 function bounded(s: string, c: string): boolean {
   const sep = /[^\w-]/g
@@ -663,12 +662,41 @@ export function evaluateAuthStateMachineOracle(
   }
   if (isCleanOk(b) || !isAuthzDenied(b))
     return reject('baseline_already_authorized', 'baseline not denied', ctx)
-  if (!r.isReadOperation) return reject('readback_not_read', 'readback is not a read', ctx)
-  if (!isCleanOk(r)) return reject('readback_not_ok', 'readback not a clean 2xx', ctx)
+  const readback = readbackCapabilityOf(
+    v,
+    graph,
+    { b, t, r, verify: undefined },
+    {
+      sameOp,
+      sameShape,
+      signature: q => requestSig(q, '\u0000', NO_SKIP),
+      isInertRead: x => isInertRead(graph, x),
+    },
+  )
+  // A later read may show the principal's own unsaved draft, and a later login may be redirected to a challenge page.
+  if (
+    readback.kind === 'mutating_prg' ||
+    (readback.kind === 'gap' && readback.code === 'readback_persistence_unwitnessed')
+  )
+    return reject(
+      'readback_persistence_unwitnessed',
+      'a redirect or a page also answers a rejected form: use a readback that is a read, or a write answered 2xx JSON',
+      ctx,
+    )
+  if (readback.kind === 'gap') return reject(readback.code, readback.reason, ctx)
+  const isWriteReadback = readback.kind !== 'read'
+  if (isWriteReadback && !nonCredHeadersMatch(b, r))
+    return reject('readback_shape_mismatch', 'a write readback must repeat every header', ctx)
+  // A stale and a fresh anti-forgery token redact to the same text: a hidden path, query or body value equals nothing.
+  if (isWriteReadback && [bq, nq, tq, rq].some(hidesValue))
+    return reject('readback_shape_mismatch', 'a write round hides a request value', ctx)
 
   // Transition succeeded with the flawed parameter (or C-DENIED-COMMIT: a denied write whose effect R shows committed);
   // paired control (same op, without it) failed.
   const deniedWrite = !t.isReadOperation && isHttpAuthDenied(t.status)
+  // C-DENIED-COMMIT repeats B before T: for a state-changing B that is one more write, never an inert pre-state read.
+  if (deniedWrite && isWriteReadback)
+    return reject('transition_not_successful', 'a denied transition needs a read readback', ctx)
   if (!deniedWrite && !isHttp2xx(t.status) && !outcomeIsRedirect(foldStatus(t.status))) {
     return reject('transition_not_successful', 'transition not 2xx/3xx', ctx)
   }
@@ -794,7 +822,8 @@ export function evaluateAuthStateMachineOracle(
   if (
     principalCredParity(n, t) !== 'same' ||
     !sigEq(requestSig(nq, param, NO_SKIP), requestSig(tq, param, NO_SKIP)) ||
-    !resendsHeaders(n, t, v => heldKind(v, false) !== null)
+    !resendsHeaders(n, t, v => heldKind(v, false) !== null) ||
+    (isWriteReadback && !nonCredHeadersMatch(paramHdrsOff(n, param), paramHdrsOff(t, param)))
   ) {
     return reject(
       'control_not_paired',

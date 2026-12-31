@@ -6,6 +6,8 @@ import {
   CreateProjectGithubBlock,
   type GithubPatStatusSummary,
 } from '../components/project/CreateProjectGithubBlock.tsx'
+import { classifyGithubSyncError, failedRepoLines, type PartialRepoSync } from '../components/project/github-sync-outcome.ts'
+import { PartialRepoSyncBanner } from '../components/project/PartialRepoSyncBanner.tsx'
 import { fmtN, host, plural } from '../components/run/format.ts'
 import { StatusGlyph } from '../components/run/glyphs.tsx'
 import { Icon } from '../components/run/icons.tsx'
@@ -53,12 +55,14 @@ function CreateProjectSheet({
   canCancel,
   githubPatStatus,
   onClose,
+  onPartialSync,
 }: {
   isModal: boolean
   open?: boolean
   canCancel: boolean
   githubPatStatus: GithubPatStatusSummary
   onClose: () => void
+  onPartialSync: (sync: PartialRepoSync) => void
 }) {
   const navigate = useNavigate()
   const [environment, setEnvironment] = useState<'public' | 'local-lab'>('public')
@@ -84,32 +88,40 @@ function CreateProjectSheet({
         if (overSyncCap) return
         const form = new FormData(event.currentTarget)
         const nextEnv = environment
+        const projectName = String(form.get('name'))
         setSubmitStatus('Creating project…')
         void action.submit(async () => {
           const project = await createProject({ data: {
             requestId: crypto.randomUUID(),
-            name: String(form.get('name')),
+            name: projectName,
             seeds: String(form.get('seeds')).split(/[\s,]+/).filter(Boolean),
             environment: nextEnv,
             includeSubdomains: nextEnv === 'public' ? includeSubdomains : false,
           } })
           let syncError: string | undefined
+          let failed: string[] = []
           if (selectedRepos.length > 0) {
             setSubmitStatus(`Syncing ${selectedRepos.length} ${selectedRepos.length === 1 ? 'repo' : 'repos'}…`)
             try {
-              await syncGithubRepositories({ data: { projectId: project.id, repos: selectedRepos } })
+              const result = await syncGithubRepositories({ data: { projectId: project.id, repos: selectedRepos } })
+              failed = failedRepoLines(selectedRepos, result)
             } catch (err) {
               // Non-blocking: still open the newly created project cleanly and surface a retryable error banner.
               syncError = classifyGithubSyncError(err)
             }
           }
-          return { project, syncError }
-        }, async ({ project, syncError }) => {
+          return { project, syncError, failed }
+        }, async ({ project, syncError, failed }) => {
           setSubmitStatus('')
           setEnvironment('public')
           setIncludeSubdomains(true)
           setSelectedRepos([])
           onClose()
+          if (failed.length > 0) {
+            // Stay on Projects: repository names and server text never travel through the project page's URL.
+            onPartialSync({ projectId: project.id, projectName, requested: selectedRepos.length, failed })
+            return
+          }
           await navigate({
             to: '/projects/$projectId',
             params: { projectId: project.id },
@@ -323,22 +335,6 @@ function ModelPoolBanner({ title, body, cta }: { title: string; body: string; ct
 }
 
 // Trailing 72px column holds the persistent quiet row actions (never an overlay on the metrics).
-/**
- * Map an initial GitHub sync failure to a fixed error code for the project
- * page's banner. Only the code crosses the URL; the project page owns the copy,
- * so raw server text (or anything a crafted link puts in `?syncError=`) is
- * never rendered.
- */
-function classifyGithubSyncError(err: unknown): string {
-  const text = err instanceof Error ? err.message : typeof err === 'string' ? err : ''
-  if (/rate.?limit|secondary rate|\b429\b/i.test(text)) return 'rate_limited'
-  if (/\b401\b|bad credentials|unauthori[sz]ed|token|not connected|no github|reconnect/i.test(text)) return 'auth'
-  if (/\b40[34]\b|not found|forbidden|permission|access denied|not accessible/i.test(text)) return 'repo_access'
-  if (/timed? ?out|timeout|network|fetch failed|ECONN|ENOTFOUND|EAI_AGAIN|socket/i.test(text)) return 'network'
-  if (/too large|size limit|exceeds/i.test(text)) return 'too_large'
-  return 'unknown'
-}
-
 const PROJECT_GRID_COLS =
   'grid-cols-[minmax(200px,1.45fr)_minmax(160px,1.15fr)_minmax(170px,1fr)_150px_72px] max-[960px]:grid-cols-[minmax(170px,1.3fr)_minmax(130px,1fr)_140px_72px] max-[720px]:grid-cols-[minmax(0,1fr)_auto]'
 
@@ -602,6 +598,7 @@ function Workspace() {
   const now = useNow()
   const [modalOpen, setModalOpen] = useState(Boolean(search.new))
   const [filter, setFilter] = useState('')
+  const [partialSync, setPartialSync] = useState<PartialRepoSync>()
 
   useEffect(() => {
     if (search.new) {
@@ -684,6 +681,8 @@ function Workspace() {
       )}
     </header>
 
+    {partialSync && <PartialRepoSyncBanner sync={partialSync} onDismiss={() => setPartialSync(undefined)} />}
+
     {!hasModel && (
       <ModelPoolBanner
         title="Connect an AI model to run assessments."
@@ -717,6 +716,7 @@ function Workspace() {
             canCancel={false}
             githubPatStatus={githubPatStatus}
             onClose={() => setModalOpen(false)}
+            onPartialSync={setPartialSync}
           />
           <TelemetryConsentBanner variant="onboarding" className="mt-6" />
         </div>
@@ -792,6 +792,7 @@ function Workspace() {
         canCancel={true}
         githubPatStatus={githubPatStatus}
         onClose={() => setModalOpen(false)}
+        onPartialSync={setPartialSync}
       />
     )}
   </main>

@@ -280,6 +280,37 @@ test('in a terminal setup asks, and starts the lab only after a yes', async t =>
   assert.equal((await pc.cli('status')).data.complete, true)
 })
 
+test('a stop says before and after it what it loses, and only then', async t => {
+  const pc = await finished(t)
+  const kept = record(pc.repo, LAB_COMPOSE_FILE)
+  const services = { 'kovo-firestore-emulator': {} }
+  const cache = { service: 'cache', keeps: 'memory', refill: 'none' }
+  const db = { service: 'db', keeps: 'unsure', refill: 'by_command' }
+  const forgetful = { kind: 'forgetful', places: [], copies: 'unknown', stores: [cache, db] }
+  const withFirestore = { ...kept.restore, override: JSON.stringify({ services }) }
+  for (const [lab, lost] of [
+    [{ ...kept, restore: withFirestore }, /Firestore \(Google's emulator keeps nothing/],
+    [{ ...kept, database: forgetful }, /the data of cache \(it is in memory only\)/],
+    [kept, null],
+  ]) {
+    pc.lab.running = true
+    writeLabRecord(pc.home, pc.project, lab)
+    const { data, stderr } = await pc.cli('lab', 'stop')
+    assert.equal(data.lab.kind, 'stopped')
+    if (lost === null) {
+      assert.match(data.message, /^Stopped the lab\. Its containers and data were kept\./)
+      assert.doesNotMatch(stderr, /loses/)
+      continue
+    }
+    assert.match(stderr, new RegExp(`^Stopping the lab of .* loses .*${lost.source}`, 'm'))
+    assert.match(
+      data.message,
+      new RegExp(`other data were kept, but this is lost: .*${lost.source}`),
+    )
+    assert.doesNotMatch(data.message, /containers and data were kept|data of db/)
+  }
+})
+
 test('a lab that was down when the user stopped it does not come back either', async t => {
   const pc = await finished(t)
   pc.lab.running = false

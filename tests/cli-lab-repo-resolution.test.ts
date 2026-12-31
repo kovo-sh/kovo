@@ -97,7 +97,7 @@ test('lab down: a cwd lab is the one removed, and the retry remediation keeps --
 
 const plan = ['lab', 'boot', '--plan', '--service', 'web', '--port', '3000']
 
-test('lab boot --plan: in another repo without a lab it says first whose address it is, and its command answers for this one', async t => {
+test('lab boot --plan: in another repo without a lab it gives no address, and its next step answers for this one', async t => {
   const { h, first } = world(t, false)
   const below = join(h.repo, 'src')
   mkdirSync(below)
@@ -110,11 +110,18 @@ test('lab boot --plan: in another repo without a lab it says first whose address
     const command = `kovo lab boot --plan --service web --port 3000 --repo ${named} --json`
     const says =
       `This is about ${first}, the app chosen in setup, and not about the current folder, which is in another git ` +
-      `repository (${h.repo}). For that one, run \`${command}\`. Kovo will open the lab at ${out.data.origin}.`
+      `repository (${h.repo}). So Kovo gives no address and saved nothing. Lab folder: `
     assert.ok(out.data.message.startsWith(says), out.data.message)
+    // Nothing of the other app that an agent could take for its own.
+    assert.deepEqual([out.data.origin, out.data.supabase], [undefined, undefined])
+    assert.deepEqual(
+      out.envelope?.remediation.map(fix => fix.command),
+      [command],
+    )
     const here = await h.cli(command.split(' ').slice(1), { cwd })
     assert.equal(here.data.labRepo.path, h.repo)
-    assert.notEqual(here.data.origin, out.data.origin)
+    const other = await h.cli([...plan, '--repo', first, '--json'], { cwd })
+    assert.notEqual(here.data.origin, other.data.origin)
     assert.ok(here.data.message.startsWith('Kovo will open the lab at '), here.data.message)
   }
 })

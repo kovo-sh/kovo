@@ -85,7 +85,6 @@ import { isPromptTooLarge } from './swarm-llm-types.ts'
 import type { SwarmLlmPort, SwarmLlmResponse } from './swarm-llm-types.ts'
 import type { RouteHopTap } from './swarm-hop-tap.ts'
 import { WorkerSession } from './worker-checkpoint.ts'
-import { ownOpenWorkOf } from './worker-open-work.ts'
 import type { MinimalConfirmation, MinimalWorkerOptions } from './worker-session-options.ts'
 import { runKovoGraphBuiltin } from './code-graph-plane.ts'
 import { WorkerShellHealth } from './shell-health.ts'
@@ -387,7 +386,7 @@ class MinimalCodingWorker {
             e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
           )
           if (unread) this.counter('board.read_before_finish')
-          const warning = this.turnShape.endWarning(() => ownOpenWorkOf(this.o))
+          const warning = this.turnShape.endWarning()
           if (warning !== null) {
             this.counter('llm.text_only_warning')
             const metadata = { textOnlyWarning: true }
@@ -497,14 +496,11 @@ class MinimalCodingWorker {
     if (sandbox && (workspace || !argv.slice(1).some(p => this.scratch.servesHostSide(p)))) {
       const r = await this.shellExec.exec(sandbox, command, stdin, timeout)
       this.observer.shellAnswered(facts, r)
-      if (r.kind === 'answered' && r.output.exitCode === 0)
-        this.o.ledger.sourceRoutes.noteShellCommand(argv)
       // A shell command is never live-probe progress: only `kovo-run` explores advance `explores_since_prove`.
       return r.output
     }
     this.counter('tool.read_only')
     const served = await this.scratch.readOnly(argv, rt.repo)
-    if (served?.exitCode === 0) this.o.ledger.sourceRoutes.noteShellCommand(argv)
     return (
       served ?? {
         exitCode: 127,

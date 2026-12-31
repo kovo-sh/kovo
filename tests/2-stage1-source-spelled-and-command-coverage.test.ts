@@ -1,6 +1,6 @@
 /**
  * Stage-1 open-work facts (Rung 1, hermetic, `$0`, < 5s) over the real source-route sink, surface ledger, adapter and hop
- * tap: source-spelled object writes lead the unsent sample, a declared `?command=` / `?action=` is an operation of its own,
+ * tap: a declared `?command=` / `?action=` is an operation of its own,
  * persisted lead keys never carry one, and a negative note rules out only the instances it lists.
  */
 import assert from 'node:assert/strict'
@@ -29,6 +29,7 @@ import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/share
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { singlePersonaOps, sourceOpenOps } from './helpers/open-rows.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 
 const A = 'http://app-a.test'
@@ -115,34 +116,9 @@ function harness(t: TestContext) {
     },
     ops: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
     unsent: () => adapter.coverage().unsent_mutating_ops.map(r => r.op),
-    openSource: () => adapter.coverage().unproved_source_routes.map(r => r.op),
+    openSource: () => sourceOpenOps(adapter.coverage()),
   }
 }
-
-describe('unsent_mutating_ops order', () => {
-  it('a source-spelled object write leads any number of phantom collection writes', t => {
-    const h = harness(t)
-    const words = Array.from({ length: 12 }, (_, i) => 'x'.repeat(i + 1))
-    h.declare(...words.map(w => `POST /phantom-${w}`), 'DELETE /phantom/{id}')
-    // Every phantom sits on a path that already served a persona; the real write does not.
-    for (const w of words) h.send(`GET /phantom-${w}`)
-    h.register('POST /resource', 'PATCH /resource/:id')
-    const unsent = h.unsent()
-    assert.deepEqual(unsent.slice(0, 4), [
-      'PATCH /resource/:id',
-      'DELETE /phantom/:id',
-      'POST /resource',
-      'POST /phantom-x',
-    ])
-    assert.equal(unsent.length, words.length + 3, 'no row is dropped')
-  })
-
-  it('a route whose words the anchored file does not spell gains no rank', t => {
-    const h = harness(t)
-    h.register('DELETE /xkqvbmztwpl/:id', 'POST /resource')
-    assert.deepEqual(h.unsent(), ['POST /resource', 'DELETE /xkqvbmztwpl/:id'])
-  })
-})
 
 describe('REST action queries', () => {
   const [APPROVE, REJECT] = ['approve', 'reject'].map(c => `POST /orders/:id?command=${c}`)
@@ -176,14 +152,11 @@ describe('REST action queries', () => {
       assert.deepEqual(h.ops(), [`${APPROVE} sent`, `${REJECT} unsent`])
       h.send('POST /orders/7?command=reject')
       h.judge('POST /orders/7?command=approve')
-      const { unproved_single_persona_2xx: served } = h.adapter.coverage()
-      assert.deepEqual(
-        served.map(r => r.op),
-        [REJECT],
-      )
+      const served = () => singlePersonaOps(h.adapter.coverage().open_operations)
+      assert.deepEqual(served(), [REJECT])
       assert.deepEqual(h.openSource(), from === 'register' ? [REJECT] : [])
       h.judge('POST /orders/7?command=reject')
-      assert.deepEqual(h.adapter.coverage().unproved_single_persona_2xx, [])
+      assert.deepEqual(served(), [])
     }
   })
 
