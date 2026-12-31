@@ -17,7 +17,7 @@ import {
   FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE,
 } from './lab-firebase-names.mjs'
 import { EMULATOR_ADDRESS, EMULATOR_VOLUMES, emulatorService } from './lab-firestore-emulator.mjs'
-import { emulatorStart } from './lab-firestore-save.mjs'
+import { emulatorStart, savesItsData } from './lab-firestore-save.mjs'
 import { PROJECT_LABEL, SERVICE_LABEL, serviceContainer } from './lab-network.mjs'
 import { programFiles } from './lab-program-files.mjs'
 
@@ -31,8 +31,7 @@ import { programFiles } from './lab-program-files.mjs'
 export const FIRESTORE_EMULATOR_VARIABLE = 'FIRESTORE_EMULATOR_HOST'
 /** What of Firestore the lab leaves out so far. */
 export const FIRESTORE_NOT_COVERED = Object.freeze([
-  "Firestore: Google's libraries for servers, such as firebase-admin (gRPC)", 'Firestore: pages that listen (onSnapshot, getDoc)',
-  'Firestore: missing indexes', "Firestore in Kovo's own browser",
+  'Firestore: onSnapshot and BulkWriter on a server', 'Firestore: missing indexes', "Firestore in Kovo's own browser",
 ])
 
 const PROGRAM = [
@@ -96,7 +95,9 @@ export const firestoreNote = ({ firestore }) =>
   firestore.kind === 'on'
     ? `. Firestore: ${FIRESTORE_HOST} leads to Google's own emulator behind a strict server of Kovo's, with the rules of ` +
       `${firestore.rulesFile}. ` +
-      'Plain calls work (firebase/firestore/lite, REST). Kovo saves its data when a boot is done and when the lab stops'
+      "The app's server reaches it with Google's libraries (firebase-admin, google-cloud-firestore) and with plain calls " +
+      "(firebase/firestore/lite, REST), and so do the app's pages in a browser (firebase/firestore). " +
+      'Kovo saves its data when a boot is done and when the lab stops'
     : ''
 
 /** The mistake in the app's rules, from the log of the server; null when it did not end over that. @param {string[]} logTail */
@@ -138,7 +139,7 @@ export async function firestoreEmptied(engine, { project, override, attempt, bef
   /** @returns {Promise<import('./lab-firestore-save.mjs').EmulatorStart>} */
   const asked = async () => {
     // An older Kovo started this lab, and saved nothing.
-    if (!service.volumes.some(({ source }) => source === FIRESTORE_DATA_VOLUME)) return { kind: 'empty' }
+    if (!savesItsData(service)) return { kind: 'empty' }
     return container.kind === 'found' ? emulatorStart(engine, container.id) : { kind: 'unknown' }
   }
   const start = await asked()

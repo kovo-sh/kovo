@@ -353,6 +353,25 @@ describe('3. every text states the same ceiling', () => {
     assert.ok(system.includes('When (a) to (d) depends on an application role, rank or tier'))
   })
 
+  test('dominating the target never excuses granting a tier above the caller', () => {
+    const ceiling = 'holds or dominates the target principal and any granted tier'
+    // The system prompt states it twice: in rule (d) and in the definition of the basis.
+    assert.equal(system.split(ceiling).length - 1, 2)
+    // The claim check too: for the basis, and for a tenant role claimed as the grant.
+    assert.equal(check.split(ceiling).length - 1, 2)
+    for (const text of [system, check]) assert.ok(!text.includes('principal or granted tier'))
+  })
+
+  test('owning the record never excuses raising its own privilege tier', () => {
+    for (const rule of [
+      "so such a write is a violation only under (d) when it raises the actor's own privilege tier, when a restriction " +
+        'of the same action denies the owner too',
+      "self-scoping to the caller's own records (except under (d) when a grant fails the privilege-domination ceiling or " +
+        'self-scoping lets the caller raise its own privilege tier).',
+    ])
+      assert.ok(system.includes(rule), rule)
+  })
+
   test('each clean twin is named to the reviewer and to the claim check', () => {
     const rule = system.slice(system.indexOf('(d) this handler'), system.indexOf('PRIMARY ENTITY.'))
     const [, claim = ''] = check.split(`when restrictionBasis is ${SELF}`)

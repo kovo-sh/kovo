@@ -39,6 +39,7 @@ test('the operator mirror keeps one provider per operator account on a shared en
         inputCostPerMtok: 0,
         cachedInputCostPerMtok: 0,
         outputCostPerMtok: 0,
+        ...(name === 'Team model' ? { retention: 'allowed', region: 'eu' } : {}),
       },
       operator,
       { skipConnectionCheck: true },
@@ -59,4 +60,9 @@ test('the operator mirror keeps one provider per operator account on a shared en
     'Team model': accounts[0][1],
     'Personal model': accounts[1][1],
   })
+  const hosts = privateModelProfiles(scan).map(p => [p.name, p.retention, p.region])
+  assert.deepEqual(hosts.sort(), [
+    ['Personal model', 'none', 'any'],
+    ['Team model', 'allowed', 'eu'],
+  ])
 })

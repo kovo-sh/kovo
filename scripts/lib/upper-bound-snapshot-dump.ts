@@ -64,6 +64,7 @@ const sealedBy = (...settlements: ProveSettlementKind[]): CapsuleScope => ({
 })
 
 const CAPSULE_SCOPE: Readonly<Record<PersistedKisOracle, CapsuleScope>> = {
+  cross_account_enrollment: sealedBy('cross_account_enrollment'),
   // Tenancy kernel (read / write / handle-squat rounds).
   tenancy_canary: sealedBy('tenancy'),
   // The AuthZ cores (`settleOnAuthzCore`): the primary judges of a tenancy and of a tenant-wide RBAC round.

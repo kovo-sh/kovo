@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
+import { WAIT_AGAIN } from './agent-wait.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
@@ -640,7 +641,7 @@ async function scan(ctx, flags, emit, onMade) {
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${personaHint(personas)}`
+        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN}${personaHint(personas)}`
       const shown = await shownNow(ctx, conn, home, runId)
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url, ...shown })
     }

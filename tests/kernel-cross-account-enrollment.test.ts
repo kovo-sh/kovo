@@ -15,9 +15,21 @@ import {
 } from '../scripts/lib/clean-twin-mutator.mts'
 import { ENROLLMENT_VARIANTS } from '../scripts/lib/clean-twin-mutators-enrollment.mts'
 import {
+  freezeHostWireAuthCustody,
+  type HostWireAuthCustody,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import {
+  createKernel,
   evaluateCrossAccountEnrollmentOracle,
   type CrossAccountEnrollmentInput,
+  type KernelConfirmedVerdict,
 } from '../src/server/kernel/index.ts'
+import {
+  evaluateOracleAvailability,
+  type CapabilityOracleSpec,
+  type CapabilitySettlementKind,
+  type RunCapabilityManifest,
+} from '../src/server/kernel/support/oracle-availability.ts'
 import { CROSS_ACCOUNT_ENROLLMENT_REJECT_CODES } from '../src/server/verify/leads/reject-codes/cross-account-enrollment.ts'
 import { isClassifiedRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import {
@@ -52,16 +64,16 @@ const API_KEY = '02-graphql-direct-api-key-x-api-key'
 const SIGNING_KEY = '03-form-ssh-challenge-bearer'
 const RECOVERY = '04-recovery-code-exchanged-short'
 
-test('37 clean twins reject with their named code, 9 noisy true positives confirm', () => {
+test('37 clean twins reject with their named code, 10 noisy true positives confirm', () => {
   assert.equal(cases.filter(c => c.side === 'fp').length, 37)
-  assert.equal(cases.filter(c => c.side === 'tp').length, 9)
+  assert.equal(cases.filter(c => c.side === 'tp').length, 10)
   for (const c of cases)
     assert.equal(crossAccountEnrollmentPinVerdict(c).confirmed, c.side === 'tp', c.id)
 })
 
 test('the enrollment family applies every variant and no mutant confirms', () => {
   const seeds = loadAllCorpusSeeds().enrollment
-  assert.equal(seeds.length, 16)
+  assert.equal(seeds.length, 17)
   const family = CLEAN_TWIN_MUTATORS.filter(
     m => mutatorCategoryOf(m.name) === 'r305_cross_account_enrollment',
   )
@@ -740,4 +752,70 @@ test('every code the oracle emits is classified', () => {
     ...Object.keys({ ...kernel, ...refuted }),
   ]
   for (const code of emitted) assert.ok(isClassifiedRejectCode(code), code)
+})
+
+test('settlement cutover kernel surfaces fail closed across custody, facade, and availability', () => {
+  const baseCustody: HostWireAuthCustody = {
+    wireCredentialAtoms: [],
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding: { kind: 'unbound' },
+  }
+  const omitted = freezeHostWireAuthCustody(baseCustody)!
+  assert.equal('vaultSecretAbsent' in omitted, false)
+  assert.equal(
+    freezeHostWireAuthCustody({ ...baseCustody, vaultSecretAbsent: true })?.vaultSecretAbsent,
+    true,
+  )
+  for (const nonTrue of [false, null, 1, 'true', {}]) {
+    const frozen = freezeHostWireAuthCustody({
+      ...baseCustody,
+      vaultSecretAbsent: nonTrue as unknown as boolean,
+    })
+    assert.equal(frozen?.vaultSecretAbsent, false)
+  }
+
+  const kernel = createKernel()
+  assert.equal(kernel.evaluateCrossAccountEnrollmentOracle, evaluateCrossAccountEnrollmentOracle)
+  const confirming = edited(PASSKEY, () => undefined) as unknown as CrossAccountEnrollmentInput
+  const rejected = edited(
+    PASSKEY,
+    (_, a) => void (a('enroll').vaultSecretAbsent = false),
+  ) as unknown as CrossAccountEnrollmentInput
+  const tpVerdict = kernel.evaluateCrossAccountEnrollmentOracle(confirming)
+  const fpVerdict = kernel.evaluateCrossAccountEnrollmentOracle(rejected)
+  assert.equal(tpVerdict.confirmed, true)
+  const witnessed: KernelConfirmedVerdict<typeof tpVerdict> = tpVerdict
+  assert.equal(Object.isFrozen(witnessed), true)
+  assert.equal(fpVerdict.confirmed, false)
+  assert.equal(fpVerdict.rejectedBy, 'vault_secret_carried')
+
+  const routeSpec: CapabilityOracleSpec = {
+    kind: 'route',
+    canonicalName: 'cross_account_enrollment',
+    settlement: 'cross_account_enrollment',
+    personas: 'same_tenant_principals',
+    modes: [{ personas: 'same_tenant_principals', requiredMints: ['victimCanary'] }],
+  }
+  const manifest = (withPair: boolean): RunCapabilityManifest => ({
+    personaPairings: new Set(withPair ? ['any', 'same_tenant_principals'] : ['any']),
+    oobCarriers: new Set(),
+    browser: 'unavailable',
+  })
+  assert.deepEqual(evaluateOracleAvailability(routeSpec, manifest(true), {}), { available: true })
+  assert.deepEqual(evaluateOracleAvailability(routeSpec, manifest(false), {}), {
+    available: false,
+    missing: ['same_tenant_principal_pair'],
+  })
+  for (const protoKey of ['toString', 'constructor', '__proto__', 'valueOf']) {
+    assert.throws(
+      () =>
+        evaluateOracleAvailability(
+          { ...routeSpec, settlement: protoKey as CapabilitySettlementKind },
+          manifest(true),
+          {},
+        ),
+      /ProveSettlementKind:/,
+    )
+  }
 })

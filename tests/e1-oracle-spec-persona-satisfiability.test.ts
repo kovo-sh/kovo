@@ -9,6 +9,7 @@
  * holds an anonymous exchange (`auth_state_machine` advertised one its kernel can never read).
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { after, before, describe, it, mock } from 'node:test'
 import type { ProofScriptInput } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { PROVE_OOB_DRAIN_WINDOW } from '../src/server/verify/coding-prove/oob/round-drain.ts'
@@ -78,6 +79,36 @@ const APPROVAL: Row = {
   app: apps.orderApprovalApp,
   args: { flawedParameter: 'managerOverride' },
   rejects: 'readback_not_ok',
+}
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
+/** The served key is the credential itself: every reference names the control slot that recorded its hop. */
+const ENROLLMENT_CLAIM = {
+  targetName: 'u_bob',
+  lineage: { kind: 'credential_free' },
+  actorHops: [],
+  factor: {
+    ...{ kind: 'issuer_served', credentialPath: ['token'] },
+    postEnrollmentDecoy: {
+      bootstrap: [],
+      ceremony: [],
+      privateRead: { exchangeId: 'invalidGuess' },
+    },
+  },
+  mechanism: {
+    ...{ kind: 'direct_presented', headerName: 'x-api-key' },
+    brokerDerivedDecoyDigest: sha256(apps.LOOKALIKE_KEY),
+  },
+  custody: {
+    ...{ kind: 'header_token', headerName: 'x-api-key' },
+    tokenDigestSha256: sha256(apps.ENROLLED_KEY),
+  },
+  readMode: { kind: 'object_denied' },
+  enrolled: {
+    ...{ bootstrap: [], me: { exchangeId: 'enrolledMe' } },
+    privateRead: { exchangeId: 'enrolledPrivate' },
+  },
+  publicReads: [{ exchangeId: 'index' }],
 }
 
 /** `<oracle> <dialect> <mode> <persona pairing>` -> its accepting and rejecting round. */
@@ -236,6 +267,33 @@ const ROUNDS: Readonly<Record<string, Row>> = {
     args: { secretLeafPath: '/client_secret', credentialPath: '/access_token' },
     rejects: 'credential_redemption_secret_unobserved',
   },
+  'cross_account_enrollment cross_account_enrollment_factor_handoff factor_handoff same_tenant_principals':
+    {
+      app: apps.enrollmentApp,
+      args: {
+        ...{ enrollmentUrl: '/fixture/enroll', enrollmentBody: { account: 'u_bob' } },
+        ...{ claim: ENROLLMENT_CLAIM, key: apps.ENROLLED_KEY, wrongKey: apps.LOOKALIKE_KEY },
+      },
+      // The app's factor is a served header key, so the new session is a cookie-free send that presents it.
+      script: both(
+        swap(
+          'const fresh = kovo.jar()',
+          "const anon = kovo.user('anonymous')\n" +
+            "const withKey = key => ({ fetch: url => anon.fetch(url, { headers: { 'x-api-key': key } }) })\n" +
+            'const fresh = withKey(kovo.args.key)',
+        ),
+        swap(
+          "await kovo.control('anonPrivateBefore'",
+          "await kovo.control('index', () => anon.fetch('/'))\nawait kovo.control('anonPrivateBefore'",
+        ),
+        swap(
+          "await kovo.control('anonPrivateAfter'",
+          "await kovo.control('invalidGuess', () => withKey(kovo.args.wrongKey).fetch('/fixture/account/private'))\n" +
+            "await kovo.control('anonPrivateAfter'",
+        ),
+      ),
+      rejects: 'cae_enrollment_refused',
+    },
   'timing_dose timing_dose_mysql_sleep mysql_sleep any': dose("'1 AND SLEEP(' + d + ')'"),
   'timing_dose timing_dose_pg_sleep pg_sleep any': dose("'1; SELECT pg_sleep(' + d + ')'"),
   'timing_dose timing_dose_mssql_waitfor mssql_waitfor_delay any': dose(

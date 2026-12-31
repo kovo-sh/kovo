@@ -2,42 +2,49 @@
 // which nobody else reaches. The emulator judges the app's rules as the real service does and is far looser around them, so this
 // server decides everything else: who asks (`who.mjs`), which calls there are (`calls.mjs`), what may stand in them and in an answer
 // (`messages.mjs`), and in which words it is refused (`refusals.mjs`). A request is judged by its headers, then its message is read and
-// judged, and then it is written anew.
+// judged, and then it is written anew. Pages of the browser library ask through long-lived channels instead (`channels.mjs`).
 // What the real service answers: `tests/fixtures/firestore-expected.json`.
+// Calls come in two spellings at the same address: plain ones (REST), over HTTP/1.1 or HTTP/2 as the caller likes, and those of Google's
+// libraries for servers (`grpc.mjs`). Both become the same {@link Request}, and {@link startLabFirestore} has one judge for it.
 // Start: `node server.mjs <settings.json>`:
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
 //     "emulator": { "host": "127.0.0.1", "port": 8080 },
 //     "listen": { "host": "0.0.0.0", "port": 9443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" } }
 // The port opens only when the rules are in force. The log names calls and answers, never a token, a document or an account.
 import { readFileSync, realpathSync } from 'node:fs'
-import https from 'node:https'
+import http2 from 'node:http2'
 import { fileURLToPath } from 'node:url'
 import { readJsonFile } from '../lab-firebase/files.mjs'
 import { readKeys } from '../lab-firebase/keys.mjs'
 import { readMessageBody } from '../lab-firebase/read-message.mjs'
 import { checkNames, isForAdministrator, readAddress, readAsked } from './calls.mjs'
+import { createChannels } from './channels.mjs'
 import { createEmulator } from './emulator.mjs'
+import { grpcRequest, isGrpc, sendGrpc } from './grpc.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
 import { createReader } from './messages.mjs'
 import { fault, notAllowed, Refusal } from './refusals.mjs'
-import { whoAsks } from './who.mjs'
+import { authorizationsOf, whoAsks } from './who.mjs'
 
 /**
  * @typedef {{ project: string, keysDir: string, rulesFile: string, rulesName: string, emulator: { host: string, port: number },
  *   listen: { host: string, port: number, certFile: string, keyFile: string } }} Settings `rulesName`: the app's name of the file
- * @typedef {{ call: string, who: string, status: number, code: string, type: string, body: string }} Answer
+ * @typedef {import('node:http').IncomingMessage | import('node:http2').Http2ServerRequest} Req
+ * @typedef {import('node:http').ServerResponse | import('node:http2').Http2ServerResponse} Res
+ * @typedef {{ call: string, streams: boolean, inAddress: boolean, asked: () => Promise<import('./calls.mjs').Asked>,
+ *   write: (said: any) => string | Buffer }} Request a call, as far as its headers say what it is. `streams`: a list of messages answers
+ *   it; `inAddress`: a token stands in the address; `asked`: reads the rest and judges its names and its message; `write`: the answer in
+ *   the spelling of the call
+ * @typedef {{ kind: 'nothing_here' } | { kind: 'said', call: string, who: string, body: string | Buffer }
+ *   | { kind: 'refused', call: string, who: string, streams: boolean, refusal: Refusal }} Outcome
  * @typedef {{ kind: 'listening', port: number, close: () => Promise<void> } | { kind: 'rules_refused' }} Started
  */
 
 const NOT_KEPT = { 'cache-control': 'private', 'x-content-type-options': 'nosniff', vary: 'Origin, X-Origin, Referer' }
 const JSON_TYPE = 'application/json; charset=UTF-8'
-/** @type {Answer} */
-const NOTHING = {
-  call: 'unknown', who: '-', status: 404, code: 'NOT_FOUND', type: 'text/html; charset=UTF-8',
-  body: '<!DOCTYPE html><title>Error 404 (Not Found)</title><p>Not found.</p>\n',
-}
+const NOTHING = '<!DOCTYPE html><title>Error 404 (Not Found)</title><p>Not found.</p>\n'
 
-/** What a page of any origin may do with the answer. @param {import('node:http').IncomingMessage} req @returns {Record<string, string>} */
+/** What a page of any origin may do with the answer. @param {Req} req @returns {Record<string, string>} */
 function forPage({ method, headers }) {
   if (headers.origin === undefined) return {}
   const allowed = { 'access-control-allow-origin': headers.origin, 'access-control-allow-credentials': 'true' }
@@ -71,52 +78,103 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   }
   for (const warning of rules.warnings) log(`lab-firestore rules warning: ${rulesName}, ${warning}`)
 
-  /** @param {string} call @param {string} who @param {number} status @param {string} code @param {object} body @returns {Answer} */
-  const jsonAnswer = (call, who, status, code, body) => ({ call, who, status, code, type: JSON_TYPE, body: JSON.stringify(body) })
+  const channels = createChannels({ keys, now, project, database, emulator, reader, log })
+
+  /** A plain call, or null: there is none at this address. @param {Req} req @returns {Request | null} */
+  function plainRequest(req) {
+    const address = readAddress(String(req.method), String(req.url))
+    if (address === null) return null
+    const { name, call, inAddress } = address
+    return {
+      call: name,
+      streams: call.streams,
+      inAddress,
+      async asked() {
+        checkNames(address, project)
+        return readAsked(address, call.body === null ? '' : (await readMessageBody(req)).toString('utf8'), reader)
+      },
+      write: said => JSON.stringify(said),
+    }
+  }
+  /** @param {Res} res @param {Outcome} outcome @param {Record<string, string>} headers */
+  function sendPlain(res, outcome, headers) {
+    switch (outcome.kind) {
+      case 'nothing_here':
+        return void res.writeHead(404, { ...headers, 'content-type': 'text/html; charset=UTF-8' }).end(NOTHING)
+      case 'said':
+        return void res.writeHead(200, { ...headers, 'content-type': JSON_TYPE }).end(outcome.body)
+      case 'refused': {
+        const { refusal, streams } = outcome
+        const body = JSON.stringify(streams ? [refusal.body()] : refusal.body())
+        return void res.writeHead(refusal.status, { ...headers, 'content-type': JSON_TYPE }).end(body)
+      }
+      default:
+        throw new Error(`unexpected outcome ${JSON.stringify(outcome)}`)
+    }
+  }
 
   /**
-   * The address, the token and the names in the address stand in the headers, so whoever is refused over them costs no memory: Node
-   * throws away what of a message nobody read. @param {import('node:http').IncomingMessage} req @returns {Promise<Answer>}
+   * The one judge, for both spellings. Who asks stands in the headers, and so do the names of a plain call, so whoever is refused over
+   * them costs no memory: Node throws away what of a message nobody read.
+   * @param {Req} req @param {() => Request | null} open @param {() => boolean} isAwaited whether the caller is still there
+   * @returns {Promise<Outcome>}
    */
-  async function answerTo(req) {
+  async function outcomeOf(req, open, isAwaited) {
     let call = 'unknown'
     let who = '-'
     let streams = false
     try {
-      const address = readAddress(String(req.method), String(req.url))
-      if (address === null) return NOTHING
-      ;({ name: call } = address)
-      ;({ streams } = address.call)
-      const asker = whoAsks({ keys, now }, { authorization: req.headersDistinct.authorization ?? [], inAddress: address.inAddress })
+      const request = open()
+      if (request === null) return { kind: 'nothing_here' }
+      ;({ call, streams } = request)
+      const asker = whoAsks({ keys, now }, { authorization: authorizationsOf(req), inAddress: request.inAddress })
       who = asker.kind
       if (asker.kind === 'refused') throw asker.refusal
-      checkNames(address, project)
-      const text = address.call.body === null ? '' : (await readMessageBody(req)).toString('utf8')
-      const asked = readAsked(address, text, reader)
+      const asked = await request.asked()
       if (isForAdministrator(asked) && asker.kind !== 'administrator') throw notAllowed()
-      return jsonAnswer(call, who, 200, 'OK', await emulator.ask(asked, asker))
+      return { kind: 'said', call, who, body: request.write(await emulator.ask(asked, asker, isAwaited)) }
     } catch (error) {
       // The app went away in the middle of its message: there is nobody to answer.
-      if (req.errored) throw error
+      if (req.errored || req.aborted) throw error
       const what = error instanceof Error ? error.name : 'unknown'
       if (!(error instanceof Refusal)) log(`lab-firestore call=${JSON.stringify(call)} failed: ${what}`)
-      const refusal = error instanceof Refusal ? error : fault()
-      return jsonAnswer(call, who, refusal.status, refusal.code, streams ? [refusal.body()] : refusal.body())
+      return { kind: 'refused', call, who, streams, refusal: error instanceof Refusal ? error : fault() }
     }
   }
+  /** What the log says of it. @param {Outcome} outcome */
+  function noted(outcome) {
+    if (outcome.kind === 'nothing_here') return 'call="unknown" who=- status=404 code=NOT_FOUND'
+    const { call, who } = outcome
+    const [status, code] = outcome.kind === 'said' ? [200, 'OK'] : [outcome.refusal.status, outcome.refusal.code]
+    return `call=${JSON.stringify(call)} who=${who} status=${status} code=${code}`
+  }
 
-  const server = https.createServer({ cert: readFileSync(listen.certFile), key: readFileSync(listen.keyFile) }, async (req, res) => {
+  const tls = { cert: readFileSync(listen.certFile), key: readFileSync(listen.keyFile) }
+  const server = http2.createSecureServer({ ...tls, allowHTTP1: true }, async (req, res) => {
+    let isHere = true
+    res.once('close', () => (isHere = false))
     try {
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
-      const isHere = String(req.headers.host).toLowerCase().replace(/:\d+$/, '') === FIRESTORE_HOST
-      const { call, who, status, code, type, body } = isHere ? await answerTo(req) : NOTHING
-      log(`lab-firestore call=${JSON.stringify(call)} who=${who} status=${status} code=${code}`)
-      res.writeHead(status, { ...headers, 'content-type': type }).end(body)
+      const host = String(req.headers[':authority'] ?? req.headers.host).toLowerCase().replace(/:\d+$/, '')
+      const isOurs = host === FIRESTORE_HOST
+      if (isOurs && (await channels.answer(req, res, headers))) return
+      const inGrpc = isOurs && isGrpc(req)
+      const open = () => (inGrpc ? grpcRequest(req, { project, reader }) : isOurs ? plainRequest(req) : null)
+      const outcome = await outcomeOf(req, open, () => isHere)
+      log(`lab-firestore ${noted(outcome)}`)
+      if (inGrpc) sendGrpc(res, outcome)
+      else sendPlain(res, outcome, headers)
     } catch (error) {
       log(`lab-firestore request broke off: ${error instanceof Error ? error.name : 'unknown'}`)
       res.destroy()
     }
+  })
+  /** @type {Set<import('node:net').Socket>} */
+  const connections = new Set()
+  server.on('connection', socket => {
+    connections.add(socket)
+    socket.once('close', () => connections.delete(socket))
   })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -133,8 +191,9 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
     close: () =>
       new Promise(resolve => {
         letGo()
+        channels.close()
         server.close(() => resolve(undefined))
-        server.closeAllConnections()
+        for (const socket of connections) socket.destroy()
       }),
   }
 }

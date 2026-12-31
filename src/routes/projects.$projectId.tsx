@@ -1,6 +1,7 @@
 import { createFileRoute, Link, notFound, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { projectData, removeProject, removeProjectAsset, testPersonaAuthAction } from '../actions.ts'
+import { getProjectScheduleAction } from '../actions-schedules.ts'
 import { isRunDeleteBlocked } from '../shared/run-status.ts'
 import { Icon } from '../components/run/icons.tsx'
 import { formatCount } from '../components/run-state.ts'
@@ -11,6 +12,7 @@ import { ProjectNewRunSheet } from '../components/project/ProjectNewRunSheet.tsx
 import { ProjectOverviewTab } from '../components/project/ProjectOverviewTab.tsx'
 import { ProjectPersonasTab } from '../components/project/ProjectPersonasTab.tsx'
 import { ProjectRunsTab } from '../components/project/ProjectRunsTab.tsx'
+import { ProjectScheduleAlertsPanel } from '../components/project/ProjectScheduleAlertsPanel.tsx'
 import { ProjectSourcesTab } from '../components/project/ProjectSourcesTab.tsx'
 import type { PersonaTestState, ProjectLoaderData, ProjectTabId } from '../components/project/types.ts'
 import { isProjectTab, PROJECT_TABS, safeHost } from '../components/project/types.ts'
@@ -78,9 +80,11 @@ export const Route = createFileRoute('/projects/$projectId')({
       return raw
     },
   },
-  loader: async ({ params }) => {
+  loader: async ({ params }): Promise<ProjectLoaderData> => {
+    const request = { data: { projectId: params.projectId } }
     try {
-      return await projectData({ data: { projectId: params.projectId } })
+      const [data, schedule] = await Promise.all([projectData(request), getProjectScheduleAction(request)])
+      return { ...data, schedule }
     } catch (err) {
       if (err instanceof Error && /project not found/i.test(err.message)) throw notFound()
       throw err
@@ -531,12 +535,15 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
           data-slot="project-tabpanel"
         >
           {activeTab === 'overview' && (
-            <ProjectOverviewTab
-              key={project.id}
-              data={data}
-              onSelectTab={selectTab}
-              onNewRun={() => setNewRunOpen(true)}
-            />
+            <>
+              <ProjectOverviewTab
+                key={project.id}
+                data={data}
+                onSelectTab={selectTab}
+                onNewRun={() => setNewRunOpen(true)}
+              />
+              <ProjectScheduleAlertsPanel projectId={project.id} schedule={data.schedule} />
+            </>
           )}
           {activeTab === 'runs' && (
             <ProjectRunsTab

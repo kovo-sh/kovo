@@ -20,7 +20,7 @@ import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { slowTestsField } from './pre-enqueue-slow-tests.mts'
 import { suiteCasesField } from './tests-only-failures.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
-import { RESULT_MARKER } from './tests-only-trust.mts'
+import { quoteUntrusted, RESULT_MARKER } from './tests-only-trust.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
@@ -101,6 +101,18 @@ export function shardVerdict(
   return result
 }
 
+/** A tests-only machine's result: its text is quoted, and its timings steer nothing. */
+export function fromTestsOnly(r: InfraVerdict<PreEnqueueResult>): InfraVerdict<PreEnqueueResult> {
+  if (r.kind === 'inconclusive') return inconclusive(r.fault, quoteUntrusted(r.detail))
+  const { slowTests: _slow, suites, ...rest } = r.value
+  const rows = suites?.map(s => ({ ...s, reason: quoteUntrusted(s.reason) }))
+  return conclusive({ ...rest, ...(rows ? { suites: rows } : {}) })
+}
+
+/** The files a passing receipt proves; null: it is no pass. */
+export const attestedRan = (r: InfraVerdict<PreEnqueueResult>): string[] | null =>
+  r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
+
 const FAIL_REASONS: readonly string[] = [
   'tsc',
   'fast-test',
@@ -169,7 +181,7 @@ export function fanoutReply(
   if (exit.kind === 'inconclusive') return inconclusive(exit.fault, `${exit.detail}: ${r.stderr}`)
   let outcome: InfraVerdict<{
     plan?: unknown
-    result?: { testsBeforePrimaryMs?: number }
+    result?: Pick<PreEnqueueStats, 'testsBeforePrimaryMs' | 'checksNodeOs'>
   } | null>
   try {
     outcome = JSON.parse(r.stdout) as typeof outcome
@@ -181,9 +193,10 @@ export function fanoutReply(
     return inconclusive('no_verdict', 'pre-enqueue fanout returned no outcome')
   if (outcome.value === null) return null
   const plan = outcome.value.plan as { tests?: unknown; selection?: unknown } | null | undefined
-  const tests = plan ? parseShardTestList(JSON.stringify(plan.tests)) : null
   const result = parseTreeResult(JSON.stringify(outcome.value.result))
-  const { testsBeforePrimaryMs } = outcome.value.result ?? {}
+  // A red checks step may settle the check before there is a plan.
+  const tests = plan ? parseShardTestList(JSON.stringify(plan.tests), result?.ok === false) : null
+  const { testsBeforePrimaryMs, checksNodeOs } = outcome.value.result ?? {}
   if (
     !tests ||
     typeof plan?.selection !== 'string' ||
@@ -197,5 +210,6 @@ export function fanoutReply(
     ...stats(tests.length, 0, plan.selection),
     sharded: result.sharded,
     ...(testsBeforePrimaryMs === undefined ? {} : { testsBeforePrimaryMs }),
+    ...(checksNodeOs === undefined ? {} : { checksNodeOs }),
   })
 }

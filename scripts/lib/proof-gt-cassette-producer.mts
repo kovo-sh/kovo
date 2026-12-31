@@ -279,6 +279,7 @@ function withholdBinaries(
   return mapKisArms(s, {
     fact: held,
     raw: held,
+    enrollment: e => e,
     queryDiff: e => e,
     wire: e =>
       typeof e.responseBodyBase64 === 'string' && !keep(Buffer.from(e.responseBodyBase64, 'base64'))

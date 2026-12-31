@@ -70,6 +70,8 @@ function armTargetOf(a: KisArm): string {
     }
     case 'raw':
       return a.arm.pathAndQuery ?? a.arm.route ?? ''
+    case 'enrollment':
+      return a.arm.pathAndQuery
     case 'wire':
       return a.arm.path
     case 'query_diff':
@@ -84,6 +86,11 @@ function armPersonaOf(a: KisArm): string | null {
       return a.arm.isAnonymous === true ? null : a.arm.actorPersona
     case 'raw':
       return a.arm.actorPersona === 'anonymous' ? null : (a.arm.actorPersona ?? null)
+    case 'enrollment':
+      return a.arm.armIdentity?.kind === 'attested' &&
+        a.arm.armIdentity.principal.kind === 'persona'
+        ? a.arm.armIdentity.principal.handle
+        : null
     case 'wire':
       return a.arm.principal === 'anonymous' ? null : a.arm.principal
     case 'query_diff':
@@ -223,7 +230,8 @@ function patchedHeaders(
 
 /** The rewritten target on the arm's own path plane. */
 function targetPatch(a: KisArm, pathAndQuery: string): Rec {
-  if (a.kind === 'raw' || a.kind === 'query_diff') return { pathAndQuery }
+  if (a.kind === 'raw' || a.kind === 'enrollment' || a.kind === 'query_diff')
+    return { pathAndQuery }
   if (a.kind === 'wire' || (a.arm.query === undefined && a.arm.queryPairs === undefined))
     return { path: pathAndQuery }
   const { path, query } = splitPq(pathAndQuery)
@@ -397,6 +405,7 @@ function writeBack({ snapshot, view: base }: LoadedCassette, view: CorpusCase): 
   const rewritten = mapKisArms(snapshot, {
     fact: arm => patched(arm, rewrite({ kind: 'fact', arm })),
     raw: (arm, plane) => patched(arm, rewrite({ kind: 'raw', plane, arm })),
+    enrollment: arm => patched(arm, rewrite({ kind: 'enrollment', arm })),
     wire: arm => patched(arm, rewrite({ kind: 'wire', arm })),
     queryDiff: (arm, sender) => patched(arm, rewrite({ kind: 'query_diff', sender, arm })),
   })

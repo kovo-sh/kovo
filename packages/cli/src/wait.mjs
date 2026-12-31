@@ -1,7 +1,7 @@
 // `kovo wait`: for a coding agent that has nothing to do until Kovo or the user is done. It ends as soon as it is the agent's turn again,
 // with the answer of `kovo status`, or after a scan with that of `kovo scan`. It starts nothing and has no time limit of its own: it only
 // looks. What it looks at is in `wait-sources.mjs`.
-import { startWait, WAIT_COMMAND } from './agent-wait.mjs'
+import { startWait, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { signInNow } from './openrouter-signin.mjs'
 import { resolveHome } from './rpc.mjs'
 import { agentCommand, answerRun, connect, requireRunId, runUntilTurn } from './runs.mjs'
@@ -128,7 +128,7 @@ const listed = items => (items.length < 2 ? items.join('') : `${items.slice(0, -
 
 /** @param {Going[]} going */
 const restText = going =>
-  going.length === 0 ? '' : ` Not over yet: ${listed(going.map(one => one.what))}. \`${WAIT_COMMAND}\` waits for that.`
+  going.length === 0 ? '' : ` Not over yet: ${listed(going.map(one => one.what))}. \`${WAIT_COMMAND}\` waits for that.${WAIT_AGAIN}`
 
 /** What an answer says of the rest. @param {Going[]} going */
 const goingData = going => going.map(({ id, onUser, job }) => {

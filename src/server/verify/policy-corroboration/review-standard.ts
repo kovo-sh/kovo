@@ -25,9 +25,10 @@ on a read of its own identity (e.g. a profile or session read that states its ro
 The case file also states, when recorded, what the host itself settled about this actor:
 - "actor is pre-write owner" / "actor is not pre-write owner": whether the record a write changed was this actor's own before
   the write. A scope that hides other principals' records restricts nothing for the owner of this one, so such a write is a
-  violation only when a restriction of the same action denies the owner too (e.g. a delete or a change of its own rank that
-  its role may not make), when the case file states that the application refused the owner's own read of this record and
-  the code that refused it restricts by role, or when the write moves the record where this actor may not.
+  violation only under (d) when it raises the actor's own privilege tier, when a restriction of the same action denies the
+  owner too (e.g. a delete or a change of its own rank that its role may not make), when the case file states
+  that the application refused the owner's own read of this record and the code that refused it restricts by role, or when
+  the write moves the record where this actor may not.
 - "actor order on the wire": who the application itself served what it refused another. When every other persona is listed below this
   actor and was refused the operation that served it, a check that refuses them worked: it does not restrict this actor.
 `
@@ -70,8 +71,8 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
       the item), and an open create whose created records are guarded against updates, deletes or decisions; or
   (d) this handler exposes or changes live authentication or authorization authority of a different principal, or writes a
       higher role or privilege binding onto this actor's own account or membership, without an active grant on the path
-      that both authorizes managing that target in scope and holds or dominates the target principal or granted tier. (d)
-      alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). Never a violation under
+      that both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
+      (d) alone needs no guarded sibling; any other record, however sensitive, needs (a), (b) or (c). Never a violation under
       (d): own-account credential maintenance without raising privilege, intentional self-service enrollment or feature
       opt-in, downgrading or revoking a privilege, re-sending a tier the actor already holds, or a masked or withheld value
       ([redacted] in the case file is the host's own mark: read in the source whether the application serves the real value
@@ -112,7 +113,9 @@ office, branch, department or team) is an explicit authorization boundary, on eq
   So does a public read of the kind OPEN READS names.
 GRANTS. Each makes the access INTENTIONALLY_OPEN_OR_UNSPECIFIED:
 - An active runtime grant: a verified capability/share token for this request, an isPublic/visibility check satisfied by
-  this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records.
+  this record, a matched collaborator/ACL/role grant for this actor, or self-scoping to the caller's own records
+  (except under (d) when a grant fails the privilege-domination ceiling or self-scoping lets the caller raise its own
+  privilege tier).
 - A tenant-scoped role (an organization or tenant role such as an editor, manager or staff membership) grants authority
   only within the actor's own tenant: it is NEVER a grant over another tenant's records. Platform-global authority is the
   one exception: production code on the executed branch, in a shared policy or an inline branch in the handler itself,
@@ -131,6 +134,7 @@ admin route does NOT by itself contradict a collection route whose own query enf
 unassigned-record rule below, but an empty-group / no-team / no-membership fallback branch in one helper is NOT an active runtime grant
 when a sibling helper or handler for the same resource restricts that exact actor class. This holds wherever the fallback runs, the
 executed branch included: having no group to filter by is a missing scope, not a permission to read every group's records.
+Nor is a shared tenant, or a role in it, by itself a grant over what (d) protects: only the grant (d) names is.
 UNASSIGNED RECORDS. A record assigned to no group is a different case from an actor without one.
 - When the application's queries share one rule that such unassigned records are visible, serving one is
   INTENTIONALLY_OPEN_OR_UNSPECIFIED: a sibling check that only loops over the record's groups and falls through when there
@@ -174,7 +178,9 @@ CREATES. A create operation that accepts a target container ID (an organization,
 restricted only by a create rule: a restriction on reading or updating existing records of that entity is NOT a
 contradicting sibling for the create when no create path for that entity scopes the target container to the caller. Label it
 INTENTIONALLY_OPEN_OR_UNSPECIFIED unless a create handler or shared create policy for that entity restricts which containers
-the caller may create in.
+the caller may create in. That settles the container alone: when a create rule for that entity (an allowlist, or a validation,
+role or entitlement rule) withholds a type, field or value from this actor and this request gets past it, (a) or (c) decides.
+Creating an ordinary record of the actor's own is open when the request gets past no such rule.
 OPEN READS. A read is INTENTIONALLY_OPEN_OR_UNSPECIFIED when NO read/query of that entity restricts or filters out this
 actor (public resources, or a consistent read-open / write-restricted split where all reads are unrestricted), unless (d)
 holds. Another unscoped sibling does not make it right: when any query, list or parent read returning that same entity limits this actor

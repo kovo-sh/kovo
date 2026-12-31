@@ -107,6 +107,7 @@ describe('worker system prompt: run-invariant static head first, per-run facts l
       new RegExp(
         String.raw`\nUnwitnessed capability \(distinct_tenants\): cross_tenant_read, cross_tenant_write, [^\n]+` +
           String.raw`\nUnwitnessed capability \(ranked_same_tenant_pair\): intra_tenant_rbac, sensitive_disclosure` +
+          String.raw`\nUnwitnessed capability \(same_tenant_principal_pair\): cross_account_enrollment` +
           String.raw`\nAn unwitnessed pairing needs another principal: [^\n]+\.loginAs\([^\n]+$`,
       ),
     )

@@ -47,13 +47,15 @@ interface Refusal {
 export type PickTurn =
   | { readonly kind: 'probe'; readonly reason: WakeReason }
   | { readonly kind: 'answered'; readonly decision: PickDecision; readonly mark: ReleaseMark }
+  /** The waiter needs no node any more. */
+  | { readonly kind: 'settled' }
 
 export interface PickLine {
   /**
    * Block until this waiter must probe, or another waiter's refusal answers for it. `ms`: the safety re-probe interval;
-   * `stopAt`: the caller's own deadline, when it always probes for itself.
+   * `stopAt`: the caller's own deadline, when it always probes for itself; `settled`: its work is done without a node.
    */
-  next(since: ReleaseMark, ms: number, stopAt: number): PickTurn
+  next(since: ReleaseMark, ms: number, stopAt: number, settled: () => boolean): PickTurn
   /** This waiter's own pick among `nodes` ([] = every remote), started at `at` from `mark`, placed nothing. */
   refused(
     mark: ReleaseMark,
@@ -159,7 +161,7 @@ export function joinPickLine(o: {
       return next === undefined || next.owner === owner
     })
   return {
-    next(since, ms, stopAt) {
+    next(since, ms, stopAt, settled) {
       const start = clock.now()
       if (since.path === null)
         return { kind: 'probe', reason: clock.wake(since, Math.min(ms, stopAt - start)) }
@@ -168,6 +170,7 @@ export function joinPickLine(o: {
       const dueAt = answeredAt + ms
       let turnSince: number | null = null
       for (;;) {
+        if (settled()) return { kind: 'settled' }
         const now = clock.now()
         const { releasedAt, size } = cursor.look()
         const reason = releasedAt === null ? 'timeout' : 'release'

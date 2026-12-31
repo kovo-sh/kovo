@@ -195,9 +195,11 @@ export function prepareIsolatedDataDir(input: {
     )
     const profileFields =
       'p.priority, p.context_window, p.max_tokens, p.thinking_level, p.role_affinity, p.input_cost_per_mtok, ' +
-      `p.cached_input_cost_per_mtok, p.output_cost_per_mtok, ${
-        profileColumns.has('provider_routing') ? 'p.provider_routing' : 'null as provider_routing'
-      } `
+      `p.cached_input_cost_per_mtok, p.output_cost_per_mtok, ${[
+        profileColumns.has('provider_routing') ? 'p.provider_routing' : 'null as provider_routing',
+        profileColumns.has('retention') ? 'p.retention' : "'none' as retention",
+        profileColumns.has('region') ? 'p.region' : "'any' as region",
+      ].join(', ')} `
     const rows = sourceClient
       .prepare(
         profileColumns.has('provider_id')
@@ -260,8 +262,8 @@ export function prepareIsolatedDataDir(input: {
       const insert = targetClient.prepare(
         'insert into model_profiles (id, workspace_id, provider_id, name, model, priority, ' +
           'enabled, context_window, max_tokens, thinking_level, role_affinity, input_cost_per_mtok, ' +
-          'cached_input_cost_per_mtok, output_cost_per_mtok, provider_routing, health_state, cooldown_until, ' +
-          'last_error, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
+          'cached_input_cost_per_mtok, output_cost_per_mtok, provider_routing, retention, region, health_state, ' +
+          'cooldown_until, last_error, updated_at) values (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, null, null, ?)',
       )
       for (const row of rows) {
         insertProvider.run(
@@ -288,6 +290,8 @@ export function prepareIsolatedDataDir(input: {
           Number(row.cached_input_cost_per_mtok),
           Number(row.output_cost_per_mtok),
           row.provider_routing ?? null,
+          String(row.retention),
+          String(row.region),
           'closed',
           Date.now(),
         )

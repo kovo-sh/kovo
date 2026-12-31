@@ -92,7 +92,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
-- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.»
+- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.» «do not end your turn: wait on it again, until it ends.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -104,13 +104,18 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-23 [core] Relay a fresh link in full. «write that new link out in full again»
 - S2-56 [core] First the link in the reply, then `kovo wait --json`. «only then run `kovo wait --json`»
 - S2-57 [dropped:the guide ships with the installed Kovo, which knows the command] A Kovo without `kovo wait`: check back every 20 seconds.
-- S2-61 [core] `kovo wait --json` waits for whatever goes on: in the background if the tool tells when it ends, else in the foreground, again when cut off. «it waits for whatever goes on now» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off» «`data.stillGoingOn` lists what is not over yet»
+- S2-61 [core] `kovo wait --json` waits for whatever goes on: in the background if the tool tells when it ends, else in the foreground, again when cut off; never end the turn while it runs. «it waits for whatever goes on now» «If your tool can run a command in the background and tells you when it ends, do that.» «again when it was cut off» «do not end your turn: wait on it again, until it ends.» «(`write_stdin`, `yield_time_ms` 300000)» «nothing would wake you» «answer, then wait on it again in the same turn» «`data.stillGoingOn` lists what is not over yet»
 - S2-62 [core] The admin script or a vendor's key in the user's own terminal: wait for it. «it ends when the script has ended» «it ends when the key is there»
 - S2-60 [core] Copy Kovo's overview of setup into the chat when a step has ended, the user has to act, or setup is complete; not on every check. «When `data.overviewChanged` is `true`» «copy `data.overview` as it is into your reply, in a code block» «never show it on every check, and never draw a version of your own»
 - S2-58 [cli:setup-envelope.mjs] The answer with the link, or the line for the key, tells the agent to show it first and then to wait. «Agent: first write all of the text above, with its link or command in full, in your own reply to the user»
-- S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it goes on by itself. «Your coding agent goes on by itself. If it does not, write there: continue the Kovo setup.»
+- S2-59 [cli:agent-wait.mjs] While an agent waits, the user reads that it notices by itself, and what to write if nothing happens. «If your coding agent still waits, it notices this by itself.» «If nothing happens there within a minute, write there: continue the Kovo setup.»
 - S2-24 [cli:openrouter-signin.mjs] The waiting message repeats the link. «Waiting for the OpenRouter sign-in. Sign in and approve Kovo: »
 - S2-25 [cli:openrouter-auth.mjs] OpenRouter rejected the key: sign in again or use another key. «OpenRouter rejected that key; sign in again or paste a different key.»
+- S2-63 [core] Kovo used a key that was there: tell the user which one, with the command for another. «tell the user the sentence in `data.message` that says which one, with its command for another key»
+- S2-64 [core] Kovo asks about a key another tool saved: ask the user, never answer for them. «ask the user exactly that, and run the command in `remediation` that fits their answer; never answer for them»
+- S2-65 [ref:troubleshooting] Where Kovo looks for a key, and that it reads no `.env`. «It never reads a `.env` file for this» «Kovo does not see it until the agent is restarted from a new shell»
+- S2-66 [ref:troubleshooting] The two answers about a found key. «`kovo setup --json --found-key yes`» «signs in for another key instead, also after Kovo has saved the one it found»
+- S2-67 [cli:setup-kept-key.mjs] A refused key is named. «OpenRouter refused the key »
 - S2-26 [ref:troubleshooting] A user's own key goes in through stdin. «`kovo setup --json --key-stdin` reads it from stdin»
 - S2-27 [core] Low credit: the warning comes right after the key step; setup continues; tell the user the warning and its link. «It comes right after the key step» «`model_credit_low`» «only a scan needs credit»
 - S2-42 [core] The text lives in `data.message`; the envelope has no top-level `message`. «`data.message` carries the situational steps» «the envelope has no top-level `message`»
@@ -314,9 +319,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-15 [ref:firebase] What Kovo's browser sends to the service, and the hand-off after the sign-in, which may leave again to the same address. «Its pages may sign the account in once, read the account and read the project's settings.» «After the sign-in the page may hand its token over to the app» «only to the same address with the same method» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
-- FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when the app asks Firestore from its server in plain calls**» «or tell the user what stays untested»
+- FB-18 [ref:firebase] Firestore in the lab: for which apps to turn it on, and what does not work with it yet. «**Turn it on only when all that asks Firestore is one of these**» «The pages work in a browser» «`onSnapshot` on a server» «or tell the user what stays untested»
 - FB-19 [ref:firebase] Its rules file is the app's own; where the text is when the repo has none; never the emulator's variable. «**Never write rules yourself**» «Firebase console, Firestore, Rules» «**Never set `FIRESTORE_EMULATOR_HOST`**»
-- FB-20 [ref:external-services] The vendor page leads there for plain calls, and to Google's emulator for the rest. «Kovo runs it, see "Firestore" in `kovo guide firebase`»
+- FB-20 [ref:external-services] The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
 - FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.»
 

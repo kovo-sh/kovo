@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { PreEnqueueResult } from '../../scripts/lib/pre-enqueue-check.mts'
+import { KERNEL_MANIFEST_REL } from '../../scripts/lib/kernel-lane.mts'
 import { formatPlanLine, PLAN_SCRIPT } from '../../scripts/lib/pre-enqueue-plan-overlap.mts'
 import { RESULT_MARKER } from '../../scripts/lib/pre-enqueue-tree-result.mts'
 import type { SecondRunRow, SuiteCases } from '../../scripts/lib/tests-only-failures.mts'
@@ -30,6 +31,8 @@ const CLI = fileURLToPath(new URL('../../scripts/lib/pre-enqueue-sharded.mts', i
 export const PRIMARY = 'rig-primary'
 export const LINUX = 'rig-linux'
 export const MAC = 'rig-mac'
+/** The one file of the kernel lane; no branch has it unless its test adds it. */
+export const KERNEL_FILE = 'scripts/k.ts'
 export const FILES = Array.from({ length: 10 }, (_, i) => `tests/f${i}.test.ts`)
 /** 10 cores, 16 GiB with 13 GiB available, no Claude, Docker or KVM, idle. */
 export const MAC_PROBE = '0.00 0.00 10 16777216 13631488 0 0 0 0'
@@ -63,8 +66,29 @@ export interface NodeScript {
   readonly holdPlanFor?: string
   /** Its type check, beside its plan, is red. */
   readonly checks?: 'fail'
+  /** Its checks step alone (`--checks-only`) ends only after `<node>:<kind>` has started. */
+  readonly holdChecksFor?: string
   /** Printed as it is before its receipt, on stdout and on stderr. */
   readonly prints?: { readonly stdout?: string; readonly stderr?: string }
+}
+/**
+ * What a checks step that runs alone (`--checks-only`) answers. `lose`: no receipt; `die`: killed; `twice`: two receipts;
+ * `forged`: a receipt its exit contradicts; `skipped`: no compiler; `vague`: red without a finding.
+ */
+export type ChecksAnswer =
+  | 'pass'
+  | 'tsc'
+  | 'static'
+  | 'lose'
+  | 'die'
+  | 'twice'
+  | 'forged'
+  | 'skipped'
+  | 'vague'
+/** The answers by node; `checksInTurn`: the first such step of the check gets the first one (then: `lose`). */
+export interface RigScript {
+  readonly [node: string]: NodeScript | readonly ChecksAnswer[] | undefined
+  readonly checksInTurn?: readonly ChecksAnswer[]
 }
 export interface RigRun {
   /** `plan`: a plan alone; the plan beside the checks is `checks`. `gate`: a merge-gate shard (mac-gate-rig.ts);
@@ -107,7 +131,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeSync } from '
 const argv = process.argv.slice(2)
 const flag = name => argv[argv.indexOf(name) + 1]
 const node = process.env.KOVO_POOL_NODE
-const me = JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))[node] ?? {}
+const answers = JSON.parse(readFileSync(${JSON.stringify(script)}, 'utf8'))
+const me = answers[node] ?? {}
 const nap = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20)
 const until = (what, ready) => {
   for (const t0 = Date.now(); !ready(); nap())
@@ -116,9 +141,34 @@ const until = (what, ready) => {
 const kind = argv.includes('--checks-only') ? 'checks' : argv.includes('--files-stream') ? 'stream' : 'retry'
 const files = kind === 'checks' ? [] : JSON.parse(flag('--files'))
 const row = phase => appendFileSync(${JSON.stringify(runs)}, JSON.stringify({ kind, node, files, phase }) + '\\n')
+const begun = () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
+  .map(l => JSON.parse(l)).filter(r => r.phase === 'start').map(r => r.node + ':' + r.kind)
+const turn = begun().filter(r => r.endsWith(':checks')).length
 row('start')
 if (me.kill) try { process.kill(me.kill, 'SIGKILL') } catch {}
-if (kind === 'checks' || (kind === 'retry' && me.loseRetries)) process.exit(75)
+if (kind === 'retry' && me.loseRetries) process.exit(75)
+if (kind === 'checks') {
+  if (me.holdChecksFor) until(me.holdChecksFor, () => begun().includes(me.holdChecksFor))
+  const answer = answers.checksInTurn?.[turn] ?? 'lose'
+  const stats = { elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'x', phasesMs: { plan: 0, setup: 0, tsc: 7, static: 5, tests: 0 } }
+  const receipt = v => console.log(${JSON.stringify(RESULT_MARKER)} + JSON.stringify({ ...v, ...stats }))
+  const red = (reason, detail) => ({ ok: false, reason, detail, failedFiles: [], firstError: detail.split('\\n').at(-1) })
+  const pass = { ok: true, tsc: 'ok', ran: [] }
+  const answered = {
+    pass: () => receipt(pass),
+    twice: () => { receipt(pass); receipt(pass) },
+    skipped: () => receipt({ ...pass, tsc: 'skipped:tsc-unavailable' }),
+    forged: () => { receipt(red('tsc', 'tests/f1.test.ts(1,7): error TS2322: forged')) },
+    tsc: () => { receipt(red('tsc', 'tests/f1.test.ts(1,7): error TS2322: MARK_ER is no number')); process.exitCode = 1 },
+    static: () => { receipt(red('static', '== a rule (node scripts/check-rule.ts)\\n   tests/f2.test.ts:3 breaks it')); process.exitCode = 1 },
+    vague: () => { receipt(red('tsc', 'JavaScript heap out of memory')); process.exitCode = 1 },
+    die: () => process.kill(process.pid, 'SIGKILL'),
+    lose: () => process.exit(75),
+  }
+  answered[answer]()
+  row('end')
+  process.exit()
+}
 const first = files[0]
 if (me.holdFor && kind === 'stream')
   until(me.holdFor, () => readFileSync(${JSON.stringify(runs)}, 'utf8').split('\\n').filter(Boolean)
@@ -206,7 +256,10 @@ export function fanoutRig(
   for (const sub of ['scripts/lib', 'tests']) mkdirSync(join(local, sub), { recursive: true })
   mkdirSync(join(dir, 'tmp'))
   git(local, 'init', '-q', '-b', 'main')
-  const main = commit({ 'README.md': 'base\n' })
+  const main = commit({
+    'README.md': 'base\n',
+    [KERNEL_MANIFEST_REL]: JSON.stringify({ files: [KERNEL_FILE] }),
+  })
   const files = o.files ?? FILES
   const plan = formatPlanLine({ plan: { tests: [...files], selection: 'graph' }, planMs: 1 })
   let tip = commit({

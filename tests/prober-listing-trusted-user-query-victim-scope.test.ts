@@ -224,7 +224,7 @@ describe('prober listing refuter: a scope id carried only in the kept query', ()
   it('clean twin S1: an owner-minted share token never confirms', async t => {
     const r = await prove(t, 'clean', shareApp, "'?share=' + rec.shareToken")
     assert.equal(r.out.confirmed, false, r.dump)
-    assert.equal(r.out.reasonCode, 'probe_not_ok_or_empty_data')
+    assert.equal(r.out.reasonCode, 'effect_policy_open')
     assert.deepEqual(r.arms, VETO_SENT, r.dump)
   })
 })

@@ -50,6 +50,7 @@ import {
 } from './pre-enqueue-tree-result.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { startUnplacedFanout, tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
+import { settledWithoutWorker, unplacedVerdict } from './pre-enqueue-mac-checks.mts'
 import {
   formatPhaseFields,
   planTimed,
@@ -155,6 +156,9 @@ export interface PreEnqueueStats {
   suites?: SuiteCases[]
   /** How long test shards ran before the check's worker was placed (pre-enqueue-mac-first.mts); absent: none waited. */
   testsBeforePrimaryMs?: number
+  /** Where the type check and static checks ran (pre-enqueue-mac-checks.mts); absent: no tests-only machine is in the
+   *  pool, or they gave no verdict. */
+  checksNodeOs?: 'darwin' | 'linux'
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */
@@ -463,6 +467,16 @@ export function runPlacedPreEnqueueCheck(
       const request = gateFailures && { repo: input.repoRoot, main, tip, merged, gateFailures }
       unplacedFanout = request && startUnplacedFanout(request, { env, spawn, say: place.say })
     }
+    const settled = settledWithoutWorker({
+      fanout: () => unplacedFanout,
+      range: () => ({ repo: input.repoRoot, ...prep }),
+      env,
+    })
+    const settle = (verdict: InfraVerdict<PreEnqueueResult>) =>
+      foldInfraVerdict(verdict, {
+        conclusive: result => result,
+        inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
+      })
     const placedCheck = (p: PostJobPlacement, step: BlockingStep): PreEnqueueResult => {
       setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
       const unplaced = (why: string) =>
@@ -475,6 +489,8 @@ export function runPlacedPreEnqueueCheck(
               warmBuildInfo,
               tests: pinned,
             })
+      const alone = p.where === 'remote' ? null : unplacedVerdict(unplacedFanout, stats, place.say)
+      if (alone) return settle(alone)
       if (p.where !== 'remote') unplacedFanout?.abandon()
       if (p.where === 'unplaced') return deferToMergeGate('unplaced', p.reason, stats) // nothing ran
       if (p.where === 'local') return local(p.why)
@@ -489,11 +505,7 @@ export function runPlacedPreEnqueueCheck(
           unplaced: unplacedFanout ?? null,
           say: place.say,
         })
-      if (sharded)
-        return foldInfraVerdict(sharded, {
-          conclusive: result => result,
-          inconclusive: (fault, detail) => deferToMergeGate(fault, detail, stats),
-        })
+      if (sharded) return settle(sharded)
       const clean = env.KOVO_NO_TSC_CACHE === '1' || env.KOVO_TSC_INCREMENTAL === '0'
       const prefix = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${PRE_ENQUEUE_RUN_TESTS_ENV}=${fanout ? 1 : 0} `
       const mode = pinned ? ' --pinned' : ''
@@ -518,7 +530,7 @@ export function runPlacedPreEnqueueCheck(
           return deferToMergeGate(result.fault, result.detail, stats)
         // `checkout`: the remote checkout + sync (and transport) beyond the node's own tree check.
         setup.add('checkout', remoteMs - result.value.elapsedMs)
-        return result.value
+        return unplacedFanout ? { ...result.value, checksNodeOs: 'linux' } : result.value
       }
       const fault = why ?? 'no remote verdict'
       const fb = logPostJobFallback(job, kind, p, fault, post)
@@ -526,7 +538,7 @@ export function runPlacedPreEnqueueCheck(
     }
     let checked: PreEnqueueResult
     try {
-      checked = withPostJobPlacement(job, kind, { ...post, onWait }, placedCheck)
+      checked = withPostJobPlacement(job, kind, { ...post, onWait, settled }, placedCheck)
     } finally {
       unplacedFanout?.abandon()
     }
@@ -617,7 +629,8 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
   const guards = r.matchedGuards ? ` matched_guards=${r.matchedGuards}` : ''
   const early = r.testsBeforePrimaryMs
   const before = early === undefined ? '' : ` tests_before_primary_ms=${early}`
-  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${before}`
+  const os = r.checksNodeOs === undefined ? '' : ` checks_node_os=${r.checksNodeOs}`
+  const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}${before}${os}`
   if (!r.ok)
     return `${PRE_ENQUEUE_LINE_TAG.fail} ${who} reason=${r.reason} ${counts}${failureFields(r)}${runner}`
   const diagnostic = preEnqueueDeferral(r)

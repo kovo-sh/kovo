@@ -56,7 +56,13 @@ function profile(extra: Partial<ResolvedModelProfile> = {}): ResolvedModelProfil
     ...{ model: `vendor/${randomUUID()}`, protocol: 'responses', priority: 100, enabled: true },
     ...{ contextWindow: 131_072, maxTokens: 4_096, thinkingLevel: 'high', roleAffinity: 'any' },
     ...{ inputCostPerMtok: 1, cachedInputCostPerMtok: 0.1, outputCostPerMtok: 2 },
-    ...{ healthState: 'closed', cooldownUntil: null, lastError: null },
+    ...{
+      retention: 'none',
+      region: 'any',
+      healthState: 'closed',
+      cooldownUntil: null,
+      lastError: null,
+    },
     ...extra,
   }
 }

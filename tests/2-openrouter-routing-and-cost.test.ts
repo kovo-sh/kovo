@@ -10,17 +10,30 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, test, type TestContext } from 'node:test'
 import { prepareIsolatedDataDir } from '../scripts/benchmark-realistic-data-dir.ts'
 import { MIRRORED_ROW_FIELDS, readLocalProfiles } from '../scripts/lib/pool-sync-creds.mts'
-import { modelSaveInput, type ProviderRouting } from '../src/domain.ts'
+import {
+  modelSaveInput,
+  providerProtocols,
+  type ProviderProtocol,
+  type ProviderRouting,
+} from '../src/domain.ts'
 import type { UsageEvent } from '../src/server/core/ports/llm-judge.ts'
+import { resolveInMemoryEnvModelProfile } from '../src/server/runtime/llm/env-model-bootstrap.ts'
 import {
   inspectModelProfileLoad,
   listModelProfiles,
   privateModelProfiles,
+  recordProfileFailure,
   saveModelProfile,
   type ResolvedModelProfile,
 } from '../src/server/runtime/llm/model-settings.ts'
+import { listModelProviders } from '../src/server/runtime/llm/model-providers.ts'
 import { SseUsageAccumulator } from '../src/server/runtime/llm/provider-stream.ts'
-import { providerPool } from '../src/server/runtime/llm/provider.ts'
+import {
+  ProviderFailureError,
+  providerPool,
+  testProvider,
+  type ProviderOptions,
+} from '../src/server/runtime/llm/provider.ts'
 import {
   disposeRunTokenTelemetry,
   type ProviderUsageTelemetryInput,
@@ -36,6 +49,9 @@ const ROUTING: ProviderRouting = {
   allow_fallbacks: false,
   sort: 'price',
 }
+
+/** What a profile that allows no prompt storage adds to `provider`. */
+const NO_STORAGE = { zdr: true, data_collection: 'deny' }
 
 const runIds: string[] = []
 afterEach(() => {
@@ -59,6 +75,8 @@ function profile(extra: Partial<ResolvedModelProfile> = {}): ResolvedModelProfil
     inputCostPerMtok: 1,
     cachedInputCostPerMtok: 0.1,
     outputCostPerMtok: 2,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,
@@ -109,11 +127,18 @@ function chatTurn(): Response {
   ])
 }
 
+const TURN: ProviderOptions = {
+  timeouts: { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 8_000 },
+  maxTransportRetries: 0,
+}
+
 async function runTurn(
   runId: string,
   settings: ResolvedModelProfile,
   replies: ReadonlyArray<() => Response>,
   secret?: string,
+  /** The tags of the hosts OpenRouter lists for the model, or the status it answers instead. */
+  listed: readonly string[] | number = 404,
 ) {
   runIds.push(runId)
   const bodies: string[] = []
@@ -124,14 +149,17 @@ async function runTurn(
     'worker-investigation',
     {
       runId,
-      timeouts: { kind: 'explicit', firstEventMs: 2_000, idleMs: 2_000, totalMs: 8_000 },
-      maxTransportRetries: 0,
+      ...TURN,
       onUsage: u => usage.push(u),
       onTelemetry: e => telemetry.push(e),
       ...(secret ? { secrets: [{ value: secret, placeholder: '[persona]' }] } : {}),
     },
     {
       fetch: async (_url, init) => {
+        if (init?.method === 'GET' && String(_url).endsWith('/endpoints') && listed !== 404) {
+          if (typeof listed === 'number') return new Response(null, { status: listed })
+          return Response.json({ data: { endpoints: listed.map(tag => ({ tag })) } })
+        }
         // The upstream lookup of a finished generation (`p76-3`): no record here, so only model requests are scripted.
         if (init?.method === 'GET') return new Response(null, { status: 404 })
         const reply = replies[bodies.length]
@@ -161,20 +189,20 @@ describe('provider routing on the wire', () => {
     const plain = await runTurn('run-routing-plain', profile(), [ok])
     const routed = await runTurn('run-routing-on', profile({ providerRouting: ROUTING }), [ok])
     const { provider, ...rest } = routed.requests[0]!
-    assert.deepEqual(provider, ROUTING)
+    assert.deepEqual(provider, { ...ROUTING, ...NO_STORAGE })
     const { prompt_cache_key: _a, ...restStable } = rest
-    const { prompt_cache_key: _b, ...plainStable } = plain.requests[0]!
+    const { prompt_cache_key: _b, provider: _p, ...plainStable } = plain.requests[0]!
     assert.deepEqual(restStable, plainStable)
   })
 
-  test('unset, null and empty routing never emit `provider`', async () => {
-    for (const settings of [
-      profile(),
-      profile({ providerRouting: null }),
-      profile({ providerRouting: {} }),
-    ]) {
+  test('unset, null and empty routing add nothing to `provider`, and with storage allowed there is none', async () => {
+    for (const providerRouting of [undefined, null, {}]) {
+      const settings = profile({ providerRouting })
       const { requests } = await runTurn('run-routing-off', settings, [ok])
-      assert.equal(Object.hasOwn(requests[0]!, 'provider'), false)
+      assert.deepEqual(requests[0]!.provider, NO_STORAGE)
+      const allowed = profile({ providerRouting, retention: 'allowed' })
+      const open = await runTurn('run-routing-open', allowed, [ok])
+      assert.equal(Object.hasOwn(open.requests[0]!, 'provider'), false)
     }
   })
 
@@ -195,7 +223,7 @@ describe('provider routing on the wire', () => {
     const settings = profile({ providerRouting: ROUTING })
     const { bodies, requests } = await runTurn('run-routing-scrub', settings, [ok], secret)
     assert.equal(bodies[0]!.includes(secret), false)
-    assert.deepEqual(requests[0]!.provider, ROUTING)
+    assert.deepEqual(requests[0]!.provider, { ...ROUTING, ...NO_STORAGE })
   })
 
   test('the re-send after a refused reasoning knob keeps the routing', async () => {
@@ -214,7 +242,155 @@ describe('provider routing on the wire', () => {
     const { requests } = await runTurn('run-routing-resend', settings, [refusal, ok])
     assert.equal(requests.length, 2)
     assert.equal(Object.hasOwn(requests[1]!, 'reasoning'), false)
-    for (const request of requests) assert.deepEqual(request.provider, ROUTING)
+    for (const request of requests)
+      assert.deepEqual(request.provider, { ...ROUTING, ...NO_STORAGE })
+  })
+})
+
+describe('prompt storage and region on the wire', () => {
+  const ok = () => responsesTurn({ usage: USAGE })
+  const HOSTS = [
+    'fireworks',
+    'fireworks/us',
+    'fireworks/us/spot',
+    'sail/fp4/us',
+    'sail/fp4/eu',
+    'us',
+  ]
+  const sentTo = async (settings: ResolvedModelProfile, listed?: readonly string[] | number) => {
+    const { requests } = await runTurn('run-hosts', settings, [ok], undefined, listed)
+    return requests[0]!.provider
+  }
+  const failureOf = async (
+    settings: ResolvedModelProfile,
+    replies: ReadonlyArray<() => Response>,
+    listed?: readonly string[] | number,
+  ): Promise<ProviderFailureError> => {
+    let failure: unknown
+    await runTurn('run-no-host', settings, replies, undefined, listed).catch(e => (failure = e))
+    assert.ok(failure instanceof ProviderFailureError, String(failure))
+    return failure
+  }
+  const nobody = () => Response.json({ error: { code: 404, message: 'x' } }, { status: 404 })
+
+  test('a profile that allows storage differs from the default one by the two fields alone', async () => {
+    const send = async (retention: 'none' | 'allowed') => {
+      const { bodies } = await runTurn('run-same', profile({ retention }), [ok])
+      return bodies[0]!
+    }
+    const added = `,"provider":${JSON.stringify(NO_STORAGE)}`
+    const [none, allowed] = [await send('none'), await send('allowed')]
+    assert.ok(none.includes(added))
+    assert.equal(none.replace(added, ''), allowed)
+  })
+
+  test('a key from the environment and an in-region OpenRouter address store no prompts', async () => {
+    const found = resolveInMemoryEnvModelProfile({ OPENROUTER_API_KEY: KEY }, [])
+    assert.ok(found.kind === 'env_in_memory')
+    assert.deepEqual(await sentTo(found.profile), NO_STORAGE)
+    const inRegion = profile({ endpoint: 'https://eu.openrouter.ai/api/v1' })
+    assert.deepEqual(await sentTo(inRegion), NO_STORAGE)
+  })
+
+  test('a region sends the hosts whose tag ends in it, and a list of the user still holds', async () => {
+    const us = { only: ['fireworks/us', 'sail/fp4/us'], ...NO_STORAGE }
+    assert.deepEqual(await sentTo(profile({ region: 'us' }), HOSTS), us)
+    const eu = profile({ region: 'eu', retention: 'allowed' })
+    assert.deepEqual(await sentTo(eu, HOSTS), { only: ['sail/fp4/eu'] })
+    const own = profile({ region: 'us', providerRouting: { only: ['Sail'], sort: 'price' } })
+    const both = { only: ['sail/fp4/us'], sort: 'price', ...NO_STORAGE }
+    assert.deepEqual(await sentTo(own, HOSTS), both)
+  })
+
+  test('with nobody in the region nothing is sent, and the sentence says so', async () => {
+    const elsewhere = profile({ region: 'eu', providerRouting: { only: ['fireworks'] } })
+    for (const [settings, listed] of [
+      [profile({ region: 'us' }), ['fireworks', 'sail/fp4/eu']],
+      [profile({ region: 'us' }), []],
+      [elsewhere, HOSTS],
+    ] as const) {
+      const failure = await failureOf(settings, [], listed)
+      assert.deepEqual([failure.kind, failure.retryable], ['no_allowed_host', false])
+      assert.match(failure.message, /Nothing was sent: no OpenRouter host .* is in the (US|EU) /)
+      assert.match(failure.message, /Settings, Models/)
+    }
+  })
+
+  test('while the list cannot be read, a call that must stay in a region is not sent', async () => {
+    const down = await failureOf(profile({ region: 'us' }), [], 500)
+    assert.deepEqual([down.kind, down.retryable, down.hard], ['server', true, false])
+    assert.match(
+      down.message,
+      /Nothing was sent: .* the US \(region\).* could not be read \(HTTP 500\)/,
+    )
+    const unknown = await failureOf(profile({ region: 'us' }), [], 404)
+    assert.deepEqual([unknown.kind, unknown.retryable, unknown.hard], ['server', false, true])
+  })
+
+  test('when OpenRouter has no host left, the failure names the settings and nothing is tried again', async () => {
+    // One scripted reply: a second request would fail the turn as an unexpected one.
+    const plain = await failureOf(profile(), [nobody])
+    assert.deepEqual([plain.kind, plain.retryable, plain.status], ['no_allowed_host', false, 404])
+    assert.equal(
+      plain.message,
+      'OpenRouter has no host for this model that stores no prompts (prompt storage). ' +
+        'You can change that under Settings, Models.',
+    )
+    const all = profile({ region: 'us', providerRouting: { only: ['sail'] } })
+    const { message } = await failureOf(all, [nobody], HOSTS)
+    assert.match(
+      message,
+      /\(prompt storage\) and is in the US \(region\) and fits its provider routing\./,
+    )
+    assert.ok(message.length <= 180, 'the run and the model row show its first 180 characters')
+    const open = await failureOf(profile({ retention: 'allowed' }), [nobody])
+    assert.equal(open.message, 'The provider endpoint or model was not found.')
+  })
+
+  test('another provider gets none of the fields, and `store: false` in every Responses request', async () => {
+    const bodyOf = async (protocol: ProviderProtocol, endpoint: string) => {
+      const settings = profile({ protocol, endpoint, region: 'us', providerRouting: ROUTING })
+      const refuse = () => new Response('{"error":{"message":"stop"}}', { status: 400 })
+      const bodies: Record<string, unknown>[] = []
+      const { models, model } = providerPool([settings], 'worker', TURN, {
+        fetch: async (_url, init) => {
+          bodies.push(JSON.parse(String(init?.body)))
+          return refuse()
+        },
+      })
+      for (const method of ['stream', 'streamSimple'] as const) {
+        const messages = [{ role: 'user' as const, content: 'hi', timestamp: 1 }]
+        const { stopReason } = await models[method](model, { messages }).result()
+        assert.equal(stopReason, 'error')
+      }
+      assert.equal(bodies.length, 2)
+      return bodies
+    }
+    for (const endpoint of ['https://api.openai.com/v1', 'https://llm.example/v1'])
+      for (const protocol of providerProtocols)
+        for (const body of await bodyOf(protocol, endpoint)) {
+          assert.equal(Object.hasOwn(body, 'provider'), false)
+          if (protocol === 'responses') assert.equal(body.store, false)
+        }
+  })
+
+  test('the connection test sends the same fields and gives the same sentence', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const seam: typeof fetch = async (_url, init) => {
+      if (init?.method === 'GET')
+        return Response.json({ data: { endpoints: HOSTS.map(tag => ({ tag })) } })
+      bodies.push(JSON.parse(String(init?.body)))
+      return nobody()
+    }
+    const test = (over: Partial<ResolvedModelProfile>) =>
+      testProvider(profile(over), undefined, { fetch: seam })
+    await assert.rejects(test({ region: 'eu' }), /in the EU \(region\).*Settings, Models/)
+    const elsewhere = test({ region: 'eu', providerRouting: { only: ['fireworks'] } })
+    await assert.rejects(elsewhere, /Nothing was sent: no OpenRouter host/)
+    assert.deepEqual(
+      bodies.map(body => body.provider),
+      [{ only: ['sail/fp4/eu'], ...NO_STORAGE }],
+    )
   })
 })
 
@@ -322,6 +498,40 @@ describe('provider routing in the store', () => {
     assert.deepEqual(stored(), [null, null])
   })
 
+  test('a new profile stores no prompts and names no region; a save without them keeps what is stored', async t => {
+    const storage = new Store(tempDir(t), { autoRecover: false })
+    t.after(() => storage.close())
+    const { id, provider } = await saveModelProfile(input, storage, offline)
+    const stored = () => {
+      const both = [listModelProfiles(storage)[0]!, privateModelProfiles(storage)[0]!]
+      const [shown, used] = both.map(({ retention, region }) => ({ retention, region }))
+      assert.deepEqual(shown, used)
+      return used
+    }
+    assert.deepEqual(stored(), { retention: 'none', region: 'any' })
+    const [fresh] = privateModelProfiles(storage)
+    const { requests } = await runTurn('run-new-profile', fresh!, [
+      () => responsesTurn({ usage: USAGE }),
+    ])
+    assert.deepEqual(requests[0]!.provider, NO_STORAGE)
+
+    const { endpoint: _e, protocol: _p, key: _k, ...fields } = input
+    const update = { ...fields, id, providerId: provider.providerId }
+    await saveModelProfile({ ...update, retention: 'allowed', region: 'eu' }, storage, offline)
+    assert.deepEqual(stored(), { retention: 'allowed', region: 'eu' })
+    await saveModelProfile({ ...update, priority: 7 }, storage, offline)
+    assert.deepEqual(stored(), { retention: 'allowed', region: 'eu' })
+    await saveModelProfile({ ...update, retention: 'none' }, storage, offline)
+    assert.deepEqual(stored(), { retention: 'none', region: 'eu' })
+    for (const bad of [{ retention: 'some' }, { retention: true }, { region: 'ca' }])
+      assert.equal(modelSaveInput.safeParse({ ...input, ...bad }).success, false)
+
+    const why = 'OpenRouter has no host for this model.'
+    recordProfileFailure(id, why, true, storage, { kind: 'no_allowed_host', status: 404 })
+    assert.equal(listModelProfiles(storage)[0]!.lastError, why)
+    assert.equal(listModelProviders(storage)[0]!.keyHealth.state, 'ok')
+  })
+
   test('the save schema takes only OpenRouter fields', () => {
     const accepts = (providerRouting: unknown) =>
       modelSaveInput.safeParse({ ...input, providerRouting }).success
@@ -350,10 +560,13 @@ describe('provider routing in the store', () => {
     const { id } = await saveModelProfile(input, before, offline)
     before.close()
     const db = new DatabaseSync(join(dir, 'kovo.sqlite'))
-    db.exec('ALTER TABLE model_profiles DROP COLUMN provider_routing')
+    for (const column of ['provider_routing', 'retention', 'region'])
+      db.exec(`ALTER TABLE model_profiles DROP COLUMN ${column}`)
     db.close()
     // Pool sync reads the file directly, so it also meets a store this code has not opened yet.
-    assert.equal(readLocalProfiles(dir, { home: dir }).profiles[0]!.row.providerRouting, null)
+    const { row } = readLocalProfiles(dir, { home: dir }).profiles[0]!
+    assert.equal(row.providerRouting, null)
+    assert.deepEqual([row.retention, row.region], ['none', 'any'])
 
     const after = new Store(dir, { autoRecover: false })
     t.after(() => after.close())
@@ -361,23 +574,32 @@ describe('provider routing in the store', () => {
     const [loaded] = privateModelProfiles(after)
     assert.equal(loaded!.id, id)
     assert.equal(loaded!.providerRouting, null)
+    const { requests } = await runTurn('run-old-profile', loaded!, [
+      () => responsesTurn({ usage: USAGE }),
+    ])
+    assert.deepEqual(requests[0]!.provider, NO_STORAGE)
   })
 
-  test('benchmark data-dir copies and pool sync carry the routing', async t => {
+  test('benchmark data-dir copies and pool sync carry the routing, prompt storage and region', async t => {
     const root = tempDir(t)
     const source = join(root, 'source')
     const target = join(root, 'target')
     const storage = new Store(source, { autoRecover: false })
-    await saveModelProfile({ ...input, providerRouting: ROUTING }, storage, offline)
+    const hosts = { retention: 'allowed', region: 'eu' } as const
+    await saveModelProfile({ ...input, ...hosts, providerRouting: ROUTING }, storage, offline)
     storage.close()
 
     prepareIsolatedDataDir({ sourceDataDir: source, targetDir: target })
     const copy = new Store(target, { autoRecover: false })
     t.after(() => copy.close())
-    assert.deepEqual(listModelProfiles(copy)[0]!.providerRouting, ROUTING)
+    const [copied] = listModelProfiles(copy)
+    assert.deepEqual(copied!.providerRouting, ROUTING)
+    assert.deepEqual([copied!.retention, copied!.region], ['allowed', 'eu'])
 
     const { row } = readLocalProfiles(source, { home: root }).profiles[0]!
     assert.deepEqual(JSON.parse(String(row.providerRouting)), ROUTING)
-    assert.equal(MIRRORED_ROW_FIELDS.includes('providerRouting'), true)
+    assert.deepEqual([row.retention, row.region], ['allowed', 'eu'])
+    for (const field of ['providerRouting', 'retention', 'region'])
+      assert.equal(MIRRORED_ROW_FIELDS.includes(field), true)
   })
 })

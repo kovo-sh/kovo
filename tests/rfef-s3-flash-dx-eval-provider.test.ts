@@ -153,6 +153,19 @@ describe('flash-dx-eval provider spec, transport and attestation', () => {
     assert.deepEqual([seen[0]!.provider, seen[0]!.reasoning], [PIN, { effort: 'low' }])
   })
 
+  test('to OpenRouter every request asks for hosts that store no prompts', async t => {
+    const sent: unknown[] = []
+    t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)).provider)
+      return new Response('{}', { status: 500 })
+    })
+    const send = chatCompletionsTransport('https://openrouter.ai/api/v1', API_KEY, 5_000)
+    const request = { model: 'm', system: '', user: 'go', maxOutputTokens: 100, reasoning: null }
+    for (const provider of [null, PIN]) await send({ ...request, provider })
+    const refused = { zdr: true, data_collection: 'deny' }
+    assert.deepEqual(sent, [refused, { ...PIN, ...refused }])
+  })
+
   test('a spec is refused for both reasoning controls, an unknown effort or a malformed provider', () => {
     const cases: readonly (readonly [object, RegExp])[] = [
       [{ reasoningEffort: 'high', maxReasoningTokens: 600 }, /set only one of them/],

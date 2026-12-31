@@ -1,6 +1,6 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
-import { WAIT_COMMAND } from './agent-wait.mjs'
+import { WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { withModelKey } from './model-key-state.mjs'
@@ -19,7 +19,7 @@ const SETUP_COMMANDS = Object.freeze(['setup', 'status', 'wait'])
 
 /** For the agent, not the user: one that starts the wait first leaves the user without the link. */
 const SHOW_FIRST = 'Agent: first write all of the text above, with its link or command in full, in your own reply to the user, who ' +
-  `cannot see it here. Only then run ${WAIT_COMMAND}: it ends by itself as soon as there is something for you to do.`
+  `cannot see it here. Only then run ${WAIT_COMMAND}: it ends by itself as soon as there is something for you to do.${WAIT_AGAIN}`
 
 /** Error hints that are themselves the exact command to run. */
 const COMMAND_HINTS = Object.freeze(['kovo setup --reset --json', 'kovo setup --json', 'kovo setup --runtime native --json'])

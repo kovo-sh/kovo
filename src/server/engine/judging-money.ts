@@ -10,7 +10,8 @@ import type { JudgingConversation, LlmCallRates } from '../core/ports/llm-spend.
 
 /** What judging costs at the prices of the model that judges. */
 export interface JudgingPrices {
-  readonly model: string
+  /** Under which the run keeps the listed prices of the profile that judges (`provider-routing.ts#priceKey`). */
+  readonly priceKey: string
   /** The request of a judging without a case: the instructions every one of them carries. */
   readonly emptyRequestBytes: number
   /** `RECORDED_JUDGING_USE`, priced: one judging without its check, and one check. */
@@ -240,7 +241,7 @@ export class JudgingMoney {
 
   /** One judging without its check: what is left of its usual cost, or its next call if that is more. */
   private judgingUsd({ prices, judgeUsd }: Uses, requestBytes: number, spentUsd = 0): number {
-    const listed = this.listed.get(prices.model) ?? null
+    const listed = this.listed.get(prices.priceKey) ?? null
     const callUsd = prices.callUsd(requestBytes, this.longestReplyOf('judge'), listed)
     return Math.max(judgeUsd - spentUsd, callUsd)
   }

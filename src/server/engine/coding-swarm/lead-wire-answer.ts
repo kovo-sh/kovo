@@ -17,9 +17,12 @@ export interface LeadWireAnswer {
   readonly status: number
 }
 
-/** Read a recorded status; one below `200` is no final answer (`0`: the hop got none), a `3xx` names no decision. */
-export function leadWireAnswerOf(status: number): LeadWireAnswer {
-  return { kind: answerKindOf(status), status }
+/**
+ * Read a recorded status; one below `200` is no final answer (`0`: the hop got none), a `3xx` names no decision, and neither
+ * does a `2xx` whose GraphQL body holds errors and no field it was asked for (`isGraphqlRefused`).
+ */
+export function leadWireAnswerOf(status: number, isGraphqlRefused = false): LeadWireAnswer {
+  return { kind: isGraphqlRefused ? 'undecided' : answerKindOf(status), status }
 }
 
 function answerKindOf(status: number): LeadWireAnswer['kind'] {
@@ -34,6 +37,7 @@ function answerKindOf(status: number): LeadWireAnswer['kind'] {
 /** Why an `undecided` status decides nothing. */
 function undecidedWhyOf(status: number): string {
   if (status < 200 || status === 408 || status === 504) return 'timeout'
+  if (status < 300) return 'graphql_errors'
   if (status === 429) return 'rate_limited'
   return status >= 500 ? 'server_error' : 'redirect'
 }

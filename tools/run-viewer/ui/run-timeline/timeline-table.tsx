@@ -2,7 +2,7 @@
  * The timeline as a network-panel-style tree: one row per phase, step and atomic step (in the
  * continuous loop: phase and agent, whose turns open as a chat), over one shared time axis.
  */
-import { Fragment, useEffect, useRef } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import type { RunTimeline } from '../../../../src/actions/run-timeline.ts'
 import { Icon } from '../../../../src/components/run/icons.tsx'
@@ -10,6 +10,7 @@ import type { IconName } from '../../../../src/components/run/icons.tsx'
 import { cn } from '../../../../src/components/run/tw.ts'
 import { CopyPromptButton } from '../copy-prompt-button.tsx'
 import { ColumnHeaderRow, ColumnName, useResizableColumns } from '../resizable-columns.tsx'
+import { barMarksOf, NARROWEST_TRACK, THINNEST_BAR } from './failed-turn-marks.ts'
 import { failedTurnsText } from './failed-turn-reasons.ts'
 import type { FailedTurnLine } from './failed-turn-reasons.ts'
 import {
@@ -55,7 +56,7 @@ const WAIT_BAR = 'bg-fg-subtle/35'
 const TONES: Record<RowStatus['tone'], { icon: IconName; text: string; bar: string }> = {
   ok: { icon: 'check', text: 'text-ok-text', bar: 'bg-ok' },
   failed: { icon: 'alert', text: 'text-danger', bar: 'bg-danger' },
-  has_failure: { icon: 'alert', text: 'text-warn-text', bar: 'bg-fg-subtle' },
+  has_failure: { icon: 'alert', text: 'text-warn-text', bar: 'bg-ok' },
   running: { icon: 'play', text: 'text-accent-text', bar: 'bg-accent' },
   partial: { icon: 'minus', text: 'text-warn-text', bar: 'bg-fg-subtle' },
   none: { icon: 'minus', text: 'text-fg-subtle', bar: 'bg-fg-subtle' },
@@ -161,6 +162,16 @@ export function TimelineTable({
   const axis = timeAxis(timeline.phases, now)
   const active =
     rows.find(row => row.id === activeId) ?? rows.find(row => row.id === panelRowId) ?? rows[0]
+  // How many pixels the bars have, which says which marks on them would touch.
+  const waterfall = useRef<HTMLSpanElement>(null)
+  const [trackWidth, setTrackWidth] = useState(NARROWEST_TRACK)
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry && entry.contentRect.width > 0) setTrackWidth(entry.contentRect.width)
+    })
+    observer.observe(waterfall.current!)
+    return () => observer.disconnect()
+  }, [])
   const elements = useRef(new Map<string, HTMLElement>())
   // The keyboard starts in the table.
   useEffect(() => {
@@ -246,7 +257,11 @@ export function TimelineTable({
             <ColumnName columns={resizable} id={id} name={COLUMN_NAMES[id]} />
           </span>
         ))}
-        <span role="columnheader" className={cn(CELL, 'justify-between gap-2')}>
+        <span
+          ref={waterfall}
+          role="columnheader"
+          className={cn(CELL, 'justify-between gap-2')}
+        >
           Waterfall
           {axis && (
             <span className="font-normal tabular-nums text-fg-subtle">
@@ -342,7 +357,7 @@ export function TimelineTable({
             <TimeText text={timeText(row, now)} />
           </span>
           <span role="gridcell" className={CELL}>
-            <Bar row={row} axis={axis} now={now} />
+            <Bar row={row} axis={axis} now={now} trackWidth={trackWidth} />
           </span>
         </div>
       ))}
@@ -461,18 +476,34 @@ function NameCell({
   )
 }
 
-function Bar({ row, axis, now }: { row: TimelineRow; axis: TimeAxis | null; now: number }) {
+/** Where a bar is drawn. One that starts at the very end of the axis still shows its minimum width. */
+const barStyle = ({ left, width }: ReturnType<typeof barOf>) => ({
+  left: `min(${left}%, 100% - ${THINNEST_BAR}px)`,
+  width: `${width}%`,
+  minWidth: THINNEST_BAR,
+})
+
+function Bar({
+  row,
+  axis,
+  now,
+  trackWidth,
+}: {
+  row: TimelineRow
+  axis: TimeAxis | null
+  now: number
+  trackWidth: number
+}) {
   if (!axis || row.time.kind !== 'recorded') return null
-  const { left, width } = barOf(row.time, axis, now)
   const tone = TONES[row.status.tone].bar
   const parts = barPartsOf(row.time, now)
-  if (parts)
-    return (
-      <span className="relative h-2.5 w-full" aria-hidden="true">
+  return (
+    <span className="relative h-2.5 w-full" aria-hidden="true">
+      {parts ? (
         <span
           data-bar={row.time.end.kind}
-          className="absolute h-full min-w-[3px] overflow-hidden rounded-[2px]"
-          style={{ left: `min(${left}%, 100% - 3px)`, width: `${width}%` }}
+          className="absolute h-full overflow-hidden rounded-[2px]"
+          style={barStyle(barOf(row.time, axis, now))}
         >
           {parts.map((part, index) => (
             <span
@@ -486,20 +517,52 @@ function Bar({ row, axis, now }: { row: TimelineRow; axis: TimeAxis | null; now:
             />
           ))}
         </span>
-      </span>
-    )
+      ) : (
+        // A failed turn's own line has its mark alone.
+        !row.failedTurn && (
+          <span
+            data-bar={row.time.end.kind}
+            className={cn(
+              'absolute h-full rounded-[2px]',
+              tone,
+              row.action.kind !== 'open_step' && row.status.tone !== 'waiting' && 'opacity-55',
+            )}
+            style={barStyle(barOf(row.time, axis, now))}
+          />
+        )
+      )}
+      <Marks row={row} axis={axis} now={now} trackWidth={trackWidth} />
+    </span>
+  )
+}
+
+/** The failed turns on an agent's bar. Each is set off by a line in the page's colour, cut where the bar ends. */
+function Marks({
+  row: { marks },
+  axis,
+  now,
+  trackWidth,
+}: {
+  row: TimelineRow
+  axis: TimeAxis
+  now: number
+  trackWidth: number
+}) {
+  if (marks?.within.kind !== 'recorded') return null
   return (
-    <span className="relative h-2.5 w-full" aria-hidden="true">
-      <span
-        data-bar={row.time.end.kind}
-        className={cn(
-          'absolute h-full min-w-[3px] rounded-[2px]',
-          tone,
-          row.action.kind !== 'open_step' && row.status.tone !== 'waiting' && 'opacity-55',
-        )}
-        // A bar that starts at the very end of the axis still shows its minimum width.
-        style={{ left: `min(${left}%, 100% - 3px)`, width: `${width}%` }}
-      />
+    <span
+      className="pointer-events-none absolute h-full overflow-hidden rounded-[2px]"
+      style={barStyle(barOf(marks.within, axis, now))}
+    >
+      {barMarksOf(marks, axis, now, trackWidth).map(({ left, width, title }) => (
+        <span
+          key={left}
+          data-failed-turn-mark=""
+          title={title}
+          className="pointer-events-auto absolute h-full bg-warn shadow-[0_0_0_1px_var(--bg)]"
+          style={{ left: `${left}%`, width: `${width}%` }}
+        />
+      ))}
     </span>
   )
 }

@@ -201,6 +201,27 @@ test('an update changes only the named fields and re-pins the key on the new pro
   assert.deepEqual([final.enabled, final.providerRouting], [true, null])
 })
 
+test('--retention and --region reach the stored profile, and other updates keep them', async t => {
+  const dir = tempDir(t)
+  const [id] = await seed(dir, ['Router Model'], 'https://openrouter.ai/api/v1')
+  const stored = async () => {
+    const { retention, region, priority } = only((await snapshot(dir)).profiles, id)
+    return { retention, region, priority }
+  }
+  assert.deepEqual(await stored(), { retention: 'none', region: 'any', priority: 120 })
+  const target = ['--profile-id', id]
+  const opened = await run(t, dir, [...target, '--retention', 'allowed', '--region', 'eu'])
+  assert.equal(opened.status, 0, opened.stderr)
+  assert.match(opened.stdout, / RETENTION +REGION +ROUTING\n.* allowed +eu +-/)
+  assert.deepEqual(await stored(), { retention: 'allowed', region: 'eu', priority: 120 })
+  const moved = await run(t, dir, [...target, '--priority', '7'])
+  assert.equal(moved.status, 0, moved.stderr)
+  assert.deepEqual(await stored(), { retention: 'allowed', region: 'eu', priority: 7 })
+  const closed = await run(t, dir, [...target, '--retention', 'none'])
+  assert.equal(closed.status, 0, closed.stderr)
+  assert.deepEqual(await stored(), { retention: 'none', region: 'eu', priority: 7 })
+})
+
 test('--list reports pin validity per enabled profile and upserts nothing', async t => {
   const dir = tempDir(t)
   const [id, disabledId] = await seed(dir, ['Pool Model', 'Disabled Model'])
@@ -298,6 +319,10 @@ test('invalid values and flag mixes are refused before the protocol change commi
     [[...protocol, '--enabled', 'yes'], /--enabled must be/],
     [[...protocol, '--thinking-level', 'extreme'], /--thinking-level must be/],
     [[...target, '--protocol', 'messages'], /--protocol must be/],
+    [[...protocol, '--retention', 'some'], /--retention must be one of: none, allowed/],
+    [[...protocol, '--region', 'ca'], /--region must be one of: any, us, eu/],
+    // Another provider would ignore the setting, so it is refused instead of saved as a false promise.
+    [[...protocol, '--region', 'eu'], /apply to OpenRouter only/],
     [target, /nothing to update/],
     [[...target, '--name', 'Pool Model', '--priority', '1'], /mutually exclusive/],
     [[...target, '--priority', '1', '--vercel'], /--vercel cannot be combined/],
