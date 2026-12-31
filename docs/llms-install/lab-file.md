@@ -122,7 +122,13 @@ The lab is plain HTTP, and at its usual address the browser gives a page less th
 
 - the app signs in in the browser, with a library such as `auth0-react` or `authkit-react`;
 - its code, or a library in the page, uses `crypto.subtle` or passkeys;
-- a library gives its cookies names that start with `__Secure-` or `__Host-`.
+- a library gives its cookies names that start with `__Secure-` or `__Host-`;
+- the server or a script in the page sets a cookie with the attribute `Secure`, which the browser drops at the usual address;
+- a page has a `Content-Security-Policy` with `upgrade-insecure-requests`, in a header or a `<meta>`: at the usual address the browser then
+  asks for its scripts over HTTPS, where nothing answers, and buttons do nothing.
+
+Kovo's own browser gets by without it when the cookie or the policy comes in a header of the server, but not when a script or a `<meta>` in
+the page sets it. The user's browser never does.
 
 ```json
 { "secureAddress": true }
@@ -336,7 +342,9 @@ also enables local-lab targets on the Kovo server (the `KOVO_ALLOW_LOCAL_LAB=1` 
 boots skip that. Do not edit the lab file while a boot is still running. Only one boot of a lab runs at a time:
 `kovo setup` and `kovo lab boot` share it, so running either one again only checks on the boot that is already
 running. Once the lab is healthy and nothing it is made of changed, `kovo lab boot --json` only answers that it is healthy;
-add `--force` to start it again anyway, with every service. A boot also starts each service again that mounts a file you changed
+add `--force` to start it again anyway, with every service. A boot that ended while no command waited for it is held to the same: when the
+app's files changed since, `kovo lab boot --json` starts it again with them. When they changed while the boot ran, its answer says that the
+lab runs the app as it was before, and names the command that starts it with the changes. A failed boot is always told first. A boot also starts each service again that mounts a file you changed
 (`./stand-in.js:/app/stand-in.js:ro`). Data stays in both cases. When files in `.kovo/` changed after setup started (or after the lab last
 booted), `kovo setup` does not boot the lab on its own: finish writing them, then run `kovo lab boot --json`.
 

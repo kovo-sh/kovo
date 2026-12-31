@@ -11,6 +11,7 @@ import type {
   RuntimeResponseHeaderCustody,
   RuntimeWireRequestAttestation,
 } from '../core/ports/kovo-scan-runtime.ts'
+import type { PersonaSessionStamp } from '../core/ports/persona-session-stamp.ts'
 import type { JarLineage } from '../core/ports/kernel-host-ports.ts'
 import type { NamedSecret } from '../redact.ts'
 import type { TurnToolChoice } from '../runtime/llm/provider-wire-capabilities.ts'
@@ -131,6 +132,8 @@ export interface EngineHttpResponse {
   readonly evidenceInvalid?: 'stale_generation'
   /** The broker's doubt that the persona was signed in on the fork that refused it (`responseSessionDoubtOf`). */
   readonly sessionDoubt?: true
+  /** The broker's session stamp (`responsePersonaSessionOf`); absent = the hop was not judged. */
+  readonly personaSession?: PersonaSessionStamp
   readonly stateMutated?: boolean
   readonly crossTenantData?: boolean
   readonly durationMs?: number

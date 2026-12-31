@@ -1065,6 +1065,7 @@ function broker() {
               request: personaRequestOf(spec.method ?? 'GET', spec.body ?? null, ['', MINT]),
               status: spec.status ?? 200,
               heldCookieNames: new Set([...vault.keys(), ...jarCookieNames, ...(spec.held ?? [])]),
+              standing: 'open',
             }
     const wire = projectWireAuthCustody(custody, undefined, RUN, {
       outboundHeaders: { cookie: pairs.map(([n, v]) => `${n}=${v}`).join('; ') },

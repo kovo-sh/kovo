@@ -520,7 +520,8 @@ export const POLICY_CORROBORATED_ASSESSMENTS_DDL = `
 
 /**
  * Lazy columns on `policy_corroborated_assessments`: the exported tier token each row was recorded under, and its advisory
- * CVSS v3.1 grade (all four or none; `ci_exit_policy` stays `0` whatever it says). Nullable and
+ * CVSS v3.1 grade (all four or none; `ci_exit_policy` stays `0` whatever it says), and the defect class verified against its
+ * cited source (`NULL`: none, so the lead's own class stands). Nullable and
  * outside the Drizzle table (`store-facade-schema.ts#ALLOWED_LAZY_RUNTIME_COLUMNS`) so a pre-upgrade store still opens
  * as a `read_only_snapshot`; the repository reads an absent column or a NULL as a row recorded before it was.
  */
@@ -530,6 +531,7 @@ export const POLICY_CORROBORATED_TIER_COLUMNS = Object.freeze([
   ['cvss_score', 'REAL'],
   ['cvss_vector', 'TEXT'],
   ['calibrated_severity', 'TEXT'],
+  ['verified_cited_defect_class', 'TEXT'],
 ] as const)
 
 /**

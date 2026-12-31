@@ -40,6 +40,7 @@ import { joinedHeaderValue } from '../egress/wire-header-value.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import { cookieCodec } from '../auth/auth-credential-codec.ts'
 import type { CookieSlotScope } from './broker-hop-cookies.ts'
+import type { PersonaHopStanding } from './persona-session-window.ts'
 import {
   type PersonaRequest,
   type PersonaStoreHop,
@@ -356,6 +357,7 @@ export type WireAuthJar =
       readonly inRedirectChain: boolean
       /** Every cookie name the persona's vault or the jar held when the hop was sent, whatever its path. */
       readonly heldCookieNames: ReadonlySet<string>
+      readonly standing: PersonaHopStanding
     }
   | { readonly kind: 'visitor' }
   | { readonly kind: 'other' }
@@ -427,6 +429,27 @@ const isAlteredHop = (input: WireAuthCustodyInput): boolean =>
   input.hostCookieSlotSwapped ||
   (input.jar.kind === 'persona_store' && input.jar.credentialsWithheld)
 
+const withoutVault = (a: VaultStampedAtom): VaultStampedAtom =>
+  a.vaultOrigin === 'pre_run_vault' ? { ...a, vaultOrigin: 'in_run_jar' } : a
+
+/**
+ * Whether the vault values of a hop without a renewed session cookie sign nobody in: the session they belong to is over,
+ * or each of them is a cookie the app named nobody by (a theme that outlived the session). One other vault value keeps
+ * them all: it may be the login. A hop the host changed, or one that may end the session itself, is read as sent.
+ */
+function ridesNoLogin(
+  ledger: RenewedCookieLedger,
+  hop: PersonaStoreHop,
+  standing: PersonaHopStanding,
+  atoms: readonly VaultStampedAtom[],
+): boolean {
+  if (hop.altered || standing === 'declared') return false
+  if (standing === 'ended') return true
+  return atoms
+    .filter(a => a.vaultOrigin === 'pre_run_vault')
+    .every(a => a.carrier === 'cookie' && ledger.isNonAuthSteady(hop, a.valueHmac))
+}
+
 /**
  * Stamp the hop's renewed session cookies, then file what the hop carried and what its response minted or ended. Runs
  * once per wire hop, followed redirects included, so a sign-out on an intermediate hop ends the lineage too.
@@ -464,7 +487,10 @@ export function noteRenewedCookies(
     clearedNames: transitions.flatMap(t => (t.kind === 'cleared' ? [t.name] : [])),
     mints: scopedMints(issued, input),
   })
-  if (renewed.size === 0) return { atoms: [...atoms], renewedPersona: null }
+  if (renewed.size === 0) {
+    const isSignedOut = ridesNoLogin(ledger, hop, input.jar.standing, atoms)
+    return { atoms: isSignedOut ? atoms.map(withoutVault) : [...atoms], renewedPersona: null }
+  }
   const links = [...renewed]
   const steady = atoms.filter(a => a.vaultOrigin === 'pre_run_vault').map(a => a.valueHmac)
   const roots = links.map(([, link]) => link.root)

@@ -272,6 +272,8 @@ export class RenewedCookieLedger {
   readonly #everHeld = new Map<string, Set<string>>()
   readonly #unproven = new Map<string, UnprovenRenewal>()
   readonly #companions = new Map<string, CompanionStanding>()
+  /** `[persona, origin, vault value]` of the cookies the app named nobody by. */
+  readonly #nonAuthSteady = new Set<string>()
 
   /**
    * The renewals among `atoms` on `hop`. All or none: a hop that also carries a vault cookie name under a value neither
@@ -458,6 +460,15 @@ export class RenewedCookieLedger {
     this.#companions.set(companionKey(cookies), standing)
   }
 
+  /** The app was asked with these steady vault cookies alone and named nobody: they sign nobody in. */
+  noteNonAuthSteady(store: StoreId, hmacs: readonly WireBindingHmac[]): void {
+    for (const hmac of hmacs) this.#nonAuthSteady.add(this.#steadyKey(store, hmac))
+  }
+
+  isNonAuthSteady(store: StoreId, valueHmac: WireBindingHmac): boolean {
+    return this.#nonAuthSteady.has(this.#steadyKey(store, valueHmac))
+  }
+
   /** The identity read `exchangeId` carried `sent` alone, named the persona and renewed them into `minted`. */
   citeIdentityRead(
     store: StoreId,
@@ -533,6 +544,10 @@ export class RenewedCookieLedger {
   #end(store: StoreId, roots: readonly WireBindingHmac[]): void {
     for (const root of roots) this.#ended.add(this.#endedKey(store, root))
     this.#unproven.delete(storeKey(store))
+  }
+
+  #steadyKey({ personaHandle, origin }: StoreId, hmac: WireBindingHmac): string {
+    return JSON.stringify([personaHandle, origin, hmac])
   }
 
   #endedKey(hop: StoreId, root: WireBindingHmac): string {
