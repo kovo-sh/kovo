@@ -24,38 +24,37 @@ function capList(list, max) {
 
 // --- Redaction ------------------------------------------------------------------------------------
 
-// One sensitive header set (mirrors the host `INLINE_TOKEN_HEADER_RE` names plus the cookie headers in
-// `src/secret-redaction.ts`); it drives both `redactHeaders` and the free-text `HEADER_LINE_RE` below.
-const SENSITIVE_HEADER_NAMES = Object.freeze([
-  'authorization', 'proxy-authorization', 'cookie', 'set-cookie', 'set-cookie2', 'x-api-key', 'api-key', 'apikey', 'x-auth-token',
-  'x-access-token', 'x-refresh-token', 'x-session-token', 'x-session-id', 'x-csrf-token', 'x-xsrf-token',
-  'x-amz-security-token', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature', 'x-goog-credential',
+// Whole secret header and parameter names that `SECRET_FIELD_NAME_RE` does not cover (mirrors the host `SENSITIVE_HTTP_HEADER_RE`
+// and `SECRET_QUERY_PARAM_RE`): the name must match in full, so `key_count`, `primary_key`, `signature_algorithm`,
+// `status_code`, `session_count` and `auth_method` stay readable.
+const SENSITIVE_WHOLE_NAMES = new Set([
+  'set-cookie2', 'www-authenticate', 'proxy-authenticate', 'x-amz-signature', 'x-amz-credential', 'x-goog-signature',
+  'x-goog-credential', 'signature', 'sig', 'key', 'session', 'auth',
 ])
-// Whole secret parameter names (mirrors host `SECRET_QUERY_PARAM_RE`): the name must match in full, so `key_count`,
-// `primary_key`, `signature_algorithm`, `status_code`, `session_count` and `auth_method` stay readable.
-const SECRET_PARAM_NAMES = Object.freeze([
-  'x-amz-signature', 'x-amz-credential', 'x-amz-security-token', 'x-goog-signature', 'x-goog-credential', 'signature',
-  'sig', 'token', 'access_token', 'id_token', 'refresh_token', 'api_key', 'apikey', 'api-key', 'key', 'secret',
-  'client_secret', 'password', 'passwd', 'session', 'sessionid', 'session_id', 'auth',
-])
-const SENSITIVE_WHOLE_NAMES = new Set([...SENSITIVE_HEADER_NAMES, ...SECRET_PARAM_NAMES])
 // Credential-named fields (mirrors host `SECRET_JSON_FIELD_RE`): the whole name must END in a credential noun, so
 // `client_secret` / `new_password` match while `api_key_id` and `primary_key` do not.
 const SECRET_FIELD_NAME_RE =
   /^[a-z0-9_-]{0,48}(?:passw(?:or)?d|secret|token|(?:api|private|access)[_-]?key|session[_-]?id|credentials?|authorization|cookie)$/
+// `X-Webhook-Signing-Key`, `X-Internal-Salt`: the vendor family in the host `SENSITIVE_HTTP_HEADER_RE`.
+const SECRET_HEADER_FAMILY_RE = /^x-(?=[a-z0-9-]*(?:delegation|signing|hmac|webhook|secret|api|service|internal))[a-z0-9-]*(?:key|salt)$/
 
 /** True for header / query / JSON key names that carry credentials or signatures (whole-name match, never segments). */
 export function isSensitiveName(name) {
   const lower = String(name ?? '').trim().toLowerCase()
   if (!lower) return false
-  return SENSITIVE_WHOLE_NAMES.has(lower) || SECRET_FIELD_NAME_RE.test(lower)
+  return SENSITIVE_WHOLE_NAMES.has(lower) || SECRET_FIELD_NAME_RE.test(lower) || SECRET_HEADER_FAMILY_RE.test(lower)
 }
 
-// Header `Name: value` anywhere in text (line start or after a delimiter); the value runs to end of line or a closing delimiter.
-const HEADER_LINE_RE = new RegExp(
-  `((?:^|[\\s(\\[{"',;])(?:${SENSITIVE_HEADER_NAMES.join('|')})\\s*:\\s*)[^\\r\\n"'<>)\\]}]+`,
-  'gim',
-)
+// Any `Name:` in text; `isSensitiveName` decides which of them hold a secret.
+const FIELD_NAME_RE = /(?<![\w.$/-])([A-Za-z][A-Za-z0-9_-]{0,63})\s*:\s*/g
+// The value of a field: a quoted string, or all up to the end of the line or a closing delimiter.
+const FIELD_VALUE_RE = /"[^"\r\n]*"?|'[^'\r\n]*'?|[^\r\n"'<>)\]}]+/y
+// Kept: a value that starts with a placeholder (`[redacted]`, `[persona:…]`), so a second pass is a no-op, and no value at all.
+const KEPT_VALUE_RE = /["']?\[|(?:null|true|false)\b/y
+// These names are also words of a sentence: in "Kovo could not save the key: HTTP 500" a reason follows, not a key.
+const NOUN_NAME_RE = /^(?:key|token|secret|password|session|signature|credentials?)$/i
+// The first word after such a noun; it is masked when it looks like a token.
+const SENTENCE_VALUE_RE = /["']?([A-Za-z0-9._~+/=-]{6,})[^\s"'<>)\]},;]*/y
 const AUTH_SCHEME_RE = /\b((?:Bearer|Basic|Token|Digest)\s+)([A-Za-z0-9._~+/=-]{6,})/gi
 /**
  * Mirrors host `isTokenShaped` in `src/secret-redaction.ts`: a credential has a digit, token punctuation, an inner `.` or
@@ -149,13 +148,46 @@ export function redactPemBlocks(text) {
   return out + text.slice(pos)
 }
 
+/** Does a word, or the end of a quote, stand before it on the line? A log's time, `|` or `[info]` does not make a sentence. */
+function inSentence(text, start) {
+  let before = start - 1
+  while (text[before] === ' ' || text[before] === '\t') before -= 1
+  return before < start - 1 && /[\p{L}_'"`)]/u.test(text[before] ?? '')
+}
+
+/** End of the secret value of `name` that starts at `from`, or `from` when nothing there is to be masked. */
+function secretValueEnd(text, name, start, from) {
+  // The quote that opened `'Name: '` closes it here: the value is empty.
+  if (/["']/.test(text[from] ?? '') && text[start - 1] === text[from]) return from
+  if (stickyEnd(KEPT_VALUE_RE, text, from) > from) return from
+  const sentence = NOUN_NAME_RE.test(name) && inSentence(text, start)
+  const re = sentence ? SENTENCE_VALUE_RE : FIELD_VALUE_RE
+  re.lastIndex = from
+  const found = re.exec(text)
+  if (!found) return from
+  return sentence && !isTokenShaped(found[1]) ? from : re.lastIndex
+}
+
+/** Mask the value of every `Name: value` in text whose name is a secret one. */
+function redactFields(text) {
+  let out = ''
+  let pos = 0
+  for (const field of text.matchAll(FIELD_NAME_RE)) {
+    if (field.index < pos || !isSensitiveName(field[1])) continue
+    const from = field.index + field[0].length
+    const end = secretValueEnd(text, field[1], field.index, from)
+    if (end === from) continue
+    out += `${text.slice(pos, from)}${REDACTED}`
+    pos = end
+  }
+  return out + text.slice(pos)
+}
+
 /** Redact credentials from free text: header lines, auth schemes, JWTs, secret query params / JSON keys, known token shapes. */
 export function redactText(value, { max = MAX_TEXT } = {}) {
   if (value === undefined || value === null) return ''
-  let text = redactPemBlocks(redactSecrets(String(value)))
-    .replace(URL_PASSWORD_RE, (all, lead, password) => (/^\[[^\]]*\]$/.test(password) ? all : `${lead}${REDACTED}`))
-    // Values that already start with a placeholder (`[redacted]`, `[persona:…]`) are kept so a second pass is a no-op.
-    .replace(HEADER_LINE_RE, (all, prefix) => (all.slice(prefix.length).startsWith('[') ? all : `${prefix}${REDACTED}`))
+  let text = redactFields(redactPemBlocks(redactSecrets(String(value)))
+    .replace(URL_PASSWORD_RE, (all, lead, password) => (/^\[[^\]]*\]$/.test(password) ? all : `${lead}${REDACTED}`)))
     .replace(AUTH_SCHEME_RE, (all, scheme, val) => (isTokenShaped(val) ? `${scheme}${REDACTED}` : all))
     .replace(JWT_RE, REDACTED)
     .replace(QUERY_PARAM_RE, (all, sep, name, eq, val) => (isSensitiveName(name) && val && !val.startsWith('[') ? `${sep}${name}${eq}${REDACTED}` : all))

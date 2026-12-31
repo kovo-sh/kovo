@@ -2,7 +2,6 @@
 // The per-operation caches (runtime, socket, published VM port) live here only.
 import { existsSync } from 'node:fs'
 import * as fsp from 'node:fs/promises'
-import { isIP } from 'node:net'
 import { userInfo } from 'node:os'
 import { dirname, isAbsolute, relative } from 'node:path'
 import { composeHiding } from './compose-secrets.mjs'
@@ -31,20 +30,9 @@ import {
 } from './stack-files.mjs'
 import { freeProject, prepareUp, stopOrDown } from './stack-guard.mjs'
 import { isKovoRef } from './stack-owner.mjs'
-import { CliError, parseIntOption, readState, stackConnection } from './util.mjs'
+import { stackBind, stackPort, stackProject } from './stack-settings.mjs'
+import { CliError, readState, stackConnection } from './util.mjs'
 import { IMAGE_TAG_RE, imagesForTag, installSource, serverPin } from './version.mjs'
-
-/**
- * The bind lands verbatim in the compose short-syntax port mapping `"${KOVO_BIND_HOST}:${KOVO_PORT}:8000"`, whose
- * host_ip Compose only accepts as an IP literal. Normalize `localhost` (also healing a saved `kovo-cli.json` bind)
- * and refuse anything else here, before any state write, pin file or image pull.
- */
-function normalizeBindHost(raw) {
-  const bind = String(raw).trim()
-  if (bind.toLowerCase() === 'localhost') return DEFAULT_BIND
-  if (isIP(bind) === 0) throw new CliError(`--bind must be an IP address such as 127.0.0.1 (got "${bind}").`)
-  return bind
-}
 
 /** Resolve stack settings: flag > process env > `<home>/.env` > saved state > default. */
 export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}) {
@@ -52,8 +40,8 @@ export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}
   const state = readState(home)
   const pick = (...vals) => vals.find(v => v !== undefined && v !== null && String(v).trim() !== '')
   const portRaw = pick(flags.port, ctx.env.KOVO_PORT, dotenv.KOVO_PORT, state.port, DEFAULT_PORT)
-  const port = parseIntOption('port', String(portRaw), { min: 1, max: 65535 })
-  const bind = normalizeBindHost(pick(flags.bind, ctx.env.KOVO_BIND_HOST, ctx.env.KOVO_BIND, dotenv.KOVO_BIND_HOST, state.bind, DEFAULT_BIND))
+  const port = stackPort(portRaw)
+  const bind = stackBind(pick(flags.bind, ctx.env.KOVO_BIND_HOST, ctx.env.KOVO_BIND, dotenv.KOVO_BIND_HOST, state.bind, DEFAULT_BIND))
   // `kovo up` always runs the server image this install pins (install.json, else this CLI's release) unless --tag is
   // explicit; `ctx.installSource` is a test seam (production contexts read the CLI's own install.json).
   const pin = serverPin((ctx.installSource ?? installSource)())
@@ -62,8 +50,7 @@ export function resolveStackConfig(ctx, home, flags = {}, { forUp = false } = {}
   const images = imagesForTag(tag)
   const kovoImage = pick(ctx.env.KOVO_IMAGE, images.kovoImage)
   const workerImage = pick(ctx.env.KOVO_WORKER_IMAGE, images.workerImage)
-  const project = String(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
-  if (!/^[a-z0-9][a-z0-9_-]*$/.test(project)) throw new CliError('KOVO_COMPOSE_PROJECT must be a lowercase compose project name.')
+  const project = stackProject(pick(ctx.env.KOVO_COMPOSE_PROJECT, state.project, DEFAULT_PROJECT))
   const scratchVolume = pick(ctx.env.KOVO_WORKER_SCRATCH_VOLUME, dotenv.KOVO_WORKER_SCRATCH_VOLUME, scratchVolumeName(project))
   // Kovo only answers on loopback origins (or KOVO_PUBLIC_ORIGIN): `origin` is the Host/Origin we present.
   return { home, port, bind, tag, pin, kovoImage, workerImage, project, scratchVolume, ...stackConnection({ bind, port }) }
@@ -138,11 +125,12 @@ const vmPublished = new WeakMap()
 /**
  * The engine a stack command drives. On the Kovo VM the dashboard port is also forwarded from host 127.0.0.1 into
  * the guest (idempotent), so `http://127.0.0.1:<port>` works after every VM (re)start, as with a native engine. Not while setup leaves the
- * VM (`ctx.leavesEngine`): Kovo can have that port in the other Docker already, and nobody opens the dashboard in this one.
+ * VM (`ctx.leavesEngine`): Kovo can have that port in the other Docker already, and nobody opens the dashboard in this one. Nor for a
+ * `config` that has only the home, before the port is known (`state-repair.mjs`).
  */
 export async function stackRuntime(ctx, config) {
   const runtime = await engineRuntime(ctx, config)
-  if (runtime.engine !== VM_ENGINE || ctx.leavesEngine !== undefined) return runtime
+  if (runtime.engine !== VM_ENGINE || ctx.leavesEngine !== undefined || config.port === undefined) return runtime
   let published = vmPublished.get(config)
   if (!published) {
     published = runtime.publish({ hostPort: config.port, guestPort: config.port }).then(result => {

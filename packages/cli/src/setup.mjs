@@ -994,9 +994,11 @@ function emitStart(emit, state, step, started) {
       return emitRuntimeIssue(emit, state, step, started.result)
     case 'error': {
       const reason = redactText(started.reason, { max: Number.POSITIVE_INFINITY })
-      return emit('error', reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMANDS[step] }), [
+      // `status`: the start asks the user something first.
+      const { status = 'error' } = started
+      return emit(status, reason, stoppedData(state, { kind: 'run', step, command: STEP_COMMANDS[step] }), [
         ...started.fixes,
-        remediation('Retry starting Kovo', STEP_COMMAND_RESUME),
+        remediation(status === 'error' ? 'Retry starting Kovo' : 'Then go on with setup', STEP_COMMAND_RESUME),
       ])
     }
     default:
