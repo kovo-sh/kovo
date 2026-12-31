@@ -77,6 +77,16 @@ describe('egress dial floors', () => {
   })
 })
 
+test('an abort ends a request whose lookup does not answer', async () => {
+  const policy = { resolveHost: () => new Promise<string[]>(() => {}) }
+  for (const send of [egressFetch, egressFetchStream]) {
+    const over = new AbortController()
+    const sent = send('https://a.example/', { signal: over.signal }, policy)
+    over.abort(new Error('the run is over'))
+    await assert.rejects(sent, /the run is over/, send.name)
+  }
+})
+
 describe('requestPinnedHttp1 loopback', () => {
   let server: Server
   let port = 0

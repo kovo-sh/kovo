@@ -9,6 +9,7 @@ import { TLSSocket } from 'node:tls'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { SseCaptureSummary, WireBodyCapture } from '../../core/http/wire-contracts.ts'
+import { untilAborted } from '../../core/async/until-aborted.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { assertPinnedPeer } from '../transport/broker-contracts.ts'
 import { isIpLiteralHost } from '../../public-suffix.ts'
@@ -383,7 +384,7 @@ export async function dialPinnedFetchStream(
   const ksBound = bindEgressKillSwitchSignal(ks, init.signal, tenantId)
   let validated: { url: URL; hostname: string; addresses: PinnedAddress[] }
   try {
-    validated = await resolveAndValidateHost(urlInput, policy, method)
+    validated = await untilAborted(resolveAndValidateHost(urlInput, policy, method), ksBound.signal)
     ks.assertAllowed(tenantId)
   } catch (err) {
     ksBound.release()

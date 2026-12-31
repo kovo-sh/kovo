@@ -1,6 +1,7 @@
 /** The one seed HTTP primitive + response expectations for the seed-recipe executor (split from `seed-apply.ts`). */
 import type { SeedRecipeDriftStage } from '../../../domain/seed-recipe.ts'
-import { refuseStoppedLab } from '../../boundary/egress/gateway-address.ts'
+import { EgressDeniedError } from '../../boundary/egress/gateway-types.ts'
+import { defaultEgressBoundary } from '../../boundary/egress/spi.ts'
 import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { SeedApplyState } from './seed-apply.ts'
 import { describeSentCarriers, seedDrift } from './seed-apply-drift.ts'
@@ -93,30 +94,15 @@ export function personaHeaders(
   return out
 }
 
-async function readBoundedText(res: Response, req: SeedRequest): Promise<string> {
-  const reader = res.body?.getReader()
-  if (!reader) return ''
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > CAPTURED_WIRE_VAULT_MAX_BYTES) {
-      await reader.cancel()
-      throw seedDrift(
-        req.stage,
-        'RESPONSE_BODY_OVER_CEILING',
-        req.path,
-        `response body exceeded CAPTURED_WIRE_VAULT_MAX_BYTES (${CAPTURED_WIRE_VAULT_MAX_BYTES})`,
-      )
-    }
-    chunks.push(value)
-  }
-  return Buffer.concat(chunks).toString('utf8')
-}
+/** What Node's `fetch` says of itself when the recipe says nothing: apps may ask for it. */
+const FETCH_HEADERS = { accept: '*/*', 'accept-language': '*', 'user-agent': 'node' }
+/** How long Node's `fetch` waits for an answer. Most seed steps are an app's first request, which it may still compile for. */
+const ANSWER_WAIT_MS = 300_000
 
-/** The one seed HTTP primitive: allowlisted origin, manual redirects, bounded body, per-persona cookie jar. */
+/**
+ * The one seed HTTP primitive: allowlisted origin, one lookup whose answer it connects to, manual redirects, bounded body,
+ * per-persona cookie jar.
+ */
 export async function sendSeedRequest(
   state: SeedApplyState,
   req: SeedRequest,
@@ -155,15 +141,24 @@ export async function sendSeedRequest(
   }
   let res: Response
   try {
-    await refuseStoppedLab(url)
-    res = await fetch(url, {
-      method: req.method,
-      headers,
-      body,
-      redirect: 'manual',
-      signal: state.signal,
-    })
+    const wire = new Headers(FETCH_HEADERS)
+    for (const [name, value] of Object.entries(headers)) wire.set(name, value)
+    res = await defaultEgressBoundary.fetch(
+      url,
+      { method: req.method, headers: wire, body, signal: state.signal },
+      {
+        ...{ allowLocalLab: true, allowedOrigins: [url.origin], timeoutMs: ANSWER_WAIT_MS },
+        maxResponseBytes: CAPTURED_WIRE_VAULT_MAX_BYTES,
+      },
+    )
   } catch (err) {
+    if (err instanceof EgressDeniedError && err.code === 'response_too_large')
+      throw seedDrift(
+        req.stage,
+        'RESPONSE_BODY_OVER_CEILING',
+        req.path,
+        `response body exceeded CAPTURED_WIRE_VAULT_MAX_BYTES (${CAPTURED_WIRE_VAULT_MAX_BYTES})`,
+      )
     const cause = err instanceof Error ? err.message : String(err)
     throw seedDrift(
       req.stage,
@@ -180,7 +175,7 @@ export async function sendSeedRequest(
       .map(h => h.toLowerCase())
       .filter(h => h !== 'cookie'),
   }
-  return { status: res.status, headers: resHeaders, text: await readBoundedText(res, req), sent }
+  return { status: res.status, headers: resHeaders, text: await res.text(), sent }
 }
 
 export function expectStatus(

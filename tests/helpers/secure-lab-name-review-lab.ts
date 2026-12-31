@@ -112,10 +112,12 @@ export async function receiver(
 
 const sessionCookie = (domain: string): PersonaCookieRecord => ({
   ...{ name: 'sid', value: `session_of_${domain}`, domain, path: '/' },
-  ...{ secure: true, httpOnly: true, sameSite: 'Lax', issuedSameSite: 'Lax' },
+  // Over plain HTTP a browser takes a `Secure` cookie at these names alone.
+  ...{ secure: domain.endsWith('localhost'), httpOnly: true },
+  ...{ sameSite: 'Lax', issuedSameSite: 'Lax' },
 })
 
-/** A scan's grant for `origins`, whose account `owner` is signed in with one `Secure` cookie on each of `signedInAt`. */
+/** A scan's grant for `origins`, whose account `owner` is signed in with one cookie on each of `signedInAt`. */
 export function grantFor(
   origins: readonly string[],
   { allowLocalLab = true, signedInAt = origins.map(origin => new URL(origin).hostname) } = {},

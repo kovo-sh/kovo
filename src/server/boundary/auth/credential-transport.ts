@@ -267,7 +267,9 @@ export class CredentialTransport {
       if (!isCredentialAddressAdmitted(address, { exactAllowlisted, labOrigin })) {
         throw new PersonaAuthError(
           'ORIGIN_REFUSED',
-          `${label} host ${parsed.hostname} resolves to a private, loopback, or metadata address.`,
+          labOrigin
+            ? `${label} host ${parsed.hostname} resolves to an address that is not one of a lab.`
+            : `${label} host ${parsed.hostname} resolves to a private, loopback, or metadata address.`,
         )
       }
     }

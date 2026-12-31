@@ -1,11 +1,11 @@
 /**
  * A review of a lab's secure address by somebody who did not write it: never this computer. A name that ends in `.localhost`
  * may lead here once the service it names is stopped, and another program may listen on the port. The name service is the
- * test's own and changes its answer between two requests; counted is what arrived at the program on this computer. A test
- * marked `expectFailure` shows a point that does not hold today; it fails by itself once the point holds, and the mark goes then.
+ * test's own and changes its answer between two requests; counted is what arrived at the program on this computer.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import type { IncomingMessage } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
@@ -18,6 +18,7 @@ import { defaultEgressBoundary } from '../src/server/boundary/egress/spi.ts'
 import { awaitOriginRecovery } from '../src/server/boundary/transport/origin-recovery-probe.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { LabRunner } from '../src/server/lab-runner.ts'
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../src/server/run-safety-budgets.ts'
 import type { SeedApplyState } from '../src/server/runtime/lab/seed-apply.ts'
 import { sendSeedRequest } from '../src/server/runtime/lab/seed-apply-http.ts'
 import { fakeLabCopyGate, plainAnswer } from './helpers/fake-lab-copy-gate.ts'
@@ -126,6 +127,30 @@ describe('a scan, a proof and a retest', () => {
   })
 })
 
+test('a name of a lab, of either form, leads to a private address or nowhere; any other name as before', async t => {
+  const names = nameService(t)
+  // The last can be read as the name of one lab or of another.
+  for (const lab of [WEB, 'shop-0123abcd-web', 'shop-0123abcd-89abcdef-web']) {
+    for (const answer of [
+      ...THIS_COMPUTER,
+      ...[['0.0.0.0'], ['::'], ['93.184.216.34'], ['2606:4700::1111'], ['169.254.169.254']],
+      ...[[LAB_ADDRESS, '93.184.216.34']],
+    ]) {
+      names.says(lab, answer)
+      await assert.rejects(defaultResolveHost(lab), NOT_RUNNING, `${lab}: ${answer.join()}`)
+    }
+    for (const answer of [[LAB_ADDRESS], ['10.0.0.9', 'fd12:3456::9'], []]) {
+      names.says(lab, answer)
+      assert.deepEqual(await defaultResolveHost(lab), answer, lab)
+    }
+  }
+  for (const other of ['web', 'shop-web', 'xn--shp-0123abcd-web-9zb', 'web.shop.localhost'])
+    for (const answer of [HERE, ['93.184.216.34'], [LAB_ADDRESS]]) {
+      names.says(other, answer)
+      assert.deepEqual(await defaultResolveHost(other), answer, other)
+    }
+})
+
 /** The production transport of a password, with every lookup as in production. */
 const passwords = () =>
   new CredentialTransport({
@@ -149,21 +174,13 @@ describe('a password', () => {
     assert.deepEqual(app.came, [])
   })
 
-  test(
-    'is sent over plain HTTP to no address of the internet',
-    {
-      expectFailure:
-        'a public address is admitted for every name (src/server/boundary/auth/auth-origin-policy.ts, ' +
-        '`isCredentialAddressAdmitted`), and `defaultResolveHost` refuses loopback answers alone. The old names are the same',
-    },
-    async t => {
-      // What some providers answer for a name nobody has. TEST-NET-3 is not used: it is no public address.
-      nameService(t).says(WEB, ['93.184.216.34'])
-      const origin = `http://${WEB}:3000`
-      const scope = { allowlist: [origin], plaintext: 'local_lab' } as const
-      await assert.rejects(passwords().assertCredentialTarget(origin, scope, 'Login URL'))
-    },
-  )
+  test('is sent over plain HTTP to no address of the internet', async t => {
+    // What some providers answer for a name nobody has. TEST-NET-3 is not used: it is no public address.
+    nameService(t).says(WEB, ['93.184.216.34'])
+    const origin = `http://${WEB}:3000`
+    const scope = { allowlist: [origin], plaintext: 'local_lab' } as const
+    await assert.rejects(passwords().assertCredentialTarget(origin, scope, 'Login URL'))
+  })
 })
 
 /** The state of a seed step of `ann`, who is signed in at `baseOrigin` with a cookie. */
@@ -173,7 +190,8 @@ const seedStateAt = (baseOrigin: string) =>
     ...{ minted: new Map(), captures: new Map(), extCaptures: new Map(), smtpLinks: new Map() },
     jars: new Map([['ann', new Map([['sid', 'session-of-ann']])]]),
     ...{ headerJars: new Map(), origins: new Map(), baseOrigin },
-    ...{ allowedOrigins: new Set([baseOrigin]), signal: AbortSignal.timeout(10_000) },
+    // Nothing answers at the lab's address, so a step lasts until this ends; a program here would be reached at once.
+    ...{ allowedOrigins: new Set([baseOrigin]), signal: AbortSignal.timeout(1_000) },
   }) as unknown as SeedApplyState
 const seedStep = (origin: string) =>
   sendSeedRequest(seedStateAt(origin), {
@@ -182,11 +200,7 @@ const seedStep = (origin: string) =>
     body: { json: { password: 'password-of-ann' } },
   } as Parameters<typeof sendSeedRequest>[1])
 
-const TWO_LOOKUPS =
-  "Kovo's lookup is asked, and then Node's own `fetch` asks again and takes any answer " +
-  '(src/server/boundary/egress/gateway-address.ts, `refuseStoppedLab`)'
-
-describe("the requests that go through Node's own lookup", () => {
+describe('a seed step, the question whether the lab is up again, and a private copy', () => {
   test('are not sent when the name leads here at both lookups', async t => {
     const app = await receiver(t)
     const names = nameService(t)
@@ -203,27 +217,34 @@ describe("the requests that go through Node's own lookup", () => {
     ['the lab stops between the two lookups', [LAB_ADDRESS], HERE],
     ['the answer is 0.0.0.0', ['0.0.0.0'], ['0.0.0.0']],
   ] as const) {
-    test(
-      `a seed step sends no password and no session here: ${what}`,
-      { expectFailure: `${TWO_LOOKUPS}. Caller: src/server/runtime/lab/seed-apply-http.ts` },
-      async t => {
-        const app = await receiver(t)
-        nameService(t).says(WEB, kovo, system)
-        await seedStep(app.at(WEB)).catch(() => undefined)
-        assert.deepEqual(app.came, [])
-      },
-    )
-    test(
-      `a program here is not taken for the lab that is up again: ${what}`,
-      { expectFailure: `${TWO_LOOKUPS}. Caller: boundary/transport/origin-recovery-probe.ts` },
-      async t => {
-        const app = await receiver(t)
-        nameService(t).says(WEB, kovo, system)
-        const { kind } = await awaitOriginRecovery(app.at(WEB), 1_000)
-        assert.deepEqual([kind, app.asked()], ['unrecovered', []])
-      },
-    )
+    test(`a seed step sends no password and no session here: ${what}`, async t => {
+      const app = await receiver(t)
+      nameService(t).says(WEB, kovo, system)
+      await seedStep(app.at(WEB)).catch(() => undefined)
+      assert.deepEqual(app.came, [])
+    })
+    test(`a program here is not taken for the lab that is up again: ${what}`, async t => {
+      const app = await receiver(t)
+      nameService(t).says(WEB, kovo, system)
+      const { kind } = await awaitOriginRecovery(app.at(WEB), 1_000)
+      assert.deepEqual([kind, app.asked()], ['unrecovered', []])
+    })
   }
+
+  test("a seed step arrives as Node's own `fetch` would send it, and takes no body over the ceiling", async t => {
+    const heard: IncomingMessage['headers'][] = []
+    const app = await receiver(t, (req, res) => {
+      heard.push(req.headers)
+      res.end(heard.length === 1 ? 'ok' : Buffer.alloc(CAPTURED_WIRE_VAULT_MAX_BYTES + 1))
+    })
+    const { text, sent } = await seedStep(app.at('127.0.0.1'))
+    assert.deepEqual([text, sent], ['ok', { cookies: ['sid'], headers: ['content-type'] }])
+    const [{ 'user-agent': agent, accept, 'content-type': type } = {}] = heard
+    assert.deepEqual([agent, accept, type], ['node', '*/*', 'application/json'])
+    const [{ cookie, body } = {}] = app.came
+    assert.deepEqual([cookie, body], ['sid=session-of-ann', '{"password":"password-of-ann"}'])
+    await assert.rejects(seedStep(app.at('127.0.0.1')), /RESPONSE_BODY_OVER_CEILING/)
+  })
 
   /** What the run of a private copy asked of the program that answers under the name of the stopped lab. */
   async function askedForCopy(t: TestContext, host: string) {
@@ -243,22 +264,17 @@ describe("the requests that go through Node's own lookup", () => {
     const { port } = new URL(gate.at.origin)
     const at = { kind: 'installed_lab', ...gate.at, origin: `http://${host}:${port}` } as const
     const never = new AbortController().signal
-    const { kind } = await runner
+    const got = await runner
       .forkPortFor('run-a', { ...at, reads: ['/orders?token=of-the-run'] })
       .fork(never, { kind: 'fresh_state' })
     await runner.disposeAttachForks('run-a')
-    return { asked, kind }
+    return { asked, kind: got.kind, why: 'detail' in got ? got.detail : undefined }
   }
-  test(
-    'a private copy is compared with the lab, never with a program here',
-    {
-      expectFailure:
-        "the original is read with Node's `http.request` by its name, and Kovo's lookup is not asked at all " +
-        '(src/server/runtime/lab/lab-fork-adapter-installed.ts, `#readOriginal`; lab-copy-answers.ts, `readAnswer`)',
-    },
-    async t => {
-      const { asked, kind } = await askedForCopy(t, 'web.app-a-0123abcd.localhost')
+  test('a private copy is compared with the lab, never with a program here', async t => {
+    for (const host of ['web.app-a-0123abcd.localhost', 'app-a-0123abcd-web']) {
+      const { asked, kind, why } = await askedForCopy(t, host)
       assert.deepEqual([asked, kind], [[], 'unavailable'])
-    },
-  )
+      assert.match(String(why), NOT_RUNNING)
+    }
+  })
 })

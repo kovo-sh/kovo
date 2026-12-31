@@ -28,6 +28,7 @@ import type {
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { ForkNeed } from '../../core/ports/fork-entropy.ts'
 import { labCopyForkId } from '../../core/ports/universe-dial.ts'
+import { resolveAndValidateHost } from '../../boundary/egress/gateway-address.ts'
 import { closeForwarderBounded } from '../sandbox/container-supervisor-reaper.ts'
 import { differingRead, isComingUp, readAnswers } from './lab-copy-answers.ts'
 import type { AppAddress, AppAnswers } from './lab-copy-answers.ts'
@@ -174,10 +175,13 @@ class FrozenLab {
   }
 
   async #readOriginal(signal: AbortSignal): Promise<AppAnswers> {
-    const { hostname, port, host } = new URL(this.#at.origin)
-    const app = { host: hostname, port: Number(port || 80) }
+    const { origin, reads } = this.#at
+    const policy = { allowLocalLab: true, allowedOrigins: [origin] }
     try {
-      return await readAnswers(app, host, this.#at.reads, signal)
+      const found = await untilAborted(resolveAndValidateHost(origin, policy), signal)
+      const addresses = found.addresses.map(({ address }) => address)
+      const app = { host: found.hostname, addresses, port: Number(found.url.port || 80) }
+      return await readAnswers(app, found.url.host, reads, signal)
     } catch (err) {
       signal.throwIfAborted()
       throw new Error(`The app of the lab gave Kovo no answer (${errDetail(err)}).`, { cause: err })
@@ -312,7 +316,7 @@ class FrozenLab {
     try {
       const { server, port } = await createLabCopyForwarder(reach, signal)
       lifetime.onBeforeTeardown(async () => void (await closeForwarderBounded(server)))
-      const app = { host: '127.0.0.1', port }
+      const app = { host: '127.0.0.1', addresses: ['127.0.0.1'], port }
       const differs = await this.#inTime(signal, bound => this.#differingRead(app, bound))
       if (differs === null) return { kind: 'made', lease: this.#leaseOf(copy, app, lifetime) }
       await lifetime.close()

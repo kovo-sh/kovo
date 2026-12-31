@@ -147,17 +147,38 @@ export function whenCanonicalOrigin(
 
 /**
  * A lab's secure address: `<service>.<app>-<8 hex digits>.localhost`, in lowercase. The browser takes `*.localhost` for a
- * secure origin over plain HTTP, and Docker leads this one to the service's container.
+ * secure origin over plain HTTP, and Docker leads this one to the service's container. `kovo lab boot` makes both parts of
+ * a to z, digits and hyphens; a name of another alphabet, which a URL writes as `xn--…`, is none of its. Exported for the
+ * script that asks it inside a page (`launch.ts`); a caller here asks {@link secureLabAppOf}.
  */
 // @syntactic-regex: wire-grammar RFC 1123 labels of the one host name `kovo lab boot` gives a service
-const LAB_HOST = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.([a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
+export const LAB_HOST =
+  /^(?!xn--)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.((?!xn--)[a-z0-9][a-z0-9-]*-[0-9a-f]{8})\.localhost$/
 
 /**
  * The `<app>-<8 hex digits>` of a lab's secure host name (URL form: lowercase, no trailing dot), or `null` for any other
- * name. The ONE reader of that form: whether a name is a lab's is asked here and nowhere else.
+ * name.
  */
 export function secureLabAppOf(hostname: string): string | null {
   return LAB_HOST.exec(hostname)?.[1] ?? null
+}
+
+const isProjectHash = (part: string): boolean =>
+  part.length === 8 && [...part].every(char => '0123456789abcdef'.includes(char))
+
+/**
+ * The `<app>-<8 hex digits>` of every lab `hostname` (URL form) can name: of its secure name, or of a container's one-label
+ * name, `<app>-<8 hex digits>-<service>`, which may be read in more than one way. Empty: no lab's name. Whether a name is a
+ * lab's is asked in this file and nowhere else.
+ */
+export function labAppsOf(hostname: string): readonly string[] {
+  const secure = secureLabAppOf(hostname)
+  if (secure !== null) return [secure]
+  if (hostname.includes('.') || hostname.startsWith('xn--')) return []
+  const parts = hostname.split('-')
+  return parts.flatMap((part, at) =>
+    at > 0 && at < parts.length - 1 && isProjectHash(part) ? [parts.slice(0, at + 1).join('-')] : [],
+  )
 }
 
 /**

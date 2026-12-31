@@ -34,6 +34,7 @@ import { request as httpsRequest } from 'node:https'
 import type { TLSSocket } from 'node:tls'
 import { globalKillSwitch } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
+import { untilAborted } from '../../core/async/until-aborted.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isLoopbackLiteral, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
@@ -392,7 +393,7 @@ export async function egressFetch(
       // Only the initial hop may use caller-supplied `pinnedAddresses`; redirect hops MUST resolve fresh.
       const { pinnedAddresses: _initialHopPins, ...freshHopPolicy } = policy
       const hopPolicy: EgressPolicy = hop === 0 ? policy : freshHopPolicy
-      const validated = await resolveAndValidateHost(currentUrl, hopPolicy, method)
+      const validated = await untilAborted(resolveAndValidateHost(currentUrl, hopPolicy, method), ksBound.signal)
       ks.assertAllowed(tenantId)
       announcePinnedDial(policy, validated.url, validated.addresses[0]!)
       const response = await dialSinglePinnedHttp1(GATEWAY_HOST, {

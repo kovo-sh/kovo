@@ -9,7 +9,7 @@
  */
 import { isCopyId, isLabName } from '../../../domain/lab-copies.ts'
 import type { CopyId, LabName } from '../../../domain/lab-copies.ts'
-import { secureLabAppOf } from './floor-and-load.ts'
+import { labAppsOf } from './floor-and-load.ts'
 import type { RuntimeForkDial } from './kovo-scan-runtime-http.ts'
 
 export type { EgressUniverse } from '../ids/exchange-universe.ts'
@@ -73,32 +73,19 @@ function loopbackOriginOf(raw: string): LoopbackOrigin | null {
 /** Every lab's compose project starts with this (`LAB_PROJECT_PREFIX`, `packages/cli/src/lab-network.mjs`). */
 const LAB_PREFIX = 'kovo-lab-'
 
-const isProjectHash = (part: string): boolean =>
-  part.length === 8 && [...part].every(char => '0123456789abcdef'.includes(char))
-
 /**
  * The lab `kovo lab boot` started whose app `origin` names, or `null`. Kovo names a container of a lab
  * `<app folder>-<8 hex digits>-<service>`, and its project `kovo-lab-<app folder>-<8 hex digits>` (`labAlias`,
- * `labProjectName`, `packages/cli/src/lab-engine.mjs`). A name that could be read in two ways is no lab. A lab's secure name
- * (`secureLabAppOf`) says the same two parts apart.
+ * `labProjectName`, `packages/cli/src/lab-engine.mjs`); a lab's secure name says the same two parts apart. A name that could
+ * be read in two ways names no one lab.
  */
 export function installedLabOf(origin: string): LabName | null {
   const url = URL.parse(origin)
   if (url === null || url.protocol !== 'http:') return null
-  const app = secureLabAppOf(url.hostname) ?? singleLabelLabAppOf(url.hostname)
-  if (app === null) return null
+  const [app, ...more] = labAppsOf(url.hostname)
+  if (app === undefined || more.length > 0) return null
   const lab = `${LAB_PREFIX}${app}`
   return isLabName(lab) ? lab : null
-}
-
-/** The `<app folder>-<8 hex digits>` of a container's one-label name, or `null`. */
-function singleLabelLabAppOf(hostname: string): string | null {
-  if (hostname.includes('.')) return null
-  const parts = hostname.split('-')
-  const [end, ...more] = parts.flatMap((part, at) =>
-    at > 0 && at < parts.length - 1 && isProjectHash(part) ? [at] : [],
-  )
-  return end === undefined || more.length > 0 ? null : parts.slice(0, end + 1).join('-')
 }
 
 const COPY_FORK_PREFIX = 'kovo-copy-'

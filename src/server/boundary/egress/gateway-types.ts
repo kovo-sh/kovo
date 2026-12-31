@@ -31,7 +31,7 @@ export type EgressDenyCode =
   | 'metadata_blocked'
   | 'private_ip_blocked'
   | 'loopback_blocked'
-  /** A lab's secure name leads to this computer: its service is stopped. */
+  /** A lab's name leads out of the lab, to this computer or anywhere else: its service is stopped. */
   | 'lab_not_running'
   | 'redirect_blocked'
   | 'redirect_limit'

@@ -8,6 +8,7 @@ import { resolveSafetyConfig } from '../../core/config/index.ts'
 import type { ConfigEnv } from '../../core/config/index.ts'
 import {
   isLoopbackLiteral,
+  labAppsOf,
   secureLabAppOf,
   stripBracketsAndZone,
   type CanonicalOrigin,
@@ -103,9 +104,9 @@ export function isMetadataOrLinkLocalAddress(address: string): boolean {
 // ---------------------------------------------------------------------------
 
 /**
- * Kovo's own lookup, asked at every connection. A lab's secure name (`secureLabAppOf`) must lead to the lab's container: for
- * a stopped service Docker passes the name on, and the answer is this computer, where another server would get what is
- * meant for the lab. One loopback address among the answers refuses them all.
+ * Kovo's one lookup, asked at every connection, which then goes to its answer. A lab's name (`labAppsOf`) must lead into the
+ * lab, to a private address of its containers' network: for a stopped service Docker passes the name on, and whatever answers
+ * then, on this computer or elsewhere, would get what is meant for the lab. One other address among the answers refuses them all.
  */
 export async function defaultResolveHost(hostname: string): Promise<string[]> {
   const bare = stripBracketsAndZone(hostname)
@@ -120,21 +121,14 @@ export async function defaultResolveHost(hostname: string): Promise<string[]> {
     return []
   }
   const host = normalizeHostname(bare)
-  if (
-    secureLabAppOf(host) !== null &&
-    addresses.some(address => classifyDetailedAddress(address) === 'loopback')
+  if (labAppsOf(host).length === 0) return addresses
+  const outside = addresses.find(address => classifyDetailedAddress(address) !== 'private')
+  if (outside === undefined) return addresses
+  const where = classifyDetailedAddress(outside) === 'loopback' ? 'this computer' : outside
+  throw new EgressDeniedError(
+    'lab_not_running',
+    `Refused ${host}: the lab is not running (its name leads to ${where}).`,
   )
-    throw new EgressDeniedError(
-      'lab_not_running',
-      `Refused ${host}: the lab is not running (its name leads to this computer).`,
-    )
-  return addresses
-}
-
-/** Before a request of Node's own `fetch`, which looks the name up by itself: refuses as {@link defaultResolveHost} does. */
-export async function refuseStoppedLab(url: URL): Promise<void> {
-  if (secureLabAppOf(normalizeHostname(url.hostname)) !== null)
-    await defaultResolveHost(url.hostname)
 }
 
 function toPinnedAddresses(addresses: readonly (string | PinnedAddress)[]): PinnedAddress[] {

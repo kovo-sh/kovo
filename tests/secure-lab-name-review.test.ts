@@ -1,9 +1,7 @@
 /**
  * A review of a lab's secure address, `http://<service>.<app>-<8 hex digits>.localhost:<port>`, by somebody who did not write
  * it: which names count as one, what a project that is no local lab gets by it, and whether two services of a lab stay two.
- * Counted is what arrived at a server of the test. A test marked `expectFailure` shows a point that does not hold today; it
- * fails by itself once the point holds, and the mark goes then. Where such a name leads: `secure-lab-name-review-this-computer
- * .test.ts`. In a real browser: `tests/ui/secure-lab-name-review-browser.test.ts`.
+ * Counted is what arrived at a server of the test. Where such a name leads: `secure-lab-name-review-this-computer.test.ts`. In a real browser: `tests/ui/secure-lab-name-review-browser.test.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -141,21 +139,13 @@ describe('which names are an address of a lab', () => {
     ['service, in Cyrillic letters that look like `web`', 'wеb.shop-0123abcd.localhost'],
     ['app, written as DNS writes it', 'web.xn--shop-0123abcd.localhost'],
   ] as const)
-    test(
-      `a name in another alphabet is no lab: the ${what}`,
-      {
-        expectFailure:
-          'a label that starts with `xn--` has only letters, digits and hyphens, so LAB_HOST takes it ' +
-          '(src/server/core/ports/floor-and-load.ts, `secureLabAppOf`)',
-      },
-      async t => {
-        const app = await receiver(t)
-        assert.match(new URL(app.at(host)).hostname, /xn--/)
-        await signInWith(app.at(host), 'local_lab')
-        assert.deepEqual(app.came, [], 'the password went to it over plain HTTP')
-        assert.deepEqual(takenForLab(app.at(host)), NOT_A_LAB)
-      },
-    )
+    test(`a name in another alphabet is no lab: the ${what}`, async t => {
+      const app = await receiver(t)
+      assert.match(new URL(app.at(host)).hostname, /xn--/)
+      await signInWith(app.at(host), 'local_lab')
+      assert.deepEqual(app.came, [], 'the password went to it over plain HTTP')
+      assert.deepEqual(takenForLab(app.at(host)), NOT_A_LAB)
+    })
 })
 
 describe('a project that is no local lab', () => {
@@ -284,13 +274,6 @@ describe('two services of one lab on one port', () => {
     const [web, api] = ['http://shop-0123abcd-web:3000', 'http://shop-0123abcd-api:3000']
     assert.throws(() => personaAt(web!, api!), /outside the project scope/)
   })
-  test(
-    'an account of a project on one service cannot be given the origin of the other',
-    {
-      expectFailure:
-        'the two share `shop-0123abcd.localhost`, which the rule for sibling hosts takes for one site; with the old names ' +
-        'the same is refused (src/server/boundary/custody/vault-scope-anchors.ts, `originMatchesScopeAnchors`)',
-    },
-    () => assert.throws(() => personaAt(`http://${WEB}:3000`, `http://${API}:3000`)),
-  )
+  test('an account of a project on one service cannot be given the origin of the other', () =>
+    assert.throws(() => personaAt(`http://${WEB}:3000`, `http://${API}:3000`)))
 })

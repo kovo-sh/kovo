@@ -45,15 +45,16 @@ describe('shared Set-Cookie codec', () => {
     )
   })
 
-  it('degrades a Domain equal to a public-suffix request host to host-only and keeps localhost labs shared', () => {
+  it('degrades a Domain equal to a public-suffix or single-label request host to host-only', () => {
     const suffixHost = cookieCodec.parseSetCookie('sid=v; Domain=co.uk', new URL('https://co.uk/'))
     assert.equal(suffixHost?.hostOnly, true)
-    const lab = cookieCodec.parseSetCookie(
-      'sid=v; Domain=localhost',
-      new URL('http://api.localhost:3000/'),
-    )
-    assert.equal(lab?.hostOnly, false)
-    assert.equal(lab?.domain, 'localhost')
+    for (const host of ['localhost', 'shop-0123abcd-web']) {
+      const own = cookieCodec.parseSetCookie(`sid=v; Domain=${host}`, new URL(`http://${host}:3000/`))
+      assert.deepEqual([own?.hostOnly, own?.domain], [true, host])
+    }
+    // As in Chromium, nobody else may set one for `localhost`.
+    const api = new URL('http://api.localhost:3000/')
+    assert.equal(cookieCodec.parseSetCookie('sid=v; Domain=localhost', api), null)
   })
 
   it('lets Max-Age beat Expires in either order in both jars', () => {

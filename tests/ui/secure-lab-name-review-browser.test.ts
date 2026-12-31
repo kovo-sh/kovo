@@ -3,7 +3,7 @@
  * somebody who did not write it. Chromium says where a cookie of such a name goes, and Kovo's own jar is held against it; a
  * page tries to get past a stopped service; a page that worked at `localhost` still has to. Chromium takes every such name
  * for this computer by itself, so a request that went round Kovo's proxy would arrive at the server of the test, which counts.
- * A test marked `expectFailure` shows a point that does not hold today. Without a browser: `tests/secure-lab-name-review*.ts`.
+ * Without a browser: `tests/secure-lab-name-review*.ts`.
  *
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
@@ -14,6 +14,7 @@ import type { Browser } from 'playwright-core'
 import { startInteractiveLoginCapture } from '../../src/server/boundary/auth/browser-session-auth.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
+  installBrowserContextEgressGuards,
   launchPlaywrightChromium,
 } from '../../src/server/boundary/browser/launch.ts'
 import { defaultResolveHost } from '../../src/server/boundary/egress/gateway-address.ts'
@@ -44,33 +45,35 @@ describe('a cookie of a lab', () => {
   })
   after(() => chromium.close())
 
-  const HOSTS = [WEB, API, OTHER, 'localhost']
+  /** The name of a service's container, which is a lab's address too. */
+  const CONTAINER = 'shop-0123abcd-web'
+  const HOSTS = [WEB, API, OTHER, CONTAINER, 'localhost']
   /** `/set?<line>` answers with that `Set-Cookie` line. */
   const setter = (req: IncomingMessage, res: ServerResponse) => {
     const { pathname, search } = new URL(req.url ?? '/', 'http://app')
     const line = decodeURIComponent(search.slice(1))
     page(res, '<p>Page</p>', pathname === '/set' ? { 'set-cookie': line } : {})
   }
-  const OF_LOCALHOST =
-    'a cookie for `localhost` is kept for every name that ends in it, and Chromium keeps it for no other host ' +
-    '(src/server/boundary/auth/auth-credential-codec.ts, `parseSetCookie`)'
 
-  /** Who sends it, the line, the hosts Chromium sends it back to, and why Kovo's jar does not do the same. */
-  const LINES: readonly (readonly [string, string, readonly string[], string | null])[] = [
-    [WEB, 'k=1', [WEB], null],
-    [WEB, 'k=1; Secure; SameSite=None', [WEB], null],
-    [WEB, '__Host-k=1; Secure; Path=/', [WEB], null],
-    [WEB, '__Host-k=1; Secure; Path=/; Domain=shop-0123abcd.localhost', [], null],
-    [WEB, 'k=1; Domain=shop-0123abcd.localhost', [WEB, API], null],
-    [WEB, 'k=1; Secure; Domain=.Shop-0123ABCD.localhost', [WEB, API], null],
-    [WEB, `k=1; Domain=${WEB}`, [WEB], null],
-    [WEB, `k=1; Domain=${API}`, [], null],
-    [WEB, 'k=1; Domain=other-89abcdef.localhost', [], null],
-    ['localhost', 'k=1; Secure', ['localhost'], null],
-    ['localhost', 'k=1; Domain=shop-0123abcd.localhost', [], null],
-    [WEB, 'k=1; Domain=localhost', [], OF_LOCALHOST],
-    [WEB, 'k=1; Secure; Domain=.localhost', [], OF_LOCALHOST],
-    ['localhost', 'k=1; Domain=localhost', ['localhost'], OF_LOCALHOST],
+  /** Who sends it, the line, and the hosts Chromium sends it back to. */
+  const LINES: readonly (readonly [string, string, readonly string[]])[] = [
+    [WEB, 'k=1', [WEB]],
+    [WEB, 'k=1; Secure; SameSite=None', [WEB]],
+    [WEB, '__Host-k=1; Secure; Path=/', [WEB]],
+    [WEB, '__Host-k=1; Secure; Path=/; Domain=shop-0123abcd.localhost', []],
+    [WEB, 'k=1; Domain=shop-0123abcd.localhost', [WEB, API]],
+    [WEB, 'k=1; Secure; Domain=.Shop-0123ABCD.localhost', [WEB, API]],
+    [WEB, `k=1; Domain=${WEB}`, [WEB]],
+    [WEB, `k=1; Domain=${API}`, []],
+    [WEB, 'k=1; Domain=other-89abcdef.localhost', []],
+    ['localhost', 'k=1; Secure', ['localhost']],
+    ['localhost', 'k=1; Domain=shop-0123abcd.localhost', []],
+    [WEB, 'k=1; Domain=localhost', []],
+    [WEB, 'k=1; Secure; Domain=.localhost', []],
+    ['localhost', 'k=1; Domain=localhost', ['localhost']],
+    [CONTAINER, `k=1; Domain=${CONTAINER}`, [CONTAINER]],
+    [CONTAINER, 'k=1; Domain=localhost', []],
+    ['localhost', `k=1; Domain=${CONTAINER}`, []],
   ]
   type App = Awaited<ReturnType<typeof receiver>>
   /** The hosts that heard the cookie since it was last asked. */
@@ -96,19 +99,15 @@ describe('a cookie of a lab', () => {
     }
   })
 
-  for (const [from, line, to, wrong] of LINES)
-    test(
-      `goes back to the same hosts in Kovo's requests: \`${line}\` from ${from}`,
-      wrong === null ? {} : { expectFailure: wrong },
-      async t => {
-        const app = await receiver(t, setter)
-        const broker = brokerOf(t, async () => HERE)
-        const grant = grantFor(HOSTS.map(app.at))
-        await sendAs(broker, grant, app.at(from), setAt(line))
-        for (const host of HOSTS) await sendAs(broker, grant, app.at(host), '/read')
-        assert.deepEqual(heardAt(app), to)
-      },
-    )
+  for (const [from, line, to] of LINES)
+    test(`goes back to the same hosts in Kovo's requests: \`${line}\` from ${from}`, async t => {
+      const app = await receiver(t, setter)
+      const broker = brokerOf(t, async () => HERE)
+      const grant = grantFor(HOSTS.map(app.at))
+      await sendAs(broker, grant, app.at(from), setAt(line))
+      for (const host of HOSTS) await sendAs(broker, grant, app.at(host), '/read')
+      assert.deepEqual(heardAt(app), to)
+    })
 })
 
 describe('a stopped service, whose name leads here', () => {
@@ -185,6 +184,46 @@ describe('a stopped service, whose name leads here', () => {
   })
 })
 
+test('only a page at the secure address of a lab finds no service worker, each frame by its own address', async t => {
+  const chromium = await launchPlaywrightChromium<Browser>(buildPlaywrightChromiumLaunchOptions())
+  t.after(() => chromium.close())
+  const { port } = await receiver(t, (req, res) => {
+    const { pathname } = new URL(req.url ?? '/', 'http://app')
+    const frames = [
+      ...['localhost', WEB].map(host => `<iframe name="${host}" src="http://${host}/in"></iframe>`),
+      ...[
+        '<iframe name="empty"></iframe>',
+        '<iframe name="written" srcdoc="<p>Page</p>"></iframe>',
+      ],
+    ]
+    page(res, pathname === '/' ? frames.join('') : '<p>Page</p>')
+  })
+  const context = await chromium.newContext({
+    ...{ proxy: { server: `http://127.0.0.1:${port}` }, serviceWorkers: 'block' },
+  })
+  await installBrowserContextEgressGuards(context as never, {
+    ...{ blockedReason: 'none here', allowWebSocket: () => false },
+    wsRelay: { dial: { kind: 'open' } } as never,
+  })
+  const tab = await context.newPage()
+  for (const [host, own] of [
+    ['localhost', true],
+    [WEB, false],
+  ] as const) {
+    await tab.goto(`http://${host}/`)
+    const found = await Promise.all(
+      tab
+        .frames()
+        .map(async frame => [frame.name(), await frame.evaluate("'serviceWorker' in navigator")]),
+    )
+    assert.deepEqual(
+      Object.fromEntries(found),
+      { '': own, localhost: true, [WEB]: false, empty: own, written: own },
+      host,
+    )
+  }
+})
+
 describe('a page that uses its service worker without asking whether there is one', () => {
   /** The form works once the script ran to its end, as it does in a person's own browser. */
   const app = (t: Parameters<typeof receiver>[0]) =>
@@ -199,10 +238,7 @@ describe('a page that uses its service worker without asking whether there is on
           window.ready = true</script>`,
       )
     })
-  const GONE =
-    '`navigator.serviceWorker` is taken from the pages of every address, so the script ends there; before, it was found ' +
-    'and only registered nothing (src/server/boundary/browser/launch.ts, `WEBRTC_GUARD_SCRIPT`)'
-  test('is signed in to at `localhost`, as before', { expectFailure: GONE }, async t => {
+  test('is signed in to at `localhost`, as before', async t => {
     const { at, asked } = await app(t)
     const session = await signInAt(at('localhost'))
     assert.ok(!(session instanceof Error), `${String(session)}; arrived: ${asked().join(', ')}`)
