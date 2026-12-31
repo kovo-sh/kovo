@@ -34,17 +34,12 @@ const AUTH0_ID_TOKEN_LIFETIME_SEC = 36_000
 /** With the slash: Auth0's libraries compare the text of `iss`. */
 export const auth0Issuer = ({ domain }: LabIdpAuth0Config): string => `https://${domain}/`
 
-export const auth0Url = (
-  { domain }: LabIdpAuth0Config,
-  address: keyof typeof AUTH0_PATHS,
-): string => `https://${domain}${AUTH0_PATHS[address]}`
+/** `path`: one of {@link AUTH0_PATHS}. */
+export const auth0Url = ({ domain }: LabIdpAuth0Config, path: string): string =>
+  `https://${domain}${path}`
 
 const digest = (...parts: string[]): string =>
   createHash('sha256').update(parts.join('\0')).digest('hex')
-
-/** Claims that come with a right; every other registered claim is one the tenant's own code adds to each token. */
-const PROFILE_CLAIMS: readonly string[] = ['name', 'nickname', 'picture']
-const EMAIL_CLAIMS: readonly string[] = ['email', 'email_verified']
 
 const settingsOf = ({ accounts }: LabIdpAuth0Config, email: string) => {
   const own = accounts.find(a => a.email === email)
@@ -69,6 +64,7 @@ export function auth0Subject(
   ] as const
   const [nickname = email] = email.split('@')
   // Auth0 gives an account without a picture one of Gravatar's, which falls back to its first two letters.
+  // kovo-cap: render:the picture shows two letters
   const letters = encodeURIComponent(`https://cdn.auth0.com/avatars/${nickname.slice(0, 2)}.png`)
   const avatar = `https://s.gravatar.com/avatar/${digest(email).slice(0, 32)}`
   return {
@@ -89,29 +85,38 @@ export function auth0Subject(
 }
 
 type Claims = Readonly<Record<string, unknown>>
-const pick = (claims: Claims, isKept: (name: string) => boolean): Record<string, unknown> =>
-  Object.fromEntries(Object.entries(claims).filter(([name]) => isKept(name)))
-/** What the tenant's own code adds: its example puts the role claim in the ID token and in the access token. */
-const customClaims = (subject: Claims): Record<string, unknown> =>
-  pick(subject, name => !PROFILE_CLAIMS.includes(name) && !EMAIL_CLAIMS.includes(name))
+
+/**
+ * What the tenant's own code adds to the account's claims: Auth0's example puts the role claim in the ID token and in the
+ * access token.
+ */
+function customClaims(subject: Claims): Claims {
+  const { name: _n, nickname: _k, picture: _p, email: _e, email_verified: _v, ...custom } = subject
+  return custom
+}
 
 /** The account as the rights of `scope` show it. `iat`: Auth0 updates the profile at every sign-in. */
-function shownClaims(subject: Claims, scope: string, iat: number): Record<string, unknown> {
-  const isProfile = hasScope(scope, 'profile')
-  const isEmail = hasScope(scope, 'email')
+function shownClaims(subject: Claims, scope: string, iat: number): Claims {
+  const { name, nickname, picture, email, email_verified } = subject
+  const updated_at = new Date(iat * 1000).toISOString()
   return {
-    ...pick(
-      subject,
-      name =>
-        (isProfile && PROFILE_CLAIMS.includes(name)) || (isEmail && EMAIL_CLAIMS.includes(name)),
-    ),
-    ...(isProfile ? { updated_at: new Date(iat * 1000).toISOString() } : {}),
+    ...(hasScope(scope, 'profile') ? { name, nickname, picture, updated_at } : {}),
+    ...(hasScope(scope, 'email') ? { email, email_verified } : {}),
     ...customClaims(subject),
   }
 }
 
 /** Parameters that would change who signs in or how the request is read, and that the lab's tenant does not have. */
-const NOT_IN_THE_LAB = [
+type AbsentParameter =
+  | 'organization'
+  | 'invitation'
+  | 'request'
+  | 'request_uri'
+  | 'resource'
+  | 'acr_values'
+  | 'authorization_details'
+  | 'dpop_jkt'
+const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
   'organization',
   'invitation',
   'request',
@@ -152,7 +157,7 @@ function checkAuth0Request(
 
 export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
   const { apis, accounts } = provider
-  const userinfo = auth0Url(provider, 'userinfo')
+  const userinfo = auth0Url(provider, AUTH0_PATHS.userinfo)
   const permissionsOf = new Map(
     accounts.map(({ email, permissions }) => [subjectOf(provider, email), permissions]),
   )

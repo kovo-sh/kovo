@@ -178,10 +178,10 @@ function endpointUrls(provider: LabIdpVendorConfig, tenant: string) {
       }
     case 'auth0':
       return {
-        authorization_endpoint: auth0Url(provider, 'authorize'),
-        token_endpoint: auth0Url(provider, 'token'),
-        userinfo_endpoint: auth0Url(provider, 'userinfo'),
-        jwks_uri: auth0Url(provider, 'jwks'),
+        authorization_endpoint: auth0Url(provider, AUTH0_PATHS.authorize),
+        token_endpoint: auth0Url(provider, AUTH0_PATHS.token),
+        userinfo_endpoint: auth0Url(provider, AUTH0_PATHS.userinfo),
+        jwks_uri: auth0Url(provider, AUTH0_PATHS.jwks),
       }
     default:
       return assertNever(provider, 'LabIdpProviderConfig')

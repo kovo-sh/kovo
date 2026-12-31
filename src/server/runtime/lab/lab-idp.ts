@@ -203,9 +203,7 @@ export class LabIdp {
     const isAuth0 = this.#vendors.some(
       ({ config }) => config.kind === 'auth0' && config.domain === host,
     )
-    const line = isAuth0
-      ? auth0Refusal({ method: req.method, path: url.pathname }, answer)
-      : null
+    const line = isAuth0 ? auth0Refusal({ method: req.method, path: url.pathname }, answer) : null
     if (line !== null) this.#log(line)
     return answer
   }

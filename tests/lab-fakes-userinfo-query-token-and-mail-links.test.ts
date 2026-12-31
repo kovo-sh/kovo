@@ -64,6 +64,7 @@ const AT: Record<Provider, Record<'authorize' | 'token' | 'keys' | 'userinfo', s
 function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
   let now = 1_800_000_000_000
   const nowMs = () => now
+  const log = () => undefined
   const client = { clientId: CLIENT_ID, clientSecret: 's3cret', redirectUris: [CALLBACK] }
   const config = labIdpConfigSchema.parse({
     providers: [
