@@ -256,9 +256,14 @@ describe('1. whether the written record was the actor own', () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           ...{ restrictionBasis: basis, requirementBasis: 'executable_production_code' },
           ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
-          ...{ addressedDenials: [], acquittalGrant: { kind: 'unstated' }, citations },
+          ...{
+            addressedDenials: [],
+            acquittalGrant: { kind: 'unstated' },
+            primaryEntity: { kind: 'unstated' },
+            citations,
+          },
         },
-        checks: citations.map(() => ({ kind: 'verified', span })),
+        checks: citations.map(() => ({ kind: 'verified', span, executableText: span.text })),
         spanClaim: { kind: 'consistent' },
       },
     })

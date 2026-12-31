@@ -80,6 +80,8 @@ VIOLATION. EXPLICIT_RESTRICTION_VIOLATED requires production code proving one of
 PRIMARY ENTITY. In (a) to (c) the restriction must bind the entity this operation itself reads or changes, or a sub-resource
 of it that a recorded refusal denied this actor. One on that entity counts wherever production code enforces it. One on the
 choices another model's form or dropdown offers, or on an unrelated child record embedded in the response, does not.
+EXPLICIT_RESTRICTION_VIOLATED under (a) to (c) states that entity as primaryEntity, spelled as the code spells it, and its
+restriction citation includes the executable line that names it.
 ${ROLE_RULES}IMPACT. Each of (a), (b) and (c) also requires impact on the branch this exchange actually executed (the one its method,
 path, query and body select):
 - That branch changes state, or its response exposes records or fields the restriction withholds that are tenant-private

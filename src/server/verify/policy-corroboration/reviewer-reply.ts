@@ -5,6 +5,7 @@
  * (guard: `scripts/static-invariants/tier3-source-evidence-isolation.mts`, `NEUTRAL_HELPERS`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { entityGapOf, entityGapText, type PrimaryEntity } from './primary-entity.ts'
 import type { CitedSpan, SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
 import {
@@ -60,6 +61,8 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   readonly addressedDenials: readonly AddressedDenial[]
   /** Settles an acquittal only under a policy that rests on a grant (`restsOnGrant`). */
   readonly acquittalGrant: AcquittalGrant
+  /** Read only on a conviction under a same-entity basis (`entityGapOf`). */
+  readonly primaryEntity: PrimaryEntity
   readonly label: DefenseAttorneyLabel
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
@@ -73,6 +76,7 @@ export type MalformedReplyReason =
   | 'steelman_not_string'
   | 'addressed_denials_malformed'
   | 'acquittal_grant_malformed'
+  | 'primary_entity_not_a_name'
   | 'label_not_offered'
   | 'missing_fact_not_string'
   | 'citations_not_array'
@@ -251,6 +255,8 @@ export type ConvictionGapReason =
   | 'fact_rejected'
   /** An access-control conviction whose requirement resolved onto no executable source. */
   | 'no_restriction_span'
+  /** A same-entity conviction whose restriction lines never name the entity it states. */
+  | 'entity_unnamed'
   /** The fresh-context check found the argued facts contradicted by the cited lines or the probe. */
   | 'span_claim_mismatch'
   /** It found a claim neither the cited lines nor the probe establish. */
@@ -306,6 +312,8 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
       'span_unverified',
       `${elsewhere.path}: resolved at ${elsewhere.commitSha}, not the pinned ${intakeCommitSha}`,
     )
+  const entityGap = entityGapOf(reply, checks)
+  if (entityGap !== null) return gapOf('entity_unnamed', entityGapText(entityGap))
   const [first, ...rest] = own.verified
   return first === undefined
     ? gapOf('no_citation', 'no verified span')

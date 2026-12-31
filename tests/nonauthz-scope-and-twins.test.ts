@@ -182,14 +182,15 @@ describe('reviewer contract', () => {
   // `system` and the tool, what the check an acquittal cites as its grant decides, and, in all three, that a grant over live
   // authority has to cover its target and any tier it grants, and the privilege an actor raises on its own record, which
   // owning that record does not excuse, and, in the prompts, the create rule a request gets past, and the shared tenant
-  // that is no grant over live authority), not
+  // that is no grant over live authority, and, in `system` and the tool, the entity a conviction under (a) to (c)
+  // states), not
   // re-measured on held-out decoys. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '1d1756bd6e12857dbf05774c243ee3e0331ba156a7f6a7836ddab56fe3255c5f',
-      '49dfd91967c4db57e1ea8bfc8cce2cc669f03f0831e6f1a4038f5eeac40e775b',
+      '0efbf996f6979def3d86b1fbb050fe227772af551d3063247f06d60d95d5b8fe',
+      'e15d44aebb253e474a99ccd875506bf220b20577e83e54d07e33c8c0fdf5b5a2',
       '5b63594a0c6c80bdc88d67354c33cf348d2a79930db56e820e7dec1c80922919',
     ])
   })

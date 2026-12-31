@@ -292,11 +292,12 @@ describe('3. an excluded lead keeps what polluted it', () => {
     assert.equal(decide([sharedOn(A), attempt([], B)]).entry.kind, 'review')
   })
 
-  test('CLEAN: an exclusion with nothing recorded behind it still has no detail', () => {
+  test('an exclusion with no witnessed effect says what its wire leaves unproved', () => {
     const { entry, decision } = decide([servedOnlyCapsule(attempt())])
     assert.equal(entry.kind, 'excluded')
     assert.deepEqual(decision(), {
-      ...{ kind: 'skipped', reason: 'unwitnessed_source_only', detail: null },
+      ...{ kind: 'skipped', reason: 'unwitnessed_source_only' },
+      detail: 'unwitnessed_source_only: 200, and nothing recorded shows the claimed effect',
     })
   })
 })

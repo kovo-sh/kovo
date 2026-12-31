@@ -271,6 +271,26 @@ export function valueConvicts(
 export const basisConvicts = (basis: RestrictionBasis, premise: ConvictionPremise): boolean =>
   valueConvicts('restrictionBasis', basis, premise)
 
+/** Whether a basis rests on a restriction of the very entity the operation reads or changes, so a conviction names it. */
+export function restrictsSameEntity(basis: RestrictionBasis): boolean {
+  switch (basis) {
+    case 'same_entity_read_restricted':
+    case 'same_entity_same_operation_restricted':
+      return true
+    case 'cross_principal_auth_material':
+    case 'self_privilege_elevation':
+    case 'unescaped_stored_sink':
+    case 'explicit_read_grant_or_write_only':
+    case 'narrower_dedicated_surface':
+    case 'other_operation_kind_only':
+    case 'different_entity_only':
+    case 'none':
+      return false
+    default:
+      return assertNever(basis, 'RestrictionBasis')
+  }
+}
+
 /**
  * The `restrictionBasis` values a review under this premise offers: each one a conviction may rest on here, and each one that
  * describes an unrestricted access. One that convicts only under another premise (a write restriction on a read the host
