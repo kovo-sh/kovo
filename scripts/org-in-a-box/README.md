@@ -27,24 +27,25 @@ into a model.
 - The host port is ephemeral (`127.0.0.1::8000`). Volumes, networks, and the scratch volume are all
   project-prefixed.
 - Teardown runs `docker compose -p <project> down -v`. It then reaps only the sibling `kovo-worker` containers that
-  mount *this* project's scratch volume (or carry this run's label), and proves that zero containers, workers,
+  mount _this_ project's scratch volume (or carry this run's label), and proves that zero containers, workers,
   volumes, and networks are left over.
-- `kovo-dogfood` is only *read*, never modified: the runner takes a `docker ps` snapshot before and after, and the
+- `kovo-dogfood` is only _read_, never modified: the runner takes a `docker ps` snapshot before and after, and the
   two must be identical.
 
 ## Topology (`compose.org-in-a-box.yml`)
 
-| service | role |
-|---|---|
-| `docker-proxy` | `tecnativa/docker-socket-proxy:0.3` with the README env (`EXEC=0`, `VOLUMES=0`, `NETWORKS=0`, …), on an `internal: true` bridge |
-| `kovo` | the production image (UID 10001, `cap_drop: ALL`, seccomp profile, `no-new-privileges`, `init`); `DOCKER_HOST=tcp://docker-proxy:2375`, **no `docker.sock`** |
-| `acme-org` | one Node listener for every `*.acme.test` origin (Docker DNS aliases); state is on container loopback `:8081` |
-| `acme-llm` | deterministic OpenAI-compatible gateway with `network_mode: service:kovo` (Kovo only accepts a plain-HTTP model endpoint on `127.0.0.1` with `KOVO_ALLOW_LOCAL_MODEL=1`) |
+| service        | role                                                                                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docker-proxy` | `tecnativa/docker-socket-proxy:0.3` with the README env (`EXEC=0`, `VOLUMES=0`, `NETWORKS=0`, …), on an `internal: true` bridge                                          |
+| `kovo`         | the production image (UID 10001, `cap_drop: ALL`, seccomp profile, `no-new-privileges`, `init`); `DOCKER_HOST=tcp://docker-proxy:2375`, **no `docker.sock`**             |
+| `acme-org`     | one Node listener for every `*.acme.test` origin (Docker DNS aliases); state is on container loopback `:8081`                                                            |
+| `acme-llm`     | deterministic OpenAI-compatible gateway with `network_mode: service:kovo` (Kovo only accepts a plain-HTTP model endpoint on `127.0.0.1` with `KOVO_ALLOW_LOCAL_MODEL=1`) |
 
 The deltas from the README compose file are org-sim env only: `KOVO_ALLOW_LOCAL_LAB=1`, `KOVO_ALLOW_LOCAL_MODEL=1`,
 `KOVO_SKIP_SCAN_REPO_SYNC=1`, short Phase-0/v9 timeouts, and `KOVO_MAX_DURATION_MS`.
 
 Images:
+
 - `kovo:org-sim` is reused when its `org.kovo.orgsim.fingerprint` label matches the source tree, and rebuilt
   otherwise (`--build` forces a rebuild).
 - `kovo-worker:local` is reused when its `kovo.worker.source_hash` label equals `git rev-parse HEAD:worker`, and
@@ -53,17 +54,18 @@ Images:
 
 ## AcmeCloud (`acme-org-server.mjs`, `seed-acme-repos.mjs`)
 
-| origin | behavior |
-|---|---|
-| `portal.acme.test` | Authenticated SPA + API. `POST /api/auth/login` mints a JWT plus an HttpOnly `acme_session` cookie for `user-a` (tenant-a, id 101) and `user-b` (tenant-b, id 202). **Seeded vuln #1 (cross-tenant IDOR):** `GET /api/projects/:id/secret-notes` enforces the session (anonymous gets 401) and checks the project against the *active* tenant from the SPA tenant switcher (`x-acme-tenant`, defaulting to the session tenant), but never checks that the user is a **member** of that tenant. `user-a` gets 403 by default and tenant B's note with `x-acme-tenant: tenant-b`. `/api/directory/tenants` (workspace discovery) discloses project `2002`. Every authenticated `/api/*` response carries a per-session `RateLimit-Limit/Remaining/Reset` budget (600/min, keyed on the session subject, never on a client header). |
-| `upload.acme.test` | Public upload API, **not** in `user-a`'s `originAllowlist`. **Seeded vuln #2 (missing auth):** `GET /api/uploads/internal-export` returns customer records without any authentication. |
-| `edge-wall.acme.test` | An edge-CDN wall: every request gets 401. |
-| `tarpit.acme.test` | Accepts the connection and never replies. It must be quarantined without stalling the run. |
-| `flaky-auth.acme.test` | Its first request gets 503, then it recovers for good. It must not be quarantined. |
-| `api`, `billing`, `docs` `.acme.test` | Clean first-party origins (auth enforced, no marker), used to prove zero false positives. |
-| `auth-vendor.acme.test` | Tagged third-party in Inventory. It must not be selected in Scope Review and must never be probed. |
+| origin                                | behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `portal.acme.test`                    | Authenticated SPA + API. `POST /api/auth/login` mints a JWT plus an HttpOnly `acme_session` cookie for `user-a` (tenant-a, id 101) and `user-b` (tenant-b, id 202). **Seeded vuln #1 (cross-tenant IDOR):** `GET /api/projects/:id/secret-notes` enforces the session (anonymous gets 401) and checks the project against the _active_ tenant from the SPA tenant switcher (`x-acme-tenant`, defaulting to the session tenant), but never checks that the user is a **member** of that tenant. `user-a` gets 403 by default and tenant B's note with `x-acme-tenant: tenant-b`. `/api/directory/tenants` (workspace discovery) discloses project `2002`. Every authenticated `/api/*` response carries a per-session `RateLimit-Limit/Remaining/Reset` budget (600/min, keyed on the session subject, never on a client header). |
+| `upload.acme.test`                    | Public upload API, **not** in `user-a`'s `originAllowlist`. **Seeded vuln #2 (missing auth):** `GET /api/uploads/internal-export` returns customer records without any authentication.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `edge-wall.acme.test`                 | An edge-CDN wall: every request gets 401.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `tarpit.acme.test`                    | Accepts the connection and never replies. It must be quarantined without stalling the run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `flaky-auth.acme.test`                | Its first request gets 503, then it recovers for good. It must not be quarantined.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `api`, `billing`, `docs` `.acme.test` | Clean first-party origins (auth enforced, no marker), used to prove zero false positives.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `auth-vendor.acme.test`               | Tagged third-party in Inventory. It must not be selected in Scope Review and must never be probed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 
 The seeder generates 15 repos under `/data/repos/<projectId>/acme-org/`:
+
 - `aaa-monolith`, with 450 route files (sorted first alphabetically, to catch multi-repo starvation);
 - `portal-web` and `upload-svc`, which contain the vulnerable handlers;
 - 10 clean service repos;
@@ -74,18 +76,18 @@ There's no `.git`, so the scan-start GitHub re-sync never touches them.
 ### Modern-SaaS twins (CC-ORG)
 
 AcmeCloud also serves four synthetic modern-SaaS vulnerability twins. Each one has a **negative-control** sibling
-that differs only in the property under test, so an oracle has to confirm the twin *and* reject its control. They
+that differs only in the property under test, so an oracle has to confirm the twin _and_ reject its control. They
 live on existing origins and are never linked from any page. Their source is only seeded with
 `seed-acme-repos.mjs --modern-saas-twins` (or `seedAcmeRepos(out, { modernSaasTwins: true })`). That leaves the
 default 16-repo seed and the scorecard's finding ground truth unchanged. `MODERN_SAAS_TWINS` in the seeder is the
 single manifest of routes, repos and cited lines.
 
-| twin | vulnerable | negative control |
-|---|---|---|
-| header-presence auth (`api`) | `POST /v1/tools/extract`: 401 with no `Authorization` header, but 200 for **any** non-empty bearer (`requireAuth` only checks that the header is present) | `POST /v1/tools/extract-verified`: 401 for a missing header *and* for an invalid bearer; 200 only for a real signed session |
-| SCA × config × live (`docs`) | `acme-cms`: the lockfile pins in-range `next`/`payload`, `basePath: '/cms'`, and `forgotPassword` + GraphQL are enabled. Live: `POST /cms/api/graphql` and `POST /cms/api/users/forgot-password` return 200 JSON | `acme-cms-patched`: patched pins, `forgotPassword: false`, `graphQL.disable`. Live: `/cms-patched/api/*` and `/cms/api/disabled-feature` return 404 |
-| unbounded signed upload (`upload`) | `POST /generate-upload-url`: no auth; returns a GCS V4 write URL whose `X-Goog-SignedHeaders=host` has no `x-goog-content-length-range` | `POST /generate-bounded-upload-url`: signs `content-length;host;x-goog-content-length-range` with range `0,5242880` |
-| XFF rate limit (`api`) | `GET /v1/health-limit`: the limiter is keyed on the raw `X-Forwarded-For`. `RateLimit-Remaining` goes 19 → 18 → 17, then a fresh spoofed XFF resets it to 19 | `GET /v1/strict-limit`: keyed on the TCP peer only, so a spoofed XFF keeps decrementing |
+| twin                               | vulnerable                                                                                                                                                                                                       | negative control                                                                                                                                    |
+| ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| header-presence auth (`api`)       | `POST /v1/tools/extract`: 401 with no `Authorization` header, but 200 for **any** non-empty bearer (`requireAuth` only checks that the header is present)                                                        | `POST /v1/tools/extract-verified`: 401 for a missing header _and_ for an invalid bearer; 200 only for a real signed session                         |
+| SCA × config × live (`docs`)       | `acme-cms`: the lockfile pins in-range `next`/`payload`, `basePath: '/cms'`, and `forgotPassword` + GraphQL are enabled. Live: `POST /cms/api/graphql` and `POST /cms/api/users/forgot-password` return 200 JSON | `acme-cms-patched`: patched pins, `forgotPassword: false`, `graphQL.disable`. Live: `/cms-patched/api/*` and `/cms/api/disabled-feature` return 404 |
+| unbounded signed upload (`upload`) | `POST /generate-upload-url`: no auth; returns a GCS V4 write URL whose `X-Goog-SignedHeaders=host` has no `x-goog-content-length-range`                                                                          | `POST /generate-bounded-upload-url`: signs `content-length;host;x-goog-content-length-range` with range `0,5242880`                                 |
+| XFF rate limit (`api`)             | `GET /v1/health-limit`: the limiter is keyed on the raw `X-Forwarded-For`. `RateLimit-Remaining` goes 19 → 18 → 17, then a fresh spoofed XFF resets it to 19                                                     | `GET /v1/strict-limit`: keyed on the TCP peer only, so a spoofed XFF keeps decrementing                                                             |
 
 The signed URLs use the real storage provider host (`storage.googleapis.com`), because the kernel's signed-URL parser
 classifies providers by hostname. Those URLs are only minted; nothing ever connects to them.
@@ -96,7 +98,7 @@ using relative assertions. The runner calls it inside the `acme-org` container a
 gate for the twins; it runs in under 1 second.
 
 **Why the IDOR uses an active-tenant header.** For a single-hop access-control finding, the confirmation kernel
-requires a *same-credential* denied control (401/403/404) bound to the terminal target. A route with no ownership
+requires a _same-credential_ denied control (401/403/404) bound to the terminal target. A route with no ownership
 check at all never denies `user-a`, so it can never be kernel-confirmed. The header variant is the same bug class
 (the tenant-membership check is forgotten) and produces a clean differential: `user-a` is denied without the
 header and leaks with it.
@@ -189,11 +191,11 @@ this class, run with `ORG_SIM_MIN_CONFIRMED=2` and make that the default.
 
 ## Files
 
-| file | purpose |
-|---|---|
-| `compose.org-in-a-box.yml` | isolated production-topology stack plus AcmeCloud and the LLM sidecar |
-| `acme-org-server.mjs` | the synthetic org (`--role org`), the deterministic gateway (`--role llm`), and the twin probe (`--role twin-probe`); zero dependencies |
-| `seed-acme-repos.mjs` | the 16-repo seeder (`--out <dir>`, plus `--modern-saas-twins` for the CC-ORG twin sources) |
-| `org-driver.mjs` | the Web-RPC driver and on-disk inspector, streamed over stdin into the `kovo` container (`seroval` + `node:sqlite` from `/app`) |
-| `ui-atlas.mjs` | the Playwright UI atlas, run in a throwaway container from the same image that shares kovo's network namespace, with `/data` read-only |
-| `run-org-in-a-box.sh` | the one-command runner and scorecard |
+| file                       | purpose                                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `compose.org-in-a-box.yml` | isolated production-topology stack plus AcmeCloud and the LLM sidecar                                                                   |
+| `acme-org-server.mjs`      | the synthetic org (`--role org`), the deterministic gateway (`--role llm`), and the twin probe (`--role twin-probe`); zero dependencies |
+| `seed-acme-repos.mjs`      | the 16-repo seeder (`--out <dir>`, plus `--modern-saas-twins` for the CC-ORG twin sources)                                              |
+| `org-driver.mjs`           | the Web-RPC driver and on-disk inspector, streamed over stdin into the `kovo` container (`seroval` + `node:sqlite` from `/app`)         |
+| `ui-atlas.mjs`             | the Playwright UI atlas, run in a throwaway container from the same image that shares kovo's network namespace, with `/data` read-only  |
+| `run-org-in-a-box.sh`      | the one-command runner and scorecard                                                                                                    |
