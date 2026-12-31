@@ -2,17 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   autoLimitPrefill,
-  isOpenRouterBaseUrl,
+  hostChoiceNotes,
+  hostsLeftSentence,
   pickOption,
   type ProfileFormDefaults,
   readAutoLimitFields,
-  readHostLimitFields,
+  readHostChoiceFields,
 } from '../src/components/settings/model-profile-form.ts'
 import {
   DEFAULT_PROVIDER,
+  isOpenRouterEndpoint,
   providerProtocols,
   providerSettings,
   providerSettingsInput,
+  type HostChoices,
 } from '../src/domain.ts'
 import { normalizeModelProfilePricingInput } from '../src/server/runtime/llm/model-settings-pricing.ts'
 import { CONSERVATIVE_FALLBACK_PRICING } from '../src/server/provider-runtime-policy.ts'
@@ -77,21 +80,9 @@ test('model profile form drops the previous model window and prices once the mod
   assert.equal(autoLimitPrefill(newCustom, 'contextWindow', DEFAULT_PROVIDER.model), '')
 })
 
-test('model profile form sends the chosen prompt storage and region, and nothing when they are not shown', () => {
-  const chosen = readHostLimitFields(formOf({ retention: 'allowed', region: 'eu' }))
-  assert.deepEqual(chosen, { retention: 'allowed', region: 'eu' })
-  const wire = providerSettingsInput.parse({
-    ...blankAutoLimitPayload('vendor/model-b'),
-    ...chosen,
-  })
-  assert.deepEqual([wire.retention, wire.region], ['allowed', 'eu'])
-  assert.deepEqual(readHostLimitFields(formOf({})), {})
-  assert.deepEqual(readHostLimitFields(formOf({ retention: 'bogus', region: '' })), {})
-})
-
 test('prompt storage and region are offered for OpenRouter base URLs only', () => {
   for (const url of [DEFAULT_PROVIDER.endpoint, 'https://eu.openrouter.ai/api/v1'])
-    assert.equal(isOpenRouterBaseUrl(url), true, url)
+    assert.equal(isOpenRouterEndpoint(url), true, url)
   for (const url of [
     '',
     'https://',
@@ -100,7 +91,7 @@ test('prompt storage and region are offered for OpenRouter base URLs only', () =
     'https://notopenrouter.ai/v1',
     'https://openrouter.ai.example.test/v1',
   ])
-    assert.equal(isOpenRouterBaseUrl(url), false, url)
+    assert.equal(isOpenRouterEndpoint(url), false, url)
 })
 
 test('model profile form select values narrow to their option tuple', () => {
@@ -168,4 +159,55 @@ test('wire validator keeps explicit prices and the same key rules as providerSet
       .success,
     true,
   )
+})
+
+test('the form sends the two choices about hosts only when it shows them', () => {
+  const form = (entries: Record<string, string>) => {
+    const data = new FormData()
+    for (const [name, value] of Object.entries(entries)) data.set(name, value)
+    return readHostChoiceFields(data)
+  }
+  assert.deepEqual(form({}), {})
+  assert.deepEqual(form({ region: 'any' }), { retention: 'none', region: 'any' })
+  const chosen = form({ region: 'eu', storesPrompts: 'on' })
+  assert.deepEqual(chosen, { retention: 'allowed', region: 'eu' })
+  const wire = providerSettingsInput.parse({
+    ...blankAutoLimitPayload('vendor/model-b'),
+    ...chosen,
+  })
+  assert.deepEqual([wire.retention, wire.region], ['allowed', 'eu'])
+})
+
+test('the table names a choice about hosts only where it differs from the default and counts', () => {
+  const at = DEFAULT_PROVIDER.endpoint
+  const changed = { retention: 'allowed', region: 'us' } as const
+  assert.deepEqual(hostChoiceNotes({ endpoint: at, retention: 'none', region: 'any' }), [])
+  assert.deepEqual(hostChoiceNotes({ endpoint: at, ...changed }), [
+    'Hosts may store prompts',
+    'United States only',
+  ])
+  assert.deepEqual(hostChoiceNotes({ endpoint: 'https://api.example.test/v1', ...changed }), [])
+})
+
+test('the sheet says how many hosts are left and what they cost, and warns when none is', () => {
+  const none = { kind: 'none' } as const
+  const some = { kind: 'some', hosts: 12, input: [0.04, 1.2], output: [0.25, 4.8] } as const
+  const one = { kind: 'some', hosts: 1, input: [0.3, 0.3], output: [1.2, 1.2] } as const
+  const listed: HostChoices = {
+    kind: 'listed',
+    left: { none: { any: some, us: one, eu: none }, allowed: { any: some, us: one, eu: one } },
+  }
+  assert.deepEqual(hostsLeftSentence(listed, 'none', 'any'), {
+    tone: 'plain',
+    text: '12 hosts left · $0.04 to $1.20 in, $0.25 to $4.80 out per 1M tokens',
+  })
+  assert.equal(
+    hostsLeftSentence(listed, 'none', 'us').text,
+    '1 host left · $0.30 in, $1.20 out per 1M tokens',
+  )
+  assert.equal(hostsLeftSentence(listed, 'none', 'eu').tone, 'warn')
+  assert.equal(hostsLeftSentence(listed, 'allowed', 'eu').tone, 'plain')
+  assert.equal(hostsLeftSentence({ kind: 'unknown_model' }, 'none', 'any').tone, 'warn')
+  const unread = hostsLeftSentence({ kind: 'unreadable', why: 'HTTP 500' }, 'none', 'any')
+  assert.match(unread.text, /could not read .* \(HTTP 500\)/)
 })

@@ -5,6 +5,7 @@
  * the client bundle by the TanStack Start compiler.
  */
 import { createServerFn } from '@tanstack/react-start'
+import { getRequestUrl } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import {
   createPersona,
@@ -17,6 +18,7 @@ import {
   modelSaveInput,
   newProject,
   newRun,
+  openRouterSignInTarget,
   payPersonaCheckoutSchema,
   personaLoginConfigSchema,
   personaVerifyRequestSchema,
@@ -76,6 +78,19 @@ export const rotateProviderKey = createServerFn({ method: 'POST' }).validator(pr
 
 export const removeProvider = createServerFn({ method: 'POST' }).validator(providerRemoveInput)
   .handler(({ data }) => modelsRpc.removeProvider(actionContext(), data))
+
+/** Opens an OpenRouter sign-in that comes back to the address this dashboard was opened under. */
+export const startOpenRouterSignIn = createServerFn({ method: 'POST' }).validator(openRouterSignInTarget)
+  .handler(({ data }) => modelsRpc.startOpenRouterSignIn(getRequestUrl().origin, data))
+
+export const openRouterSignInProgress = createServerFn({ method: 'GET' })
+  .validator(z.object({ signInId: id }))
+  .handler(({ data }) => modelsRpc.openRouterSignInProgress(data))
+
+/** How many hosts each choice of prompt storage and region leaves for a model (`profileId`: with that profile's routing). */
+export const openRouterHostChoices = createServerFn({ method: 'GET' })
+  .validator(z.object({ model: shortText, profileId: id.optional() }))
+  .handler(({ data }) => modelsRpc.openRouterHostChoices(actionContext(), data))
 
 export const toggleModelProfile = createServerFn({ method: 'POST' })
   .validator(z.object({ profileId: id, enabled: z.boolean() }))

@@ -18,6 +18,7 @@ import {
 } from '../src/domain.ts'
 import type { UsageEvent } from '../src/server/core/ports/llm-judge.ts'
 import { resolveInMemoryEnvModelProfile } from '../src/server/runtime/llm/env-model-bootstrap.ts'
+import { readOpenRouterHostChoices } from '../src/server/runtime/llm/openrouter-host-choices.ts'
 import {
   inspectModelProfileLoad,
   listModelProfiles,
@@ -391,6 +392,60 @@ describe('prompt storage and region on the wire', () => {
       bodies.map(body => body.provider),
       [{ only: ['sail/fp4/eu'], ...NO_STORAGE }],
     )
+  })
+})
+
+describe('hosts left for a choice of prompt storage and region', () => {
+  const at = (tag: string, provider_name: string, prompt: string, completion: string) => ({
+    tag,
+    provider_name,
+    pricing: { prompt, completion },
+  })
+  const ENDPOINTS = [
+    at('fireworks', 'Fireworks', '0.0000003', '0.0000012'),
+    at('fireworks/us', 'Fireworks', '0.00000045', '0.0000018'),
+    at('fireworks/us/spot', 'Fireworks', '0.0000002', '0.0000009'),
+    at('sail/fp4/us', 'Sail', '0.00000009', '0.0000003'),
+    at('keeper', 'Keeper', '0.00000001', '0.00000002'),
+  ]
+  const STORE_NONE = [
+    ...ENDPOINTS.filter(({ tag }) => tag !== 'keeper').map(e => ({ ...e, model_id: 'v/m' })),
+    { ...ENDPOINTS[4], model_id: 'v/other' },
+  ]
+  const choices = (routing: ProviderRouting | null, listed = 200, model = 'v/m') =>
+    readOpenRouterHostChoices(model, routing, async url => {
+      if (url.endsWith('/api/v1/endpoints/zdr')) return Response.json({ data: STORE_NONE })
+      assert.equal(url, 'https://openrouter.ai/api/v1/models/v/m/endpoints')
+      return Response.json({ data: { endpoints: ENDPOINTS } }, { status: listed })
+    })
+
+  test('counts each host once, over the endpoints a call may reach, with their prices', async () => {
+    const found = await choices(null, 200, 'v/m:nitro')
+    assert.ok(found.kind === 'listed')
+    const { none, allowed } = found.left
+    assert.deepEqual(none.any, { kind: 'some', hosts: 2, input: [0.09, 0.45], output: [0.3, 1.8] })
+    assert.deepEqual(allowed.any, {
+      kind: 'some',
+      hosts: 3,
+      input: [0.01, 0.45],
+      output: [0.02, 1.8],
+    })
+    // A region sends `fireworks/us`, which matches `fireworks/us/spot` too.
+    assert.deepEqual(none.us, { kind: 'some', hosts: 2, input: [0.09, 0.45], output: [0.3, 1.8] })
+    assert.deepEqual([none.eu, allowed.eu], [{ kind: 'none' }, { kind: 'none' }])
+  })
+
+  test("the profile's own routing narrows them, down to nobody", async () => {
+    const found = await choices({ only: ['keeper'] })
+    assert.ok(found.kind === 'listed')
+    assert.deepEqual(found.left.none.any, { kind: 'none' })
+    assert.ok(found.left.allowed.any.kind === 'some')
+    assert.deepEqual(found.left.allowed.us, { kind: 'none' })
+  })
+
+  test('an unknown model and an unreadable list are told apart from nobody', async () => {
+    assert.deepEqual(await choices(null, 404), { kind: 'unknown_model' })
+    assert.deepEqual(await choices(null, 500), { kind: 'unreadable', why: 'HTTP 500' })
   })
 })
 

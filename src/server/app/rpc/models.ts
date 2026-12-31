@@ -1,11 +1,15 @@
 /** RPC handlers for the model-profile failover pool (`src/actions.ts` model server functions). */
 import { and, eq } from 'drizzle-orm'
 import type { z } from 'zod'
+import { isOpenRouterEndpoint, knownProviders } from '../../../domain.ts'
 import type {
+  HostChoices,
   modelSaveInput,
+  OpenRouterSignInTarget,
   providerRemoveInput,
   providerRotateKeyInput,
   providerSaveInput,
+  SignedInKey,
 } from '../../../domain.ts'
 import { failoverPriorities } from '../../../model-pool-presets.ts'
 import {
@@ -16,6 +20,8 @@ import {
   setModelProfileEnabled,
 } from '../../runtime/llm/model-settings.ts'
 import { listModelProviders, removeModelProvider } from '../../runtime/llm/model-providers.ts'
+import { readOpenRouterHostChoices } from '../../runtime/llm/openrouter-host-choices.ts'
+import { createOpenRouterSignIn } from '../../runtime/llm/openrouter-sign-in.ts'
 import {
   rotateProviderKeyCheckingKey,
   saveProviderCheckingKey,
@@ -72,6 +78,42 @@ async function rotateProviderKey(
 
 function removeProvider({ store }: Pick<ActionContext, 'store'>, data: z.output<typeof providerRemoveInput>) {
   return removeModelProvider(data, store())
+}
+
+// --- OpenRouter: sign-in that makes a key, and the hosts left for a model ---
+
+const openRouterSignIn = createOpenRouterSignIn()
+
+/** Saves the key of a sign-in. It only ever goes to a provider at OpenRouter's own address. */
+export async function saveSignedInKey(
+  ctx: ActionContext,
+  target: OpenRouterSignInTarget,
+  key: string,
+): Promise<SignedInKey> {
+  if (target.kind === 'add') {
+    const { name, endpoint } = knownProviders.find(known => isOpenRouterEndpoint(known.endpoint))!
+    const saved = await saveProvider(ctx, { name, endpoint, protocol: target.protocol, key })
+    if (saved.kind !== 'created') throw new Error('The key was not saved as a new provider.')
+    return { providerId: saved.providerId, models: 0, keyCheck: saved.keyCheck }
+  }
+  const { providerId } = target
+  const provider = listProviders(ctx).find(candidate => candidate.id === providerId)
+  if (!provider || !isOpenRouterEndpoint(provider.endpoint))
+    throw new Error('The provider this key was for is no longer an OpenRouter provider.')
+  const { models, keyCheck } = await rotateProviderKey(ctx, { providerId, key })
+  return { providerId, models, keyCheck }
+}
+
+function finishOpenRouterSignIn(ctx: ActionContext, signInId: string, answer: URLSearchParams) {
+  return openRouterSignIn.finish(signInId, answer, (target, key) => saveSignedInKey(ctx, target, key))
+}
+
+function openRouterHostChoices(
+  { store }: Pick<ActionContext, 'store'>,
+  { model, profileId }: { model: string; profileId?: string | undefined },
+): Promise<HostChoices> {
+  const profile = listModelProfiles(store()).find(candidate => candidate.id === profileId)
+  return readOpenRouterHostChoices(model, profile?.providerRouting ?? null)
 }
 
 function toggleModelProfile({ execution }: ActionContext, data: { profileId: string; enabled: boolean }) {
@@ -138,4 +180,8 @@ export const modelsRpc = Object.freeze({
   saveProvider,
   rotateProviderKey,
   removeProvider,
+  startOpenRouterSignIn: openRouterSignIn.start,
+  openRouterSignInProgress: ({ signInId }: { signInId: string }) => openRouterSignIn.progress(signInId),
+  finishOpenRouterSignIn,
+  openRouterHostChoices,
 })

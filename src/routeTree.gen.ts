@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ProjectsProjectIdRouteImport } from './routes/projects.$projectId'
 import { Route as RunsRunIdRouteImport } from './routes/runs.$runId'
+import { Route as OpenrouterReturnSignInIdRouteImport } from './routes/openrouter.return.$signInId'
 import { Route as ApiRunsRunIdEventsRouteImport } from './routes/api.runs.$runId.events'
 import { Route as RunsRunIdWorkersWorkerIdRouteImport } from './routes/runs.$runId.workers.$workerId'
 
@@ -36,6 +37,12 @@ const RunsRunIdRoute = RunsRunIdRouteImport.update({
   path: '/runs/$runId',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OpenrouterReturnSignInIdRoute =
+  OpenrouterReturnSignInIdRouteImport.update({
+    id: '/openrouter/return/$signInId',
+    path: '/openrouter/return/$signInId',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiRunsRunIdEventsRoute = ApiRunsRunIdEventsRouteImport.update({
   id: '/api/runs/$runId/events',
   path: '/api/runs/$runId/events',
@@ -53,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
+  '/openrouter/return/$signInId': typeof OpenrouterReturnSignInIdRoute
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
 }
@@ -61,6 +69,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
+  '/openrouter/return/$signInId': typeof OpenrouterReturnSignInIdRoute
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
 }
@@ -70,6 +79,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/projects/$projectId': typeof ProjectsProjectIdRoute
   '/runs/$runId': typeof RunsRunIdRouteWithChildren
+  '/openrouter/return/$signInId': typeof OpenrouterReturnSignInIdRoute
   '/api/runs/$runId/events': typeof ApiRunsRunIdEventsRoute
   '/runs/$runId/workers/$workerId': typeof RunsRunIdWorkersWorkerIdRoute
 }
@@ -80,6 +90,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/projects/$projectId'
     | '/runs/$runId'
+    | '/openrouter/return/$signInId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
   fileRoutesByTo: FileRoutesByTo
@@ -88,6 +99,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/projects/$projectId'
     | '/runs/$runId'
+    | '/openrouter/return/$signInId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
   id:
@@ -96,6 +108,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/projects/$projectId'
     | '/runs/$runId'
+    | '/openrouter/return/$signInId'
     | '/api/runs/$runId/events'
     | '/runs/$runId/workers/$workerId'
   fileRoutesById: FileRoutesById
@@ -105,6 +118,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   ProjectsProjectIdRoute: typeof ProjectsProjectIdRoute
   RunsRunIdRoute: typeof RunsRunIdRouteWithChildren
+  OpenrouterReturnSignInIdRoute: typeof OpenrouterReturnSignInIdRoute
   ApiRunsRunIdEventsRoute: typeof ApiRunsRunIdEventsRoute
 }
 
@@ -136,6 +150,13 @@ declare module '@tanstack/react-router' {
       path: '/runs/$runId'
       fullPath: '/runs/$runId'
       preLoaderRoute: typeof RunsRunIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/openrouter/return/$signInId': {
+      id: '/openrouter/return/$signInId'
+      path: '/openrouter/return/$signInId'
+      fullPath: '/openrouter/return/$signInId'
+      preLoaderRoute: typeof OpenrouterReturnSignInIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/runs/$runId/events': {
@@ -172,6 +193,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   ProjectsProjectIdRoute: ProjectsProjectIdRoute,
   RunsRunIdRoute: RunsRunIdRouteWithChildren,
+  OpenrouterReturnSignInIdRoute: OpenrouterReturnSignInIdRoute,
   ApiRunsRunIdEventsRoute: ApiRunsRunIdEventsRoute,
 }
 export const routeTree = rootRouteImport

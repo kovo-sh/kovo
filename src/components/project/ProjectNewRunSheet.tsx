@@ -335,7 +335,7 @@ export function ProjectNewRunSheet({
             </DialogHeader>
 
             <DialogBody className="flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-4">
-              {!hasModel && <ModelRequiredCallout />}
+              {!hasModel && <ModelRequiredCallout onKeySaved={quickAddModel.openSheet} />}
               <div className="flex flex-col gap-2">
                 <div
                   className="flex flex-col gap-1.5"

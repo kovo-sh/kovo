@@ -6,6 +6,7 @@
 import {
   type HostRegion,
   isOpenRouterOrigin,
+  OPENROUTER_ORIGIN,
   type ProviderRouting,
   providerRoutingSchema,
 } from '../../../domain.ts'
@@ -18,8 +19,6 @@ import type { AttemptUsageSettlement, ProviderConfig } from './provider-core-opt
 import { redactProviderText } from './provider-stream-scrub.ts'
 import { readFiniteNonNegativeNumber } from './provider-stream-usage.ts'
 import { providerTelemetryLabel, type ProviderUsageTelemetryInput } from './token-telemetry.ts'
-
-const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 
 /** `routing` when it sets at least one preference, else `null` (no routing). */
 function configuredRouting<T extends ProviderRouting>(routing: T | null | undefined): T | null {
@@ -178,17 +177,17 @@ export function noHostLeft(route: CallRoute, status: number): ProviderFailureErr
 }
 
 /** Listed per token. Without the dust of the product: a cap a hair below the listed price would refuse that very provider. */
-const usdPerMtok = (price: unknown): number =>
+export const usdPerMtok = (price: unknown): number =>
   Number(((readFiniteNonNegativeNumber(price) ?? 0) * 1_000_000).toPrecision(12))
 
 /** One upstream of `GET /models/<model>/endpoints`; `tag` is its slug, `provider[/variant][/region][/tier]`. */
-interface ListedEndpoint {
+export interface ListedEndpoint {
   readonly tag?: unknown
   readonly provider_name?: unknown
   readonly pricing?: Record<string, unknown>
 }
 
-const lowerCased = (value: unknown): string | null =>
+export const lowerCased = (value: unknown): string | null =>
   typeof value === 'string' && value !== '' ? value.toLowerCase() : null
 
 /**
@@ -202,20 +201,28 @@ function slugMatches(slug: string, endpoint: ListedEndpoint): boolean {
   return !wanted.includes('/') && lowerCased(endpoint.provider_name) === wanted
 }
 
+/** The endpoints `routing` lets serve a call: `only` first, then `ignore`. One without a tag cannot be ruled out by `only`. */
+export function allowedEndpoints(
+  endpoints: readonly ListedEndpoint[],
+  routing: ProviderRouting | null | undefined,
+): readonly ListedEndpoint[] {
+  const { only = [], ignore = [] } = routing ?? {}
+  return endpoints.filter(endpoint => {
+    const named = (slug: string): boolean => slugMatches(slug, endpoint)
+    const allowed = only.length === 0 || lowerCased(endpoint.tag) === null || only.some(named)
+    return allowed && !ignore.some(named)
+  })
+}
+
 /**
- * The endpoints `routing` lets serve a call: `only` first, then `ignore`. One without a tag cannot be ruled out by `only`.
- * When nothing is left the listing was not understood, so all of them count: a price too high is safe, one too low is not.
+ * The endpoints whose prices count for a call. When `routing` leaves nothing the listing was not understood, so all of
+ * them count: a price too high is safe, one too low is not.
  */
 function routableEndpoints(
   endpoints: readonly ListedEndpoint[],
   routing: ProviderRouting | null | undefined,
 ): readonly ListedEndpoint[] {
-  const { only = [], ignore = [] } = routing ?? {}
-  const left = endpoints.filter(endpoint => {
-    const named = (slug: string): boolean => slugMatches(slug, endpoint)
-    const allowed = only.length === 0 || lowerCased(endpoint.tag) === null || only.some(named)
-    return allowed && !ignore.some(named)
-  })
+  const left = allowedEndpoints(endpoints, routing)
   return left.length > 0 ? left : endpoints
 }
 
@@ -223,7 +230,7 @@ function routableEndpoints(
  * The slugs of the endpoints whose own tag ends in `region` (`x/us`, `x/fp8/eu`) and that the profile's own `only` and
  * `ignore` allow too. An endpoint without a tag is in no known region.
  */
-function hostsInRegion(
+export function hostsInRegion(
   endpoints: readonly ListedEndpoint[],
   region: string,
   routing: ProviderRouting | null | undefined,
