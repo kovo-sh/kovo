@@ -249,8 +249,9 @@ export function selectNode(
       : undefined
   const chosen = place(open ?? capable)
   if (open) rejected.push(...(passed as typeof rejected))
-  const d =
-    held && chosen.reason === 'no_eligible_node' ? { ...chosen, reason: held.reason } : chosen
+  // No other node is a candidate now: the wait is named after the held one, which takes the job once its gate ends.
+  const noOther = chosen.reason === 'no_eligible_node' || chosen.reason === 'nodes_unavailable'
+  const d = held && noOther ? { ...chosen, reason: held.reason } : chosen
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 

@@ -92,7 +92,7 @@ import {
   NEAR_TIE_RATIO,
   SCAN_RUNNING_REASON,
   STANDARD_ADMISSION_RATIO,
-  TRANSIENT_REFUSAL_REASONS,
+  refusalWaitReason,
 } from './pool-headroom-limits.mts'
 import {
   SHARD_FLOOR_SKIP_MIN_HELD_SHARDS,
@@ -636,9 +636,7 @@ export function selectNodeForProfile(
           ? GATE_CORES_RESERVED_REASON
           : rejected.some(r => r.reason === 'insufficient_ram')
             ? 'insufficient_ram'
-            : rejected.some(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
-              ? 'nodes_unavailable'
-              : 'no_eligible_node',
+            : refusalWaitReason(rejected),
       bestHeadroom: null,
       bestNode: null,
       rejected,

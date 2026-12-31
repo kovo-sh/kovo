@@ -55,10 +55,15 @@ export const HEADLESS_GATE_FLOOR = Object.freeze({ ratio: 0.15, cores: 4, ramGb:
 export const SHARD_GATE_MIN_HEADROOM = 0.05
 /** A static check on a `gateDisabled` node that runs a warm-farm scan: the check would skew the scan's timings. */
 export const SCAN_RUNNING_REASON = 'scan_running'
+/** A gate class skips this node for now: quarantined or drained by gate-worker-health.mts until it is healthy again. */
+export const GATE_HOST_UNHEALTHY_REASON = 'gate_host_unhealthy'
+/** This pick gave the node up to a waiting `critical` job (pool-scheduler-priority `yieldToCritical`). */
+export const HELD_FOR_CRITICAL_REASON = 'held_for_critical'
 /**
  * Admission refusals that clear on their own (an SSH probe miss, disk freed by GC, active containers exiting):
  * the refused node may take the job on a later probe. Every other refusal (missing capability, `headless_only`)
- * is permanent for this job. The ONE classifier behind `selectNodeForProfile`'s `nodes_unavailable` wait.
+ * is permanent for this job. A `draining` node is passing: it goes back online, or ends `terminated`, which is not.
+ * The ONE classifier behind the `nodes_unavailable` wait (`refusalWaitReason`).
  */
 export const TRANSIENT_REFUSAL_REASONS: readonly string[] = Object.freeze([
   'offline',
@@ -68,7 +73,37 @@ export const TRANSIENT_REFUSAL_REASONS: readonly string[] = Object.freeze([
   GATE_CORES_RESERVED_REASON,
   NODE_GATE_RUNNING_REASON,
   SCAN_RUNNING_REASON,
+  'not_online:draining',
+  GATE_HOST_UNHEALTHY_REASON,
+  HELD_FOR_CRITICAL_REASON,
 ])
+interface Refusal {
+  readonly node: string
+  readonly reason: string
+}
+/** Why a pick with no candidate left waits: `no_eligible_node` only when no refusal of `rejected` can ever pass. */
+export const refusalWaitReason = (
+  rejected: readonly Refusal[],
+): 'nodes_unavailable' | 'no_eligible_node' =>
+  rejected.some(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
+    ? 'nodes_unavailable'
+    : 'no_eligible_node'
+/**
+ * A pick's decision with the nodes the selection never saw (`withheld`) named among its refusals. "No node can ever
+ * take it" was judged without them, so it is judged again.
+ */
+export function withWithheldNodes(
+  d: PlacementWait & { readonly action: string },
+  withheld: readonly Refusal[],
+): PlacementWait & { readonly action: string } {
+  if (d.action === 'place' || withheld.length === 0) return d
+  const rejected = [...withheld, ...(d.rejected ?? [])]
+  const never = d.action === 'refuse' || d.reason === 'no_eligible_node'
+  const reason = refusalWaitReason(rejected)
+  return never && reason !== 'no_eligible_node'
+    ? { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected }
+    : { ...d, rejected }
+}
 /**
  * Transient capacity waits: callers wait / apply their progress floor instead of failing the job.
  * `nodes_unavailable` (no node scores, but at least one was refused only transiently) carries no `bestNode`,
@@ -88,11 +123,13 @@ export const CAPACITY_WAIT_REASONS: readonly string[] = Object.freeze([
   NODE_GATE_RUNNING_REASON,
   GATE_PRIORITY_REASON,
 ])
-/** The decision fields `offlineEligibleNodes` reads. */
+/** The decision fields a refusal is judged by. */
 interface PlacementWait {
   readonly action?: string
   readonly reason?: string
-  readonly rejected?: readonly { readonly node: string; readonly reason: string }[]
+  readonly bestHeadroom?: number | null
+  readonly bestNode?: string | null
+  readonly rejected?: readonly Refusal[]
 }
 /**
  * The eligible nodes of a `nodes_unavailable` wait in which every one is `offline` (permanently refused nodes are not
