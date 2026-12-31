@@ -31,9 +31,7 @@ import {
   reviewerFactsOf,
   type ReviewerFacts,
 } from '../src/server/verify/policy-corroboration/blindness.ts'
-import {
-  settlesReviewOf,
-} from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
+import { settlesReviewOf } from '../src/server/verify/policy-corroboration/verdict-facts-shared.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-corpus.mts'
 import { ORIGIN } from './helpers/review-lead-premise-fixture.ts'
