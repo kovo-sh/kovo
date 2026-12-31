@@ -27,12 +27,16 @@ function postRunExchangeIds(db: StoreDb, runId: string): readonly string[] {
     .filter(id => typeof id === 'string')
 }
 
-/** Selects the `broker_exchanges` rows the scan of `runId` itself sent: every row of the run but its post-run ones. */
+/**
+ * Selects the `broker_exchanges` rows the scan of `runId` itself sent: every row of the run but its post-run ones and the
+ * identity reads the host sent for its own use (`exchange_kind`).
+ */
 export function scanExchangesOf(db: StoreDb, runId: string): SQL {
   const x = tables.brokerExchanges
   // One JSON parameter, so no id count can reach SQLite's bound-variable limit.
   const postRun = JSON.stringify(postRunExchangeIds(db, runId))
-  return sql`(${x.runId} = ${runId} AND ${x.id} NOT IN (SELECT value FROM json_each(${postRun})))`
+  const own = sql`${x.runId} = ${runId} AND ${x.exchangeKind} IS NULL`
+  return sql`(${own} AND ${x.id} NOT IN (SELECT value FROM json_each(${postRun})))`
 }
 
 /** Scan exchanges of one run grouped by `METHOD origin pathAndQuery` (secret-free: no headers or bodies). */

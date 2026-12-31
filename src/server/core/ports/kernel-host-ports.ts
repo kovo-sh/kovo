@@ -199,6 +199,8 @@ export interface RefusalProof {
   readonly name: string
   readonly valueHmac: WireBindingHmac
   readonly mintedHmac: WireBindingHmac
+  /** The stored exchange of that identity read. Absent: the run stores none, or the record is older than the field. */
+  readonly proofExchangeId?: string
 }
 
 /**

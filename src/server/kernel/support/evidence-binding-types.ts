@@ -92,16 +92,21 @@ const textList = (raw: unknown): readonly string[] | null =>
   Array.isArray(raw) && raw.length > 0 && (raw as readonly unknown[]).every(nonBlank)
     ? Object.freeze([...(raw as readonly string[])])
     : null
-/** Seal the identity proofs of a renewed binding: each names a bound value. Absent: none. Malformed: `null`. */
+/**
+ * Seal the identity proofs of a renewed binding: each names a bound value, and the exchange that proved it when the host
+ * stored one. Absent: none. Malformed: `null`.
+ */
 function sealRefusalProofs(raw: unknown, atomHmacs: readonly string[]) {
   if (raw === undefined) return Object.freeze([])
   return sealAll(raw, p =>
     nonBlank(p.name) &&
     nonBlank(p.mintedHmac) &&
     nonBlank(p.valueHmac) &&
+    (p.proofExchangeId === undefined || nonBlank(p.proofExchangeId)) &&
     atomHmacs.includes(p.valueHmac)
       ? (Object.freeze({
           ...{ name: p.name, valueHmac: p.valueHmac, mintedHmac: p.mintedHmac },
+          ...(p.proofExchangeId === undefined ? {} : { proofExchangeId: p.proofExchangeId }),
         }) as RefusalProof)
       : null,
   )
