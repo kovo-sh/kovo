@@ -93,7 +93,7 @@ async function prove(
     hopSpacing: 'distinct_ms',
   })
   const out = await host.runProofScript({
-    oracle: 'protocol_state',
+    oracle: 'serial_twin_race',
     script: ticketRace(second.origin),
   })
   const dump = JSON.stringify({ out, counters: [...counters] }, null, 1)
