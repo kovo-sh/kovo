@@ -16,7 +16,7 @@ import {
 import { kisPayloadOf } from '../replay/kis-capsule-arms.ts'
 import { kisPlantedCustodyRowsOf } from '../replay/kis-planted-row-codec.ts'
 import { publicServeBearingOf } from '../coding-prove/prove-oracle-routing.ts'
-import { withholdingRefusalOf } from './anonymous-read-corroboration.ts'
+import { isCredentialFree, withholdingRefusalOf } from './anonymous-read-corroboration.ts'
 import { anonBatchWithholdsProbedCalls } from './jsonrpc-batch-anon-withheld.ts'
 import {
   isAnonymousKisFact,
@@ -67,6 +67,28 @@ export function servesAnonymously(f: KisFact): boolean {
 }
 
 /**
+ * Whether the host recorded a credential on the anonymous request `f`: a sealed wire atom (a forged header, a jar cookie
+ * bound to no persona), a credential fingerprint or a credential header. A plane an older capsule never recorded shows
+ * nothing, so a fact without any of them keeps counting as sent without a credential.
+ */
+function carriesWireCredential(snapshot: KernelInputSnapshotV1, f: KisFact): boolean {
+  const { wireAuthCustody: wire, armIdentity: arm } = f
+  return (
+    (wire?.kind === 'projected' && wire.custody.wireCredentialAtoms.length > 0) ||
+    (arm?.kind === 'attested' && arm.atoms.length > 0) ||
+    (f.credentialFingerprint ?? '').trim() !== '' ||
+    (f.requestHeaders !== undefined && !isCredentialFree(snapshot, f))
+  )
+}
+
+/**
+ * {@link servesAnonymously} for a caller nobody signed in and no credential vouched for: the only serve that makes an
+ * object public. An anonymous label on a request that sent a cookie or a token shows what that credential opens.
+ */
+export const servesWithoutCredential = (snapshot: KernelInputSnapshotV1, f: KisFact): boolean =>
+  isAnonymousKisFact(snapshot, f) && servesAnonymously(f) && !carriesWireCredential(snapshot, f)
+
+/**
  * Whether an anonymous 2xx refutes the capsule's claim: an access-control / tenancy one (an object served to anonymous is
  * public there), never one that stands on its own custody (a header contract, browser execution, OOB or protocol state) or
  * IS the anonymous serve (missing authentication). Read off the route rows (`publicServeBearingOf`), for a kernel capsule
@@ -103,10 +125,7 @@ export function objectExposureOf(snapshot: KernelInputSnapshotV1, probe: KisFact
   const refusal = withholdingRefusalOf(snapshot, probe)
   if (refusal !== null) return { kind: 'withheld_elsewhere', refusalId: refusal.exchangeId }
   const isServed = sameOperationFactsOf(snapshot, probe).some(
-    f =>
-      f.path === probe.path &&
-      isAnonymousKisFact(snapshot, f) &&
-      servesProbeAnonymously(snapshot, f, probe),
+    f => f.path === probe.path && servesProbeAnonymously(snapshot, f, probe),
   )
   return { kind: isServed ? 'public' : 'unknown' }
 }
@@ -130,7 +149,7 @@ export function probedObjectServedAnonymously(
 }
 
 /**
- * {@link servesAnonymously} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
+ * {@link servesWithoutCredential} scoped to `probe`'s own calls: an anonymous JSON-RPC batch refused (typed) a call the
  * probe was served, disclosing nothing that names it, never served the probe's object (`anonBatchWithholdsProbedCalls`),
  * nor did an anonymous protocol read served another record of the endpoint ({@link servedAnotherObject}).
  */
@@ -140,7 +159,7 @@ export function servesProbeAnonymously(
   probe: KisFact,
 ): boolean {
   return (
-    servesAnonymously(f) &&
+    servesWithoutCredential(snapshot, f) &&
     !anonBatchWithholdsProbedCalls(f, probe, mintedValuesOf(snapshot)) &&
     !servedAnotherObject(snapshot, f, probe)
   )
