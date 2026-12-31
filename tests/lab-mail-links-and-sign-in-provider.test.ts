@@ -277,6 +277,37 @@ test('an account provider must be one the lab turns on, and the fake never recei
   assert.equal(plan.accounts.length, 2)
 })
 
+test('signIn.oidc.audience and .scopes reach the fake, and only the plain issuer takes them', t => {
+  const read = (signIn: Record<string, unknown>) => {
+    const repo = labRepo(t, { signIn: { ...signIn, accounts: [ADA] } })
+    return { repo, file: labIdpCli.readLabSignIn(repo) }
+  }
+  const served = (api: Record<string, unknown>) => {
+    const { repo, file } = read({ google, oidc: { ...oidc, ...api } })
+    labIdpCli.mintSignInClients(repo, file)
+    const plan = labIdpConfigSchema.parse(labIdpCli.planLabIdp(repo, file, [APP]))
+    const { client: _made, ...own } = plan.providers.find(p => p.kind === 'oidc')!
+    return own
+  }
+  // A lab that sets neither gets the settings it always had: one booted before these existed can still read them.
+  assert.deepEqual(served({}), { kind: 'oidc' })
+  assert.deepEqual(served({ audience: 'client' }), { kind: 'oidc', audience: ['client'] })
+  const both = { audience: ['https://api.app-a.test', 'orders'], scopes: ['orders:read'] }
+  assert.deepEqual(served(both), { kind: 'oidc', ...both })
+  for (const [signIn, reason] of [
+    [{ oidc: { ...oidc, audience: 7 } }, /oidc\.audience must be the audience/],
+    [{ oidc: { ...oidc, audience: ['orders', ''] } }, /oidc\.audience must be the audience/],
+    [{ oidc: { ...oidc, scopes: 'orders:read' } }, /oidc\.scopes must list/],
+    [{ oidc: { ...oidc, scopes: ['orders:read orders:write'] } }, /oidc\.scopes must list/],
+    [{ google: { ...google, audience: 'client' } }, /google has "audience"; only signIn\.oidc/],
+    [{ microsoft: { ...oidc, scopes: ['a'] } }, /microsoft has "scopes"; only signIn\.oidc/],
+  ] as const) {
+    const { file } = read(signIn)
+    assert.equal(file.kind, 'invalid', JSON.stringify(signIn))
+    assert.match(file.reason, reason)
+  }
+})
+
 test('roles on an account that can only use Google are a warning naming the account', t => {
   const warned = (signIn: unknown) =>
     labIdpCli.signInWarnings(labIdpCli.readLabSignIn(labRepo(t, { signIn })))
@@ -316,4 +347,17 @@ test('each tokeninfo check in the boot data names the parameter it tried', async
   assert.equal(new Set(tried).size, tried.length, 'no two checks read the same')
   for (const name of ['id_token', 'access_token'])
     assert.ok(tried.includes(`a forged ${name}: GET https://oauth2.googleapis.com/tokeninfo`))
+  // Each forged token is of the kind the endpoint takes, so only its signature is a reason to refuse it.
+  const asked: Array<{ path: string; headers: Record<string, string> }> = labIdpCli.idpChecks({
+    kind: 'google',
+    client,
+  })
+  const names = (token = '') =>
+    'client_id' in JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString())
+  for (const { path, headers } of asked) {
+    const query = new URLSearchParams(path.split('?')[1])
+    if (headers['authorization']) assert.equal(names(headers['authorization']), true, path)
+    if (query.has('access_token')) assert.equal(names(query.get('access_token')!), true, path)
+    if (query.has('id_token')) assert.equal(names(query.get('id_token')!), false, path)
+  }
 })

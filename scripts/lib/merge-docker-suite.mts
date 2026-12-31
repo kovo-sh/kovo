@@ -55,7 +55,9 @@ import {
 } from './merge-train-manifest-conflict.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import type { RowTool } from './merge-train-regen-registry.mts'
+import { receivedPoolJobId } from './pool-critical-waiter.mts'
 import { withPlacementLane } from './pool-scheduler-priority.mts'
+import { sessionBusSh } from './session-bus-env.mts'
 
 /** Who asks for the suite, and the fleet lane of its pool pick. */
 const LANE_PRIORITY = {
@@ -64,6 +66,9 @@ const LANE_PRIORITY = {
 } as const satisfies Readonly<Record<string, TicketPriority>>
 const isLane = (v: string | undefined): v is keyof typeof LANE_PRIORITY =>
   v !== undefined && Object.hasOwn(LANE_PRIORITY, v)
+
+/** The id of the landing or pre-queue check that runs this suite and others (merge-stream.sh makes it); unset: none. */
+const DOCKER_LANE_JOB_ENV = 'KOVO_DOCKER_LANE_JOB_ID'
 
 const TREE_IMAGE = 'kovo-worker:tree'
 const SOURCE_HASH_LABEL = '{{ index .Config.Labels "kovo.worker.source_hash" }}'
@@ -78,6 +83,9 @@ const WHY_MARK = 'suite failed because: '
 
 /** `$1` the suite, `$2` / `$3` whether it needs KVM / Podman (0 / 1), `$4..` its images. */
 export const RUN_SUITE = [
+  // Podman needs the bus this job runs without; the suite itself, which may start a browser, does not get it.
+  sessionBusSh(),
+  'session_bus_on',
   'worker_image() {',
   '  local want tag',
   `  want="$(bash scripts/worker-source-hash.sh --print-hash)" || return ${INFRA_FAULT_EXIT}`,
@@ -152,10 +160,11 @@ export const RUN_SUITE = [
   '    sleep 0.05',
   '  done',
   '}',
+  'session_bus_off',
   // An inherited node:test context makes `node --test` skip the file and exit 0 (a silent pass).
   `env -u NODE_TEST_CONTEXT KOVO_REQUIRE_DOCKER_TESTS=1 "$mark" timeout --signal=TERM --kill-after=${KILL_AFTER_SEC} "$limit" \\`,
   '  node --test "$suite" >"$log" 2>&1 8>&- &',
-  'pid=$!; began=$SECONDS',
+  'pid=$!; began=$SECONDS; session_bus_on',
   // Ends by itself once the suite has, after a last read of the file.
   'tail --pid="$pid" -s 0.1 -n +1 -f "$log" >&2 8>&- &',
   'shown=$!',
@@ -298,12 +307,13 @@ function main(argv: readonly string[]): number {
       writes: [],
     },
   }
+  const jobId = receivedPoolJobId(process.env[DOCKER_LANE_JOB_ENV])
   const log = (line: string) => void process.stderr.write(`${line}\n`)
   const say = (line: string) => log(`merge-docker-suite: ${test} ${line}`)
   const env = withPlacementLane(process.env, LANE_PRIORITY[lane])
   const route = (line: string) => log(`${line} caller=${lane} suite=${test}`)
   const run = (avoid: string | null): RowToolOutcome => {
-    const out = runRowTool(tool, resolve(root), env, avoid, route)
+    const out = runRowTool(tool, resolve(root), env, avoid, route, jobId)
     if (out.kind === 'failed')
       process.stderr.write(
         `== merge-docker-suite: ${test} printed on ${out.node ?? 'this host'}\n${out.output}\n`,

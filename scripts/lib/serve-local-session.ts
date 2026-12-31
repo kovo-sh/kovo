@@ -37,25 +37,26 @@ export function readOrCreateSessionToken(directory: string): string {
   return value
 }
 
-/**
- * Atomically rotates the long-lived local session token in `<data>/local-session` (mode 0600).
- * Writes a fresh 0600 temp file and renames it into place so the file is never empty or world-readable.
- */
-export function rotateSessionToken(directory: string): string {
+/** Atomically (re)place `<directory>/<filename>` with mode 0600: the file is never empty, half-written or readable by others. */
+export function writeOwnerOnlyFile(directory: string, filename: string, content: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const next = randomBytes(32).toString('hex')
-  const file = join(directory, 'local-session')
-  const tmp = join(directory, `.local-session.${randomBytes(8).toString('hex')}.tmp`)
-  writeFileSync(tmp, next, { flag: 'wx', mode: 0o600 })
+  const tmp = join(directory, `.${filename}.${randomBytes(8).toString('hex')}.tmp`)
+  writeFileSync(tmp, content, { flag: 'wx', mode: 0o600 })
   try {
     chmodSync(tmp, 0o600)
     if ((statSync(tmp).mode & 0o077) !== 0)
-      throw new Error('The local session file must have owner-only permissions.')
-    renameSync(tmp, file)
+      throw new Error(`The ${filename} file must have owner-only permissions.`)
+    renameSync(tmp, join(directory, filename))
   } catch (error) {
     rmSync(tmp, { force: true })
     throw error
   }
+}
+
+/** Atomically rotates the long-lived local session token in `<data>/local-session` (mode 0600). */
+export function rotateSessionToken(directory: string): string {
+  const next = randomBytes(32).toString('hex')
+  writeOwnerOnlyFile(directory, 'local-session', next)
   return next
 }
 
@@ -106,19 +107,7 @@ export function writePinnedOrigin(directory: string, origin: string): void {
   if (parsed.protocol !== 'https:' || parsed.origin !== origin) {
     throw new Error('Pinned origin must be a single HTTPS origin.')
   }
-  mkdirSync(directory, { recursive: true, mode: 0o700 })
-  const file = join(directory, pinnedOriginFilename)
-  const tmp = join(directory, `.${pinnedOriginFilename}.${randomBytes(8).toString('hex')}.tmp`)
-  writeFileSync(tmp, `${parsed.origin}\n`, { flag: 'wx', mode: 0o600 })
-  try {
-    chmodSync(tmp, 0o600)
-    if ((statSync(tmp).mode & 0o077) !== 0)
-      throw new Error('The pinned origin file must have owner-only permissions.')
-    renameSync(tmp, file)
-  } catch (error) {
-    rmSync(tmp, { force: true })
-    throw error
-  }
+  writeOwnerOnlyFile(directory, pinnedOriginFilename, `${parsed.origin}\n`)
 }
 
 /** Who started this server, and so which command gives its owner a sign-in link: the `kovo` CLI, or Docker Compose alone. */

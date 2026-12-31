@@ -19,6 +19,7 @@ import {
   type PersonaAuthStrategyDeps,
 } from './persona-auth-types.ts'
 import { UnprovenSessionHeadersError, unprovenHeadersMessage } from './session-header-settlement.ts'
+import type { SignInEndedWith } from './sign-in-turns.ts'
 
 /** A server takes one code per time step (RFC 6238 §5.2): wait for the next one if this one's was just used. */
 async function nextTotpStep(
@@ -45,6 +46,8 @@ export async function runSignInPair(
   request: CredentialAuthRequest,
   /** The run whose spent-step record both sign-ins' TOTP codes join (`factor-custody.ts`). */
   factorRun: SignInFactorRun,
+  /** Hears of a second sign-in that failed: its error is lost when the session of the first one is enough. */
+  endedWith: SignInEndedWith,
 ): Promise<AuthenticateResult> {
   const outcome = await browserLoginStrategy(deps, request, { kind: 'first' }, factorRun)
   if (outcome.kind === 'signed_in') return outcome.result
@@ -54,6 +57,7 @@ export async function runSignInPair(
   try {
     return (await browserLoginStrategy(deps, request, { kind: 'second', first }, factorRun)).result
   } catch (error) {
+    endedWith(error)
     if (error instanceof KillSwitchTrippedError || signal?.aborted) throw error
     // The second sign-in completed: its verdict on the headers is final.
     if (error instanceof UnprovenSessionHeadersError) throw error

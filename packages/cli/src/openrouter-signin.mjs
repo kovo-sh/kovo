@@ -20,6 +20,7 @@ import {
 import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
 import { loadOffAnswer, resolveConnection } from './rpc.mjs'
+import { isPlace, OPENROUTER_PLACE, OTHER_PROVIDERS } from './model-providers.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
 import { SIGN_IN_STAGES } from './setup-state.mjs'
 import { recordSignInFailure, supersedeSignInFailure } from './signin-failure.mjs'
@@ -160,6 +161,19 @@ export function stopSignInListener(home, port = osProcessPort) {
   forgetKeyLine(home)
 }
 
+/**
+ * Whose key waits: a line above the key says so, which can be read without decrypting it. A file without one has an OpenRouter key.
+ * @param {string} home @returns {import('./model-providers.mjs').ModelPlace}
+ */
+export const pendingKeyPlace = home => splitRecord(pendingKeyRecord(home) ?? '').place
+
+/** @param {string} record */
+function splitRecord(record) {
+  const [provider, region] = record.split('\n', 1)[0].split(' ')
+  const place = { provider, region }
+  return isPlace(place) ? { place, text: record.slice(record.indexOf('\n') + 1) } : { place: OPENROUTER_PLACE, text: record }
+}
+
 /** The key as {@link pendingKeyFile} holds it: on Windows encrypted with DPAPI for the current user. */
 async function protectedText(ctx, text) {
   if (ctx.platform !== 'win32') return text
@@ -170,25 +184,40 @@ async function protectedText(ctx, text) {
     { input: Buffer.from(text, 'utf8').toString('base64') },
   )
   if (result.code !== 0 || !/^[0-9a-f]+$/i.test(result.stdout.trim()))
-    throw new CliError('Could not protect the OpenRouter key.')
+    throw new CliError('Could not protect the model key.')
   return result.stdout.trim()
 }
 
+/** The line above a kept key. @param {import('./model-providers.mjs').ModelPlace} place */
+export const pendingKeyHead = place => (place.provider === 'openrouter' ? '' : `${place.provider} ${place.region}\n`)
+
 /** Keep an accepted key until the server can save it; it replaces an older one. */
-export async function stageModel(ctx, home, { key, source, credit }) {
-  const text = await protectedText(ctx, JSON.stringify({ key, source, credit }))
+export async function stageModel(ctx, home, { key, source, credit, place = OPENROUTER_PLACE }) {
+  const text = `${pendingKeyHead(place)}${await protectedText(ctx, JSON.stringify({ key, source, credit }))}`
   mkdirSync(home, { recursive: true, mode: 0o700 })
   writePrivateFile(pendingKeyFile(home), text)
 }
 
-const UNREADABLE = 'The saved OpenRouter sign-in is unreadable. Run kovo setup --reset to start again.'
+/**
+ * The user wants `place` now: a kept key of another provider is not saved any more, and one of the same provider is for that region.
+ * @param {string} home @param {import('./model-providers.mjs').ModelPlace} place
+ */
+export function movePendingKey(home, place) {
+  const record = pendingKeyRecord(home)
+  if (record === null) return
+  const { place: before, text } = splitRecord(record)
+  if (before.provider !== place.provider) return dropPendingKey(home, record)
+  if (before.region !== place.region) writePrivateFile(pendingKeyFile(home), `${pendingKeyHead(place)}${text}`)
+}
+
+const UNREADABLE = 'The model key that Kovo kept is unreadable. Run kovo setup --reset to start again.'
 
 /** The kept key; on Windows only the same user can decrypt it. */
 export async function readStagedModel(ctx, home) {
-  const kept = readPrivateFile(pendingKeyFile(home))
+  const { place, text: kept } = splitRecord(readPrivateFile(pendingKeyFile(home)))
   if (ctx.platform !== 'win32') {
     try {
-      return JSON.parse(kept)
+      return { ...JSON.parse(kept), place }
     } catch {
       // Without the cause: a JSON error quotes the text, which is the key.
       throw new CliError(UNREADABLE)
@@ -203,12 +232,12 @@ export async function readStagedModel(ctx, home) {
   )
   if (result.code === 0) {
     try {
-      return JSON.parse(Buffer.from(result.stdout.trim(), 'base64').toString('utf8'))
+      return { ...JSON.parse(Buffer.from(result.stdout.trim(), 'base64').toString('utf8')), place }
     } catch {
       throw new CliError(UNREADABLE)
     }
   }
-  throw new CliError('Could not unlock the staged OpenRouter key as this Windows user.')
+  throw new CliError('Could not unlock the kept model key as this Windows user.')
 }
 
 /**
@@ -265,7 +294,7 @@ export async function runSignInListener(ctx, config, pid = process.pid) {
 
 /** Default spawner: this module as a detached, hidden Node process that outlives `kovo setup`. */
 function spawnDetached(ctx, config) {
-  // The listener is the browser path only: the shared spawner drops OPENROUTER_API_KEY.
+  // The listener is the browser path only: the shared spawner drops the variables with a key.
   return startDetachedNode({ entry: fileURLToPath(import.meta.url), payload: config, env: ctx.env })
 }
 
@@ -281,9 +310,9 @@ const REPLACED = 'This is a fresh link: the earlier one has ended.'
 export const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
-    ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later).`
+    ? `${WHY} Click this link, sign in or sign up, and approve Kovo: ${url} (or skip this now and add a key later). ${OTHER_PROVIDERS}`
     : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (sign up there if you ` +
-      `have no account, or skip this now and add a key later). ${WHY}`,
+      `have no account, or skip this now and add a key later). ${WHY} ${OTHER_PROVIDERS}`,
   action: `Sign in to OpenRouter and approve Kovo: ${url} Then run ${WAIT_COMMAND}.`,
   url,
 })
@@ -304,7 +333,7 @@ export async function browserSignIn(ctx, home, options) {
     const steps = remoteKeySteps(ctx)
     return {
       kind: 'remote',
-      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${WHY} ${steps}`,
+      reason: `This looks like a remote (SSH) session, so the browser sign-in cannot finish. ${WHY} ${steps} ${OTHER_PROVIDERS}`,
       action: `${steps} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
       command: keyPromptCommand(ctx),
     }

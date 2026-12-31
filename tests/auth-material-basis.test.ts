@@ -92,7 +92,11 @@ function settledOf({ args, premise = READ_PREMISE, thinWire, spanClaim, owner }:
     outcome: {
       kind: 'replied',
       reply: parse.reply,
-      checks: parse.reply.citations.map(() => ({ kind: 'verified', span })),
+      checks: parse.reply.citations.map(() => ({
+        kind: 'verified',
+        span,
+        executableText: span.text,
+      })),
       spanClaim: spanClaim ?? { kind: 'consistent' },
     },
   })

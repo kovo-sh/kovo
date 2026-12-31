@@ -966,7 +966,7 @@ describe('UI polish foundation — tokens, overlays, shell, sign-in & settings (
         const recommended = sheet.locator('[data-slot=badge]', { hasText: 'Recommended' })
         const recommendedRatio = await recommended.evaluate(el => window.__qa.textContrast(el.querySelector('[data-slot=badge-label]') ?? el))
         assert.ok(recommendedRatio >= 4.5, `${label}: Recommended badge AA (${recommendedRatio.toFixed(2)})`)
-        await sheet.getByText('Paste one key; Kovo pre-fills endpoint, model, and limits.', { exact: false }).waitFor({ state: 'visible' })
+        await sheet.getByText('Paste one key; Kovo pre-fills the rest.', { exact: false }).waitFor({ state: 'visible' })
         await sheet.getByRole('button', { name: /Customize profile name/ }).click()
         const panel = sheet.locator('[data-slot=disclosure-content]').first()
         await panel.waitFor({ state: 'visible' })

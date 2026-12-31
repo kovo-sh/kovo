@@ -1,4 +1,5 @@
-// One-click OpenRouter key for `kovo setup` (step `model_key`).
+// The model key of `kovo setup` (step `model_key`): the one-click OpenRouter sign-in, and for each provider of `model-providers.mjs`
+// the check of a key that was typed, piped or found, and its save.
 //
 // What OpenRouter's "OAuth PKCE" docs allow (openrouter.ai/docs/use-cases/oauth-pkce, read 2026-12-16):
 //   - Auth page: `https://openrouter.ai/auth?callback_url=…&code_challenge=…&code_challenge_method=S256` (+ optional
@@ -10,6 +11,8 @@
 //   - Balance: `GET /api/v1/credits` -> `{ data: { total_credits, total_usage } }` answers only owner/admin keys
 //     (403 otherwise). `GET /api/v1/key` answers any key: `{ data: { limit_remaining, is_free_tier, … } }` (the
 //     per-key cap, never the account balance).
+// DeepInfra, Fireworks and Together have no such sign-in and tell no balance. Each refuses a wrong key with 401 at `GET <address>/models`
+// (measured 2026-12-30), which is all the CLI asks; the server makes the test call when it saves the key.
 //
 // The key is never written to disk here, never put on argv, and never printed: it goes to the running Kovo server through
 // the dashboard's own `saveModel` server function (authenticated `rpc.mjs` path). `openrouter-signin.mjs` keeps it until then.
@@ -17,6 +20,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { AGENT_GOES_ON } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
+import {
+  aKey, isOpenRouter, keyName, modelProfile, OPENROUTER_PLACE, placeArgs, placeRecord, providerAt,
+} from './model-providers.mjs'
 import { outsideRequest } from './outside-request.mjs'
 import { RpcError, RpcServerError, rpcCall } from './rpc.mjs'
 import { userKovoCommand } from './user-command.mjs'
@@ -25,14 +31,7 @@ import { CliError } from './util.mjs'
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 export const OPENROUTER_CREDITS_URL = 'https://openrouter.ai/settings/credits'
 /** Where a key's spending limit is raised. */
-export const OPENROUTER_KEYS_URL = 'https://openrouter.ai/settings/keys'
-/** Mirror of `DEFAULT_PROVIDER` (src/domain/provider.ts); the CLI ships zero-dependency, so it is literal. */
-export const OPENROUTER_DEFAULT_PROFILE = Object.freeze({
-  name: 'OpenRouter DeepSeek V4.1 Flash',
-  endpoint: 'https://openrouter.ai/api/v1',
-  model: 'deepseek/deepseek-v4.1-flash-1017',
-  protocol: 'responses',
-})
+export const OPENROUTER_KEYS_URL = providerAt(OPENROUTER_PLACE).keysUrl
 /** Below this USD balance a scan cannot make progress; ask the user to top up first. */
 export const MIN_CREDIT_USD = 0.5
 /** Lifetime of the background sign-in listener (`openrouter-signin.mjs`). */
@@ -43,10 +42,12 @@ const CALLBACK_PATH = '/callback'
 const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
 
 /**
+ * @typedef {import('./model-providers.mjs').ModelPlace} ModelPlace
  * @typedef {{ title: string, command: string }} Remediation
  * @typedef {'oauth' | 'stdin' | import('./found-model-key.mjs').FoundSource} KeySource
  * @typedef {{ kind: 'ready', source: KeySource, profileId: string, profileName: string, model: string,
- *   credit: CreditStatus }} ConnectReady
+ *   credit: CreditStatus, provider?: ModelPlace['provider'], region?: ModelPlace['region'] }} ConnectReady `provider` and `region`:
+ *   absent for OpenRouter (`placeRecord`)
  * @typedef {'key_input' | 'callback' | 'link_ended' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key
  *   attempt failed; `link_ended`: nobody used the sign-in link in its lifetime
  * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
@@ -82,25 +83,50 @@ const RETRY_OAUTH = 'Run `kovo setup --json` again for a fresh OpenRouter sign-i
   + 'or give Kovo an existing key with `kovo setup --json --key-stdin`.'
 const REJECTED_KEY = 'OpenRouter rejected that key; sign in again or paste a different key.'
 const RETRY_KEY = 'Sign in again with `kovo setup --json`, or give Kovo a different key with `kovo setup --json --key-stdin`.'
+/** What to say of a refused key. @param {ModelPlace} place */
+const rejectedKey = place => (isOpenRouter(place) ? REJECTED_KEY : `${providerAt(place).name} rejected that key; paste a different key.`)
+/** @param {ModelPlace} place */
+const retryKey = place => (isOpenRouter(place) ? RETRY_KEY : `Run \`kovo setup --json\` again and give Kovo a different ${keyName(place)}.`)
 
 /** True when Kovo runs over SSH: a localhost sign-in link or dashboard would land on another computer. */
 export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
 
 /**
- * The one line a remote user types in their own terminal, shaped for their shell (see user-command.mjs).
- * @param {Parameters<typeof userKovoCommand>[0]} ctx
+ * The one line a user types in their own terminal, shaped for their shell (see user-command.mjs).
+ * @param {Parameters<typeof userKovoCommand>[0]} ctx @param {ModelPlace} [place]
  */
-export const keyPromptCommand = ctx => userKovoCommand(ctx, ['setup', '--key-prompt']).command
+export const keyPromptCommand = (ctx, place = OPENROUTER_PLACE) =>
+  userKovoCommand(ctx, ['setup', ...placeArgs(place), '--key-prompt']).command
 
-/** Remote key route: the keys page, the hidden-prompt command on a line of its own, then the OPENROUTER_API_KEY fallback. */
-export const remoteKeySteps = ctx =>
-  `Create a key at ${OPENROUTER_KEYS_URL}, then run this in your own terminal (not through the agent):\n`
-  + `  ${keyPromptCommand(ctx)}\nIt asks for the key without showing it and saves it to Kovo. `
-  + 'Tell the agent when it is done. Fallback: '
-  + (ctx.platform === 'win32'
-    ? 'set an OPENROUTER_API_KEY user environment variable'
-    : 'add export OPENROUTER_API_KEY=<key> to your shell profile')
-  + ', restart the agent from a new shell, and run setup again.'
+/**
+ * The route of a typed key: the keys page, the hidden-prompt command on a line of its own, then the environment variable.
+ * @param {ModelPlace} [place]
+ */
+export function remoteKeySteps(ctx, place = OPENROUTER_PLACE) {
+  const { keysUrl, variables: [variable] } = providerAt(place)
+  return `Create a key at ${keysUrl}, then run this in your own terminal (not through the agent):\n`
+    + `  ${keyPromptCommand(ctx, place)}\nIt asks for the key without showing it and saves it to Kovo. `
+    + 'Tell the agent when it is done. Fallback: '
+    + (ctx.platform === 'win32'
+      ? `set ${isOpenRouter(place) ? 'an' : 'a'} ${variable} user environment variable`
+      : `add export ${variable}=<key> to your shell profile`)
+    + ', restart the agent from a new shell, and run setup again.'
+}
+
+/** Why Kovo asks for the key of a provider without a sign-in, and how the user gives it. @param {ModelPlace} place */
+export function typedKeyRequest(ctx, place) {
+  const { name } = providerAt(place)
+  const steps = remoteKeySteps(ctx, place)
+  return {
+    kind: /** @type {const} */ ('key_line'),
+    reason: `Kovo needs access to an AI model to test your app. ${name} provides it and bills your own ${name} account. ${steps}`,
+    action: steps,
+    command: keyPromptCommand(ctx, place),
+    remote: isRemoteSession(ctx.env),
+  }
+}
+
+/** @typedef {ReturnType<typeof typedKeyRequest>} KeyLine */
 
 /** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
 function needsHuman(stage, reason, action, url = null) {
@@ -229,9 +255,14 @@ export async function exchangeCode(ctx, { code, verifier, apiOrigin }) {
   return { kind: 'key', key, source: 'oauth' }
 }
 
+/** @param {string} url @param {string} key */
+const getWithKey = (ctx, url, key) =>
+  (ctx.request ?? outsideRequest)(url, {
+    method: 'GET', headers: { authorization: `Bearer ${key}`, accept: 'application/json' }, timeoutMs: 15_000,
+  })
+
 async function getJson(ctx, url, key) {
-  const request = ctx.request ?? outsideRequest
-  const res = await request(url, { method: 'GET', headers: { authorization: `Bearer ${key}`, accept: 'application/json' }, timeoutMs: 15_000 })
+  const res = await getWithKey(ctx, url, key)
   let body = null
   try {
     body = JSON.parse(res.text)
@@ -312,7 +343,7 @@ const PROMPT_BYTES = 513
 /**
  * Read one line from a TTY with echo off (raw mode: the terminal shows nothing while the user types or pastes).
  * Bytes collect in one fixed buffer that is zeroed before returning.
- * `maxBytes` sizes that buffer (default: an OpenRouter key); one more byte reads as `too_long`.
+ * `maxBytes` sizes that buffer (default: a model key); one more byte reads as `too_long`.
  * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, prompt: string, maxBytes?: number }} io
  * @returns {Promise<{ kind: 'line', text: string } | { kind: 'too_long' } | { kind: 'cancelled' }>}
  */
@@ -353,12 +384,12 @@ export function readHiddenLine({ input, output, prompt, maxBytes = PROMPT_BYTES 
 
 /**
  * `kovo setup --key-prompt`: ask for the key on the user's own terminal with echo off and validate it with KEY_RE.
- * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown } }} io
+ * @param {{ input: NodeJS.ReadStream, output: { write: (text: string) => unknown }, place?: ModelPlace }} io
  * @returns {Promise<{ kind: 'key', key: string } | { kind: 'no_tty' } | { kind: 'invalid' } | { kind: 'cancelled' }>}
  */
-export async function promptOpenRouterKey({ input, output }) {
+export async function promptOpenRouterKey({ input, output, place = OPENROUTER_PLACE }) {
   if (!input.isTTY || typeof input.setRawMode !== 'function') return { kind: 'no_tty' }
-  const read = await readHiddenLine({ input, output, prompt: 'OpenRouter key: ' })
+  const read = await readHiddenLine({ input, output, prompt: `${keyName(place)}: ` })
   switch (read.kind) {
     case 'cancelled':
       return { kind: 'cancelled' }
@@ -377,16 +408,16 @@ export async function promptOpenRouterKey({ input, output }) {
  * The key of this call: `--key-stdin`, one that was there already (`found-model-key.mjs`), or the browser sign-in.
  * @returns {Promise<KeyResult>}
  */
-export async function obtainOpenRouterKey(ctx, { found, keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
+async function obtainOpenRouterKey(ctx, { place, found, keyStdin, readStdin, publishUrl, timeoutMs, authOrigin, apiOrigin }) {
   if (keyStdin) {
     const key = String(await readStdin()).trim()
     if (!KEY_RE.test(key)) {
-      return needsHuman('key_input', `${REJECTED_KEY} (stdin had no 8-512 character key.)`, RETRY_KEY)
+      return needsHuman('key_input', `${rejectedKey(place)} (stdin had no 8-512 character key.)`, retryKey(place))
     }
     return { kind: 'key', key, source: 'stdin', answer: NO_PAGE }
   }
   if (found !== undefined) {
-    if (!KEY_RE.test(found.key)) return needsHuman('key_input', 'That is not an OpenRouter key.', RETRY_KEY)
+    if (!KEY_RE.test(found.key)) return needsHuman('key_input', `That is not ${aKey(place)}.`, retryKey(place))
     return { kind: 'key', key: found.key, source: found.source, answer: NO_PAGE }
   }
   // Only the background listener has a place for the link; every other caller brings a key.
@@ -403,16 +434,18 @@ export async function obtainOpenRouterKey(ctx, { found, keyStdin, readStdin, pub
  * Acquire and validate a key before the local server is available.
  * @param {object} ctx
  * @param {{ publishUrl?: (url: string) => void, keyStdin?: boolean, readStdin?: () => Promise<string>,
- *   found?: { key: string, source: KeySource }, timeoutMs?: number, openRouterOrigin?: string }} options `publishUrl` takes the
- *   browser sign-in's link; without it and without a key this throws
- * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, answer:AnswerPage}
+ *   found?: { key: string, source: KeySource }, timeoutMs?: number, openRouterOrigin?: string, place?: ModelPlace }} options
+ *   `publishUrl` takes the browser sign-in's link; without it and without a key this throws; `place`: whose key it is
+ * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, place:ModelPlace, answer:AnswerPage}
  *   | ConnectNeedsHuman | ConnectBlocked>} `answer` reports the save (or staging) result to the
  *   waiting browser tab
  *   (already answered for every failure returned here)
  */
 export async function prepareOpenRouter(ctx, options) {
   const origin = options.openRouterOrigin ?? OPENROUTER_ORIGIN
+  const place = options.place ?? OPENROUTER_PLACE
   const got = await obtainOpenRouterKey(ctx, {
+    place,
     found: options.found,
     keyStdin: options.keyStdin === true,
     readStdin: options.readStdin ?? readProcessStdin,
@@ -422,7 +455,7 @@ export async function prepareOpenRouter(ctx, options) {
     apiOrigin: origin,
   })
   if (got.kind !== 'key') return got
-  const checked = await checkKey(ctx, got, origin)
+  const checked = isOpenRouter(place) ? await checkKey(ctx, got, origin) : await checkOtherKey(ctx, got, place)
   if (checked.kind !== 'prepared') got.answer({ kind: 'failed', reason: checked.reason })
   return checked
 }
@@ -443,37 +476,58 @@ async function checkKey(ctx, { key, source, answer }, origin) {
       : needsHuman('key_check', REJECTED_KEY, RETRY_KEY)
   }
   // A valid key is kept even when it cannot pay yet: setup records the warning and re-checks it later.
-  return { kind: 'prepared', key, source, credit, answer }
+  return { kind: 'prepared', key, source, credit, place: OPENROUTER_PLACE, answer }
 }
 
 /**
- * Save a validated OpenRouter key through the authenticated Kovo server.
+ * Only a 401 says that the key is wrong. What else is the matter (no money, a key that may not run models), the provider says when
+ * the server makes its test call.
+ * @param {{key:string, source:KeySource, answer:AnswerPage}} got @param {ModelPlace} place
+ */
+async function checkOtherKey(ctx, { key, source, answer }, place) {
+  const { name, endpoint } = providerAt(place)
+  let status
+  try {
+    ({ status } = await getWithKey(ctx, `${endpoint}/models`, key))
+  } catch (error) {
+    const retry = [{ title: 'Retry the model key step', command: 'kovo setup' }]
+    return blocked('key_check', `Cannot reach ${name} to check the key (${scrub(error?.message ?? error, key)}).`, retry)
+  }
+  if (status === 401) return needsHuman('key_check', rejectedKey(place), retryKey(place))
+  return { kind: 'prepared', key, source, credit: { kind: 'ok', balanceUsd: null }, place, answer }
+}
+
+/**
+ * Save a validated key through the authenticated Kovo server.
  * @param {object} ctx @param {{url:string, origin:string, token?:string}} conn
- * @param {{key:string, source:KeySource, credit:CreditStatus}} prepared
+ * @param {{key:string, source:KeySource, credit:CreditStatus, place?:ModelPlace}} prepared
  * @returns {Promise<ConnectReady | SaveBlocked>}
  */
-export async function saveOpenRouter(ctx, conn, { key, source, credit }) {
+export async function saveOpenRouter(ctx, conn, { key, source, credit, place = OPENROUTER_PLACE }) {
+  const profile = modelProfile(place)
+  const { name } = providerAt(place)
   let saved
   try {
-    saved = await rpcCall(ctx, conn, 'saveModel', { ...OPENROUTER_DEFAULT_PROFILE, key, enabled: true })
+    saved = await rpcCall(ctx, conn, 'saveModel', { ...profile, key, enabled: true })
   } catch (error) {
     const failure = error instanceof RpcError ? error.failure : null
     const signIn = failure?.kind === 'signed_out' || (failure?.kind === 'gate' && failure.status === 401)
-    const failed = blocked('key_save', `Kovo could not save the OpenRouter profile: ${scrub(error?.message ?? error, key)}`, [
+    const failed = blocked('key_save', `Kovo could not save the ${name} profile: ${scrub(error?.message ?? error, key)}`, [
       signIn ? { title: 'Sign the CLI in to Kovo', command: 'kovo login' } : { title: 'Check the Kovo stack', command: 'kovo status' },
     ])
     return { ...failed, answered: error instanceof RpcServerError }
   }
   if (typeof saved?.id !== 'string') {
     const fixes = [{ title: 'Check the Kovo stack', command: 'kovo status' }]
-    return { ...blocked('key_save', 'Kovo returned no profile id for the saved OpenRouter key.', fixes), answered: true }
+    return { ...blocked('key_save', `Kovo returned no profile id for the saved ${keyName(place)}.`, fixes), answered: true }
   }
   return {
     kind: 'ready',
     source,
     profileId: saved.id,
-    profileName: OPENROUTER_DEFAULT_PROFILE.name,
-    model: OPENROUTER_DEFAULT_PROFILE.model,
+    profileName: profile.name,
+    model: profile.model,
     credit,
+    ...placeRecord(place),
   }
 }

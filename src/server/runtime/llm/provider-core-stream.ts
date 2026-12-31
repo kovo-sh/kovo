@@ -77,16 +77,19 @@ export interface ModelCompat {
   maxTokensField?: 'max_tokens'
   supportsStore?: false
   supportsDeveloperRole?: false
+  supportsReasoningEffort?: true
 }
 
 /**
- * The Chat Completions body DeepInfra and Fireworks document: the instructions are a `system` message (DeepInfra lists no
- * `developer` role), the output ceiling is `max_tokens`, and there is no `store`.
+ * The Chat Completions body DeepInfra, Fireworks and Together document: the instructions are a `system` message (DeepInfra
+ * lists no `developer` role), the output ceiling is `max_tokens`, there is no `store`, and
+ * `reasoning_effort` sets the thinking level (`pi-ai` would leave it out at Together).
  */
 const DOCUMENTED_CHAT_BODY = {
   maxTokensField: 'max_tokens',
   supportsStore: false,
   supportsDeveloperRole: false,
+  supportsReasoningEffort: true,
 } as const satisfies Partial<ModelCompat>
 
 /**

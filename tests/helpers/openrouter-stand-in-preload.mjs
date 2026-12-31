@@ -14,6 +14,8 @@ const PORT_VARIABLE = {
   'api.deepinfra.com': 'KOVO_TEST_NAMED_PROVIDERS_PORT',
   'api.fireworks.ai': 'KOVO_TEST_NAMED_PROVIDERS_PORT',
   'us.api.fireworks.ai': 'KOVO_TEST_NAMED_PROVIDERS_PORT',
+  'api.together.ai': 'KOVO_TEST_NAMED_PROVIDERS_PORT',
+  'us-api.together.ai': 'KOVO_TEST_NAMED_PROVIDERS_PORT',
 }
 /** Any public address: the server refuses to dial others. Nothing is ever sent to it. */
 const ADDRESS = '1.1.1.1'

@@ -180,8 +180,10 @@ export function secondAnswerOf(second: AssessedReview | null): SecondAnswer {
       return { kind: 'undecided', reason }
     case 'blank_argument':
       return { kind: 'undecided', reason: 'empty_steelman' }
-    // No restriction line resolved, or no report on the cited lines could be read: they verify nothing either way.
+    // No restriction line resolved or names the entity, or no report on the cited lines could be read: they verify nothing
+    // either way.
     case 'no_restriction_span':
+    case 'entity_unnamed':
     case 'span_claim_decode_failed':
       return { kind: 'undecided', reason: 'span_unverified' }
     case 'fact_rejected':

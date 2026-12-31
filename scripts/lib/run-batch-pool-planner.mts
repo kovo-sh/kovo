@@ -12,6 +12,9 @@
  * caller running several batches at once (kovo-dispatch --dag) passes ONE cache, so all their waiting jobs share one
  * look at each node; per-batch planning (mode, eligibility, cooled nodes) stays per planner.
  *
+ * A batch whose nodes carry a `spendRank` holds one new Gemini session (agy-session-start): its job waits for all of
+ * them, and `take` ties it to the one it got. The rank goes onto the job's view, never into the shared probes.
+ *
  * post-job-remote-offload dynamically imports run-batch.mjs with a top-level await, so a static import edge from
  * run-batch's graph would deadlock module evaluation: the answer is loaded lazily on the first `state()` call.
  */
@@ -40,6 +43,8 @@ export type PoolPlannerDeps = {
   readonly localDisabled?: (env: Env) => Promise<boolean>
   /** Probe cache shared across concurrent batches (default: a private one per planner). */
   readonly poolProbeCache?: PoolProbeCache
+  /** Told the node a job got, before its worker starts (agy session pin); a throw ends the job unstarted. */
+  readonly onNodeTaken?: ((node: string) => void) | null
 }
 export type PoolPlan = {
   readonly remoteEligible: (job: Job) => boolean
@@ -80,8 +85,13 @@ function nodeScope(job: Job, probing: boolean): ReadonlySet<string> | null {
 /** Jobs that are not `plan.remoteEligible` only ever see `local`; a job's `nodes` scope narrows its view. */
 export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: PoolPlan) {
   const env = deps.env ?? process.env
-  const registry: PlanNode[] = excludeBrokerNodes(deps.poolNodes ?? loadPoolConfig({ env })) // never a brokerNode
-  const remotes = registry.filter(n => !n.local)
+  const registry: PlanNode[] = excludeBrokerNodes<PlanNode>(
+    deps.poolNodes ?? loadPoolConfig({ env }),
+  ) // never a brokerNode
+  const spendRanks = new Map(
+    registry.flatMap(n => (n.spendRank === undefined ? [] : [[n.name, n.spendRank] as const])),
+  )
+  const remotes = registry.filter(n => !n.local).map(({ spendRank: _batchOnly, ...n }) => n)
   const listed = registry.find(n => n.local)
   const implicit: PlanNode = { name: LOCAL_NODE_NAME, local: true, interactive: true }
   /** undefined until resolved; then the offered local node or null (parked by the registry). */
@@ -99,7 +109,7 @@ export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: Poo
   }
   const probe: Probe =
     deps.probePool ?? ((nodes, onNode) => schedulerProbe(nodes, onNode, deps.sshTimeoutMs))
-  const cooled = new Set<string>() // remote nodes lost mid-batch (infra exit): never placed on again this batch
+  const cooled = new Set<string>() // remote nodes lost mid-batch (infra exit) or passed over by `take`: out for this batch
   const nodesFor = (job: Job, { probing = false } = {}): PlanNode[] => {
     const here = mode === 'remote' ? null : localNode()
     const scope = nodeScope(job, probing)
@@ -133,7 +143,14 @@ export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: Poo
     },
     view<N extends ProbedNode>(state: { readonly nodes: readonly N[] }, job: Job): N[] {
       const allowed = new Set(nodesFor(job).map(n => n.name))
-      return state.nodes.filter(n => allowed.has(n.name))
+      return state.nodes
+        .filter(n => allowed.has(n.name))
+        .map(n => (spendRanks.has(n.name) ? { ...n, spendRank: spendRanks.get(n.name) } : n))
+    },
+    /** A job got node `name`: a ranked batch's session now lives there, so its other nodes are out for good. */
+    take(name: string): void {
+      deps.onNodeTaken?.(name)
+      for (const other of spendRanks.keys()) if (other !== name) cooled.add(other)
     },
     coolDown(name: string): void {
       cooled.add(name)

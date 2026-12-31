@@ -5,6 +5,7 @@ import type { GlobalKillSwitch } from '../../src/server/kill-switch.ts'
 import { normalizeTenantId as normalizeKillSwitchTenantId } from '../../src/server/core/kill-switch/kill-switch-state.ts'
 import type { Store } from '../../src/server/store.ts'
 import { bootstrapParam, type ServerStarter } from './serve-local-session.ts'
+import { runLinkTerms } from './serve-sign-in-links.ts'
 
 const maxOpsBody = 64 * 1024
 /** Exactly the page OpenRouter sends the browser back to: nothing else of the dashboard is served without a session. */
@@ -143,6 +144,10 @@ function signInHelp(options: SignedOutPage): { subtitle: string; before: string;
 
 function bootstrapNotice(options: SignedOutPage): string {
   const { subtitle, before, command } = signInHelp(options)
+  const runNote =
+    options.runId === null
+      ? ''
+      : `<p>The link to a scan ${runLinkTerms}. If yours no longer works, it was used or is too old.</p>`
   const hostNote = options.hostHint
     ? `<p class="hint">Signing in will pin <code>${escapeHtml(options.hostHint)}</code> as this Kovo instance's authorized HTTPS origin.</p>`
     : ''
@@ -164,7 +169,7 @@ button{padding:10px 14px;font:inherit;font-size:14px;font-weight:600;border:0;bo
 button:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .hint{font-size:13px}
 pre{margin:8px 0 0;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);color:var(--fg);font:12px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;word-break:break-all}
-</style></head><body><main class="card"><h1>Sign in to Kovo</h1><p>${subtitle}</p>${hostNote}<form method="GET" action="/"><input type="password" name="${bootstrapParam}" placeholder="Paste 64-character one-time token" autocomplete="off" spellcheck="false" autofocus required><button type="submit">Sign in</button></form><p class="hint">${before}</p><pre>${command}</pre></main></body></html>`
+</style></head><body><main class="card"><h1>Sign in to Kovo</h1>${runNote}<p>${subtitle}</p>${hostNote}<form method="GET" action="/"><input type="password" name="${bootstrapParam}" placeholder="Paste 64-character one-time token" autocomplete="off" spellcheck="false" autofocus required><button type="submit">Sign in</button></form><p class="hint">${before}</p><pre>${command}</pre></main></body></html>`
 }
 
 export function reject(res: ServerResponse, status: number, message: string) {

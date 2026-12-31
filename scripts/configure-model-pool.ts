@@ -36,6 +36,7 @@ import { parseProviderRouting } from '../src/server/runtime/llm/provider-routing
 import { Store } from '../src/server/store.ts'
 import { hostRegions, isOpenRouterOrigin, modelOnProviderInput, promptRetentions } from '../src/domain.ts'
 import type { HostRegion, PromptRetention, ProviderRouting, PublicModelProfile, ThinkingLevel } from '../src/domain.ts'
+import { assertRegionOffered, pricesSetByHand, regionChoices } from './lib/model-profile-region.ts'
 
 export type PoolPresetKey = 'morph' | 'opencode' | 'vercel-muse-ember' | 'vercel-ergo'
 
@@ -465,10 +466,10 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
   try {
     const existing = selectStoredProfile(listModelProfiles(storage), options.selector)
     const provider = requireProviderRow(storage, existing.providerId)
-    const limitsHosts = changes.retention !== undefined || changes.region !== undefined
-    if (limitsHosts && !isOpenRouterOrigin(new URL(provider.endpoint).origin)) {
-      throw new Error(`--retention and --region apply to OpenRouter only; "${existing.name}" uses ${provider.endpoint}.`)
+    if (changes.retention !== undefined && !isOpenRouterOrigin(new URL(provider.endpoint).origin)) {
+      throw new Error(`--retention applies to OpenRouter only; "${existing.name}" uses ${provider.endpoint}.`)
     }
+    if (changes.region !== undefined) assertRegionOffered(provider, changes.region)
     const profileFields = {
       id: existing.id,
       name: existing.name,
@@ -479,9 +480,7 @@ async function updateExistingModelProfile(options: UpdateModelProfileOptions): P
       maxTokens: existing.maxTokens,
       thinkingLevel: changes.thinkingLevel ?? existing.thinkingLevel,
       roleAffinity: existing.roleAffinity,
-      inputCostPerMtok: existing.inputCostPerMtok,
-      cachedInputCostPerMtok: existing.cachedInputCostPerMtok,
-      outputCostPerMtok: existing.outputCostPerMtok,
+      ...pricesSetByHand(existing),
       ...(changes.providerRouting !== undefined ? { providerRouting: changes.providerRouting } : {}),
       retention: changes.retention ?? existing.retention,
       region: changes.region ?? existing.region,
@@ -725,7 +724,8 @@ async function main() {
       '  --thinking-level <level>   none | low | medium | high | max (stored as off ... xhigh)',
       '  --provider-routing <json>  OpenRouter provider routing object, or none to clear it',
       '  --retention <r>            none (only OpenRouter hosts that store no prompts) | allowed (any host)',
-      '  --region <r>               any | us | eu (where the OpenRouter hosts must be)',
+      `  --region <r>               ${hostRegions.join(' | ')} (where the hosts must be)`,
+      `                             ${regionChoices()}`,
       '  --force-shared-provider    Allow --protocol to change a provider that several profiles use',
     ].join('\n'))
     return

@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { mock, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
 import type { AuthenticateResult } from '../src/server/boundary/auth/persona-auth-types.ts'
-import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -309,6 +309,23 @@ test('the page sent its token once: its successor is what stands in the same sto
   await scan.pass(10 * MINUTE)
   assert.deepEqual([scan.signIns.length, scan.refused(), scan.pages[0]?.openings], [1, 0, 0])
   scan.assertNothingLeaked()
+})
+
+test('a session that the page renewed still says where the page sends its token', async t => {
+  const scan = await scanOf(t, { ...CLERK_LIKE, keeps: 'storage' })
+  const { store, projectId, personaIds, origin } = scan
+  const usesStored = () => {
+    const [persona] = resolveRunPersonas(store, projectId, personaIds).values()
+    return persona?.custodyManifest?.credentialUses
+  }
+  await scan.start()
+  const uses = [{ origin, method: 'GET', path: '/api/me', place: 'both' }]
+  assert.deepEqual(usesStored(), uses)
+  const token = scan.tokenOf('ada')
+  await scan.pass(2 * MINUTE)
+  assert.notEqual(scan.tokenOf('ada'), token)
+  assert.equal(scan.signIns.length, 1, 'the page renewed it, not a new sign-in')
+  assert.deepEqual(usesStored(), uses)
 })
 
 for (const [name, breaks] of [

@@ -24,7 +24,10 @@
  * one or more cited spans fail to resolve at the pinned intake commit) is answered once with a tool result naming each
  * rejected `path:start-end`, the attestor's reason and, for an out-of-range span, the committed file's line count. The
  * conversation stays append-only (the prefix the model already saw is never rewritten). The next valid verdict ends
- * the conversation unconditionally: `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
+ * the conversation unconditionally, and one whose spans all resolve but whose restriction lines never name its
+ * `primaryEntity` (`entityGapOf`) spends that same one resubmission. Answering that by leaving the entity out takes nothing
+ * back: the new call settles, with its own citations, under the entity last stated.
+ * `judge` re-verifies it with the same attestor and `settleTier2Assessment` stays the
  * sole, unchanged fail-closed gate (a resubmission that still cites an unverifiable span abstains).
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -49,13 +52,14 @@ import {
   SUBMIT_VERDICT_TOOL_NAME,
   submitVerdictRejectionText,
 } from './submit-verdict.ts'
+import { entityGapOf, entityGapText } from './primary-entity.ts'
 import {
   acquittalGapsOf,
   conflictingDenialText,
   type AcquittalGap,
   type DefenseAttorneyReply,
 } from './reviewer-reply.ts'
-import { settlingCheckOf } from './verdict-facts-shared.ts'
+import { restrictsSameEntity, settlingCheckOf } from './verdict-facts-shared.ts'
 
 /** The run's pinned intake commit and liveness grammar: the same pair `runTier2JudgedPass` settles with. */
 export interface CitationSource {
@@ -100,12 +104,34 @@ function comparedArgumentsOf(rawArguments: string): unknown {
   }
 }
 
-/** The one-shot retry text when the host gate would abstain ONLY for unverified spans; else `null`. */
-function spanRetryTextOf(
+/** The one resubmission a conviction is asked for: a span that resolves, or a restriction line that names its entity. */
+type ConvictionRetry =
+  | { readonly asks: 'span'; readonly text: string }
+  | { readonly asks: 'entity'; readonly entity: string; readonly text: string }
+
+/** What a conviction whose restriction lines do not name its stated entity is told once (`null`: `entityGapOf` finds none). */
+function entityRetryOf(
+  reply: DefenseAttorneyReply,
+  checks: readonly SpanVerification[],
+): ConvictionRetry | null {
+  const gap = entityGapOf(reply, checks)
+  if (gap === null) return null
+  const text = [
+    `${SUBMIT_VERDICT_TOOL_NAME} rejected (entity_unnamed): ${entityGapText(gap)}.`,
+    'primaryEntity is the entity this operation itself reads or changes, spelled as the code spells it. If code restricts ' +
+      'that entity, cite as restriction a range that includes the executable line naming it (e.g. its model, table, policy ' +
+      'or route). If the restriction you found is on another entity, it does not restrict this operation.',
+    `Call ${SUBMIT_VERDICT_TOOL_NAME} again. This is asked once: your next valid verdict is final.`,
+  ].join('\n')
+  return { asks: 'entity', entity: gap.entity, text }
+}
+
+/** The one-shot retry when the host gate would abstain ONLY for unverified spans or an unnamed entity; else `null`. */
+function convictionRetryOf(
   brief: AttorneyBrief,
   source: CitationSource,
   args: unknown,
-): string | null {
+): ConvictionRetry | null {
   const parse = decodeSubmitVerdict(args, brief)
   if (parse.kind !== 'parsed') return null
   const { label, steelmanDefense, citations } = parse.reply
@@ -113,14 +139,15 @@ function spanRetryTextOf(
   if (label !== 'EXPLICIT_RESTRICTION_VIOLATED' || steelmanDefense.trim() === '') return null
   const checks = verifyCitedSpans(source.liveness, source.repo, citations)
   const rejected = checks.flatMap(c => (c.kind === 'rejected' ? [c] : []))
-  if (rejected.length === 0) return null
-  return [
+  if (rejected.length === 0) return entityRetryOf(parse.reply, checks)
+  const text = [
     `${SUBMIT_VERDICT_TOOL_NAME} rejected (span_unverified): ${rejected.length} of ${checks.length} cited spans ` +
       'did not resolve at the intake commit:',
     ...rejected.map(c => `  ${rejectedSpanText(c)}`),
     `Re-read the cited files, then call ${SUBMIT_VERDICT_TOOL_NAME} again with every citation corrected or removed. ` +
       'This is the only span resubmission: if any citation still fails to resolve, the verdict abstains.',
   ].join('\n')
+  return { asks: 'span', text }
 }
 
 /** What one gap of an acquittal asks for: a lead line, then its details. */
@@ -199,6 +226,8 @@ export function createVerdictSubmissions(
 ): VerdictSubmissions {
   let lastRejected: AttorneyInvocation | null = null
   let spanRetry: OneShot = 'available'
+  /** The entity last stated since a conviction was asked to cite a line naming its own (`null`: none was asked). */
+  let heldEntity: string | null = null
   let acquittalQuestion: OneShot = 'available'
   let admission: Admission = { kind: 'none' }
   /** The rejection this turn got, and the one an earlier turn got with no exploration since (`null`: none). */
@@ -213,6 +242,27 @@ export function createVerdictSubmissions(
         ? decodeSubmitVerdict(checked.invocation.args, brief)
         : null
     return { checked, decoded, admitted: decoded === null ? null : selfContradictionOf(decoded) }
+  }
+  /** A same-entity conviction that leaves its entity out, after it was asked about one, still answers for that one. */
+  const underHeldEntity = (
+    invocation: AttorneyInvocation,
+    reply: DefenseAttorneyReply,
+  ): AttorneyInvocation => {
+    if (
+      heldEntity === null ||
+      invocation.kind !== 'submitted' ||
+      reply.label !== 'EXPLICIT_RESTRICTION_VIOLATED' ||
+      !restrictsSameEntity(reply.restrictionBasis)
+    )
+      return invocation
+    if (reply.primaryEntity.kind === 'stated') {
+      heldEntity = reply.primaryEntity.name
+      return invocation
+    }
+    return {
+      kind: 'submitted',
+      args: { ...(invocation.args as object), primaryEntity: heldEntity },
+    }
   }
   const check = (turnToolCalls: number, rawArguments: string): SubmitVerdictCall => {
     if (turnToolCalls !== 1) return notSoleCall(turnToolCalls)
@@ -249,12 +299,15 @@ export function createVerdictSubmissions(
       lastRejected = checked.invocation
       return { kind: 'rejected', toolResult: question, invocation: checked.invocation }
     }
-    if (spanRetry === 'spent' || checked.invocation.kind !== 'submitted') return checked
-    const retry = spanRetryTextOf(brief, source, checked.invocation.args)
+    if (decoded?.kind !== 'parsed' || checked.invocation.kind !== 'submitted') return checked
+    if (spanRetry === 'spent')
+      return { kind: 'accepted', invocation: underHeldEntity(checked.invocation, decoded.reply) }
+    const retry = convictionRetryOf(brief, source, checked.invocation.args)
     if (retry === null) return checked
     spanRetry = 'spent'
     lastRejected = checked.invocation
-    return { kind: 'rejected', toolResult: retry, invocation: checked.invocation }
+    if (retry.asks === 'entity') heldEntity = retry.entity
+    return { kind: 'rejected', toolResult: retry.text, invocation: checked.invocation }
   }
   return {
     submit: (turnToolCalls, rawArguments) => {

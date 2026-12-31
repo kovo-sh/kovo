@@ -203,6 +203,7 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
     requirementBasis: 'executable_production_code' as const,
     addressedDenials: [],
     acquittalGrant: { kind: 'unstated' } as const,
+    primaryEntity: { kind: 'unstated' } as const,
     missingFact: null,
     label: 'EXPLICIT_RESTRICTION_VIOLATED' as const,
     citations: bothRoles({ path: 'src/a.ts', startLine: 1, endLine: 1 }),
@@ -220,7 +221,11 @@ test('settleTier2Assessment: no live effect, no judged verdict, on a fully valid
   const outcome = {
     kind: 'replied' as const,
     reply,
-    checks: reply.citations.map(() => ({ kind: 'verified' as const, span })),
+    checks: reply.citations.map(() => ({
+      kind: 'verified' as const,
+      span,
+      executableText: span.text,
+    })),
     spanClaim: { kind: 'consistent' as const },
   }
   const premise = {

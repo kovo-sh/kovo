@@ -7,7 +7,7 @@ import { generateKeyPairSync, randomUUID } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -419,7 +419,27 @@ describe('team workspace through the local server', () => {
         github.account = null
         return result
       }
-      return { send, call, signIn, pageSignIn }
+      /** Ask for a pairing link, and run `meanwhile` after the server let the request in but before its body arrives. */
+      const pairingLinkDuring = async (meanwhile: () => Promise<unknown>) => {
+        const req = httpRequest(`${origin}/_kovo/auth/pairing-link`, {
+          method: 'POST',
+          headers: {
+            cookie: [localCookie, session].filter(Boolean).join('; '),
+            origin,
+            'content-type': 'application/json',
+            expect: '100-continue',
+          },
+        })
+        const answered = once(req, 'response')
+        req.flushHeaders()
+        await once(req, 'continue')
+        await meanwhile()
+        req.end('{"for":"device"}')
+        const [res] = await answered
+        res.resume()
+        return res.statusCode as number
+      }
+      return { send, call, signIn, pageSignIn, pairingLinkDuring }
     }
     const audit = () =>
       store.listTenantAuditLog('default').map(e => `${e.actor} ${e.action} ${e.outcome}`)
@@ -637,6 +657,37 @@ describe('team workspace through the local server', () => {
     assert.equal((await phone.send('POST', '/_kovo/auth/rotate-session')).status, 200)
     assert.equal((await admin.send('GET', '/')).status, 401)
     assert.equal((await viewer.send('GET', '/')).status, 401)
+  })
+
+  test('an admin with only the team session gets a pairing link, unless it ends or loses the role meanwhile', async t => {
+    const { store, browser, admin, member } = await team(t)
+    const id = (login: string) =>
+      store.teamAuth.listMembers().find(m => m.githubLogin === login)!.userId
+    const setRole = async (by: typeof admin, login: string, role: string) =>
+      assert.equal(
+        (await by.call('changeMemberRoleAction', { userId: id(login), role })).status,
+        200,
+      )
+    const phone = browser('fresh')
+    assert.equal((await phone.pageSignIn(1, 'acme-owner')).json.status, 'authorized')
+    const link = await phone.send('POST', '/_kovo/auth/pairing-link', { for: 'device' })
+    assert.equal(link.status, 200, link.text)
+    assert.match(link.json.url, /\?bootstrap=[0-9a-f]{64}$/)
+    assert.equal(await phone.pairingLinkDuring(async () => {}), 200)
+
+    // Demoted while the body came in: neither the team session alone nor a paired browser gets a link.
+    await setRole(admin, 'acme-dev', 'admin')
+    for (const demoted of [phone, admin]) {
+      const status = await demoted.pairingLinkDuring(() => setRole(member, 'acme-owner', 'viewer'))
+      assert.equal(status, 403)
+      await setRole(member, 'acme-owner', 'admin')
+    }
+
+    // Signed out everywhere by another admin while the body came in.
+    const status = await phone.pairingLinkDuring(async () =>
+      assert.equal((await member.send('POST', '/_kovo/auth/rotate-session')).status, 200),
+    )
+    assert.equal(status, 401)
   })
 
   test('membership follows the GitHub account id, not the login', async t => {

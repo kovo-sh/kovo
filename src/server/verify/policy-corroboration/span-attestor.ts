@@ -79,7 +79,12 @@ export type SpanRejectReason =
   | 'prose_only'
 
 export type SpanVerification =
-  | { readonly kind: 'verified'; readonly span: CitedSpan }
+  | {
+      readonly kind: 'verified'
+      readonly span: CitedSpan
+      /** The span's lines without comments, docstrings or any host mark: what the cited code itself says. */
+      readonly executableText: string
+    }
   | {
       readonly kind: 'rejected'
       readonly citation: SpanCitation
@@ -194,6 +199,23 @@ function readCommittedBlob(repo: PinnedRepo, path: RepoRelativePath): BlobRead {
   return blob
 }
 
+const HOST_MARKS = [MASKED_SOURCE_MARK, ATTRIBUTE_OR_COMMENT_MARK, STRING_LITERAL_MARK]
+
+/** `maskedLines` of a range without the marks the host appends: a mark is no word of the cited source. */
+const executableTextOf = (
+  liveness: SourceLiveness,
+  path: RepoRelativePath,
+  text: string,
+  { startLine, endLine }: SpanCitation,
+): string =>
+  HOST_MARKS.reduce(
+    (shown, mark) => shown.replaceAll(mark, ''),
+    liveness
+      .maskedLines(path, text)
+      .slice(startLine - 1, endLine)
+      .join('\n'),
+  )
+
 function verifyOne(
   liveness: SourceLiveness,
   repo: PinnedRepo,
@@ -251,6 +273,7 @@ function verifyOne(
       spanSha256: sha256Hex(spanText),
       text: spanText,
     },
+    executableText: executableTextOf(liveness, path, text, cite),
   }
 }
 

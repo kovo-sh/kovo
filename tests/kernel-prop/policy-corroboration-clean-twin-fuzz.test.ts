@@ -639,6 +639,7 @@ const verifiedChecks = (
       spanSha256: 'a'.repeat(64),
       text: 'if (!allowed(user)) return deny()',
     },
+    executableText: 'if (!allowed(user)) return deny()',
   }))
 
 /** A sensor that bracketed the probe cleanly and saw it change a row, or change none. */

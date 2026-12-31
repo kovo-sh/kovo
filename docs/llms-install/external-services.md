@@ -28,7 +28,8 @@ sign in with Clerk, advise its test mode first, with a development app that Kovo
    object storage" below) and `resend` (sending email; see "Email through Resend" below). For any other vendor, use
    step 3 or 4. Use Emulate only when the app's SDK can be pointed at it with config or env alone (a base URL or host
    setting); never patch app code. Supabase is not an Emulate service: Kovo runs its own images, Storage included. Read
-   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`.
+   `kovo guide supabase`. Firebase sign-in is not one either: read `kovo guide firebase`. Better Auth is no service but a library in
+   the app, so it needs no fake: read `kovo guide better-auth`.
 3. **Anything else local: a stand-in container**, such as a database, when neither Kovo nor Emulate covers it. Object
    storage is not one of them: use the `aws` fake. For Neon and Upstash, see their sections below. For a vendor API that nobody fakes, you can write a
    small server yourself, when the app has a setting for the address:
@@ -76,6 +77,34 @@ For any other OpenID Connect provider (Okta, Auth0, Keycloak), use `"oidc"` the 
 `http://mock-idp:8080`. It is plain HTTP inside the lab: a client library that refuses an `http` issuer needs its own setting
 that allows one. `"claimNames": { "roles": "roles", "groups": "https://app-a.test/groups" }` renames the role and
 group claims; Google sends neither.
+
+This provider's ID token is for the app: its `aud` is the client id. Its access token is for an API, so it never names the
+client id by itself. If the app's API checks the `aud` of an access token, set `audience` to what it expects:
+
+```json
+{
+  "signIn": {
+    "oidc": {
+      "redirectUris": ["/auth/callback"],
+      "audience": "https://api.app-a.test",
+      "scopes": ["orders:read"]
+    },
+    "accounts": [{ "email": "ada@app-a.test", "password": "lab-ada" }]
+  }
+}
+```
+
+- `audience` is a text or a list. The token names it and `http://mock-idp:8080/userinfo`; without the setting, only the
+  second. The word `"client"` stands for the app's client id: use it only if the app's real provider names that there.
+- `scopes` lists the rights the app's real provider can give. A token gets `openid`, `profile`, `email` and
+  `offline_access` when the app asks, and those listed here. Any other is left out, and `scope` in the token answer says what
+  was given. List only what these users can get in production: the API believes a right the token names.
+- `/userinfo` takes the access token and refuses the ID token.
+
+The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks. Then run
+`kovo lab boot --json` again. Do not change the API's check.
+
+At Google and Microsoft the access token is for their own profile address and takes neither setting.
 
 `kovo lab boot` makes up a client id and secret per provider in `.kovo/.env`. Give the app those, under the names it
 reads: `GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}` in the lab file's `environment`. They are

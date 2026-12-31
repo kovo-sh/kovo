@@ -25,7 +25,7 @@
  *  - AGY-MULTI-NODE: unlike CODEX-LOCAL-ONLY, an agy job may run on a remote pool node with agy installed + signed in
  *    (scripts/lib/agy-node-registry.mts: session pin > GEMINI-SPEND spare quota per account > local fallback). The
  *    Gemini guardrail runs before placement, identically for every node. Local agy jobs split off a mixed
- *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own node-restricted batch.
+ *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own batch over its candidate nodes.
  * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon
  * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (agent-docs authorship attestation).
  */
@@ -48,6 +48,7 @@ import type { AgyLocalLeasePort } from './agy-local-lease.mts'
 import type { AgyNodeStore, AgyPlacement } from './agy-node-registry.mts'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { withoutBusOverrides } from './session-bus-env.mts'
 import { withAgyInboxHooks } from './worker-inbox-hook.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
@@ -234,7 +235,7 @@ const isRemoteAgy = (j: PlanJob) => agyPlacementOf(j)?.kind === 'remote'
 /**
  * run-batch applies ONE pool mode (and one node set) per batch: a `--pool remote` plan mixing local-CLI (codex /
  * local agy) and Claude jobs splits into a sibling `local` plan for the CLI jobs (the Claude jobs keep their remote
- * placement), and every remote agy job becomes its own `remote` batch (restricted to its node at job start).
+ * placement), and every remote agy job becomes its own `remote` batch (over its candidate nodes).
  * Idempotent: a part re-split returns itself.
  */
 export function splitLocalCliPlan(plan: Plan): Plan[] {
@@ -676,7 +677,8 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
           bin,
           argv: [...hookArgs, ...argvFor(codex.codexPrompt(o.mode, o.prompt))],
           cwd: o.worktree,
-          env: withoutJobEnv(env), // per-job KOVO_JOB_* vars never reach the worker (nested dispatches)
+          // Per-job KOVO_JOB_* vars never reach the worker (nested dispatches), nor does the session bus.
+          env: { ...withoutJobEnv(env), ...withoutBusOverrides(env) },
           signal: o.signal,
           spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
           sink,

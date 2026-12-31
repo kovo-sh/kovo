@@ -27,6 +27,7 @@ export interface ModelPrice {
 interface ServedModel {
   readonly model: string
   readonly price: ModelPrice
+  readonly contextWindow: number
 }
 
 /** What an HTTP status of a provider means where its documentation says more than the status itself. */
@@ -61,6 +62,8 @@ export interface KnownProvider {
         readonly pricesReadOn: string
       }
   readonly refusals: KnownRefusals
+  /** The day somebody last ran Kovo there with a real account; `null`: nobody has, and the dashboard says so. */
+  readonly testedWithAccount: string | null
 }
 
 const served = (
@@ -68,8 +71,10 @@ const served = (
   input: number,
   cachedInput: number,
   output: number,
+  contextWindow: number = DEFAULT_PROVIDER.contextWindow,
 ): ServedModel => ({
   model,
+  contextWindow,
   price: {
     inputCostPerMtok: input,
     cachedInputCostPerMtok: cachedInput,
@@ -83,8 +88,13 @@ const DEFAULT_MODEL_AT = {
   deepInfra: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.098, 0.00294, 0.294),
   fireworks: served('accounts/fireworks/models/deepseek-v4p1-flash-1017', 0.3, 0.006, 1.2),
   fireworksUs: served('accounts/fireworks/routers/deepseek-v4p1-flash-1017-us', 0.45, 0.009, 1.8),
+  together: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.3, 0.006, 1.2, 1_000_000),
+  togetherUs: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.375, 0.0075, 1.5, 1_000_000),
 }
-/** https://api.deepinfra.com/v1/openai/models and https://docs.fireworks.ai/serverless/pricing */
+/**
+ * https://api.deepinfra.com/v1/openai/models, https://docs.fireworks.ai/serverless/pricing and
+ * https://docs.together.ai/docs/serverless/models
+ */
 const PRICES_READ_ON = '2026-12-30'
 
 export const knownProviders: readonly KnownProvider[] = [
@@ -102,6 +112,8 @@ export const knownProviders: readonly KnownProvider[] = [
     },
     serving: { kind: 'routed', model: DEFAULT_MODEL_AT.openRouter },
     refusals: {},
+    // The live check of the default model that commit 65dec2b09a6 records.
+    testedWithAccount: '2026-12-27',
   },
   {
     id: 'deepinfra',
@@ -134,6 +146,7 @@ export const knownProviders: readonly KnownProvider[] = [
         says: 'DeepInfra has no model with this ID that your account may use.',
       },
     },
+    testedWithAccount: null,
   },
   {
     id: 'fireworks',
@@ -174,11 +187,67 @@ export const knownProviders: readonly KnownProvider[] = [
         means: 'no_money',
         says: 'The Fireworks account is suspended: it has no credit left, reached its spending limit, or a payment failed.',
       },
+      // Measured: it looks up the model before the key, so a wrong key gets this answer too.
       404: {
         means: 'no_model',
-        says: 'Fireworks has no model with this ID that your account may use.',
+        says:
+          "Fireworks has no model with this ID that your account may use. The model's name may be wrong; " +
+          'this says nothing about the key.',
       },
     },
+    testedWithAccount: null,
+  },
+  {
+    id: 'together',
+    name: 'Together',
+    endpoint: 'https://api.together.ai/v1',
+    protocol: 'chat-completions',
+    keysUrl: 'https://api.together.ai/settings/api-keys',
+    promptStorage: {
+      says:
+        'Together stores no prompts while "Prompt storage" is off in the settings of your organization there: ' +
+        'it is off for new organizations, but look it up if yours is older.',
+      source: 'https://docs.together.ai/docs/zero-data-retention',
+    },
+    serving: {
+      kind: 'own',
+      anywhere: DEFAULT_MODEL_AT.together,
+      us: {
+        ...DEFAULT_MODEL_AT.togetherUs,
+        endpoint: 'https://us-api.together.ai/v1',
+        // https://docs.together.ai/docs/serverless/geo-specific-inference: 404 `region_unavailable`.
+        refusals: {
+          404: {
+            means: 'not_in_region',
+            says:
+              'Together does not run a model with this ID in the United States. ' +
+              'You can change the model or the region under Settings, Models.',
+          },
+        },
+      },
+      pricesReadOn: PRICES_READ_ON,
+    },
+    // https://docs.together.ai/docs/error-codes
+    refusals: {
+      // https://docs.together.ai/docs/administration/billing: also every call before the first payment.
+      402: {
+        means: 'no_money',
+        says:
+          'The Together account has no credit left, reached its spending limit, ' +
+          'or has not made its first payment yet (at least 15 dollars).',
+      },
+      403: {
+        means: 'no_model',
+        says:
+          'Together does not let your account use this model. The reason can be a limit of your plan or a missing card; ' +
+          'look in your account there.',
+      },
+      404: {
+        means: 'no_model',
+        says: "Together has no model with this ID. The model's name may be wrong.",
+      },
+    },
+    testedWithAccount: null,
   },
 ]
 
@@ -231,9 +300,10 @@ export function listedPrice(place: ModelPlace): ModelPrice | null {
   const { anywhere, us } = known.serving
   const { endpoint, model } = inItsRegion(place)
   const name = model.trim()
-  if (us !== null && name === us.model) return us.price
-  if (name !== anywhere.model) return null
-  return us !== null && bareEndpoint(endpoint) === us.endpoint ? us.price : anywhere.price
+  if (name !== anywhere.model && name !== us?.model) return null
+  // The US name alone tells the place only where it is another name.
+  const inUs = us !== null && (bareEndpoint(endpoint) === us.endpoint || name !== anywhere.model)
+  return inUs ? us.price : anywhere.price
 }
 
 /** What `status` means at `endpoint`, where the provider's documentation says so. */

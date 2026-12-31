@@ -1,10 +1,10 @@
 /**
  * agy-node-lost-retry: one re-placement of a remote agy job whose node was lost (power-cut G3).
  *
- * A remote agy job runs as its own run-batch batch, restricted to the one node it is pinned to. When that node dies
+ * A remote agy job runs as its own run-batch batch, tied to one node from the moment that node takes it. When it dies
  * the batch ends with the infra exit (INFRA_FAULT_EXIT 75): `node_lost` (ssh 255 plus a failed re-probe) or
  * `launch_failed` after the job started. It also ends that way before the job starts, when agy-session-start's live
- * probe finds every placed node offline (`nodes-offline`). run-batch cannot retry on a sibling (the batch has none).
+ * probe finds every placed node offline (`nodes-offline`). run-batch cannot retry on a sibling (the batch gave the others up).
  * Left alone, the stream stays pinned to a dead node and every later dispatch blocks on AGY_PINNED_NODE_UNAVAILABLE.
  *
  * So kovo-dispatch re-places such a row ONCE: it refreshes the agy registry at once (offline trigger) so the lost

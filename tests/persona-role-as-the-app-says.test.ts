@@ -576,6 +576,49 @@ test('the role stays in an account table with links or buttons to change each va
   }
 })
 
+test('beside a role in a button or link nothing of another member is read, and settings rows keep the role', () => {
+  const button = (text: string) => `<button>${text}</button>`
+  const link = (text: string) => `<a href="/role">${text}</a>`
+  const table = (...rows: string[][]) =>
+    `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</table>`
+  const list = (...rows: string[][]) =>
+    items(...rows.map(row => row.map(cell => `<b>${cell}</b>`).join(' ')))
+  const says = (page: string, ...facts: string[]) =>
+    assert.deepEqual(readOf(page).facts, facts, page)
+  for (const show of [table, list])
+    for (const press of [button, link]) {
+      const [olga, max] = [
+        ['olga', press('Owner')],
+        ['max', press('Manager')],
+      ]
+      says(show(max, olga), 'olga', 'Owner')
+      says(show(olga, max), 'olga', 'Owner')
+      // A third member with the role of the account, or with that of the other one.
+      for (const role of ['Owner', 'Manager'])
+        says(show(max, ['pia', press(role)], olga), 'olga', 'Owner')
+      // Rows of different length, and a button that no other row has.
+      says(show([...max, press('Remove')], olga, ['pia']), 'olga', 'Owner')
+      says(show(['olga', press('Log out')], ['Owner']), 'olga', 'Log out', 'Owner')
+      // The same in every row is something to press.
+      const change = press('Change')
+      const settings = show(['Name', 'olga', change], ['Role', 'Owner', change])
+      says(settings, 'Name', 'olga', 'Change', 'Role', 'Owner')
+      // A button beside a plain text of the other row says nothing.
+      const signedIn = show(['Signed in as olga', press('Log out')], ['Role', 'Chief'])
+      says(signedIn, 'Signed in as olga', 'Log out', 'Role', 'Chief')
+      const address = (row: string[]) => [row[0]!, `${row[0]}@app-a.test`, row[1]!]
+      says(show(address(max), address(olga)), 'olga', 'olga', 'Owner')
+    }
+  // Cells that are empty, hold more than one text, or are missing in the other row.
+  says(
+    table(['<i>M</i> max', '', button('Manager')], ['olga', '', button('Owner')]),
+    'olga',
+    'Owner',
+  )
+  const apart = table(['Name', 'olga', button('Change')], ['Role', 'Owner', '', button('Reset')])
+  says(apart, 'Name', 'olga', 'Change', 'Role', 'Owner', 'Reset')
+})
+
 test('a role that is itself a button or link tells the account from the other members', () => {
   const cell = (text: string) => `<td>${text}</td>`
   const table = (...rows: string[][]) =>
@@ -606,6 +649,59 @@ test('a role that is itself a button or link tells the account from the other me
     ['Role', 'Owner'],
   )
   assert.ok(readOf(own).facts.includes('Owner'))
+})
+
+const pressButton = (text: string) => `<button>${text}</button>`
+const pressLink = (text: string) => `<a href="/x">${text}</a>`
+
+test('the role stays in an account menu, beside links and buttons that say different things', () => {
+  for (const press of [pressLink, pressButton])
+    for (const name of ['olga', '<i>O</i> <b>olga</b>'])
+      for (const rest of [['Settings'], ['Settings', 'Sign out']]) {
+        const page = items(`${name} ${press('View profile')}`, 'Owner', ...rest.map(press))
+        const { facts } = readOf(page)
+        assert.ok(facts.includes('Owner'), page)
+      }
+})
+
+test('one page does not tell members with a role to press from values with a button each; two accounts do', async t => {
+  const added = (privilege: Privilege, answer: string) => ({ tenant: 'org-a', privilege, answer })
+  const test = (ada: string, bob: string) =>
+    personaTest(t, { ada: added('admin', ada), bob: added('member', bob) })
+  const compare = async (press: (text: string) => string) => {
+    const menu = (name: string, role: string) =>
+      items(`${name} ${press('View profile')}`, role, press('Sign out'))
+    const values = (name: string, role: string) =>
+      items(`${name} ${press('Edit name')}`, `${role} ${press('Edit role')}`)
+    const own = [menu, values].map(async page => {
+      const [differ, same] = await Promise.all([
+        test(page('ada', 'Chief'), page('bob', 'Cook')),
+        test(page('ada', 'Cook'), page('bob', 'Cook')),
+      ])
+      assert.doesNotMatch(differ.message, SAME)
+      assert.deepEqual(differ.fixes, [])
+      // The same role for both is still warned about.
+      assert.match(same.message, SAME)
+    })
+    // Both see one list of members, each with itself first.
+    const members = (roles: Record<string, string>, first: string) => {
+      const others = Object.keys(roles).filter(name => name !== first)
+      return items(...[first, ...others].map(name => `${name} ${press(roles[name]!)}`))
+    }
+    const good = { ada: 'Chief', bob: 'Cook', pia: 'Waiter' }
+    const wrong = { ...good, ada: 'Cook' }
+    const [{ lines, message, fixes }, same] = await Promise.all([
+      test(members(good, 'ada'), members(good, 'bob')),
+      test(members(wrong, 'ada'), members(wrong, 'bob')),
+      ...own,
+    ])
+    assert.match(lines[0]!, /"Chief"/)
+    assert.doesNotMatch(lines[0]!, /bob|pia|Cook|Waiter/)
+    assert.doesNotMatch(message, SAME)
+    assert.deepEqual(fixes, [])
+    assert.match(same.message, SAME)
+  }
+  await Promise.all([pressButton, pressLink].map(compare))
 })
 
 test('beside an item with only the account, somebody with an address is still left out', () => {

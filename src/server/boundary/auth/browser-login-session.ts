@@ -18,7 +18,6 @@ import type { AuthenticateResult } from './persona-auth-types.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
 import type { SettledSessionHeaders } from './session-header-settlement.ts'
 import { bindWireTruthBearers, type selectLoginWireTruthBearers } from './session-liveness.ts'
-import { withCredentialUses } from './session-wire-truth.ts'
 
 /** A finished sign-in: its session is stored and its page was used. */
 export interface SignedIn {
@@ -90,9 +89,8 @@ export function browserLoginSession(input: {
     ...settled.scrub,
     ...input.serviceTokens,
   ]
-  const { custodyManifest, exchanges, interceptedBearers } = input
   const custody = {
-    custodyManifest: withCredentialUses(custodyManifest, exchanges, interceptedBearers),
+    custodyManifest: input.custodyManifest,
     ...(settled.custody ? { headerCustody: settled.custody } : {}),
   }
   const expiresAt = primary ? decodeJwtPayload(primary)?.exp : undefined

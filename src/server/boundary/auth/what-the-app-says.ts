@@ -5,26 +5,32 @@
  * answers of several accounts with each other (`packages/cli/src/persona-app-says.mjs`). Shown to a reader, never evidence.
  */
 import { createHash } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import type { ResolvedPersona } from '../custody/vault.ts'
 import { readRecord } from '../transport/persona-self-principal.ts'
 import { bearerCredentialValue, isTokenLike, percentDecoded } from './credential-values.ts'
-import type { AppFact, AppSays } from './app-fact.ts'
+import type { AppFact, AppSays, UnclearList } from './app-fact.ts'
 import type { AnswersSeen, CheckAnswer } from './signed-out-differential.ts'
 
-/** An entry of a list, or a row of a page's table, that is not about the account. */
-interface Stranger {
-  /** It has an address, so it is somebody and not something. */
-  readonly isPerson: boolean
-}
+/** Whom a value tells of, by the entry of a list, or the row of a page's table, that it stands in. */
+type Whose =
+  | { readonly kind: 'account' }
+  /** `isPerson`: the entry has an address, so it is somebody and not something. */
+  | { readonly kind: 'stranger'; readonly isPerson: boolean }
+  /** This page alone does not tell, see `whoseList`. `list`: every text of the list, the same array for each value of it. */
+  | { readonly kind: 'unclear'; readonly list: readonly string[] }
+
+const ACCOUNT: Whose = { kind: 'account' }
+const strangerIf = (isStranger: boolean, isPerson: boolean): Whose =>
+  isStranger ? { kind: 'stranger', isPerson } : ACCOUNT
 
 interface Value {
   /** The keys that lead to it in a JSON answer; null for a text of a page. */
   readonly path: readonly string[] | null
   readonly text: string
-  /** The entry it stands in, when that one is not about the account. */
-  readonly of: Stranger | null
+  readonly whose: Whose
 }
 
 /** Whether a text of the answer names the account. */
@@ -68,7 +74,7 @@ function recordWithId(body: string, mediaType: string): { id: Value; fields: str
     others.length === 0 && isObject(inner)
       ? [[key, 'id'], inner as Record<string, unknown>]
       : [['id'], json]
-  return { id: { path, text: String(record.id), of: null }, fields: fieldsOf(record) }
+  return { id: { path, text: String(record.id), whose: ACCOUNT }, fields: fieldsOf(record) }
 }
 
 // @syntactic-regex: rfc RFC 5321 §4.1.2 Mailbox
@@ -77,16 +83,16 @@ const MAILBOX = /^[^\s@/]+@[^\s@/]+$/
 const isAddress = (text: string): boolean => MAILBOX.test(text) || text.includes('[persona:')
 
 /**
- * The stranger that `entry` is, which does not name the account; null for what the account has, such as a role or a
- * membership. Only the account's record (`own`: its fields) can have such a thing, and an entry with an address, or with two
+ * Whose `entry` is, which does not name the account: a stranger's, or the account's, such as a role or a membership.
+ * Only the account's record (`own`: its fields) can have such a thing, and an entry with an address, or with two
  * fields of that record, is another one of its kind. A plain text is a stranger only as an address.
  */
-function strangerOf(entry: unknown, own: OwnFields): Stranger | null {
+function whoseEntry(entry: unknown, own: OwnFields): Whose {
   const isPerson = textsIn(entry).some(isAddress)
-  if (isPerson || !isObject(entry)) return isPerson ? { isPerson } : null
-  if (own === null) return { isPerson }
+  if (isPerson || !isObject(entry)) return strangerIf(isPerson, isPerson)
+  if (own === null) return strangerIf(true, isPerson)
   const shared = fieldsOf(entry).filter(field => own.includes(field))
-  return shared.length > 1 ? { isPerson } : null
+  return strangerIf(shared.length > 1, isPerson)
 }
 
 /**
@@ -98,21 +104,22 @@ function jsonValues(
   path: readonly string[],
   names: Names,
   own: OwnFields,
-  of: Stranger | null = null,
+  whose: Whose = ACCOUNT,
 ): Value[] {
-  if (!isObject(json)) return textsIn(json).map(text => ({ path, text, of }))
+  if (!isObject(json)) return textsIn(json).map(text => ({ path, text, whose }))
   if (!Array.isArray(json))
     return Object.entries(json).flatMap(([key, value]) =>
-      jsonValues(value, [...path, key], names, own, of),
+      jsonValues(value, [...path, key], names, own, whose),
     )
-  if (of !== null) return json.flatMap(entry => jsonValues(entry, path, names, own, of))
+  if (whose.kind !== 'account')
+    return json.flatMap(entry => jsonValues(entry, path, names, own, whose))
   const named = json.map(entry => textsIn(entry).some(names))
   return json.flatMap((entry, at) => {
     if (named[at]) return jsonValues(entry, path, names, ownFields(entry, names))
-    const stranger = named.includes(true)
-      ? { isPerson: textsIn(entry).some(isAddress) }
-      : strangerOf(entry, own)
-    return jsonValues(entry, path, names, own, stranger)
+    const whoseIt = named.includes(true)
+      ? strangerIf(true, textsIn(entry).some(isAddress))
+      : whoseEntry(entry, own)
+    return jsonValues(entry, path, names, own, whoseIt)
   })
 }
 
@@ -203,14 +210,19 @@ const textsOf = (nodes: readonly PageNode[]): PageText[] =>
   nodes.flatMap(node => ('text' in node ? [node] : node.entries.flatMap(textsOf)))
 
 /**
- * Whether `entry` has links or buttons like `pressable`, but none that says the same. "Edit" stands in each row; the role of a
- * member, in a button that changes it, does not.
+ * Whether `entry` may be another member where `pressable`, beside the account's name, is a role: it has links or buttons like
+ * that one, none of which says the same, and a text beside them. "Edit" stands in each row; a role to change does not. An item
+ * that is only a text ("Owner") or only a link ("Sign out") is no member.
  */
-function differsIn(entry: readonly PageText[], pressable: Pressable | null): boolean {
+function mayBeMember(entry: readonly PageText[], pressable: Pressable | null): boolean {
   const alike = entry.flatMap(({ within }) =>
-    within !== null && within.name === pressable?.name ? [within.texts.join(' ')] : [],
+    within !== null && within.name === pressable?.name ? [within] : [],
   )
-  return alike.length > 0 && !alike.includes(pressable?.texts.join(' ') ?? '')
+  const saysOf = (one: Pressable | null) => one?.texts.join(' ') ?? ''
+  return (
+    alike.some(one => entry.some(({ within }) => within !== one)) &&
+    !alike.some(one => saysOf(one) === saysOf(pressable))
+  )
 }
 
 /** Whether `text` is what an avatar shows for `name`: "O" or "OL" for "Olga Lovelace". It is no label. */
@@ -223,41 +235,67 @@ function isInitials(text: string, name: string): boolean {
 }
 
 /**
- * Every text of a page. Where one row or item of a table or list names the account and says more of it, such as its role, the
- * others are strangers; where none names it, all of them are once two have an address. A row or item with only the account's
- * name, or a label and that ("Email", then its address), leaves the role to the others: they are about the account too, unless
- * they have an address of their own. A link or a button beside a label and the name ("Edit") is something to press and says
- * nothing of the account; beside the name alone it may be the role, see `differsIn`.
+ * Whom the entries that do not name the account tell of, in a table or list where `named` ones do. Where one says more of the
+ * account than its name, such as its role, the others are strangers. Where they have only the name, or a label and that ("Email",
+ * then its address), the others are about the account too. A link or a button beside a label and the name ("Edit") is something to
+ * press. Beside the name alone it may be the role: "olga [Owner]", "max [Cook]" is a list of members and "olga [Edit name]",
+ * "Owner [Edit role]" is one of the account's values, but nothing in the page tells which. Neither is guessed: that is `unclear`.
  */
-function pageValues(nodes: readonly PageNode[], names: Names, of: Stranger | null = null): Value[] {
+function whoseList(
+  texts: readonly PageText[][],
+  named: readonly boolean[],
+  names: Names,
+): Whose['kind'] {
+  const kinds = texts.map((entry, at): Whose['kind'] => {
+    if (named[at] !== true) return 'account'
+    const isBeside = ({ within }: PageText) => within !== null && !within.texts.some(names)
+    const [first = '', ...rest] = entry.filter(text => !isBeside(text)).map(({ text }) => text)
+    if (!rest.every(names)) return 'stranger'
+    const hasLabel = !names(first) && !rest.some(name => isInitials(first, name))
+    const hasMembers = entry.some(
+      text => isBeside(text) && texts.some(other => mayBeMember(other, text.within)),
+    )
+    return !hasLabel && hasMembers ? 'unclear' : 'account'
+  })
+  if (kinds.includes('stranger')) return 'stranger'
+  return kinds.includes('unclear') ? 'unclear' : 'account'
+}
+
+/**
+ * Every text of a page. The entries beside one that names the account are as `whoseList` says, but one with an address of its own
+ * is a stranger; where none names the account, all of them are once two have an address.
+ */
+function pageValues(nodes: readonly PageNode[], names: Names, whose: Whose = ACCOUNT): Value[] {
   return nodes.flatMap(node => {
-    if ('text' in node) return [{ path: null, text: node.text, of }]
+    if ('text' in node) return [{ path: null, text: node.text, whose }]
     const { entries } = node
-    if (of !== null) return entries.flatMap(entry => pageValues(entry, names, of))
+    if (whose.kind !== 'account') return entries.flatMap(entry => pageValues(entry, names, whose))
     const texts = entries.map(textsOf)
     const named = texts.map(entry => entry.some(({ text }) => names(text)))
     const people = texts.map(
       (entry, at) =>
         !named[at] && entry.some(({ text }) => oneLine(text).split(' ').some(isAddress)),
     )
-    const onlyNamesIt = texts.every((entry, at) => {
-      if (!named[at]) return true
-      const isBeside = ({ within }: PageText) => within !== null && !within.texts.some(names)
-      const [first = '', ...rest] = entry.filter(text => !isBeside(text)).map(({ text }) => text)
-      if (!rest.every(names)) return false
-      const hasLabel = !names(first) && !rest.some(name => isInitials(first, name))
-      return (
-        hasLabel ||
-        !entry.some(text => isBeside(text) && texts.some(other => differsIn(other, text.within)))
-      )
-    })
     const hasOwn = named.includes(true)
-    const othersAreStrangers = hasOwn ? !onlyNamesIt : people.filter(Boolean).length > 1
-    return entries.flatMap((entry, at) => {
-      const isPerson = people[at] === true
-      const isStranger = !named[at] && (othersAreStrangers || (hasOwn && isPerson))
-      return pageValues(entry, names, isStranger ? { isPerson } : null)
-    })
+    const areStrangers = people.filter(Boolean).length > 1
+    const others = hasOwn ? whoseList(texts, named, names) : areStrangers ? 'stranger' : 'account'
+    const list = texts.flat().map(({ text }) => text)
+    const whoseOther = (isPerson: boolean): Whose => {
+      if (hasOwn && isPerson) return strangerIf(true, isPerson)
+      switch (others) {
+        case 'account':
+          return ACCOUNT
+        case 'stranger':
+          return strangerIf(true, isPerson)
+        case 'unclear':
+          return { kind: 'unclear', list }
+        default:
+          return assertNever(others)
+      }
+    }
+    return entries.flatMap((entry, at) =>
+      pageValues(entry, names, named[at] ? ACCOUNT : whoseOther(people[at] === true)),
+    )
   })
 }
 
@@ -386,6 +424,12 @@ const shownName = (path: readonly string[], read: ReturnType<typeof nameReader>)
 
 const bodyOf = ({ body }: CheckAnswer): string => (body.kind === 'complete' ? body.text : '')
 
+const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** Equal for the same texts in any order, without those that say when something happened. */
+const digestOfAll = (texts: readonly string[]): string =>
+  digestOf(JSON.stringify([...new Set(texts.map(oneLine))].filter(text => !isInstant(text)).sort()))
+
 /** What the answers to `persona` say of it, in the order of the page. Their bodies are the broker's, already redacted. */
 export function appSays(
   { account, nobody }: AnswersSeen,
@@ -393,7 +437,7 @@ export function appSays(
   mediaType: string,
 ): AppSays {
   const [first, ...later] = account
-  if (first === undefined) return { facts: [], listsOthers: false }
+  if (first === undefined) return { facts: [], listsOthers: false, unclear: [] }
   const read = nameReader(persona)
   const names: Names = text => read(oneLine(text)).own
   const keyOf = ({ path, text }: Value): string => JSON.stringify([path, oneLine(text)])
@@ -413,14 +457,31 @@ export function appSays(
   const values: Value[] = [
     ...(address === undefined || nobody.some(answer => answer.redirectPath === redirectPath)
       ? []
-      : [{ path: ['address'], text: address, of: null }]),
+      : [{ path: ['address'], text: address, whose: ACCOUNT }]),
     ...valuesOf(bodyOf(first), names, record?.fields ?? null).filter(isOfAccount),
   ]
-  const strangers = new Set(values.flatMap(({ of }) => (of === null ? [] : [of])))
-  const listsPeople = [...strangers].some(({ isPerson }) => isPerson)
-  const facts = new Map<string, AppFact>()
+  const strangers = new Set<Whose>()
+  const unclear = new Map<readonly string[], string[]>()
+  const ofAccount: Value[] = []
   for (const value of values) {
-    if (value.of !== null) continue
+    const { whose, text } = value
+    switch (whose.kind) {
+      case 'account':
+        ofAccount.push(value)
+        break
+      case 'stranger':
+        strangers.add(whose)
+        break
+      case 'unclear':
+        unclear.set(whose.list, [...(unclear.get(whose.list) ?? []), text])
+        break
+      default:
+        assertNever(whose)
+    }
+  }
+  const listsPeople = [...strangers].some(whose => whose.kind === 'stranger' && whose.isPerson)
+  const facts = new Map<string, AppFact>()
+  for (const value of ofAccount) {
     const { text, raw, own } = read(oneLine(value.text))
     // A value the broker took out says nothing, not even whether another account has the same.
     if (text === '' || isRedacted(text) || isInstant(text)) continue
@@ -429,9 +490,16 @@ export function appSays(
     facts.set(keyOf(value), {
       name: value.path === null ? null : shownName(value.path, read),
       ...{ text: mayBeSecret(text) ? null : text, own: own || isId },
-      digest: createHash('sha256').update(raw).digest('hex'),
+      digest: digestOf(raw),
     })
   }
   const said = [...facts.values()]
-  return { facts: said, listsOthers: strangers.size > 1 && !said.some(({ own }) => own) }
+  return {
+    facts: said,
+    listsOthers: strangers.size > 1 && !said.some(({ own }) => own),
+    unclear: [...unclear].map(([list, others]): UnclearList => {
+      const stays = list.filter(text => isOfAccount({ path: null, text, whose: ACCOUNT }))
+      return { list: digestOfAll(stays), others: digestOfAll(others) }
+    }),
+  }
 }

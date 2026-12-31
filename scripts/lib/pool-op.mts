@@ -17,6 +17,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { hostParked } from './host-parked.mts'
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import {
   packJson,
@@ -154,6 +155,7 @@ function onPoolNode<O>(op: PoolOp<O>, ports: PoolOpPorts): PoolOpAnswer<O> {
       timeoutMs,
       env,
       extraRefs: refs,
+      jobId: newPoolJobId(),
       scheduler: ports.scheduler,
       // The routing line names the operation, not its packed input.
       say: (line: string) => say(line.replace(/ cmd=".*" reason=/, ` cmd="${op.script}" reason=`)),

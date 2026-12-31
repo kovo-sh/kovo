@@ -101,7 +101,15 @@ case not listed here.
 - **An OpenRouter key that is there already.** Kovo uses one from `OPENROUTER_API_KEY` or an earlier install without a
   question: tell the user the sentence in `data.message` that says which one, with its command for another key. When Kovo
   asks whether it may use a key that another tool saved, ask the user exactly that, and run the command in `remediation`
-  that fits their answer; never answer for them.
+  that fits their answer; never answer for them. It asks the same way about a key of another provider in the environment.
+- **Another provider than OpenRouter.** Setup offers OpenRouter, because it is one click, and says once that Kovo also works with
+  DeepInfra, Fireworks or Together. Do not ask about it yourself. When the user prefers one, run
+  `kovo setup --json --model-provider deepinfra` (or `fireworks`, `together`; `openrouter` goes back), also after setup is
+  complete. For Fireworks and Together, `--model-region us` keeps the model on computers in the United States. There is no
+  sign-in: the user makes a key and types it into one line in their own terminal. Relay `data.message` and
+  `remediation[0].command` in full, then wait (next point). The key never goes into the chat. After a change, tell the user the
+  sentence that says which model stays in Kovo, switched off. Details: "DeepInfra, Fireworks or Together instead of OpenRouter" in
+  `kovo guide troubleshooting`.
 - **Waiting for the key.** First write the link (or the line of a remote session) out in your reply; only then run
   `kovo wait --json`. It ends by itself when the key is there, when it was refused, or when the link has ended, so the
   user does not have to tell you. If the same answer also asks the user about the app or a restart, do not wait: they reply in
@@ -193,6 +201,7 @@ dependencies. Secrets go only in `.kovo/.env`.
   `kovo guide own-stand-ins`
 - When the app uses Supabase, also read `kovo guide supabase`
 - When the app signs people in with Firebase, also read `kovo guide firebase`
+- When the app's own server runs Better Auth (`better-auth` in its `package.json`), also read `kovo guide better-auth`
 - When the app has sign-in, also read `kovo guide test-accounts` (step 5) first, so the lab seed creates the test
   accounts.
 
@@ -228,6 +237,7 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
 1. Tell the user: "Kovo is installed and your app is running in its lab."
 2. Tell the user the scan's spend cap in plain words:
    "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it."
+   (If the user chose another provider, name that one instead of OpenRouter.)
    Say how long it takes, too: "The scan runs for up to 25 minutes, and then Kovo checks what it found, which can take
    as long again." More hosts, more source repos or a budget above $25 add a little.
    Pass their answer as `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never
@@ -257,9 +267,9 @@ Setup ends here in the chat, not in the dashboard. When `kovo setup --json` retu
    and judged them, but did not prove them, so never call them proven. If there are findings, offer to fix them together:
    add Kovo's MCP server (`kovo mcp`) to this coding agent; it lists findings and re-checks each fix.
 6. End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer. It signs the user in and opens this
-   scan. Say that it works once, and until when (`data.dashboardLink.expiresAt`, in the user's own time). Then write it as a link
-   of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside it. In a remote
-   session it is not this link: see "The dashboard" below.
+   scan. Say that it works once, for 24 hours, and until when (`data.dashboardLink.expiresAt`, in the user's own time). Then write
+   it as a link of its own on the last line of your reply: "Open the full results: …". Never give a second dashboard link beside
+   it. In a remote session it is not this link: see "The dashboard" below.
 
 **When a scan stops** (`needs_human`, exit 3: `data.hold.kind` `budget_paused`, `paused`, or `awaiting_approval` on a
 live app), relay `data.message` to the user word for word and wait for their own answer; never approve a step or raise a
@@ -268,9 +278,10 @@ budget on your own. Then run the matching `remediation[].command`, and `kovo wai
 **The dashboard.** Setup never opens the dashboard, and you give no link to it before a scan unless the user asks: then
 run `kovo login --json` and give them the link in its `data.message`. After a scan, when the link was used, is too old or
 could not be made (`data.dashboardLink` is `null`), run `kovo login --run <run-id> --json` and give them its new
-`data.dashboardLink.url`. Never say the dashboard is open, and never give the bare dashboard URL: it opens nothing in a
-browser that is not signed in. In a remote session (`data.remote` of setup is `true`), first relay the port-forward steps in
-"The dashboard in a remote (SSH) session" in `kovo guide troubleshooting`, also at the end of a scan, and only then a fresh link.
+`data.dashboardLink.url`, which works once, for 24 hours. Never say the dashboard is open, and never give the bare dashboard
+URL: it opens nothing in a browser that is not signed in. In a remote session (`data.remote` of setup is `true`), first relay
+the port-forward steps in "The dashboard in a remote (SSH) session" in `kovo guide troubleshooting`, also at the end of a scan,
+and only then a fresh link.
 
 ## Uninstall
 

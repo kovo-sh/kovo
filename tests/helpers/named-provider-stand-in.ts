@@ -1,5 +1,5 @@
 /**
- * DeepInfra and Fireworks on this machine: their model lists and Chat Completions, with the refusals as they document them.
+ * DeepInfra, Fireworks and Together on this machine: their model lists and Chat Completions, with the refusals they give.
  * `openrouter-stand-in-preload.mjs` sends the requests for their hosts here.
  */
 import { once } from 'node:events'

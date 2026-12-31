@@ -67,7 +67,7 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase, steelmanDefense, then the structured facts precede label, all but missingFact and acquittalGrant required', () => {
+test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede label; three are optional', () => {
   const params = submitVerdictTool(offerOf(OFFERED)).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
@@ -85,14 +85,23 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the structured fac
   ]
   assert.deepEqual(
     Object.keys(params.properties),
-    keys.toSpliced(keys.indexOf('citations'), 0, 'missingFact', 'acquittalGrant'),
+    keys.toSpliced(keys.indexOf('citations'), 0, 'missingFact', 'acquittalGrant', 'primaryEntity'),
   )
   assert.deepEqual(params.required, keys)
+  assert.ok(!params.required.includes('primaryEntity'))
   assert.deepEqual(params.properties.platformGlobalAuthority!.enum, [
     'none',
     'checked_and_held',
     'bypassed_or_misapplied',
   ])
+})
+
+test('primaryEntity is optional: a verdict without it decodes under every label', () => {
+  for (const label of OFFERED) {
+    const r = decodeSubmitVerdict({ ...valid, label }, offerOf(OFFERED))
+    assert.ok(r.kind === 'parsed', label)
+    assert.deepEqual(r.reply.primaryEntity, { kind: 'unstated' })
+  }
 })
 
 test('platformGlobalAuthority: required enum; a conviction through a held platform-global check is rejected', () => {
@@ -139,6 +148,7 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     'violation_case_not_string',
     'steelman_not_string',
     'acquittal_grant_malformed',
+    'primary_entity_not_a_name',
     'label_not_offered',
     'citations_not_array',
     'citation_malformed',

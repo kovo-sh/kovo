@@ -94,7 +94,8 @@ export function createPoolPlanner(opts, mode, deps = {}) {
  * Run the batch. deps: { env, stdout, stderr, now, signalTarget, killGraceMs, hookDrainMs } (signalTarget:
  * EventEmitter receiving 'SIGTERM'/'SIGINT'; defaults to `process`). Resolves `{ exitCode, jobs, table }`.
  * Pool mode (opts.pool auto|local|remote) also takes deps { poolNodes, probePool(nodes), poolPollMs,
- * sshTimeoutMs } (defaults: loadPoolConfig(), pool-scheduler probePool, --pool-poll-sec) and an optional
+ * sshTimeoutMs } (defaults: loadPoolConfig(), pool-scheduler probePool, --pool-poll-sec), an optional
+ * `onNodeTaken(node)` (called before a placed job's worker starts; a throw ends that job) and an optional
  * shared `inflightLedger` (createInflightLedger: the pool-leases handle; default: one per batch).
  */
 export function runBatch(opts, deps = {}) {
@@ -343,6 +344,16 @@ export function runBatch(opts, deps = {}) {
       startNext()
     }
 
+    /** End a placed job whose worker never started. */
+    const endUnstarted = (job, exit, why) => {
+      job.state = 'done'
+      job.exit = exit
+      job.endedAt = Date.now()
+      job.tail = job.last = why
+      job.closed = Promise.resolve()
+      onJobDone(job)
+    }
+
     const start = (job, { node } = {}) => {
       job.state = 'running'
       job.startedAt ??= Date.now()
@@ -370,13 +381,14 @@ export function runBatch(opts, deps = {}) {
       try {
         fd = openSync(job.logPath, 'a', 0o600)
       } catch (err) {
-        job.state = 'done'
-        job.exit = 1
-        job.endedAt = Date.now()
-        job.last = `cannot open log: ${err?.code ?? err?.message}`
-        job.tail = job.last
-        job.closed = Promise.resolve()
-        onJobDone(job)
+        endUnstarted(job, 1, `cannot open log: ${err?.code ?? err?.message}`)
+        return
+      }
+      try {
+        if (node) pool.take(node.name) // agy: the session pin names this node before the worker starts
+      } catch (err) {
+        closeSync(fd)
+        endUnstarted(job, 1, `node ${node.name} not taken: ${err?.message ?? err}`)
         return
       }
       let resolveClosed
@@ -385,13 +397,8 @@ export function runBatch(opts, deps = {}) {
         job.child = groups.spawn(spawnCmd, spawnArgs, { cwd: job.cwd ?? process.cwd(), env: jobEnv, stdio: ['ignore', fd, fd] })
       } catch (err) {
         closeSync(fd)
-        job.state = 'done'
-        job.exit = 127
-        job.endedAt = Date.now()
-        job.last = `spawn failed: ${err?.code ?? err?.message}`
-        job.tail = job.last
         resolveClosed()
-        onJobDone(job)
+        endUnstarted(job, 127, `spawn failed: ${err?.code ?? err?.message}`)
         return
       }
       closeSync(fd) // the child holds its own copy
