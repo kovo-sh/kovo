@@ -43,6 +43,7 @@ import { runHostExploreScript } from './prove-explore-script.ts'
 import { proveRejectionDetailOf } from './prove-rejection-detail.ts'
 import {
   ProveHttpTransportError,
+  circuitFactsOf,
   retryAfterNoteOf,
   roundTimeoutHintOf,
 } from './prove-transport-error.ts'
@@ -337,6 +338,7 @@ async function runRoundScriptPhase(
         reasonCode: err.reasonCode,
         errorClass: 'http_error',
         hint: `${err.reasonCode}: ${msg}${retryAfterNoteOf(err)}`,
+        facts: circuitFactsOf(err),
         errorLine: scriptLineOf(err, filename),
       }
     }

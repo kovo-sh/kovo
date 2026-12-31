@@ -7,11 +7,17 @@ import type { ProofScriptErrorClass } from '../../core/ports/kovo-scan-runtime.t
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { egressDeniedCodeIn } from '../../boundary/transport/broker-lifecycle-custody.ts'
 import { MAX_PROVE_ROUND_TIMEOUT_MS } from '../../run-safety-budgets.ts'
+import { brokerCircuitOutcomeIn } from '../../boundary/transport/origin-outage-recovery.ts'
+import type {
+  BrokerCircuitGap,
+  BrokerCircuitOutcome,
+} from '../../core/coverage/broker-circuit-outcome.ts'
 import { errorCodeOf } from '../../core/coverage/prove-outcome-classifier.ts'
 import {
   ProveSettlementPhaseEndedError,
   type SettlementPhaseEndedGap,
 } from './prove-settlement-clock.ts'
+import { HOST_ERROR_OF_MIRROR } from './prove-sandbox-misuse.ts'
 import { rejectedSettlement, type SettlementRejection } from './prove-terminal-evidence.ts'
 
 /**
@@ -25,12 +31,38 @@ export class ProveHttpTransportError extends Error {
    * cooldown, readable by the script (`catch (e) { e.retryAfterMs }`); `null` for every other failure.
    */
   readonly retryAfterMs: number | null
-  constructor(message: string, reasonCode: string, retryAfterMs: number | null = null) {
+  /** The open circuit that refused or cut the send; `null` for every other failure. */
+  readonly circuit: BrokerCircuitOutcome | null
+  constructor(
+    message: string,
+    reasonCode: string,
+    retryAfterMs: number | null = null,
+    circuit: BrokerCircuitOutcome | null = null,
+  ) {
     super(message)
     this.name = 'ProveHttpTransportError'
     this.reasonCode = reasonCode
     this.retryAfterMs = retryAfterMs
+    this.circuit = circuit
   }
+}
+
+/** The typed rejection fact of a send an open circuit refused or cut. */
+interface BrokerCircuitFacts {
+  readonly kind: 'control_or_budget_gap'
+  readonly gap: BrokerCircuitGap
+}
+
+/**
+ * The rejection fact of a failed send: its circuit's scope and sent state (`undefined`: no circuit was open). A script
+ * holds a copy of the error without its object fields, so the circuit is read off the host's own error, which the
+ * script cannot change.
+ */
+export function circuitFactsOf(err: ProveHttpTransportError): BrokerCircuitFacts | undefined {
+  const host = HOST_ERROR_OF_MIRROR.get(err) ?? err
+  const circuit = host instanceof ProveHttpTransportError ? host.circuit : null
+  if (circuit === null) return undefined
+  return { kind: 'control_or_budget_gap', gap: { gap: 'broker_circuit_open', ...circuit } }
 }
 
 /** A round-timeout message plus its recovery: the `kovo-run` flag that raises one slow round's wall clock. */
@@ -51,9 +83,11 @@ export function proveSendFailureOf(err: unknown, channel: 'http' | 'ws'): ProveH
   const msg = err instanceof Error ? err.message : String(err)
   const throttle = brokerThrottleOf(err)
   const code = throttle === null ? transportReasonCodeOf(err) : throttle.code
+  const retryAfterMs = throttle?.retryAfterMs ?? null
+  const circuit = brokerCircuitOutcomeIn(err)
   return channel === 'ws'
-    ? new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${code}`, throttle?.retryAfterMs ?? null)
-    : new ProveHttpTransportError(msg, code, throttle?.retryAfterMs ?? null)
+    ? new ProveHttpTransportError(`kovo.ws: ${msg}`, `ws_${code}`, retryAfterMs, circuit)
+    : new ProveHttpTransportError(msg, code, retryAfterMs, circuit)
 }
 
 /**
@@ -85,6 +119,8 @@ interface BrokeredSendRejection {
   readonly reasonCode: 'settlement_transport_error'
   readonly errorClass: ProofScriptErrorClass
   readonly hint: string
+  /** `undefined`: the send failed for another reason than an open circuit. */
+  readonly facts: BrokerCircuitFacts | undefined
 }
 
 /** Host settlement ended without a verdict: a brokered-send failure, or the settlement-phase clock ending it. */
@@ -131,5 +167,6 @@ export function settlementTransportRejection(
     reasonCode: 'settlement_transport_error',
     errorClass: 'http_error',
     hint: `host settlement send failed (${err.reasonCode}): ${err.message}${retryAfterNoteOf(err)}`,
+    facts: circuitFactsOf(err),
   }
 }
