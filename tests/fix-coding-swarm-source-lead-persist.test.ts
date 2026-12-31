@@ -42,6 +42,7 @@ import { bindSwarmLeadPersistence } from '../src/server/engine/live-adapters.ts'
 import { Store } from '../src/server/store.ts'
 import { hostOnlyPlaneOf } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STORE_ORIGIN = 'https://source-lead-persist.example'
@@ -100,7 +101,7 @@ describe('coding-swarm source leads persist at emission time', () => {
     let finalPersisted = (): void => {}
     const w1Done = new Promise<void>(r => (finalPersisted = r))
     const counters = new Map<string, number>()
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => 0,
@@ -128,7 +129,7 @@ describe('coding-swarm source leads persist at emission time', () => {
         }
         return reply('', [['finish_scan', { disposition: 'inconclusive', summary: 'done' }]])
       },
-    }
+    })
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       runId: 'run-source-lead-persist',

@@ -41,6 +41,7 @@ import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { EMPTY_TALLY } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -94,7 +95,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
   })
   const ctl = new AbortController()
   let opening = ''
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => 0,
@@ -110,7 +111,7 @@ async function rootTurn0(): Promise<{ opening: string; counters: Map<string, num
         model: 'mock',
       }
     },
-  }
+  })
   const rt = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],
@@ -295,11 +296,10 @@ describe('Root and worker doctrine', () => {
   test('the Root opening carries no stay-solo cue', () => {
     assert.equal(
       SESSION_OPENING_TAIL.root,
-      'If the target has multiple disjoint areas and idle_worker_slots > 0, fan out with parallel spawn_worker calls in one ' +
-        'turn across every distinct top-level module or route family, up to idle_worker_slots and the remaining budget ' +
-        '(one disjoint area each: one cohesive module or directory, or one controller family, from the source tree and the OP ' +
-        'rows of kovo-board open). Do not bundle unrelated modules into one worker while slots and most of the budget are idle. ' +
-        'Each worker proves its own leads and pulls its next row itself.',
+      'If the target has multiple disjoint areas, fan out with parallel spawn_worker calls in one turn across every distinct ' +
+        'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
+        'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
+        'budget are idle. Then start provers on the leads as they arrive.',
     )
   })
 })

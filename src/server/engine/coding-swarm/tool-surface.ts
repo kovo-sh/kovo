@@ -324,6 +324,12 @@ export async function dispatchCodingSwarmToolCall(
   }
 }
 
+/** The report a turn hands over by `end_task`, its other calls aside (`null`: none). */
+export function endTaskReportOf(calls: readonly SwarmLlmToolCall[]): string | null {
+  const call = calls.find(c => c.function.name === END_TASK_TOOL.function.name)
+  return call === undefined ? null : endTaskSummaryOf(call.function.arguments)
+}
+
 /** The `summary` of one `end_task` call; `null`: malformed arguments. */
 function endTaskSummaryOf(rawArgs: string): string | null {
   let args: unknown

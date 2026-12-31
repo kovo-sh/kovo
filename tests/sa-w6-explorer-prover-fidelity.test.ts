@@ -393,11 +393,10 @@ describe('F-24: a reply cut at the output ceiling', () => {
       cut('orders skip the owner '),
       cut('check; refunds skip '),
       { text: 'the tenant check' },
-      { text: 'done' },
     ])
-    assert.equal(result.stopReason, 'finished')
-    assert.deepEqual(durable, [joined, 'done'])
-    assert.equal(result.summary, `${joined}\n\ndone`)
+    assert.equal(result.stopReason, 'budget')
+    assert.deepEqual(durable, [joined])
+    assert.equal(result.summary, joined)
   })
 
   it('a session stopped before the continuation keeps the cut part', async t => {

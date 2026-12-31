@@ -49,6 +49,7 @@ import {
 import { proveReq } from './helpers/prove-render-req.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -87,7 +88,7 @@ async function runSteps(
   const outputs: string[] = []
   const lastRun: string[] = []
   let turn = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => turn,
@@ -109,7 +110,7 @@ async function runSteps(
       }
       return { text: 'go', toolCalls: [call], finishReason: 'tool_calls', usage, model: 'mock' }
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],

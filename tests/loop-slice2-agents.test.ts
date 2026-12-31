@@ -38,6 +38,7 @@ import { UNRECORDED_TURN0 } from '../src/server/observability/turn0-timeline.ts'
 import type { Store } from '../src/server/store.ts'
 import { UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const SECRET = 'planted-session-token-9b77aa10'
@@ -109,7 +110,7 @@ async function runAgents(
   const stop = new AbortController()
   const played = new Map<string, number>()
   const seen: Record<string, SwarmLlmRequest['messages'][]> = {}
-  const llm = {
+  const llm = endsByTask({
     ...{ model: 'mock-model', contextWindow: 200_000, calls: () => 0, spendUsd: () => 0 },
     complete: async (request: SwarmLlmRequest) => {
       const agent = request.conversation!.id
@@ -128,7 +129,7 @@ async function runAgents(
         stopRun: () => stop.abort(new Error('the run was stopped')),
       })
     },
-  }
+  })
   // The progress line shows whole seconds: a slow host must not make two runs differ.
   const telemetry = { ...bridge.runtime.telemetry, elapsedSec: () => 0 }
   const loopTimeline = loopOf(bridge.runtime.loopTimeline)
@@ -218,9 +219,6 @@ test('area workers run beside the Root: rows, system lines, links, stop causes, 
       async () => {
         leadPosted.resolve()
         await fourthStarted.promise
-        return reply(`Read everything with ${SECRET}.`)
-      },
-      () => {
         setTimeout(firstDone.resolve, 5)
         return reply(`Read everything with ${SECRET}.`)
       },
@@ -386,7 +384,6 @@ test('every agent is sent byte-identical messages with recording on, off, and fa
         ],
         w1: [
           () => reply('look', shell('c1', 'ls /repos')),
-          () => reply('done'),
           () => {
             setTimeout(childDone.resolve, 5)
             return reply('done')
@@ -395,7 +392,7 @@ test('every agent is sent byte-identical messages with recording on, off, and fa
       },
       recorded => loop ?? recorded,
     )
-    assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [2, 3])
+    assert.deepEqual([seen.coordinator?.length, seen.w1?.length], [2, 2])
     return seen
   }
   const failing = openLoopTimeline(failingSink, 'run-1', 'file-1', clockOf({ now: 0 }))

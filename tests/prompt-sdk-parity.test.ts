@@ -70,14 +70,14 @@ describe('KV prefix: one run-invariant head, the round-target fact in Run facts'
 describe('fan-out and first-proof wording', () => {
   const root = split('https://app-a.test', 'alpha', 0, 'root')
 
-  it('the Root head and opening tail give each spawn one cohesive module and leave the next row to the warm worker', () => {
+  it('the Root head and opening tail give each spawn one cohesive module and leave the rest of a cluster to its warm prover', () => {
     assert.match(
       root.head,
-      /Each spawn_worker call covers one cohesive module or directory, not a bundle of several\./,
+      /spawn deep auditors across every disjoint unvisited area in parallel with spawn_worker, one cohesive module or directory each/,
     )
     assert.match(
       root.head,
-      /a worker proves what it finds, then pulls its next row itself with kovo-board claim/,
+      /start warm provers in parallel, one per unrelated cluster of leads .*: it drains the related ones itself/,
     )
     assert.match(
       SESSION_OPENING_TAIL.root,

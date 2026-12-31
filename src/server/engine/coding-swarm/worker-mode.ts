@@ -42,8 +42,9 @@ export type DutyCall =
   | { readonly builtin: 'kovo-run' }
   | { readonly builtin: 'kovo-board'; readonly verb: string | undefined }
 
-/** The lead verbs of a session that settles leads. */
-const SETTLING_VERBS: ReadonlySet<string | undefined> = new Set(['claim', 'acquit', 'release'])
+/** Whether a board verb holds or settles a lead, which only a session that proves does. */
+const settlesLeads = (verb: string | undefined): boolean =>
+  verb === 'claim' || verb === 'acquit' || verb === 'release'
 
 /** The refusal of a builtin call outside the worker's duty (`null`: it is served). */
 export function dutyRefusal(duty: SubWorkerDuty, call: DutyCall): string | null {
@@ -55,7 +56,7 @@ export function dutyRefusal(duty: SubWorkerDuty, call: DutyCall): string | null 
         case 'kovo-run':
           return AUDITOR_REFUSAL
         case 'kovo-board':
-          return SETTLING_VERBS.has(call.verb) ? AUDITOR_REFUSAL : null
+          return settlesLeads(call.verb) ? AUDITOR_REFUSAL : null
         default:
           return assertNever(call, 'DutyCall')
       }

@@ -55,6 +55,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const TARGET = 'http://app.test'
@@ -134,7 +135,7 @@ const confirmedProof = (
 function scriptedLlm(calls: readonly { command: string; stdin: string }[]): SwarmLlmPort {
   let n = 0
   const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
-  return {
+  return endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => n,
@@ -147,7 +148,7 @@ function scriptedLlm(calls: readonly { command: string; stdin: string }[]): Swar
       const finishReason = toolCalls.length > 0 ? 'tool_calls' : 'stop'
       return { text: 'step', toolCalls, finishReason, usage, model: 'mock' }
     },
-  }
+  })
 }
 
 /** The real worker loop over a scripted provider (`calls`), kernel (`outcomes`, in order) and board. */

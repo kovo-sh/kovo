@@ -141,10 +141,7 @@ export function resolveMaxConcurrentAuditors(input: MaxConcurrentAuditorsInput =
   const requested =
     explicit !== undefined && Number.isFinite(explicit) && explicit > 0
       ? explicit
-      : parseBoundedBudgetEnv(
-          MAX_CONCURRENT_AUDITORS_ENV_KEY,
-          input.env ?? defaultRuntimeEnv().env,
-        )
+      : parseBoundedBudgetEnv(MAX_CONCURRENT_AUDITORS_ENV_KEY, input.env ?? defaultRuntimeEnv().env)
   return clampBoundedInt(
     requested ?? SWARM_MAX_CONCURRENT_AUDITORS,
     RUN_WORKER_CONCURRENCY_HARD_CEILINGS.maxWorkerConcurrency,

@@ -36,6 +36,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -124,7 +125,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
     }))
     const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -142,7 +143,7 @@ describe('worker explore round: route-observation spill, structural facts, no sc
           model: 'mock',
         }
       },
-    }
+    })
     const counters = new Map<string, number>()
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),

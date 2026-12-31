@@ -39,6 +39,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { spawnDisposable } from './helpers/disposable.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 
@@ -109,7 +110,7 @@ async function runCommands(
   const progress: string[] = []
   const counters = new Map<string, number>()
   let turn = 0
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     contextWindow: 200_000,
     calls: () => turn,
@@ -139,7 +140,7 @@ async function runCommands(
       }
       return res
     },
-  }
+  })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     allowedOrigins: [TARGET],

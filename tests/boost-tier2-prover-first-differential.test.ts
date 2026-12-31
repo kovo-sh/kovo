@@ -73,7 +73,11 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   board.postLead('w9', 'src/items', 'check skipped', { kind: 'model_authored' })
   const { lead: posted } = board.leads.openRows()[0]!
   const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {
-    const brief = focusedWorkerBrief({ duty: 'prover', source: 'black_box', attempt: null, lead, packet: null }, null, 'B')
+    const brief = focusedWorkerBrief(
+      { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null },
+      null,
+      'B',
+    )
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],

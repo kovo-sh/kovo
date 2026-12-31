@@ -59,6 +59,7 @@ import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import { premiseQueryOf, renderPremiseQuery } from './kovo-run-premise.ts'
 import {
   dispatchCodingSwarmToolCall,
+  endTaskReportOf,
   runToolCallBatch,
   NO_RELAY_USAGE,
   usageError,
@@ -331,7 +332,7 @@ class MinimalCodingWorker {
       }
       this.usage.noteServed(res) // billed even when served after the stop
       if (signal.aborted) {
-        // Served after the stop: its tool calls never run, but a tool-less reply is the session's paid-for last word.
+        // Served after the stop: its tool calls never run, but a reply or `end_task` report is the paid-for last word.
         this.counter('turn.served_after_stop')
         await this.keepReplyAfterStop(res, turnStartMs)
         stopReason = 'aborted'
@@ -355,6 +356,7 @@ class MinimalCodingWorker {
       await this.appendServedTurn(res, turnStartMs)
       if (signal.aborted) {
         if (res.toolCalls.length === 0) this.leads.finalReply(this.turnShape.reply)
+        this.turnShape.endTask(endTaskReportOf(res.toolCalls) ?? '')
         stopReason = 'aborted' // stopped while the pre-stop turn was appended: its tool calls never execute
         break
       }
@@ -394,7 +396,7 @@ class MinimalCodingWorker {
       this.breach.rethrow()
       if (this.finished) break // an accepted finish_scan / end_task (stopReason stays `finished`)
     }
-    // The `end_task` report, or a cut reply the stop left without its continuation.
+    // The `end_task` report, or the prose a session stopped by something else leaves.
     if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.lastWord)
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
@@ -424,13 +426,15 @@ class MinimalCodingWorker {
 
   /** A tool-less reply served after the stop: durable lead, report summary and transcript (no counted turn). */
   private async keepReplyAfterStop(res: SwarmLlmResponse, turnStartMs: number): Promise<void> {
-    if (res.toolCalls.length > 0 || res.text.trim() === '') return
+    const report = endTaskReportOf(res.toolCalls)
+    if (report === null && (res.toolCalls.length > 0 || res.text.trim() === '')) return
     const { board, workerId } = this.o
     if (board.isDisposed()) return this.counter('turn.final_reply_after_dispose') // abandoned past the drain grace
     this.counter('turn.final_reply_after_stop')
     this.turnShape.noteTurn(res)
+    this.turnShape.endTask(report ?? '')
     board.reads.acknowledge(workerId, this.session.seenSeq)
-    this.leads.finalReply(this.turnShape.reply)
+    this.leads.finalReply(report ?? this.turnShape.reply)
     await this.appendServedTurn(res, turnStartMs)
   }
 

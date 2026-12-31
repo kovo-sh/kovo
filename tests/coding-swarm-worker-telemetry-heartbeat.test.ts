@@ -35,6 +35,7 @@ import type {
 import { nextReports } from './helpers/worker-events.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 test('the Root prompt carries progress facts (no solo probe workflow); a sub-worker brief carries its assignment', () => {
   const rt = {
@@ -108,7 +109,7 @@ test(
     ]
     let release = (): void => {}
     const gate = new Promise<void>(r => (release = r))
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'fixture',
       contextWindow: 200_000,
       calls: () => 0,
@@ -124,7 +125,7 @@ test(
         await gate
         return reply('worker done')
       },
-    }
+    })
     const hop = (i: number) => ({
       exchangeId: `p${i}`,
       persona: 'alice',

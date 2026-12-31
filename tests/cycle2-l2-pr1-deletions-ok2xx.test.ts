@@ -29,6 +29,7 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -36,7 +37,7 @@ const newBoard = () => new SwarmBoard(() => assert.fail('no truncation expected'
 describe('deleted spawn cages', () => {
   it('spawn_worker offers no lens or lease; a stale lens and a foreign lead area parse, any mode is refused', () => {
     const schema = JSON.stringify(SPAWN_WORKER_PI_TOOL)
-    for (const token of ['lens', 'audit', 'lease', 'overlapping a running'])
+    for (const token of ['lens', 'lease', 'overlapping a running'])
       assert.equal(schema.includes(token), false, token)
     const board = newBoard()
     const lead = board.postLead('w9', 'src/items', 'free-text hunch', {
@@ -45,12 +46,15 @@ describe('deleted spawn cages', () => {
     const parse = (args: Readonly<Record<string, unknown>>) =>
       parseSpawnFocus(args, board, () => null, 'black_box')
     const focus = parse({ lens: 'nope', lead: lead.seq })
-    assert.deepEqual(focus, { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null })
+    assert.deepEqual(focus, {
+      duty: 'prover',
+      source: 'black_box',
+      attempt: null,
+      lead,
+      packet: null,
+    })
     for (const mode of ['prover', 'finder'])
-      assert.match(
-        String(parse({ mode, lead: lead.seq })),
-        /there is no mode: every spawned worker/,
-      )
+      assert.match(String(parse({ mode, lead: lead.seq })), /there is no mode argument$/)
   })
 })
 
@@ -131,7 +135,7 @@ describe('one ok2xxOps writer', () => {
     })
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
     let turn = 0
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => turn,
@@ -147,7 +151,7 @@ describe('one ok2xxOps writer', () => {
           ? { text: '', toolCalls: [call], finishReason: 'tool_calls', usage, model: 'mock' }
           : { text: 'done', toolCalls: [], finishReason: 'stop', usage, model: 'mock' }
       },
-    }
+    })
     const counters: string[] = []
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),

@@ -99,7 +99,8 @@ function openWorkLines(mode: TargetMode): string[] {
     'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
       'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
       'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
-      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a method its server declared that nobody sent, or an object path only GET ' +
+      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a ' +
+      'method its server declared that nobody sent, or an object path only GET ' +
       "was sent to (stateChangingSent=none). kovo-board claim 'METHOD /path' takes a row for one session; a stopped " +
       "worker's rows reopen by themselves.",
     'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +

@@ -44,6 +44,7 @@ import { ex10SerialTwinRace } from './fixtures/micro-exercises/ex10-serial-twin-
 import { ex11MassAssignAndCmdEval } from './fixtures/micro-exercises/ex11-mass-assign-and-cmd-eval.ts'
 import { call, EXERCISE_MODES, launchExercise } from './fixtures/micro-exercises/types.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 
@@ -106,7 +107,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     }))
     const usage = { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, costUsd: 0 }
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -122,7 +123,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
           model: 'mock',
         }
       },
-    }
+    })
     const proofs: ProofScriptInput[] = []
     const counters = new Map<string, number>()
     const explore: ExploreScriptOutcome = {

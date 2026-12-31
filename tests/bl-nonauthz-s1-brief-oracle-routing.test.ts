@@ -1,5 +1,5 @@
 /**
- * Brief oracle routing (rung 1, hermetic, `$0`): the `[area worker]` brief points at the live `kovo-run --help` catalog
+ * Brief oracle routing (rung 1, hermetic, `$0`): the black-box prover's brief points at the live `kovo-run --help` catalog
  * for its `--oracle` ids and asks for the two-persona differential on AuthZ leads only; any other lead that names an
  * oracle starts from that oracle's own contract. No oracle id is copied into the brief.
  */
@@ -26,7 +26,7 @@ const argvOf = (quoted: string, oracle: string): string[] =>
   quoted.replaceAll('`', '').replace('<id>', oracle).split(' ').slice(1)
 
 test('the brief names the oracle catalog command, and every kovo-run form in it is one the host documents', () => {
-  assert.ok(PROVER_LINE.includes(`${HELP} lists the valid --oracle ids.`))
+  assert.ok(PROVER_LINE.includes(`${HELP} lists the valid --oracle ids`))
   assert.deepEqual(PROVER_LINE.match(/`kovo-run[^`]*`/g), [
     HELP,
     '`kovo-run`',

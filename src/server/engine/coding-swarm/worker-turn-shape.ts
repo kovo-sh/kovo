@@ -86,9 +86,9 @@ export class WorkerTurnShape {
     this.endSummary = summary.trim()
   }
 
-  /** What the session leaves as its last word: its `end_task` report, else a cut reply it never continued (`''`: none). */
+  /** The session's last word: its `end_task` report, else (something else stopped it) its latest prose, cut or whole. */
   get lastWord(): string {
-    return this.endSummary || this.cutText.trim()
+    return this.endSummary || this.cutText.trim() || this.narration
   }
 
   /** Classify a turn with no tool call (call after {@link noteTurn}). */
@@ -111,7 +111,7 @@ export class WorkerTurnShape {
   /** The worker's report summary: every held reply and its last word, else the `empty_exit` fact line. */
   exitSummary(): string {
     const held = this.heldReplies
-    const last = this.lastWord || this.lastText || this.narration
+    const last = this.lastWord || this.lastText
     return (
       [...held, ...(last === '' || last === held.at(-1) ? [] : [last])].join('\n\n') ||
       'empty_exit (no final text reply)'

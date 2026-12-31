@@ -111,8 +111,8 @@ non-streaming bodies. It routes each request by system-prompt marker:
   contracts`, `src/server/engine/coding-swarm/`):** the engine's ONE tool is `bash`; probes, proofs, and board posts
   are host builtins (`kovo-http`, `kovo-prove`, `kovo-board`), and every other command runs in the worker's pooled
   workspace sandbox (a `kovo-worker` REPL sibling spawned through `docker-proxy`). Only the run's first worker
-  conversation leads (`mock-swarm-scripts.mjs` `codingSwarmLeadTurn`); every other area worker finishes at once with a
-  tool-less reply.
+  conversation leads (`mock-swarm-scripts.mjs` `codingSwarmLeadTurn`); every spawned child finishes at once with an
+  `end_task` call.
   1. `sed -n '1,40p'` one seeded handler in each of 3 repos (`portal-web`, `upload-svc`, and the `customer-hub`
      monorepo; a repo counts only if the `exit=0` result contains its route), plus `kovo-http --as user-a` to the
      workspace directory.

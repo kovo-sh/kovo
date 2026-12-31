@@ -52,6 +52,7 @@ import { settleProveIntraTenantRbac } from './helpers/judged-settlement.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { kovoRunCommandOf } from './helpers/kovo-run-command.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const MARK = 'kovo_rb_5e2a9c7f1d3b4a6c8e0f2d4b6a8c0e1f'
@@ -355,7 +356,7 @@ describe('worker loopback: --premise over the real hosted runtime sends 0 reques
       function: { name: 'bash', arguments: JSON.stringify(args) },
     }))
     const seen: string[][] = []
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => seen.length,
@@ -371,7 +372,7 @@ describe('worker loopback: --premise over the real hosted runtime sends 0 reques
           model: 'mock',
         }
       },
-    }
+    })
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-premise-query-'))
     try {
       await runMinimalCodingWorker({

@@ -20,6 +20,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -74,16 +75,18 @@ function runtimeOf(brain: Brain | null, runScratchDir: string | null) {
     }),
   })
   let calls = 0
-  const llm: SwarmLlmPort | null = brain && {
-    model: 'scripted',
-    contextWindow: 200_000,
-    calls: () => calls,
-    spendUsd: () => 0,
-    complete: async req => {
-      calls += 1
-      return brain(req.conversation!.id, req.conversation!.turn, req)
-    },
-  }
+  const llm: SwarmLlmPort | null =
+    brain &&
+    endsByTask({
+      model: 'scripted',
+      contextWindow: 200_000,
+      calls: () => calls,
+      spendUsd: () => 0,
+      complete: async req => {
+        calls += 1
+        return brain(req.conversation!.id, req.conversation!.turn, req)
+      },
+    })
   const rt: MinimalSwarmRuntime = {
     ...inertScanRuntimePorts(),
     runId: 'l2-pr4',

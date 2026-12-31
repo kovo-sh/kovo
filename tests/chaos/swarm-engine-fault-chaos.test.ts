@@ -52,7 +52,6 @@ import {
   type RootBrain,
   seamLlm,
   synthPool,
-  textReply,
   toolReply,
 } from '../helpers/engine-chaos-harness.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
@@ -357,7 +356,7 @@ async function stopMidSettlement(deadlineMs: number | undefined) {
     if (!isRoot(view))
       return view.results.length === 0
         ? proveReply('w1-prove-write', WRITE_OP)
-        : textReply('w1-done', 'area covered')
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     const n = view.results.length
     if (n === 0) return proveReply('prove-read', READ_OP)
     if (n === 1)
@@ -754,7 +753,9 @@ test('a host builtin that throws on the Root is an exit-3 result: the sibling pr
   const brain: RootBrain = view => {
     const n = view.results.length
     if (!isRoot(view))
-      return n === 0 ? proveReply('w1-prove', WRITE_OP) : textReply('w1-done', 'area covered')
+      return n === 0
+        ? proveReply('w1-prove', WRITE_OP)
+        : toolReply('w1-done', 'end_task', { summary: 'area covered' })
     if (n === 0)
       return toolReply('spawn', 'spawn_worker', { area: 'svc/items', brief: 'prove the write' })
     if (roundLive && !graphAsked) {

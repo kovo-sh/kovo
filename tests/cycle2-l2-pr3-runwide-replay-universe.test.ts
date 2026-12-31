@@ -42,6 +42,7 @@ import { FORK_IDLE, NO_FORK_DB, FRESH_FORK_POD } from './helpers/fork-db-ports.t
 import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { toCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { operationKey } from './helpers/branded-seams.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const PERSONAS = { alice: { headers: { 'x-persona': 'alice' }, tenant: 't1', role: 'member' } }
 const dir = mkdtempSync(join(tmpdir(), 'kovo-c2l2-pr3-'))
@@ -92,7 +93,7 @@ describe('run-wide <worker>:r<N> replay', () => {
     let turn = 0
     let outputs: string[] = []
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       contextWindow: 200_000,
       calls: () => turn,
@@ -106,7 +107,7 @@ describe('run-wide <worker>:r<N> replay', () => {
         const toolCalls = [{ id: `c${turn}`, type: 'function' as const, function: fn }]
         return { text: '', toolCalls, finishReason: 'tool_calls', usage, model: 'mock' }
       },
-    }
+    })
     await runMinimalCodingWorker({
       role: { kind: 'subworker', duty: 'prover', brief: '' },
       ...{ rt, llm, ledger, workerId },

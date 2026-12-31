@@ -33,6 +33,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -212,7 +213,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
     ),
     reply('done'),
   ]
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => seen.length,
     spendUsd: () => 0,
@@ -220,7 +221,7 @@ async function runWorker(delays: Readonly<Record<string, number>>) {
       seen.push(req.messages.map(m => ({ ...m })))
       return script[seen.length - 1] ?? reply('done')
     },
-  }
+  })
   const root = mkdtempSync(join(tmpdir(), 'parallel-tool-batch-'))
   dirs.push(root)
   const finished: string[] = []
@@ -249,7 +250,7 @@ describe('minimal worker parallel tool batch', () => {
     const delays = { 'ls a': 160, 'ls b': 40, 'ls c': 120, 'ls d': 80 }
     const { r, seen, finished, elapsed } = await runWorker(delays)
     assert.equal(r.stopReason, 'finished')
-    assert.equal(r.toolCalls, 4)
+    assert.equal(r.toolCalls, 5, 'the four bash calls and end_task')
     assert.deepEqual(finished, ['ls b', 'ls d', 'ls c', 'ls a'], 'calls really overlapped')
     checkPerfBudget({
       file: import.meta.filename,

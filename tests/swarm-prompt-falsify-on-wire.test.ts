@@ -69,18 +69,13 @@ test('the anti-source-triage doctrine is gone from every prompt surface', () => 
   }
 })
 
-test('a plain spawn opens on the area worker brief: explore, post, then prove in the same session', () => {
+test('a plain spawn opens on the black-box prover brief: explore, post, then prove in the same session', () => {
   const brief = spawnedBrief({}, new SwarmBoard(() => assert.fail('no truncation expected')))
   assert.equal(brief, `${PROVER_LINE}\nB`)
-  assert.match(PROVER_LINE, /^\[area worker\] Take your area end to end, depth first/)
-  assert.match(PROVER_LINE, /Explore: read its source/)
-  assert.match(PROVER_LINE, /`kovo-board lead <area> --at <file:line> --route 'METHOD \/path'/)
-  assert.match(
-    PROVER_LINE,
-    /Black-box run: explore the live surface and anchor with --route alone/,
-  )
-  assert.match(PROVER_LINE, /prove that lead right away, in this same session/)
-  assert.doesNotMatch(PROVER_LINE, /you owe no proof|\[finder\]|\[prover\]/)
+  assert.match(PROVER_LINE, /^\[prover\] Black-box run: explore the live surface of your area/)
+  assert.match(PROVER_LINE, /`kovo-board lead <area> --route 'METHOD \/path'/)
+  assert.match(PROVER_LINE, /prove that lead right away in this same session/)
+  assert.doesNotMatch(PROVER_LINE, /you owe no proof|\[finder\]|\[source auditor\]/)
 })
 
 test('a spawn on a lead opens on the same brief, then the lead: source triage, then a live proof', () => {
@@ -88,9 +83,7 @@ test('a spawn on a lead opens on the same brief, then the lead: source triage, t
   const { seq } = board.postLead('w9', 'src/items', 'owner check skipped', {
     kind: 'model_authored',
   }).event
-  assert.ok(
-    spawnedBrief({ lead: seq }, board).startsWith(`${PROVER_LINE}\n[lead] #${seq} lead`),
-  )
+  assert.ok(spawnedBrief({ lead: seq }, board).startsWith(`${PROVER_LINE}\n[lead] #${seq} lead`))
   const [stepA, stepB] = [PROVER_LINE.indexOf('Step A,'), PROVER_LINE.indexOf('Step B,')]
   assert.ok(stepA > 0 && stepB > stepA, 'Step A precedes Step B')
   const triage = PROVER_LINE.slice(stepA, stepB)
@@ -114,7 +107,7 @@ test('a lead is ruled out only by an observed live differential, never by a guar
     /Board posts are team coordination notes only: only sealed prove rounds enter Tier 1 confirmation or Tier 2 policy review\./,
   )
   assert.doesNotMatch(PROVER_LINE, /blind review/)
-  assert.ok(WORKER_WORKFLOW_LINE.endsWith(WIRE_ONLY_SENTENCE))
+  assert.ok(WORKER_WORKFLOW_LINE.includes(WIRE_ONLY_SENTENCE))
   const head = staticHead(prompt('child_prover'))
   assert.ok(head.includes(WIRE_ONLY_SENTENCE))
   assert.ok(head.includes('ruled out (only by an observed live differential)'))
@@ -171,7 +164,7 @@ test('role doctrine carries no framework or bug-pattern hint', () => {
   }
 })
 
-test('every static head keeps kernel-only scoring; the session that posts a lead proves it', () => {
+test('every static head keeps kernel-only scoring; whoever claims a lead settles it', () => {
   for (const kind of ['root', 'child_prover'] as const) {
     const head = staticHead(prompt(kind))
     assert.ok(
@@ -184,8 +177,11 @@ test('every static head keeps kernel-only scoring; the session that posts a lead
   for (const kind of ['root', 'child_prover'] as const)
     assert.match(
       staticHead(prompt(kind)),
-      /the session that posts a kovo-board lead proves it itself; the host starts no worker on a lead/,
+      /whoever claims a lead settles it; the host starts no worker on a lead/,
     )
-  assert.match(rootBrief, /each area worker .* settles each one itself, in the same session/)
+  assert.match(
+    rootBrief,
+    /an auditor reads one disjoint area of \/repos and posts kovo-board leads; a prover settles a lead/,
+  )
   assert.match(rootBrief, /The host starts no worker on a lead/)
 })

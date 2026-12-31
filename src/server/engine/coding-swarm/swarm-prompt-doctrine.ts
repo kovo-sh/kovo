@@ -313,17 +313,13 @@ export const SESSION_OPENING_TAIL: Readonly<Record<SwarmSessionKind, string>> = 
     'top-level module or route family, within the remaining budget (one disjoint area each: one cohesive module or ' +
     'directory, or one controller family). Do not bundle unrelated modules into one worker while slots and most of the ' +
     'budget are idle. Then start provers on the leads as they arrive.',
-  child_auditor: 'Act on your brief now: read your area depth first and post each lead as you find it.',
+  child_auditor:
+    'Act on your brief now: read your area depth first and post each lead as you find it.',
   child_prover: 'Act on your brief now: settle its lead live, then the related open ones.',
 }
 
 /** Session kinds with their own run-constant prompt head: the run's Root and a sub-worker of either duty. */
-export type SwarmSessionKind = 'root' | 'child_auditor' | 'child_prover'
-
-const CHILD_KIND: Readonly<Record<SubWorkerDuty, SwarmSessionKind>> = {
-  auditor: 'child_auditor',
-  prover: 'child_prover',
-}
+export type SwarmSessionKind = 'root' | `child_${SubWorkerDuty}`
 
 /** The one role → prompt-head mapping. */
 export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
@@ -331,7 +327,7 @@ export function sessionKindOf(role: SwarmSessionRole): SwarmSessionKind {
     case 'root':
       return 'root'
     case 'subworker':
-      return CHILD_KIND[role.duty]
+      return `child_${role.duty}`
     default:
       return assertNever(role, 'SwarmSessionRole')
   }

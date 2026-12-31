@@ -32,6 +32,7 @@ import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const WIRE: TurnWireOrigin = {
@@ -113,14 +114,14 @@ describe('turn stop reason channel', () => {
 describe('worker loop: length-truncated text turn', () => {
   test('appends one continuation notice, keeps the truncated reply verbatim, finishes on the clean stop', async () => {
     const seen: ContextMessage[][] = []
-    const llm = scriptedPort(
-      [
-        { text: 'partial analysis of the route tab', stop: 'length' },
-        // The clean prose reply is warned once; the next one ends the child's session.
-        { text: 'area exhausted', stop: 'stop' },
-        { text: 'area exhausted', stop: 'stop' },
-      ],
-      seen,
+    const llm = endsByTask(
+      scriptedPort(
+        [
+          { text: 'partial analysis of the route tab', stop: 'length' },
+          { text: 'area exhausted', stop: 'stop' },
+        ],
+        seen,
+      ),
     )
     const counters: string[] = []
     const rt = workerRuntime()
@@ -143,7 +144,7 @@ describe('worker loop: length-truncated text turn', () => {
       toolOutputMaxBytes: 16_384,
     })
     assert.equal(r.stopReason, 'finished')
-    assert.equal(seen.length, 3, 'the truncated turn never ended the session')
+    assert.equal(seen.length, 2, 'the truncated turn never ended the session')
     assert.equal(
       counters.filter(n => n === 'coding_swarm_minimal.llm.length_continuation').length,
       1,

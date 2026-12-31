@@ -48,7 +48,7 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_auditor', 'child_prover']
 
 const runtime: WorkerPromptRuntime = {
   allowedOrigins: ['https://app-a.test'],
@@ -96,7 +96,12 @@ describe('KV-shared static head, one-line opening tail', () => {
           estimatePromptTokens(tail) < 40,
           `${kind} tail: ${estimatePromptTokens(tail)} tokens`,
         )
-      assert.ok(head.includes('global settings'), `${kind}: settings-write safety line`)
+      // An auditor sends no request, so it carries no line about safe writes.
+      assert.equal(
+        head.includes('global settings'),
+        kind !== 'child_auditor',
+        `${kind}: settings-write safety line`,
+      )
       for (const hint of DELETED_HINTS) {
         assert.equal(head.includes(hint), false, `${kind} head: ${hint}`)
         assert.equal(opening.includes(hint), false, `${kind} opening: ${hint}`)
@@ -105,7 +110,7 @@ describe('KV-shared static head, one-line opening tail', () => {
       for (const line of [renderRootProgressLegend(), 'kovo-board fact'])
         assert.equal(opening.includes(line), false, `${kind} opening: ${line.slice(0, 40)}`)
     }
-    for (const kind of ['child_prover'] as const) {
+    for (const kind of ['child_auditor', 'child_prover'] as const) {
       assert.ok(headOf(kind).includes('kovo-board fact'), kind)
     }
     assert.ok(headOf('root').includes(renderRootProgressLegend()))

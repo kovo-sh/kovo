@@ -90,7 +90,11 @@ test('the Root and area worker briefs point at the lead oracle instead of denyin
 test('a spawn with and without a lead keeps a byte-identical messages[0..1]; the oracle rides messages[2]', () => {
   const posted = postedLead('browser_cswsh')
   const messagesOf = (lead: typeof posted | null): readonly string[] => {
-    const brief = focusedWorkerBrief({ duty: 'prover', source: 'black_box', attempt: null, lead, packet: null }, null, 'B')
+    const brief = focusedWorkerBrief(
+      { duty: 'prover', source: 'black_box', attempt: null, lead, packet: null },
+      null,
+      'B',
+    )
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],

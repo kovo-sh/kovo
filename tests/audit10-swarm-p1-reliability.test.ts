@@ -96,6 +96,8 @@ const scriptedLlm = (
   spendUsd: () => 0,
   complete: async req => complete(req),
 })
+/** A sub-worker's closing report. */
+const ends = (summary: string): SwarmLlmResponse => served('', [['end_task', { summary }]])
 const isRoot = (req: SwarmLlmRequest): boolean =>
   (req.tools ?? []).some(t => t.function.name === 'spawn_worker')
 const workerOf = (req: SwarmLlmRequest): string => req.conversation?.id ?? ''
@@ -424,43 +426,58 @@ describe('A10-10: failed bookkeeping never turns a finished round into a retry',
 
 describe('A10-11: a final reply served after the stop is kept', () => {
   it('reaches the report, the transcript and the durable leads; a late tool call still never runs', async () => {
-    const inFlight = { w1: Promise.withResolvers<void>(), w2: Promise.withResolvers<void>() }
+    const ids = ['w1', 'w2', 'w3'] as const
+    const inFlight = {
+      w1: Promise.withResolvers<void>(),
+      w2: Promise.withResolvers<void>(),
+      w3: Promise.withResolvers<void>(),
+    }
     const answer = Promise.withResolvers<void>()
     const leads: RuntimeSourceLead[] = []
     const f = poolOf({
       complete: async req => {
-        const late = workerOf(req) === 'w1'
-        inFlight[late ? 'w1' : 'w2'].resolve()
+        const id = ids.find(w => w === workerOf(req)) ?? assert.fail('unknown worker')
+        inFlight[id].resolve()
         await answer.promise // a provider answer already on the wire when the stop lands
-        return late
-          ? served('FINAL: export leaks other tenants')
-          : served('going on', [['bash', { command: 'ls' }]])
+        if (id === 'w1') return served('FINAL: export leaks other tenants')
+        if (id === 'w3') return ends('import skips the owner check')
+        return served('going on', [['bash', { command: 'ls' }]])
       },
       kernel: { postSourceLead: l => void leads.push(l) },
     })
-    f.launch('w1')
-    f.launch('w2')
-    await Promise.all([inFlight.w1.promise, inFlight.w2.promise])
-    for (const id of ['w1', 'w2']) f.pool.stop(id, 'covered')
+    for (const id of ids) f.launch(id)
+    await Promise.all(ids.map(id => inFlight[id].promise))
+    for (const id of ids) f.pool.stop(id, 'covered')
     answer.resolve()
     await f.pool.drain()
     const reports = await nextReports(f.pool, f.run.signal)
     const summary = (id: string) => reports.find(r => r.workerId === id)?.summary ?? ''
     assert.match(summary('w1'), /^stopped_by_root \(reason: covered\)\nFINAL: export leaks/)
-    assert.doesNotMatch(summary('w2'), /going on/)
-    assert.deepEqual(
-      leads.map(l => [l.workerId, l.source, l.text]),
-      [['w1', 'final_reply', 'FINAL: export leaks other tenants']],
+    assert.match(
+      summary('w3'),
+      /^stopped_by_root \(reason: covered\)\nimport skips the owner check/,
     )
-    const recorded = f.turns.filter(t => t.role === 'assistant').map(t => t.content)
-    assert.deepEqual(recorded, ['FINAL: export leaks other tenants'])
+    assert.doesNotMatch(summary('w2'), /going on/)
+    assert.deepEqual(leads.map(l => [l.workerId, l.source, l.text]).sort(), [
+      ['w1', 'final_reply', 'FINAL: export leaks other tenants'],
+      ['w3', 'final_reply', 'import skips the owner check'],
+    ])
+    const recorded = f.turns
+      .filter(t => t.role === 'assistant')
+      .map(t => t.content)
+      .sort()
+    assert.deepEqual(
+      recorded,
+      ['', 'FINAL: export leaks other tenants'],
+      'the blank one is an end_task call',
+    )
     assert.equal(f.turns.filter(t => t.role === 'tool').length, 0)
     await f.close()
   })
 })
 
 describe('A10-12: a message to a finishing child never vanishes', () => {
-  it('is read by one more turn, and the report keeps both replies', async () => {
+  it('is read by one more turn, and the report is what end_task hands over', async () => {
     let turns = 0
     let read = ''
     const f = poolOf({
@@ -471,7 +488,7 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
           return served('GET leaks')
         }
         read = transcriptOf(req)
-        return served('DELETE is enforced')
+        return ends('DELETE is enforced')
       },
     })
     f.launch('w1')
@@ -479,7 +496,7 @@ describe('A10-12: a message to a finishing child never vanishes', () => {
     const reports = await nextReports(f.pool, f.run.signal)
     assert.equal(turns, 2)
     assert.match(read, /also check DELETE/)
-    assert.equal(reports[0]?.summary, 'GET leaks\n\nDELETE is enforced')
+    assert.equal(reports[0]?.summary, 'DELETE is enforced')
     assert.equal(f.c('worker.messages_undelivered'), undefined)
     await f.close()
   })
@@ -513,7 +530,9 @@ describe('A10-13: a parked Root wakes only on what it has not read', () => {
     const wakesAtOnce = async (): Promise<boolean> => {
       const giveUp = new AbortController()
       let released = false
-      const park = events.parkUntilEvent(giveUp.signal, () => ({ activeProvers: 1, liveMaxProvers: 2 })).then(() => void (released = true))
+      const park = events
+        .parkUntilEvent(giveUp.signal, () => ({ activeProvers: 1, liveMaxProvers: 2 }))
+        .then(() => void (released = true))
       await new Promise(r => setImmediate(r))
       const woke = released
       giveUp.abort()
@@ -581,7 +600,7 @@ describe("R4C-02: a prompt that is too large is the failing child's own, never t
         }
         siblingInFlight.resolve()
         await Promise.race([answer.promise, parked(req)])
-        return served('w2 finished its check')
+        return ends('w2 finished its check')
       },
       onRunFailed: err => void failed.push(err),
     })

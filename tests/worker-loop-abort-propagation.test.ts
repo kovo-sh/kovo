@@ -34,6 +34,7 @@ import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
 import { hostOnlySession } from './helpers/worker-session-options.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -111,7 +112,7 @@ async function runWorker(llm: SwarmLlmPort, ac: AbortController, onExec = (_c: s
 
 function scriptedLlm(complete: (req: SwarmLlmRequest, n: number) => Promise<SwarmLlmResponse>) {
   const seen: SwarmLlmRequest[] = []
-  const llm: SwarmLlmPort = {
+  const llm = endsByTask({
     model: 'mock',
     calls: () => seen.length,
     spendUsd: () => 0,
@@ -119,7 +120,7 @@ function scriptedLlm(complete: (req: SwarmLlmRequest, n: number) => Promise<Swar
       seen.push(req)
       return complete(req, seen.length)
     },
-  }
+  })
   return { llm, seen }
 }
 
@@ -132,8 +133,7 @@ describe('minimal worker abort propagation', () => {
     const { r, executed } = await runWorker(llm, ac)
     assert.equal(r.stopReason, 'finished')
     assert.deepEqual(executed, ['ls a'])
-    // The child's first prose reply is warned once; its next one ends its session.
-    assert.equal(seen.length, 3)
+    assert.equal(seen.length, 2)
     for (const req of seen) assert.equal(req.signal, ac.signal)
   })
 

@@ -36,6 +36,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { HOST_ONLY_TEST_WORKSPACES, UNRECORDED_LOOP } from './helpers/inert-scan-runtime-ports.ts'
 import { UNMETERED_OUTAGE } from './helpers/outage-account.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -120,7 +121,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
     const controller = new AbortController()
     const firstRequests = new Map<string, SwarmLlmRequest>()
     const usage = { inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, costUsd: 0 }
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'fixture',
       calls: () => 0,
       spendUsd: () => 0,
@@ -135,7 +136,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
           usage,
         } satisfies SwarmLlmResponse
       },
-    }
+    })
     const rt = {
       allowedOrigins: ['http://127.0.0.1:9'],
       hostRuntime: liveHostRuntime,

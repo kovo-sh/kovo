@@ -1,6 +1,6 @@
 /**
  * Swarm session-kind routing contract: the worker loop renders `buildWorkerSystemPrompt(rt, target, sessionKindOf(role))`;
- * every Root-spawned sub-worker gets the one `child_prover` head, the Root its own.
+ * a Root-spawned sub-worker gets the head of its duty, the Root its own.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -28,7 +28,7 @@ const rt: WorkerPromptRuntime = {
 const child: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' }
 const promptFor = (role: SwarmSessionRole): string =>
   buildWorkerSystemPrompt(rt, TARGET, sessionKindOf(role))
-const VERIFY_IDENTITY = 'You are a verification worker'
+const VERIFY_IDENTITY = 'You are a prover in a defensive QA swarm.'
 const ORACLE_LINE = `Unavailable this run (kernel): ${oracleNames[0]}`
 
 test('a child gets the child_prover prompt with its run-facts oracle line', () => {
@@ -40,6 +40,15 @@ test('a child gets the child_prover prompt with its run-facts oracle line', () =
   assert.ok(verify.split('\n').includes(ORACLE_LINE))
 })
 
+test('an auditor gets the child_auditor prompt, which says nothing of proving', () => {
+  const auditor: SwarmSessionRole = { kind: 'subworker', duty: 'auditor', brief: '' }
+  assert.equal(sessionKindOf(auditor), 'child_auditor')
+  const audit = promptFor(auditor)
+  assert.ok(audit.startsWith('You are a Source Auditor in a defensive QA swarm.'))
+  assert.doesNotMatch(audit, /kovo\.probe|kovo-run --/)
+  assert.match(SESSION_OPENING_TAIL.child_auditor, /read your area depth first and post each lead/)
+})
+
 test('the Root routes to the root head', () => {
   assert.equal(sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }), 'root')
 })
@@ -47,13 +56,13 @@ test('the Root routes to the root head', () => {
 test('the opening tail follows the session kind', () => {
   assert.match(
     SESSION_OPENING_TAIL[sessionKindOf(child)],
-    /read your area depth first, post each lead, then prove it live yourself/,
+    /settle its lead live, then the related open ones/,
   )
   assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_prover)
   assert.match(
     SESSION_OPENING_TAIL.root,
-    /idle_worker_slots > 0/,
-    'spawn opening is gated on raw slot facts',
+    /^If the target has multiple disjoint areas, fan out/,
+    'spawn opening is gated on the areas there are',
   )
   assert.doesNotMatch(SESSION_OPENING_TAIL.root, /solo|single-area/, 'no stay-solo cue')
 })

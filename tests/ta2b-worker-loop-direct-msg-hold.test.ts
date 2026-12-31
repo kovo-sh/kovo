@@ -105,7 +105,12 @@ async function finishWhile(during: number, post: (board: SwarmBoard) => void) {
     toolOutputMaxBytes: 16_384,
   })
   assert.equal(result.stopReason, 'finished')
-  return { requests, delivered, summary: result.summary, ended: counters.get('coding_swarm_minimal.end_task') }
+  return {
+    requests,
+    delivered,
+    summary: result.summary,
+    ended: counters.get('coding_swarm_minimal.end_task'),
+  }
 }
 
 const confirmBy = (board: SwarmBoard, workerId: string) =>

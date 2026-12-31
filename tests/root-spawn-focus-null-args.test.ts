@@ -55,13 +55,24 @@ describe('parseSpawnFocus null optional args', () => {
     ])
       assert.match(
         String(parseSpawnFocus({ attempt }, board(), () => null, 'black_box')),
-        /omit both attempt and lead for a normal area spawn; there is no mode/,
+        /omit both for an area spawn; .*there is no mode argument$/,
         JSON.stringify(attempt),
       )
   })
 
   it('parses a valid attempt next to a null lead', () => {
-    const f = parseSpawnFocus({ lead: null, attempt: { group: ' g ', k: 2 } }, board(), () => null, 'black_box')
-    assert.deepEqual(f, { duty: 'prover', source: 'black_box', attempt: { group: 'g', k: 2 }, lead: null, packet: null })
+    const f = parseSpawnFocus(
+      { lead: null, attempt: { group: ' g ', k: 2 } },
+      board(),
+      () => null,
+      'black_box',
+    )
+    assert.deepEqual(f, {
+      duty: 'prover',
+      source: 'black_box',
+      attempt: { group: 'g', k: 2 },
+      lead: null,
+      packet: null,
+    })
   })
 })

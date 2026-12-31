@@ -32,6 +32,7 @@ import { hostOnlySession } from './helpers/worker-session-options.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { endsByTask } from './helpers/ends-by-task.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -74,7 +75,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       reply('probe', [bash('c3', 'kovo-run', "await kovo.user('alice').fetch('/api/items/1')")]),
       reply('done'),
     ]
-    const llm: SwarmLlmPort = {
+    const llm = endsByTask({
       model: 'mock',
       calls: () => seen.length,
       spendUsd: () => 0,
@@ -82,7 +83,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
         seen.push(req.messages.map(m => ({ ...m })))
         return script[seen.length - 1] ?? reply('done')
       },
-    }
+    })
     const exchanges = [exchange(1, 200), exchange(2, 403), exchange(3, 200)]
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
@@ -136,8 +137,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
       toolOutputMaxBytes: 16_384,
       runway: { kind: 'bounded', budgetUsd: 0.35, deadlineMs: () => NOW + 160_000 },
     })
-    // Turn 4: a child's prose reply is warned once; turn 5's ends its session.
-    assert.equal(r.turns, 5)
+    assert.equal(r.turns, 4)
     assert.equal(r.summary, 'done')
     const progress = seen.slice(1).map(m => m.at(-1)!.content!)
     assert.match(progress[0]!, / explores_since_prove 0$/)
