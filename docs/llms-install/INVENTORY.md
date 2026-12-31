@@ -380,6 +380,8 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
 - PA-25 [ref:test-accounts] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»
 - PA-26 [ref:test-accounts] Coverage counts only accounts whose last test was `ok`, and one user once. «`data.coverage.accounts.notWorking`» «whose `--verify-path` answered the same user id»
+- PA-54 [ref:test-accounts] An app with its API at a second address: Kovo tries it by itself; how to name it. «**An app with a second address**» «saves the request with its address»
+- PA-55 [ref:test-accounts] An undecided test takes nothing from an account whose last one was `ok`. «still counts after an `inconclusive` one»
 - PA-35 [ref:test-accounts] An API that takes only POST: name a read-only request from the app's code. «--verify 'POST /api/auth.info' --verify-body '{}' --verify-read-only» «is your word that it only reads»
 - PA-36 [ref:test-accounts] An app that makes its first user the admin: that account signs in first. «Some apps make the first user who ever signs in the admin»
 - PA-27 [ref:test-accounts] A request Kovo blocked is a Kovo problem, not the URL or the secret. «says Kovo blocked a request the sign-in page needs»
@@ -402,7 +404,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»
-- PA-53 [ref:test-accounts] A page with several forms that could be the sign-in: the refusal describes them, and the names of the fields pick one. «Kovo takes the one on top» «`--email-field login --password-field secret`» «says into which one Kovo typed»
+- PA-53 [ref:test-accounts] A page with several forms that could be the sign-in: the one that Kovo can fill in completely is the sign-in, the refusal describes them, and the names of the fields pick one. «Kovo takes the one on top» «nothing left to fill in beside the account's email and password» «`--email-field login --password-field secret`» «says into which one Kovo typed»
 - PA-43 [ref:test-accounts] An agency with client companies: companies are tenants, staff one `superadmin` inside one of them. «name each **company** as a tenant» «Kovo compares roles only inside one tenant»
 - PA-44 [ref:test-accounts] Compare the role the app says with the label. «`data.checks[].appSays`» «get the same answer about themselves»
 - PA-45 [ref:test-accounts] A mailed-link account on a page that also has a password form. «Kovo sends the one that takes the address alone» «Kovo presses the page's controls, such as a tab, to find that form»
@@ -433,7 +435,8 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-20 [core] Credit below the scan cap: the scan still starts; tell the user the warning and let them choose. «`model_credit_below_cap`» «the scan still starts and stops when credit runs out»
 - S5-23 [core] The rule for the smallest sensible budget; tell the user the warning, the scan still starts. «it must pay for the first calls and for judging what they» «`budget_too_small`»
 - S5-05 [core] Set up and test the accounts (test-accounts page). «**read** `kovo guide test-accounts`» «`kovo persona test <handle> --json`»
-- S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json`»
+- S5-06 [core] Run the first scan with every account. «`kovo scan --persona ada --persona alice --persona bob --json --no-wait`» «run `kovo wait <run-id> --json` with its `data.runId`»
+- S5-24 [core] Copy Kovo's overview of the scan into the chat at the start, when it changed, and at the end; not on every check. «when the scan has started, when `data.overviewChanged` is `true`, and at the end beside the findings; else leave it out» «`kovo status --json` has the overview meanwhile»
 - S5-07 [core] Never mention approval questions before a lab scan. «Do not mention approval questions to the user before a lab scan» «Kovo approves the lab's risky requests itself.»
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
 - S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»

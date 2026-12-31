@@ -8,28 +8,27 @@
  * offers `local`. An injected registry (kovo-dispatch's restricted retry steps) that omits `local` consults the
  * registry in effect through `isLocalNodeDisabled`.
  *
- * Probes go through a `PoolProbeCache` (`deps.poolProbeCache`, default one per planner). A caller launching several
- * batches at once (kovo-dispatch --dag) passes ONE shared cache so simultaneous batches reuse a fresh or in-flight
- * probe instead of each opening its own SSH probe storm; per-batch planning (mode, eligibility, cooled nodes) stays
- * per planner.
+ * Probes go through a `PoolProbeCache` (shared-pool-probe.mts; `deps.poolProbeCache`, default one per planner). A
+ * caller running several batches at once (kovo-dispatch --dag) passes ONE cache, so all their waiting jobs share one
+ * look at each node; per-batch planning (mode, eligibility, cooled nodes) stays per planner.
  *
  * post-job-remote-offload dynamically imports run-batch.mjs with a top-level await, so a static import edge from
  * run-batch's graph would deadlock module evaluation: the answer is loaded lazily on the first `state()` call.
  */
 
 import { excludeBrokerNodes, loadPoolConfig } from './pool-registry.mts'
-import type { PoolNodeConfig } from './pool-registry.mts'
 import { LOCAL_DISABLED, LOCAL_NODE_NAME } from './pool-lease-rehome.mts'
+import { createPoolProbeCache } from './shared-pool-probe.mts'
+import type {
+  PlanNode,
+  PoolProbeCache,
+  PoolState,
+  Probe,
+  ProbedNode,
+  SharedPoolState,
+} from './shared-pool-probe.mts'
 
 type Env = Record<string, string | undefined>
-type PlanNode = Pick<PoolNodeConfig, 'name'> & {
-  readonly local?: boolean
-  readonly interactive?: boolean
-  readonly brokerNode?: boolean
-}
-type ProbedNode = { readonly name: string }
-type PoolState = { readonly nodes: readonly ProbedNode[] }
-type Probe = (nodes: readonly PlanNode[]) => Promise<PoolState>
 type Job = object
 
 export type PoolPlannerDeps = {
@@ -41,12 +40,6 @@ export type PoolPlannerDeps = {
   readonly localDisabled?: (env: Env) => Promise<boolean>
   /** Probe cache shared across concurrent batches (default: a private one per planner). */
   readonly poolProbeCache?: PoolProbeCache
-}
-export type PoolProbeCache = {
-  /** A TTL-fresh or in-flight probe covering `needed`, else a new `probe(needed)` (cached on success). */
-  read(needed: readonly PlanNode[], probe: Probe, ttlMs: number): Promise<PoolState>
-  /** Drop the cached and in-flight probe (a placement or lost node changed the pool). */
-  invalidate(): void
 }
 export type PoolPlan = {
   readonly remoteEligible: (job: Job) => boolean
@@ -61,44 +54,17 @@ async function registryLocalDisabled(env: Env): Promise<boolean> {
 
 async function schedulerProbe(
   nodes: readonly PlanNode[],
+  onNode: (state: ProbedNode) => void,
   sshTimeoutMs?: number,
 ): Promise<PoolState> {
   const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url).href)) as {
-    probePool(o: { nodes: readonly PlanNode[]; sshTimeoutMs?: number }): Promise<PoolState>
+    probePool(o: {
+      nodes: readonly PlanNode[]
+      onNode: (state: ProbedNode) => void
+      sshTimeoutMs?: number
+    }): Promise<PoolState>
   }
-  return scheduler.probePool({ nodes, sshTimeoutMs })
-}
-
-const covers = (names: ReadonlySet<string>, needed: readonly PlanNode[]): boolean =>
-  needed.every(n => names.has(n.name))
-
-/** Probe cache: concurrent readers share one fresh (< ttlMs) or in-flight probe when it covers their nodes. */
-export function createPoolProbeCache(now: () => number = Date.now): PoolProbeCache {
-  let cache: { at: number; names: ReadonlySet<string>; state: PoolState } | undefined
-  let pending: { names: ReadonlySet<string>; promise: Promise<PoolState> } | undefined
-  return {
-    async read(needed, probe, ttlMs) {
-      const hit = cache
-      if (hit !== undefined && now() - hit.at < ttlMs && covers(hit.names, needed)) return hit.state
-      const inflight = pending
-      if (inflight !== undefined && covers(inflight.names, needed)) return inflight.promise
-      const entry = { names: new Set(needed.map(n => n.name)), promise: probe(needed) }
-      pending = entry
-      try {
-        const state = await entry.promise
-        if (pending === entry) {
-          cache = { at: now(), names: new Set(state.nodes.map(n => n.name)), state }
-        }
-        return state
-      } finally {
-        if (pending === entry) pending = undefined
-      }
-    },
-    invalidate(): void {
-      cache = undefined
-      pending = undefined
-    },
-  }
+  return scheduler.probePool({ nodes, onNode, sshTimeoutMs })
 }
 
 /** A job's node scope (`nodes`; while probing, plus its pending spill's nodes: codex-headroom-spill), else null. */
@@ -131,7 +97,8 @@ export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: Poo
       throw new Error('run-batch pool planner: local gate read before state() resolved it')
     return local
   }
-  const probe: Probe = deps.probePool ?? (nodes => schedulerProbe(nodes, deps.sshTimeoutMs))
+  const probe: Probe =
+    deps.probePool ?? ((nodes, onNode) => schedulerProbe(nodes, onNode, deps.sshTimeoutMs))
   const cooled = new Set<string>() // remote nodes lost mid-batch (infra exit): never placed on again this batch
   const nodesFor = (job: Job, { probing = false } = {}): PlanNode[] => {
     const here = mode === 'remote' ? null : localNode()
@@ -140,7 +107,7 @@ export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: Poo
     if (mode === 'local' || !plan.remoteEligible(job)) return inScope(here ? [here] : [])
     return inScope((here ? [here, ...remotes] : remotes).filter(n => !cooled.has(n.name)))
   }
-  const probes = deps.poolProbeCache ?? createPoolProbeCache()
+  const probes = (deps.poolProbeCache ?? createPoolProbeCache()).reader(env)
   return {
     /** The offered `local` node, or null when the registry parks it (only after `state()`). */
     localNode,
@@ -155,7 +122,7 @@ export function createPoolPlanner(mode: string, deps: PoolPlannerDeps, plan: Poo
     invalidate(): void {
       probes.invalidate()
     },
-    async state(pendingJobs: readonly Job[]): Promise<PoolState> {
+    async state(pendingJobs: readonly Job[]): Promise<SharedPoolState> {
       await resolveLocal()
       const needed = pendingJobs.flatMap(j => nodesFor(j, { probing: true }))
       return probes.read(

@@ -121,7 +121,7 @@ test('the command that tests an account again names its stored verify path', () 
   assert.equal(command({ loginConfig: elsewhere }), base, 'a path of another origin does not apply')
 })
 
-test('a verify path a test passed on is saved; one that did not pass, or of another origin, is not', async t => {
+test('a verify path a test passed on is saved with its address; one that did not pass is not', async t => {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
   const storage = new Store(tempDir(t, 'verify-path-saved'))
@@ -162,11 +162,13 @@ test('a verify path a test passed on is saved; one that did not pass, or of anot
     const personaId = add(`ada-${kind}`, kind)
     const check = async (over = {}) => {
       const res = await testPersonaAuth(storage, broker, { projectId, personaId, ...over })
+      const at = over.origin ?? (res.path === '/api/other' ? second : origin)
+      assert.equal(res.origin, at, `${kind}: ${res.path}`)
       return [res.path, res.outcome]
     }
     assert.deepEqual(await check(), ['/', 'inconclusive'], kind)
     assert.deepEqual(await check({ origin: second, path: '/api/other' }), ['/api/other', 'ok'])
-    assert.deepEqual(await check(), ['/', 'inconclusive'], `${kind}: another origin's path`)
+    assert.deepEqual(await check(), ['/api/other', 'ok'], `${kind}: asked at the other address`)
     assert.deepEqual(await check({ path: '/api/me' }), ['/api/me', 'ok'], kind)
     assert.deepEqual(await check(), ['/api/me', 'ok'], `${kind}: the passing path is kept`)
     assert.deepEqual(await check({ path: '/account' }), ['/account', 'inconclusive'], kind)

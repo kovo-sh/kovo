@@ -18,8 +18,10 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { runtimeConfigEnv } from '../../core/config/index.ts'
 import { independentBootOf } from '../../core/ports/fork-entropy.ts'
 import type { IndependentBoot } from '../../core/ports/fork-entropy.ts'
+import type { ForkStatementJournalSpec } from '../../core/ports/guest-witness-ports.ts'
 import { createLabDbExecutor } from './db-plant-read-session.ts'
 import { waitForForkHealthOrExit, type AttachForkVolumeClone } from './lab-attach-fork-launch.ts'
+import { bindColdDockerWitness } from './lab-fork-cold-witness.ts'
 import { checkUniverseTupleAligned } from './lab-fork-contracts.ts'
 import {
   forkVolumeIo,
@@ -38,6 +40,7 @@ import type {
 import { rebindForkSql } from './lab-fork-db-rebind.ts'
 import { exposeFork } from './lab-fork-ingress-proxy.ts'
 import type { ForkIngressBinding } from './lab-fork-ingress-proxy.ts'
+import { bindForkStatementJournals } from './lab-fork-journal-binding.ts'
 import { readForkVitality } from './lab-fork-lifetime.ts'
 import { cloneStackSources } from './lab-fork-opaque-clone.ts'
 import { runOnBridges } from './lab-fork-pg-bridge.ts'
@@ -247,14 +250,21 @@ async function runLaunchStages(
     lifetime.onBeforeTeardown(await deps.watchForkSensors(runId, containerName, signal))
     return boot
   })
+  const executor = createLabDbExecutor(runtimeConfigEnv(), lifetime.signal)
+  const witnessed = {
+    ...{ container: containerName, sentinel, image: helperImage },
+    ...{ readyTimeoutMs: healthTimeoutMs, lifetime },
+  }
   const universe: LaunchedForkUniverse = {
     ...{ forkId, backend: backendOf(s0), origin, containerName, entropy },
     fsSentinel: forkFsSentinelOf(sentinel),
     heap: attestCleanS0Heap({ kind: 'independent_boot', boot: entropy }),
     sql: boundSqlOf(forkSqlOf({ runId, forkId, s0, containerName }, whole), () => ({
-      ...createLabDbExecutor(runtimeConfigEnv(), lifetime.signal),
+      ...executor,
       endpoint: { kind: 'host' },
     })),
+    statementJournal: bindForkStatementJournals(journalsOf(whole), executor, lifetime),
+    witness: bindColdDockerWitness(deps, witnessed, ledger),
   }
   // Without its proxy a fork answers nobody, so its proxy counts as part of it.
   const vitality = (s: AbortSignal) => readForkVitality(docker, [...own, binding.proxyContainer], s)
@@ -306,6 +316,10 @@ export function forkSqlOf(
 /** Every container of an isolation that stands in for a live one. */
 export const clonesIn = ({ clones, siblings }: ForkIsolation): string[] =>
   [...clones, ...siblings].map(({ container }) => container)
+
+/** The statement journal of every cloned server of an isolation. */
+export const journalsOf = ({ clones }: Pick<ForkIsolation, 'clones'>): ForkStatementJournalSpec[] =>
+  clones.map(({ journal }) => journal)
 
 /** A fork's own databases with the executor that reaches them. */
 export const boundSqlOf = (sql: ForkSqlState, executor: () => ForkDbExecutor): BoundForkSql =>

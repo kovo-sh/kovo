@@ -345,7 +345,10 @@ test('a path or URL with a line break or control character is refused before it 
   }
   const good = '/a?x=1&y=%20\u00e9'
   for (const path of ['/a\nhostname', '/a\u0085b', good])
-    saveCheckRequest({ boundaryRows }, 'p', 'a', 'http://app-a:3000', { method: 'GET', path })
+    saveCheckRequest({ boundaryRows }, 'p', 'a', {
+      origin: 'http://app-a:3000',
+      request: { method: 'GET', path },
+    })
   assert.deepEqual(kept, [good])
   assert.deepEqual(verifyArgs(verifyTarget({ 'verify-path': good })), ['--verify-path', good])
 })

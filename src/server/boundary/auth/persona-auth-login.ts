@@ -441,7 +441,9 @@ export async function browserLoginStrategy(
       },
     )
     const { context, activity, page, observer, writes } = signInBrowser
-    const forms = new SignInForms(page, emailSelector, passwordSelector)
+    const hasCode = totpSeed !== '' || labSignIn.emailCode.kind === 'vendor_test_code'
+    const codeSelector = hasCode ? OTP_INPUT : null
+    const forms = new SignInForms(page, emailSelector, passwordSelector, codeSelector)
     const holdings = new SignInHoldings(context, page, persona.originAllowlist)
     const heldNow = () => holdings.now(targetOrigin, observer.snapshot().wireBearers)
     /** What the browser held right before Kovo first typed the password. */

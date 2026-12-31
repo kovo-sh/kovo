@@ -92,6 +92,13 @@ export function verifyArgs(target) {
   }
 }
 
+/**
+ * The arguments that name the address of a request, when it is not where a check goes by itself.
+ * @param {string | null | undefined} origin @param {import('./persona-scan.mjs').PersonaView} persona @returns {string[]}
+ */
+export const originArgs = (origin, { originAllowlist }) =>
+  (originAllowlist.indexOf(origin ?? '') > 0 ? ['--origin', String(origin)] : [])
+
 /** The fields of the server's check input. @param {VerifyTarget} target */
 export function verifyInput(target) {
   switch (target.kind) {

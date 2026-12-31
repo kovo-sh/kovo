@@ -19,24 +19,23 @@
  *
  * Reads are cursored (`since`: journal records already consumed) and fail closed: an unterminated last record is
  * `truncated` (its statements before it stand, the cursor stops before it), an unreadable shape is `unattested`.
+ *
+ * {@link openForkStatementBracket} brackets one probe. PostgreSQL's log collector writes behind the server, so a bracket
+ * closes on a flush nonce: a connection attempt as a role named by the host's fresh nonce, which no server admits. Its
+ * `FATAL` row passes through the collector's one pipe after every statement answered before it, so once it is in the file
+ * so are they. MySQL writes its table before it runs a statement and needs no nonce.
  */
+import { randomBytes } from 'node:crypto'
+import { posix } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { assertNever } from '../../../shared/run-status.ts'
-
-/** A statement journal as one fork's cloned server keeps it. */
-export type ForkStatementSource =
-  | {
-      readonly engine: 'postgres'
-      readonly container: string
-      readonly csvlogFile: string
-      /** The clone's `pg_roles WHERE rolsuper` names (never empty: the bootstrap role always is one). */
-      readonly superuserRoles: readonly string[]
-    }
-  | {
-      readonly engine: 'mysql' | 'mariadb'
-      readonly container: string
-      /** The host's in-container client argv (binary + its own login flags), before `--batch`. */
-      readonly client: readonly string[]
-    }
+import { TARGET_LOG_READ_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-lab.ts'
+import type {
+  ForkStatementJournalSpec,
+  PgCsvlogTrust,
+} from '../../core/ports/guest-witness-ports.ts'
+import { passwordEnv } from './db-engine/stream.ts'
+import { pgStatementCsvlogPath } from './lab-fork-pg-flags.ts'
 
 export type ForkStatementKind = 'simple' | 'execute' | 'prepare' | 'failed'
 
@@ -63,6 +62,13 @@ export type ForkStatementRead =
       readonly statements: readonly ForkStatement[]
       readonly cursor: number
       readonly cause: string
+    }
+  /** `superuser_positive_only`: every statement stands, and one that is missing proves nothing. */
+  | {
+      readonly kind: 'positive_only'
+      readonly statements: readonly ForkStatement[]
+      readonly cursor: number
+      readonly reason: string
     }
   | { readonly kind: 'unattested'; readonly reason: string }
 
@@ -151,6 +157,24 @@ const afterFirst = (text: string, sep: string): string | null => {
   return at < 0 ? null : text.slice(at + sep.length)
 }
 
+/** The statements of `records[from, to)`, or why one of its rows cannot be read. */
+function pgStatementsIn(
+  records: readonly (readonly string[])[],
+  from: number,
+  to: number,
+): readonly ForkStatement[] | { readonly unattested: string } {
+  const statements: ForkStatement[] = []
+  for (let record = from; record < to; record += 1) {
+    const row = records[record] ?? []
+    if (row.length < CSV_MIN_COLUMNS) return { unattested: 'csvlog_columns' }
+    const statement = pgStatementOf(row, record)
+    if (statement === null) continue
+    if ('unattested' in statement) return statement
+    statements.push(statement)
+  }
+  return statements
+}
+
 /** Normalize a PostgreSQL `csvlog` file's records from `since` on; any record of a `superuserRoles` role refuses it. */
 export function parsePgCsvlog(
   text: string,
@@ -160,22 +184,44 @@ export function parsePgCsvlog(
   if (superuserRoles.length === 0) return { kind: 'unattested', reason: 'csvlog_superusers_unread' }
   const superusers = new Set(superuserRoles)
   const { records, rest } = csvRecords(text)
-  if (records.length < since) return { kind: 'unattested', reason: 'csvlog_rotated' }
-  const statements: ForkStatement[] = []
-  for (let record = since; record < records.length; record += 1) {
-    const row = records[record] ?? []
-    if (row.length < CSV_MIN_COLUMNS) return { kind: 'unattested', reason: 'csvlog_columns' }
-    if (superusers.has(row[CSV.userName] ?? ''))
-      return { kind: 'unattested', reason: 'csvlog_superuser_session' }
-    const statement = pgStatementOf(row, record)
-    if (statement === null) continue
-    if ('unattested' in statement) return { kind: 'unattested', reason: statement.unattested }
-    statements.push(statement)
-  }
   const cursor = records.length
+  if (cursor < since) return { kind: 'unattested', reason: 'csvlog_rotated' }
+  if (records.slice(since).some(row => superusers.has(row[CSV.userName] ?? '')))
+    return { kind: 'unattested', reason: SUPERUSER_SESSION }
+  const statements = pgStatementsIn(records, since, cursor)
+  if ('unattested' in statements) return { kind: 'unattested', reason: statements.unattested }
   if (rest !== '')
     return { kind: 'truncated', statements, cursor, cause: 'csvlog_record_unterminated' }
   return { kind: 'complete', statements, cursor }
+}
+
+const SUPERUSER_SESSION = 'csvlog_superuser_session'
+
+/** Whether `row` is the last its session writes: its disconnection, or the error that ended it. */
+const endsSession = (row: readonly string[]): boolean =>
+  (row[CSV.location] ?? '').startsWith('log_disconnections, ') ||
+  row[CSV.severity] === 'FATAL' ||
+  row[CSV.severity] === 'PANIC'
+
+/**
+ * What the window `records[since, to)` proves, by role and session columns alone. A superuser session with a row in the
+ * window, or one that opened before it and has not ended, may have run statements it kept out of the log.
+ */
+export function pgCsvlogTrustOf(
+  records: readonly (readonly string[])[],
+  window: { readonly since: number; readonly to: number },
+  superuserRoles: readonly string[],
+): PgCsvlogTrust {
+  const superusers = new Set(superuserRoles)
+  const open = new Set<string>()
+  for (const [at, row] of records.slice(0, window.to).entries()) {
+    if (!superusers.has(row[CSV.userName] ?? '')) continue
+    if (at >= window.since) return 'superuser_positive_only'
+    const session = row[CSV.sessionId] ?? ''
+    if (endsSession(row)) open.delete(session)
+    else open.add(session)
+  }
+  return open.size > 0 ? 'superuser_positive_only' : 'non_superuser_complete'
 }
 
 /** A `general_log` `command_type` (the server's own protocol command) as a statement kind; null for session events. */
@@ -221,26 +267,144 @@ export function parseMysqlGeneralLog(tsv: string, since: number): ForkStatementR
   return { kind: 'complete', statements, cursor }
 }
 
-/** Read the source's statements from `since` on through `run` (an admitted engine executor). */
+/** Runs one admitted engine argv and answers its stdout; rejects on a non-zero exit. */
+export type JournalRun = (argv: string[], signal: AbortSignal) => Promise<string>
+
+type PgJournal = Extract<ForkStatementJournalSpec, { readonly kind: 'postgres' }>
+
+const readCsvlog = (run: JournalRun, journal: PgJournal, signal: AbortSignal): Promise<string> =>
+  run(['exec', journal.container, 'cat', pgStatementCsvlogPath(journal.dataDirectory)], signal)
+
+/** Read the journal's statements from `since` on through `run` (an admitted engine executor). */
 export async function readForkStatements(
-  run: (argv: string[], signal: AbortSignal) => Promise<string>,
-  source: ForkStatementSource,
+  run: JournalRun,
+  journal: ForkStatementJournalSpec,
   since: number,
   signal: AbortSignal,
 ): Promise<ForkStatementRead> {
-  switch (source.engine) {
+  switch (journal.kind) {
     case 'postgres':
-      return parsePgCsvlog(
-        await run(['exec', source.container, 'cat', source.csvlogFile], signal),
-        since,
-        source.superuserRoles,
-      )
-    case 'mysql':
-    case 'mariadb': {
-      const argv = ['exec', source.container, ...source.client, '--batch', '--skip-column-names']
-      return parseMysqlGeneralLog(await run([...argv, '-e', GENERAL_LOG_QUERY], signal), since)
+      return parsePgCsvlog(await readCsvlog(run, journal, signal), since, journal.superuserRoles)
+    case 'mysql_admin': {
+      const { container, clientBin, login } = journal
+      const argv = [
+        ...['exec', ...passwordEnv(login.auth, 'MYSQL_PWD'), container, clientBin, ...login.argv],
+        ...['--batch', '--skip-column-names', '-e', GENERAL_LOG_QUERY],
+        // Before the client's own first query: of the host's session the journal keeps this one statement.
+        '--init-command=SET SESSION sql_log_off = 1',
+      ]
+      return parseMysqlGeneralLog(await run(argv, signal), since)
+    }
+    case 'no_admin_login':
+      return { kind: 'unattested', reason: 'general_log_no_admin_login' }
+    default:
+      return assertNever(journal)
+  }
+}
+
+/** One bracket over one journal: `close` reads what the server attests it ran since the bracket opened. */
+export interface ForkStatementBracket {
+  readonly close: (signal: AbortSignal) => Promise<ForkStatementRead>
+}
+
+/** Open a bracket at the journal's current end (module doc). */
+export async function openForkStatementBracket(
+  run: JournalRun,
+  journal: ForkStatementJournalSpec,
+  signal: AbortSignal,
+): Promise<ForkStatementBracket> {
+  switch (journal.kind) {
+    case 'postgres': {
+      const since = csvRecords(await readCsvlog(run, journal, signal)).records.length
+      return { close: s => closePgBracket(run, journal, since, s) }
+    }
+    case 'mysql_admin':
+    case 'no_admin_login': {
+      const before = await readForkStatements(run, journal, 0, signal)
+      if (before.kind === 'unattested') return { close: async () => before }
+      return { close: s => readForkStatements(run, journal, before.cursor, s) }
     }
     default:
-      return assertNever(source)
+      return assertNever(journal)
+  }
+}
+
+async function closePgBracket(
+  run: JournalRun,
+  journal: PgJournal,
+  since: number,
+  signal: AbortSignal,
+): Promise<ForkStatementRead> {
+  const { superuserRoles } = journal
+  if (superuserRoles.length === 0) return { kind: 'unattested', reason: 'csvlog_superusers_unread' }
+  const fence = await fencePgJournal(run, journal, signal)
+  if (fence.kind === 'unsettled')
+    return { kind: 'truncated', statements: [], cursor: since, cause: 'csvlog_flush_unsettled' }
+  const { records, at: to } = fence
+  if (to < since) return { kind: 'unattested', reason: 'csvlog_rotated' }
+  const trust = pgCsvlogTrustOf(records, { since, to }, superuserRoles)
+  switch (trust) {
+    case 'non_superuser_complete':
+      return readForkStatements(run, journal, since, signal)
+    case 'superuser_positive_only': {
+      const statements = pgStatementsIn(records, since, to)
+      if ('unattested' in statements) return { kind: 'unattested', reason: statements.unattested }
+      return { kind: 'positive_only', statements, cursor: to, reason: SUPERUSER_SESSION }
+    }
+    default:
+      return assertNever(trust)
+  }
+}
+
+/** The journal once it holds the nonce's row (`at`), or `unsettled`: it never came. */
+type PgFence =
+  | {
+      readonly kind: 'settled'
+      readonly records: readonly (readonly string[])[]
+      readonly at: number
+    }
+  | { readonly kind: 'unsettled' }
+
+const FENCE_POLL_INTERVAL_MS = 50
+/** The port's line in `postmaster.pid`. */
+const POSTMASTER_PID_PORT_LINE = 3
+
+/**
+ * Dial the clone over its own loopback as a role named by a fresh nonce, and wait for the refusal's row. The refusal is
+ * the point, so how the client exits says nothing: only the server's row settles the fence.
+ */
+async function fencePgJournal(
+  run: JournalRun,
+  journal: PgJournal,
+  signal: AbortSignal,
+): Promise<PgFence> {
+  const { container, dataDirectory } = journal
+  const pidFile = await run(
+    ['exec', container, 'cat', posix.join(dataDirectory, 'postmaster.pid')],
+    signal,
+  )
+  const port = pidFile.split('\n')[POSTMASTER_PID_PORT_LINE]?.trim() ?? ''
+  const nonce = `kovo_flush_${randomBytes(16).toString('hex')}`
+  await Promise.allSettled([
+    run(
+      [
+        // A password for whichever method asks for one: without it the client leaves before the server refuses it.
+        ...['exec', '--env', `PGPASSWORD=${nonce}`, container, 'psql', '--no-psqlrc'],
+        ...['--no-password', '--host=127.0.0.1', `--port=${port}`, `--username=${nonce}`],
+        ...['--dbname=postgres', '--command=SELECT 1'],
+      ],
+      signal,
+    ),
+  ])
+  const deadline = AbortSignal.timeout(TARGET_LOG_READ_TIMEOUT_MS)
+  for (;;) {
+    signal.throwIfAborted()
+    const { records } = csvRecords(await readCsvlog(run, journal, signal))
+    const at = records.findIndex(
+      row => row[CSV.userName] === nonce && row[CSV.severity] === 'FATAL',
+    )
+    if (at >= 0) return { kind: 'settled', records, at }
+    if (deadline.aborted) return { kind: 'unsettled' }
+    await delay(FENCE_POLL_INTERVAL_MS, undefined, { signal })
   }
 }

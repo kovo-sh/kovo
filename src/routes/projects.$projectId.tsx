@@ -387,10 +387,11 @@ function ProjectPageContent({ data }: { data: ProjectLoaderData }) {
     }))
     try {
       const cfg = persona.loginConfig
-      const preferredOrigin = typeof cfg?.verifyOrigin === 'string' && persona.originAllowlist.includes(cfg.verifyOrigin)
+      // A saved request that is a POST, or at another address, replaces the path: the server picks it and its address.
+      const preferredOrigin = !persona.verifyRequest
+        && typeof cfg?.verifyOrigin === 'string' && persona.originAllowlist.includes(cfg.verifyOrigin)
         ? cfg.verifyOrigin
         : undefined
-      // A saved POST check replaces the path, so the server picks it.
       const preferredPath = !persona.verifyRequest
         && typeof cfg?.verifyPath === 'string' && cfg.verifyPath.startsWith('/') && !cfg.verifyPath.startsWith('//')
         ? cfg.verifyPath

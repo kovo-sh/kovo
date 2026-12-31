@@ -11,7 +11,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { redact } from '../../redact.ts'
-import type { PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
+import type { AddressedRequest, PersonaCheckRequest } from '../custody/persona-sign-in-check.ts'
 import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import { personaSecrets, type resolveRunPersonas, type ResolvedPersona } from '../custody/vault.ts'
 import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
@@ -30,9 +30,11 @@ const ANSWER_TIMEOUT_MS = 20_000
 /** What the running check has learned so far, so a check that throws is still recorded with the request it sent. */
 export interface PendingCheck {
   request: PersonaCheckRequest
+  /** Where `request` goes; null until that is known. */
+  origin: CanonicalOrigin | null
   accountKeys: string[]
   /** The request to save with the persona when the check passes; null for the default or already saved one. */
-  save: PersonaCheckRequest | null
+  save: AddressedRequest | null
   /** `undecidedCheckKey` of the check; null until its request is known. */
   key: string | null
   /** The last sign-in made for this same check left it undecided, and nothing changed since. */
@@ -49,6 +51,8 @@ export interface CheckScope {
   readonly resolved: ReturnType<typeof resolveRunPersonas>
   readonly persona: ResolvedPersona
   readonly origin: CanonicalOrigin
+  /** Where else the check may look by itself (`checkOriginsOf`); the persona's first address comes first. */
+  readonly origins: readonly CanonicalOrigin[]
   readonly request: PersonaCheckRequest
   /** Who chose `request`: the caller or the one saved with the persona, or nobody (the app root). */
   readonly checkPage: 'named' | 'default'

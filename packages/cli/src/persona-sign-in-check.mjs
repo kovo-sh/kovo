@@ -19,7 +19,7 @@ import { removeEach, subject } from './persona-test-output.mjs'
 import { normalizeOrigin } from './live-target.mjs'
 import { RpcServerError, rpcCall } from './rpc.mjs'
 import { kovoCommand } from './user-command.mjs'
-import { verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
+import { originArgs, verifyArgs, verifyFixes, verifyInput } from './persona-verify-request.mjs'
 
 /** @typedef {import('./persona-scan.mjs').PersonaView} PersonaView */
 
@@ -106,14 +106,15 @@ function signInRemediation(outcome, persona, handles, projectId, retry, name) {
 /**
  * @typedef {{ outcome: string, origin: string | null, path: string | null, method: 'GET' | 'POST' | null, httpStatus: number | null,
  *   retryAfterSec: number | null, session: 'reused' | 'signed_in' | null,
- *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null,
+ *   signIn: import('./persona-sign-in-observed.mjs').ShownObservation | null, stillGoodAt: string | null, lastGoodAt: string | null,
  *   heldBack: import('./persona-held-back.mjs').HeldBackRequest[] }} SignInCheck
  *   `path` and `httpStatus`: the check page and its own status, null when it was never opened (a sign-in that failed first
  *   has its page and status in `signIn`); `outcome` is the server's, `page_refused`
  *   ({@link refusedAfterSignIn} `account`) or `page_missing` (404 or 405); `retryAfterSec`: the wait the server asked for on a `rate_limited` outcome, null when it named none;
  *   `session`: whether the check reused the session Kovo held or signed in, null for neither (a stored cookie or token, a
  *   sign-in that failed, or a server that does not say); `stillGoodAt`: the page of the last good check, when it still
- *   answers the session this page refused, so that check still counts; `heldBack`: what Kovo kept the page from sending in a sign-in
+ *   answers the session this page refused, so that check still counts; `lastGoodAt`: the page of the last good check, which still
+ *   counts because this one could not tell; `heldBack`: what Kovo kept the page from sending in a sign-in
  *   that worked (one that failed has it in `signIn`)
  * @typedef {import('./persona-test-output.mjs').Said & { facts: string | null }} SignInWords
  *   `facts`: what a repeated account's message says before its duplicate advice, when the message's own advice is about the
@@ -137,7 +138,7 @@ const SESSION_TEXT = Object.freeze({
 /** A check that never opened a page. @param {string} outcome @returns {SignInCheck} */
 const unopenedCheck = outcome => ({
   outcome, origin: null, path: null, method: null, httpStatus: null, retryAfterSec: null, session: null, signIn: null, stillGoodAt: null,
-  heldBack: [],
+  lastGoodAt: null, heldBack: [],
 })
 
 /**
@@ -209,19 +210,23 @@ function refusedToAppText(refused) {
  * @returns {Promise<SignInVerdict>}
  */
 export async function checkSignIn(ctx, conn, flags, target, project, persona, words) {
+  /** @type {any} */
+  let result
   const testArgs = (/** @type {string[]} */ handles) => ['persona', 'test', ...handles, '--project', project.projectId]
+  const named = flags.origin === undefined ? null : normalizeOrigin(flags.origin)
   // The same check once more; a request this test named is saved only when it passes.
   const retry = (/** @type {string[]} */ handles) =>
-    kovoCommand([...testArgs(handles), ...verifyArgs(target), ...(flags.fresh ? ['--fresh'] : [])], ctx)
-  const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath) =>
-    verifyFixes(ctx, testArgs(handles), pageText, postPath)
+    kovoCommand([...testArgs(handles), ...originArgs(named, persona), ...verifyArgs(target), ...(flags.fresh ? ['--fresh'] : [])], ctx)
+  /** Another request, at the address this check asked unless the sign-in showed a better one (`at`). */
+  const nameOther = (/** @type {string[]} */ handles, /** @type {string} */ pageText, /** @type {string | undefined} */ postPath,
+    /** @type {string | null} */ at = null) =>
+    verifyFixes(ctx, [...testArgs(handles), ...originArgs(at ?? result?.origin ?? named, persona)], pageText, postPath)
   const signedInPage = 'Retry with a page only signed-in users can open'
   const since = new Date(ctx.now())
-  let result
   try {
     result = await withCheckProgress(ctx, conn, persona, rpcCall(ctx, conn, 'testPersonaAuthAction', {
       projectId: project.projectId, personaId: persona.id,
-      ...(flags.origin === undefined ? {} : { origin: normalizeOrigin(flags.origin) }), ...verifyInput(target),
+      ...(named === null ? {} : { origin: named }), ...verifyInput(target),
       ...(flags.fresh ? { fresh: true } : {}),
     }, { timeoutMs: NO_TIMEOUT }))
   } catch (error) {
@@ -251,6 +256,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
     session: result?.session === 'reused' || result?.session === 'signed_in' ? result.session : null,
     signIn: shownObservation(signIn),
     stillGoodAt: typeof result?.stillGoodAt === 'string' ? result.stillGoodAt : null,
+    lastGoodAt: typeof result?.lastGoodAt === 'string' ? result.lastGoodAt : null,
     heldBack: parseHeldBack(result?.heldBack),
   }
   // The server's observation (`authHint`) is said once, in the message.
@@ -262,22 +268,28 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       fixes: [], facts: null,
     }) }
   }
+  /** A check that could not tell; what an earlier one proved stays. @param {(handles: string[]) => SignInWords} say @returns {SignInVerdict} */
+  const undecided = say => ({ status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => {
+    const words = say(handles)
+    return check.lastGoodAt === null ? words
+      : { ...words, message: `${words.message} The last good check, on ${check.lastGoodAt}, still counts.` }
+  } })
   // The request that ended the check, because the app did not answer it in time.
   const unanswered = typeof result?.unanswered === 'string' ? result.unanswered : null
   if (check.outcome === 'inconclusive' && unanswered !== null) {
-    return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
+    return undecided(handles => ({
       message: `${subject(handles)} reached ${where}, but then the app did not answer in time, so Kovo cannot tell whether the sign-in `
         + `worked. It got no answer to ${unanswered}.`,
       fixes: [{ text: 'See in the app\'s log why it takes that long, then test again', command: retry(handles) }], facts: null,
-    }) }
+    }))
   }
   if (check.outcome === 'inconclusive') {
     const read = parseAccountRead(result?.accountRead)
     const seen = accountReadText(read)
     const nameSeen = (/** @type {string[]} */ handles, /** @type {string} */ pageText) =>
-      accountReadFixes(read, ctx, testArgs(handles), () => nameOther(handles, pageText))
+      accountReadFixes(read, ctx, testArgs(handles), persona, at => nameOther(handles, pageText, undefined, at))
     const unproven = wordsForMadeUp(result?.madeUp, persona, where, nameSeen, seen)
-    if (unproven !== null) return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: unproven }
+    if (unproven !== null) return undecided(unproven)
     // The token-account page helps only before the agent has named a request: a named one that answers alike is public.
     const token = persona.authKind === 'login' && target.kind === 'saved' && read?.kind !== 'page'
     const it = check.method === 'POST' ? 'it' : 'the page'
@@ -286,7 +298,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
       : `${it} ${check.method === 'POST' ? 'answers' : 'looks'} the same`
     // The server reuses a session for an undecided check only when its last sign-in for the same check ended there too.
     const again = check.session === 'reused'
-    return { status: 'inconclusive', signsIn: 'cannot_tell', check, say: handles => ({
+    return undecided(handles => ({
       message: `${subject(handles)} reached ${where}, but ${what} signed out, so Kovo ${again ? 'still ' : ''}cannot tell whether the sign-in worked. `
         + (again ? 'Nothing changed since its last sign-in for this check, so it did not sign in again (--fresh does). ' : '')
         + (read?.kind === 'page' ? seen.trimStart()
@@ -297,7 +309,7 @@ export async function checkSignIn(ctx, conn, flags, target, project, persona, wo
         ...(token ? [{ text: `If the API takes only a token in a header, see ${TOKEN_ACCOUNTS}`, command: null }] : []),
       ],
       facts: null,
-    }) }
+    }))
   }
   if (check.outcome === 'refused') {
     // A policy refusal: Kovo never sent the secret, so the secret is not the problem.

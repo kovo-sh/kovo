@@ -11,7 +11,8 @@ import {
 import { normalizeScopeOrigin } from '../../core/scope/policy.ts'
 import type { BoundaryStore as Store } from '../../core/ports/boundary-storage.ts'
 
-function collectProjectScopeAnchorOrigins(storage: Store, projectId: string): Set<string> {
+/** The addresses the project lists as its own: seeds, default scope and first-party assets. */
+export function collectProjectScopeAnchorOrigins(storage: Store, projectId: string): Set<string> {
   const project = storage.project(projectId)
   const anchors = new Set<string>()
   const add = (raw: string | undefined) => {

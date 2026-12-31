@@ -447,6 +447,83 @@ describe('a sign-in form beside one that makes an account', { concurrency: 4 }, 
     assert.equal(formsOf(refused).typedInto.passwordField, 'secret')
   })
 
+  /** The form that makes an account, asking for something more; what tells it is that Kovo does not have that. */
+  const asking = (more: string, form = JOIN) => form.replace('><input', `>${more}<input`)
+  const NAME = '<input name="full">'
+  const CHOICE = '<select name="plan"><option value="">Plan</option><option>Team</option></select>'
+  const CODE = '<input name="code" autocomplete="one-time-code">'
+  const COMPLETE = {
+    'a name': [asking(NAME), OWN],
+    'a choice': [asking(CHOICE), OWN],
+    'a longer text': [asking('<textarea name="about"></textarea>'), OWN],
+    'a second address': [asking('<input name="username">'), OWN],
+    'a name, and no form owns a field': [
+      loose(asking(NAME), '/join'),
+      loose(OWN, '/enter') + LOOSE,
+    ],
+    'a name, while the sign-in shows a code field': [
+      asking(NAME),
+      OWN.replace('<button>', `${CODE}<button>`),
+    ],
+    'a name, while the sign-in has one filled in, one hidden and one switched off': [
+      asking(NAME),
+      asking(
+        '<input name="org" value="lab"><input name="trap" hidden><input name="old" disabled>' +
+          '<label><input name="keep" type="checkbox">Stay</label>',
+        OWN,
+      ),
+    ],
+  }
+  for (const [what, [join = '', own = '']] of Object.entries(COMPLETE))
+    test(`is told from one that also asks for ${what}, first and last`, async t => {
+      if (SKIP !== null) return t.skip(SKIP)
+      for (const body of Object.values(orders(join, own))) {
+        const went = await signIn(t, body, APP)
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /enter'])
+      }
+    })
+
+  test('asks for the address alone: nothing is sent to one that also asks for a name', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const later = `${asking(NAME)}<form method="post" action="/enter">
+      <input name="secret" type="password"><button>Sign in</button></form>`
+    for (const body of Object.values(orders(asking(NAME), ADDRESS)))
+      for (const step of [APP['GET /password'] ?? {}, { body: later }]) {
+        const went = await signIn(t, body, { ...APP, 'GET /password': step })
+        assertSignedIn(went)
+        assert.deepEqual(went.writes, ['POST /start', 'POST /enter'])
+      }
+  })
+
+  test('is one of two that ask for more, or for a code the account does not have: the first is used', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    const company = '<input name="company">'
+    const own = asking(company, OWN)
+    const { first, last } = orders(asking(NAME + company), own)
+    const refused = await signIn(t, first, APP, { timeoutMs: 3_000 })
+    assert.deepEqual(refused.writes, ['POST /join'])
+    assert.equal(formsOf(refused).others[0]?.passwordField, 'secret')
+    const code = OWN.replace('<button>', `${CODE}<button>`)
+    for (const body of [last, own, code + asking(NAME)]) {
+      const went = await signIn(t, body, APP, { code: 'none' })
+      assertSignedIn(went)
+      assert.deepEqual(went.writes, ['POST /enter'])
+    }
+    const without = await signIn(t, code + JOIN, APP, { code: 'none', timeoutMs: 3_000 })
+    assert.deepEqual(without.writes, ['POST /join'])
+  })
+
+  test('is under a dialog that asks for more: what is on top still comes first', async t => {
+    if (SKIP !== null) return t.skip(SKIP)
+    for (const own of [OWN, ADDRESS]) {
+      const body = `${own}<dialog id="box">${asking(NAME)}</dialog>${MODAL}`
+      const went = await signIn(t, body, APP, { timeoutMs: 3_000 })
+      assert.deepEqual(went.writes, ['POST /join'])
+      assert.equal(formsOf(went).others.length, 1)
+    }
+  })
+
   test('that is alone, or beside a form marked as one for a new password: a refusal names none', async t => {
     if (SKIP !== null) return t.skip(SKIP)
     const marked = JOIN.replace('type="password"', 'type="password" autocomplete="new-password"')

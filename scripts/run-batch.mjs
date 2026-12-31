@@ -47,11 +47,12 @@ import { REMOTE_UNREACHABLE_EXIT_CODE, loadPoolConfig } from './pool-scheduler.m
 import { offlineEligibleNodes } from './lib/pool-headroom.mjs'
 import { offlineStreakPass, poolNodesOfflineDeadlineMs } from './lib/pool-offline-deadline.mts'
 import { createInflightLedger, LEDGER_ERROR_REASON } from './lib/run-batch-leases.mjs'
-import { onReleaseOrAfter, poolReleaseMark, recheckMs } from './lib/pool-release-wait.mts'
+import { onReleaseOrAfter, recheckMs } from './lib/pool-release-wait.mts'
 import { createFailoverRegistry } from './lib/run-batch-failover-registry.mts'
 import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
-import { createPoolPlanner as createPoolPlannerFor, createPoolProbeCache } from './lib/run-batch-pool-planner.mts'
+import { createPoolPlanner as createPoolPlannerFor } from './lib/run-batch-pool-planner.mts'
+import { createPoolProbeCache } from './lib/shared-pool-probe.mts'
 import { enterSpill, spillDue, spillLine } from './lib/codex-headroom-spill.mts'
 import { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv } from './run-batch-report.mts'
 import { poolJobEnv, readTail, resolveLogDir, statusLine } from './run-batch-report.mts'
@@ -252,8 +253,8 @@ export function runBatch(opts, deps = {}) {
         return
       }
       if (running().length >= opts.maxParallel) return
-      const since = poolReleaseMark(env) // before the probe: a release during it still wakes
       const state = await pool.state(pending)
+      const { since } = state // where the look began, maybe before this pass: a release after it still wakes
       if (finished) return
       // No head-of-line stall: an unplaceable job RESERVES its eligible nodes; later jobs backfill only the rest.
       const reserved = new Set()

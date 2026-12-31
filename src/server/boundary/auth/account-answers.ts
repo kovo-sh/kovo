@@ -11,7 +11,8 @@ import type { AccountRead } from './account-read.ts'
 import { bearerOf, decodeJwtPayload } from './auth-credential-codec.ts'
 import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
-import { carriesTyped, isPageOrData, signInIndex, witnessPathsOn } from './signed-in-page-gets.ts'
+import { carriesTyped, isPageOrData, signInIndex, witnessPagesOn } from './signed-in-page-gets.ts'
+import type { AppPage } from './signed-in-page-gets.ts'
 
 /** A request of the page that the app answered `2xx` with the account's sign-in name or user id. */
 export interface AccountAnswer {
@@ -77,25 +78,29 @@ export function accountAnswers(
 }
 
 /**
- * The best of `answers` to name after an undecided check of `checkedPath` on `origin`: a `GET` there, else an address. Null when
- * there is none, or when the check asked the page's own `GET`s itself (`triedGets`) and no other request named the account.
+ * The best of `answers` to name after an undecided check of `checked`: a `GET` at one of `origins` (the account's first
+ * address comes first), else an address. Null when there is none, or when the check asked the page's own `GET`s there
+ * itself (`triedGets`) and no other request named the account.
  */
 export function accountReadOf(
   answers: readonly AccountAnswer[],
-  origin: CanonicalOrigin,
-  { checkedPath, triedGets }: { readonly checkedPath: string; readonly triedGets: boolean },
+  origins: readonly CanonicalOrigin[],
+  { checked, triedGets }: { readonly checked: AppPage; readonly triedGets: boolean },
   isSecretFree: (text: string) => boolean,
 ): AccountRead | null {
-  const onApp = (url: string) => URL.parse(url)?.origin === origin
+  const onApp = (url: string) => origins.some(origin => origin === URL.parse(url)?.origin)
   const gets = answers.filter(({ method, url }) => method === 'GET' && onApp(url))
   const urls = triedGets ? [] : gets.map(({ url }) => url)
-  const [path] = witnessPathsOn(urls, origin, checkedPath, isSecretFree)
-  if (path !== undefined) return { kind: 'page', path }
+  const [page] = witnessPagesOn(urls, origins, checked, isSecretFree)
+  if (page !== undefined) {
+    const { origin, path } = page
+    return { kind: 'page', path, ...(origin === origins[0] ? {} : { origin }) }
+  }
   for (const answer of answers) {
     const url = URL.parse(answer.url)
     if (gets.includes(answer) || url === null) continue
     const address = `${url.origin}${url.pathname}`
-    const isChecked = address === `${origin}${checkedPath}`
+    const isChecked = address === `${checked.origin}${checked.path}`
     if (!isChecked && isSecretFree(address))
       return { kind: 'address', method: answer.method, url: address }
   }

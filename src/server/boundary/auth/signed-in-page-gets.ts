@@ -60,26 +60,34 @@ export function signedInPageGets(
   return [...urls.filter(url => !signedOut.has(url)), ...urls.filter(url => signedOut.has(url))]
 }
 
+/** A page of the app, by its address and path. */
+export interface AppPage {
+  readonly origin: CanonicalOrigin
+  readonly path: string
+}
+
 /**
- * The paths of `urls` on `origin` that can be a persona's saved check page: not `checkedPath` (it told nothing), one a
- * verify path may hold, and free of credentials (`isSecretFree`), because the path is stored and shown.
+ * The pages of `urls` on `origins` that can be a persona's saved check page, in the order of `urls`: not `checked` (it told
+ * nothing), a path that a verify path may hold, and free of credentials (`isSecretFree`), because it is stored and shown.
  */
-export function witnessPathsOn(
+export function witnessPagesOn(
   urls: readonly string[],
-  origin: CanonicalOrigin,
-  checkedPath: string,
+  origins: readonly CanonicalOrigin[],
+  checked: AppPage,
   isSecretFree: (path: string) => boolean,
-): string[] {
-  const paths = new Set<string>()
+): AppPage[] {
+  const pages = new Map<string, AppPage>()
   for (const raw of urls) {
     const url = URL.parse(raw)
-    if (url === null || url.origin !== origin) continue
+    const origin = origins.find(own => own === url?.origin)
+    if (url === null || origin === undefined) continue
     const path = `${url.pathname}${url.search}`
     const savable =
       path.length <= SESSION_LIVENESS_BUDGET.maxVerifyPathChars &&
       !path.startsWith('//') &&
       !path.includes('\\')
-    if (savable && path !== checkedPath && isSecretFree(path)) paths.add(path)
+    const isChecked = origin === checked.origin && path === checked.path
+    if (savable && !isChecked && isSecretFree(path)) pages.set(`${origin}${path}`, { origin, path })
   }
-  return [...paths]
+  return [...pages.values()]
 }

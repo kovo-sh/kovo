@@ -64,6 +64,9 @@ const ADAPTER: ClonedServerAdapter = {
   readinessProbe: (container, { dataDirectory }) => [
     ...['exec', container, 'grep', '-q', 'clone', `${dataDirectory}/rows`],
   ],
+  statementJournal: (container, { dataDirectory }) => ({
+    ...{ kind: 'postgres', container, dataDirectory, superuserRoles: ['postgres'] },
+  }),
 }
 
 const frozen = (volume: string, image: string): ClonedServerS0 => ({

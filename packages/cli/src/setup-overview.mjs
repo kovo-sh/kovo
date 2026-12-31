@@ -3,17 +3,14 @@
 // left. An agent copies them into its chat (`data.overview`), `kovo status` prints them, and `kovo status --watch` redraws them.
 // They hold the titles of the steps, times and numbers, and nothing that a job, an app or the user named: no link and no key.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { readPrivateFile, writePrivateFile } from './private-file.mjs'
+import { blockLines, blockRoom, keepShown, lastShown } from './overview-block.mjs'
 import { UAC_WAITING } from './runtime/windows-features.mjs'
 import { STEP_TITLES } from './setup-shown-steps.mjs'
 import { isPassed, loadSetupState, nextStep, SETUP_STEPS, setupStatePath } from './setup-state.mjs'
-import { barText, elapsedText, percentOf, wrapWords } from './terminal-progress.mjs'
+import { barText, elapsedText, percentOf } from './terminal-progress.mjs'
 import { assertNever, CliError } from './util.mjs'
-
-/** A chat breaks longer lines. */
-const CHAT_COLUMNS = 72
 
 /**
  * @typedef {import('./setup-state.mjs').SetupStep} SetupStep
@@ -110,48 +107,25 @@ function standingNote({ state, standing }, now, barSize) {
  */
 export function overviewLines(overview, { now, columns, marks }) {
   const { state, standing } = overview
-  const width = Math.max(1, Math.min(CHAT_COLUMNS, columns - 1))
+  const { width, headBar, rowBar } = blockRoom(columns)
   const passed = passedSteps(overview)
-  const [headBar, stepBar] = width >= 60 ? [24, 10] : width >= 40 ? [10, 10] : [0, 0]
   const rows = SETUP_STEPS.map(step => {
     const { title, usual } = STEP_TITLES[step]
     const record = state.steps[step]
     if (standing.kind !== 'done' && standing.step === step) {
-      return { mark: standing.kind === 'failed' ? marks.failed : marks.open, title, note: standingNote(overview, now, stepBar) }
+      return { mark: standing.kind === 'failed' ? marks.failed : marks.open, title, note: standingNote(overview, now, rowBar) }
     }
     if (!passed.includes(step)) return { mark: '', title, note: usual }
     const took = record.tookMs === undefined ? '' : elapsedText(record.tookMs)
     return { mark: marks.done, title, note: record.status === 'skipped' ? 'skipped' : took }
   })
-  const markWidth = Math.max(...Object.values(marks).map(mark => mark.length))
-  const titleWidth = Math.max(...rows.map(({ title }) => title.length))
-  const lead = (/** @type {string} */ mark) => ` ${mark.padEnd(markWidth)} `
-  const table = rows.map(({ mark, title, note }) => `${lead(mark)}${title.padEnd(titleWidth)}   ${note}`.trimEnd())
-  // All or none: a table with some broken lines is harder to read than a list.
-  const steps = table.every(line => line.length <= width)
-    ? table
-    : rows.flatMap(({ mark, title, note }) => {
-        const [first, ...more] = wrapWords(note === '' ? title : `${title}: ${note}`, Math.max(1, width - lead('').length))
-        return [`${lead(mark)}${first}`, ...more.map(line => `${lead('')}${line}`)]
-      })
   const amount = { done: passed.length, total: SETUP_STEPS.length }
   const head = ['Kovo setup', ...(headBar > 0 ? [barText(amount, headBar)] : []), `${amount.done} of ${amount.total} steps done`]
-  return [...wrapWords(head.join('  '), width), '', ...steps]
+  return blockLines(head.join('  '), rows, marks, width)
 }
 
 /** What the last answer with an overview said. */
 const shownFile = (/** @type {string} */ home) => join(home, 'run', 'setup-overview.json')
-
-/** @param {string} home @returns {{ startedAt: string, passed: string[], asks: string | null } | null} */
-function lastShown(home) {
-  try {
-    const last = JSON.parse(readPrivateFile(shownFile(home)))
-    return Array.isArray(last?.passed) ? last : null
-  } catch {
-    // Missing, damaged or not readable: this answer counts as the first one, which shows the overview once more at worst.
-    return null
-  }
-}
 
 /**
  * Whether an agent has to show this overview: since the last answer that carried one a step has ended, also with a failure, or there
@@ -166,16 +140,12 @@ export function isNewOverview(home, overview, data) {
   const reason = data.next?.reason ?? (record !== null && 'reason' in record ? record.reason : null)
   // Hashed: the question can hold a sign-in link.
   const asks = isStopped ? createHash('sha256').update(JSON.stringify([standing, reason])).digest('hex') : null
-  const last = lastShown(home)
+  /** @type {{ startedAt: string, passed: string[], asks: string | null } | null} */
+  const read = lastShown(shownFile(home))
+  const last = Array.isArray(read?.passed) ? read : null
   const now = { startedAt: state.startedAt, passed, asks }
   if (last !== null && JSON.stringify(last) === JSON.stringify(now)) return false
-  try {
-    mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-    writePrivateFile(shownFile(home), `${JSON.stringify(now)}\n`)
-  } catch (error) {
-    // The answer itself matters more: the next one then shows the same overview once more.
-    if (/** @type {any} */ (error)?.code === undefined) throw error
-  }
+  keepShown(shownFile(home), now)
   if (last === null || last.startedAt !== now.startedAt) return true
   return passed.some(step => !last.passed.includes(step)) || (asks !== null && asks !== last.asks)
 }

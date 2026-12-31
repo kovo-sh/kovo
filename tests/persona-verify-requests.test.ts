@@ -205,9 +205,11 @@ test('a GET check sends the same request as before, and a passing page replaces 
       ['GET', '', undefined, undefined],
     )
   const { signInCheck, verifyRequest } = app.persona(bob)
-  assert.equal(signInCheck?.request, undefined)
+  const good = [signInCheck?.outcome, signInCheck?.request]
+  assert.deepEqual(good, ['ok', post('/api/me')], 'the undecided page leaves the good check')
   assert.equal(verifyRequest?.path, '/api/me', 'a page that did not pass replaces nothing')
   assert.equal((await app.check(bob, { path: '/inbox' })).outcome, 'ok')
+  assert.equal(app.persona(bob).signInCheck?.request, undefined)
   assert.deepEqual([app.persona(bob).verifyRequest, app.persona(bob).verifyPath], [null, '/inbox'])
 })
 
@@ -333,6 +335,20 @@ test('an inconclusive test names the request of the page that Kovo saw name the 
   const madeUp = await kovo(t, people, ['test', 'ada'], { ...page, madeUp: 'varies' })
   assert.equal(madeUp.commands[0], byGet.commands[0])
 
+  // At the account's second address the command holds that address too, also when only the page's own `POST` showed it.
+  const api = 'http://app-a-api:8000'
+  const both = [row('ada', { originAllowlist: ['http://app-a-web:3000', api] })]
+  const there = { ...undecided, accountRead: { kind: 'page', path: '/auth/me', origin: api } }
+  const atApi = await kovo(t, both, ['test', 'ada', '--verify-path', '/account'], there)
+  assert.match(atApi.env.data.message, /sent GET http:\/\/app-a-api:8000\/auth\/me, and/)
+  assert.deepEqual(atApi.commands, [
+    `${testing(['ada'])} --origin ${api} --verify-path /auth/me --json`,
+  ])
+  const session = { kind: 'address', method: 'POST', url: `${api}/session` }
+  const posted = await kovo(t, both, ['test', 'ada'], { ...undecided, accountRead: session })
+  for (const command of posted.commands.slice(0, 2))
+    assert.ok(command?.includes(` --origin ${api} --verify`), `${command}`)
+
   const url = 'http://app-a-web:3000/api/session'
   const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
   const byPost = await kovo(t, people, ['test', 'ada'], post)
@@ -373,6 +389,30 @@ test('the coverage hint says what is missing instead of repeating a check that c
   ]
   const coverage = personaCoverage(saved.map(personaView), PROJECT)
   assert.equal(coverage.accounts.notWorking[0]?.command, testing(['ada']))
+})
+
+test('a saved request at another address counts there, and an undecided test says the good one stays', async t => {
+  const api = 'http://app-a-api:8000'
+  const origins = { originAllowlist: ['http://app-a-web:3000', api] }
+  const undecidedAt = (path: string, origin?: string) => ({
+    signInCheck: { outcome: 'inconclusive', status: 200, path, origin, checkedAt: 1 },
+  })
+  const page = { method: 'GET', path: '/', origin: api }
+  const command = (over: object) => {
+    const view = personaView(row('ada', { ...origins, verifyRequest: page, ...over }))
+    assert.deepEqual([view.verifyPath, view.verifyPost, view.verifyOrigin], ['/', null, api])
+    return personaCoverage([view], PROJECT).accounts.notWorking[0]?.command
+  }
+  // The first address' root could not tell; the saved root of the other one is still worth asking, and only once.
+  assert.equal(command(undecidedAt('/')), testing(['ada']))
+  assert.equal(command(undecidedAt('/', api)), null)
+  const lost = personaView(row('ada', { verifyRequest: page }))
+  assert.deepEqual([lost.verifyPath, lost.verifyOrigin], [null, null], 'no address of the account')
+
+  const undecided = { outcome: 'inconclusive', signedOut: 'same', lastGoodAt: `${api}/auth/me` }
+  const { env, code } = await kovo(t, [row('ada', origins)], ['test', 'ada'], undecided)
+  assert.deepEqual([code, env.data.check.lastGoodAt], [7, `${api}/auth/me`])
+  assert.match(env.data.message, /The last good check, on http:\S+\/auth\/me, still counts\.$/)
 })
 
 test('accounts Kovo cannot tell apart are named in the command that would', () => {
