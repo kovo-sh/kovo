@@ -303,6 +303,17 @@ test('without the key before a Windows restart, the window sends the user back t
   assert.match((await h.agent()).envelope.remediation[0].command, /deepinfra --key-prompt$/)
 })
 
+test('a yes to a found key before a Windows restart chooses its provider', async t => {
+  const parked = parkedWindows(t)
+  const h = withProviders(t, parked, { env: { TOGETHER_API_KEY: KEY } })
+  const yes = await h.agent('--app-current', '--found-key', 'yes')
+  assert.equal(yes.data.modelKey.kind, 'received')
+  assert.match(yes.data.overview, /Connecting the AI model/)
+  parked.state.rebooted = true
+  assert.equal((await h.agent()).data.complete, true)
+  assert.deepEqual(inUse(h), ['https://api.together.ai/v1'])
+})
+
 test('a change to OpenRouter goes through its sign-in, and is taken up by the next plain call', async t => {
   const h = withProviders(t, harness(t))
   await h.pipe(KEY, '--app-current', '--model-provider', 'deepinfra')

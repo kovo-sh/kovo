@@ -52,7 +52,7 @@ const waitNext = (reason, action) => {
  */
 const modelKeyFixes = (first, place) => [
   first,
-  remediation(isOpenRouter(place) ? 'Give Kovo an existing OpenRouter key instead' : `Give Kovo the ${keyName(place)} from standard input`,
+  remediation(isOpenRouter(place) ? 'Give Kovo an existing OpenRouter key instead' : `Give Kovo another ${keyName(place)}`,
     'kovo setup --json --key-stdin'),
   skipModelKey(place),
 ]

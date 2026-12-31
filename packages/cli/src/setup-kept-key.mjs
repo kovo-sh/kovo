@@ -220,7 +220,11 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
       continue
     }
     if (saved !== null && saved.kind !== 'ready') return ends(saved, at)
-    if (saved === null) await deps.stageModel(ctx, home, { ...prepared, place: at })
+    if (saved === null) {
+      await deps.stageModel(ctx, home, { ...prepared, place: at })
+      // The yes to this key chose its provider, which setup has to know until it can save the key.
+      if (at !== place) saveSetupState(home, { ...loadSetupState(home, ctx.now()), modelProvider: at })
+    }
     deps.stopSignInListener(home)
     say(usesKey(at, which, prepared.credit))
     return saved === null ? { kind: 'staged' } : ends(saved, at)
