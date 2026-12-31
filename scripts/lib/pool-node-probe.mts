@@ -10,7 +10,12 @@ import { delimiter, dirname, join } from 'node:path'
 import { underTestRunner } from './pool-leases.mjs'
 import { appendPoolEvent } from './pool-events.mjs'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
-import { PoolConfigError, loadPoolConfig, poolConfigPath } from './pool-registry.mts'
+import {
+  PoolConfigError,
+  loadPoolConfig,
+  poolConfigPath,
+  withCurrentLifecycle,
+} from './pool-registry.mts'
 import type { PoolNodeConfig } from './pool-registry.mts'
 import { DEFAULT_POOL } from './pool-profiles.mjs'
 import {
@@ -368,15 +373,17 @@ export async function probeRemote(
 }
 
 /**
- * Probe every node in parallel. Resolves { probedAt, nodes: [state...] } in pool order.
+ * Probe every node in parallel. Resolves { probedAt, nodes: [state...] } in pool order, each with its lifecycle as of
+ * this probe (`withCurrentLifecycle`): the caller may have loaded `nodes` long ago.
  * deps: { local: probeLocal deps, exec: ssh executor (tests), reap: { claim, runLocal, say } orphan reaper (tests) }.
  */
 export async function probePool({
-  nodes = loadPoolConfig(),
+  nodes: listed = loadPoolConfig(),
   sshTimeoutMs = DEFAULT_SSH_TIMEOUT_MS,
   onNode,
   deps = {},
 }: PoolProbeOpts = {}): Promise<{ probedAt: number; nodes: PoolNodeState[] }> {
+  const nodes = withCurrentLifecycle(listed)
   const source = probeSource(process.env)
   if (source.kind === 'fixed')
     return { probedAt: Date.now(), nodes: nodes.map(n => fixedProbe(n, source.lines)) }
