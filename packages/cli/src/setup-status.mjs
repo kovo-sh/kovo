@@ -8,6 +8,8 @@ import { recheckModelCredit, withCreditWarning } from './model-credit.mjs'
 import { resolveHome } from './rpc.mjs'
 import { connect } from './runs.mjs'
 import { keptData, withKeptData } from './kept-data.mjs'
+import { WAIT_UNTIL_OVER } from './agent-wait.mjs'
+import { keyLine } from './key-line.mjs'
 import { keyPlace, keyReceived, keyTurn, modelKeyState, withReceivedKey } from './model-key-state.mjs'
 import { keyName } from './model-providers.mjs'
 import { isPassed, loadSetupState, statusData } from './setup-state.mjs'
@@ -19,7 +21,9 @@ import { restartStatusWithSignIn } from './signin-failure.mjs'
 import { RESTART_QUESTION, restartChoices, waitingRestartSignIn } from './setup-windows.mjs'
 import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
 import { screenOf } from './terminal-progress.mjs'
-import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey } from './setup-recovery.mjs'
+import {
+  AFTER_SIGN_IN, AFTER_TYPED_KEY, localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey,
+} from './setup-recovery.mjs'
 import {
   askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
   stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
@@ -86,6 +90,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const next = bootUnread && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
   const data = { ...known, next, server: serverStatus(ctx, home) }
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
+  const working = (/** @type {string} */ said) => (flags.json && !said.includes(WAIT_UNTIL_OVER) ? `${said} ${WAIT_UNTIL_OVER}` : said)
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
     const steps = data.steps.map(rec =>
@@ -93,11 +98,11 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
         ? rec
         : { step: rec.step, status: rec.step === run.step ? 'running' : 'pending' },
     )
-    return emit('ok', work.message, { ...data, steps, ...work.data }, [WAIT_FIX])
+    return emit('ok', working(work.message), { ...data, steps, ...work.data }, [WAIT_FIX])
   }
   // A job the last `kovo setup --json` call left running (the Windows sandbox job waits on the UAC dialog), also one
   // that restores Kovo or the lab after every step has passed.
-  if (work?.kind === 'running') return emit('ok', work.message, { ...data, ...work.data }, [WAIT_FIX])
+  if (work?.kind === 'running') return emit('ok', working(work.message), { ...data, ...work.data }, [WAIT_FIX])
   const came = stepsOver(ctx, home, state, await bootIdNow(ctx, deps, state))
   if (came.length > 0 && data.next.kind !== 'complete') {
     for (const { end } of came) nameEnd(ctx, home, end)
@@ -226,7 +231,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
     return emit('ok', `${signIn.reason} ${restart.message}`, { ...data, signInUrl: signIn.url }, restart.fixes)
   }
   if (data.next.kind === 'needs_human' && data.next.step === 'model_key' && keyTurn(ctx, home, false).kind === 'waiting') {
-    const wait = waitForKey(data.next.command)
+    const wait = waitForKey(data.next.command, keyLine(home)?.kind === 'given' ? AFTER_TYPED_KEY : AFTER_SIGN_IN)
     return emit('ok', message, { ...data, next: { ...data.next, command: wait.command } }, [wait], [...labSays, ...workerSays])
   }
   const fixes = data.complete

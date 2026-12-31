@@ -37,6 +37,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - GR-10 [core] Only test apps the user owns or may test. «Only test apps the user owns or is authorized to test.»
 - GR-11 [core] Never run the app's code on the host. «Never run the app's code on the host yourself.»
 - GR-13 [core] A yes counts for the question it answers and for nothing else. «A yes to one question is a yes to that one only.»
+- GR-14 [core] An agent that stops before the end tells the user how to go on alone. «If you stop before the end, for whatever reason, tell the user: "Run `kovo setup` in your own terminal; it leads through the rest."»
 - GR-12 [core] A remediation without a command is for the user, and comes before the command after it. «An entry whose `command` is `null`»
 
 ## Step 1: installer
@@ -94,7 +95,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S2-11 [core] Exit 8 `usage`. «You typed the command wrong.»
 - S2-12 [core] Exit 1 `error`: show, retry once, then stop. «Re-run once. If it fails again, stop.»
 - S2-13 [core] Work in progress: `ok` with a running job; do not ask the user; run `kovo wait`. «`data.job.kind` = `running`» «do not ask the user anything» «Run its `next.command`, `kovo wait --json`.»
-- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «it ends as soon as there is something for you to do.» «do not end your turn: wait on it again, until it ends.»
+- S2-14 [cli:agent-wait.mjs] The message of work in progress says what to run until it is over. «in the background if your tool can do that and tells you when it ends» «it ends as soon as there is something for you to do.» «do not end your turn: wait on it again, until it ends.»
 - S2-15 [dropped:same rule as GR-08] No call blocks for longer than about 30 seconds.
 - S2-16 [ref:lab-file] One boot of a lab at a time, shared by setup and lab boot. «Only one boot of a lab runs at a time»
 - S2-17 [core] Windows updates label: tell the user once. «"Windows is installing updates first; this can take a while"» «tell the user once, in plain words» «do not repeat it on every check»
@@ -429,7 +430,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BT-11 [ref:lab-file] `kovo lab down`. «`kovo lab down --json` stops the lab»
 - BT-12 [ref:lab-file] Which repo `kovo lab` acts on. «`data.labRepo`» «(`source` is `flag`, `cwd` or `setup_app`)»
 - BT-13 [core] After the boot is ok, run setup again. «When it returns `ok` without `data.job`, run `kovo setup --json` again.»
-- BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/` once, only when git has new files there; never commit for the user. «Do you want to commit them so anyone can boot the same lab? » «(and never commit for them)»
+- BT-14 [cli:lab-commit-offer.mjs] Offer to commit `.kovo/` once, only when git has new files there; never commit for the user. «Do you want to commit them, so that anyone can start the same lab? » «(and never commit for them)»
 - BT-15 [dropped:the answer at the end of setup asks it itself, once, with the names of the new files] The commit offer comes from the `ok` message, only for a git repo.
 - BT-16 [dropped:expectation prose with no agent action] Step 4 "what the user will see".
 - BT-17 [ref:lab-file] The first image build learns its hosts; later builds are locked. «first image build may reach any public host, once» «show the user `data.buildHosts.message`»
@@ -515,11 +516,11 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 
 - S5-01 [core] Setup ends in the chat. «Setup ends here in the chat, not in the dashboard.»
 - S5-02 [core] Tell the user Kovo is installed. «"Kovo is installed and your app is running in its lab."»
-- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «ask the user the question in `data.question`» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
-- S5-25 [cli:run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «start nothing without a yes»
+- S5-03 [core] Before the first scan ask the user about its budget, and start nothing without a yes. «Do not ask about a scan or a budget yourself» «ask the user the question in `data.question`, also when they have named a budget before» «start nothing without a yes» «`--budget quick|standard|deep`» «`--budget-usd <n>`»
+- S5-25 [cli:run-first.mjs] The question: the spend cap with the provider that is paid, how long the scan takes, and the other two budgets. «Kovo is ready for the first scan of this app. It spends at most $» «also when they have named a budget before» «start nothing without a yes»
 - S5-26 [core] The user says stop: `kovo runs stop` at once. «When the user says stop, run `kovo runs stop <run-id> --json` at once» «ending the wait does not end the scan»
 - S5-27 [cli:run-stop.mjs] The start of a scan, and a wait that is cut off, say the same. «When the user says stop, run » «ending the wait does not end the scan, which goes on spending.»
-- S5-28 [core] An app where nobody signs in needs no account pages; tell the user. «If nobody signs in to the app, skip both pages»
+- S5-28 [core] Look first whether the app has a sign-in: without one no account page is opened; tell the user. «Look in the app's code whether anybody signs in to the app at all.» «If nobody does, open neither page»
 - S5-29 [core] The parts of the report by their names. «"Found but not requested"» «"Not tested"»
 - S5-21 [cli:run-first.mjs] Say how long a scan takes. «It runs for up to » «25 minutes, and then Kovo checks what it found, which can take as long again.»
 - S5-04 [core] The dashboard budget chips. «pick the matching `$10`, `$25` or `$50` budget chip»
@@ -532,7 +533,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-08 [core] Summarise findings; offer the MCP server. «`data.findings.bySeverity`» «`data.verifiedFindings` is sorted by severity» «`kovo mcp`»
 - S5-22 [core] Tell the user about the findings seen live and judged, and never call them proven. «Tell the user about the findings in `data.liveVerified` too, also when nothing else was found» «so never call them proven»
 - S5-09 [core] Give the report path. «`data.export.report` path when `data.export.kind` is `written`»
-- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
+- S5-10 [core] End with the one link to the dashboard, on the last line; say that it works once, for 24 hours, and until when. «End with the one link to the dashboard, also after a stop: `data.dashboardLink.url` of the scan's last answer» «Say that it works once, for 24 hours, and until when» «"Open the full results: …"» «Never give a second dashboard link beside it»
 - S5-11 [dropped:a self-describing JSON field; no agent decision depends on it] The scan reports the budget.
 - S5-12 [ref:troubleshooting] The files written to `.kovo/runs/<run-id>/`. «`findings.sarif` (SARIF 2.1.0)»
 - S5-13 [ref:troubleshooting] Re-export a run, with `--repo` when skipped. «`kovo runs export <run-id> --json`» «add `--repo <path>` when `data.export.kind` is `skipped`»
@@ -540,6 +541,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - S5-15 [cli:run-hold.mjs] The hold's commands (raise the cap, resume, stop keeping findings). «If the user agrees to the higher cap» «Stop the run (keeps its findings)»
 - S5-16 [core] No dashboard link before a scan unless the user asks; after one, `kovo login --run` gives the link again, for 24 hours. «Setup never opens the dashboard» «run `kovo login --json`» «run `kovo login --run <run-id> --json`» «which works once, for 24 hours» «Never say the dashboard is open» «never give the bare dashboard URL»
 - S5-17 [ref:troubleshooting] Remote dashboard port-forward steps. «`data.forwardCommand`» «use your usual SSH host instead» «never suggest a third-party tunnel service»
+- S5-30 [cli:setup-ready.mjs] The end of setup says that `kovo scan` has the question about the budget. «Do not ask about a scan or a budget yourself» «also when they have named a budget before.»
 - S5-18 [cli:setup-ready.mjs] The remote ready message points at the forward command. «Only if the user asks for the dashboard, give them the port-forward command in »
 - S5-19 [dropped:expectation prose; S5-08 already says what the user gets] Step 5 "what the user will see".
 

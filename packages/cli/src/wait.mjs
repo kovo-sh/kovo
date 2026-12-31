@@ -1,7 +1,7 @@
 // `kovo wait`: for a coding agent that has nothing to do until Kovo or the user is done. It ends as soon as it is the agent's turn again,
 // with the answer of `kovo status`, or after a scan with that of `kovo scan`. It starts nothing and has no time limit of its own: it only
 // looks. What it looks at is in `wait-sources.mjs`.
-import { startWait, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
+import { startWait, WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { MODEL_KEY } from './model-key-state.mjs'
 import { keyTitleNow } from './model-providers.mjs'
 import { signInNow } from './openrouter-signin.mjs'
@@ -139,9 +139,11 @@ function progressLines(ctx, home, overrides) {
 /** @param {string[]} items */
 const listed = items => (items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`)
 
-/** @param {Going[]} going */
-const restText = going =>
-  going.length === 0 ? '' : ` Not over yet: ${listed(going.map(one => one.what))}. \`${WAIT_COMMAND}\` waits for that.${WAIT_AGAIN}`
+/** @param {Going[]} going @param {string} [said] what the answer says before it: maybe how to wait */
+const restText = (going, said = '') => {
+  if (going.length === 0) return ''
+  return ` Not over yet: ${listed(going.map(one => one.what))}.${said.includes(WAIT_UNTIL_OVER) ? '' : ` ${WAIT_UNTIL_OVER}`}`
+}
 
 /** What an answer says of the rest. @param {Going[]} going */
 const goingData = going => going.map(({ id, onUser, job }) => {
@@ -233,7 +235,7 @@ async function answer(ctx, flags, overrides, emit, home, { over, faults, going, 
     return await answerStatus(ctx, flags, overrides, (status, message, data = {}, fixes = [], more = []) => {
       // The answer itself is about the job that goes on.
       const apart = data.next?.kind === 'running' ? going.filter(one => one.id !== 'setup') : going
-      const text = `${`${leadTo(message)} ${message}`.trimStart()}${restText(apart)}`
+      const text = `${`${leadTo(message)} ${message}`.trimStart()}${restText(apart, message)}`
       const all = { ...data, stillGoingOn: goingData(going) }
       const isNamed = fixes.some(fix => fix.command === WAIT_COMMAND)
       const steps = [...fixes, ...scans.map(waitForScan), ...(apart.length > 0 && !isNamed ? [WAIT_ON] : [])]

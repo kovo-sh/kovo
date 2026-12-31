@@ -248,6 +248,7 @@ const ONLY_DATA = [
   'Ask the user whether to start the lab.',
   'Ask the user ${question}.',
   'Ask the user which folder Kovo should test.',
+  'Show the user that question, also when',
   'Ask the user how the lab should reach each vendor.',
   'Only if the user asks for the dashboard',
   'Only if the user asks for it',
@@ -286,8 +287,7 @@ test('the end of setup asks about a commit once, with the new files: a person re
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
   writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
   h.setup.askLabVendors = async () => {}
-  const FILES =
-    "Kovo's lab setup has new files in this repo: .kovo/lab.compose.yml, .kovo/seed.sql. "
+  const FILES = 'Git does not know these lab files yet: .kovo/lab.compose.yml, .kovo/seed.sql. '
   const boot = await h.cli(['lab', 'boot', '--json'])
   assert.equal(boot.envelope.status, 'ok', boot.stdout)
   assert.doesNotMatch(boot.data.message, /commit/)
@@ -297,7 +297,8 @@ test('the end of setup asks about a commit once, with the new files: a person re
   assert.equal(first.data.complete, true, first.stdout)
   assert.ok(
     first.data.message.includes(
-      ` Ask the user (and never commit for them): "${FILES}Do you want to commit them`,
+      ` Ask the user (and never commit for them): "${FILES}Do you want to commit them, so that anyone can start the same lab? ` +
+        'Secrets stay in `.kovo/.env`, which git ignores."',
     ),
   )
   const second = await ready(['--json'])
@@ -308,7 +309,7 @@ test('the end of setup asks about a commit once, with the new files: a person re
   const person = await ready([])
   assert.equal(person.code, 0, person.stderr)
   assert.ok(
-    person.stdout.includes(`${FILES}If you commit them, anyone can boot the same lab. Secrets`),
+    person.stdout.includes(`${FILES}If you commit them, anyone can start the same lab. Secrets`),
     person.stdout,
   )
   assert.doesNotMatch(person.stdout, /sk the user|"/)

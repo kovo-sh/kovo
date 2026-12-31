@@ -196,6 +196,31 @@ test('over a run of answers it is new when a step has ended or there is a new qu
   assert.equal((await h.cli(['status'])).stdout.startsWith('Kovo setup is complete.'), true)
 })
 
+test('an answer whose next command brings a newer one at once does not ask for it: the first one at work does, and the question', async t => {
+  const h = harness(t)
+  mkdirSync(h.home, { recursive: true })
+  saveSetupState(h.home, passed(5_000, 93_000))
+  const owner = { schema: JOB_SCHEMA, pid: process.pid, identity: identityOf(process.pid) }
+  const record = { ...owner, task: { kind: 'start' }, startedAt: Date.now() - 1_000 }
+  const progress = { label: 'loading', step: 1, total: 2, amount: AMOUNT }
+  publishJob(h.home, 'start', { ...record, kind: 'running', progress })
+  const atWork = await answer(h, 'status')
+  assert.match(atWork.text, /^ > Starting Kovo +\[######----\] 65%/m)
+  assert.equal(atWork.isNew, true, 'the user has seen nothing yet')
+
+  const { data: over } = await h.cli(['wait', '--json'], {
+    sleep: async () =>
+      publishJob(h.home, 'start', { ...record, kind: 'finished', result: { kind: 'ready' } }),
+  })
+  assert.deepEqual([over.next.kind, over.next.command], ['run', 'kovo setup --json'])
+  assert.match(over.overview, /3 of 7 steps done/)
+  assert.deepEqual([over.overviewChanged, over.overviewNote], [false, undefined])
+
+  h.setup.browserSignIn = waitingSignIn
+  const asked = await answer(h, 'setup')
+  assert.deepEqual([asked.data.next.step, asked.isNew], ['model_key', true])
+})
+
 test('a failure is new once, and a damaged state or a wrong option has no overview', async t => {
   const h = harness(t)
   const reason = 'This computer has no room left.'

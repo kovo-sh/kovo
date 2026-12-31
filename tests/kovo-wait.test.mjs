@@ -48,6 +48,8 @@ const SETUP = 'kovo setup --json'
 const REDO = 'kovo setup --json --model-key'
 const GOES_ON =
   'Your agent notices when it is done. If nothing happens in the chat within a minute, write there: continue the Kovo setup.'
+const IN_BACKGROUND =
+  ', in the background if your tool can do that and tells you when it ends (Claude Code: `run_in_background`)'
 const WAIT_AGAIN =
   ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
 // `--full` where a call shows the real link: it is long, and the harness counts a long text that an envelope has twice.
@@ -148,11 +150,13 @@ test('the answer with the link has it before the wait; two waits end with the ap
   )
   // Text before a further command shrinks to one line in some tools: there the wait starts first, in the background.
   const order =
-    'start it first, and write the text last, as the end of your turn. Else write the text first, and only then run'
+    `Run \`${WAIT}\`${IN_BACKGROUND}: then start it first, and write the text last, as the end of your turn. ` +
+    'Else write the text first, and only then run'
   assert.ok(message.includes(order), message)
   assert.ok(message.endsWith(` \`${WAIT}\`.${WAIT_AGAIN}`), message)
   const status = await h.cli(['status', '--json', '--full'])
   assert.equal(status.data.next.command, 'kovo wait --json')
+  assert.match((await h.cli(['status'])).stdout, /Check again after the browser sign-in/)
 
   let page = ''
   const other = wait(h, turn)
@@ -253,6 +257,9 @@ test('a remote session waits for the typed key, past one that was refused, and t
   const asked = await h.cli(['setup', '--json', '--full'], { env: SSH })
   assert.equal(asked.data.next.command, 'kovo wait --json')
   assert.ok(asked.data.message.indexOf('--key-prompt') < asked.data.message.indexOf('Agent: '))
+  const looks = (await h.cli(['status'], { env: SSH })).stdout
+  assert.match(looks, /Check again after you typed the key \(kovo setup/)
+  assert.doesNotMatch(looks, /Check again after the browser/)
   const refused = await wait(h, () => type(h, { prepareOpenRouter: async () => REFUSED }, SSH), {
     env: SSH,
   })
@@ -950,11 +957,11 @@ test('two at once: it ends at the first that needs the agent, and says what goes
   assert.match(scan.data.message, new RegExp(`^Run ${RUN} passed.* Not over yet: Starting Kovo:`))
   assert.ok(
     scan.data.message.includes(
-      `and the scan ${OTHER_RUN}. \`${WAIT}\` waits for that.${WAIT_AGAIN}`,
+      `and the scan ${OTHER_RUN}. Run \`${WAIT}\`${IN_BACKGROUND}: it ends as soon as there is something for you to do.${WAIT_AGAIN}`,
     ),
   )
   assert.ok(scan.data.message.endsWith(ENDS_WITH_LINK), 'the link is last, also after the rest')
-  assert.doesNotMatch(personText(scan.data.message), /your tool|your turn/)
+  assert.doesNotMatch(personText(scan.data.message), /your tool|your turn|background/)
   assert.deepEqual(scan.data.stillGoingOn, [
     { kind: 'setup', onUser: false, step: 'start' },
     { kind: 'scan', onUser: false, runId: OTHER_RUN },

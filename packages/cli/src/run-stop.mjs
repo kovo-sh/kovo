@@ -1,6 +1,7 @@
 // @ts-check
 // A scan runs in Kovo's server, so it goes on, and spends money, when the command that waits for it ends. The words that say so, and
 // the last words of a command that a tool or a person cuts off.
+import { IN_BACKGROUND } from './agent-wait.mjs'
 import { kovoCommand } from './user-command.mjs'
 
 /** @param {string} runId */
@@ -26,7 +27,7 @@ export function tellCutOff(ctx, emit, runIds) {
   const message = `This wait was interrupted, but no scan was. ${runIds.map(stopText).join(' ')}`
   return emit('interrupted', message, { runId: runIds[0] }, runIds.flatMap(id => [
     { text: 'When the user said stop', command: stopCommand(id) },
-    { text: 'Else wait for the scan again', command: kovoCommand(['wait', id, '--json']) },
+    { text: `Else wait for the scan again${IN_BACKGROUND}`, command: kovoCommand(['wait', id, '--json']) },
   ]))
 }
 

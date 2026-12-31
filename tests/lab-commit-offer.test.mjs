@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
+import { prepareLabRepo } from '../packages/cli/src/lab-repo-config.mjs'
 import { commitOfferText, labCommitOffer } from '../packages/cli/src/lab-commit-offer.mjs'
 import { keepTold } from '../packages/cli/src/told.mjs'
 import { createContext } from '../packages/cli/src/util.mjs'
@@ -26,22 +27,24 @@ test('only the files that are new to git are named, once, and a lab that is comm
   }
   git('init')
   mkdirSync(join(repo, '.kovo'))
-  const files = {
-    '.gitignore': '.env\nruns/\n',
-    '.env': 'KEY=1\n',
-    'lab.compose.yml': 'services: {}\n',
-  }
+  const files = { '.env': 'KEY=1\n', 'lab.compose.yml': 'services: {}\n' }
   for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, '.kovo', name), text)
   writeFileSync(join(repo, 'other.txt'), '')
   const ctx = createContext({ stdout: () => {} })
+  // What every start of a lab does first. No scan has written a report yet.
+  const prepared = await prepareLabRepo(repo, args => ctx.runner('git', args, {}))
+  assert.equal(prepared.kind, 'prepared')
+  const all = await labCommitOffer(ctx, home, repo)
+  assert.deepEqual(all.files, ['.kovo/.gitignore', '.kovo/lab.compose.yml'])
   git('add', '.kovo/lab.compose.yml')
   git('commit', '-m', 'lab')
   const offer = await labCommitOffer(ctx, home, repo)
   assert.deepEqual(offer, { kind: 'new_files', repo, files: ['.kovo/.gitignore'] })
   const text = commitOfferText(ctx, home, offer)
-  assert.match(
+  assert.equal(
     text,
-    /^ Ask the user \(and never commit for them\): ".* new files in this repo: \.kovo\/\.gitignore\. /,
+    ' Ask the user (and never commit for them): "Git does not know these lab files yet: .kovo/.gitignore. Do you want to commit ' +
+      'them, so that anyone can start the same lab? Secrets stay in `.kovo/.env`, which git ignores."',
   )
   // An answer that never went out has asked nothing.
   assert.equal((await labCommitOffer(ctx, home, repo)).kind, 'new_files')

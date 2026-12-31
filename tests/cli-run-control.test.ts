@@ -58,6 +58,10 @@ type State = {
   run: Record<string, unknown>
   approvals: unknown[]
   findings?: unknown[]
+  /** The server takes some time to end a run. */
+  endsLate?: boolean
+  /** It makes links to the dashboard; else none can be made. */
+  makesLinks?: boolean
   /** The runs the project has had. */
   before?: unknown[]
 }
@@ -78,7 +82,7 @@ async function fakeKovo(t: T, state: State) {
     createRun: () => ({ id: RUN_ID }),
     commandRun: (data: { action: string }) => {
       if (data.action === 'scope') scoped = true
-      if (data.action === 'stop') state.run = { ...state.run, status: 'stopped' }
+      if (data.action === 'stop' && !state.endsLate) state.run = { ...state.run, status: 'stopped' }
       return { id: RUN_ID }
     },
     runData: () =>
@@ -103,6 +107,11 @@ async function fakeKovo(t: T, state: State) {
     req.on('data', c => chunks.push(c))
     req.on('end', () => {
       const url = new URL(req.url ?? '/', 'http://x')
+      if (state.makesLinks && url.pathname === '/_kovo/auth/pairing-link') {
+        const link = { url: `http://${req.headers.host}/?bootstrap=once`, expiresAt: null }
+        res.writeHead(200, { 'content-type': 'application/json' })
+        return res.end(JSON.stringify(link))
+      }
       const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
       const handler = name === undefined ? undefined : handlers[name]
       if (!handler || req.headers.cookie !== `kovo_local=${TOKEN}`) {
@@ -180,6 +189,11 @@ const commandsOf = (env: { remediation: { command: string }[] }) =>
   env.remediation.map(r => r.command)
 
 const SCAN = ['scan', '--origin', ORIGIN]
+/** What an answer about a scan at work says. */
+const WAITS =
+  `Run \`kovo wait ${RUN_ID} --json\`, in the background if your tool can do that and tells you when it ends (Claude Code: ` +
+  '`run_in_background`): it ends when the scan is over or asks the user. If your tool comes back while it still runs, do not end ' +
+  'your turn: wait on it again, until it ends.'
 const AT_WORK = { phase: 'investigation', status: 'running' }
 
 test('the first scan of a project asks for its budget, and starts nothing before the answer', async t => {
@@ -207,7 +221,8 @@ test('the first scan of a project asks for its budget, and starts nothing before
   assert.deepEqual(env.data, {
     question,
     message:
-      'No scan has started. Ask the user the question in data.question word for word, and start nothing without a yes.',
+      'No scan has started. Show the user the question in data.question word for word, also when they have named a budget before, ' +
+      'and start nothing without a yes.',
   })
   const again = `kovo scan --project ${PROJECT_ID} --goal 'the user'\\''s notes' ${at.join(' ')}`
   assert.deepEqual(
@@ -227,6 +242,7 @@ test('the first scan of a project asks for its budget, and starts nothing before
   const later = await scan(['--json'])
   assert.deepEqual([later.code, later.started], [0, [25]])
   const { message } = JSON.parse(later.stdout).data
+  assert.ok(message.includes(`${WAITS} When the user says stop, run `), message)
   assert.ok(
     message.includes(
       `When the user says stop, run \`kovo runs stop ${RUN_ID} --json\` at once: ending the wait does not end the scan, ` +
@@ -272,21 +288,34 @@ test('a wait that is cut off says that the scan goes on and what ends it', NO_SI
 test('kovo runs stop ends the spending, and says so with what was found until then', async t => {
   const projection = { disposition: 'confirmed', effectiveSeverity: 'high', excludedReason: null }
   const finding = { id: 'f1', title: 'A note of another user', status: 'confirmed', projection }
-  const { fake, call } = await runs(t, { run: AT_WORK, approvals: [], findings: [finding] })
+  const { fake, call } = await runs(t, {
+    ...{ run: AT_WORK, approvals: [], findings: [finding] },
+    makesLinks: true,
+  })
   const { code, env } = await call('stop', RUN_ID)
   assert.equal(code, 0)
   assert.deepEqual(
     fake.commands().map(c => c.action),
     ['stop'],
   )
-  assert.ok(
-    env.data.message.startsWith(
-      'The scan has ended and spends nothing more. It spent $3.00. Found until then, and kept: 1 verified finding(s).',
-    ),
-    env.data.message,
-  )
+  // As at the end of a scan: the last overview, and the link as the last words.
+  const { url } = env.data.dashboardLink
+  assert.equal(url, `${fake.url}/runs/${RUN_ID}?bootstrap=once`)
+  const { message } = env.data
+  const starts =
+    'The scan has ended and spends nothing more. It spent $3.00. Found until then, and kept: 1 verified finding(s).'
+  const ends = ` Run ${RUN_ID} is stopped (phase investigation). Open the full results: ${url} (this link works once).`
+  assert.ok(message.startsWith(starts) && message.endsWith(ends), message)
+  assert.match(env.data.overview, /^Kovo scan 22222222 {2}stopped\n[^]*Money spent +\S+ \$3\.00/)
+  assert.equal(env.data.overviewNote, 'Agent: copy data.overview into your reply now.')
   assert.deepEqual([env.data.status, env.data.run.spentUsd], ['stopped', 3])
   assert.equal(env.data.run.verifiedFindings[0].title, finding.title)
+
+  const slow = await runs(t, { run: AT_WORK, approvals: [], endsLate: true, makesLinks: true })
+  const { data } = (await slow.call('stop', RUN_ID)).env
+  assert.match(data.message, /^Kovo has not ended the scan yet: look again\./)
+  const link = ` ${WAITS} Open this scan in the dashboard: ${data.dashboardLink.url} (this link works once).`
+  assert.ok(data.message.endsWith(link), data.message)
 })
 
 test('kovo scan stops at a pending approval with needs_human, the approval text and the exact commands', async t => {
