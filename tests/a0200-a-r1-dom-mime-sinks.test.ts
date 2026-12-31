@@ -19,7 +19,10 @@ import { parseCanonicalOperationKey } from '../src/server/core/url/lead-operatio
 import { foldExploreRound } from '../src/server/engine/coding-swarm/kovo-run-diff.ts'
 import { RunRoundLedger } from '../src/server/engine/coding-swarm/run-round-ledger.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { tracedSinksOf, type SightedExchange } from '../src/server/engine/coding-swarm/traced-sinks.ts'
+import {
+  tracedSinksOf,
+  type SightedExchange,
+} from '../src/server/engine/coding-swarm/traced-sinks.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { markupTraceOf } from '../src/server/verify/coding-prove/prove-markup-trace.ts'
@@ -85,7 +88,7 @@ function runOf(...hops: readonly Hop[]) {
 const WRITE: Hop = { method: 'POST', path: '/notes', body: JSON.stringify({ text: SEED }) }
 
 describe('a stored marker its own writer sees first', () => {
-  it('stays traced in every place of a document', () => {
+  it('TP twin: stays traced in every place of a document', () => {
     const answer = `<a title="${SEED}">x</a><p>${SEED}</p><!-- ${SEED} -->`
     const run = runOf(WRITE, { path: '/notes', answer })
     assert.deepEqual(
@@ -95,7 +98,7 @@ describe('a stored marker its own writer sees first', () => {
     assert.deepEqual(run.traced(), ['alice POST /notes -> alice GET /notes'])
   })
 
-  it('stays traced where only the rendered page shows it', () => {
+  it('TP twin: stays traced where only the rendered page shows it', () => {
     const run = runOf(WRITE)
     const documentExchangeId = run.send({ path: '/board', answer: '<main></main>' })
     const html = `<html><main><b>${SEED}</b></main></html>`
@@ -140,7 +143,7 @@ describe('an upload served back', () => {
   const answer = `<svg xmlns="http://www.w3.org/2000/svg"><text>${SEED}</text></svg>`
 
   for (const type of ['text/html', 'image/svg+xml', 'application/xhtml+xml'])
-    it(`is traced as a document when served as ${type}`, () => {
+    it(`TP twin: is traced as a document when served as ${type}`, () => {
       const headers = { 'content-type': `${type}; charset=utf-8` }
       const run = runOf(upload(type), { path: '/files/1', answer, headers })
       assert.deepEqual(
@@ -255,7 +258,11 @@ describe('a page that draws a stored value with script (real Chromium)', () => {
           document.querySelector('main').dataset.drawn = '' })</script>`,
       )
     })
-    const persona = { headers: { 'x-api-key': 'alice-session-778899' }, tenant: 't1', role: 'member' }
+    const persona = {
+      headers: { 'x-api-key': 'alice-session-778899' },
+      tenant: 't1',
+      role: 'member',
+    }
     const rt = await createSeamScanRuntime({
       ...{ target: origin, personas: { alice: persona }, browser: true },
     })
@@ -296,7 +303,7 @@ describe('a page that draws a stored value with script (real Chromium)', () => {
     ['the script left open', ''],
     ['the script closed', 'await page.close()'],
   ] as const)
-    it(`traces the write to a page ${how}`, async t => {
+    it(`TP twin: traces the write to a page ${how}`, async t => {
       if (chromiumGap) return t.skip(chromiumGap)
       const traced = await (await board(t, 'innerHTML'))(close)
       assert.equal(traced.length, 1, traced.join('\n'))

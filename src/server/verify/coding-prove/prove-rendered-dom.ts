@@ -27,11 +27,7 @@ const COUNTER = 'coding_prove.rendered_dom'
  * The exchange that served the document `url` shows: the lease's last one at that URL, else (a client-side route) its only
  * one. `null`: the lease loaded several documents (a frame, a popup) and none is at that URL.
  */
-function documentExchangeOf(
-  log: HostFactLog,
-  refs: readonly string[],
-  url: string,
-): string | null {
+function documentExchangeOf(log: HostFactLog, refs: readonly string[], url: string): string | null {
   if (!URL.canParse(url)) return null
   const shown = new URL(url)
   shown.hash = ''
