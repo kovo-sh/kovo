@@ -73,7 +73,7 @@ describe('kovo-board lead --route is one exact endpoint', () => {
       // A flag after the text is text: the hint says where --route goes.
       ['lead', '--at', 'src/a.ts:10', 'no owner check', '--route', 'GET /api/items'],
       ['lead', 'src', 'no owner check', '--route', 'GET /api/items'],
-      ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /api/*', 'GET /api/*rest'].map(route => [
+      ...['* /api/items', 'ANY /api/items', 'GET /*', 'GET /*rest', 'GET /api/*/x'].map(route => [
         'lead',
         'src',
         '--route',
@@ -93,6 +93,19 @@ describe('kovo-board lead --route is one exact endpoint', () => {
     for (const route of ['*', 'GET', 'GET *', '/api/items'])
       assert.equal(h.run('lead', 'src', '--route', route, 'x').exitCode, 2, route)
     assert.equal(h.board.head, 0)
+  })
+
+  it('a catch-all below a literal is one declared route: posted, and registered from its anchor', t => {
+    const h = harness(t)
+    for (const route of ['GET /api/*', 'GET /api/*rest']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', `flaw on ${route}`)
+      assert.equal(out.exitCode, 0, out.text)
+    }
+    assert.deepEqual(h.leadRoutes(), ['GET /api/*', 'GET /api/*rest'])
+    assert.deepEqual(
+      h.sourceRows().map(r => `${r.method} ${r.pathTemplate}`),
+      ['GET /api/*', 'GET /api/*rest'],
+    )
   })
 
   it('every template spelling posts the route source-routes.jsonl registers', t => {

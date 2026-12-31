@@ -1,6 +1,7 @@
 /**
  * The spelling of one exact HTTP operation: what a source-registered route, a `kovo-board lead --route` and the Tier 3
- * intake all key on. An operation no single request can name (`* /x`, `ANY /x`, `GET /files/*`) is not exact.
+ * intake all key on. A catch-all below a literal segment (`GET /files/*`) is one declared route, so it is exact; a method no
+ * request carries (`* /x`, `ANY /x`) and a wildcard over the whole site (`GET /*`) are not.
  */
 import { METHODS } from 'node:http'
 import { placeholderName, routeSegmentOf } from './route-template.ts'
@@ -23,6 +24,17 @@ export const canonicalParamsOf = (path: string): string =>
 /** Whether `method` is one upper-case HTTP method token (never `*` or `ANY`). */
 export const isHttpMethod = (method: string): boolean => METHODS.includes(method)
 
-/** Whether `method path` names one endpoint: a real HTTP method and a path (rooted or not) without a `*` segment. */
+/** Whether every `*` segment of `path` is the one that ends it, below some literal segment. */
+function endsAnyWildcardBelowLiteral(path: string): boolean {
+  const segments = path.split('/').filter(Boolean)
+  const at = segments.findIndex(s => s.startsWith('*'))
+  if (at < 0) return true
+  return (
+    at === segments.length - 1 &&
+    segments.slice(0, at).some(s => routeSegmentOf(s).kind === 'literal')
+  )
+}
+
+/** Whether `method path` names one endpoint: a real HTTP method and a path (rooted or not) that is no site-wide wildcard. */
 export const isExactOperation = (method: string, path: string): boolean =>
-  isHttpMethod(method) && path !== '' && !path.split('/').some(s => s.startsWith('*'))
+  isHttpMethod(method) && path !== '' && endsAnyWildcardBelowLiteral(path)
