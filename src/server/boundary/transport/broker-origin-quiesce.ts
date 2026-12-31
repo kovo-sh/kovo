@@ -111,6 +111,11 @@ export class BrokerOriginQuiesce {
     return this.#registry.forRun(runKey).snapshotLease(leaseToken)
   }
 
+  /** Whether a hop may still enter with `leaseToken` (`OriginQuiesceBarrier.hasLiveLease`). */
+  hasLiveLease(runKey: string, leaseToken: string): boolean {
+    return this.#registry.forRun(runKey).hasLiveLease(leaseToken)
+  }
+
   /** Read-only revocation deadline of the lease's live exclusive hold (`OriginQuiesceBarrier.holdDeadlineMs`). */
   holdDeadlineMs(runKey: string, leaseToken: string): OriginQuiesceHoldDeadline {
     return this.#registry.forRun(runKey).holdDeadlineMs(leaseToken)

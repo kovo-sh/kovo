@@ -124,6 +124,9 @@ export function boardApp(options: AppOptions) {
     if (pathname === '/sign-in')
       return reply(200, { ok: true }, `sid=${login('bob')}; Path=/; HttpOnly`)
     if (pathname === '/token') return reply(200, { access_token: login('bob') })
+    // The same notes for anybody, whether or not the board asks for a session.
+    if (pathname === '/lobby')
+      return reply(200, { items: docs.map(({ id, notes }) => ({ id, notes })) })
     if (pathname === '/me' && isNewsRead && checkFails !== undefined)
       return reply(checkFails, { error: 'unavailable' })
     if (user === null) return reply(refuse, { error: 'unauthorized' })

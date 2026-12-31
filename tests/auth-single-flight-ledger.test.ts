@@ -26,6 +26,7 @@ import {
   updateProjectPersona,
 } from '../src/server/boundary/custody/vault.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
+import { KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { ExecutionPersonaCustody } from '../src/server/orchestration/execution-persona-custody.ts'
 import { Store } from '../src/server/store.ts'
 import {
@@ -347,6 +348,76 @@ test('a periodic renewal heals the custody and drops the stale cookie of shared 
   assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'refreshed')
   assert.equal(lab.count(ROTATION), 1)
 })
+
+test('only a renewal by the clock lets the run ask about the old login first', async t => {
+  const lab = pooledLab(t, { refresh: async () => cookie('next'), route: () => ({ status: 200 }) })
+  const seen: (string | undefined)[] = []
+  const unobserve = lab.pool.observeBeforePeriodicRefresh(lab.runId, async ({ handle }) => {
+    seen.push(`${handle} ${lab.pool.generation(handle, lab.runId)}`)
+    throw new Error('the app gave no answer')
+  })
+  t.after(unobserve)
+  assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'refreshed')
+  assert.deepEqual(seen, ['alice 1'], 'asked on the old login, and its failure stops nothing')
+  lab.advancePool(6_000)
+  for (const reason of ['preflight_expired', 'state_restore_invalidation'] as const)
+    await lab.pool.refresh('alice', { kind: 'forced_remint', reason }, lab.runId)
+  lab.advancePool(6_000)
+  await lab.pool.refresh('alice', expiredAt(4), lab.runId)
+  assert.equal(seen.length, 1)
+  unobserve()
+  lab.advancePool(6_000)
+  assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'refreshed')
+  assert.equal(seen.length, 1)
+})
+
+test('a login retired while the clock asks about it is not renewed, and the kill switch gets through', async t => {
+  let mints = 0
+  const lab = pooledLab(t, {
+    refresh: async () => cookie(`g${(mints += 1)}`),
+    route: () => ({ status: 200 }),
+  })
+  const killed = lab.pool.observeBeforePeriodicRefresh(lab.runId, async () => {
+    throw new KillSwitchTrippedError({
+      ...{ active: true, reason: 'stop', trippedBy: 'test', trippedAt: Date.now() },
+      ...{ tenantId: null, generation: 1 },
+    })
+  })
+  await assert.rejects(lab.pool.refresh('alice', PERIODIC, lab.runId), KillSwitchTrippedError)
+  killed()
+  t.after(
+    lab.pool.observeBeforePeriodicRefresh(lab.runId, async ({ handle }) =>
+      lab.pool.unregister(handle, lab.runId),
+    ),
+  )
+  assert.equal(await lab.pool.refresh('alice', PERIODIC, lab.runId), 'unknown')
+  assert.equal(mints, 0)
+})
+
+for (const lease of ['held', 'released'] as const)
+  test(`the clock asks about the old login of a round whose exclusive lease is ${lease}`, async t => {
+    let renewedAt = -1
+    const lab = pooledLab(t, {
+      refresh: async () => ((renewedAt = lab.mark()), cookie('g2')),
+      checkedOn: '/api/me',
+      route: ({ cookie: sent }) => (sent === '' ? DENIED : { status: 200, body: '{"id":"alice"}' }),
+    })
+    const scope = { runId: lab.runId, assignmentId: 'a1', origin: LAB_ORIGIN }
+    // A burst hold parks every read that does not enter with its token.
+    const leaseToken = await lab.broker.acquireQuiesceHold(scope, null, 'exclusive_burst')
+    const egress = { plane: 'script_http', roundId: 'r1' } as const
+    await lab.send('alice', 'GET', '/api/board', { leaseToken, egress })
+    if (lease === 'released') lab.broker.yieldQuiesceLease(lab.runId, leaseToken)
+    const mark = lab.mark()
+    const renewal = lab.pool.refresh('alice', PERIODIC, lab.runId)
+    const parked = new Promise<string>(resolve => setTimeout(resolve, 2_000, 'parked').unref())
+    assert.equal(await Promise.race([renewal, parked]), 'refreshed')
+    const asked = lab.wire.slice(mark, renewedAt).filter(w => w.cookie !== '')
+    assert.deepEqual(
+      asked.map(w => `${w.pathname} ${w.cookie}`),
+      ['/api/me sid=g1'],
+    )
+  })
 
 test('the re-auth deadline only stops the waiting: the slow login still commits, and no death is declared', async t => {
   const deadline = new AbortController()

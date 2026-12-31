@@ -30,6 +30,12 @@ const nowhere = (script: string): string => {
 const asPost = (script: string): string =>
   script.replace(`('/board')`, `('/board', { method: 'POST', json: {} })`)
 
+/** The account reads a page that shows the note to anybody, right after the board. */
+const withLobby = (script: string): string => {
+  const read = `await kovo.probe(() => kovo.user(b.id).fetch('/board'))\n`
+  return script.replace(read, `${read}await kovo.user(b.id).fetch('/lobby')\n`)
+}
+
 const SCRIPTS = [
   { name: 'the owner read it on a login of its own', script: SCRIPT, read: 'GET /board' },
   { name: 'so it did, and a POST read the board', script: asPost(SCRIPT), read: 'POST /board' },
@@ -45,6 +51,14 @@ describe('a refused address the host saw nobody served', () => {
         const served = app.wire.find(w => w.line === read)
         assert.deepEqual([served?.user, served?.status], [null, 200], 'served somebody signed out')
       })
+  for (const { name, script } of [SCRIPTS[0], SCRIPTS[2]])
+    it(`clean twin: ${name}, and a page open to all was read after the board`, async t => {
+      const ending = { drifts: true, ends: 'after_refusal' } as const
+      const app = boardApp({ ...FIXED, refuse: 404, board: 'public', ...ending })
+      const run = { oracle: 'universal', script: withLobby(script) } as const
+      await assertNoFinding(await rig(t, app, 'none', OPTIONS), run)
+      assert.ok(app.wire.some(w => w.line === 'GET /lobby' && w.user === null))
+    })
   // A board that only fails an account nobody has gives no answer: then the refused address decides.
   for (const failsStrangers of [500, 429] as const) {
     const [ownLogin, , nobody] = SCRIPTS

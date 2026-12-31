@@ -2,7 +2,7 @@
 import {
   openOpOf,
   openServedOf,
-  unprovedServedOf,
+  owingOf,
   type OpenOperationRow,
 } from '../../src/server/engine/coding-swarm/unproved-operations.ts'
 import type { SurfaceCoverage } from '../../src/server/engine/coding-swarm/surface-rows.ts'
@@ -14,18 +14,20 @@ const isAccessOpen = (r: OpenOperationRow): boolean => r.outstandingProofFamilie
 /** Every operation whose access claim is open, whatever answered. */
 export const accessOpenOps = (open: OpenRows): string[] => open.filter(isAccessOpen).map(openOpOf)
 
+const accessOpenServedOf = (open: OpenRows) => owingOf(openServedOf(open), 'authz')
+
 /** Those answered `2xx`. */
-export const servedOpenOps = (open: OpenRows): string[] => unprovedServedOf(open).map(openOpOf)
+export const servedOpenOps = (open: OpenRows): string[] => accessOpenServedOf(open).map(openOpOf)
 
 /** Those answered `2xx` to two or more personas in one state universe. */
 export const crossPersonaOps = (open: OpenRows): string[] =>
-  unprovedServedOf(open)
+  accessOpenServedOf(open)
     .filter(r => r.personaCoverage === 'cross_persona_2xx')
     .map(openOpOf)
 
 /** Those answered `2xx`, though never to two personas in one state universe. */
 export const singlePersonaOps = (open: OpenRows): string[] =>
-  unprovedServedOf(open)
+  accessOpenServedOf(open)
     .filter(r => r.personaCoverage === 'single_persona_2xx')
     .map(openOpOf)
 

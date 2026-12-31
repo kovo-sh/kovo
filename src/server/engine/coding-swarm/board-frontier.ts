@@ -124,6 +124,12 @@ export function tracedSinksOn(
   )
 }
 
+/** Whether a marker crossed personas on the operation of `row`, as its write or its read. */
+export function isTracedRow(row: OpenOperationRow, tracedSinks: readonly TracedSink[]): boolean {
+  const named = openOperationOf(row)
+  return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
+}
+
 /**
  * The run's one work list over one read of the surface: the open operations, the ones an `Allow` header or a `<form>`
  * declared that nothing else named, the declared GraphQL root fields no path is known to serve, and the object paths only

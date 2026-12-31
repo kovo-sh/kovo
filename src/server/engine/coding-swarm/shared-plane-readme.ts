@@ -212,7 +212,7 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "probedInput: {kind: 'params', params: [{plane, name}]} | {kind: 'unattributed'}}], liveExemplar}], " +
       'mounts: [{kind, origin, path}], ' +
       'open_operations: [{method, pathTemplate, origin, wireObservedServedIdParams, answeringPersonas, personaCoverage, ' +
-      'graphqlRefusedPersonas?, noWriteCarriedOut?, attestedPrgWrite?, redirectLocations, ' +
+      'graphqlRefusedPersonas?, actedBasis: {kind}, redirectLocations, ' +
       'proveAttempts, proberOwnerPairs: [{prober, attestedOwner}], ' +
       "servedOwners: [{prober, owner: {kind: 'attested', persona} | {kind: 'unattested'}}], outstandingProofFamilies, untriedProofFamilies, " +
       'unsentParams: {names: [{plane, name, sources}], unreadRequests}, exploredOnlyParams: [{plane, name, sources}]}], ' +
@@ -244,13 +244,15 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
       "proberOwnerPairs: who sent a prove probe or an explored request there and which persona's object the host recorded " +
       'in it, whatever the verdict; ' +
       "servedOwners: whose object each persona answered 2xx there was served, by the owner's canary in the body, until an " +
-      'access-control prove as that persona settles; unattested (? in kovo-board open): the host cannot tell, so find the ' +
+      'access-control prove as that persona settles (a row with several wireObservedServedIdParams: one for each, with the ' +
+      'other ids unchanged); unattested (? in kovo-board open): the host cannot tell, so find the ' +
       'owner yourself; crossRankServed in kovo-board open: the pairs whose owner has the higher declared role; ' +
       'coverage=redirect_only: a signed-in persona was redirected, or a signed-out one off the ' +
       'origin or with a value handed over (a signed-out bounce to a sign-in page or a plain path counts as unserved); ' +
       'graphqlRefusedPersonas: every 2xx they drew there held GraphQL errors and none of the fields asked for, so they count ' +
-      'as refused ((graphql_errors) in kovo-board open); noWriteCarriedOut: its 302 / 303 answers show no write done, as one to a sign-in; ' +
-      'attestedPrgWrite: one of them, by its Location, shows the write done; ' +
+      'as refused ((graphql_errors) in kovo-board open); actedBasis: what shows the app acted on a request there: ' +
+      'served_2xx, prg_write_3xx (a write whose 302 / 303 Location is no sign-in), credential_issuing_3xx (a redirect that ' +
+      'stored a cookie and asks for no sign-in) or not_acted; ' +
       'locationCarriesValue: the Location had a query or fragment value, which locationTemplate leaves out; ' +
       'redirectTarget: whether the Location leaves the origin, and what its answer did (effect, as in route-ledger.jsonl); ' +
       "credentialIssued: 'cookie'|'non_cookie'|'both', how its answers handed over a credential (left out: none did); " +

@@ -95,6 +95,24 @@ describe('kovo-board lead --route is one exact endpoint', () => {
     assert.equal(h.board.head, 0)
   })
 
+  it('a catch-all below a literal is one declared route once anchored: posted and registered', t => {
+    const h = harness(t)
+    for (const route of ['GET /*', 'GET /*rest', 'GET /api/*/x', 'GET /api/*/x/*', 'ANY /api/*']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', 'flaw')
+      assert.equal(out.exitCode, 2, route)
+    }
+    assert.equal(h.board.head, 0)
+    for (const route of ['GET /api/*', 'GET /api/*rest']) {
+      const out = h.run('lead', '--route', route, '--at', 'src/a.ts:10', `flaw on ${route}`)
+      assert.equal(out.exitCode, 0, out.text)
+    }
+    assert.deepEqual(h.leadRoutes(), ['GET /api/*', 'GET /api/*rest'])
+    assert.deepEqual(
+      h.sourceRows().map(r => `${r.method} ${r.pathTemplate}`),
+      ['GET /api/*', 'GET /api/*rest'],
+    )
+  })
+
   it('every template spelling posts the route source-routes.jsonl registers', t => {
     const h = harness(t)
     const spellings = ['<int:id>', '{id}', '[id]', ':id', '<int:id>?full=1']

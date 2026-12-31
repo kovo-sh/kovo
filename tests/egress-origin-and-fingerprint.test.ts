@@ -5,8 +5,6 @@
  * Real loopback: a production `RequestBroker` behind `createV9BrokerTransport` against one host-owned HTTP fixture, and
  * the real layer-boundary script spawned against a temp fixture repo. Defensive QA verification only.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,36 +12,29 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 import { kernelOriginKindReferences } from '../scripts/lib/kernel-origin-kind-fence.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import type { SeamCounter } from '../src/server/core/ports/run-graph.ts'
 import type { ExchangeOriginKind } from '../src/server/evidence-provenance.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
 import {
   LIVE_EGRESS_STAMP_EVENT,
   stampLiveEgressExchange,
   type LiveEgressStamp,
   type LiveEgressStampSink,
 } from '../src/server/engine/live-egress-witness-fields.ts'
-import { HostFactLog, type HostExchangeFact } from '../src/server/host-fact-log.ts'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
 import { sealFactCustodyView } from '../src/server/kernel/evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import {
   factCredentialCustodyOf,
   factCredentialFingerprintOf,
 } from '../src/server/verify/fact-credential-custody.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('egress-origin-and-fingerprint', after)
+import { watchedRun } from './helpers/watched-run.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -88,66 +79,20 @@ after(async () => {
   await new Promise<void>(r => server.close(() => r()))
 })
 
-interface RecordedEvent {
-  readonly kind: string
-  readonly detail: Record<string, unknown>
+/** What the broker reports of a binary body: one it had to cut, and one it could mask. */
+const BINARY_REPORTS: Readonly<Record<string, readonly string[]>> = {
+  '/blob': ['broker.response.binary_secret_scrub_checked'],
+  '/plain-blob': ['broker.response.binary_secret_scrub_checked', 'broker.response.binary_masked'],
 }
 
-function egressCtx(factLog: HostFactLog) {
-  const events: RecordedEvent[] = []
-  const counts = new Map<string, number>()
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  let n = 0
-  const ctx = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: {
-        checkBudgetExceeded: () => false,
-        noteEndpointProbe: () => {},
-        event: (
-          _runId: string | null,
-          kind: string,
-          _msg: string,
-          detail: Record<string, unknown>,
-        ) => events.push({ kind, detail }),
-      },
-      exchangeRecorder: { record: () => ({ id: `bx-origin-${++n}` }) },
-      trace: { count: (c: string) => counts.set(c, (counts.get(c) ?? 0) + 1) },
-    },
-    run: { id: 'run-egress-origin', scopeRevision: 1 },
-    assignmentId: 'asg-egress-origin',
-    grant,
-    secrets: [{ value: SECRET, placeholder: '[canary]' }],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-  return { ctx, events, counts }
-}
-
-async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined) {
-  const factLog = new HostFactLog()
-  const { ctx, events, counts } = egressCtx(factLog)
-  const res = await createV9BrokerTransport(ctx)({
+async function sendOnce(t: TestContext, path: string, originKind: ExchangeOriginKind | undefined) {
+  // `SECRET` is the credential of an account of the run; the hop itself is anonymous.
+  const { run, egress } = watchedRun(
+    t,
+    { origins: [origin], personas: [{ handle: 'holder', authKind: 'bearer', secret: SECRET }] },
+    { reports: BINARY_REPORTS[path] ?? [] },
+  )
+  const res = await createV9BrokerTransport(egress)({
     round: { kind: 'no_round', reason: 'test' },
     hopCustody: 'isolated_prove',
     origin,
@@ -156,7 +101,7 @@ async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined
     headers: {},
     ...(originKind ? { originKind } : {}),
   })
-  const fact = factLog.getExchange(res.exchangeId)
+  const fact = egress.factLog.getExchange(res.exchangeId)
   assert.ok(fact, 'the exchange reached the host fact log')
   const graph = buildEvidenceFactGraph({
     exchanges: [
@@ -175,6 +120,8 @@ async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined
   })
   const view = sealFactCustodyView(graph.exchanges)
   assert.ok(view, 'the custody view sealed')
+  const events = run.stored.events()
+  const counts = run.graph.trace
   return { res, fact, events, counts, sealedText: view.responseText(graph.exchanges[0]!) }
 }
 
@@ -184,7 +131,7 @@ async function sendOnce(path: string, originKind: ExchangeOriginKind | undefined
  * per send by construction: it is checked for its 64-hex shape and normalized, while its principal and atoms stay in
  * the compared plane.
  */
-function verdictPlane(fact: NonNullable<ReturnType<HostFactLog['getExchange']>>) {
+function verdictPlane(fact: Readonly<HostExchangeFact>) {
   const {
     exchangeId: _i,
     seq: _s,
@@ -202,8 +149,8 @@ function verdictPlane(fact: NonNullable<ReturnType<HostFactLog['getExchange']>>)
 }
 
 describe('live egress origin-kind stamp (telemetry only)', () => {
-  test('stamps the hop origin beside the fact and counts it; the fact itself never carries it', async () => {
-    const { fact, events, counts } = await sendOnce('/items', 'prove_round')
+  test('stamps the hop origin beside the fact and counts it; the fact itself never carries it', async t => {
+    const { fact, events, counts } = await sendOnce(t, '/items', 'prove_round')
     const stamps = events.filter(e => e.kind === LIVE_EGRESS_STAMP_EVENT)
     assert.equal(stamps.length, 1)
     assert.deepEqual(stamps[0]!.detail, {
@@ -212,8 +159,8 @@ describe('live egress origin-kind stamp (telemetry only)', () => {
       originKind: 'prove_round',
       credentialCustody: { kind: 'anonymous' },
     })
-    assert.ok((counts.get('fact_log.origin_kind.stamped') ?? 0) > 0)
-    assert.equal(counts.get('fact_log.origin_kind.unstamped'), undefined)
+    assert.ok(counts.get('fact_log.origin_kind.stamped') > 0)
+    assert.equal(counts.get('fact_log.origin_kind.unstamped'), 0)
     assert.equal(
       JSON.stringify(fact).includes('prove_round'),
       false,
@@ -233,7 +180,7 @@ describe('live egress origin-kind stamp (telemetry only)', () => {
     )
   })
 
-  test('verdict invariance: the same wire under every origin tag yields identical fact and sealed planes', async () => {
+  test('verdict invariance: the same wire under every origin tag yields identical fact and sealed planes', async t => {
     const kinds: readonly (ExchangeOriginKind | undefined)[] = [
       'explore',
       'prove_round',
@@ -241,7 +188,7 @@ describe('live egress origin-kind stamp (telemetry only)', () => {
       undefined,
     ]
     const sends = []
-    for (const k of kinds) sends.push(await sendOnce('/items', k))
+    for (const k of kinds) sends.push(await sendOnce(t, '/items', k))
     const [first, ...rest] = sends
     for (const s of rest) {
       assert.deepEqual(verdictPlane(s.fact), verdictPlane(first!.fact))
@@ -363,8 +310,8 @@ describe('historical credential custody snapshot', () => {
 })
 
 describe('non-UTF-8 binary custody fails closed when scrubbed', () => {
-  test('a secret-bearing binary body is flagged cut on every custody plane and never seals as complete', async () => {
-    const { res, fact, sealedText } = await sendOnce('/blob', 'explore')
+  test('a secret-bearing binary body is flagged cut on every custody plane and never seals as complete', async t => {
+    const { res, fact, sealedText } = await sendOnce(t, '/blob', 'explore')
     assert.equal(res.bodyTruncated, true, 'the lossy scrubbed capture is flagged, never silent')
     assert.equal(res.binaryCustody, undefined, 'no base64 of secret-bearing bytes')
     assert.equal(fact.responseHeaders['x-kovo-truncated'], '1')
@@ -375,8 +322,8 @@ describe('non-UTF-8 binary custody fails closed when scrubbed', () => {
     )
   })
 
-  test('an uncompressed binary body is masked in place: whole on every custody plane, the secret on none', async () => {
-    const { res, fact, sealedText } = await sendOnce('/plain-blob', 'explore')
+  test('an uncompressed binary body is masked in place: whole on every custody plane, the secret on none', async t => {
+    const { res, fact, sealedText } = await sendOnce(t, '/plain-blob', 'explore')
     const stars = '*'.repeat(SECRET.length)
     const masked = Buffer.from(PLAIN_SECRET_BIN)
     masked.write(stars, masked.indexOf(SECRET), 'latin1')
@@ -387,8 +334,8 @@ describe('non-UTF-8 binary custody fails closed when scrubbed', () => {
     assert.equal(JSON.stringify([res, fact]).includes(SECRET), false)
   })
 
-  test('clean twin: a UTF-8 body carries no truncation flag and seals as complete', async () => {
-    const { res, fact, sealedText } = await sendOnce('/items', 'explore')
+  test('clean twin: a UTF-8 body carries no truncation flag and seals as complete', async t => {
+    const { res, fact, sealedText } = await sendOnce(t, '/items', 'explore')
     assert.equal(res.bodyTruncated, false)
     assert.equal(fact.responseHeaders['x-kovo-truncated'], undefined)
     assert.equal(sealedText, JSON_BODY)

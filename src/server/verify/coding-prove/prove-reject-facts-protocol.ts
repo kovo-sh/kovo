@@ -17,7 +17,7 @@ export type ResolvedProtocolCustodySubGap =
   | { readonly gap: 'mint_missing'; readonly kinds: readonly string[] }
   | { readonly gap: 'param_missing'; readonly name: string }
   | { readonly gap: 'param_malformed'; readonly name: string }
-  | { readonly gap: 'token_custody'; readonly tamperKind: string }
+  | { readonly gap: 'token_custody' }
   | {
       readonly gap: 'arm_target_mismatch'
       readonly role: string

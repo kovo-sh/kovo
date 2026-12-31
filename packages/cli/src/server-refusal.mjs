@@ -1,0 +1,83 @@
+// Why the server refused to start, in its own words. It ends with an error whose `code` names the reason (`REFUSALS`), and Node writes
+// that error to the server's log. The log can also hold a one-time token, so only the sentence of such an error ever leaves this file.
+//
+// A server that refused does not become healthy by waiting, so the wait of `kovo up` and `kovo upgrade` ends with it. Docker would start
+// it again and again, each time with a new copy or change that fills the disk, and a start that waits its turn at Docker is not begun
+// anew by the next `docker compose up`. So Kovo stops the server: the next command starts it at once.
+import { redactText } from './fix-prompt.mjs'
+import { runStackDocker } from './stack-engine.mjs'
+import { SERVICES, writeState } from './stack-files.mjs'
+import { CliError, readState } from './util.mjs'
+
+/** The errors of `src/server/storage/store-before-migration.ts` and `store-session.ts` with which a server refuses its database. */
+const REFUSALS = ['NO_ROOM_FOR_COPY', 'NO_ROOM_FOR_CHANGE', 'NO_ROOM_FOR_LOG', 'SCHEMA_DOWNGRADE_REFUSED']
+
+/** @typedef {ReturnType<typeof import('./stack-engine.mjs').resolveStackConfig>} StackConfig */
+
+/** @param {StackConfig} config */
+const serverContainer = ({ project }) => `${project}-${SERVICES[0]}-1`
+
+/**
+ * The sentence of the first refusal in what the server wrote to stderr. Node prints an uncaught error as `Name: sentence`, its stack and
+ * its fields, all of these indented; the `code` of the error itself, not of its cause, is indented by two.
+ * @param {string} log @returns {string | null}
+ */
+function refusalIn(log) {
+  /** @type {string | null} */
+  let sentence = null
+  for (const line of log.split(/\r?\n/)) {
+    const code = /^ {2}code: '(\w+)',?$/.exec(line)?.[1]
+    if (code !== undefined && REFUSALS.includes(code) && sentence !== null) return redactText(sentence, { max: Number.POSITIVE_INFINITY })
+    if (!line.startsWith('  ')) sentence = /^\w+: (.+)$/.exec(line)?.[1] ?? null
+  }
+  return null
+}
+
+/** @returns {Promise<{ Running: boolean, Restarting: boolean, StartedAt: string } | null>} null: Docker did not say */
+async function serverState(ctx, config) {
+  const res = await runStackDocker(ctx, config, ['inspect', '--format', '{{json .State}}', '--type', 'container', serverContainer(config)])
+  if (res.code !== 0) return null
+  try {
+    return JSON.parse(String(res.stdout))
+  } catch {
+    // The caller waits on, as it does for a server that says nothing.
+    return null
+  }
+}
+
+/**
+ * Called right before `docker compose up`. The answer asks whether a server that started since then has refused, and why. Docker's own
+ * time of the start tells: the log also has the starts from before, whose reason may be gone by now.
+ * @param {object} ctx @param {StackConfig} config @returns {Promise<() => Promise<string | null>>}
+ */
+export async function watchRefusal(ctx, config) {
+  if (refusalBefore(config.home) !== null) writeState(config.home, { refusal: null })
+  const before = await serverState(ctx, config)
+  /** @type {string | null} */
+  let since = null
+  return async () => {
+    const now = await serverState(ctx, config)
+    if (now === null || (since === null && now.StartedAt === before?.StartedAt)) return null
+    since ??= now.StartedAt
+    if (now.Running && !now.Restarting && now.StartedAt === since) return null
+    const log = await runStackDocker(ctx, config, ['logs', '--since', since, serverContainer(config)])
+    return log.code === 0 ? refusalIn(String(log.stderr ?? '')) : null
+  }
+}
+
+/**
+ * Why the last start failed, for `kovo status`; null when it did not, or for another reason.
+ * @param {string} home @returns {string | null}
+ */
+export const refusalBefore = home => readState(home).refusal ?? null
+
+/**
+ * The error of a server that refused. @param {object} ctx @param {StackConfig} config @param {string} refusal
+ * @returns {Promise<CliError>}
+ */
+export async function refusedError(ctx, config, refusal) {
+  writeState(config.home, { refusal })
+  const stopped = await runStackDocker(ctx, config, ['stop', serverContainer(config)])
+  const now = stopped.code === 0 ? 'Kovo stopped the server, so that it does not try again and again. ' : ''
+  return new CliError(`Kovo's server did not start. ${refusal}`, { hint: `${now}Once this is solved, run the same command again.` })
+}
