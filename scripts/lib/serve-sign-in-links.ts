@@ -60,7 +60,8 @@ export class SignInLinks {
     this.#dropOver(nowMs)
     const known = purpose.for === 'run' ? this.#run.get(purpose.runId) : undefined
     const link = known ?? { token: randomBytes(32).toString('hex'), mintedAtMs: nowMs }
-    if (purpose.for === 'device') this.#device = [...this.#device, link].slice(-this.#maxOpenDeviceLinks)
+    if (purpose.for === 'device')
+      this.#device = [...this.#device, link].slice(-this.#maxOpenDeviceLinks)
     else if (known === undefined) this.#saveRun([...this.#run, [purpose.runId, link]])
     return { token: link.token, expiresAtMs: link.mintedAtMs + signInLinkLifetimeMs[purpose.for] }
   }
