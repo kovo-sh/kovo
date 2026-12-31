@@ -10,13 +10,14 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkService } from '../packages/cli/assets/lab-firebase/check.mjs'
 import { LAB_COMPOSE_FILE, labBoot, labProjectName } from '../packages/cli/src/lab-boot.mjs'
-import { readOverride } from '../packages/cli/src/lab-egress.mjs'
+import { egressViolations, readOverride } from '../packages/cli/src/lab-egress.mjs'
 import { firestoreEmptied } from '../packages/cli/src/lab-firestore.mjs'
+import { helperNames, isVendorCopy } from '../packages/cli/src/lab-helpers.mjs'
 import { labRestore } from '../packages/cli/src/lab-restore.mjs'
-import { SIGN_IN_SERVICES } from '../packages/cli/src/lab-sign-in-services.mjs'
 import { leftRunning } from '../packages/cli/src/lab-up-failure.mjs'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
 import { startRig } from './helpers/lab-firebase-rig.mjs'
+import { withMimic } from './helpers/lab-mimic-sign-in.mjs'
 
 const WEB_KEY = `AIza${'Ab1_-'.repeat(7)}`
 const BLOCK = {
@@ -30,6 +31,11 @@ const PASSES = {
   kind: 'asked',
   checks: [refused('a made-up renewal token'), refused('an old one')],
 }
+
+/** What the hint of a failed boot starts with when a container of Kovo's own is why. @param {string} what */
+const kovoFault = what =>
+  `${what} did not start. Its log tail shows the error. This is not a mistake in the lab file: change nothing there. ` +
+  'Run `kovo lab boot --json` again first. If it fails the same way, '
 
 /**
  * `state.reports`: what the check in the service's container prints, one after another; the last one stays. A function makes the
@@ -317,34 +323,8 @@ test('a wrong block stops a boot, and a changed one a restart', async t => {
   assert.equal((await boot()).kind, 'ready')
 })
 
-/** A sign-in service Kovo does not have: the least an entry of the table can be. */
-const MIMIC = {
-  name: 'mimic',
-  label: 'Mimic sign-in',
-  read: repo => {
-    const { mimic } = JSON.parse(readFileSync(join(repo, '.kovo', 'lab.json'), 'utf8'))
-    return mimic === undefined ? { kind: 'off' } : { kind: 'on', block: mimic, host: mimic.host }
-  },
-  alsoReads: () => [],
-  service: 'kovo-mimic',
-  volume: 'kovo-mimic-data',
-  program: ['lab-sign-in'],
-  settings: ({ host }, { listen }) => ({ host, listen }),
-  routes: ({ host }) => [
-    { vendor: 'mimic', label: 'Mimic sign-in', host, composeService: 'kovo-mimic' },
-  ],
-  appFolders: [],
-  beside: () => [],
-  refuses: (_, { services }) =>
-    services.web.environment.MIMIC_OPEN === undefined
-      ? { kind: 'fine' }
-      : { kind: 'refused', services: [], hint: 'web sets MIMIC_OPEN.' },
-  report: ({ host }) => ({ untested: ['the rest'], note: `Mimic sign-in at ${host}` }),
-}
-
 test('a second sign-in service boots and restarts beside Firebase or alone, unless both answer for one host', async t => {
-  SIGN_IN_SERVICES.push(MIMIC)
-  t.after(() => SIGN_IN_SERVICES.pop())
+  withMimic(t)
   const { state, web, writeLab, boot, restore } = firebaseLab(t)
   const mimic = { host: 'api.mimic.test' }
   const both = { firebase: BLOCK, mimic }
@@ -406,6 +386,28 @@ test('a second sign-in service boots and restarts beside Firebase or alone, unle
     assert.match(refused.hint, /^web sets MIMIC_OPEN/)
   }
   web.environment = {}
+
+  // Its names are Kovo's, and a start that fails because of it says so.
+  const taken = { services: { 'kovo-mimic': {} }, volumes: { 'kovo-mimic-data': {} } }
+  assert.deepEqual(
+    egressViolations(taken, '').map(({ problem, fix }) => `${problem}. ${fix}`),
+    [
+      'answers as kovo-mimic, a name Kovo gives the Mimic sign-in service it runs. Remove the service and turn on `mimic` in ' +
+        '.kovo/lab.json if the app signs in with Mimic, or rename it.',
+      'uses the volume name kovo-mimic-data, which Kovo gives the accounts of its Mimic sign-in service. Rename the volume.',
+    ],
+  )
+  assert.ok(helperNames().includes('kovo-mimic'))
+  assert.ok(isVendorCopy('kovo-mimic'), '`kovo lab logs` shows it when asked for by its name')
+  const down = { Service: 'kovo-mimic', State: 'exited', ExitCode: 1, Health: '' }
+  Object.assign(state, { upFails: true, failed: [down], log: 'kovo-mimic-1  | no settings\n' })
+  const failed = await boot()
+  assert.deepEqual([failed.kind, failed.stage, failed.fixBy], ['failed', 'start', 'kovo'])
+  assert.ok(failed.hint.startsWith(kovoFault("Kovo's Mimic sign-in service")), failed.hint)
+  assert.deepEqual(failed.services, [
+    { name: 'kovo-mimic', healthy: false, logTail: ['kovo-mimic-1  | no settings'] },
+  ])
+  state.upFails = false
 
   writeLab({ firebase: BLOCK, mimic: { host: 'oauth2.googleapis.com' } })
   for (const start of [boot, restore]) {
@@ -569,7 +571,11 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
     "kovo-firestore-1  | lab-firestore rules refused: firestore.rules, line 2, column 62: Missing 'if'\n"
   const slip = await boot()
   assert.deepEqual([slip.kind, slip.stage, slip.fixBy], ['failed', 'start', 'compose_file'])
-  assert.match(slip.hint, /rules have a mistake: firestore\.rules, line 2, column 62: Missing 'if'/)
+  const said =
+    "The lab's Firestore did not start, because the app's security rules have a mistake: firestore.rules, line 2, column 62: " +
+    "Missing 'if'. Google refuses such a file too. If the file is a copy of what production has, save that text again; else " +
+    'fix it, then retry. What runs of the lab '
+  assert.ok(slip.hint.startsWith(said), slip.hint)
   state.log = 'kovo-firestore-1  | something else\n'
   assert.equal((await boot()).fixBy, 'kovo')
 
@@ -586,28 +592,26 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   }
   const gone = failing(emulator, 'exited')
   const starting = failing(emulator, 'running', 'starting')
+  const signIn = 'kovo-firebase'
+  const [ofServer, ofEmulator] = [
+    "Kovo's Firestore",
+    "Google's Firestore emulator, which Kovo runs",
+  ].map(kovoFault)
+  const itsMistake =
+    "The lab's Firestore did not start, because the app's security rules have a mistake: "
   for (const [rows, log, name, says] of [
+    [[failing(server, 'exited'), gone], crash, emulator, ofEmulator],
+    [[failing(server, 'running', 'starting'), gone], crash, emulator, ofEmulator],
+    [[failing(server, 'running', 'starting'), starting], crash, emulator, ofEmulator],
+    [[failing(server, 'exited'), starting], mistake, server, itsMistake],
+    [[failing(server, 'exited'), gone], mistake, server, itsMistake],
+    [[failing(server, 'exited'), starting], {}, server, ofServer],
     [
-      [failing(server, 'exited'), gone],
-      crash,
-      emulator,
-      /^Google's Firestore emulator.*did not start/,
+      [failing(signIn, 'exited'), failing(server, 'exited'), gone],
+      {},
+      signIn,
+      kovoFault("Kovo's Firebase sign-in service"),
     ],
-    [
-      [failing(server, 'running', 'starting'), gone],
-      crash,
-      emulator,
-      /^Google's Firestore emulator/,
-    ],
-    [
-      [failing(server, 'running', 'starting'), starting],
-      crash,
-      emulator,
-      /^Google's Firestore emul/,
-    ],
-    [[failing(server, 'exited'), starting], mistake, server, /rules have a mistake/],
-    [[failing(server, 'exited'), gone], mistake, server, /rules have a mistake/],
-    [[failing(server, 'exited'), starting], {}, server, /^Kovo's Firestore did not start/],
   ])
     for (const failed of [rows, rows.toReversed()]) {
       Object.assign(state, { failed, log })
@@ -616,7 +620,7 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
         services.map(service => service.name),
         [name],
       )
-      assert.match(hint, says)
+      assert.ok(hint.startsWith(says), hint)
       if (name === emulator) assert.match(services[0].logTail.join('\n'), new RegExp(java))
     }
   state.upFails = false

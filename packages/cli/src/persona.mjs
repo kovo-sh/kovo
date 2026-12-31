@@ -235,7 +235,7 @@ export function cmdPersonaAdd(ctx, flags, positionals, io = PROCESS_IO) {
     const noRole = base.roleLabel.trim() === '' ? ' It has no role label: --privilege or --role sets one.' : ''
     const provider = viaProvider.kind === 'listed'
       ? ` Kovo signs it in through the lab's ${viaProvider.signInVia === 'sso' ? '' : `${viaProvider.signInVia} `}sign-in provider, `
-        + 'because `signIn.accounts` in .kovo/lab.json lists it.'
+        + `because \`${viaProvider.listedIn}\` in .kovo/lab.json lists it.`
       : viaProvider.kind === 'mail'
         ? ` It has no password: each time, Kovo asks the app to mail ${email} and ${viaProvider.signInVia === 'mail-link'
           ? 'opens the link' : 'types the code'} it finds in the lab's mail catcher.` : ''
