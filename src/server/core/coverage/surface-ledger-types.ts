@@ -38,6 +38,15 @@ export type RedirectReading = Pick<
   'relation' | 'bounce'
 >
 
+/**
+ * What a `2xx` GraphQL answer with a non-empty `errors` still served (GraphQL spec §7.1). `refused`: no selected root field.
+ * `partial`: some of them, or all with an error below one. `erroredFields`: the selected root fields it did not serve.
+ */
+export interface GraphqlErrorReading {
+  readonly kind: 'refused' | 'partial'
+  readonly erroredFields: readonly string[]
+}
+
 /** What one answered request showed, bound to its host fact-log exchange. */
 export interface SurfaceSighting {
   readonly exchangeId: string
@@ -53,6 +62,8 @@ export interface SurfaceSighting {
   readonly locationCarriesValue?: true | undefined
   /** Left out: no redirect to a route, no tapped hop shows it, or the row predates the field. */
   readonly redirectTarget?: RedirectReading | undefined
+  /** Left out: no GraphQL answer with errors, no tapped hop shows it, or the row predates the field. */
+  readonly graphqlErrors?: GraphqlErrorReading | undefined
   /**
    * The query or body parameters whose sent value was the id of an object the app had already served, sorted and distinct (names
    * only; `[]`: none, or no tapped hop shows the request).
@@ -157,6 +168,10 @@ export interface ObservedMountFact {
 export interface SurfaceAnswer extends SurfaceSighting {
   readonly phase: SurfacePhase
 }
+
+/** Whether an answer served the operation: a `2xx`, unless its GraphQL body holds errors and no field it was asked for. */
+export const isServedAnswer = (a: Pick<SurfaceSighting, 'status' | 'graphqlErrors'>): boolean =>
+  a.status >= 200 && a.status < 300 && a.graphqlErrors?.kind !== 'refused'
 
 /** One distinct prove verdict and how many rounds ended on it. */
 export interface SurfaceProof extends Omit<SurfaceProve, keyof OperationSpelling> {

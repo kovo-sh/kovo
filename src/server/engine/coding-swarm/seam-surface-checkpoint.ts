@@ -53,6 +53,10 @@ const legacyAnswerFields = {
       bounce: z.enum(['sign_in', 'none']),
     })
     .optional(),
+  /** A row saved before it read a GraphQL answer's errors holds none. */
+  graphqlErrors: z
+    .strictObject({ kind: z.enum(['refused', 'partial']), erroredFields: z.array(text).readonly() })
+    .optional(),
   workerId: z.string(),
   roundId: z.string(),
   wireObservedServedIdParams,

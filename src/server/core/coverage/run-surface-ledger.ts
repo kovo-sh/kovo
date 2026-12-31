@@ -25,6 +25,7 @@ import {
   type ScopedOperationKey,
 } from './operation-identity.ts'
 import {
+  isServedAnswer,
   surfaceOutcomeOf,
   type DeclaredParamSlot,
   type MountObservation,
@@ -116,6 +117,8 @@ const answerSlot = (a: SurfaceAnswer): string =>
     a.locationTemplate,
     a.locationCarriesValue === true,
     a.redirectTarget?.bounce ?? null,
+    a.graphqlErrors?.kind ?? null,
+    a.graphqlErrors?.erroredFields.toSorted() ?? null,
     a.wireObservedServedIdParams,
     a.attestedOwners.toSorted(),
   ])
@@ -285,8 +288,9 @@ export class RunSurfaceLedger {
     if (result.kind === 'rejected') return this.reject(result.reason)
     const entry = this.entryOf(result.identity)
     entry.liveExemplar ??= liveExemplar
-    const isServed = sighting.status >= 200 && sighting.status < 300
-    const action = isServed ? undeclaredActionOf(exchange, result.identity.operation) : null
+    const action = isServedAnswer(sighting)
+      ? undeclaredActionOf(exchange, result.identity.operation)
+      : null
     if (action !== null) entry.undeclared2xxActions.add(action)
     const answer: SurfaceAnswer = { phase: 'live', ...sighting }
     const slot = answerSlot(answer)

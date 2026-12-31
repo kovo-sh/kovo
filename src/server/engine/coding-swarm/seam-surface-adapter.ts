@@ -22,9 +22,10 @@ import type {
   ScopedOperationKey,
 } from '../../core/coverage/operation-identity.ts'
 import type { RunSurfaceLedger } from '../../core/coverage/run-surface-ledger.ts'
-import type {
-  SurfaceAnswer,
-  SurfaceDiscoverySource,
+import {
+  isServedAnswer,
+  type SurfaceAnswer,
+  type SurfaceDiscoverySource,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { locationTemplateOf } from '../../core/http/redirect-location.ts'
@@ -85,7 +86,13 @@ import {
   type ServedSpecScan,
 } from './served-openapi-ops.ts'
 import { readScopedOperation, type ScopedOperationSpelling } from './scoped-operation-spelling.ts'
-import { hopFactsOf, RoutePriorIndex, scrubWireRoute, type RouteHop } from './swarm-hop-tap.ts'
+import {
+  graphqlErrorsOf,
+  hopFactsOf,
+  RoutePriorIndex,
+  scrubWireRoute,
+  type RouteHop,
+} from './swarm-hop-tap.ts'
 import { surfaceCoverageOf, surfaceTallyOf } from './surface-readings.ts'
 import type {
   RouteLedgerDelta,
@@ -95,11 +102,11 @@ import type {
   SurfaceCoverage,
 } from './surface-rows.ts'
 import {
+  answerFactsOf,
   hopSpellingOf,
   liveAnswersOf,
   liveExemplarOf,
   publishedSpecKeyOf,
-  redirectFactsOf,
   servedPathOf,
   spelledOperation,
   spellingOf,
@@ -276,7 +283,9 @@ export class RunSurfaceAdapter {
     if (rows.length === 0) return
     this.graphql.seed(rows)
     for (const { identity, answers } of this.ledger.snapshot().operations)
-      for (const { status } of answers) this.placeGraphql(identity, status, { kind: 'status_only' })
+      // An answer that served no field may have refused one its server never declared.
+      for (const { status } of answers.filter(isServedAnswer))
+        this.placeGraphql(identity, status, { kind: 'status_only' })
   }
 
   /** Record the declared GraphQL operations an answered request shows the path of. */
@@ -637,7 +646,7 @@ export class RunSurfaceAdapter {
       const by = {
         ...{ persona, status, locationTemplate, attestedOwners },
         ...{ workerId, roundId, exchangeId },
-        ...redirectFactsOf(hop),
+        ...answerFactsOf(hop),
       }
       this.sight(identity, by, hop)
       // Not only a new answer's operation: a hop of another lane may have drawn it first (`recordHop`) and opened nothing.
@@ -687,14 +696,14 @@ export class RunSurfaceAdapter {
     const by = {
       ...{ persona, status, locationTemplate, attestedOwners: [] },
       ...{ workerId, roundId, exchangeId },
-      ...redirectFactsOf(hop),
+      ...answerFactsOf(hop),
     }
     this.sight(identified.identity, by, hop)
   }
 
   /**
    * The parameter names one tapped hop sent, whatever its lane. A GraphQL request sends each root field its own arguments,
-   * so every field counts as its own operation too; what the request sent beside them (a query name, a part the host could
+   * so every field counts as its own operation too, refused or served by itself; what the request sent beside them (a query name, a part the host could
    * not read) counts for each. One request is one observation per operation. A prove round's request, and one the target
    * refused, sent its names without exploring them.
    */
@@ -702,25 +711,29 @@ export class RunSurfaceAdapter {
     const spelling = hopSpellingOf(hop)
     const { path } = splitOperationSuffix(spelling.path)
     const beside = sent.filter(s => s.rootField === null)
+    const errors = graphqlErrorsOf(hop)
     const byKey = new Map<ScopedOperationKey, SentParams[]>()
-    const add = (at: string, entry: readonly SentParams[]): void => {
+    const refused = new Set<ScopedOperationKey>()
+    const add = (at: string, entry: readonly SentParams[], isRefused: boolean): void => {
       const named = this.ledger.identityOf({ ...spelling, path: at }, hop.formPairs)
       if (named.kind === 'rejected') return this.counter('route_ledger.unparsable_sent_params')
       const { key } = named.identity
       byKey.set(key, [...(byKey.get(key) ?? []), ...entry])
+      if (isRefused) refused.add(key)
     }
-    add(spelling.path, beside)
+    add(spelling.path, beside, errors?.kind === 'refused')
     for (const entry of sent)
       if (entry.rootField !== null) {
         const { opType, field } = entry.rootField
-        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside])
+        const isRefused = errors?.erroredFields.includes(field) === true
+        add(`${path}${graphqlOperationSuffix(opType, field)}`, [entry, ...beside], isRefused)
       }
     const explored = !hop.isProveRound && hop.status >= 200 && hop.status < 400
     for (const [key, entries] of byKey)
       this.params.observe(
         key,
         { names: entries.flatMap(e => e.names), unread: entries.some(e => e.unread) },
-        explored,
+        explored && !refused.has(key),
       )
   }
 
