@@ -240,7 +240,8 @@ export function foreignAddresses(model, { repo, naming, composeFile, read }) {
       const write = whole !== undefined ? ref(whole[0])
         : found.service === SUPABASE_NAME ? ref(SUPABASE_URL) : `${scheme}${ref(hostVariable(found.service))}${port}`
       const isOurs = isOwnLabHost(naming.project, host.toLowerCase())
-      const of = /** @type {const} */ (isOurs ? 'this_lab' : 'other_folder')
+      /** @type {ForeignAddress['of']} */
+      const of = isOurs ? 'this_lab' : 'other_folder'
       return [{ service, setting, shown: `${scheme}${host}${port}`, write, where: whereIs(service, setting, host), of }]
     })))
 }

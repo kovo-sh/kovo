@@ -34,7 +34,7 @@ const isThisComputer = ip => ['::', '::1', '0.0.0.0'].includes(ip) || ip.startsW
  * this one lookup says; a name that leads to this computer is one the lab does not have (now).
  */
 const PROBE_SCRIPT =
-  `const here=${isThisComputer},dns=require("dns"),{lookup}=dns;` +
+  `const here=${isThisComputer},dns=process.getBuiltinModule("dns"),{lookup}=dns;` +
   'dns.lookup=(name,options,done)=>lookup(name,options,(error,found,...more)=>' +
   '!error&&[found].flat().some(a=>here(a.address??a))?done(Object.assign(new Error("not in the lab"),{code:"ENOTFOUND"}))' +
   ':done(error,found,...more));' +
