@@ -190,6 +190,18 @@ export type SetCookieTransition =
   | { readonly kind: 'cleared'; readonly name: string }
 
 /**
+ * One renewed cookie a refused read stands behind. A `403` / `404` answer minted `mintedHmac` for cookie `name`, and the
+ * host then read the persona's own identity with that cookie as its only credential: the app answered with the id it had
+ * attested for the persona before, and gives no visitor. `valueHmac` is that value, or the one the identity read renewed
+ * it into.
+ */
+export interface RefusalProof {
+  readonly name: string
+  readonly valueHmac: WireBindingHmac
+  readonly mintedHmac: WireBindingHmac
+}
+
+/**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
  * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed.
  * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
@@ -211,6 +223,8 @@ export type HostPersonaBinding =
       readonly rootHmacs: readonly WireBindingHmac[]
       readonly jarId: WireBindingHmac
       readonly cookieScopes: readonly string[]
+      /** Absent: every renewal came on a `2xx` answer, or the record is older than the field. */
+      readonly refusalProofs?: readonly RefusalProof[]
     }
   | { readonly kind: 'unbound' }
 
@@ -276,6 +290,13 @@ export function freezeHostWireAuthCustody(
               ? {
                   rootHmacs: Object.freeze([...binding.rootHmacs]),
                   cookieScopes: Object.freeze([...binding.cookieScopes]),
+                  ...(binding.refusalProofs === undefined
+                    ? {}
+                    : {
+                        refusalProofs: Object.freeze(
+                          binding.refusalProofs.map(p => Object.freeze({ ...p })),
+                        ),
+                      }),
                 }
               : {}),
           },

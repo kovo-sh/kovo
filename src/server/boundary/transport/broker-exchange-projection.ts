@@ -23,6 +23,8 @@ import {
 import { clipWireHeaders } from '../egress/wire-header-value.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { type HopWireAuthInput, projectHopWireAuth } from './broker-arm-identity.ts'
+import type { IdentityReader } from './persona-identity-reads.ts'
+import type { WireAuthCustody } from './wire-auth-atoms.ts'
 import { personaRequestOf } from './renewed-cookie-lineage.ts'
 import { projectWireFraming } from './broker-wire-framing.ts'
 import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
@@ -288,6 +290,8 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
       hopInput,
       hops.redirectHopArmIdentities,
     )
+    if (hops.redirectPaths.length === 0)
+      this.noteIdentityRead(s, req, grant, hops.method, projected)
     const vaultSecretAbsent = this.attestVaultSecretAbsent(s, req, grant, hops.redirectPaths)
     const wireAuth = { ...projected, vaultSecretAbsent }
     // C100 M2 (E1): every projected exchange lands on the run's ONE HMAC-sealed wire-event axis (secret-free payload).
@@ -394,6 +398,30 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     return result
   }
 
+  /** File the answer to a plain `GET` of a visitor, or of a persona on an attested session (`persona-identity-reads.ts`). */
+  private noteIdentityRead(
+    s: ExchangeHopState,
+    req: BrokerHttpRequest,
+    grant: Grant,
+    method: string,
+    sent: WireAuthCustody,
+  ): void {
+    const reader = identityReaderOf(s, req, sent)
+    const captured = readCompleteBrokerBody(s.response)
+    if (method !== 'GET' || reader === null || captured.kind !== 'complete') return
+    const store = this.options.storage ?? grant.storage
+    const runKey = this.resolveScopeRunKey(req, grant)
+    this.authCustody.identityReads.note(
+      { runKey, origin: s.url.origin, pathAndQuery: `${s.url.pathname}${s.url.search}` },
+      reader,
+      { status: s.response.status, body: captured.text, mediaType: s.obs.mediaType },
+      {
+        event: (kind, message, detail) =>
+          store?.event(runKey === 'default' ? null : runKey, kind, message, detail),
+      },
+    )
+  }
+
   /** DJ-RCP S2: the exchange's sealed jar lineage (a typed gap whenever the broker cannot attest it). */
   private mintExchangeJarLineage(s: ExchangeHopState, runKey: string): JarLineage {
     const prov = s.wireCredentialProvenance
@@ -421,6 +449,34 @@ function personaVaultCookiesAtPath(
     login: s.effectivePersona,
   }
   return cookiePath => vaultCookiesAt(credential, cookiePath).cookies
+}
+
+/**
+ * Whose answer a hop's response is; `null`: nobody's the host can name. A persona's only on its vault values or their
+ * attested renewals: a session cookie of unknown standing may be a visitor's, whose id must never be learned as the
+ * persona's.
+ */
+function identityReaderOf(
+  s: ExchangeHopState,
+  req: BrokerHttpRequest,
+  { wireCredentialAtoms: atoms }: WireAuthCustody,
+): IdentityReader | null {
+  const { authMutated, callerAuthHeaderNames } = s.wireCredentialProvenance
+  const isAltered =
+    authMutated ||
+    callerAuthHeaderNames.length > 0 ||
+    req.hostCookieSlotSwap !== undefined ||
+    req.hostOnlyVaultAtom !== undefined ||
+    req.hostOmitCredentialAtoms !== undefined
+  if (isAltered || s.evidenceInvalid !== null) return null
+  if (!s.includePersona) return { kind: 'visitor' }
+  const isAttested = (a: (typeof atoms)[number]) => a.vaultOrigin !== 'in_run_jar'
+  const isJarOnly = (a: (typeof atoms)[number]) =>
+    a.carrier === 'cookie' && !s.vaultCookies.has(a.name)
+  if (!s.personaHandle || !atoms.some(isAttested)) return null
+  return atoms.every(a => isAttested(a) || isJarOnly(a))
+    ? { kind: 'persona', handle: s.personaHandle }
+    : null
 }
 
 /** DJ-AFL S3b: the `onRawResponse` raw `Cookie` field, captured before `scrubOutboundRequestPlane` (`{}`: none). */

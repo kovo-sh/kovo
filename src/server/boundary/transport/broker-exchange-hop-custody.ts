@@ -4,7 +4,11 @@
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import type { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation.ts'
-import { type CookieSlotScope, selectEligibleJarCookies } from './broker-hop-cookies.ts'
+import {
+  cookieHeaderPairs,
+  type CookieSlotScope,
+  selectEligibleJarCookies,
+} from './broker-hop-cookies.ts'
 import { type HopCookieBinding, mergeHopCookies } from './broker-hop-cookie-merge.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import { type TargetClass } from '../../target-load-policy.ts'
@@ -97,6 +101,8 @@ export interface ExchangeHopState {
   vaultCookies: Map<string, string>
   /** Custody scope of each vault cookie of the hop whose scope is known (`mergeHopCookies`). */
   vaultCookieScopes: ReadonlyMap<string, CookieSlotScope>
+  /** Every cookie name the persona's vault or the jar held when the hop was built, whatever its path. */
+  heldCookieNames: ReadonlySet<string>
   /**
    * The persona companion headers the broker itself injected on the current hop (`missingCompanionHeaders`; lowercased
    * name -> exact value): persona session custody riding beside the vault credential, never a caller credential.
@@ -365,6 +371,12 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
       ...{ personaCookieRaw: hop.personaCookieRaw, persona, login: s.effectivePersona },
       ...{ url, isCrossSiteHop: hop.isCrossSiteHop, activeMethod: hop.activeMethod },
     })
+    const vaultHeader = headerCI(s.personaHeaders ?? {}, 'cookie')
+    s.heldCookieNames = new Set([
+      ...cookieHeaderPairs(vaultHeader).map(([name]) => name),
+      ...(persona?.session?.bundle?.cookies ?? []).map(({ name }) => name),
+      ...[...(jar?.cookies.values() ?? []), ...jarCookies].map(({ cookie }) => cookie.name),
+    ])
     s.vaultCookies = vaultCookies
     s.vaultCookieScopes = vaultCookieScopes
     // A session cookie is the server's handle on one identity. Two different personas presenting

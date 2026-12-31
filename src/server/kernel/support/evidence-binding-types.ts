@@ -8,6 +8,7 @@
  */
 import type {
   HostWireAuthCustody,
+  RefusalProof,
   SetCookieTransition,
   WireAuthCustodyPlane,
   WireBindingHmac,
@@ -91,6 +92,20 @@ const textList = (raw: unknown): readonly string[] | null =>
   Array.isArray(raw) && raw.length > 0 && (raw as readonly unknown[]).every(nonBlank)
     ? Object.freeze([...(raw as readonly string[])])
     : null
+/** Seal the identity proofs of a renewed binding: each names a bound value. Absent: none. Malformed: `null`. */
+function sealRefusalProofs(raw: unknown, atomHmacs: readonly string[]) {
+  if (raw === undefined) return Object.freeze([])
+  return sealAll(raw, p =>
+    nonBlank(p.name) &&
+    nonBlank(p.mintedHmac) &&
+    nonBlank(p.valueHmac) &&
+    atomHmacs.includes(p.valueHmac)
+      ? (Object.freeze({
+          ...{ name: p.name, valueHmac: p.valueHmac, mintedHmac: p.mintedHmac },
+        }) as RefusalProof)
+      : null,
+  )
+}
 /**
  * Seal a `renewed_persona` binding: every renewed value rode the request as a cookie, none is also a vault value it claims
  * to descend from, and it names those vault values, the jar and the cookie slots. Anything else is malformed (`null`).
@@ -106,6 +121,8 @@ function sealRenewedBinding(
   if (!nonBlank(b.personaHandle) || !nonBlank(b.jarId)) return null
   if (atomHmacs === null || rootHmacs === null || cookieScopes === null) return null
   if (!atomHmacs.every(h => cookies.has(h) && !rootHmacs.includes(h))) return null
+  const refusalProofs = sealRefusalProofs(b.refusalProofs, atomHmacs)
+  if (refusalProofs === null) return null
   return Object.freeze({
     kind: 'renewed_persona',
     personaHandle: b.personaHandle,
@@ -113,6 +130,7 @@ function sealRenewedBinding(
     rootHmacs,
     jarId: b.jarId,
     cookieScopes,
+    ...(refusalProofs.length > 0 ? { refusalProofs } : {}),
   }) as HostWireAuthCustody['hostPersonaBinding']
 }
 /**
@@ -224,25 +242,50 @@ interface CustodyHop {
   readonly wireAuthCustody: SealedWireAuthCustody
 }
 /**
- * Whether `last` rides the session `first` rode, renewed directly by `first`'s own response: every bound cookie of
- * `last` is the one `first` carried, or was minted for it by the sole `Set-Cookie` for that name on `first` (with no
- * cookie cleared on `first`), in the same persona, vault values, jar, cookie slots and other wire atoms. An intervening
- * hop between `first` and `last` that re-mints the session cookie (e.g. a step-up or scope-switch `GET`) is never
- * bridged here. The caller admits only a `2xx` `first` strictly ordered before `last`.
+ * What an answer says of the session cookie it minted. `renewed`: it continues the session. `needs_proof`: it may be a
+ * visitor's, so only the host's identity read (`refusalProofs`) links it. `none`: it links nothing.
  */
-export function renewedWithin(first: CustodyHop, last: CustodyHop): boolean {
+export type RenewalBasis = 'renewed' | 'needs_proof' | 'none'
+/** Whether custody `c` cleared a cookie its hop is seen to hold: one it carried, minted or bound to a slot. */
+function clearsHeldCookie(c: NonNullable<SealedWireAuthCustody>): boolean {
+  const { hostPersonaBinding: b, setCookieTransitions: sets } = c
+  const held = new Set([
+    ...c.wireCredentialAtoms.filter(a => a.carrier === 'cookie').map(a => a.name),
+    ...sets.filter(t => t.kind === 'minted').map(t => t.name),
+  ])
+  const slots = b.kind === 'renewed_persona' ? b.cookieScopes : []
+  return sets.some(
+    t =>
+      t.kind === 'cleared' &&
+      (held.has(t.name) || slots.some(s => s.startsWith(`[${JSON.stringify(t.name)},`))),
+  )
+}
+/**
+ * Whether `last` rides the session `first` rode, renewed directly by `first`'s own response: every bound cookie of
+ * `last` is the one `first` carried, or was minted for it by the sole `Set-Cookie` for that name on `first` (which cleared
+ * no cookie it held), in the same persona, vault values, jar, cookie slots and other wire atoms. `basis` is the caller's
+ * reading of `first`'s answer. Any other hop between `first` and `last` that re-mints the session cookie (e.g. a step-up
+ * or scope-switch `GET`) is never bridged here. The caller admits only a `first` strictly ordered before `last`.
+ */
+export function renewedWithin(first: CustodyHop, last: CustodyHop, basis: RenewalBasis): boolean {
   const from = sealedPersonaSession(first.wireAuthCustody),
     to = sealedPersonaSession(last.wireAuthCustody)
-  if (!from || !to || to.renewedIn === null) return false
+  if (!from || !to || to.renewedIn === null || first.wireAuthCustody === null) return false
   if (from.session !== to.session || from.others !== to.others) return false
   if (from.renewedIn !== null && from.renewedIn !== to.renewedIn) return false
-  const sets = first.wireAuthCustody?.setCookieTransitions ?? []
-  if (sets.some(t => t.kind === 'cleared')) return false
+  if (clearsHeldCookie(first.wireAuthCustody)) return false
+  if (basis === 'none') return false
+  const b = last.wireAuthCustody?.hostPersonaBinding
+  const proofs = b?.kind === 'renewed_persona' ? (b.refusalProofs ?? []) : []
   const key = (name: string, valueHmac: string) => JSON.stringify([name, valueHmac])
   const reached = new Set(from.bound.map(a => key(a.name, a.valueHmac)))
   for (const { name } of from.bound) {
-    const [only, ...more] = sets.filter(t => t.name === name)
-    if (only?.kind === 'minted' && more.length === 0) reached.add(key(name, only.valueHmac))
+    const [only, ...more] = first.wireAuthCustody.setCookieTransitions.filter(t => t.name === name)
+    if (only?.kind !== 'minted' || more.length > 0) continue
+    if (basis === 'renewed') reached.add(key(name, only.valueHmac))
+    for (const p of proofs)
+      if (basis === 'needs_proof' && p.name === name && p.mintedHmac === only.valueHmac)
+        reached.add(key(name, p.valueHmac))
   }
   return to.bound.every(a => reached.has(key(a.name, a.valueHmac)))
 }

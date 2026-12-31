@@ -64,6 +64,7 @@ import {
   PersonaPrincipalTargets,
   type PersonaDegradeSource,
 } from './persona-auth-lifecycle.ts'
+import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import {
   credentialDependentResponse,
@@ -134,6 +135,8 @@ export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
   /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
+  /** What identity paths answer each persona on an attested session (`broker-renewal-proof.ts`). */
+  readonly identityReads = new PersonaIdentityReads()
   /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
   readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
   /** The run's live egress judges: which hop may reach its live target (`live-egress-judge.ts`). */
@@ -730,6 +733,7 @@ export class PersonaAuthCustody {
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
+    this.identityReads.disposeRun(runKey)
     this.isolatedPrincipals.disposeRun(runKey)
     this.leases.disposeRun(runKey)
     this.liveEgress.disposeRun(runKey)

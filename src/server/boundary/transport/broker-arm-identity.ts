@@ -90,6 +90,7 @@ export interface HopWireAuthInput {
     | 'personaHeaders'
     | 'vaultCookies'
     | 'vaultCookieScopes'
+    | 'heldCookieNames'
     | 'companionHeaders'
     | 'hopCookieLineage'
     | 'livenessAblatedAtomHmac'
@@ -199,7 +200,7 @@ function wireAuthJarOf(
     request,
     status: s.response.status,
     inRedirectChain,
-    setCookieTruncated: s.response.setCookieLineTruncated === true,
+    heldCookieNames: s.heldCookieNames,
   }
 }
 
