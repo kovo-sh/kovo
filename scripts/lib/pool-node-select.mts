@@ -95,17 +95,17 @@ export function admissionFloor(jobKind: string | JobProfile): number {
 }
 
 /**
- * What a job's CPU must leave free on a headless node (pool-headroom `cpuMargin`). Standard worker jobs: the node's own
- * reserve. Merge gates, static checks, merge-train checks, critical jobs and callers with their own `minHeadroom`: the
- * free share of their floor.
+ * What a job's CPU must leave free on a headless node (pool-headroom `cpuMargin`). Standard worker jobs, critical ones
+ * too: the node's own reserve, so a critical job never waits where a normal one enters. Merge gates, static checks,
+ * merge-train checks and callers with their own `minHeadroom`: the free share of their floor.
  */
 function cpuMarginOf(
   jobKind: string,
   profile: JobProfile,
-  o: { readonly critical: boolean; readonly ownFloor: boolean },
+  ownFloor: boolean,
 ): 'reserve' | 'ratio' {
   const worker = (profile.workloadClass ?? 'worker') === 'worker'
-  const standard = worker && !isGatePriorityKind(jobKind) && !o.critical && !o.ownFloor
+  const standard = worker && !isGatePriorityKind(jobKind) && !ownFloor
   return standard ? 'reserve' : 'ratio'
 }
 
@@ -219,10 +219,7 @@ export function selectNode(
   // Every capable node refused by role is permanent (no re-probe heals it): refuse so pollers stop instead of waiting.
   if (capable.length === 0 && roles.refused.length > 0)
     return { action: 'refuse', reason: roles.refused[0].reason, rejected }
-  const cpuMargin = cpuMarginOf(jobKind, profile, {
-    critical: p0,
-    ownFloor: opts.minHeadroom !== undefined,
-  })
+  const cpuMargin = cpuMarginOf(jobKind, profile, opts.minHeadroom !== undefined)
   const tiered = { ...rest, minHeadroom, cpuMargin, gateDemand }
   // rank-only spread
   const pickAs = (prof: JobProfile) => (ns: readonly PlacementNode[]) =>

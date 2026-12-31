@@ -71,6 +71,13 @@ describe('a standard job leaves the CPU reserve free, and nothing more', () => {
     assert.equal(action(node(0.86, queued)), 'wait')
   })
 
+  it('a critical job never waits on a machine that takes a normal one', () => {
+    for (const job of ['coding-worker', 'generic', 'tsc', 'docker-build', 'warm-farm'])
+      for (let busy = 0; busy <= 1; busy += 0.01)
+        if (action(node(busy), job) === 'place')
+          assert.equal(action(node(busy), job, { priority: 'critical' }), 'place', `${job} ${busy}`)
+  })
+
   it('RAM, memory pressure and IO refuse on an idle CPU as before', () => {
     assert.equal(action(node(0), 'tsc'), 'place')
     assert.equal(action(node(0, { memAvailKb: (6 + 0.2 * 90) * GB }), 'tsc'), 'wait')
@@ -103,14 +110,13 @@ describe('a standard job leaves the CPU reserve free, and nothing more', () => {
 })
 
 describe('gate floors stay where they were', () => {
-  it('merge gate, pre-queue check, shard and critical job turn at the same busy share as before', () => {
+  it('merge gate, pre-queue check and shard turn at the same busy share as before', () => {
     const limits: [string, Opts, number, number][] = [
       ['merge-gate', {}, 0.72, 0.73],
       ['merge-gate', { minHeadroom: 0.05 }, 0.72, 0.73],
       ['worker-gate', {}, 0.72, 0.73],
       ['pre-enqueue-check', {}, 0.72, 0.73],
       ['preflight-review', {}, 0.6, 0.61],
-      ['coding-worker', { priority: 'critical' }, 0.78, 0.79],
     ]
     for (const [job, opts, last, first] of limits)
       assert.deepEqual(
