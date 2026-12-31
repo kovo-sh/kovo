@@ -79,7 +79,6 @@ import { runAuthorRevision } from './kovo-dispatch-kernel-review-session.mts'
 
 export {
   KERNEL_REVIEW_REJECT,
-  KERNEL_REVIEW_REJECT_EXCERPT_BYTES,
   buildKernelRevisionPrompt,
   reviewerRejection,
 } from './kovo-dispatch-repair-brief.mts'
@@ -343,7 +342,7 @@ function reviewChain(job, deps) {
       branch: job.branch,
       kernelFiles,
       fixesTrailers,
-      excerpt: first.rejection,
+      rejection: first.rejection,
       rejectNotes: changeRejectNotes(job.stream, say, reviewRejectsDir(env)),
       alsoFailed,
       attempt: used + 1,
