@@ -11,6 +11,7 @@
  */
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import { sessionEvidenceTagsOf, type SessionEvidenceTags } from '../../kernel/fact-graph/types.ts'
 import type { TenancyCanaryExchange } from '../../kernel/index.ts'
 import {
   assessTenantBoundaryRelation,
@@ -28,6 +29,7 @@ import type { RoundCredentialCustody } from './prove-round-credential-custody.ts
 import type { RoundState } from './prove-round-state.ts'
 import { slotCallOf } from './prove-role-arity.ts'
 import type { SecondaryFkSettlementPlan } from './prove-secondary-fk-settlement.ts'
+import { armIdentityInSession, custodyInSession } from './prove-session-gap.ts'
 import { bindOwnerCanary } from './support/owner-canary-binding.ts'
 import { type ProveCanaryMint } from './support/prove-exchange-custody-leaves.ts'
 
@@ -46,7 +48,8 @@ export const roundViewCredentialCounter = (kind: RoundCredentialCustody['kind'])
  * `unprojected`, sealing unattested) and its sealed broker arm identity ({@link recordedArmIdentityOf},
  * systemic-e448186a86: the live arm reads what its KIS capsule replays, never the pre-W1 legacy marker). Counts
  * {@link ROUND_VIEW_PROJECTED} once, and each custody kind the view stamps once (bounded per settlement); each hop's
- * custody plane is read once per view.
+ * custody plane is read once per view. A hop voided by its persona's session end names nobody and keeps its session tags,
+ * as in `roundFactExchanges`.
  */
 export function roundKernelView(
   evidence: ProveEvidenceBinding,
@@ -55,7 +58,8 @@ export function roundKernelView(
 ): (
   ex: RecordedProveExchange,
 ) => TenancyCanaryExchange &
-  HostUniverseStamp & { readonly armIdentity: Readonly<HostArmIdentity> } {
+  HostUniverseStamp &
+  SessionEvidenceTags & { readonly armIdentity: Readonly<HostArmIdentity> } {
   onCounter(ROUND_VIEW_PROJECTED)
   const stamped = new Set<RoundCredentialCustody['kind']>()
   const factLog = evidenceFactLog(evidence)
@@ -78,8 +82,12 @@ export function roundKernelView(
     return {
       ...toTenancyExchange(ex, custody),
       ...kernelOrderOf({ kind: 'run_axis', stamps }, ex.exchangeId),
-      wireAuthCustody: planeOf(ex.exchangeId),
-      armIdentity: recordedArmIdentityOf(factLog?.getExchange(ex.exchangeId)),
+      wireAuthCustody: custodyInSession(ex, planeOf(ex.exchangeId)),
+      armIdentity: armIdentityInSession(
+        ex,
+        recordedArmIdentityOf(factLog?.getExchange(ex.exchangeId)),
+      ),
+      ...sessionEvidenceTagsOf(ex),
     }
   }
 }

@@ -358,6 +358,9 @@ async function terminateDistro(ctx) {
 /** Start the distro of an older Kovo anew, without the drives of Windows. @param {RuntimeCtx} ctx */
 export const closeFolders = ctx => folders.closeFolders(ctx, terminateDistro)
 
+/** End the distro so that an older Kovo finds the drives of Windows in it. @param {RuntimeCtx} ctx @param {string} home */
+export const openFolders = (ctx, home) => folders.openFolders(ctx, home, terminateDistro)
+
 /**
  * Uninstall without --purge: remove what opens Kovo setup (the logon task, the Start-menu shortcut), then {@link stop}.
  * @param {RuntimeCtx} ctx @returns {Promise<{ kind: 'stopped' } | { kind: 'failed', reason: string }>}

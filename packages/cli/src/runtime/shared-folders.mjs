@@ -3,8 +3,9 @@
 
 /**
  * @typedef {{ kind: 'none' } | { kind: 'shared', folders: string[], programs: boolean }
- *   | { kind: 'unknown', reason: string }} SharedFolders
- *   `folders`: where the machine sees them; `programs`: whether what runs in it can start programs of this computer
+ *   | { kind: 'shares_next' } | { kind: 'unknown', reason: string }} SharedFolders
+ *   `folders`: where the machine sees them; `programs`: whether what runs in it can start programs of this computer;
+ *   `shares_next`: it sees nothing now, and is set to see the drives of Windows again from its next start (`kovo upgrade --back`)
  */
 
 /**
