@@ -255,8 +255,6 @@ export interface Tier2JudgedSummary {
   /** Every case the intake decided (stored leads and board leads). */
   readonly leads: number
   readonly judged: number
-  /** The pass settles sealed effects alone: no Tier 3 row or source-only abstain comes from it. */
-  readonly sourceEvidenced: 0
   /** Leads still arguing when the pass signal aborted (their late verdicts are never persisted). */
   readonly wallExhausted: number
   /** Leads the budget had no money left to judge. */
@@ -273,7 +271,6 @@ export interface Tier2JudgedSummary {
   readonly outcomes: Readonly<Record<string, number>>
   /** Every sealed effect that settled `abstain` before the wall, with its full detail (advisory telemetry). */
   readonly abstentions: readonly LeadAbstention[]
-  readonly sourceAbstentions: readonly []
   /** The stored leads excluded because the host sealed no live effect for them (a board post is only in `outcomes`). */
   readonly sourceOnly: readonly string[]
   /** Reviews opened, and the most open at once (never above `lanes`; a retry runs in its review's own lane). */
@@ -696,7 +693,6 @@ export async function runTier2JudgedPass(
   return {
     leads: settled.length,
     judged: countOf('judged'),
-    sourceEvidenced: 0,
     wallExhausted: unsettledBy('wall_exhausted'),
     notPaid: unsettledBy('not_paid'),
     faulted: countOf('faulted'),
@@ -704,7 +700,6 @@ export async function runTier2JudgedPass(
     faultedLeads: settled.flatMap(o => (o.kind === 'faulted' ? [o.fault] : [])),
     outcomes: Object.fromEntries(outcomes),
     abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
-    sourceAbstentions: [],
     sourceOnly: unwitnessedLeadsOf(pass, intake),
     argued,
     witnessesSettled,
