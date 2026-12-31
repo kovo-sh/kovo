@@ -256,9 +256,7 @@ export class LabIdp {
       }
       case 'token': {
         const asked = served.kind === 'auth0' ? auth0TokenRequest(req) : req
-        return asked === null
-          ? unreadJson()
-          : provider.handle({ ...asked, path: `${base}/token` })
+        return asked === null ? unreadJson() : provider.handle({ ...asked, path: `${base}/token` })
       }
       case 'revoke': {
         const asked = auth0TokenRequest(req)

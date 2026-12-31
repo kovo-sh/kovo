@@ -350,7 +350,10 @@ test('a browser that signs out at Auth0 is back at the app, and is asked again a
   await signIn(ADA)
   // The app's landing page still writes, and the app ends before the browser does.
   await context.unrouteAll({ behavior: 'wait' })
-  assert.deepEqual(app.signedIn, [ADA, MALLORY, ADA].map(({ email }) => `auth0 ${email}`))
+  assert.deepEqual(
+    app.signedIn,
+    [ADA, MALLORY, ADA].map(({ email }) => `auth0 ${email}`),
+  )
 })
 
 /** The host of the page in {@link signInWithRoutes}, and another one. */

@@ -251,17 +251,21 @@ export function auth0SignOut(
   // An empty parameter counts as none.
   const hint = (way === 'oidc' && asked.get('id_token_hint')) || null
   const hinted = hint === null ? null : clientOf(hint)
-  if (hint !== null && hinted === null) return refused('id_token_hint is no ID token of this tenant.')
+  if (hint !== null && hinted === null)
+    return refused('id_token_hint is no ID token of this tenant.')
   const named = asked.get('client_id') || hinted
   if (hinted !== null && hinted !== named)
     return refused('id_token_hint was given to another app than client_id.')
   const client = clients.find(c => c.clientId === named)
-  if (named !== null && client === undefined) return refused('The tenant has no app with this client_id.')
+  if (named !== null && client === undefined)
+    return refused('The tenant has no app with this client_id.')
   const listed = client?.logoutUris ?? []
   const wanted = asked.get(way === 'v2' ? 'returnTo' : 'post_logout_redirect_uri') || listed[0]
   if (wanted === undefined) return { kind: 'stays' }
   if (client === undefined)
-    return refused('Without client_id Auth0 looks in a list of the whole tenant, which the lab does not have.')
+    return refused(
+      'Without client_id Auth0 looks in a list of the whole tenant, which the lab does not have.',
+    )
   const to = listedAddress(wanted, listed, way)
   if (to === null)
     return refused('The address to return to is not in logoutUris of this app in .kovo/lab.json.')

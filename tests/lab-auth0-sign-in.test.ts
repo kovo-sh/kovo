@@ -448,7 +448,13 @@ test('an app of an Auth0 tenant signs in', async t => {
 
   await t.test('other addresses answer 404, and the log has no secret', () => {
     lab.log.length = 0
-    for (const path of ['/logout', '/samlp/logout', '/api/v2/users', '/oauth/device/code', '/token'])
+    for (const path of [
+      '/logout',
+      '/samlp/logout',
+      '/api/v2/users',
+      '/oauth/device/code',
+      '/token',
+    ])
       assert.equal(lab.send('GET', `${path}?token=s3cret-value`).status, 404, path)
     assert.equal(lab.log.length, 5)
     assert.equal(lab.log[0], 'Auth0 stand-in: GET /logout is not in the lab (404)')

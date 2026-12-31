@@ -136,5 +136,6 @@ path, without keys, codes or tokens.
 ## What Kovo checks at every boot
 
 Before the lab counts as ready, the tenant has to refuse forged tokens, a forged code, a wrong secret, an unknown client, a return address
-and an API that are not listed, and a foreign address after signing out, and one sign-in request has to end at Kovo's own page. Anything else fails the boot.
+and an API that are not listed, and a foreign address after signing out. One sign-in request has to end at Kovo's own page. Anything else
+fails the boot.
 `data.credentialChecks` lists the checks; those with forged values are in the log too.
