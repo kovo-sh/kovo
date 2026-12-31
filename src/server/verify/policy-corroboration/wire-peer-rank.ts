@@ -80,6 +80,20 @@ function carriesProbeCustody(refused: KisFact, probe: KisFact): boolean {
   })
 }
 
+/**
+ * `refused` carried every request header of `served`, one sender's same request, and the same anti-forgery token: a missing
+ * header or a stale token is answered `403` as well. Unrecorded headers attest nothing (fail closed).
+ */
+export function carriesSameHeaders(refused: KisFact, served: KisFact): boolean {
+  const [sent, wanted] = [comparableHeadersOf(refused), comparableHeadersOf(served)]
+  if (sent === null || wanted === null) return false
+  return [...wanted].every(([name, value]) => {
+    const own = sent.get(name)
+    if (own === value || value === '') return true
+    return own !== undefined && own !== '' && !ANTI_FORGERY_HEADER_NAMES.includes(name)
+  })
+}
+
 /** An authorization refusal of what `asked` requested: a `403` or a clean typed one. A `401` is a lapsed session. */
 export const isPolicyRefusalOf = (
   snapshot: KernelInputSnapshotV1,

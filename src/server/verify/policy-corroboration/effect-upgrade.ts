@@ -1,6 +1,6 @@
 import type { MintedCredentialReachWitness } from '../../core/ports/sealed-effect-witness.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
-import { authorityGainEffectOf, contestedGainOf } from './authority-gain.ts'
+import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
 import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { mintedReachEffectOf } from './minted-reach-effect.ts'
 import { rowStateUniverseOf, sameUniverse, stateUniverseOf } from './fork-universe-scope.ts'
@@ -51,6 +51,21 @@ export function withMintedCredentialReach(
 }
 
 /**
+ * A withdrawal says only that another principal lost a read, so every effect that shows more of the same write stands instead:
+ * a settled delta, an account it handed over, or what a credential it issued opened.
+ */
+const isOutranked = (
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+  probe: KisFact,
+  gain: AuthorityGain,
+): boolean =>
+  gain.change === 'read_withdrawn' &&
+  (settled.kind === 'obtained' ||
+    credentialTakeoverEffectOf(snapshot, probe) !== null ||
+    mintedReachEffectOf(snapshot, probe) !== null)
+
+/**
  * Attribute an authority gain to a served-only write or refine a same-fork state delta. A minted reach settled beside a
  * sensor's no-op is never refined, but a flip another write may explain pollutes it as it does a bare answer.
  */
@@ -80,7 +95,7 @@ export function withAuthorityGain(
 
   const input = { snapshot, probe, record }
   const gain = isReach ? null : authorityGainEffectOf(input)
-  if (gain !== null) {
+  if (gain !== null && !isOutranked(snapshot, settled, probe, gain)) {
     const effect = { ...gain, probeExchangeId: gain.causeExchangeId }
     return { settled: { kind: 'obtained', effect, bearing: settled.bearing }, contested: null }
   }

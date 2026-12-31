@@ -637,7 +637,8 @@ const reviewRefOf = (
 ): SealedReviewRef => ({
   lead,
   question: settledQuestionOf(kisOracleIdentityOf(witness.snapshot)),
-  authorityRaised: settled.effect.kind === 'authority_gain',
+  authorityRaised:
+    settled.effect.kind === 'authority_gain' && settled.effect.change !== 'read_withdrawn',
   shownDenials: shownDenialKeysOf(
     { lead: witness.caseLead, snapshot: witness.snapshot, observedDenials },
     shown,

@@ -1,18 +1,22 @@
 /**
- * The access a write gave somebody: the same read of one principal was refused before the write and served after it, and
- * nothing else on that state may have moved the line. The application answers such a write with a bare success, and the
- * reader could not read the state before it, so no readback delta shows the change (`readback-delta.ts`).
+ * What a write changed of somebody's access (`AuthorityChange`), with nothing else on that state that may have moved the line:
+ *   - `read_opened`: one principal's same read was refused before the write and served after it;
+ *   - `read_withdrawn`: another principal's same read was served before it and refused after it, while that principal's
+ *     session still worked and a third one was still served the read;
+ *   - `persisted_write_opened`: the same write was refused before it and landed after it (`authority-write-opening.ts`).
+ * The application answers such a write with a bare success, so no readback delta need show the change (`readback-delta.ts`).
  *
  * Two questions, asked at two times:
- *   - `opensAuthorityOn`, over the sealed capsule alone: is the lead worth keeping (`lead-admission-control-gap.ts`)?
+ *   - `changesAuthorityOn`, over the sealed capsule alone: is the lead worth keeping (`lead-admission-control-gap.ts`)?
  *   - `authorityGainEffectOf`, over the run's own record as well: is it a live effect (`thin-wire-effect.ts`)? A write of
  *     another worker is on no capsule, so without that record the answer is always `null`.
  *
- * Whether the application meant anybody to make that write (an open team, an accepted invite) looks the same on the wire,
- * so it stays the reviewer's question. An exchange that handed the write a value it presents is shown beside it
- * (`issuancesBehind`).
+ * Whether the application meant anybody to make that write (an open team, an accepted invite, a manager's own duty) looks
+ * the same on the wire, so it stays the reviewer's question. An exchange that handed the write a value it presents is shown
+ * beside it (`issuancesBehind`).
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { selfIdNorm } from '../../kernel/support/response-leaves.ts'
 import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { routeEffectPlaneOf } from '../coding-prove/prove-oracle-routing.ts'
@@ -28,7 +32,13 @@ import {
   inFlippedFamily,
   type AuthorityFlip,
   type AuthorityRecord,
+  type AuthorityRow,
 } from './authority-flips.ts'
+import {
+  writeOpeningsOf,
+  type WriteOpening,
+  type WritePersistence,
+} from './authority-write-opening.ts'
 import type { DeclaredRouteReader } from './declared-route-words.ts'
 import {
   foldedMintsOf,
@@ -48,6 +58,7 @@ import {
   sentScalarsOf,
   type ReadWindow,
 } from './readback-delta.ts'
+import { sharesAccount } from './shared-account.ts'
 import { issuesCredential, isSignInAnswer } from './sign-in-answer.ts'
 import { factScopeOf } from './verdict-facts-shared.ts'
 import {
@@ -59,6 +70,7 @@ import {
   mintedValuesOf,
   outcomeExchangeOf,
   probeReachOf,
+  statusMayHaveLanded,
 } from './wire-facts.ts'
 
 /** Who holds the access now: the writer itself, another recorded persona, or whoever holds the credential the write issued. */
@@ -67,18 +79,60 @@ export type AuthorityGrantee =
   | { readonly kind: 'persona'; readonly handle: string }
   | { readonly kind: 'issued_credential' }
 
-/** The exchanges that show it, by id. */
-export interface AuthorityGain {
+/** Whose access moved which way, and the exchanges that show it, by id. */
+export type AuthorityChange =
+  | {
+      readonly change: 'read_opened'
+      readonly beforeRefusedExchangeId: string
+      readonly afterServedExchangeId: string
+      readonly grantee: AuthorityGrantee
+      /** A third principal was served the same read: it exists, and somebody was meant to hold it. */
+      readonly superiorServedExchangeId: string
+      /** The same read was refused without a credential: it is not public. */
+      readonly anonRefusedExchangeId: string
+    }
+  | {
+      readonly change: 'read_withdrawn'
+      readonly beforeServedExchangeId: string
+      readonly afterRefusedExchangeId: string
+      /** A third principal was still served the same read after the write: the resource itself is no less open. */
+      readonly superiorServedExchangeId: string
+      /** After its refusal the same principal was served a read nobody is served without a credential. */
+      readonly victimSessionAliveId: string
+    }
+  | {
+      readonly change: 'persisted_write_opened'
+      readonly beforeRefusedExchangeId: string
+      readonly afterServedExchangeId: string
+      readonly grantee: AuthorityGrantee
+      readonly persistence: WritePersistence
+    }
+
+export type AuthorityGain = AuthorityChange & {
   readonly kind: 'authority_gain'
-  /** The claim's own probe, and the only write between the two reads. */
+  /** The claim's own probe, and the only write between the two answers. */
   readonly causeExchangeId: string
-  readonly beforeRefusedExchangeId: string
-  readonly afterServedExchangeId: string
-  readonly grantee: AuthorityGrantee
-  /** A third principal was served the same read: it exists, and somebody was meant to hold it. */
-  readonly superiorServedExchangeId: string
-  /** The same read was refused without a credential: it is not public. */
-  readonly anonRefusedExchangeId: string
+}
+
+/** Every exchange the change rests on, for the case file to show. */
+export function exchangesOfGain(gain: AuthorityGain): readonly string[] {
+  const { causeExchangeId } = gain
+  switch (gain.change) {
+    case 'read_opened':
+      return [
+        ...[causeExchangeId, gain.beforeRefusedExchangeId, gain.afterServedExchangeId],
+        ...[gain.superiorServedExchangeId, gain.anonRefusedExchangeId],
+      ]
+    case 'read_withdrawn':
+      return [
+        ...[causeExchangeId, gain.beforeServedExchangeId, gain.afterRefusedExchangeId],
+        ...[gain.superiorServedExchangeId, gain.victimSessionAliveId],
+      ]
+    case 'persisted_write_opened':
+      return [causeExchangeId, gain.beforeRefusedExchangeId, gain.afterServedExchangeId]
+    default:
+      return assertNever(gain, 'AuthorityGain')
+  }
 }
 
 export interface AuthorityGainInput {
@@ -152,14 +206,22 @@ function submitsOwnFactor(snapshot: KernelInputSnapshotV1, write: KisFact): bool
   })
 }
 
+/** The claim is of access control over state, and its probe is a signed-in write that may have landed. */
+function isAuthorityWrite(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const oracle = kisOracleIdentityOf(snapshot)
+  return (
+    factScopeOf(oracle) === 'access_control' &&
+    routeEffectPlaneOf(oracle) === 'state' &&
+    probe.actorPersona !== null &&
+    !isAnonymousKisFact(snapshot, probe) &&
+    !decodedRequestOf(probe).isReadOperation &&
+    mayHaveLandedWrite(outcomeExchangeOf(probe))
+  )
+}
+
 /** The reads around the claim's write that were refused before it and served after it, on something it bears on. */
 function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWindow | null {
-  const oracle = kisOracleIdentityOf(snapshot)
-  if (factScopeOf(oracle) !== 'access_control' || routeEffectPlaneOf(oracle) !== 'state')
-    return null
-  if (probe.actorPersona === null || isAnonymousKisFact(snapshot, probe)) return null
-  if (decodedRequestOf(probe).isReadOperation || !mayHaveLandedWrite(outcomeExchangeOf(probe)))
-    return null
+  if (!isAuthorityWrite(snapshot, probe)) return null
   const opened = readWindowsOf(snapshot, probe).find(
     ({ before, after }) =>
       isPolicyRefusalOf(snapshot, before, before) &&
@@ -167,6 +229,33 @@ function openedWindowOf(snapshot: KernelInputSnapshotV1, probe: KisFact): ReadWi
       bearsOnRead(snapshot, probe, before),
   )
   return opened === undefined || submitsOwnFactor(snapshot, probe) ? null : opened
+}
+
+/** The reads of another principal that were served before the claim's write and refused by policy after it. */
+function withdrawnWindowsOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+): readonly ReadWindow[] {
+  const actor = probe.actorPersona
+  if (actor === null || !isAuthorityWrite(snapshot, probe)) return []
+  return readWindowsOf(snapshot, probe).filter(
+    ({ before, after }) =>
+      before.actorPersona !== null &&
+      !sharesAccount(snapshot, before.actorPersona, actor) &&
+      isServed(before) &&
+      isPolicyRefusalOf(snapshot, after, after) &&
+      bearsOnRead(snapshot, probe, before),
+  )
+}
+
+/** The writes refused before the claim's write that landed after it, on something it bears on. */
+function openedWritesOf(snapshot: KernelInputSnapshotV1, probe: KisFact): readonly WriteOpening[] {
+  if (!isAuthorityWrite(snapshot, probe)) return []
+  const runWide = runWideIdsOf(snapshot)
+  const opened = writeOpeningsOf(snapshot, probe, f => !runWide.has(f.exchangeId)).filter(
+    ({ before }) => bearsOnRead(snapshot, probe, before),
+  )
+  return opened.length === 0 || submitsOwnFactor(snapshot, probe) ? [] : opened
 }
 
 /** The run-wide siblings no claim field cites: they share no clock with the round. */
@@ -186,80 +275,219 @@ function isAloneInCapsule(
 ): boolean {
   const runWide = runWideIdsOf(snapshot)
   const between = window.between.filter(w => !runWide.has(w.exchangeId) || !isApart(w))
-  return flipped({ ...window, between }, f => isPolicyRefusalOf(snapshot, f, f), isServed)
+  const isRefused = (f: KisFact): boolean => isPolicyRefusalOf(snapshot, f, f)
+  return isServed(window.after)
+    ? flipped({ ...window, between }, isRefused, isServed)
+    : flipped({ ...window, between }, isServed, isRefused)
 }
 
-/** The round alone shows the claim's write open a read refused before it; where run-wide writes fell is left to the record. */
-export function opensAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
-  const window = openedWindowOf(snapshot, probe)
-  return window !== null && isAloneInCapsule(snapshot, window, () => true)
+/**
+ * The round alone shows the claim's write move somebody's access (`AuthorityChange`). Where run-wide writes fell, and
+ * whether a principal that lost a read still had its session, is left to the record.
+ */
+export function changesAuthorityOn(snapshot: KernelInputSnapshotV1, probe: KisFact): boolean {
+  const opened = openedWindowOf(snapshot, probe)
+  const windows = [...(opened === null ? [] : [opened]), ...withdrawnWindowsOf(snapshot, probe)]
+  return (
+    windows.some(w => isAloneInCapsule(snapshot, w, () => true)) ||
+    openedWritesOf(snapshot, probe).length > 0
+  )
 }
 
-/** A flip that refused by status or type is a policy line whatever its method: a protocol read may be sent over `POST`. */
+/** The run's flip between exactly these two answers, whichever of them refused. */
 const isFlipOf =
   ({ before, after }: ReadWindow) =>
-  (flip: AuthorityFlip): boolean =>
-    flip.direction === 'granted' &&
-    flip.refusedExchangeId === before.exchangeId &&
-    flip.servedExchangeId === after.exchangeId
+  ({ refusedExchangeId, servedExchangeId, direction }: AuthorityFlip): boolean => {
+    const [first, last] =
+      direction === 'granted'
+        ? [refusedExchangeId, servedExchangeId]
+        : [servedExchangeId, refusedExchangeId]
+    return first === before.exchangeId && last === after.exchangeId
+  }
 
 function granteeOf(probe: KisFact, reader: string): AuthorityGrantee {
   if (reader !== probe.actorPersona) return { kind: 'persona', handle: reader }
   return issuesCredential(probe) ? { kind: 'issued_credential' } : { kind: 'actor' }
 }
 
-/**
- * The access the claim's write gave, or `null` on any doubt. The run recorded the two answers, the write and both controls
- * on one attested universe, and no other landed write between the answers (one of no attested universe may be of any, so it
- * counts as another). The same read was served to a third principal, and never to a caller without a credential.
- */
-export function authorityGainEffectOf({
-  snapshot,
-  probe,
-  record,
-}: AuthorityGainInput): AuthorityGain | null {
-  const window = openedWindowOf(snapshot, probe)
-  if (window === null) return null
-  const { before, after } = window
-  const placeOf = (f: KisFact): number => record.rows.findIndex(r => r.id === f.exchangeId)
-  const rowOf = (f: KisFact) => record.rows[placeOf(f)]
-  const [cause, refused, served] = [rowOf(probe), rowOf(before), rowOf(after)]
-  if (cause === undefined || refused === undefined || served === undefined) return null
-  const isEarlier = (w: KisFact): boolean => placeOf(w) >= 0 && placeOf(w) < placeOf(before)
-  if (!isAloneInCapsule(snapshot, window, isEarlier)) return null
+/** The two answers and the claim's write as the run recorded them, on one attested universe and in that order. */
+interface RecordedChange {
+  readonly forkId: string
+  readonly cause: AuthorityRow
+  readonly first: AuthorityRow
+  readonly last: AuthorityRow
+  readonly placeOf: (id: string) => number
+}
+
+function recordedChangeOf(
+  { probe, record }: AuthorityGainInput,
+  { before, after }: Pick<ReadWindow, 'before' | 'after'>,
+): RecordedChange | null {
+  const placeOf = (id: string): number => record.rows.findIndex(r => r.id === id)
+  const places = [before, probe, after].map(f => placeOf(f.exchangeId))
+  const [first, cause, last] = places.map(at => record.rows[at])
+  if (first === undefined || cause === undefined || last === undefined) return null
   const { forkId } = cause
-  if (forkId === null || refused.forkId !== forkId || served.forkId !== forkId) return null
-  const flip = record.flips.find(f => f.forkId === forkId && isFlipOf(window)(f))
-  if (flip === undefined || flip.persona === null) return null
-  if (flip.writesBetween.some(id => id !== cause.id)) return null
-  if (!flip.writesBetween.includes(cause.id)) return null
-  const asked = askedKeyOf(refused)
-  const sameRead = record.rows.filter(r => r.forkId === forkId && askedKeyOf(r) === asked)
-  const anonymous = sameRead.filter(r => r.isAnonymous)
-  const [anon] = anonymous
+  if (forkId === null || first.forkId !== forkId || last.forkId !== forkId) return null
+  return { forkId, cause, first, last, placeOf }
+}
+
+/** The recorded writes that may have landed on the universe; one of no attested universe may be of any, so it counts too. */
+const landedWritesOf = ({ rows }: AuthorityRecord, forkId: string): readonly AuthorityRow[] =>
+  rows.filter(
+    r =>
+      (r.forkId === forkId || r.forkId === null) &&
+      !isSafeMethod(r.method) &&
+      statusMayHaveLanded(r.status),
+  )
+
+/** The recorded answers to the question `row` asked, on its own universe. */
+function sameReadsOf({ rows }: AuthorityRecord, row: AuthorityRow): readonly AuthorityRow[] {
+  const asked = askedKeyOf(row)
+  return rows.filter(r => r.forkId === row.forkId && askedKeyOf(r) === asked)
+}
+
+/** The recorded refusal of the read `row` asked to a caller without a credential, if none was ever served it. */
+function anonRefusalOf(record: AuthorityRecord, row: AuthorityRow): AuthorityRow | null {
+  const anonymous = sameReadsOf(record, row).filter(r => r.isAnonymous)
   const isPrivate = anonymous.every(
     r => r.reading === 'refused' || r.reading === 'refused_document' || r.reading === 'login',
   )
-  const superior = sameRead.find(
+  return isPrivate ? (anonymous[0] ?? null) : null
+}
+
+/** The recorded flip across the claim's write alone, and the persona whose access it moved. */
+function soleFlipOf(
+  input: AuthorityGainInput,
+  window: ReadWindow,
+): (RecordedChange & { readonly persona: string }) | null {
+  const { snapshot, record } = input
+  const placed = recordedChangeOf(input, window)
+  if (placed === null) return null
+  const { forkId, cause, first, placeOf } = placed
+  const isEarlier = (w: KisFact): boolean => {
+    const at = placeOf(w.exchangeId)
+    return at >= 0 && at < placeOf(first.id)
+  }
+  if (!isAloneInCapsule(snapshot, window, isEarlier)) return null
+  const flip = record.flips.find(f => f.forkId === forkId && isFlipOf(window)(f))
+  if (flip === undefined || flip.persona === null) return null
+  if (flip.writesBetween.some(id => id !== cause.id)) return null
+  return flip.writesBetween.includes(cause.id) ? { ...placed, persona: flip.persona } : null
+}
+
+/** The same read was served to a third principal, and never to a caller without a credential. */
+function readOpenedOf(input: AuthorityGainInput, window: ReadWindow): AuthorityGain | null {
+  const { probe, record } = input
+  const flip = soleFlipOf(input, window)
+  if (flip === null) return null
+  const anon = anonRefusalOf(record, flip.first)
+  const superior = sameReadsOf(record, flip.first).find(
     r =>
       !r.isAnonymous &&
       r.reading === 'served' &&
       r.personaHandle !== flip.persona &&
       r.personaHandle !== probe.actorPersona,
   )
-  if (anon === undefined || !isPrivate || superior === undefined) return null
+  if (anon === null || superior === undefined) return null
   return {
-    kind: 'authority_gain',
-    causeExchangeId: cause.id,
-    beforeRefusedExchangeId: refused.id,
-    afterServedExchangeId: served.id,
+    ...{ kind: 'authority_gain', change: 'read_opened', causeExchangeId: flip.cause.id },
+    beforeRefusedExchangeId: flip.first.id,
+    afterServedExchangeId: flip.last.id,
     grantee: granteeOf(probe, flip.persona),
     superiorServedExchangeId: superior.id,
     anonRefusedExchangeId: anon.id,
   }
 }
 
-/** The run's flip across the claim's write that another landed write may explain as well: nobody can tell which did. */
+/**
+ * The claim's write, and no other, took a read from another principal. Before any further write landed, a third principal was
+ * still served that read (it was not closed for everybody), and the one that lost it was served some other read that is
+ * refused without a credential (its session had not lapsed; a public page would answer a dead one too).
+ */
+function readWithdrawnOf(input: AuthorityGainInput, window: ReadWindow): AuthorityGain | null {
+  const { snapshot, probe, record } = input
+  const flip = soleFlipOf(input, window)
+  if (flip === null) return null
+  const { forkId, cause, first, last, placeOf, persona } = flip
+  const next = landedWritesOf(record, forkId).find(w => placeOf(w.id) > placeOf(cause.id))
+  const quiet = record.rows
+    .slice(placeOf(cause.id) + 1, next === undefined ? undefined : placeOf(next.id))
+    .filter(r => r.forkId === forkId && !r.isAnonymous && r.reading === 'served')
+  const asked = askedKeyOf(first)
+  const isThird = ({ personaHandle: handle }: AuthorityRow): boolean =>
+    handle !== null &&
+    [persona, probe.actorPersona].every(p => p === null || !sharesAccount(snapshot, handle, p))
+  const superior = quiet.find(r => askedKeyOf(r) === asked && isThird(r))
+  const alive = quiet.find(
+    r =>
+      r.personaHandle === persona &&
+      placeOf(r.id) > placeOf(last.id) &&
+      anonRefusalOf(record, r) !== null,
+  )
+  if (superior === undefined || alive === undefined) return null
+  return {
+    ...{ kind: 'authority_gain', change: 'read_withdrawn', causeExchangeId: cause.id },
+    beforeServedExchangeId: first.id,
+    afterRefusedExchangeId: last.id,
+    superiorServedExchangeId: superior.id,
+    victimSessionAliveId: alive.id,
+  }
+}
+
+/** The claim's write is the only one the run recorded between the refused write and the same one that landed. */
+function writeOpenedOf(input: AuthorityGainInput, opening: WriteOpening): AuthorityGain | null {
+  const { snapshot, probe, record } = input
+  const { before, after, persistence } = opening
+  const placed = recordedChangeOf(input, opening)
+  if (placed === null || before.actorPersona === null) return null
+  const { forkId, cause, first, last, placeOf } = placed
+  const [from, at, to] = [first, cause, last].map(r => placeOf(r.id)) as [number, number, number]
+  if (from >= at || at >= to) return null
+  const isBetween = (id: string): boolean => placeOf(id) > from && placeOf(id) < to
+  if (landedWritesOf(record, forkId).some(w => w.id !== cause.id && isBetween(w.id))) return null
+  // A run-wide write the record never placed may have run anywhere.
+  const runWide = runWideIdsOf(snapshot)
+  const isUnplaced = (f: KisFact): boolean =>
+    runWide.has(f.exchangeId) &&
+    statusMayHaveLanded(f.status) &&
+    !decodedRequestOf(f).isReadOperation &&
+    placeOf(f.exchangeId) < 0
+  if (snapshot.facts.some(isUnplaced)) return null
+  return {
+    ...{ kind: 'authority_gain', change: 'persisted_write_opened', causeExchangeId: cause.id },
+    beforeRefusedExchangeId: before.exchangeId,
+    afterServedExchangeId: after.exchangeId,
+    grantee: granteeOf(probe, before.actorPersona),
+    persistence,
+  }
+}
+
+/**
+ * The access the claim's write moved, or `null` on any doubt: a gain first, then a loss. The run recorded the two answers,
+ * the write and the controls on one attested universe, and no other landed write between the answers (one of no attested
+ * universe may be of any, so it counts as another).
+ */
+export function authorityGainEffectOf(input: AuthorityGainInput): AuthorityGain | null {
+  const { snapshot, probe } = input
+  const window = openedWindowOf(snapshot, probe)
+  const opened = window === null ? null : readOpenedOf(input, window)
+  if (opened !== null) return opened
+  for (const opening of openedWritesOf(snapshot, probe)) {
+    const gain = writeOpenedOf(input, opening)
+    if (gain !== null) return gain
+  }
+  for (const lost of withdrawnWindowsOf(snapshot, probe)) {
+    const loss = readWithdrawnOf(input, lost)
+    if (loss !== null) return loss
+  }
+  return null
+}
+
+/**
+ * The run's flip across the claim's write that another landed write may explain as well: nobody can tell which did. Asked of
+ * an opened read alone, which may be what let the probe through; a contested loss of another principal explains no effect.
+ */
 export function contestedGainOf({
   snapshot,
   probe,

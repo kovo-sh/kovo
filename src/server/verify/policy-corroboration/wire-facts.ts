@@ -60,6 +60,7 @@ export {
 export {
   isTypedRefusalOfProbe,
   isPolicyRefusalOf,
+  carriesSameHeaders,
   dominatesOnWire,
   isRestrictedOnWire,
   rankingReadsOf,

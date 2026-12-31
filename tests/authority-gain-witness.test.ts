@@ -252,7 +252,7 @@ describe('1. a member that adds itself to a team', () => {
     assert.ok(intake.kind === 'review', JSON.stringify(intake))
     assert.deepEqual(intake.case.effect, {
       kind: 'authority_gain',
-      ...{ causeExchangeId: 'w', probeExchangeId: 'w' },
+      ...{ change: 'read_opened', causeExchangeId: 'w', probeExchangeId: 'w' },
       ...{ beforeRefusedExchangeId: 'before', afterServedExchangeId: 'after' },
       grantee: { kind: 'actor' },
       ...{ superiorServedExchangeId: 'superior', anonRefusedExchangeId: 'anon' },
@@ -282,6 +282,7 @@ describe('1. a member that adds itself to a team', () => {
     const wire = await wireOf([SUPERIOR, ANON, guest(REFUSED), add, guest(SERVED)])
     const { wire: settled } = settleWitnessEffect(capsuleOf(wire), WIRE_ONLY, runOf(wire))
     assert.ok(settled.kind === 'live_effect' && settled.effect.kind === 'authority_gain')
+    assert.ok(settled.effect.change === 'read_opened')
     assert.deepEqual(settled.effect.grantee, { kind: 'persona', handle: 'guest' })
   })
 
