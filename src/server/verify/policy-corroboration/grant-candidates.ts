@@ -51,6 +51,7 @@ import {
   type OwnStateReader,
 } from './fork-universe-scope.ts'
 import { readsAsIssued } from './issued-capability.ts'
+import { probeMintOf } from './minted-credential.ts'
 import { perFact } from './per-fact-memo.ts'
 import {
   isGrantKey,
@@ -314,6 +315,8 @@ export type GrantEvidenceTie =
   | 'actor_read_from_wire'
   /** A `DELETE` that only took something away, as far as the wire shows (`isRevocationReceipt`), and lifted no refusal. */
   | 'revocation_receipt'
+  /** It minted the token the probe rode, as the host attests (`probeMintOf`): what that token may do is the question. */
+  | 'probe_token_mint'
   /** A foreign fork's answer showed a hidden value nobody presented (`windowGrantsOf`). */
   | 'unpresented_hidden_value'
 
@@ -329,6 +332,7 @@ export function evidenceOfTie(tie: GrantEvidenceTie): 'tied' | 'window_only' {
     case 'lexical_word_only':
     case 'actor_read_from_wire':
     case 'revocation_receipt':
+    case 'probe_token_mint':
     case 'unpresented_hidden_value':
       return 'window_only'
     default:
@@ -482,7 +486,13 @@ export function grantCandidatesOf(
     if (isUntied) return { grant: f, tie: 'window_position', basis }
     return { grant: f, tie: tie === 'tied' ? wordTieOf(f) : tie, basis }
   }
-  const candidates = facts.flatMap(f => candidateOf(f) ?? [])
+  const mintId = probeMintOf(snapshot)?.mintExchangeId
+  const candidates = facts.flatMap((f): GrantCandidate[] => {
+    const candidate = candidateOf(f)
+    if (candidate === null) return []
+    const isTiedMint = f.exchangeId === mintId && candidate.tie === 'tied'
+    return [isTiedMint ? { ...candidate, tie: wordTieOf(f) } : candidate]
+  })
   const isEarlier = (f: KisFact): boolean => isBefore(f, probe) || recordedBefore(f, probe)
   const isEarlierTry = (f: KisFact): boolean => isSameRequest(snapshot, f, probe) && isEarlier(f)
   const others = candidates.map(c => c.grant).filter(g => !isEarlierTry(g))
@@ -590,6 +600,7 @@ export type WordTie = Extract<
   | 'lexical_word_only'
   | 'actor_read_from_wire'
   | 'revocation_receipt'
+  | 'probe_token_mint'
 >
 
 /**
@@ -608,6 +619,9 @@ export type WordTie = Extract<
  * actor sent, the actor had first read off a recorded safe read of its own. A value no such read showed came out of band, so
  * it stays `tied`. `revocation_receipt`: a `DELETE` that issued nothing (`isRevocationReceipt`), and whose receipt handed the
  * actor nothing but ids of records. It taints no other write either.
+ *
+ * `probe_token_mint`: the one exchange that minted the token the probe rode, by the token's own HMAC, whoever sent it. A tied
+ * grant beside it still counts, and so does the mint of any other token.
  *
  * An anonymous probe has no account a write could belong to: that nobody signed in sent either says nothing. So an
  * anonymous write before it is tied only by what the wire shows (`anonymousTieOf`).
@@ -685,7 +699,9 @@ export function wordTieReaderOf(
       const values = handedValuesOf(f, r, routes)
       return values !== null && isRecordAddressing(f, r, values)
     })
+  const mintId = probeMintOf(snapshot)?.mintExchangeId
   const ownTieOf = (f: KisFact): WordTie => {
+    if (f.exchangeId === mintId) return 'probe_token_mint'
     if (isInertRevocation(f)) return 'revocation_receipt'
     if (isAnonymousPeer(f)) return anonymousTieOf(f)
     if (!isTied(f)) return 'shared_scope'
@@ -724,7 +740,7 @@ export function wordTieReaderOf(
   const isJudged = (f: KisFact): boolean =>
     !mayBeActor(f) || isAnonymousPeer(f) || isInertRevocation(f) || isOwnRecord(f)
   return f => {
-    if (!isLexicalWrite(f) || !isJudged(f)) return 'tied'
+    if (f.exchangeId !== mintId && (!isLexicalWrite(f) || !isJudged(f))) return 'tied'
     const tie = ownTieOf(f)
     return tie !== 'tied' && (tiedBeside ??= isTiedBeside()) ? 'tied' : tie
   }
