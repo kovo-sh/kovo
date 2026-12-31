@@ -15,7 +15,7 @@ import { type InfraFault, infraFaultLine, type MergeOutcome } from './merge-infr
 import type { TrainKernelReview } from './merge-train-kernel-review.mts'
 import { hostHoldFacts } from './merge-train-hold-sweep.mts'
 import { type NotedLanding, beginLanding } from './merge-train-noted-landing.mts'
-import { markLandedIn } from './merge-train-settlement.mts'
+import { markLandedIn, settleFailedNow } from './merge-train-settlement.mts'
 
 /**
  * What factory `F` returns. Not `ReturnType`: check-merge-lock-no-child-wait.mts follows calls through these members in a
@@ -124,6 +124,8 @@ export interface RunState {
   /** Summary rows follow input order, not landing order; a top-up pushes into it. */
   readonly order: string[]
   readonly results: Map<string, RunRow>
+  /** Members whose ticket `settleFailed` settled already: the summary marks their rows for the end of the batch. */
+  readonly settledFailed: Set<string>
 }
 export type RunSummary = Made<Made<typeof createRunState>['summary']>
 
@@ -153,6 +155,7 @@ export function createRunState(d: {
     candidates: [],
     order: branchNames, // summary rows follow input order, not landing order
     results: new Map(),
+    settledFailed: new Set(),
   }
   // `logPath` (gate log of a failed row) lets kovo-dispatch --auto-repair summarize + classify the bounce;
   // `mainRed` (MAIN_RED_UNKNOWN) is the structured red-main fact of a non-red status (never read from `note`).
@@ -252,6 +255,25 @@ export function createRunState(d: {
     if (why !== null)
       say(`LANDING_NOTE_KEPT err=${JSON.stringify(why)} (ends with their next settle)`)
   }
+  /**
+   * `name`'s GATE_FAILED row is final while the rest of the batch still gates: settle its ticket now, so its repair need
+   * not wait for the end of the run. That end settles it when this does not (no claim of this run, or a failed write).
+   */
+  const settleFailed = (name: string): void => {
+    const row = state.results.get(name)
+    if (liveness.kind !== 'claims' || opts.dryRun || row?.status !== 'GATE_FAILED') return
+    try {
+      const mainSha = revParse(repo, opts.base)
+      if (!settleFailedNow(row, { file: liveness.file, mainSha })) return
+      state.settledFailed.add(name)
+      say(`QUEUE_SETTLED_FAILED branch=${name} sha=${row.sha} (its batch still runs)`)
+    } catch (err) {
+      const why = JSON.stringify((err as Error)?.message ?? String(err))
+      say(`QUEUE_SETTLE_DEFERRED branch=${name} sha=${row.sha} err=${why}`)
+    }
+  }
+  const settledMark = (n: string) =>
+    state.settledFailed.has(n) ? { settledFailed: true as const } : {}
   const unresolved = (n: string) => ({
     branch: n,
     status: 'UNRESOLVED',
@@ -266,7 +288,10 @@ export function createRunState(d: {
     gateCalls: state.gateCalls,
     landings: state.landings,
     elapsedMs: now() - t0,
-    results: state.order.map(n => state.results.get(n) || unresolved(n)),
+    results: state.order.map(n => ({
+      ...(state.results.get(n) || unresolved(n)),
+      ...settledMark(n),
+    })),
     merged: state.order.filter(n =>
       ['MERGED', 'WOULD_MERGE'].includes(state.results.get(n)?.status ?? ''),
     ),
@@ -291,5 +316,15 @@ export function createRunState(d: {
     ).ok
     return state.base
   }
-  return { state, set, fault, beginPublish, settleLanded, endPublish, summary, landedBase }
+  return {
+    state,
+    set,
+    fault,
+    beginPublish,
+    settleLanded,
+    settleFailed,
+    endPublish,
+    summary,
+    landedBase,
+  }
 }

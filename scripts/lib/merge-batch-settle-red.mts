@@ -73,6 +73,8 @@ export function createSettleRed(d: {
   readonly say: (line: string) => void
   readonly set: SetRow
   readonly fault: FaultRow
+  /** Settle the ticket of a member's final GATE_FAILED row now (merge-batch-run-state.mts). Never throws. */
+  readonly settleFailed: (name: string) => void
   readonly mainRed: Made<typeof createMainRedClassifier>
   readonly flaky: Made<typeof createFlakyTracker>
   readonly ledger: Made<typeof createBatchDecisionLedger>
@@ -100,6 +102,7 @@ export function createSettleRed(d: {
     say,
     set,
     fault,
+    settleFailed,
     mainRed,
     flaky,
     ledger,
@@ -250,7 +253,7 @@ export function createSettleRed(d: {
     for (const b of landed) set(b.name, 'NOOP', b.sha, `already in ${opts.base}`)
     return group.filter(b => !landed.includes(b))
   }
-  /** The red short run of `culprit`: GATE_FAILED at once when the red is its own, else why its whole gate decides. */
+  /** The red short run of `culprit`: GATE_FAILED at once, its ticket too, when the red is its own, else why its whole gate decides. */
   async function settleShortRed(
     culprit: Member,
     files: readonly string[],
@@ -274,8 +277,10 @@ export function createSettleRed(d: {
     if (others.length) appendFileSync(logPath, ['', head, ...others, ''].join('\n'))
     const baseRed = [...new Set([...batch.baseRed, ...red.tests])]
     const note = gateFailedNote(host, logPath)
-    for (const b of settleLanded([culprit]))
+    for (const b of settleLanded([culprit])) {
       set(b.name, 'GATE_FAILED', b.sha, note, logPath, null, baseRed)
+      settleFailed(b.name)
+    }
     return 'failed_alone'
   }
   /** SMART-TRIAGE of a red group: culprits out, the rest re-gates together; `fallback` when it names none. */

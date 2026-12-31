@@ -51,6 +51,8 @@ export interface BatchResultRow {
   readonly baseRedTests?: unknown
   readonly outcome?: unknown
   readonly fault?: unknown
+  /** The run settled this ticket failed already (`settleFailedNow`): the end of the batch settles only a landing. */
+  readonly settledFailed?: true
 }
 type VerdictRow = Omit<BatchResultRow, 'branch' | 'status'> & { readonly status: MergeStatus }
 interface ClaimedHead {
@@ -60,6 +62,11 @@ interface ClaimedHead {
 
 const CLAIMED: readonly string[] = ['in_flight'] // settle CAS `from`: a consumer's claim (dequeueReadyBatch) ...
 const LIVE: readonly string[] = ['queued', 'in_flight'] // ... or any live ticket (a pushed landing, the stall sweeper)
+/** What a head proven to be in main is settled landed from. Of the `failed` tickets only a GATE_FAILED one is (`settle`):
+ *  a landing that was reverted is in main's history too, and stays failed. */
+export const LANDED_OVER: readonly string[] = [...LIVE, 'failed']
+const settlesFrom = (e: TrainEntry, from: readonly string[]): boolean =>
+  from.includes(e.state) && (e.state !== 'failed' || e.status === MERGE_STATUS.GATE_FAILED)
 /** `requeue` (settleRequeue kind): required when `patch` re-queues the ticket, so every re-queue stamps requeues[].at. */
 function settle(
   q: TrainQueue,
@@ -82,7 +89,7 @@ function settle(
     log(`SUPERSEDED_CLAIM_ENDED branch=${branch} sha=${String(sha).slice(0, 12)} cause=settled`)
   if (e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
   if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
-  if (!from.includes(e.state)) {
+  if (!settlesFrom(e, from)) {
     log(`SETTLE_SKIPPED branch=${branch} state=${e.state} want=${patch.state}`)
     return false
   }
@@ -269,6 +276,12 @@ function failureRecord(
   }
 }
 
+/** A merge-batch row as a verdict; a missing or malformed one is UNRESOLVED. */
+const verdictRow = (row: BatchResultRow | undefined): VerdictRow =>
+  isMergeStatus(row?.status)
+    ? (row as VerdictRow)
+    : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
+
 const HEAD_MISMATCH_PATCH = Object.freeze({
   state: 'failed',
   status: MERGE_STATUS.MISSING,
@@ -277,12 +290,54 @@ const HEAD_MISMATCH_PATCH = Object.freeze({
   infraFaults: 0,
 })
 
+/** The whole ticket write of claim `c`'s verdict `r` on main `mainSha`, failure record included. `cur`: its ticket now. */
+function claimVerdict(
+  c: ClaimedHead,
+  cur: TrainEntry | undefined,
+  r: VerdictRow,
+  mainSha: string,
+): Verdict {
+  // A row naming another head than the claim (merge-batch-pin.mts) never settles it landed: failed, typed.
+  const moved = rowHeadMismatch(c.sha, r)
+  const [patch, bucket, requeue = null]: Verdict = moved
+    ? [{ ...HEAD_MISMATCH_PATCH, reason: moved }, 'failed']
+    : verdictPatch(r, cur?.attempts || 0, cur?.infraFaults || 0)
+  patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
+  const failure =
+    bucket === 'landed'
+      ? (size.earlierGateFailure(cur, c.sha) as TicketFailure | null)
+      : failureRecord(c, patch, bucket, mainSha, rowBaseRedTests(r))
+  if (failure !== undefined) patch.failure = failure
+  return [patch, bucket, requeue]
+}
+
+/**
+ * Settle one claim of this process failed while its batch still runs, as `applyBatchResults` would at its end; that then
+ * takes the row's `settledFailed`. False, nothing written: the verdict is no failure, or the ticket is no longer this
+ * process's claim on that head (enqueued again, dropped, claimed by another).
+ */
+export function settleFailedNow(
+  row: BatchResultRow & { readonly sha: string },
+  { file, mainSha }: { readonly file: string; readonly mainSha: string },
+): boolean {
+  const claim: ClaimedHead = { branch: row.branch, sha: row.sha }
+  return withQueue(file, (q, landed) => {
+    const cur = q.entries.find(x => x.branch === claim.branch)
+    if (cur?.sha !== claim.sha || cur.state !== 'in_flight' || cur.claimedBy !== process.pid)
+      return false
+    const [patch, bucket] = claimVerdict(claim, cur, verdictRow(row), mainSha)
+    return bucket === 'failed' && settle(q, landed, claim.branch, claim.sha, patch, CLAIMED)
+  })
+}
+
 /**
  * Settle every claimed ticket from a merge-batch summary `results` array in ONE locked write.
  * MERGED/NOOP -> landed; RETRY_STATUSES (conflict / base moved / ff race / ...) -> re-queued (until MAX_ATTEMPTS);
  * red-main / MAIN_RED / dry-run / an `infra_fault` row -> re-queued without spending an attempt (a head's repeating infra
  * fault ends failed after RETRY_BUDGET: merge-infra-verdict settleRow); a DROPPED row is no verdict on its head: a ticket
  * still claimed (an operator hold stopped it) is released as it was claimed, a dropped one stays put; the rest -> failed.
+ * A `settledFailed` row's ticket is failed already and stays as it is, whoever moved it since; only when its commits landed
+ * with the rest after all is it settled landed, over that failure or a re-queue of the same head.
  * Also folds a sized-lane batch's outcome into that lane's adaptive batch size (`q.batchSize` | `q.kernelBatchSize`).
  */
 export function applyBatchResults(
@@ -299,28 +354,19 @@ export function applyBatchResults(
       stale: [],
     }
     for (const c of claimed) {
-      const row = byBranch.get(c.branch)
-      const r: VerdictRow = isMergeStatus(row?.status)
-        ? (row as VerdictRow)
-        : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
+      const r = verdictRow(byBranch.get(c.branch))
       const cur = q.entries.find(x => x.branch === c.branch)
-      const attempts = cur ? cur.attempts || 0 : 0
-      // A row naming another head than the claim (merge-batch-pin.mts) never settles it landed: failed, typed.
-      const moved = rowHeadMismatch(c.sha, r)
-      if (!moved && r.status === MERGE_STATUS.DROPPED) {
+      if (!rowHeadMismatch(c.sha, r) && r.status === MERGE_STATUS.DROPPED) {
         out[releaseClaimIn(q, landed, c) ? 'requeued' : 'stale'].push(c.branch)
         continue
       }
-      const [patch, bucket, requeue = null]: Verdict = moved
-        ? [{ ...HEAD_MISMATCH_PATCH, reason: moved }, 'failed']
-        : verdictPatch(r, attempts, cur ? cur.infraFaults || 0 : 0)
-      patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
-      const failure =
-        bucket === 'landed'
-          ? (size.earlierGateFailure(cur, c.sha) as TicketFailure | null)
-          : failureRecord(c, patch, bucket, mainSha, rowBaseRedTests(r))
-      if (failure !== undefined) patch.failure = failure
-      if (settle(q, landed, c.branch, c.sha, patch, CLAIMED, requeue)) out[bucket].push(c.branch)
+      const [patch, bucket, requeue] = claimVerdict(c, cur, r, mainSha)
+      if (r.settledFailed && bucket !== 'landed') {
+        out.failed.push(c.branch)
+        continue
+      }
+      const from = r.settledFailed ? LANDED_OVER : CLAIMED
+      if (settle(q, landed, c.branch, c.sha, patch, from, requeue)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
     const adapt = size.recordBatchOutcome(q, claimed, results || [])

@@ -246,7 +246,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     run: deps.runHook || defaultRunHook, revParse: (ref) => revParse(repo, ref), isAncestor: (a, b) => isAncestor(repo, a, b),
     startSync: deps.startSync || (deps.skipSync ? () => {} : () => spawnRemoteSync(repo, warn)),
     onLanded: (l) => timing.time(state.publishing, 'queue_write', () => settleLanded(l)) })
-  const { state, set, fault, beginPublish, settleLanded, endPublish, summary, landedBase } =
+  const { state, set, fault, beginPublish, settleLanded, settleFailed, endPublish, summary, landedBase } =
     createRunState({ rawOpts, opts, now, t0, say, revParse,
     isAncestor, moveBase: fastForward })
 
@@ -280,7 +280,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     solve: (...a) => settle.solve(...a), bisect: (...a) => settle.bisect(...a), soloFanout: (...a) => settle.soloFanout(...a),
     settleFail: (...a) => settle.settleFail(...a) }) // land and settle call each other: bound at call time
   const settle = createSettleRed({ repo, opts, rawOpts, deps, state, lockFile, remotePlacement, trainPoolBusy, bisectHosts, soloHosts,
-    now, say, set, fault, mainRed, flaky, ledger, statics, smartTriage, preflight, test, shortRun, regateOf, land,
+    now, say, set, fault, settleFailed, mainRed, flaky, ledger, statics, smartTriage, preflight, test, shortRun, regateOf, land,
     isAncestor })
   try { await settle.solve(state.candidates, 1) } finally { await stopChecks() }
 
