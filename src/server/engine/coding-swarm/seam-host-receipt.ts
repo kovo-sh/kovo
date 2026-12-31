@@ -49,6 +49,7 @@ import type { FindingSink } from '../../verify/finding-sink.ts'
 import { resolveOracleRoute } from '../../verify/coding-prove/index.ts'
 import { confirmedPairingOf } from '../../verify/coding-prove/oracle-spec-compile.ts'
 import { spec as BROWSER_CSRF_ROUTE } from '../../verify/coding-prove/oracles/browser_csrf.route.ts'
+import { spec as BROWSER_SSO_ROUTE } from '../../verify/coding-prove/oracles/browser_sso.route.ts'
 import { carrierSlot } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { routeSettlesNonAuthz } from '../../verify/coding-prove/prove-oracle-routing.ts'
 import { createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
@@ -114,7 +115,8 @@ export interface HostReceiptWebSocketEndpoint {
  * Attribution target of a confirmed receipt. `browser_exec` confirms on a navigation, so its finding names the
  * executing page (never an HTTP hop that merely came last); `browser_cswsh` confirms on a WebSocket, so its finding
  * names the socket's endpoint (never an `observe` readback hop); `browser_csrf` confirms on a cross-site page's request, so
- * its finding names that request (never a readback hop either); every other route names its decisive probe exchange, else
+ * its finding names that request (never a readback hop either), as does `browser_sso` on a page-minted callback; every
+ * other route names its decisive probe exchange, else
  * the last cited exchange. `unattributed`: the round named a page or socket the host cannot read (fails closed).
  * `chain_composite`: the round settled through a kernel-confirmed composite chain (attributed to its last HTTP hop).
  * `sentinel_probe`: a decisive probe exchange whose round crossed to a file or directory the host planted.
@@ -410,7 +412,7 @@ function resolveReceiptTarget(
         : null
     case 'navigated_request':
       // Chromium chose which cookies rode, so no readback lends the request an actor.
-      return resolveOracleRoute(r.oracle)?.canonical === BROWSER_CSRF_ROUTE.route[0]
+      return settlesOnNavigatedRequest(r)
         ? {
             origin: t.target.origin,
             pathAndQuery: t.target.path,
@@ -449,6 +451,12 @@ function resolveReceiptTarget(
       throw new Error(`Unknown host receipt target: ${JSON.stringify(unknown)}`)
     }
   }
+}
+
+/** Only these settle on a request Chromium sent: `browser_csrf`, and `browser_sso` on a page-minted callback. */
+const settlesOnNavigatedRequest = (r: HostConfirmedProofReceipt): boolean => {
+  const canonical = resolveOracleRoute(r.oracle)?.canonical
+  return canonical === BROWSER_CSRF_ROUTE.route[0] || canonical === BROWSER_SSO_ROUTE.route[0]
 }
 
 /** Only `browser_cswsh` settles on a host-sealed WebSocket: its endpoint never attributes another oracle's receipt. */

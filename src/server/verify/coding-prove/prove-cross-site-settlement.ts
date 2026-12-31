@@ -371,6 +371,7 @@ function settleSsoRound(
       vulnClass,
       reason: judgement.reason,
     },
+    ...(settled.navigatedTarget === null ? {} : { navigatedTarget: settled.navigatedTarget }),
     exchangeIds: settled.exchangeIds,
   })
 }
