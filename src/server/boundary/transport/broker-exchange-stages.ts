@@ -31,6 +31,7 @@ import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
 import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
+import { forkRideOf } from './broker-token-alone.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
 import { sharedPrincipalAddressedAmong } from './persona-principal-vetoes.ts'
@@ -252,6 +253,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),
       ...(req.forkDial !== undefined ? { forkDial: req.forkDial } : {}), // read back where the write goes
       ...(req.hostTokenAlone ? { hostTokenAlone: true } : {}), // and with the credential the write carries
+      ...(req.hostCrossSite ? { hostCrossSite: req.hostCrossSite } : {}),
     }
     try {
       await this.executePreparedHttp(null, readBack, grant, signal, { bypassConcurrency: true })
@@ -542,6 +544,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       wire = ctx.hop.wire
     if (!s.includePersona || !personaHandle || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
+    const { status } = s.response
+    // The app may have refused whoever sends no session: the cookie that stayed out may be the one that signs in.
+    if (s.loginRide === 'cookies_in_part' && status >= 400 && status < 500) s.sessionDoubt = true
     const runKey = this.resolveScopeRunKey(req, grant)
     const isolatedKey = s.effectivePersona.recoveryKey
     const persona = grant.personas?.get(personaHandle)
@@ -562,7 +567,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       pathAndQuery: `${s.url.pathname}${s.url.search}`,
       template: routeCircuitKey(requireCanonicalOrigin(s.url.origin), s.hopRouteTemplate),
       mutating: this.isMutatingMethod(method, req.body),
-      status: s.response.status,
+      status,
       wireCookies: {
         sent: parseCookieHeaderPairs(normalizeHeaders(s.outboundHeaders).cookie ?? ''),
         jarAdopts: s.jar !== undefined,
@@ -604,9 +609,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         : {
             latches: this.forkLogins,
             s0Epoch: req.forkDial.s0Epoch,
-            // A mutated credential is no copy of the session, nor is its token alone: the answer is the hop's own.
-            rodeShared:
-              s.effectivePersona.isolatedKey === null && !req.authMutation && !req.hostTokenAlone,
+            rode: forkRideOf(req, s.effectivePersona.isolatedKey, s.loginRide),
           }
     // An inconclusive answer recovers nothing. On a fork the sentinel still says whether it is evidence: a bare `403`
     // after a redirected write may be the answer to somebody signed out.
@@ -631,7 +634,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         (jar.kind !== 'tripped' || classified.expired) &&
         req.disableAutoReauth !== true &&
         !reauthAttempted &&
-        !req.authMutation,
+        !req.authMutation &&
+        s.loginRide !== 'cookies_in_part',
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
         // Session custody reads the captured text knowingly: a broker-cut prefix still names a login wall / 401 body.
@@ -673,7 +677,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           )
     // A signed-out answer in the persona's name, and no login on the fork replaced it: no access-control evidence.
     if (evidence === 'void') s.evidenceInvalid = 'stale_generation'
-    s.sessionDoubt = evidence === 'session_doubt'
+    if (evidence === 'session_doubt') s.sessionDoubt = true
     // A custody recovery (escrow adoption, re-mint) whose credential postdates the session end heals the dead jar too.
     const deadSince = this.sessionEnds.deadSince(runKey, loginKey)
     const supersedes = (since: number) =>
@@ -806,7 +810,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     return {
       wireDeadline: new ExchangeWireDeadline(this.runtime),
       includePersona: false,
-      discardResponseCookies: false,
+      ...{ discardResponseCookies: false, crossSite: null, loginRide: 'whole' },
       identityBaseline: false,
       quiesceStamp: null,
       quiesceAdmitted: false,

@@ -43,6 +43,7 @@ import {
   livePageLocators,
   liveResponse,
   liveWaitForRequest,
+  waitForAppResponse,
   runScriptRoute,
   type LivePageGuards,
 } from './scoped-browser-live-locator.ts'
@@ -116,6 +117,7 @@ import { isGrantedLabOrigin } from '../auth/lab-secure-cookie.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { LiveSubframeReads } from './live-subframe-reads.ts'
+import { type CredentialMarkers, redirectSourceOf } from './browser-credentials-mode.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
 import { livePageJarOf } from './scoped-browser-live-page-jar.ts'
 import { acquireUnderSignal } from './browser-resource-custody.ts'
@@ -214,14 +216,21 @@ function tapContextOf(
   entry: LiveEntryCustody,
   subresourceGate: SubresourceGatePolicy,
   subframeReads: LiveSubframeReads,
+  markers: CredentialMarkers,
+  pageOrigin: () => string | null,
 ): WireTapContext {
   return {
     route: async (url, handler) => {
       const gated = behindSubresourceGate(subresourceGate, handler)
-      await routeEveryHop(context, url, route =>
-        hopRequestStore.run(route.request(), () =>
-          subframeReads.track(route, () => entry.route(route, gated)),
-        ),
+      await routeEveryHop(
+        context,
+        url,
+        route =>
+          hopRequestStore.run(route.request(), () =>
+            subframeReads.track(route, () => entry.route(route, gated)),
+          ),
+        markers,
+        pageOrigin,
       )
     },
     addCookies: cookies => context.addCookies(cookies),
@@ -534,7 +543,7 @@ export async function openIsolatedLivePage(
           if (round !== null && !isStatic && sent !== undefined) {
             const { method, resourceType } = event.hop
             const request = { method, resourceType, headers, body }
-            const from = chromium?.redirectedFrom() ?? null
+            const from = chromium === undefined ? null : redirectSourceOf(chromium)
             const hop = {
               url: event.url,
               request,
@@ -575,7 +584,12 @@ export async function openIsolatedLivePage(
             )
         },
       })
-    const tapContext = tapContextOf(leaseContext, entry, subresourceGate, subframeReads)
+    const { markers } = wsPermits
+    const pageOrigin = (): string | null => navigation?.origin ?? null
+    const tapContext = tapContextOf(
+      ...([leaseContext, entry, subresourceGate, subframeReads, markers, pageOrigin] as const),
+    )
+    await markers.mark(tapContext, grant)
     bindLabVendorSession(tapContext, labVendor.session)
     await installWireTap(tapContext, wireTapDeps, () => {
       if (navigation !== null) return site(navigation)
@@ -702,7 +716,7 @@ export async function openIsolatedLivePage(
             typeof matcher === 'function'
               ? (r: Parameters<typeof liveResponse>[0]) => matcher(liveResponse(r, g))
               : matcher
-          return attributed(await latch.run(() => page.waitForResponse(native, options)))
+          return attributed(await latch.run(() => waitForAppResponse(page, native, options)))
         },
         waitForRequest: (matcher, options) => liveWaitForRequest(page, matcher, options, g),
         waitForEvent: async (event, options) => {

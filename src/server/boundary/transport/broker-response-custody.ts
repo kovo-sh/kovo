@@ -176,8 +176,8 @@ export function responseEvidenceInvalidOf(res: {
 }
 
 /**
- * The ONE projection of the broker's session doubt onto engine / prove responses: spreads `sessionDoubt` only when a fork
- * refused the persona after a redirected write and nothing shows it was signed in there; absent = no doubt.
+ * The ONE projection of the broker's session doubt onto engine / prove responses: spreads `sessionDoubt` only when the
+ * persona was refused and nothing shows it was signed in (`BrokerExchangeResult.sessionDoubt`); absent = no doubt.
  */
 export function responseSessionDoubtOf(res: { readonly sessionDoubt?: true | undefined }): {
   readonly sessionDoubt?: true

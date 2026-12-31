@@ -378,6 +378,36 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     assert.deepEqual(live.seen, [])
   })
 
+  it('lost, static persona: an answer to its token alone is tagged once the loss is known, and says nothing about it', async t => {
+    const { send, carries } = await openRun(t, { login: 'static', verifyPath: '/home' })
+    const alone = { hostTokenAlone: true } as const
+    const fork = await startSoft(t, [])
+    assert.equal((await send('fork-1', fork, '/home', alone)).evidenceInvalid, undefined)
+    assert.deepEqual(carries(), [], 'the token alone is no copy of the session')
+    assert.equal((await send('fork-1', fork)).evidenceInvalid, 'stale_generation')
+    const settled = carries()
+    assert.equal((await send('fork-1', fork, '/home', alone)).evidenceInvalid, 'stale_generation')
+    assert.deepEqual(carries(), settled)
+    // TP twin: on a fork that holds the session the same answer stays evidence.
+    const holds = await startSoft(t, [ALICE])
+    await send('fork-2', holds)
+    const read = await send('fork-2', holds, '/home', alone)
+    assert.deepEqual([read.evidenceInvalid, JSON.parse(read.body)], [undefined, PROFILE])
+  })
+
+  for (const hostCrossSite of ['subresource', 'navigation', 'post_navigation'] as const)
+    it(`lost, static persona: a request from another site (${hostCrossSite}) that carries its whole login settles it too`, async t => {
+      const { send, carries } = await openRun(t, { login: 'static', verifyPath: '/home' })
+      const read = await send('fork-1', await startSoft(t, []), '/home', { hostCrossSite })
+      assert.equal(read.evidenceInvalid, 'stale_generation')
+      assert.equal(carries().at(-1), 'lost:unisolatable_static_persona')
+      const next = await openRun(t, { login: 'static', verifyPath: '/home' })
+      const held = await next.send('fork-2', await startSoft(t, [ALICE]), '/home', {
+        hostCrossSite,
+      })
+      assert.deepEqual([held.evidenceInvalid, next.carries()], [undefined, ['carried']])
+    })
+
   it('lost, no sign-in page known: a refusal nobody else is spared voids a static persona', async t => {
     const { send, carries, alerts } = await openRun(t, { login: 'static' })
     const denied = await send('fork-1', await startSoft(t, []), '/api/items')
@@ -407,6 +437,23 @@ describe('a clone that lost the session and answers signed-out pages', () => {
     await send('fork-2', await startSoft(t, [ALICE]))
     assert.deepEqual(carries(), ['undecided', 'carried'])
   })
+
+  for (const [name, ride] of [
+    ['from another site', { hostCrossSite: 'subresource' }],
+    ['with the token alone', { hostTokenAlone: true }],
+  ] as const)
+    it(`TP twin: a sign-out ${name} is its own fork's, and a sibling still decides`, async t => {
+      const { send, carries, alerts } = await openRun(t, { login: 'static', verifyPath: '/home' })
+      const fork = await startSoft(t, [ALICE])
+      await send('fork-1', fork, '/logout', { method: 'POST', body: 'x=1', ...ride })
+      assert.equal(fork.seen[0], 'POST /logout 200')
+      const revoked = await send('fork-1', fork, '/api/items')
+      assert.deepEqual([revoked.status, revoked.evidenceInvalid], [401, undefined])
+      const served = await send('fork-2', await startSoft(t, [ALICE]), '/api/items')
+      assert.deepEqual([served.status, served.evidenceInvalid], [200, undefined])
+      assert.deepEqual([carries().at(-1), alerts], ['carried', []])
+      assert.ok(!carries().some(c => c.startsWith('lost')), carries().join())
+    })
 
   for (const logoutTo of ['/', '/login'])
     it(`TP twin: a sign-out redirected to ${logoutTo} is its own fork's, and a sibling stays evidence`, async t => {

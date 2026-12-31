@@ -209,7 +209,7 @@ describe('broker CSRF carrier attestation', () => {
   it('binds a double-submit cookie value mirrored into the header', () => {
     const jar = makeJar()
     jar.cookies.set('XSRF-TOKEN', {
-      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now() },
+      ...{ key: 'XSRF-TOKEN', origin: ORIGIN, setAt: Date.now(), heldSince: Date.now() },
       ...{ rotatedFromResponse: true, writeCount: 1, liveSeeded: false },
       cookie: custodyCookieOfRecord({
         ...{ name: 'XSRF-TOKEN', value: 'ds-cookie-3', domain: 'app.test', path: '/' },

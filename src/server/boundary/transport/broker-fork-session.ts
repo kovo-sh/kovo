@@ -36,7 +36,7 @@ import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import { forkSessionFeed } from './persona-auth-health.ts'
 import type { PersonaRecoveryOutcome } from './broker-reauth-recovery.ts'
 import { personaLoginKey } from './broker-session-generations.ts'
-import type { PersonaSessionSentinel } from './persona-session-sentinel.ts'
+import type { ForkRide, PersonaSessionSentinel } from './persona-session-sentinel.ts'
 import { callerCarrierRejected, vaultCarried } from './persona-caller-carrier.ts'
 import { exchangeSessionEnd, sessionExpiryTrigger } from './persona-custody-host.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -139,10 +139,12 @@ export interface ForkSentinelResult {
  * Record a hop that may have ended the shared session on its own fork, whatever its answer was classed as. A refused
  * write changed nothing. An undeclared write answered with a redirect is either: a sign-out and a refusal of somebody
  * signed out both lead to the login page, so it is no proof that the clone held the session ({@link refusesNobody}).
+ * So is any write that carried part of the session: it may have been served without what it left out.
  */
 function noteForkWrite(
   latches: ForkLoginLatches,
   key: ForkCarryKey,
+  rode: ForkRide,
   hop: Pick<PersonaSessionSentinel, 'signal' | 'callerRevocation'> & {
     readonly exchange: Pick<PersonaSessionSentinel['exchange'], 'mutating' | 'status'>
   },
@@ -155,7 +157,7 @@ function noteForkWrite(
     : !callerRevocation && exchange.status >= 400 && exchange.status < 500
   if (refused) return
   const bounced = redirected || (exchange.status >= 300 && exchange.status < 400)
-  if (bounced && !callerRevocation) latches.noteRedirectedWrite(key)
+  if (rode === 'part' || (bounced && !callerRevocation)) latches.noteRedirectedWrite(key)
   else latches.noteTouched(key)
 }
 
@@ -170,18 +172,21 @@ export async function runForkSessionSentinel(
 ): Promise<ForkSentinelResult> {
   const { forkLogin: fork, exchange, signal } = x
   const key: ForkCarryKey | null =
-    fork?.rodeShared && !x.livenessProbe && vaultCarried(exchange)
+    fork && fork.rode !== 'own' && !x.livenessProbe && vaultCarried(exchange)
       ? {
           ...{ runId: exchange.runKey, s0Epoch: fork.s0Epoch },
           ...{ forkId: reads.forkId, personaHandle: exchange.handle },
         }
       : null
-  const carry = fork && key ? { latches: fork.latches, key, reads } : null
-  if (carry) noteForkWrite(carry.latches, carry.key, x)
+  // An answer to part of the session teaches nothing about it, but a write may have ended all of it, and nobody is signed
+  // in on a fork that is known to have lost it.
+  const known = fork && key ? fork.latches.carryOf(key).kind : null
+  const carry = fork?.rode === 'shared' && key ? { latches: fork.latches, key, reads } : null
+  if (fork && key) noteForkWrite(fork.latches, key, fork.rode, x)
   const recovery = signal.inconclusive ? null : await recoverForkSession(x, carry)
   // A dead fork login nobody could replace denies nobody.
   const dead = recovery?.kind === 'failed'
-  const lost = carry !== null && carry.latches.carryOf(carry.key).kind === 'lost'
+  const lost = (carry === null ? known : carry.latches.carryOf(carry.key).kind) === 'lost'
   if (dead || lost) return { recovery, evidence: 'void' }
   const doubted =
     carry !== null && recovery?.kind !== 'recovered' && (await refusesNobody(x, carry))
@@ -457,7 +462,7 @@ function noteBounceOutcome(
   const healed = result.kind === 'recovered'
   const error = result.kind === 'failed' ? result.errorClass : null
   noteForkLogin({ healed, latched: false, status: exchange.status, error })
-  if (!healed || forkLogin === null || !forkLogin.rodeShared) return
+  if (!healed || forkLogin?.rode !== 'shared') return
   if (x.callerRevocation || !lostInClone(signal)) return
   const { latches, s0Epoch } = forkLogin
   latchForkLogin(x, latches, { runId: exchange.runKey, s0Epoch, personaHandle: exchange.handle })

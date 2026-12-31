@@ -57,6 +57,7 @@ import {
   type HopJarLineageFacts,
 } from './broker-jar-incarnation.ts'
 import type { JarCookieEntry } from './broker-jar-types.ts'
+import { carriedJarCookies, type LoginRide } from './broker-token-alone.ts'
 import type {
   ForkSessionGap,
   RuntimeJarSnapshotHandle,
@@ -96,6 +97,10 @@ export interface ExchangeHopState {
   jar: SessionJar | undefined
   /** `BrokerHttpRequest.discardResponseCookies`: the jar absorbs nothing of the exchange's responses. */
   discardResponseCookies: boolean
+  /** `BrokerHttpRequest.hostCrossSite`: the jar absorbs only the cookies such an answer may set (`null`: every one). */
+  crossSite: NonNullable<BrokerHttpRequest['hostCrossSite']> | null
+  /** How much of the persona's login the exchange carries. */
+  loginRide: LoginRide
   /** The host's own identity baseline read (`broker-identity-baseline.ts`). */
   identityBaseline: boolean
   includePersona: boolean
@@ -126,7 +131,7 @@ export interface ExchangeHopState {
   quiesceAdmitted: boolean
   /** The hop is an expiry sent under a superseded persona credential generation (custody generation check). */
   evidenceInvalid: 'stale_generation' | null
-  /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`). */
+  /** The hop's refusal may be the answer to nobody signed in (`ForkSentinelResult`, or `cookies_in_part`). */
   sessionDoubt: boolean
   /** The persona round lease the exchange rides (`null` = no persona, or the shared persona session). */
   personaLease: PersonaRoundLease | null
@@ -368,7 +373,7 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
     if (pin.kind === 'refused')
       return hop.deny(`Pinned jar snapshot refused: ${pin.why}; no request was sent.`)
     if (pin.kind === 'pinned') s.extraSecrets.push(...pinnedJarSecrets(pin.entries))
-    const held = hop.tokenAlone ? [] : [...(jar?.cookies.values() ?? [])]
+    const held = hop.tokenAlone ? [] : carriedJarCookies(req, [...(jar?.cookies.values() ?? [])])
     const jarCookies = pin.kind === 'pinned' ? pin.entries : held
     const persona = personaHandle ? grant.personas?.get(personaHandle) : undefined
     const merged = mergeHopCookies({
@@ -457,9 +462,10 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
         [...binding.mergedCookies.entries()].map(([k, v]) => `${k}=${v}`).join('; '),
       )
     }
-    // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange.
+    // A followed redirect presents a jar per hop: no one snapshot reproduces the exchange. Nor does one of a hop that
+    // left cookies out: the replay sends the whole login beside it.
     s.jarSnapshot =
-      s.hopCookieLineage === null && hop.onlyCookies === null
+      s.hopCookieLineage === null && hop.onlyCookies === null && s.loginRide === 'whole'
         ? captureJarSnapshot(snapshotHop, eligibleJarEntries)
         : null
     s.hopCookieLineage = { binding, eligibleJarEntries }
@@ -494,7 +500,8 @@ export abstract class BrokerExchangeHopCustodyBase extends BrokerWsBase {
             sent:
               req.hostCookieSlotSwap !== undefined ||
               req.pinnedJarSnapshot !== undefined ||
-              req.hostOmitCredentialAtoms !== undefined
+              req.hostOmitCredentialAtoms !== undefined ||
+              s.loginRide !== 'whole'
                 ? { kind: 'gap', reason: 'foreign_cookie' }
                 : computeSentCookieSources({
                     wireCookieHeader: headerCI(s.outboundHeaders, 'cookie'),
