@@ -9,12 +9,14 @@
  *
  * A session that ends ends the lineage of its vault values for the rest of the run: any cleared cookie, a `401` / `407`,
  * an unreadable `Set-Cookie` plane, or a session cookie re-issued on anything but such a `2xx` (a redirect or an error may
- * hand a signed-out caller a fresh visitor cookie). A state-changing request that succeeded may itself have been the
- * sign-out ({@link mayHaveSignedOut}), so it ends the lineage too, re-issued cookie or not. Only a new vault credential
- * starts another. A value ever seen on a request of another persona, of no persona, or from outside host custody is never
- * attested, whichever came first.
+ * hand a signed-out caller a fresh visitor cookie). A write that succeeded may itself have been the sign-out, so it ends
+ * the lineage too, re-issued cookie or not, unless the host can tell it was not one: its body carried a value the host
+ * minted for this round to store ({@link PersonaRequest}), or it answered `201`. {@link sessionEffectOf} is the one place
+ * that decides. Only a new vault credential starts another lineage. A value ever seen on a request of another persona, of
+ * no persona, or from outside host custody is never attested, whichever came first.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import { cookieSlotDomain } from '../../core/http/cookie-scope.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -44,10 +46,30 @@ export interface ScopedCookieMint {
   readonly scope: { readonly path: string; readonly domain: string } | null
 }
 
-/** What one hop's response did to the session. */
+/**
+ * What the host knows of the request one hop sent. `planted_write`: a state-changing request whose body carried a value
+ * the host minted for the sending round, so it stored the round's own data. `opaque_write`: any other state-changing
+ * request; it may have been a sign-out.
+ */
+export type PersonaRequest =
+  | { readonly kind: 'read' }
+  | { readonly kind: 'planted_write' }
+  | { readonly kind: 'opaque_write' }
+
+/** Classify the bytes a hop sent. An encoded or absent mint reads `opaque_write`; the URL and headers never count. */
+export function personaRequestOf(
+  method: string,
+  body: string | Buffer | null,
+  roundMints: readonly string[],
+): PersonaRequest {
+  if (!isStateChangingMethod(method)) return { kind: 'read' }
+  const planted = body !== null && roundMints.some(mint => mint !== '' && body.includes(mint))
+  return { kind: planted ? 'planted_write' : 'opaque_write' }
+}
+
+/** What one hop's request was and what its response did to the session. */
 export interface PersonaStoreResponse {
-  /** The method of the request this hop sent. */
-  readonly method: string
+  readonly request: PersonaRequest
   readonly status: number
   /** The hop answered, or was reached by, a followed redirect. */
   readonly inRedirectChain: boolean
@@ -69,6 +91,14 @@ interface Renewal extends RenewalLink {
   readonly name: string
 }
 
+/** An attested value a hop carried; `scope: null` for the vault value itself. */
+interface CarriedValue {
+  readonly root: WireBindingHmac
+  readonly scope: RenewalLink['scope'] | null
+}
+/** By cookie name. */
+type CarriedValues = ReadonlyMap<string, CarriedValue>
+
 type CookieAtom = Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>
 
 const storeKey = (hop: PersonaStoreHop): string =>
@@ -87,13 +117,37 @@ const sharesSlot = (held: CookieSlotScope, minted: RenewalLink['scope']): boolea
 /** RFC 9110 §15.3.2: the request created a resource. */
 const HTTP_CREATED = 201
 /**
- * Whether the request may have signed the persona out with nothing on the wire to say so: a state-changing method that
- * succeeded or redirected. The cookie it re-issues, or the one the next read is handed, may then be a visitor's. A
- * `201` reports a creation instead, and a refusal changed nothing. Not seen here: an app that answers a sign-out with
- * `201`, or one whose session lapsed on its own before a safe read; a readable `2xx` renewal looks the same on the wire.
+ * Whether the request may have signed the persona out with nothing on the wire to say so. The cookie it re-issues, or the
+ * one the next read is handed, may then be a visitor's. Not seen here: a sign-out answered with `201`, a planted write
+ * that itself moved the caller to another session (a sign-up), or a session that lapsed on its own before the request.
  */
-const mayHaveSignedOut = ({ method, status }: PersonaStoreResponse): boolean =>
-  isStateChangingMethod(method) && status >= 200 && status < 400 && status !== HTTP_CREATED
+function mayHaveSignedOut({ request, status }: PersonaStoreResponse): boolean {
+  switch (request.kind) {
+    case 'read':
+    case 'planted_write':
+      return false
+    case 'opaque_write':
+      return status >= 200 && status < 400 && status !== HTTP_CREATED
+    default:
+      return assertNever(request)
+  }
+}
+
+/**
+ * What one hop did to the persona's session. `signed_out`: the request or a clear may have ended it. `refused`: the
+ * server turned the session away, or replaced its cookie on a redirect or an error. `renews`: a cookie minted here
+ * continues it. `unchanged`: it says nothing.
+ */
+type SessionEffect = 'signed_out' | 'refused' | 'renews' | 'unchanged'
+
+function sessionEffectOf(response: PersonaStoreResponse, reissued: boolean): SessionEffect {
+  const { status } = response
+  if (response.setCookieTruncated || response.cleared || mayHaveSignedOut(response))
+    return 'signed_out'
+  if (status === 401 || status === 407) return 'refused'
+  if (isHttp2xxStatus(status) && !response.inRedirectChain) return 'renews'
+  return reissued ? 'refused' : 'unchanged'
+}
 
 export class RenewedCookieLedger {
   readonly #renewals = new Map<WireBindingHmac, Renewal>()
@@ -129,8 +183,7 @@ export class RenewedCookieLedger {
     response: PersonaStoreResponse,
   ): void {
     const party = personaParty(hop.personaHandle)
-    /** By name: the attested value the hop carried; `scope: null` for the vault value itself. */
-    const carried = new Map<string, { root: WireBindingHmac; scope: RenewalLink['scope'] | null }>()
+    const carried = new Map<string, CarriedValue>()
     for (const atom of atoms) {
       if (atom.carrier !== 'cookie') continue
       const isVault = hop.vaultCookies.get(atom.name) === atom.valueHmac
@@ -139,21 +192,36 @@ export class RenewedCookieLedger {
       const link = isVault ? { root: atom.valueHmac, scope: null } : this.#attested(hop, atom)
       if (link !== null) carried.set(atom.name, link)
     }
-    const { mints, status } = response
+    const { mints } = response
     for (const { valueHmac } of mints)
       this.#see(valueHmac, hop.altered ? CALLER_PARTY : party, hop.altered)
-    const signedOut = response.setCookieTruncated || response.cleared || mayHaveSignedOut(response)
-    const continues = isHttp2xxStatus(status) && !response.inRedirectChain
     const reissued = mints.some(m => hop.vaultCookies.has(m.name))
-    const ended = signedOut || status === 401 || status === 407 || (reissued && !continues)
-    // An altered hop's refusal says nothing about the session; a clear or a sign-out still ends the one it carried.
-    if (hop.altered ? signedOut && carried.size > 0 : ended) {
-      const roots = [...carried.values()].map(({ root }) => root)
-      for (const root of [...roots, ...hop.vaultCookies.values()])
-        this.#ended.add(this.#endedKey(hop, root))
-      return
+    const effect = sessionEffectOf(response, reissued)
+    switch (effect) {
+      case 'signed_out':
+        // An altered hop still ends the session it carried.
+        if (!hop.altered || carried.size > 0) this.#end(hop, carried)
+        return
+      case 'refused':
+        // An altered hop's refusal says nothing about the session.
+        if (!hop.altered) this.#end(hop, carried)
+        return
+      case 'unchanged':
+        return
+      case 'renews':
+        if (!hop.altered) this.#renew(hop, carried, mints)
+        return
+      default:
+        return assertNever(effect)
     }
-    if (hop.altered || !continues) return
+  }
+
+  #end(hop: PersonaStoreHop, carried: CarriedValues): void {
+    for (const root of [...[...carried.values()].map(c => c.root), ...hop.vaultCookies.values()])
+      this.#ended.add(this.#endedKey(hop, root))
+  }
+
+  #renew(hop: PersonaStoreHop, carried: CarriedValues, mints: readonly ScopedCookieMint[]): void {
     for (const { name, valueHmac, scope } of mints) {
       const from = carried.get(name)
       const isSole = mints.filter(m => m.name === name).length === 1
