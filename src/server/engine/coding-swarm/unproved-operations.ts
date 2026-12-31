@@ -318,15 +318,13 @@ function settledCoverageOf(
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
     p => !judged.has(canonicalPersonaId(p)),
   )
-  // A write answered by Post/Redirect/Get reached its persona too, so it owes the same verdict as one answered `2xx`,
-  // once the host read that its redirect is no sign-in (an older row holds no reading).
+  // A write answered by Post/Redirect/Get reached its persona too, so it owes the same verdict as one answered `2xx`.
   const isAccessOwed =
     unjudgedPersonas.length > 0 ||
     o.answers.some(
       a =>
         operation !== null &&
-        a.redirectTarget?.bounce === 'none' &&
-        isCarriedOutWrite(a, operation) &&
+        isAttestedPrgWrite(a, operation) &&
         !judged.has(canonicalPersonaId(a.persona)),
     )
   const outstanding = OPEN_ON_EVERY_OPERATION.filter(
@@ -384,6 +382,12 @@ const isCarriedOutWrite = (
   isSeeOther(a.status) &&
   a.redirectTarget?.bounce !== 'sign_in' &&
   isTellingRedirect(a, template)
+
+/** A carried-out Post/Redirect/Get write whose redirect the host read as no sign-in (an older row holds no reading). */
+export const isAttestedPrgWrite = (
+  a: SurfaceAnswer,
+  operation: Pick<SurfaceOperation, 'method' | 'template'>,
+): boolean => a.redirectTarget?.bounce === 'none' && isCarriedOutWrite(a, operation)
 
 /** The redirects that answer a write (a `307` / `308` only moves the request on). */
 const isSeeOther = (status: number): boolean => status === 302 || status === 303

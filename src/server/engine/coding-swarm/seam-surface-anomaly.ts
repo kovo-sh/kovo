@@ -20,6 +20,7 @@ import { statusBucketOf } from './kovo-run-render.ts'
 import { settlesOperation, type ProveDisposition } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import { operationMatchesLeadRoute } from './swarm-board.ts'
+import { isAttestedPrgWrite } from './unproved-operations.ts'
 
 export type WireAnomalyKind =
   | StatusSplitKind
@@ -228,14 +229,17 @@ export class RouteLedgerSettlement {
   }
 }
 
-/** The `2xx` answers of a state-changing operation when two or more personas drew one (`null` otherwise). */
+/**
+ * The answers of a state-changing operation that carried it out (`2xx`, or Post/Redirect/Get) when two or more personas drew
+ * one (`null` otherwise).
+ */
 function multiPersonaWritesOf(
   { operation }: OperationIdentity,
   answers: readonly SurfaceAnswer[],
   personaCount: number,
 ): SurfaceAnswer[] | null {
   if (personaCount < 2 || !isStateChangingMethod(operation.method)) return null
-  const writes = answers.filter(isServedAnswer)
+  const writes = answers.filter(a => isServedAnswer(a) || isAttestedPrgWrite(a, operation))
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 
