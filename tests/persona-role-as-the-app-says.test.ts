@@ -576,6 +576,49 @@ test('the role stays in an account table with links or buttons to change each va
   }
 })
 
+test('a role that is itself a link or a button is said of its own row only', () => {
+  const button = (text: string) => `<button>${text}</button>`
+  const link = (text: string) => `<a href="/role">${text}</a>`
+  const table = (...rows: string[][]) =>
+    `<table>${rows.map(row => `<tr>${row.map(cell => `<td>${cell}</td>`).join('')}</tr>`).join('')}</table>`
+  const list = (...rows: string[][]) =>
+    items(...rows.map(row => row.map(cell => `<b>${cell}</b>`).join(' ')))
+  const says = (page: string, ...facts: string[]) =>
+    assert.deepEqual(readOf(page).facts, facts, page)
+  for (const show of [table, list])
+    for (const press of [button, link]) {
+      const [olga, max] = [
+        ['olga', press('Owner')],
+        ['max', press('Manager')],
+      ]
+      says(show(max, olga), 'olga', 'Owner')
+      says(show(olga, max), 'olga', 'Owner')
+      // A third member with the role of the account, or with that of the other one.
+      for (const role of ['Owner', 'Manager'])
+        says(show(max, ['pia', press(role)], olga), 'olga', 'Owner')
+      // Rows of different length: what stands in the same place still differs, and what has no other beside it says nothing.
+      says(show([...max, press('Remove')], olga, ['pia']), 'olga', 'Owner')
+      says(show(['olga', press('Log out')], ['Owner']), 'olga', 'Log out', 'Owner')
+      // The same in every row is something to press.
+      const change = press('Change')
+      const settings = show(['Name', 'olga', change], ['Role', 'Owner', change])
+      says(settings, 'Name', 'olga', 'Change', 'Role', 'Owner')
+      // A button beside a plain text of the other row says nothing.
+      const signedIn = show(['Signed in as olga', press('Log out')], ['Role', 'Chief'])
+      says(signedIn, 'Signed in as olga', 'Log out', 'Role', 'Chief')
+      const address = (row: string[]) => [row[0]!, `${row[0]}@app-a.test`, row[1]!]
+      says(show(address(max), address(olga)), 'olga', 'olga', 'Owner')
+    }
+  // The place is the cell, also after one that is empty or holds more than one text.
+  says(
+    table(['<i>M</i> max', '', button('Manager')], ['olga', '', button('Owner')]),
+    'olga',
+    'Owner',
+  )
+  const apart = table(['Name', 'olga', button('Change')], ['Role', 'Owner', '', button('Reset')])
+  says(apart, 'Name', 'olga', 'Change', 'Role', 'Owner', 'Reset')
+})
+
 test('beside an item with only the account, somebody with an address is still left out', () => {
   const single = items('max@app-a.test (Manager)', 'olga@app-a.test', 'Owner')
   assert.deepEqual(readOf(single).facts, ['olga', 'Owner'])
