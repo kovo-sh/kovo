@@ -476,8 +476,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     return withWithheldNodes(among(open), withheld)
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
-  // gate); else the pause renews and never lifts.
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(takers, requiredCap).capable).length > 0
+  // gate); else the pause renews and never lifts. A gate that yields asks for no node, so it pauses nobody.
+  const trackGateDemand = !yielded && job === 'merge-gate' &&
+    gateDemandRemotes(partitionByCapability(takers, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
