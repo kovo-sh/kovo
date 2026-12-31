@@ -374,7 +374,7 @@ async function prepareHop(
   // arm send carries its host-owned tag), so the host arms its pre-probe negative controls on it.
   const role = rawReq.role ?? (claimDiffProbeHop(method) ? 'probe' : undefined)
   const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
-  const query = queryRecordOf(resolvedUrl)
+  const { query } = recordedTargetOf(resolvedUrl)
   const { resolvedWireBody } = resolved
   const pre = { ...hop, query, resolvedBody, resolvedWireBody, usedHandles }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
@@ -545,6 +545,20 @@ async function sendAdmittedExchange(
   return { sent: { res, sentOrder, doneOrder: nextHostTick(state), wire, releases }, admission }
 }
 
+/**
+ * The request target of a recorded `user.fetch` or page hop: the bare path every host reader compares, with the
+ * single-value `query` record never apart from the `pathAndQuery` that keeps each ordered pair (the kernel view reads
+ * the pairs whenever the record cannot carry them all).
+ */
+export const recordedTargetOf = (
+  url: URL,
+): Pick<RecordedRoundExchange, 'origin' | 'path' | 'pathAndQuery' | 'query'> => ({
+  origin: url.origin,
+  path: url.pathname,
+  pathAndQuery: `${url.pathname}${url.search}`,
+  query: queryRecordOf(url),
+})
+
 /** Record one answered hop on the round (seq, exchange id, canary attribution, persona custody). */
 export function recordPreparedExchange(
   core: ProveHostCore,
@@ -590,11 +604,8 @@ export function recordPreparedExchange(
     build: ({ exchangeId, seq }) => ({
       exchangeId,
       seq,
-      origin: resolvedUrl.origin,
+      ...recordedTargetOf(resolvedUrl),
       method: p.method,
-      path: resolvedUrl.pathname,
-      pathAndQuery: `${resolvedUrl.pathname}${resolvedUrl.search}`,
-      query: queryRecordOf(resolvedUrl),
       rawRequestUrl: rawReq.url,
       rawRequestHeaders: p.rawHeaders,
       rawRequestBody: p.rawBody,

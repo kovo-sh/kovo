@@ -17,7 +17,7 @@
  *  TWIN a page write carrying the sink nonce is held until the viewer's clean twin rendered: a silent twin confirms, one
  *       that fired rejects; the hold is bounded, and a sibling write waits for the same capture.
  *  FP   clean twin: an anonymous page hop commits as `anonymous` with a null credential fingerprint and no credential
- *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is never committed.
+ *       header, so it can never stand in for an authenticated principal; a raw-bytes hop is committed as its exact bytes.
  */
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
 import assert from 'node:assert/strict'
@@ -29,6 +29,8 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { after, describe, test, type TestContext } from 'node:test'
 
+import { observedCustodyText } from '../src/server/core/http/body-observation.ts'
+import { toRbacExchange } from '../src/server/verify/coding-prove/prove-exchange-views.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { wireTapDeps } from '../src/server/boundary/browser/scoped-browser-request-policy.ts'
 import {
@@ -582,7 +584,7 @@ describe('round exchange ledger bridge', () => {
     assert.deepEqual(rotated, [APP], 'unsubscribed')
   })
 
-  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are never committed', () => {
+  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are committed losslessly', () => {
     const { core, state, counters } = roundOf()
     const tapRound = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
     tapRound.commit({
@@ -624,8 +626,16 @@ describe('round exchange ledger bridge', () => {
       doneOrder: tapRound.tick(),
       redirectedFrom: null,
     })
-    assert.equal(state.exchanges.length, 1, 'no re-encoded body ever enters the ledger')
-    assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
+    const upload = state.exchanges[1]!
+    assert.equal(upload.exchangeId, 'run-ex-upload')
+    assert.deepEqual(upload.wireRequestBody, { bodyBase64: '/w==' }, 'the exact bytes')
+    assert.equal(
+      observedCustodyText(upload.requestBody!),
+      null,
+      'no re-encoded body ever enters the ledger',
+    )
+    assert.equal(upload.rawRequestBody, upload.requestBody)
+    assert.ok(counters.includes('coding_prove.live_round.bytes_body_sealed'))
     tapRound.commit({
       url: new URL(`${APP}/api/notes?id=1&id=2`),
       request: { method: 'GET', resourceType: 'fetch', headers: H({}), body: { kind: 'none' } },
@@ -636,12 +646,15 @@ describe('round exchange ledger bridge', () => {
       doneOrder: tapRound.tick(),
       redirectedFrom: null,
     })
+    const repeated = state.exchanges[2]!
+    assert.equal(state.exchanges.length, 3)
+    assert.equal(repeated.pathAndQuery, '/api/notes?id=1&id=2')
     assert.equal(
-      state.exchanges.length,
-      1,
-      'a repeated query key is never folded last-wins into the ledger',
+      toRbacExchange(repeated).path,
+      '/api/notes?id=1&id=2',
+      'a repeated query key never reaches a kernel folded last-wins',
     )
-    assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
+    assert.ok(counters.includes('coding_prove.live_round.repeated_query_recorded'))
   })
 
   test('CUT: a broker-cut page body rides the reserved cut mark; its complete twin carries none', () => {
