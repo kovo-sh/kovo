@@ -547,6 +547,8 @@ test("a container that could write the lab's data stops the fork, and the refusa
     { ...IN_MEMORY, Driver: 'rexray' },
     { Options: { type: 'nfs', o: 'addr=10.0.0.1', device: ':/x' } },
     { Options: { type: 'overlay', o: 'lowerdir=/a,upperdir=/b', device: 'overlay' } },
+    // A disk with flags a tmpfs takes too.
+    { Options: { type: 'ext4', o: 'rw,noatime', device: '/dev/sdb1' } },
     // The kernel binds the device, whatever the type says.
     { Options: { type: 'tmpfs', o: 'rbind', device: data } },
     { Options: { type: 'tmpfs', o: 'size=1m,unheard-of', device: 'tmpfs' } },
