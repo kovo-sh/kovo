@@ -31,7 +31,7 @@ import {
 } from './lab-idp-auth0.mjs'
 import { lastLine } from './lab-network.mjs'
 import { MAIL_SIGN_INS, parsePersonaLabels } from './lab-persona-labels.mjs'
-import { readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { atOrigins, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { saveLabSecret } from './lab-vendors.mjs'
 
 /**
@@ -336,15 +336,14 @@ export function planLabIdp(repo, signIn, origins) {
     if (value === undefined) throw new Error(`.kovo/.env has no ${name}`)
     return value
   }
-  const atOrigins = redirectUris => [...new Set(redirectUris.flatMap(u => (u.startsWith('/') ? origins.map(o => `${o}${u}`) : [u])))]
   const providers = signIn.providers.map(provider => {
     if (provider.kind === 'auth0') {
       const accounts = signIn.accounts.map(({ email, auth0 }) => ({ email, ...auth0 }))
       return planAuth0(provider, accounts, ({ name, clientId, public: isPublic, redirectUris, logoutUris, management }) => ({
         clientId: clientId ?? read(auth0EnvNames(name).clientId),
         clientSecret: isPublic ? null : read(auth0EnvNames(name).clientSecret),
-        redirectUris: atOrigins(redirectUris),
-        ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris) }),
+        redirectUris: atOrigins(redirectUris, origins),
+        ...(logoutUris.length > 0 && { logoutUris: atOrigins(logoutUris, origins) }),
         ...(management !== null && { management }),
       }))
     }
@@ -353,7 +352,7 @@ export function planLabIdp(repo, signIn, origins) {
     const client = {
       clientId: read(names.clientId),
       clientSecret: read(names.clientSecret),
-      redirectUris: atOrigins(redirectUris),
+      redirectUris: atOrigins(redirectUris, origins),
     }
     switch (kind) {
       case 'microsoft':

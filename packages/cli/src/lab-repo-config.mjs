@@ -345,6 +345,16 @@ export function readAddressForm(repo) {
 }
 
 /**
+ * The addresses that a sign-in service of the lab takes, from a list of `.kovo/lab.json`: a path is one on each address of the app, any
+ * other text stays as it is. The front page has two texts, with its last slash and without: apps send both, and a provider compares them
+ * to the letter.
+ * @param {string[]} uris @param {string[]} origins the app's own @returns {string[]}
+ */
+export const atOrigins = (uris, origins) => [
+  ...new Set(uris.flatMap(uri => (uri.startsWith('/') ? origins.flatMap(at => (uri === '/' ? [`${at}/`, at] : [`${at}${uri}`])) : [uri]))),
+]
+
+/**
  * The services the lab leaves out, as the ready message lists them beside the lab's fakes.
  * @param {NotCovered[]} services @returns {import('./lab-vendors.mjs').VendorReport[]}
  */

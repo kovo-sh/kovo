@@ -319,5 +319,7 @@ export function auth0Note({ domain, clients, organizations, roles }) {
   const listed = organizations.map(({ id, name, tenant }) => `${name} is ${id}${tenant === name ? '' : ` (tenant ${tenant})`}`)
   const numbers = listed.length === 0 ? '' : `; its organizations: ${listed.join(', ')}`
   const ids = roles.length === 0 ? '' : `; its roles: ${roles.map(({ id, name }) => `${name} is ${id}`).join(', ')}`
-  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}${numbers}${ids}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}`
+  return `${AUTH0_LABEL}: using Kovo fake for ${domain}${where}${numbers}${ids}. Not in the lab, so untested: ${AUTH0_UNTESTED.join(', ')}. ` +
+    'An app with auth0-react or auth0-spa-js needs `"secureAddress": true` in .kovo/lab.json; Kovo\'s own browser then signs in, a ' +
+    "person's own browser cannot yet"
 }

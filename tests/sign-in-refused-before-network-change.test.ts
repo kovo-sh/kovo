@@ -97,6 +97,7 @@ async function told(events: readonly Event[]): Promise<readonly (string | undefi
     error: new PersonaAuthError('INVALID_CREDENTIALS', 'The form stayed.'),
     page: { url: () => LOGIN, locator: () => hidden },
     ...{ step: 'completion', codeTyped: false, mailed: false, cover: null, policy: {} },
+    pageError: null,
     observer: { settleCustody: () => recorder.settle() },
     blocks: {
       opening: () => ({ kind: 'answered', status: 200 }),

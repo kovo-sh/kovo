@@ -171,15 +171,29 @@ test('a lab that switches gets a new project, and its old one when it switches b
   assert.deepEqual(await server(['x', 'https://app-a.example']).register('x', SECURE), same('x'))
 })
 
-test('the boot says so, and names the command that adds the accounts again', t => {
+test('the boot says so, and what fits the accounts of the project it has now', t => {
   const ctx = { platform: 'linux' }
-  assert.deepEqual(changedProjectWarnings(ctx, { kind: 'registered', projectId: 'p' }), [])
-  const said = isNew =>
-    changedProjectWarnings(ctx, { kind: 'changed', projectId: 'p2', before: 'p1', isNew })[0]
+  const notAsked = () => assert.fail('the lab file is read only for a changed project')
+  const same = { kind: 'registered', projectId: 'p' }
+  assert.deepEqual(changedProjectWarnings(ctx, same, notAsked), [])
+  const said = (isNew, lists = true) => {
+    const changed = { kind: 'changed', projectId: 'p2', before: 'p1', isNew }
+    return changedProjectWarnings(ctx, changed, () => lists)[0]
+  }
   assert.equal(said(true).code, 'lab_project_changed')
   assert.match(said(true).message, /made a new project for it \(p2\).*project before \(p1\)/)
   assert.match(said(true).message, /`kovo persona add --all-lab-accounts --project p2 --json`/)
+  assert.match(said(true).message, /To add the accounts here, run `kovo persona add --all-lab/)
+  // Turned back, the accounts are there: only what the lab file lists since then is missing.
   assert.match(said(false).message, /uses the project again that it had at this address \(p2\)/)
+  assert.match(said(false).message, /The accounts and findings it had at this address are in it/)
+  assert.match(said(false).message, /Only for accounts that .* lists since then, run `kovo persona/)
+  assert.doesNotMatch(said(false).message, /To add the accounts here|--login-url/)
+  // A lab file without accounts: the command would only fail.
+  for (const isNew of [true, false])
+    assert.doesNotMatch(said(isNew, false).message, /--all-lab-accounts/)
+  assert.match(said(true, false).message, /add each one with its own `kovo persona add` again/)
+  assert.match(said(false, false).message, /are in it as before\.$/)
 
   // A later "healthy" is about the lab as it stands.
   const home = mkdtempSync(join(tmpdir(), 'kovo-secure-address-'))

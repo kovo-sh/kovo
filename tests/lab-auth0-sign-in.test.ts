@@ -1219,7 +1219,10 @@ test('the lab file: made-up clients, the tenant host, the warning about roles', 
   labIdpCli.mintSignInClients(repo, file)
   assert.deepEqual(plan().clients, clients, 'made up once')
   assert.match(clients[0].clientId, /^[0-9a-f]{32}$/)
-  assert.deepEqual(clients[0].logoutUris, [`${APP}/`, `${APP}/Bye`, `${APP}/bye?from=app`])
+  assert.deepEqual(clients[0].logoutUris, [
+    ...[`${APP}/`, APP, `${APP}/Bye`],
+    `${APP}/bye?from=app`,
+  ])
   assert.deepEqual(clients[1], {
     ...{ clientId: SPA_ID, clientSecret: null, redirectUris: [CALLBACK] },
   })
@@ -1231,6 +1234,10 @@ test('the lab file: made-up clients, the tenant host, the warning about roles', 
     /KOVO_AUTH0_WEB_CLIENT_ID, KOVO_AUTH0_WEB_CLIENT_SECRET in \.kovo\/\.env/,
   )
   assert.doesNotMatch(report.note, /_SPA_/)
+  assert.match(
+    report.note,
+    /An app with auth0-react or auth0-spa-js needs `"secureAddress": true` in \.kovo\/lab\.json; Kovo's own browser then signs in/,
+  )
   assert.ok(!JSON.stringify(report).includes(clients[0].clientSecret))
   assert.deepEqual(labIdpCli.signInOrigins([report]), [{ label: 'Auth0 sign-in', origin: ORIGIN }])
 

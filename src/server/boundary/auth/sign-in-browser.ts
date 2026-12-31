@@ -24,6 +24,7 @@ import {
 import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { watchPageError } from './sign-in-page-error.ts'
 import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
 
@@ -35,6 +36,8 @@ export interface SignInBrowser extends AuthBrowserSession {
   readonly isApp: (origin: string) => boolean
   /** The lab origin whose page asked for `crypto.subtle` and got none, or null. */
   readonly subtleAskedAt: () => string | null
+  /** The first error that the page threw and nobody caught, as the page wrote it, or null. */
+  readonly pageError: () => string | null
 }
 
 export interface SignInBrowserRequest {
@@ -142,13 +145,14 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       },
     })
     blocks.attach(session.page)
+    const pageError = watchPageError(session.page)
     blocks.attachWindows(session.context)
     const close = async (): Promise<void> => {
       await session.close()
       await relay.close()
     }
     const isApp = policy.isExactAllowlisted
-    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt }
+    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt, pageError }
   } catch (error) {
     await relay.close()
     throw error

@@ -145,6 +145,7 @@ import {
 } from './lab-up-failure.mjs'
 import { checkVendorFakes, fakedVendorHosts, fakeVendorRoutes } from './lab-vendors.mjs'
 import { mayRunHere, placeToStart, startApart, stopLedElsewhere } from './nested-labs.mjs'
+import { listsLabAccounts } from './persona-add-lab-accounts.mjs'
 import { checkLabCompose } from './runtime/docker-tools.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { withAmount } from './terminal-progress.mjs'
@@ -713,7 +714,7 @@ async function bootLab(ctx, input, secrets, egress) {
   const warnings = [
     ...withoutOverriddenVendorKeys(prepared.warnings, model), ...signInWarnings(signInFile),
     ...serviceWarnings(signInServices, naming.form), ...addressed, ...lost, ...emptied,
-    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered), ...clerkWarnings, ...forgotten.warnings,
+    ...unsaved, ...noCopies, ...changedProjectWarnings(ctx, registered, () => listsLabAccounts(repoDir)), ...clerkWarnings, ...forgotten.warnings,
     ...(await oldBetterAuthWarnings(repoDir, git)), ...unusedOwnNames(repoDir, file.names),
   ]
   return {
