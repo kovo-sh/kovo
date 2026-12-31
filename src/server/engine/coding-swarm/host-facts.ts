@@ -95,8 +95,8 @@ export type RootOpenWorkKey = 'unproved_served_claims' | 'route_files'
 
 /** What each {@link RootOpenWorkKey} line says. */
 const ROOT_OPEN_WORK_LEGEND =
-  'unproved_served_claims: writes and cross-persona reads the app served with access control unproved (their open claim ' +
-  'classes); route_files: files with a registered route: ops=<operations registered there> read=<lines bash showed any ' +
+  'unproved_served_claims: writes the app carried out, redirects that set a cookie, and reads served across personas, issuing a ' +
+  'credential or showing a crossed marker (their open claim classes); route_files: files with a registered route: ops=<operations registered there> read=<lines bash showed any ' +
   'session>/<all lines>'
 
 /** The static legend of the Root's `[host progress]` footer, one `key: meaning` row per {@link RootFooterKey}. */

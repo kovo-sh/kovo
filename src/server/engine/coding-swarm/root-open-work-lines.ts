@@ -1,17 +1,19 @@
 /**
- * The Root's named open work, on `[host facts]` lines of their own under each `[host progress]` line: which served
- * operations still owe an access verdict, and how much of each route file was read. The footer above keeps counts.
+ * The Root's named open work, on `[host facts]` lines of their own under each `[host progress]` line: which operations
+ * the app acted on still owe a verdict, and how much of each route file was read. The footer above keeps counts.
  * This is the one place either list is rendered. Facts, never a reason to hold a `finish_scan` (Harness Law 3), so
  * nothing is ranked or clipped; a list is stated whole once per session and by changed row afterwards.
  */
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isTracedRow } from './board-frontier.ts'
 import type { RootOpenWorkKey } from './host-facts.ts'
-import { unprovedServedWritesOf } from './root-finish-telemetry.ts'
 import type { RouteFileRow, RouteLedgerTally } from './surface-rows.ts'
 import {
   namedOpenRowsOf,
   opNamesOf,
-  unprovedServedOf,
+  openActedOf,
+  openActedWritesOf,
+  owesIssuance,
   type OpenOperationRow,
 } from './unproved-operations.ts'
 
@@ -32,14 +34,24 @@ const isServedAcrossPersonas = (r: OpenOperationRow): boolean =>
   r.personaCoverage === 'cross_persona_2xx' || r.servedOwners.some(s => s.owner.kind === 'attested')
 
 /**
- * Every unproved served write, then every read served across personas whose access claim is open, each with all its claim
- * classes still open. A prove of another class leaves `authz` listed.
+ * Every acted write, then each acted read that is more than a plain read of one persona: a redirect that issued a cookie, a
+ * read served across personas, and one that owes a credential's own rules or holds a marker that crossed personas. A row
+ * shows all its claim classes still open, and a verdict on one hides no other. Plain reads are left to the counts and
+ * `route-coverage.json`.
  */
-function unprovedServedClaimsOf(open: readonly OpenOperationRow[]): NamedRows {
-  const reads = unprovedServedOf(open).filter(
-    r => !isStateChangingMethod(r.method) && isServedAcrossPersonas(r),
+function unprovedServedClaimsOf({
+  open,
+  tracedSinks,
+}: Pick<RouteLedgerTally, 'open' | 'tracedSinks'>): NamedRows {
+  const reads = openActedOf(open).filter(
+    r =>
+      !isStateChangingMethod(r.method) &&
+      (r.actedBasis.kind === 'credential_issuing_3xx' ||
+        isServedAcrossPersonas(r) ||
+        owesIssuance(r) ||
+        isTracedRow(r, tracedSinks)),
   )
-  const rows = [...unprovedServedWritesOf(open), ...namedOpenRowsOf(reads)]
+  const rows = namedOpenRowsOf([...openActedWritesOf(open), ...reads])
   return new Map(
     opNamesOf(rows).map((name, i) => [name, `(${rows[i]!.outstandingProofFamilies.join(',')})`]),
   )
@@ -54,8 +66,9 @@ function readOf({ read }: RouteFileRow): string {
 export const rootOpenWorkOf = ({
   open,
   routeFiles,
-}: Pick<RouteLedgerTally, 'open' | 'routeFiles'>): RootOpenWork => ({
-  unproved_served_claims: unprovedServedClaimsOf(open),
+  tracedSinks,
+}: Pick<RouteLedgerTally, 'open' | 'routeFiles' | 'tracedSinks'>): RootOpenWork => ({
+  unproved_served_claims: unprovedServedClaimsOf({ open, tracedSinks }),
   route_files: new Map(
     routeFiles.map(f => [f.path, `ops=${f.registeredOperations} read=${readOf(f)}`]),
   ),

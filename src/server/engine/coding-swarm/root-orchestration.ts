@@ -56,7 +56,6 @@ import {
   renderRootFooter,
   rootFooterSegments,
   splitTotal,
-  unprovedServedWritesOf,
   writeFinishFacts,
   type FinishFacts,
   type RejectClassCount,
@@ -64,6 +63,7 @@ import {
   type RootFooterSegment,
 } from './root-finish-telemetry.ts'
 import { rootOpenWorkOf, type RootOpenWork } from './root-open-work-lines.ts'
+import { namedOpenRowsOf, openActedWritesOf } from './unproved-operations.ts'
 import {
   rootFooterFactsOf,
   rootFrontierOf,
@@ -643,7 +643,7 @@ export class RootOrchestrator {
       repeatedRejectClasses: host.repeatedRejectClasses(),
       boardLeads: boardLeadRows(events),
       refusedWrites: host.refusedWrites(),
-      unprovedServedWrites: unprovedServedWritesOf(footer.surface.open),
+      unprovedServedWrites: namedOpenRowsOf(openActedWritesOf(footer.surface.open)),
     })
     host.counter('root.finish.facts_spilled')
   }

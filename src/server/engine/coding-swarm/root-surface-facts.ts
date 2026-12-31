@@ -23,7 +23,7 @@ import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { SwarmBoard, SwarmBoardEvent } from './swarm-board.ts'
 import type { WorkerLeases } from './run-artifacts.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
-import { openOperationOf, tracedSinksOn } from './board-frontier.ts'
+import { isTracedRow } from './board-frontier.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { RouteLedgerTally } from './seam-surface-adapter.ts'
 import { targetSurfaceCollapseFact } from './target-collapse-watchdog.ts'
@@ -33,7 +33,9 @@ import {
   type OpenOperationRow,
   openRedirectedOf,
   opNamesOf,
-  unprovedServedOf,
+  openServedOf,
+  owesIssuance,
+  owingOf,
   untriedWritesOf,
 } from './unproved-operations.ts'
 
@@ -49,7 +51,7 @@ export interface RootFrontier {
    * `PATCH /a/:id (input_execution,header_contract)`.
    */
   readonly untriedFamilyWrites: readonly string[]
-  /** Every read answered `2xx` whose access claim is still open (`unprovedServedOf`). */
+  /** Every read answered `2xx` whose access claim is still open. */
   readonly unprovedServedReads: readonly string[]
   /** Every state-changing operation something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingOps: readonly string[]
@@ -171,21 +173,14 @@ function unprovedNonAuthzOf({
   tracedSinks,
 }: Pick<RouteLedgerTally, 'open' | 'tracedSinks'>): string[] {
   const acted = new Set(openActedOf(open))
-  const isTraced = (r: OpenOperationRow): boolean => {
-    const named = openOperationOf(r)
-    return named !== null && tracedSinksOn(named.op, tracedSinks).length > 0
-  }
-  // Only an answer that issued a credential asks either family.
-  const hasIssued = (r: OpenOperationRow): boolean =>
-    r.outstandingProofFamilies.some(f => f === 'cross_site' || f === 'protocol_state')
   const isSent = (r: OpenOperationRow): boolean => Object.keys(r.answeringPersonas).length > 0
   const rows = open.filter(
     r =>
       nonAuthzFamiliesOf(r).length > 0 &&
       (acted.has(r) ||
-        hasIssued(r) ||
+        owesIssuance(r) ||
         r.proveAttempts > 0 ||
-        isTraced(r) ||
+        isTracedRow(r, tracedSinks) ||
         (isSent(r) && r.unsentParams.names.length > 0)),
   )
   return opNamesOf(namedOpenRowsOf(rows)).map(
@@ -215,7 +210,9 @@ export function rootFrontierOf({
       (name, i) => `${name} (${otherwiseUntried[i]!.untriedProofFamilies.join(',')})`,
     ),
     unprovedServedReads: opNamesOf(
-      namedOpenRowsOf(unprovedServedOf(open).filter(r => !isStateChangingMethod(r.method))),
+      namedOpenRowsOf(
+        owingOf(openServedOf(open), 'authz').filter(r => !isStateChangingMethod(r.method)),
+      ),
     ),
     unsentMutatingOps: unsentNamesOf(siblings.unsentMutating),
     unsentSourceReads: unsentNamesOf(siblings.unsentSourceReads),
@@ -225,11 +222,7 @@ export function rootFrontierOf({
         methods.map(method => ({ op: `${method} ${path}`, origin })),
       ),
     ),
-    unprovedRedirectOps: opNamesOf(
-      namedOpenRowsOf(
-        openRedirectedOf(open).filter(r => r.outstandingProofFamilies.includes('authz')),
-      ),
-    ),
+    unprovedRedirectOps: opNamesOf(namedOpenRowsOf(owingOf(openRedirectedOf(open), 'authz'))),
     unplacedGraphqlOps: unplacedGraphql.map(
       ({ opType, field, declaringFile, line }) => `${opType} ${field} (${declaringFile}:${line})`,
     ),

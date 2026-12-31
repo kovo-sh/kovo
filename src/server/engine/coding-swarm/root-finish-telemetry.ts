@@ -2,8 +2,8 @@
  * The Root's raw finish telemetry (C87 M2, Harness Law #3): the per-turn `[host progress]` footer, the run-scoped
  * prove tallies it reads, and the `/kovo-shared/finish-facts.json` spill a `finish_scan` call writes. Raw facts only:
  * no threshold, no share cap and no gate; the footer counts the long lists, and `kovo-board open` names their operations
- * (`board-frontier.ts`). The lines under it name each open claim on a served write or a cross-persona read
- * (`root-open-work-lines.ts`), and the spill each unproved served write.
+ * (`board-frontier.ts`). The lines under it name the open claims on what the app acted on (`root-open-work-lines.ts`), and
+ * the spill each acted write with one.
  * `finish_scan` is held solely by the structural
  * children-in-flight fact (`root-orchestration.ts`); the model's disposition is advisory and recorded beside the
  * receipt-derived `hostVerified` (`confirmed > 0`), so the jq-able spill carries every list in full.
@@ -41,14 +41,7 @@ import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
-import {
-  namedOpenRowsOf,
-  openRedirectedOf,
-  renderNamedRows,
-  unprovedServedOf,
-  type OpenOperationRow,
-} from './unproved-operations.ts'
-import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { renderNamedRows, type namedOpenRowsOf } from './unproved-operations.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -267,17 +260,6 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
   return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
 }
 
-/** Every write answered `2xx`, then every one only by an attested Post/Redirect/Get, whose access claim is still open. */
-export const unprovedServedWritesOf = (
-  open: readonly OpenOperationRow[],
-): ReturnType<typeof namedOpenRowsOf> =>
-  namedOpenRowsOf([
-    ...unprovedServedOf(open).filter(r => isStateChangingMethod(r.method)),
-    ...openRedirectedOf(open).filter(
-      r => r.attestedPrgWrite === true && r.outstandingProofFamilies.includes('authz'),
-    ),
-  ])
-
 /**
  * The method-sibling counts: operations and paths a state-changing or server-declared method was never sent to.
  * `route-coverage.json` names every row under the same key, and `finish-facts.json` under `footer.surface.siblings`.
@@ -457,8 +439,8 @@ export interface FinishFacts {
   readonly boardLeads: readonly OpenBoardLead[]
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
-  /** Every write answered `2xx` or by Post/Redirect/Get with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
-  readonly unprovedServedWrites: ReturnType<typeof unprovedServedWritesOf>
+  /** Every write the app acted on with a proof family still open, by operation and persona (`openActedWritesOf`). */
+  readonly unprovedServedWrites: ReturnType<typeof namedOpenRowsOf>
 }
 
 /** Atomically (re)write the spill. */
