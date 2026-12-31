@@ -222,7 +222,13 @@ export async function rig(
   t.after(() => rt.dispose())
   /** How often the host reported `kind` in this run. */
   const eventCount = (kind: string) => shared.storage.eventsOfKinds(rt.cell.run.id, [kind]).length
-  return Object.assign(rt, { eventCount })
+  /** The kernel verdicts of this run in storage that claim a leak: confirmed, or left open for policy review. */
+  const leakClaims = () =>
+    shared.storage
+      .listKernelInputSnapshots(rt.cell.run.id)
+      .filter(row => row.outcome === 'confirmed' || row.reasonCode === 'effect_policy_open')
+      .map(row => `${row.oracle}:${row.outcome}:${row.reasonCode ?? ''}`)
+  return Object.assign(rt, { eventCount, leakClaims })
 }
 
 export const plant = `const [a, b] = kovo.personas

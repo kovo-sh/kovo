@@ -3,12 +3,15 @@
  * False-positive guard (rung 1, < 5s, $0): a page that turns away a visitor without a cookie and opens to any cookie is
  * public, though the account that read it was signed in all along. The host asks for the page once more with made-up
  * credentials after the cookie-less control was refused, so neither `field_scope_rls` nor `universal` may claim a leak.
+ * When that read gets no usable answer (`429`, `5xx`, a dropped connection), nobody knows whether any cookie opens the
+ * page: the claim ends `refuter_unsent` and no verdict that claims a leak is stored.
  * The TP twins: a board only a real sign-in opens stays a leak.
  *
  * Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1 `app-a`.
  * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
  */
 import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, it } from 'node:test'
 import { madeUpTwinExchangeOf } from '../src/server/boundary/transport/broker-host-cookie-custody.ts'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
@@ -38,6 +41,8 @@ function boardReads({ wire }: App) {
     lines: reads.map(w => (w.user !== null ? 'signed_in' : isBare(w) ? 'bare' : 'made_up')),
   }
 }
+const TWIN_SENT = 'coding_prove.anon_control.made_up_twin_sent'
+const TWIN_UNOBSERVED = 'coding_prove.anon_control.made_up_twin_unobserved'
 const CHECKS = ['/me', 'none'] as const
 /** `universal` whose script made its own signed-out read, which the host takes as the cookie-less control. */
 const OWN_CONTROL = {
@@ -109,6 +114,55 @@ describe('TP twin: only a real sign-in opens the board', () => {
         if (leak === 'confirmed') assert.equal(out.confirmed, true, why(out))
         else assert.equal(out.reasonCode, leak, why(out))
         assertTwins(app, check, 401)
+        assert.ok(rt.leakClaims().length > 0, 'the verdict that claims the leak is stored')
+        assert.ok((rt.counters()[TWIN_SENT] ?? 0) > 0)
+        assert.equal(rt.counters()[TWIN_UNOBSERVED] ?? 0, 0)
+      })
+})
+
+const REAL_SIDS = ['sid=vault-alice-7f3a91c25b', 'sid=vault-bob-4e8d06b51f'] as const
+/** How the board fails a cookie the app never issued: a status, a throttle with a `Retry-After`, or no answer at all. */
+const FAILURES = ['429', '429 Retry-After', '500', 'dropped'] as const
+
+/** The public board that opens to any cookie and fails strangers, and how often a stranger asked for it. */
+function failingBoard(failure: (typeof FAILURES)[number]) {
+  const failsStrangers = failure === '500' ? 500 : 429
+  const app = boardApp({
+    ...{ renews: false, clears: false, board: 'public', ends: 'never' },
+    ...(failure === 'dropped' ? {} : { failsStrangers }),
+  })
+  let strangers = 0
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    const cookies = req.headers.cookie ?? ''
+    const isStranger =
+      req.url === '/board' && cookies !== '' && !REAL_SIDS.some(sid => cookies.includes(sid))
+    if (isStranger) strangers += 1
+    if (isStranger && failure === 'dropped') return void req.socket.destroy()
+    if (isStranger && failure === '429 Retry-After') res.setHeader('retry-after', '1')
+    app.handler(req, res)
+  }
+  return { ...app, handler, strangers: () => strangers }
+}
+
+describe('clean twin: any cookie opens the board, but the made-up read got no usable answer', () => {
+  for (const failure of FAILURES)
+    for (const { name, run } of PROOFS)
+      it(`${failure} (${name})`, async t => {
+        const app = failingBoard(failure)
+        const rt = await rig(t, app, 'both')
+        const out = await rt.kernel.runProofScript(run)
+        assert.equal(out.confirmed, false, why(out))
+        assert.equal(out.reasonCode, 'refuter_unsent', why(out))
+        assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
+        const { bare } = boardReads(app)
+        assert.ok(bare.length > 0 && bare.every(w => w.status === 401))
+        assert.equal(
+          app.strangers(),
+          bare.length,
+          'one made-up read per round, whoever asks for it',
+        )
+        assert.equal(rt.counters()[TWIN_UNOBSERVED], bare.length)
+        assert.equal(rt.counters()[TWIN_SENT] ?? 0, 0)
       })
 })
 

@@ -7,6 +7,14 @@ import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { CsrfSurfaceOutcome } from './csrf-surface-custody.ts'
 import { CandidateTranscriptOverlay } from './transcript-overlay.ts'
 
+/**
+ * What the round learned from asking for a probe's page with made-up credentials. `unobserved`: the send failed, or the
+ * target answered it `429` / `5xx`, so whether any cookie opens the page is unknown (`reason`: why).
+ */
+export type MadeUpTwinOutcome =
+  | { readonly kind: 'settled'; readonly exchangeId: string }
+  | { readonly kind: 'unobserved'; readonly probeExchangeId: string; readonly reason: string }
+
 export interface RoundChoreographyState {
   /** The arms the round's current probe bracket dispatched, by demand (`choreography/control-arm-builders.ts`). */
   readonly armDemands: Map<string, Promise<RecordedProveExchange>>
@@ -16,6 +24,8 @@ export interface RoundChoreographyState {
   readonly transcript: CandidateTranscriptOverlay
   /** The operations a `raw429` hop of the round measured (`prove-rate-limit-probe.ts` `hopRetryAfterPolicyOf`). */
   readonly measuredLimits: Set<string>
+  /** The one made-up twin asked per probe, by the probe's exchange id (`anon-control.ts` `sendMadeUpTwin`). */
+  readonly madeUpTwins: Map<string, MadeUpTwinOutcome>
   /** The exchange a settlement found inside its burst window (`burstContaminatedBy`; `null`: none voided one). */
   burstIntruder: string | null
 }
@@ -25,5 +35,6 @@ export const newRoundChoreographyState = (): RoundChoreographyState => ({
   csrfSurfaces: new Map(),
   transcript: new CandidateTranscriptOverlay(),
   measuredLimits: new Set(),
+  madeUpTwins: new Map(),
   burstIntruder: null,
 })

@@ -24,6 +24,7 @@ import {
   attestedCsrfDigestOf,
   csrfTokenDigest,
 } from '../../../boundary/transport/broker-csrf-attestation.ts'
+import { isSettledStatus } from '../../../boundary/transport/persona-identity-reads.ts'
 import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../../core/http/csrf-extract.ts'
 import {
   allDecodedValues,
@@ -349,8 +350,10 @@ function anonCallsOf(
  * A page that turns away a visitor without a cookie may still open to any cookie, a made-up one included: what a signed-in
  * persona reads there is public. So a read the persona was served and every cookie-less call was refused is sent once more
  * with the persona's credentials made up. It carries no role tag and never stands in for the cookie-less control. One twin
- * answers for every candidate of the round. Only a read that shows the owner's planted value is asked again: no other
- * claim turns on who else is served it, and a revocation or CORS proof counts the anonymous reads of its surface.
+ * answers for every candidate of the round; one that was lost, throttled or answered `5xx` is recorded `unobserved`, never
+ * asked again, and ends each claim it could refute unjudged (`prepared-arm-settlement.ts`). Only a read that shows the
+ * owner's planted value is asked again: no other claim turns on who else is served it, and a revocation or CORS proof
+ * counts the anonymous reads of its surface.
  */
 async function sendMadeUpTwin(
   core: ProveHostCore,
@@ -361,6 +364,8 @@ async function sendMadeUpTwin(
 ): Promise<void> {
   if (!isReplaySafeReadMethod(probe.method.toUpperCase()) || plan.placement === 'before_probe')
     return
+  const { madeUpTwins } = state.choreography
+  if (madeUpTwins.has(probe.exchangeId)) return
   if (probe.actorPersona === ANONYMOUS_PERSONA || !is2xx(probe)) return
   // A declared tenancy round (`after_probe`) is not covered: a page any cookie opens still reads as an open policy there.
   if (plan.placement === 'after_probe' && state.settlementIntent.kind !== 'universal') return
@@ -369,17 +374,39 @@ async function sendMadeUpTwin(
   const planted = [...minted, ...plan.keepSecrets]
   if (!planted.some(value => responseShows(probe, value))) return
   const calls = anonCallsOf(state, probe, plan).filter(e => e.origin === probe.origin)
-  if (calls.length === 0 || calls.some(e => isMadeUpTwin(e) || is2xx(e))) return
+  const answers = (e: RecordedRoundExchange): boolean =>
+    (isMadeUpTwin(e) && isSettledStatus(e.status)) || is2xx(e)
+  if (calls.length === 0 || calls.some(answers)) return
+  const unobserved = (reason: string): void => {
+    madeUpTwins.set(probe.exchangeId, {
+      kind: 'unobserved',
+      probeExchangeId: probe.exchangeId,
+      reason,
+    })
+    core.onCounter?.('coding_prove.anon_control.made_up_twin_unobserved')
+  }
   const lane: MadeUpTwinLane = { kind: 'made_up_twin', personaHandle: probe.actorPersona }
   const url = `${probe.origin}${probe.pathAndQuery}`
-  const twin = await sendCounted(core, () => {
-    const { headers } = probeAnonReplayHeaders(core, probe)
-    return send({ method: probe.method.toUpperCase(), url, headers }, lane)
-  })
-  if (twin === null) return
+  let failure = 'send_failed'
+  const twin = await sendCounted(
+    core,
+    () => {
+      const { headers } = probeAnonReplayHeaders(core, probe)
+      return send({ method: probe.method.toUpperCase(), url, headers }, lane)
+    },
+    err => {
+      if (err instanceof ProveHttpTransportError) failure = err.reasonCode
+    },
+  )
+  // Refused before any request: an account the script signed in itself has no made-up twin, so no answer was lost.
+  if (twin === null && failure === 'BROKER_DENIED')
+    return core.onCounter?.('coding_prove.anon_control.made_up_twin_unsendable')
+  if (twin === null) return unobserved(failure)
   state.choreography.transcript.rewrite(state, e =>
     e.exchangeId === twin.exchangeId ? { ...e, [MADE_UP_TWIN]: true } : e,
   )
+  if (!isSettledStatus(twin.status)) return unobserved(`http_${twin.status}`)
+  madeUpTwins.set(probe.exchangeId, { kind: 'settled', exchangeId: twin.exchangeId })
   core.onCounter?.('coding_prove.anon_control.made_up_twin_sent')
 }
 
@@ -681,12 +708,14 @@ async function sendServerErrorAnchorRead(
 export async function sendCounted(
   core: ProveHostCore,
   sendOnce: () => Promise<RecordedRoundExchange>,
+  onError?: (err: unknown) => void,
 ): Promise<RecordedRoundExchange | null> {
   try {
     return await sendOnce()
   } catch (err) {
     const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
     core.onCounter?.(`coding_prove.anon_control_failed.${kind}`)
+    onError?.(err)
     return null
   }
 }
