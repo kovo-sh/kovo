@@ -20,7 +20,8 @@
  *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
  *     exactly head + finished batches (a lost shard without a failure of its own, `settleLostShard`, or one that
  *     left a claimed batch unfinished, is inconclusive and hands back everything it was given), so the coordinator can prove an exact cover of the selection.
- *     A primary that is placed later (`LatePrimary`, pre-enqueue-mac-first.mts) joins the same queue when it comes.
+ *     A primary that is placed later (`LatePrimary`, pre-enqueue-mac-first.mts) joins the same queue when it comes; the
+ *     run ends without it once every file is settled.
  *
  * Shard side (`runPreEnqueueShardCli`, routed from the `pre-enqueue-check.mts tree` CLI entry):
  *   - `stream` (`--test-only --files <head> --files-stream <token>`): one `run-fast-tests.sh --files-stream --json` runs
@@ -437,7 +438,7 @@ export interface LateJoin {
   /** No further probe will run: the check stops waiting for nodes. */
   done(): void
 }
-/** A worker that comes while the stream runs. The stream stays open for it, also when no shard runs any more. */
+/** A worker that comes while the stream runs. The stream stays open for it while files wait that no shard will run. */
 export interface LatePrimary {
   /** null: it will not come (the check is cancelled). */
   readonly node: Promise<ShardNodeRef | null>
@@ -549,6 +550,9 @@ export async function runStreamedShards(run: StreamRun): Promise<{
       else stopAll()
     }
   }
+  /** Files are left that wait for the late primary. */
+  const wanted = () =>
+    awaited && ((run.primary?.head.length ?? 0) > 0 || dispatch.pending().length > 0)
   const ended = new AbortController()
   const attach = async (late: LateJoin): Promise<number> => {
     let joined = 0
@@ -603,7 +607,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
         .finally(run.late.done)
     : Promise.resolve(0)
   try {
-    while (awaited || settled.some(s => s === null)) {
+    while (wanted() || settled.some(s => s === null)) {
       // Exits recorded before this poll: the poll reads those logs to their end.
       if (!failed && run.refused()) {
         failed = true
@@ -612,7 +616,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
       const exited = exits.flatMap((e, i) => (e !== null && settled[i] === null ? [i] : []))
       for (const i of await dispatch.poll()) launches[i].cancel()
       for (const i of exited) settle(i, null)
-      if (awaited || settled.some(s => s === null)) await delay(BATCH_POLL_MS)
+      if (wanted() || settled.some(s => s === null)) await delay(BATCH_POLL_MS)
     }
   } catch (err) {
     stopAll()
@@ -623,7 +627,7 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     ended.abort()
     run.signal.removeEventListener('abort', stopAll)
   }
-  await primaryJoin
+  if (!awaited) await primaryJoin
   const joined = await attaching
   return {
     settled: settled.filter((s): s is SettledShard => s !== null),

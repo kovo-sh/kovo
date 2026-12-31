@@ -162,7 +162,7 @@ export const USAGE = `Usage:
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
       (--gate-role: dispatch-ledger the run + the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, or enforce when this
        coordinator runs with KOVO_GATE_UNIT_CACHE=enforce; seed + pull)
-      (--test-only-shard: a pre-enqueue gate cmd that only runs test files, the one run a testsOnly node takes)
+      (--test-only-shard: a pre-enqueue gate cmd that a testsOnly node may take: test files, the plan or the checks step)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
