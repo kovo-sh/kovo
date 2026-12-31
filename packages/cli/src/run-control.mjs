@@ -138,7 +138,8 @@ function decide(decision) {
       throw usage(`--scope must be one of ${APPROVE_SCOPES.join('|')} (got "${flags.scope}").`,
         kovoCommand(['runs', 'approve', runId, ...(flags.all ? ['--all'] : ids)]))
     }
-    if (flags.scope !== undefined && ids.length !== 1) throw usage('--scope needs one approval id; several are approved once each.', listCmd)
+    if (flags.scope !== undefined && ids.length !== 1)
+      throw usage('--scope needs one approval id; several are approved once each.', listCmd)
     const conn = connect(ctx, flags)
     const data = await rpcCall(ctx, conn, 'runData', { runId })
     const pending = pendingApprovals(data)

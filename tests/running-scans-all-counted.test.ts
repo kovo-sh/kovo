@@ -237,7 +237,13 @@ const SERVERS: Record<string, Server> = {
   'does not run': { health: NO_ANSWER('ECONNREFUSED'), lists: false, runs: false, isOff: true },
   // The machine forwards the port all the same.
   "does not run in Kovo's machine": {
-    ...{ health: NO_ANSWER('ECONNRESET'), lists: false, runs: false, isOff: true, engine: VM_ENGINE },
+    ...{
+      health: NO_ANSWER('ECONNRESET'),
+      lists: false,
+      runs: false,
+      isOff: true,
+      engine: VM_ENGINE,
+    },
   },
 }
 const WORDS = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo' }
@@ -259,8 +265,15 @@ for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.e
         const isKovoAsked = args.includes('label=com.docker.compose.service=kovo')
         // A container that runs beside a server that does not is one of the user's own project, called `kovo` too.
         const folder = runs ? home : '/home/me/kovo'
-        const labels = { 'com.docker.compose.project': 'kovo', 'com.docker.compose.project.working_dir': folder }
-        const stdout = args.includes('inspect') ? JSON.stringify({ Name: '/kovo-kovo-1', Labels: labels }) : isKovoAsked && (runs || isOff) ? 'f00d\n' : ''
+        const labels = {
+          'com.docker.compose.project': 'kovo',
+          'com.docker.compose.project.working_dir': folder,
+        }
+        const stdout = args.includes('inspect')
+          ? JSON.stringify({ Name: '/kovo-kovo-1', Labels: labels })
+          : isKovoAsked && (runs || isOff)
+            ? 'f00d\n'
+            : ''
         return { code: 0, stdout, stderr: '' }
       },
     })
@@ -269,7 +282,10 @@ for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.e
     ctx.stackRuntime = { ...runtime, dockerArgv: argv, composeArgv: argv }
     const upgrade = (flags = {}) =>
       refuseWhileScanning(ctx, resolveStackConfig(ctx, home), flags, { ...WORDS, say: () => {} })
-    const kinds = [(await sandboxUse(ctx, home)).scans.kind, (await interruptedScans(ctx, home)).kind]
+    const kinds = [
+      (await sandboxUse(ctx, home)).scans.kind,
+      (await interruptedScans(ctx, home)).kind,
+    ]
     if (isOff) {
       assert.deepEqual(await upgrade(), { checked: true, active: [] })
       // The second one cannot ask Docker, which is what does not work there.
@@ -280,7 +296,10 @@ for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.e
     const refusal = lists ? /^Active scan\(s\) in progress/ : /^Could not check for active scans \(/
     await assert.rejects(upgrade(), (error: Error & { hint: string }) => {
       assert.match(error.message, refusal)
-      assert.match(error.hint, lists ? /run-7 \(running\)/ : /re-run with --force to upgrade anyway/)
+      assert.match(
+        error.hint,
+        lists ? /run-7 \(running\)/ : /re-run with --force to upgrade anyway/,
+      )
       return true
     })
     assert.equal((await upgrade({ force: true })).active.length, lists ? 1 : 0)

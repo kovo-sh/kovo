@@ -82,8 +82,8 @@ export function runHold(data) {
 
 /**
  * Whose turn it is with a run: the one answer for `kovo scan` and `kovo wait`. The judging of what a scan found is part of its run.
- * @typedef {{ kind: 'working', at: string, hasScope: boolean } | { kind: 'needs_user', hold: Exclude<RunHold, { kind: 'none' }> } | { kind: 'scope_open' }
- *   | { kind: 'over' }} RunTurn `at`: where it is; `hasScope`: what to scan is approved; `scope_open`: Kovo has looked at the app, and
+ * @typedef {{ kind: 'working', at: string, hasScope: boolean } | { kind: 'needs_user', hold: Exclude<RunHold, { kind: 'none' }> }
+ *   | { kind: 'scope_open' } | { kind: 'over' }} RunTurn `at`: where it is; `hasScope`: what to scan is approved; `scope_open`: Kovo has looked at the app, and
  *   nobody has approved that
  * @param {any} data `runData` @returns {RunTurn}
  */

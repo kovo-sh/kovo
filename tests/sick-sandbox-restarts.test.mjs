@@ -175,7 +175,10 @@ test('a server that is slow to say whether Docker answers, but names a scan, is 
     /Kovo's server in the VM still answers, and a scan has not finished \(run-7\)/,
   )
   // A VM that hangs answers nobody, and a Docker that the server calls dead runs no scan.
-  assert.deepEqual([hold(null, UNKNOWN), hold(null, { kind: 'none' }), hold(false, SCAN)], [null, null, null])
+  assert.deepEqual(
+    [hold(null, UNKNOWN), hold(null, { kind: 'none' }), hold(false, SCAN)],
+    [null, null, null],
+  )
 })
 
 for (const scans of [SCAN, UNKNOWN]) {

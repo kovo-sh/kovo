@@ -92,8 +92,7 @@ async function computer(t, { folder, version, platform = 'linux', installRef = n
       ...{ now: () => Date.now() + waited, sleep: async ms => void (waited += ms) },
       request: async url => {
         assert.ok(String(url).startsWith(URL_HERE), `asked ${url}`)
-        if (!docker.serverUp)
-          throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
+        if (!docker.serverUp) throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
         return { status: 200, headers: {}, text: 'ok' }
       },
       readTextFile: path => {

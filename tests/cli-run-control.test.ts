@@ -405,7 +405,9 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
   assert.equal(list.env.data.pendingApprovals.length, 2)
   for (const verb of ['approve', 'deny'])
     assert.ok(
-      commandsOf(list.env).includes(`kovo runs ${verb} ${RUN_ID} ${APPROVAL_A} ${APPROVAL_B} --json`),
+      commandsOf(list.env).includes(
+        `kovo runs ${verb} ${RUN_ID} ${APPROVAL_A} ${APPROVAL_B} --json`,
+      ),
     )
 
   const one = await call('approve', RUN_ID, APPROVAL_A, '--scope', 'route')
