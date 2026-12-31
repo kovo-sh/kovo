@@ -70,7 +70,7 @@ describe('pollFsSentinel on a fake clock', () => {
     const out = await pollFsSentinel(state, rec, mode, new AbortController().signal, clock)
     return { ...out, listings: rec.snapshots.length }
   }
-  const WAIT = { kind: 'probe_wait' } as const
+  const WAIT = { kind: 'probe_wait', phaseRemainingMs: 2 * PROVE_OOB_DRAIN_MS } as const
 
   test('a write already there costs no wait', async () => {
     const out = await poll(WAIT, [{ atMs: 0, name: 'out.txt', data: NONCE }])
@@ -85,6 +85,11 @@ describe('pollFsSentinel on a fake clock', () => {
   test('a silent target is listed for the whole registered window', async () => {
     const out = await poll(WAIT, [])
     assert.deepEqual([out.stop, out.waitedMs], ['window_elapsed', PROVE_OOB_DRAIN_MS])
+  })
+
+  test('a short settlement phase keeps half of its time for the verdict', async () => {
+    const out = await poll({ ...WAIT, phaseRemainingMs: 3_000 }, [])
+    assert.deepEqual([out.stop, out.waitedMs], ['window_elapsed', 1_500])
   })
 
   test('an entry that is not the sentinel stops the wait; one still being written does not', async () => {

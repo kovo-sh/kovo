@@ -2,7 +2,8 @@
  * Host-polled drop listings of an asynchronous `file_boundary` write (`layer: verify`). A target may answer `202` and let a
  * worker write the file later, after the script took its last `fsSnapshot`. The host then keeps listing the drop dir:
  *
- *   - `probe_wait` (settlement): until the nonce lands, a foreign entry appears, or the registered drain window ends;
+ *   - `probe_wait` (settlement): until the nonce lands, a foreign entry appears, or the registered drain window ends. It
+ *     takes at most half of what the settlement phase has left, so the kernel can still judge the round afterwards;
  *   - `control_hold` (exit of `kovo.control(...)`): for a fixed time, so a worker the benign control queued is given at
  *     least as long to write as the probe's own worker took. Any entry ends it: the control window is contaminated.
  *
@@ -60,7 +61,7 @@ export function readFsDrop({ entries }: FsDropListing, nonce: string): FsDropRea
 
 /** Which wait a poll serves (module doc). */
 export type FsSnapshotPollMode =
-  | { readonly kind: 'probe_wait' }
+  | { readonly kind: 'probe_wait'; readonly phaseRemainingMs: number }
   | { readonly kind: 'control_hold'; readonly holdMs: number }
 
 /** Why a poll ended. */
@@ -78,10 +79,10 @@ export interface FsSnapshotPollOutcome {
 }
 
 /** How long `mode` may list: a test narrows only the probe's await, never the control's hold. */
-function windowMsOf(mode: FsSnapshotPollMode): number {
+export function fsPollWindowMsOf(mode: FsSnapshotPollMode): number {
   switch (mode.kind) {
     case 'probe_wait':
-      return PROVE_OOB_DRAIN_WINDOW.ms
+      return Math.min(PROVE_OOB_DRAIN_WINDOW.ms, mode.phaseRemainingMs / 2)
     case 'control_hold':
       return Math.min(mode.holdMs, PROVE_OOB_DRAIN_MS)
     default:
@@ -110,7 +111,7 @@ export async function pollFsSentinel(
     },
     done: ({ reading }) => ends(reading),
     intervalMs: PROVE_SETTLE_POLL_INTERVAL_MS,
-    deadlineMs: startedMs + windowMsOf(mode),
+    deadlineMs: startedMs + fsPollWindowMsOf(mode),
     ...{ signal, clock },
   })
   const stopOf = (): FsSnapshotPollStop => {

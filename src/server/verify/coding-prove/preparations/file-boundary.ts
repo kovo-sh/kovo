@@ -21,13 +21,16 @@ import {
 import { runVfsReadArms } from '../prove-file-boundary-vfs.ts'
 import {
   fsControlHoldFor,
+  fsPollWindowMsOf,
   type FsSnapshotPollOutcome,
   pollFsSentinel,
   readFsDrop,
 } from '../prove-fs-snapshot-poll.ts'
+import { PROVE_OOB_DRAIN_WINDOW } from '../oob/round-drain.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
 import { effectiveRoundSignal } from '../prove-round-lifecycle.ts'
 import { ProveSandboxApiMisuseError } from '../prove-sandbox-api.ts'
+import { settlementPhaseRemainingMs } from '../prove-settlement-clock.ts'
 
 export const prepare: ArmPrepare<FileBoundaryEvidence> = async ctx => ({
   kind: 'ready',
@@ -100,9 +103,12 @@ async function lateWriteEvidenceOf(
       readFsDrop(last, rec.nonce) === 'in_progress')
   if (unlanded) {
     const signal = effectiveRoundSignal(state.signal)
+    const phaseRemainingMs = settlementPhaseRemainingMs(signal)
+    const wait = { kind: 'probe_wait', phaseRemainingMs } as const
+    if (fsPollWindowMsOf(wait) < PROVE_OOB_DRAIN_WINDOW.ms) count('probe_wait.cut_by_phase_budget')
     let polled: FsSnapshotPollOutcome
     try {
-      polled = await pollFsSentinel(state, rec, { kind: 'probe_wait' }, signal)
+      polled = await pollFsSentinel(state, rec, wait, signal)
     } catch (err) {
       // The drop tree outgrew what one listing may hold: more than the one file the probe asked for.
       if (!(err instanceof ProveSandboxApiMisuseError)) throw err
