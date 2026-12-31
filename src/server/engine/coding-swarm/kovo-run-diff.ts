@@ -27,6 +27,8 @@ function factLabelOf(kind: RouteLedgerFactKind, sightings: readonly SurfaceAnswe
       return 'authentication status split'
     case 'principal_split':
       return 'principal status split'
+    case 'anon_2xx_write':
+      return kind
     case 'multi_persona_write':
       return sightings.some(s => isRedirect(s.status))
         ? 'multi-persona write'

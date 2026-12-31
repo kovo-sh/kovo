@@ -30,6 +30,7 @@ export const EMPTY_TALLY: RouteLedgerTally = {
   openWork: {
     untriedWritesCount: 0,
     unsentMutatingCount: 0,
+    unsentSourceReadsCount: 0,
     unsettledWritesCount: 0,
     unprovedReadsCount: 0,
     unprovedRedirectsCount: 0,

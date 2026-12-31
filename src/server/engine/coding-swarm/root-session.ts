@@ -17,8 +17,8 @@
  *     tool result in context (`noteRoleToolResult`: an unread one holds `finish_scan`);
  *   - `kovo-run`: every session runs the full Script API; the Root's own rounds count
  *     `coding_swarm.root.direct_kovo_run`;
- *   - worker events: settled reports and silent workers are pushed as one `user` message with the run's frontier
- *     lists (`renderWorkerEvents`);
+ *   - worker events: settled reports and silent workers are pushed as one `user` message with frontier changes
+ *     (`renderWorkerEvents`);
  *   - narration: a tool-less Root reply is NEVER terminal (`afterReply`): it yields to running workers (the session parks
  *     until one has something for it), else one `[host notice]` fact line is appended; a child's first prose-only reply
  *     is warned once (`WorkerTurnShape.endWarning`), its next one ends its session;
@@ -44,6 +44,7 @@ import {
   renderRootFooterDelta,
   type RootFooterDeltaState,
 } from './root-finish-telemetry.ts'
+import type { RootFrontier } from './root-surface-facts.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { SwarmBoard, SwarmBoardDelta, SwarmBoardEvent } from './swarm-board.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './swarm-llm-types.ts'
@@ -345,14 +346,28 @@ export async function parkIfYielded(role: SwarmSessionRole, signal: AbortSignal)
     await role.orchestrator.workerEvents.parkUntilEvent(signal)
 }
 
-/** One push as the Root reads it: a count line, then one fact per line (reports and lists whole, never cut). */
-export function renderWorkerEvents(b: RootEventPush): string {
+/** One push as the Root reads it: whole reports, changed frontier entries, and the full coverage pointer. */
+export function renderWorkerEvents(b: RootEventPush, prior: RootFrontier | null = null): string {
+  const added = new Map<keyof RootFrontier, readonly string[]>()
+  const removed = new Map<keyof RootFrontier, readonly string[]>()
+  for (const key of Object.keys(b.frontier) as (keyof RootFrontier)[]) {
+    const before = new Set(prior?.[key])
+    const after = new Set(b.frontier[key])
+    const entered = [...after].filter(row => !before.has(row))
+    const left = [...before].filter(row => !after.has(row))
+    if (entered.length > 0) added.set(key, entered)
+    if (left.length > 0) removed.set(key, left)
+  }
   return [
     `[worker events ${b.batchId}] reports=${b.reports.length} running=${b.workers.length}`,
     ...b.reports.map(r => `report ${JSON.stringify(r)}`),
     ...b.quietWorkers.map(q => `quiet_worker=${q.workerId} silent_sec=${q.silentSec}`),
     ...b.workers.map(w => `running ${JSON.stringify(w)}`),
     ...b.openLeads.map(l => `open_lead ${JSON.stringify(l)}`),
-    `frontier ${JSON.stringify(b.frontier)}`,
+    ...(added.size > 0 ? [`frontier_added ${JSON.stringify(Object.fromEntries(added))}`] : []),
+    ...(removed.size > 0
+      ? [`frontier_removed ${JSON.stringify(Object.fromEntries(removed))}`]
+      : []),
+    ...(b.routeCoverageFile === null ? [] : [`route_coverage=${b.routeCoverageFile}`]),
   ].join('\n')
 }

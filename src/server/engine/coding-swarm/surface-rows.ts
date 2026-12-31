@@ -68,6 +68,8 @@ export interface SurfaceWorkCounts {
   readonly untriedWritesCount: number
   /** State-changing operations something named and no request reached (`MethodSiblings.unsentMutating`). */
   readonly unsentMutatingCount: number
+  /** Source-declared non-mutating operations no request reached (`MethodSiblings.unsentSourceReads`). */
+  readonly unsentSourceReadsCount: number
   /** Every write answered `2xx` whose access claim is still open, the untried ones so answered included. */
   readonly unsettledWritesCount: number
   /** Every read answered `2xx` whose access claim is still open. */
@@ -100,6 +102,7 @@ export function renderOpenWorkCounts(c: OpenWorkCounts): string | null {
   const segments = [
     counted('untried_2xx_writes', c.untriedWritesCount),
     counted('unsent_mutating_ops', c.unsentMutatingCount),
+    counted('unsent_source_reads', c.unsentSourceReadsCount),
     counted('unsettled_2xx_writes', c.unsettledWritesCount),
     counted('unproved_2xx_reads', c.unprovedReadsCount),
     counted('unproved_3xx_ops', c.unprovedRedirectsCount),

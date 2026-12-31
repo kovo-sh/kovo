@@ -318,11 +318,9 @@ export function renderFrontierItem(item: FrontierItem, state: 'open' | 'held_by_
       const facts = [
         `answered=${answeredOf(item.row, Object.keys(answeringPersonas))}`,
         // Whom it refused, and who has not been tried: one persona's refusal is no answer for another.
-        ...(refused.length > 0
-          ? [
-              `refusedPersonas=${answeredOf(item.row, refused)}`,
-              `untestedPersonas=${item.untestedPersonas.join(',') || 'none'}`,
-            ]
+        ...(refused.length > 0 ? [`refusedPersonas=${answeredOf(item.row, refused)}`] : []),
+        ...(item.untestedPersonas.length > 0
+          ? [`untestedPersonas=${item.untestedPersonas.join(',')}`]
           : []),
         `coverage=${personaCoverage}`,
         `proveAttempts=${proveAttempts}`,
