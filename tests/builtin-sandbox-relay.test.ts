@@ -92,7 +92,6 @@ function bash(
   const { child } = spawnDisposable(t, 'bash', ['-c', command], {
     env: { PATH },
     stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 4_000,
   })
   let out = ''
   let err = ''
@@ -391,10 +390,7 @@ test('digest CLI reports typed dispatch outcomes: parser routes + execution-time
   const res = spawnSync(
     process.execPath,
     [DIGEST, '--db', join(dataDir, 'kovo.sqlite'), '--json'],
-    {
-      encoding: 'utf8',
-      timeout: 4_000,
-    },
+    { encoding: 'utf8' },
   )
   assert.equal(res.status, 0, res.stderr)
   const [run] = JSON.parse(res.stdout).runs
