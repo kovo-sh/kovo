@@ -160,4 +160,29 @@ describe('WebSocketSession oversized-frame containment', () => {
       assert.deepEqual(uncaught, [])
     },
   )
+
+  for (const [name, bytes, received, code] of [
+    ['a close frame without a body', [0x88, 0x00], true, null],
+    ['a close frame with status 1000', [0x88, 0x02, 0x03, 0xe8], true, 1000],
+    ['a malformed close frame with a 1-byte body', [0x88, 0x01, 0x03], false, null],
+  ] as const)
+    test(`${name}: received is ${received}, code is ${code}`, TEST_OPTS, async () => {
+      const { session } = await connect({ after: [Buffer.from(bytes)] })
+      assert.equal(session.closeFrameReceived, false, 'nothing arrived yet')
+      assert.equal(await session.nextMessage(2_000), null)
+      assert.equal(session.isOpen, false)
+      assert.equal(session.closeFrameReceived, received)
+      assert.deepEqual(session.closeInfo, { code, reason: null })
+    })
+
+  test('a TCP hangup without a close frame: none was received', TEST_OPTS, async () => {
+    const { session, serverSocketClosed } = await connect({ after: [textFrame('last')] })
+    assert.equal((await session.nextMessage(2_000))?.text, 'last')
+    for (const socket of serverSockets) socket.destroy()
+    await serverSocketClosed
+    assert.equal(await session.nextMessage(2_000), null)
+    assert.equal(session.isOpen, false)
+    assert.equal(session.closeFrameReceived, false)
+    assert.deepEqual(session.closeInfo, { code: null, reason: null })
+  })
 })

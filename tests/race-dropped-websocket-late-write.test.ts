@@ -1,7 +1,8 @@
 /**
  * A WebSocket that breaks without a close frame is no finished exchange: the app may still write for it later. A race
  * between whose readbacks such a write lands looks like a double payment on an app that pays once, so it never confirms.
- * A WebSocket the app closed, or one that broke before the proof began, costs a real race nothing.
+ * A WebSocket the app closed (its close frame may carry no status code), or one that broke before the proof
+ * began, costs a real race nothing.
  *
  * The real path: loopback app, broker, prove host and kernel. Defensive QA verification only.
  */
@@ -17,10 +18,18 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 type Payment = 'pays_twice' | 'pays_once'
 /** What the script does between the setup and the race. */
-type Beside = 'nothing' | 'socket_closed' | 'socket_dropped' | 'upgrade_hung_up' | 'http_hung_up'
+type Beside =
+  | 'nothing'
+  | 'socket_closed'
+  | 'socket_closed_without_code'
+  | 'socket_dropped'
+  | 'upgrade_hung_up'
+  | 'http_hung_up'
 
 /** A close frame with status 1000. */
 const CLOSE_1000 = Buffer.from([0x88, 0x02, 0x03, 0xe8])
+/** RFC 6455 §5.5.1: a close frame may carry no body, so it names no status. */
+const CLOSE_WITHOUT_CODE = Buffer.from([0x88, 0x00])
 /** The script's own setup creates one order, then the serial twin's, then the burst twin's. */
 const ORDERS_PER_ROUND = 3
 
@@ -92,6 +101,7 @@ async function orderApp(t: TestContext, payment: Payment) {
     )
     socket.once('data', () => {
       if (req.url === '/socket_closed') return void socket.end(CLOSE_1000)
+      if (req.url === '/socket_closed_without_code') return void socket.end(CLOSE_WITHOUT_CODE)
       leftBehind += 1
       socket.destroy()
     })
@@ -137,12 +147,12 @@ async function scanOf(t: TestContext, payment: Payment) {
 const SAYS_UNFINISHED_SOCKET = /a WebSocket of this run ended without a close frame from the app/
 
 describe('a race beside a connection that broke', () => {
-  for (const beside of ['nothing', 'socket_closed'] as const)
+  for (const beside of ['nothing', 'socket_closed', 'socket_closed_without_code'] as const)
     test(`the app that pays twice, ${beside}: confirmed`, async t => {
       const { factLog, prove } = await scanOf(t, 'pays_twice')
       const { outcome, told } = await prove(beside)
       const sockets = factLog.orderedExchanges().filter(f => f.method === 'WS')
-      assert.equal(sockets.length > 0, beside === 'socket_closed')
+      assert.equal(sockets.length > 0, beside !== 'nothing')
       assert.ok(sockets.every(f => f.status === 101))
       assert.equal(outcome.confirmed, true, told)
     })

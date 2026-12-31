@@ -202,6 +202,7 @@ function liveHost(wsCalls: { persona: string | null; req: BrokerWebsocketRequest
             bytes: data.length,
             timestamp: 0,
           })),
+          closeFrameReceived: true,
           closeCode: 1000,
           closeReason: null,
           error: null,
