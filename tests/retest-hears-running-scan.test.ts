@@ -1,7 +1,7 @@
 /**
  * A Verify-Fix retest that runs beside the scan of its run (<5s, `$0`, Rung 1). Real 127.0.0.1 app, broker, prove host,
  * run store and replay retest, untouched kernel. The retest records into a fact log of its own; a write the scan makes
- * to the same app inside the proof must still cost the retest its confirmation (`inconclusive`). Clean twins: beside a
+ * to the same app inside the proof must still cost the retest its confirmation (`inconclusive`). TP twins: beside a
  * scan that only reads, and with no scan at all, it reproduces the finding. The last test joins the production live seam.
  */
 import assert from 'node:assert/strict'
@@ -140,13 +140,13 @@ test('a write of the running scan inside the proof makes the retest inconclusive
   assert.match(observed, /retest_rejected_flash_suppliable/, 'the kernel refused the window')
 })
 
-test('clean twin: beside a scan that only reads, the retest reproduces the finding', async t => {
+test('TP twin: beside a scan that only reads, the retest reproduces the finding', async t => {
   const { verdict, observed, sent } = await retestBeside(t, 'GET')
   assert.ok(sent > 0, 'the scan read during the retest')
   assert.equal(verdict, 'reproduced', observed)
 })
 
-test('clean twin: with no scan running, the retest reproduces the finding', async t => {
+test('TP twin: with no scan running, the retest reproduces the finding', async t => {
   const { verdict, observed } = await retestBeside(t, null)
   assert.equal(verdict, 'reproduced', observed)
 })
@@ -182,7 +182,7 @@ test('the live seam of a run shares its requests with a retest until the run end
       scans.push(seam.swarmRuntime.factLog)
       const { status } = await seam.v9Transport({
         ...{ round: { kind: 'no_round', reason: 'test' }, hopCustody: 'isolated_prove' },
-        ...{ origin, method: 'GET', path: '/api/notes/none' },
+        ...{ origin, method: 'GET', path: '/api/notes/none', headers: {} },
       })
       assert.equal(status, 404)
       seam.onComplete?.({ turnsExecuted: 0, assets: [], confirmedFindings: [] } as never)
