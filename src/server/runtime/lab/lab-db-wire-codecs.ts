@@ -5,9 +5,11 @@
  * lists, zero I/O. A decode error or a TLS / compression upgrade is reported once and stops decoding for the
  * connection (later bytes would be misframed); a non-clean end with buffered client bytes reports the truncation.
  *
- * Buffering is bounded by each protocol's own declared message length (a decoder holds at most one incomplete
- * message per direction and never reads past a declared length).
+ * A decoder holds at most one incomplete message per direction, never reads past its declared length, and stops with
+ * `decode_failed` once that message would pass the registered {@link CAPTURED_WIRE_VAULT_MAX_BYTES} ceiling.
  */
+import { CAPTURED_WIRE_VAULT_MAX_BYTES } from '../../run-safety-budgets.ts'
+
 // ===========================================================================
 // Wire events (pure codecs)
 // ===========================================================================
@@ -215,8 +217,8 @@ export class ByteQueue {
 }
 
 /**
- * Shared decoder shell: a decode error or an opaque upgrade is reported once and stops decoding; a non-clean end
- * with buffered client bytes reports the truncation.
+ * Shared decoder shell: any decoder failure (never thrown into the tap's data handler) or an opaque upgrade is
+ * reported once, stops decoding and frees the buffers; a non-clean end with buffered client bytes reports the truncation.
  */
 function decoderShell(
   protocol: DbTapProtocol,
@@ -231,22 +233,30 @@ function decoderShell(
     server: new ByteQueue(),
   }
   let stopped = false
+  const stop = (): void => {
+    stopped = true
+    queues.client = new ByteQueue()
+    queues.server = new ByteQueue()
+  }
   return {
     protocol,
     push(direction, bytes) {
       const out: DbWireEvent[] = []
       if (stopped) return out
-      queues[direction].push(bytes)
+      const queue = queues[direction]
       try {
-        const outcome = step(direction, queues[direction], e => out.push(e))
+        if (queue.length + bytes.length > CAPTURED_WIRE_VAULT_MAX_BYTES)
+          throw new DecodeError(`${direction} buffer over ${CAPTURED_WIRE_VAULT_MAX_BYTES} bytes`)
+        queue.push(bytes)
+        const outcome = step(direction, queue, e => out.push(e))
         if (outcome !== 'more') {
-          stopped = true
+          stop()
           out.push({ protocol, kind: 'opaque', reason: outcome })
         }
       } catch (err) {
-        if (!(err instanceof DecodeError)) throw err
-        stopped = true
-        out.push({ protocol, kind: 'decode_failed', detail: err.message })
+        stop()
+        const detail = err instanceof DecodeError ? err.message : `unexpected error: ${String(err)}`
+        out.push({ protocol, kind: 'decode_failed', detail })
       }
       return out
     },
