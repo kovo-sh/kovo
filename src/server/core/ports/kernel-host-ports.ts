@@ -204,9 +204,9 @@ export interface RefusalProof {
 }
 
 /**
- * The session cookies the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`). The
- * host asked an identity page twice before it wrote this: the steady vault cookies alone did not name the persona, and the
- * renewed ones alone did. The fields read as those of a `renewed_persona` binding; a `refusalProofs` entry here may also
+ * The one session cookie the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`).
+ * The host asked an identity page twice before it wrote this: the steady vault cookies alone did not name the persona, and
+ * the renewed one alone did. Two renewed cookies are never written: asked together, either may be a preference. The fields read as those of a `renewed_persona` binding; a `refusalProofs` entry here may also
  * name the value that identity read itself renewed.
  */
 export interface CompanionRenewal {
@@ -220,7 +220,7 @@ export interface CompanionRenewal {
 /**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
  * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed;
- * `companionRenewal` names the session cookies proven to have been renewed beside them (absent: none was proven).
+ * `companionRenewal` names the one session cookie proven to have been renewed beside them (absent: none was proven).
  * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
  * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
  * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between

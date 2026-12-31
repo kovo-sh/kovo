@@ -684,7 +684,8 @@ function renewalOf({
 
 /**
  * The renewal proven beside the steady vault cookies `steady`. None on a liveness-ablated hop, beside a vault credential
- * on another carrier, or where one value is both steady and a renewed cookie's root (the kernel refuses such a record).
+ * on another carrier, where one value is both steady and a renewed cookie's root, or where more than one cookie was
+ * renewed: no answer tells a preference among them from the session cookie (the kernel leaves out such a record).
  */
 function companionRenewalOf(
   { renewedPersona, livenessAblatedAtomHmac, wireCredentialAtoms }: WireAuthCustody,
@@ -692,6 +693,7 @@ function companionRenewalOf(
 ): { readonly companionRenewal?: CompanionRenewal } {
   if (renewedPersona?.companionProven !== true || livenessAblatedAtomHmac) return {}
   const companionRenewal = renewalOf(renewedPersona)
+  if (companionRenewal.atomHmacs.length !== 1) return {}
   const renewed = new Set(companionRenewal.atomHmacs)
   const areCookies = wireCredentialAtoms.every(
     a =>

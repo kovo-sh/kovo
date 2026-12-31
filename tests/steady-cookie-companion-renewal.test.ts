@@ -140,21 +140,30 @@ const readBody =
 
 /**
  * Every member may read every record. A `view` cookie the app turns on each answer says how much of one is shown: only
- * the `detail` view has the notes. Who the caller is comes from a cookie or a bearer token that never changes.
+ * the `detail` view has the notes. Who the caller is comes from a cookie or a bearer token that never changes, or, with
+ * `rolls`, from a `sid` renewed on every signed-in answer.
  */
-function viewApp() {
+function viewApp(rolls = false) {
+  const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
+  let issued = 0
   const docs: { id: string; notes: string }[] = []
   const handler = readBody((req, res, raw) => {
     const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
     const cookie = req.headers.cookie ?? ''
-    const user = USERS.find(
-      u => cookie.includes(`sid=${SID[u]}`) || req.headers.authorization === `Bearer ${TOKEN[u]}`,
-    )
+    const sid = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)?.[1] ?? ''
+    const user =
+      sessions.get(sid) ?? USERS.find(u => req.headers.authorization === `Bearer ${TOKEN[u]}`)
     const [, view = 'minimal', owner] = /view=(\w+)\.(\w+)/.exec(cookie) ?? []
     const at = VIEWS.findIndex(v => v === view)
     const reply = (status: number, body: object): void => {
       const next = `view=${VIEWS[(at + 1) % VIEWS.length]}.${owner ?? 'visitor'}; Path=/`
-      res.writeHead(status, { 'content-type': 'application/json', 'set-cookie': next })
+      const lines = [next]
+      if (rolls && user !== undefined) {
+        const renewed = `renewed-${(issued += 1)}-${user}-4b8e2d6f1a`
+        sessions.set(renewed, user)
+        lines.push(`sid=${renewed}; Path=/; HttpOnly`)
+      }
+      res.writeHead(status, { 'content-type': 'application/json', 'set-cookie': lines })
       res.end(JSON.stringify(body))
     }
     if (user === undefined) return reply(401, { error: 'unauthorized' })
@@ -355,6 +364,20 @@ describe('a steady vault cookie beside a renewed session cookie, through the rea
         assert.deepEqual(custody.companions, [])
         assert.deepEqual(custody.standings, standings)
       })
+  // Asked together, the session cookie and the view name the persona; nothing says which of them does.
+  for (const lead of [0, 1, 2])
+    it(`clean twin: a view that turns beside a renewed session cookie and a steady theme is never asked about (${lead} reads before)`, async t => {
+      const rt = await rig(t, viewApp(true), u => ({
+        cookies: { sid: SID[u], view: `start.${u}`, theme: THEME[u] },
+      }))
+      const turns = "await kovo.user(b.id).fetch('/api/none')\n".repeat(lead)
+      const script = fieldScope.replace("await kovo.control('beforeRead'", `${turns}$&`)
+      const out = await rt.kernel.runProofScript({ ...FIELD, script })
+      assert.equal(out.confirmed, false, why(out))
+      const { bindings, companions, standings } = custodyOf(rt)
+      assert.ok(bindings.length > 0 && bindings.every(b => b.kind === 'persona'))
+      assert.deepEqual([companions, standings], [[], []])
+    })
   it('clean twin: two personas that share a login cookie stay one principal', async t => {
     const shared = (u: User): Login => ({ cookies: { sid: SID[u], theme: 'sso-user-7-20c4d1' } })
     const rt = await rig(t, rollingApp(ROLLING), shared)
@@ -478,9 +501,10 @@ describe('a companion proof hop in the session lineage', () => {
 const atom = (name: string, value: string, carrier: WireCredentialAtom['carrier'] = 'cookie') => ({
   ...{ carrier, name, valueHmac: h(value) },
 })
+const SLOT = '["sid","/","app-a.example"]'
 const renewal = (sid: string, proofs?: readonly RefusalProof[]): CompanionRenewal => ({
   ...{ atomHmacs: [h(sid)], rootHmacs: [h('s1')], jarId: h('jar') },
-  cookieScopes: ['["sid","/","app-a.example"]'],
+  cookieScopes: [SLOT],
   ...(proofs ? { refusalProofs: proofs } : {}),
 })
 const custody = (
@@ -520,7 +544,7 @@ describe('the kernel reads a companion renewal', () => {
       '{"kind":"persona","personaHandle":"bob","atomHmacs":["dark"]}',
     )
   })
-  it('never seals one beside a vault token, off the cookie plane, or with overlapping values', () => {
+  it('leaves out one beside a vault token, off the cookie plane, with overlapping values or for two cookies', () => {
     const bind = (over: object, atomHmacs = ['dark']): HostPersonaBinding =>
       ({
         ...{ kind: 'persona', personaHandle: 'bob', atomHmacs },
@@ -549,12 +573,39 @@ describe('the kernel reads a companion renewal', () => {
         ['no jar', bind({ jarId: ' ' }), wire],
         ['no slot', bind({ cookieScopes: [] }), wire],
         ['a blank proof', bind({ refusalProofs: [{ name: 'sid', valueHmac: 's2' }] }), wire],
+        [
+          'two renewed cookies',
+          bind({
+            ...{ atomHmacs: ['s2', 'v2'], rootHmacs: ['s1', 'v1'] },
+            cookieScopes: [SLOT, '["view","/","app-a.example"]'],
+          }),
+          [...wire, atom('view', 'v2')],
+        ],
+        [
+          'two renewed values, one slot',
+          bind({ atomHmacs: ['s2', 'v2'] }),
+          [...wire, atom('view', 'v2')],
+        ],
+        ['two roots', bind({ rootHmacs: ['s1', 'v1'] }), wire],
+        ['two slots', bind({ cookieScopes: [SLOT, '["view","/","app-a.example"]'] }), wire],
+        ['one value under two cookie names', bind({}), [...wire, atom('view', 's2')]],
+        [
+          'the slot of another cookie',
+          bind({ cookieScopes: ['["view","/","app-a.example"]'] }),
+          wire,
+        ],
       ]
-    for (const [label, hostPersonaBinding, wireCredentialAtoms] of rows)
-      assert.equal(seal(custody('s2', { hostPersonaBinding, wireCredentialAtoms })), null, label)
+    // The vault values still bind the hop: a record that sealed as nothing would read as a signed-out request.
+    for (const [label, binding, wireCredentialAtoms] of rows) {
+      const c = seal(custody('s2', { hostPersonaBinding: binding, wireCredentialAtoms }))
+      assert.ok(c?.hostPersonaBinding.kind === 'persona' && binding.kind === 'persona', label)
+      const { personaHandle, atomHmacs } = binding
+      assert.deepEqual(c.hostPersonaBinding, { kind: 'persona', personaHandle, atomHmacs }, label)
+    }
     const nulled = { ...custody('s2').hostPersonaBinding, companionRenewal: null } as never
     const raw = custody('s2', { hostPersonaBinding: nulled })
-    assert.equal(sealWireAuthCustody({ kind: 'projected', custody: raw }), null, 'null')
+    const b = sealWireAuthCustody({ kind: 'projected', custody: raw })?.hostPersonaBinding
+    assert.deepEqual(b, { kind: 'persona', personaHandle: 'bob', atomHmacs: ['dark'] }, 'null')
   })
   it('one session runs from the vault values through every renewal', () => {
     const vault = custody('s1', {

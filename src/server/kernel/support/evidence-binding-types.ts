@@ -140,9 +140,33 @@ function sealRenewal(
   }) as CompanionRenewal
 }
 /**
- * Seal a `persona` binding. Beside a `companionRenewal` the vault values, the renewed values and the values those descend
- * from are three disjoint sets, and the first two ride as cookies alone: next to a vault token the renewed cookie may be a
- * mere preference. Anything else is malformed (`null`).
+ * Seal a `companionRenewal` beside the vault values `steady`: exactly one cookie of the hop moved, and it is the one the
+ * host asked about. An answer to several renewed cookies at once does not say which of them signs the persona in, so a
+ * mere preference could move among them. The steady, renewed and root values are disjoint, and no steady or renewed value
+ * rides off the cookie plane: next to a vault token the renewed cookie may be a preference too. Anything else: `null`.
+ */
+function sealCompanion(
+  raw: unknown,
+  steady: readonly string[],
+  atoms: readonly WireCredentialAtom[],
+): CompanionRenewal | null {
+  const companion = isRecord(raw) ? sealRenewal(raw, atoms) : null
+  if (companion === null) return null
+  const { atomHmacs, rootHmacs, cookieScopes } = companion
+  const [renewed] = atomHmacs,
+    [root] = rootHmacs,
+    [slot] = cookieScopes
+  if (atomHmacs.length !== 1 || rootHmacs.length !== 1 || cookieScopes.length !== 1) return null
+  // One value under two names is two cookies: both would move as the one the host asked about.
+  const [cookie, ...more] = atoms.filter(a => a.valueHmac === renewed)
+  if (!cookie || more.length > 0 || !slot?.startsWith(`[${JSON.stringify(cookie.name)},`))
+    return null
+  if (steady.some(h => h === renewed || h === root)) return null
+  return atoms.some(a => a.carrier !== 'cookie' && steady.includes(a.valueHmac)) ? null : companion
+}
+/**
+ * Seal a `persona` binding. A `companionRenewal` that does not seal is left out, as if the host had proven none: the
+ * vault values still bind the hop, and every other cookie on it must then stay the same.
  */
 function sealPersonaBinding(
   b: Readonly<Record<string, unknown>>,
@@ -152,15 +176,11 @@ function sealPersonaBinding(
   if (!nonBlank(b.personaHandle) || steady === null) return null
   if (!steady.every(h => atoms.some(a => a.valueHmac === h))) return null
   const persona = { kind: 'persona', personaHandle: b.personaHandle, atomHmacs: steady }
-  if (b.companionRenewal === undefined) return Object.freeze(persona) as HostPersonaBinding
-  const companion = isRecord(b.companionRenewal) ? sealRenewal(b.companionRenewal, atoms) : null
-  if (companion === null) return null
-  const renewed: readonly string[] = companion.atomHmacs,
-    roots: readonly string[] = companion.rootHmacs,
-    offCookie = new Set<string>(atoms.filter(a => a.carrier !== 'cookie').map(a => a.valueHmac))
-  if ([...steady, ...renewed].some(h => offCookie.has(h))) return null
-  if (steady.some(h => renewed.includes(h) || roots.includes(h))) return null
-  return Object.freeze({ ...persona, companionRenewal: companion }) as HostPersonaBinding
+  const companionRenewal = sealCompanion(b.companionRenewal, steady, atoms)
+  return Object.freeze({
+    ...persona,
+    ...(companionRenewal ? { companionRenewal } : {}),
+  }) as HostPersonaBinding
 }
 /** The cookies the server renewed on this hop, alone or beside steady vault cookies (`undefined`: none). */
 const renewalOf = (b: HostPersonaBinding): CompanionRenewal | undefined =>

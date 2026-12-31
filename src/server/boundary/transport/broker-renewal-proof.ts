@@ -7,7 +7,7 @@
  * lineage. With no such page, or where the cookie does not reach it, nothing is asked and the cookie stays unattested.
  *
  * The same page settles which cookie signs a persona in when vault cookies that never change ride beside a renewed one
- * ({@link settleCompanionRenewal}): the steady ones alone must not name anybody, and the renewed ones alone must name it.
+ * ({@link settleCompanionRenewal}): the steady ones alone must not name anybody, and the renewed one alone must name it.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -230,12 +230,15 @@ export interface CompanionProofInput {
   readonly event: RenewalProofInput['event']
 }
 
-/** The steady vault cookies and the renewed ones a `GET` of `pathAndQuery` mixes, if nobody asked about them yet. */
+/**
+ * The steady vault cookies and the one renewed cookie a `GET` of `pathAndQuery` mixes, if nobody asked about them yet.
+ * Beside a second renewed cookie nothing is asked: the answer would not say which of the two signs the persona in.
+ */
 function openCompanion({ store, ledger, plan }: CompanionProofInput, pathAndQuery: string) {
   const { hop, atoms } = plan(pathAndQuery)
   const links = ledger.renewedOn(hop, atoms)
   const steady = atoms.filter(a => hop.vaultCookies.get(a.name) === a.valueHmac)
-  if (links.size === 0 || steady.length === 0) return null
+  if (links.size !== 1 || steady.length === 0) return null
   const { personaHandle, origin } = store
   const roots = [...links.values()].map(({ root }) => root)
   const cookies = { personaHandle, origin, steady: steady.map(a => a.valueHmac), roots }
@@ -249,8 +252,8 @@ export const hasOpenCompanion = (x: CompanionProofInput, pathAndQuery: string): 
   x.reads.readOf(x.runKey, x.store.origin, x.store.personaHandle) !== null
 
 /**
- * Ask the app which cookies sign the persona in when steady vault cookies ride beside renewed ones. The steady ones alone
- * must get an answer that names nobody, then the renewed ones alone one that names the persona; anything else refutes the
+ * Ask the app which cookie signs the persona in when steady vault cookies ride beside one it renewed. The steady ones alone
+ * must get an answer that names nobody, then the renewed one alone one that names the persona; anything else refutes the
  * pair for the run. A read that carried other cookies than asked, or failed, settles nothing.
  */
 export async function settleCompanionRenewal(

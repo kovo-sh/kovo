@@ -27,9 +27,9 @@
  * on, and its jar takes no cookie from a refusal. So a refusal there ends no lineage, except on the persona's own check
  * page, and the cookies it handed out are neither held nor proven. A clear still ends the session on any page.
  *
- * Vault cookies that never change may ride beside a renewed one. Which of them the app signs the persona in by is asked
- * once per persona and set of vault values ({@link RenewedCookieLedger.settleCompanion}): the steady ones alone, then the
- * renewed ones alone. An answer there that does not name the persona changes nothing here: the request left out cookies
+ * Vault cookies that never change may ride beside one renewed cookie. Which of them the app signs the persona in by is
+ * asked once per persona and set of vault values ({@link RenewedCookieLedger.settleCompanion}): the steady ones alone, then
+ * the renewed one alone. An answer there that does not name the persona changes nothing here: the request left out cookies
  * the session may need, and the jar takes nothing of it.
  * Values are run-scoped broker HMACs; nothing here reads a cookie value or a cookie name's meaning.
  */
@@ -145,7 +145,7 @@ export interface CompanionCookies extends Pick<StoreId, 'personaHandle' | 'origi
   readonly steady: readonly WireBindingHmac[]
   readonly roots: readonly WireBindingHmac[]
 }
-/** `proven`: the renewed cookies alone sign the persona in, and the steady ones alone do not. */
+/** `proven`: the renewed cookie alone signs the persona in, and the steady ones alone do not. */
 export type CompanionStanding = 'proven' | 'refuted'
 const companionKey = ({ personaHandle, origin, steady, roots }: CompanionCookies): string =>
   JSON.stringify([personaHandle, origin, [...new Set(steady)].sort(), [...new Set(roots)].sort()])
