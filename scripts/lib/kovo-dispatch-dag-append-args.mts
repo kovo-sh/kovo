@@ -4,6 +4,7 @@
  */
 import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import { GEMINI_OPT_IN_KEYS } from './dispatch-agy.mts'
+import { separateFlagValue } from './dispatch-flag-value.mts'
 import { ALLOW_PROACTIVE_CYBER_FLAG } from './dispatch-proactive-cyber.mts'
 import { ANY_ROOM_FLAG } from './kovo-dispatch-dag-room.mts'
 import { REPEAT_PATCH_FLAG_KEYS } from './repeat-patch-tripwire.mts'
@@ -66,8 +67,7 @@ export function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorC
     const flag = eq > 0 ? argv[i].slice(0, eq) : argv[i]
     const take = () => {
       if (eq > 0) return argv[i].slice(eq + 1)
-      if (i + 1 >= argv.length) throw new UsageError(`${flag} requires a value`)
-      return argv[++i]
+      return separateFlagValue(flag, argv[++i], UsageError)
     }
     // A boolean flag: bare = on; `=true` / `=false` explicit; any other `=value` is refused (never read as on).
     const bool = () => {
