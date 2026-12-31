@@ -15,6 +15,7 @@ import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
 import { counterpartyWitnessOf } from '../policy-corroboration/counterparty-witness.ts'
+import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
@@ -44,6 +45,8 @@ export type ControlGapEffect =
   | { readonly kind: 'counterparty_witness' }
   /** A principal refused before the write was served the same read after it; the run's record settles it at the review. */
   | { readonly kind: 'authority_gain' }
+  /** A fresh session signed in to another principal's account with what the probe wrote. */
+  | { readonly kind: 'credential_takeover' }
   | { readonly kind: 'none' }
 
 /**
@@ -99,6 +102,7 @@ export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): Co
   }
   const disclosed = disclosureOf(s, probe)
   if (disclosed !== null) return { kind: disclosed }
+  if (credentialTakeoverEffectOf(s, probe) !== null) return { kind: 'credential_takeover' }
   return opensAuthorityOn(s, probe) ? { kind: 'authority_gain' } : { kind: 'none' }
 }
 
@@ -122,6 +126,7 @@ export function selectionClassOf(
     case 'counterparty_mint':
     case 'counterparty_witness':
     case 'authority_gain':
+    case 'credential_takeover':
       return 'control_gap'
     case 'none':
       return cls
