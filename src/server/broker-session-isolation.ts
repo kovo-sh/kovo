@@ -7,6 +7,8 @@ import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
 import { cookieHeaderPairs, vaultCookieScopeOf, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
+import { attachRefCountedWaiter, type RefCountedFlight } from './core/async/ref-counted-flight.ts'
+import { PersonaRateLimitedError } from './boundary/auth/persona-auth-types.ts'
 import { assertNever } from '../shared/run-status.ts'
 import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
 import { forkSessionKey, resolveIsolatedSessionKey } from './boundary/auth/broker-session-keys.ts'
@@ -65,6 +67,8 @@ export interface MintIsolatedSessionInput {
   sessionKey: string
   origin?: string
   readonly universe: LoginUniverse
+  /** Aborts once nobody waits for the login any more. */
+  readonly waiting: AbortSignal
 }
 
 export type MintIsolatedSessionHandler = (
@@ -88,12 +92,12 @@ export interface ServedIsolatedLogin {
 /** One keyed login as the cache runs it: a {@link MintIsolatedSessionHandler} bound to its universe (`loginIn`). */
 interface IsolatedLogin {
   readonly universe: LoginUniverse
-  readonly run: (key: IsolatedMintKey) => Promise<IsolatedMintResult>
+  readonly run: (key: IsolatedMintKey, waiting: AbortSignal) => Promise<IsolatedMintResult>
 }
 
 export const loginIn = (mint: MintIsolatedSessionHandler, universe: LoginUniverse): IsolatedLogin => ({
   universe,
-  run: key => mint({ ...key, universe }),
+  run: (key, waiting) => mint({ ...key, universe, waiting }),
 })
 
 interface IsolatedMintKey {
@@ -115,12 +119,21 @@ export type IsolatedSessionLookup = CachedIsolatedSession & {
 /**
  * Outcome of one isolated-session mint: a usable `session`, a persona the handler `unisolatable` declares it cannot
  * isolate (no login to replay, `why`: the shared session stays authoritative), or a login that THREW, faulted or
- * yielded no usable credential (`mint_failed`, with its error class): never confused with the shared session.
+ * yielded no usable credential (`mint_failed`, with its error class): never confused with the shared session. `throttled`:
+ * the app let nobody sign in, which says nothing about the account.
  */
 export type IsolatedSessionMintOutcome =
   | { readonly kind: 'session'; readonly lookup: IsolatedSessionLookup }
   | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
-  | { readonly kind: 'mint_failed'; readonly error: string }
+  | IsolatedMintFailure
+
+interface IsolatedMintFailure {
+  readonly kind: 'mint_failed'
+  readonly error: string
+  readonly throttled: boolean
+}
+
+const mintFailure = (error: string): IsolatedMintFailure => ({ kind: 'mint_failed', error, throttled: false })
 
 /** A cached isolated session plus the principal its minted wire credential binds (never leaves the cache). */
 type StoredIsolatedSession = CachedIsolatedSession & {
@@ -134,7 +147,7 @@ type StoredIsolatedSession = CachedIsolatedSession & {
 type SettledIsolatedMint =
   | { readonly kind: 'session'; readonly entry: StoredIsolatedSession }
   | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
-  | { readonly kind: 'mint_failed'; readonly error: string }
+  | IsolatedMintFailure
 
 function mintErrorClass(error: unknown): string {
   if (error instanceof Error) return `${error.name}: ${error.message}`
@@ -153,6 +166,15 @@ export interface IsolatedFreshMint {
   readonly startedAt: number
   readonly headers: Record<string, string>
 }
+
+const waitFor = (
+  flight: RefCountedFlight<SettledIsolatedMint>,
+  signal: AbortSignal | undefined,
+): Promise<SettledIsolatedMint> =>
+  attachRefCountedWaiter(flight, signal, {
+    canAbort: () => true,
+    abortReason: ({ reason }) => reason,
+  })
 
 const DEFAULT_MAX_ISOLATED_SESSIONS_PER_RUN = 64
 const DEFAULT_MAX_ISOLATED_SESSION_RUNS = 64
@@ -238,7 +260,7 @@ export function injectPersonaHeadersOntoOutbound(params: {
  */
 export class IsolatedSessionCache {
   private readonly entriesByRun = new Map<string, Map<string, StoredIsolatedSession>>()
-  private readonly inFlightByRun = new Map<string, Map<string, Promise<SettledIsolatedMint>>>()
+  private readonly inFlightByRun = new Map<string, Map<string, RefCountedFlight<SettledIsolatedMint>>>()
   /** Logins minted per key + the latest one's `mintedAt` (survives `evictEntry`: a re-mint is the next generation). */
   private readonly loginsByRun = new Map<string, Map<string, { readonly count: number; readonly mintedAt: number }>>()
   private readonly maxPerRun: number
@@ -263,13 +285,22 @@ export class IsolatedSessionCache {
 
   /**
    * Cached / joined / freshly minted isolated session; `fresh` only for the caller whose call ran the mint. A mint that
-   * throws or faults settles `mint_failed` with its error class (never cached, never erased into `unisolatable`).
+   * throws or faults settles `mint_failed` with its error class (never cached, never erased into `unisolatable`). A caller
+   * whose `signal` aborts leaves alone; the login hears of it (`waiting`) once all have left.
    */
   async getOrMint(
     input: IsolatedMintKey,
     mint: IsolatedLogin,
+    signal?: AbortSignal,
   ): Promise<IsolatedSessionMintOutcome> {
+    signal?.throwIfAborted()
     const key = this.cacheKey(input.sessionKey, input.personaHandle, input.origin)
+    // A login that everybody left is no longer waited for: it may have been given up.
+    for (;;) {
+      const left = this.inFlightByRun.get(input.runId)?.get(key)
+      if (!left?.controller.signal.aborted) break
+      await left.promise
+    }
     const runMap = this.entriesByRun.get(input.runId)
     const hit = runMap?.get(key)
     if (hit) {
@@ -280,26 +311,27 @@ export class IsolatedSessionCache {
 
     let runInFlight = this.inFlightByRun.get(input.runId)
     const pending = runInFlight?.get(key)
-    if (pending) return lookupOutcome(await pending, false)
+    if (pending) return lookupOutcome(await waitFor(pending, signal), false)
     if (!runInFlight) {
       runInFlight = new Map()
       this.inFlightByRun.set(input.runId, runInFlight)
     }
 
-    let task!: Promise<SettledIsolatedMint>
-    task = (async (): Promise<SettledIsolatedMint> => {
+    const controller = new AbortController()
+    let flight!: RefCountedFlight<SettledIsolatedMint>
+    const run = async (): Promise<SettledIsolatedMint> => {
       try {
         const minted: IsolatedMintResult = await mint.run({
           runId: input.runId,
           personaHandle: input.personaHandle,
           sessionKey: input.sessionKey,
           origin: input.origin,
-        })
+        }, controller.signal)
         switch (minted.kind) {
           case 'unisolatable':
             return { kind: 'unisolatable', why: minted.why }
           case 'fault':
-            return { kind: 'mint_failed', error: `IsolatedMintFault: ${minted.why}: ${minted.detail}` }
+            return mintFailure(`IsolatedMintFault: ${minted.why}: ${minted.detail}`)
           case 'minted':
             break
           default:
@@ -310,12 +342,12 @@ export class IsolatedSessionCache {
         const principal = isolatedSessionPrincipal(input.personaHandle, headers)
         if (!headers || principal.kind !== 'authenticated') {
           const reason = `isolated login of ${input.personaHandle} yielded no authenticated principal`
-          return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
+          return mintFailure(`PrincipalBindingError: ${reason}`)
         }
         const sharedWith = this.principalSharingCredential(input.runId, key, principal, mint.universe)
         if (sharedWith !== null) {
           const reason = `isolated session of ${input.personaHandle} reuses the credential of ${sharedWith}`
-          return { kind: 'mint_failed', error: `PrincipalBindingError: ${reason}` }
+          return mintFailure(`PrincipalBindingError: ${reason}`)
         }
         const logins = this.loginsByRun.get(input.runId) ?? new Map<string, { count: number; mintedAt: number }>()
         this.loginsByRun.set(input.runId, logins)
@@ -326,7 +358,7 @@ export class IsolatedSessionCache {
         const generation = mintSessionGeneration({ ordinal, personaHandle, mintedAt, headers, loginObserved })
         const entry: StoredIsolatedSession = { headers, mintedAt, cookieScopes, principal, generation, universe: mint.universe }
         // Guard against race with `disposeRun` while mint was in flight.
-        if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
+        if (this.inFlightByRun.get(input.runId)?.get(key) === flight) {
           this.storeEntry(input.runId, key, entry)
           getPrincipalCustodyStore(input.runId)?.registerIsolatedSession({
             sessionKey: input.sessionKey,
@@ -338,18 +370,19 @@ export class IsolatedSessionCache {
         }
         return { kind: 'session', entry }
       } catch (error) {
-        return { kind: 'mint_failed', error: mintErrorClass(error) }
+        return { ...mintFailure(mintErrorClass(error)), throttled: error instanceof PersonaRateLimitedError }
       } finally {
         const cur = this.inFlightByRun.get(input.runId)
-        if (cur?.get(key) === task) {
+        if (cur?.get(key) === flight) {
           cur.delete(key)
           if (cur.size === 0) this.inFlightByRun.delete(input.runId)
         }
       }
-    })()
+    }
+    flight = { promise: run(), controller, waiters: 0 }
 
-    runInFlight.set(key, task)
-    return lookupOutcome(await task, true)
+    runInFlight.set(key, flight)
+    return lookupOutcome(await waitFor(flight, signal), true)
   }
 
   /**
@@ -357,11 +390,16 @@ export class IsolatedSessionCache {
    * (evicting it would log in again and end a healthy session on a single-session app); otherwise the served login is
    * evicted and minted anew. A mint in flight is joined: it began after the served login left the cache.
    */
-  async remint(input: IsolatedMintKey, served: ServedIsolatedLogin, mint: IsolatedLogin): Promise<IsolatedSessionMintOutcome> {
+  async remint(
+    input: IsolatedMintKey,
+    served: ServedIsolatedLogin,
+    mint: IsolatedLogin,
+    signal?: AbortSignal,
+  ): Promise<IsolatedSessionMintOutcome> {
     const cached = this.entriesByRun.get(input.runId)?.get(this.cacheKey(input.sessionKey, input.personaHandle, input.origin))
     const reusable = cached !== undefined && cached.mintedAt > Math.max(served.mintedAt, served.deadSince ?? 0)
     if (cached !== undefined && !reusable) this.evictEntry(input.runId, input.sessionKey, input.personaHandle, input.origin)
-    return this.getOrMint(input, mint)
+    return this.getOrMint(input, mint, signal)
   }
 
   /** The cached login of `input`, without minting one (`null`: none). */
@@ -495,6 +533,7 @@ export type EffectiveBrokerPersonaHeaders =
       readonly isolatedKey: string
       readonly personaHandle: string
       readonly error: string
+      readonly throttled: boolean
     }
 
 export async function resolveEffectiveBrokerPersonaHeaders(params: {
@@ -519,6 +558,8 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   s0Vault: S0SessionVault
   mintIsolatedSession?: MintIsolatedSessionHandler
   raceBurst?: boolean
+  /** The exchange's own: it stops waiting for a login with it. */
+  signal: AbortSignal
 }): Promise<EffectiveBrokerPersonaHeaders> {
   const { req, runId, initialOrigin, personaHandle, fallbackHeaders, refreshedHeaders, extraSecrets, isolatedSessions, mintIsolatedSession, raceBurst } = params
   const ownKey = resolveIsolatedSessionKey(req, {
@@ -571,7 +612,7 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
   if (ownKey === null && ((held === null && !latched && leftVault === null) || req.authMutation)) return shared
   const outcome: IsolatedSessionMintOutcome =
     held === null
-      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe))
+      ? await isolatedSessions.getOrMint(mintKey, loginIn(mintIsolatedSession, universe), params.signal)
       : { kind: 'session', lookup: held }
   switch (outcome.kind) {
     case 'unisolatable':
@@ -579,14 +620,18 @@ export async function resolveEffectiveBrokerPersonaHeaders(params: {
       // A session that asked for its own live login may end it: an imported one is the only session the persona has.
       if (outcome.why === 'imported_session' && universe.kind === 'canonical' && req.sessionGroupRole !== 'control') {
         const error = 'imported_session: an imported credential has no login of its own, and its one session is shared'
-        return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error }
+        return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error, throttled: false }
       }
       return shared
-    case 'mint_failed':
+    case 'mint_failed': {
+      const { error, throttled } = outcome
+      const refused = { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error, throttled } as const
+      if (throttled) return refused
       if (leftVault) params.s0Vault.noteFailedLogin(leftVault.key, leftVault.dial, outcome.error)
       if (latched) params.forkLogins.releaseFailed(latchKey, outcome.error)
       if (latched || leftVault) return shared
-      return { kind: 'isolated_mint_failed', isolatedKey, personaHandle, error: outcome.error }
+      return refused
+    }
     case 'session': {
       const { lookup } = outcome
       extraSecrets.push(...lookup.generation.ownSecrets)
@@ -620,9 +665,10 @@ export async function mintRoundPersonaLogin(
   mint: MintIsolatedSessionHandler | undefined,
   universe: LoginUniverse,
   input: { runId: string; sessionKey: string; personaHandle: string; origin: string },
+  signal: AbortSignal,
 ): Promise<RoundPersonaLoginOutcome> {
   if (mint === undefined) return { kind: 'mint_unbound' }
-  const outcome = await cache.getOrMint(input, loginIn(mint, universe))
+  const outcome = await cache.getOrMint(input, loginIn(mint, universe), signal)
   if (outcome.kind !== 'session') return outcome
   return { kind: 'minted', headers: outcome.lookup.headers }
 }

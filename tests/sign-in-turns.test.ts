@@ -1,6 +1,6 @@
 /**
  * Form sign-ins at one sign-in provider take turns: one at a time in the whole server, first come, first served, and a wait
- * that the provider asks for holds for everybody at it.
+ * that the provider asks for holds for everybody at it. The sign-ins that rounds make for themselves take turns by account.
  *   - The line alone, on a clock the test moves.
  *   - Its callers on the real manager, store and run, with scripted pages (`helpers/scripted-sign-in-browser.ts`) and a loopback
  *     app: the start of a run, a proof's own session and `kovo persona test`.
@@ -22,12 +22,19 @@ import {
   SignInTurnTimeoutError,
 } from '../src/server/boundary/auth/sign-in-turns.ts'
 import type { SignInEmailCode } from '../src/server/boundary/custody/lab-sign-in-providers.ts'
-import { createProjectPersona, updateProjectPersona } from '../src/server/boundary/custody/vault.ts'
-import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  createProjectPersona,
+  resolveRunPersonas,
+  updateProjectPersona,
+} from '../src/server/boundary/custody/vault.ts'
+import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { GlobalKillSwitch, KillSwitchTrippedError } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
+import { mintedLogin } from './helpers/isolated-mint.ts'
+import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { ScriptedSignInManager } from './helpers/scripted-sign-in-browser.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { withEnv } from './helpers/with-env.ts'
@@ -35,6 +42,7 @@ import { withEnv } from './helpers/with-env.ts'
 const SECOND = 1_000
 const A = 'https://idp-a.example.test'
 const B = 'https://idp-b.example.test'
+const APP = 'https://app-a.example.test'
 
 /** Accounts that each need ten seconds for a sign-in, and when (in seconds) each one began and ended. */
 function lineOf() {
@@ -58,7 +66,17 @@ function lineOf() {
       })
       .catch((error: unknown) => error)
       .finally(() => say(`${name} ends`))
-  return { clock, turns, killSwitch, log, signIn }
+  /** A round's own sign-in; `answers` are its failures in order, then it works. */
+  const ownSignIn = (account: string, answers: unknown[] = [], signal?: AbortSignal) =>
+    turns
+      .takeUntilLetIn({ account, app: APP, signal, killSwitch, tenantId: null }, async () => {
+        say(`${account} tries`)
+        const failure = answers.shift()
+        if (failure !== undefined) throw failure
+        return account
+      })
+      .catch((error: unknown) => error)
+  return { clock, turns, killSwitch, log, signIn, ownSignIn }
 }
 
 const throttled = (retryAfterSec: number | null) => () =>
@@ -186,6 +204,44 @@ describe('the line of one provider', () => {
     )
   })
 
+  test("a round's throttled sign-in keeps its turn and goes again after the named wait, which holds for the whole app", async () => {
+    const { clock, log, ownSignIn } = lineOf()
+    const all = [
+      ownSignIn('ada', [throttled(7)(), throttled(7)()]),
+      ownSignIn('ada'),
+      ownSignIn('bea', [throttled(3)()]),
+    ]
+    await clock.advance(20 * SECOND)
+    assert.deepEqual(await Promise.all(all), ['ada', 'ada', 'bea'])
+    assert.deepEqual(log, [
+      ...['0 ada tries', '0 bea tries', '7 ada tries'],
+      ...['14 ada tries', '14 ada tries', '14 bea tries'],
+    ])
+  })
+
+  test("without a named wait a round's sign-in waits as at any throttled address, and another failure ends it", async () => {
+    const { clock, log, ownSignIn } = lineOf()
+    const refused = new PersonaAuthError('INVALID_CREDENTIALS', 'No.')
+    const own = ownSignIn('ada', [throttled(null)(), throttled(0)(), throttled(null)(), refused])
+    await clock.advance(20 * SECOND)
+    assert.equal(await own, refused)
+    assert.deepEqual(log, ['0 ada tries', '1 ada tries', '3 ada tries', '7 ada tries'])
+  })
+
+  test('a round that ends while it waits gives its turn back', async () => {
+    const { clock, log, killSwitch, ownSignIn } = lineOf()
+    const round = new AbortController()
+    const left = ownSignIn('ada', [throttled(60)()], round.signal)
+    const next = ownSignIn('ada')
+    await clock.advance(5 * SECOND)
+    round.abort(new Error('The round is over.'))
+    assert.match(String(await left), /The round is over\./)
+    await clock.advance(55 * SECOND)
+    assert.equal(await next, 'ada')
+    assert.deepEqual(log, ['0 ada tries', '60 ada tries'])
+    assert.deepEqual([clock.pendingTimers(), killSwitch.activeControllerCount()], [0, 0])
+  })
+
   test('the two copies of this module in one server share the line', async () => {
     const copy: typeof import('../src/server/boundary/auth/sign-in-turns.ts') = await import(
       `../src/server/boundary/auth/sign-in-turns.ts?copy=${randomUUID()}`
@@ -299,6 +355,7 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
     ownSession: (handle: string) =>
       manager.mintIsolatedPersonaSession(handle, runId, {
         ...{ storage, projectId, personaId: idOf(handle), universe: { kind: 'canonical' } },
+        waiting: new AbortController().signal,
       }),
     check: (handle: string) => {
       const broker = new RequestBroker({
@@ -306,6 +363,36 @@ async function labOf(t: TestContext, handles: readonly string[], lab: Lab = {}) 
         transport: async () => assert.fail('no request is sent without a sign-in'),
       })
       return testPersonaAuth(storage, broker, { projectId, personaId: idOf(handle) }, manager)
+    },
+    /** The broker of the run, whose rounds sign in at the app. The app refuses the first request of each round. */
+    scan: () => {
+      const refusedOnce = new Set<number>()
+      const personas = resolveRunPersonas(storage, projectId, ids)
+      const grant: Grant = {
+        ...{ origin, tier: 3, allowLocalLab: true, maxRpsPerOrigin: 500, personas },
+        ...{ canRead: target => target === origin, audit: () => {} },
+      }
+      let signedIn = 0
+      const broker = new SealedRunBroker({
+        ...{ runtime: clock, killSwitch, storage },
+        mintIsolatedSession: async ({ personaHandle, runId: run, ...asked }) => {
+          const minted = await manager.mintIsolatedPersonaSession(personaHandle, run, {
+            ...{ storage, ...asked },
+          })
+          assert.ok(minted.kind === 'minted')
+          // The scripted browser holds one cookie: each sign-in gets its own.
+          return mintedLogin({ headers: { Cookie: `sid=own-session-${(signedIn += 1)}` } })
+        },
+        transport: async (_url, _address, _signal, options) => {
+          const own = Number(/own-session-(\d+)/.exec(options?.headers?.Cookie ?? '')?.[1] ?? 0)
+          const refuses = own > 0 && own <= 10 && !refusedOnce.has(own)
+          refusedOnce.add(own)
+          const headers = { 'content-type': 'application/json' }
+          return { status: refuses || own === 0 ? 401 : 200, headers, body: '{}' }
+        },
+      })
+      t.after(() => broker.disposeRun(runId))
+      return { broker, grant, origin }
     },
     checked: (handle: string) =>
       storage.boundaryRows.findProjectPersona(projectId, idOf(handle))?.signInCheck ?? null,
@@ -407,6 +494,49 @@ describe('who takes a turn', () => {
     release()
     await signedIn
     assert.deepEqual(lab.seen.passwords, ['second-pass-7d2e'])
+  })
+
+  test('ten rounds that each need a sign-in of their own, at an app that lets three in ten seconds pass', async t => {
+    let [passed, last, refused] = [0, Number.NEGATIVE_INFINITY, 0]
+    const lab: TurnLab = await labOf(t, ['ada'], {
+      toPassword: () => {
+        const now = lab.clock.monotonicNow()
+        if (now - last >= 10 * SECOND) passed = 0
+        if (passed === 3) {
+          refused += 1
+          const left = Math.ceil((last + 10 * SECOND - now) / SECOND)
+          return { status: 429, headers: { 'x-retry-after': String(left) } }
+        }
+        ;[passed, last] = [passed + 1, now]
+        return { status: 200 }
+      },
+    })
+    await lab.start('ada')
+    const { broker, grant, origin } = lab.scan()
+    // Every session is refused once, so each round signs in twice: at its first request, and again.
+    const statuses = Array.from({ length: 10 }, async (_, round) => {
+      const req = {
+        ...{ origin, method: 'GET' as const, pathAndQuery: '/api/me', persona: 'ada' },
+        ...{ runId: lab.runId, session: brokerSessionHandle(`r${round}:1`), assignmentId: 'a1' },
+        ...{ hopCustody: 'host_choreography' as const },
+        egress: { plane: 'script_http' as const, roundId: null },
+      }
+      return (await broker.executeHttp(req, grant, new AbortController().signal)).status
+    })
+    const all = Promise.all(statuses)
+    let done = false
+    void all.finally(() => (done = true)).catch(() => {})
+    while (!done) {
+      await new Promise(resolve => setTimeout(resolve, 1))
+      await lab.clock.advance(SECOND / 4)
+    }
+    assert.deepEqual(await all, Array(10).fill(200))
+    assert.ok(refused > 0, 'the limit was met')
+    assert.equal(lab.seen.accounts.length - refused, 1 + 20)
+    assert.equal(lab.seen.most, 1, 'one after the other')
+    const kinds = new Set(lab.storage.eventsAfter(lab.runId, 0, 10_000).map(({ kind }) => kind))
+    for (const kind of ['broker.persona_auth.degraded', 'broker.isolated_relogin_mint_failed'])
+      assert.ok(!kinds.has(kind), kind)
   })
 
   test('a check whose time ends while it waits says why, blames nobody and records nothing', async t => {

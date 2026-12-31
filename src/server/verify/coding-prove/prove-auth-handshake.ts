@@ -176,6 +176,8 @@ export type ProveCredentialVaultPort =
         liveness: PersonaLivenessRead,
         /** The lab fork the login signs in to (`null`: the live target): the universe its generation's hops dial. */
         forkDial: RuntimeForkDial | null,
+        /** The round's own: it stops waiting for the login with it. */
+        signal: AbortSignal,
       ) => Promise<PersonaLoginOutcome>
       /** `canonical_only`: no lab fork can serve this persona's login, so its round must run on the live target. */
       readonly personaLoginUniverse: (persona: string) => PersonaLoginUniverse

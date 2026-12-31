@@ -499,13 +499,14 @@ export type { StorageTokenCandidate, StorageTokenKind, WireTruthCredential } fro
 
 /**
  * Typed result of one re-auth attempt; callers branch on `kind`, never on a swallowed boolean. Only `refreshed` replaced
- * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes.
+ * the credential; `already_fresh`: the rejected request rode an older one; `unchanged`: re-read, same dead bytes;
+ * `throttled`: the app lets nobody sign in just now, which says nothing about the account.
  */
 export type ReauthOutcome =
   | { readonly kind: 'refreshed' }
   | { readonly kind: 'already_fresh' }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'skipped'; readonly reason: 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'circuit_open' | 'logged_out' }
+  | { readonly kind: 'skipped'; readonly reason: 'aborted' | 'kill_switch' | 'no_handler' | 'paced' | 'throttled' | 'circuit_open' | 'logged_out' }
   | { readonly kind: 'failed'; readonly reason: 'refresh_failed' | 'handler_threw' | 'kill_switch_tripped'; readonly errorClass?: string }
 
 /** Map a session-pool refresh outcome onto the typed {@link ReauthOutcome} (`unknown` entry = no refresh handler). */

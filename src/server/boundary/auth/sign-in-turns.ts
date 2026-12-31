@@ -6,11 +6,15 @@
  *
  * A provider is known by its origins (`PersonaSignIn.idpOrigins`). An account without one takes no turn. One with several
  * waits for everybody before it at any of them, so two accounts never wait for each other.
+ *
+ * The sign-ins that rounds make for themselves take turns by account, provider or not ({@link SignInTurns.takeUntilLetIn}):
+ * apps count sign-ins too, and rounds that start together would use up the limit of one another.
  */
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import { untilSettledOrDetached } from '../../core/async/ref-counted-flight.ts'
 import { liveHostRuntime, type HostRuntime } from '../../core/fx/host-runtime.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
+import { throttleBackoffMs } from '../../target-load-policy.ts'
 import { PersonaAuthError, PersonaRateLimitedError } from './persona-auth-types.ts'
 
 /** Node fires a timer with a longer delay at once. */
@@ -41,11 +45,20 @@ export interface SignInTurnRequest {
   readonly tenantId: string | null
 }
 
+/** A sign-in that a round makes for itself. */
+export interface RoundSignInRequest extends Omit<SignInTurnRequest, 'providers'> {
+  /** The account at its app: its sign-ins go one after the other. */
+  readonly account: string
+  /** The app: a wait it asks for holds for all its accounts. */
+  readonly app: string
+}
+
 /** Tells the line what a sign-in ended with, also when its caller never sees that error. */
 export type SignInEndedWith = (error: unknown) => void
 
 interface Place {
-  readonly providers: readonly string[]
+  /** What it takes its turn at. */
+  readonly at: readonly string[]
   readonly over: Promise<void>
 }
 
@@ -68,18 +81,51 @@ export class SignInTurns {
     const { providers } = request
     const endedWith: SignInEndedWith = error => this.#keepWait(providers, error)
     if (providers.length === 0) return await signIn(endedWith)
-    const before = [...this.#line].filter(place =>
-      place.providers.some(origin => providers.includes(origin)),
-    )
+    return await this.#inLine(providers, async before => {
+      try {
+        await this.#comesUp(request, before)
+        return await signIn(endedWith)
+      } catch (error) {
+        endedWith(error)
+        throw error
+      }
+    })
+  }
+
+  /**
+   * Runs `signIn` when its account's turn comes, and again in the same turn as often as the app throttles it, each time after
+   * the wait the app named. Where it names none, after the one Kovo keeps for any throttled address. Only `signal` ends it.
+   */
+  async takeUntilLetIn<T>(request: RoundSignInRequest, signIn: () => Promise<T>): Promise<T> {
+    const { account, app } = request
+    const turn: SignInTurnRequest = { ...request, providers: [app] }
+    return await this.#inLine([account], async before => {
+      await this.#comesUp(turn, before)
+      for (let throttled = 1; ; throttled += 1) {
+        try {
+          return await signIn()
+        } catch (error) {
+          if (!(error instanceof PersonaRateLimitedError)) throw error
+          // A named wait of nothing is none: the app has just refused.
+          const namedMs = (error.retryAfterSec ?? 0) * 1_000
+          this.#opensAfter([app], namedMs || throttleBackoffMs(throttled))
+        }
+        await this.#comesUp(turn, [])
+      }
+    })
+  }
+
+  /** Runs `turn` with a place behind everybody who is at one of `at` now, and gives the place back. */
+  async #inLine<T>(
+    at: readonly string[],
+    turn: (before: readonly Place[]) => Promise<T>,
+  ): Promise<T> {
+    const before = [...this.#line].filter(place => place.at.some(key => at.includes(key)))
     const { promise: over, resolve: giveBack } = Promise.withResolvers<void>()
-    const place: Place = { providers, over }
+    const place: Place = { at, over }
     this.#line.add(place)
     try {
-      await this.#comesUp(request, before)
-      return await signIn(endedWith)
-    } catch (error) {
-      endedWith(error)
-      throw error
+      return await turn(before)
     } finally {
       this.#line.delete(place)
       giveBack()
@@ -126,7 +172,11 @@ export class SignInTurns {
   /** Keeps the wait a throttled sign-in was asked for. Without a named one nothing is made up. */
   #keepWait(providers: readonly string[], error: unknown): void {
     if (!(error instanceof PersonaRateLimitedError) || error.retryAfterSec === null) return
-    const opensAt = this.#runtime.monotonicNow() + error.retryAfterSec * 1_000
+    this.#opensAfter(providers, error.retryAfterSec * 1_000)
+  }
+
+  #opensAfter(providers: readonly string[], waitMs: number): void {
+    const opensAt = this.#runtime.monotonicNow() + waitMs
     for (const origin of providers)
       this.#opensAt.set(origin, Math.max(opensAt, this.#opensAt.get(origin) ?? 0))
   }

@@ -15,6 +15,7 @@ import {
   normalizeIpBucketKey,
   TARGET_LOAD_POLICY_DEFAULTS,
   type TargetClass,
+  throttleBackoffMs,
 } from '../../target-load-policy.ts'
 import { type OriginBudgetEvent, recordOriginWireFailure } from './origin-budget-breaker.ts'
 import { BrokerJarBase } from './broker-jar.ts'
@@ -532,8 +533,7 @@ export abstract class BrokerCircuitBase extends BrokerJarBase {
       base,
       this.options.circuitBackoffMaxMs ?? TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs,
     )
-    const exponent = Math.min(16, Math.max(0, consecutiveOpens - 1))
-    return Math.min(max, Math.round(base * 2 ** exponent))
+    return throttleBackoffMs(consecutiveOpens, base, max)
   }
 
   /** `lane` holds the route's breaker state; `origin` is what the refusal names. */

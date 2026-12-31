@@ -232,6 +232,7 @@ describe('a round vault login signs in to its own universe', () => {
       const out = await broker.mintRoundPersonaLogin({
         ...{ runId, personaHandle: 'ada', assignmentId: 'a1', origin: live.origin, forkDial },
         session: roundSessionBrokerHandle(upstreamLoginSessionKey('r1:1')),
+        signal: new AbortController().signal,
       })
       assert.ok(out.kind === 'minted')
       return out.headers['Authorization']!

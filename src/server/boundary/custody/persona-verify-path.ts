@@ -10,12 +10,9 @@ export type PersonaVerifySource = Pick<
   'originAllowlist' | 'loginConfig' | 'livenessCalibration' | 'verifyPath' | 'verifyRequest'
 >
 
-/** The first check page of `persona` that `origin` serves, query included; `null`: it names none there. */
-export function personaVerifyPathOn(
-  persona: PersonaVerifySource | undefined,
-  origin: CanonicalOrigin,
-): string | null {
-  if (persona === undefined) return null
+/** The check pages `persona` names, the one a check asks first. */
+function checkPagesOf(persona: PersonaVerifySource | undefined): readonly URL[] {
+  if (persona === undefined) return []
   const { loginConfig, verifyRequest, verifyPath, livenessCalibration } = persona
   const home = loginConfig?.verifyOrigin ?? persona.originAllowlist[0]
   const pages: readonly (readonly [string | null | undefined, string | undefined])[] = [
@@ -27,9 +24,18 @@ export function personaVerifyPathOn(
     [verifyPath, home],
     [livenessCalibration?.url, undefined],
   ]
-  for (const [page, base] of pages) {
-    const url = page ? URL.parse(page, base) : null
-    if (url !== null && url.origin === origin) return `${url.pathname}${url.search}`
-  }
-  return null
+  return pages.flatMap(([page, base]) => (page ? (URL.parse(page, base) ?? []) : []))
 }
+
+/** The first check page of `persona` that `origin` serves, query included; `null`: it names none there. */
+export function personaVerifyPathOn(
+  persona: PersonaVerifySource | undefined,
+  origin: CanonicalOrigin,
+): string | null {
+  const url = checkPagesOf(persona).find(page => page.origin === origin)
+  return url === undefined ? null : `${url.pathname}${url.search}`
+}
+
+/** The page a check of `persona` asks, at whichever of its own addresses; `null`: it names none. */
+export const personaCheckPageOf = (persona: PersonaVerifySource | undefined): URL | null =>
+  checkPagesOf(persona).find(page => persona?.originAllowlist.includes(page.origin)) ?? null

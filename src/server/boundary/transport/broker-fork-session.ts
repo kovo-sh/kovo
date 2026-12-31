@@ -185,7 +185,7 @@ export async function runForkSessionSentinel(
   if (fork && key) noteForkWrite(fork.latches, key, fork.rode, x)
   const recovery = signal.inconclusive ? null : await recoverForkSession(x, carry)
   // A dead fork login nobody could replace denies nobody.
-  const dead = recovery?.kind === 'failed'
+  const dead = recovery?.kind === 'failed' || recovery?.kind === 'throttled'
   const lost = (carry === null ? known : carry.latches.carryOf(carry.key).kind) === 'lost'
   if (dead || lost) return { recovery, evidence: 'void' }
   const doubted =
@@ -249,6 +249,11 @@ async function signInToFork(
   noteBounceOutcome(x, signal, result)
   switch (result.kind) {
     case 'recovered':
+    // Nobody could sign in just now: that teaches nothing about the clones.
+    case 'throttled':
+      return result
+    // Only the live account's check page is asked before a renewal.
+    case 'session_lives':
       return result
     case 'failed':
       host.event(

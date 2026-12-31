@@ -592,6 +592,7 @@ export abstract class BrokerWsBase extends BrokerWsCredentialBase {
           url,
           personaHandle,
           vaultHeaders,
+          deadline,
         )
         secrets.push(...credentials.secrets)
         wsHeaders = { ...cleanHeaders, ...Object.fromEntries(credentials.headers) }

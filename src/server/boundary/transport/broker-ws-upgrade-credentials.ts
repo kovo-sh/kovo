@@ -95,6 +95,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
     url: URL,
     personaHandle: string | undefined,
     vaultHeaders: Record<string, string> | undefined,
+    signal: AbortSignal,
   ): Promise<WsUpgradeCredentials> {
     if (personaHandle === undefined || vaultHeaders === undefined) {
       this.captureS0Vault(req.custody.kind === 'run' ? { runId: req.custody.runId } : {}, grant)
@@ -110,6 +111,7 @@ export abstract class BrokerWsCredentialBase extends BrokerHttpBase {
       vaultHeaders,
       undefined,
       secrets,
+      signal,
     )
     const jar = this.getOrCreateSessionJar(hop, grant)
     const persona = grant.personas?.get(personaHandle)

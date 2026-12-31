@@ -193,7 +193,7 @@ export interface HostReadIo {
   readonly persona: ResolvedPersona | undefined
   readonly request: Pick<
     BrokerHttpRequest,
-    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody'
+    'runId' | 'assignmentId' | 'scopeRevision' | 'hopCustody' | 'origin' | 'leaseToken'
   >
   /** Send through the full broker pipeline without auto re-auth. */
   send(probe: BrokerHttpRequest): Promise<LivenessProbeResponse>
@@ -219,6 +219,10 @@ export async function readFirstHop(
       wire.headers = raw.headers
     },
     ...(as === 'persona' ? { personaHandle } : {}),
+    // It belongs to the request it is asked for: on its origin it enters the hold that request is in.
+    ...(request.leaseToken !== undefined && request.origin === liveness.origin
+      ? { leaseToken: request.leaseToken }
+      : {}),
     ...(request.runId !== undefined ? { runId: request.runId } : {}),
     ...(request.assignmentId !== undefined ? { assignmentId: request.assignmentId } : {}),
     ...(request.scopeRevision !== undefined ? { scopeRevision: request.scopeRevision } : {}),

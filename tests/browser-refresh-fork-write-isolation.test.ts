@@ -74,6 +74,7 @@ test('a captured session is never refreshed inside the fork whose writes the liv
     manager.mintIsolatedPersonaSession('alice', run, {
       ...{ storage: store, projectId, personaId },
       universe: { kind: 'fork', dial },
+      waiting: new AbortController().signal,
     }),
     err => err instanceof PersonaAuthError && err.code === 'UNSUPPORTED_ADAPTER',
   )

@@ -344,6 +344,7 @@ test('a sign-in in the middle of a scan is marked, and waits when the clock aske
     const minted = await kovo.manager.mintIsolatedPersonaSession('ada', run.runId, {
       ...{ storage: kovo.store, projectId: kovo.projectId, personaId: ada },
       universe: CANONICAL_LOGIN,
+      waiting: new AbortController().signal,
     })
     assert.equal(minted.kind, 'minted')
   }

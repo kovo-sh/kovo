@@ -103,6 +103,8 @@ interface PersonaSessionPoolEntry {
   lastRefreshedAt: number
   consecutiveFailures: number
   nextRetryAt: number
+  /** Until when the app lets nobody sign in, by its own answer to the last renewal. */
+  throttledUntil: number
   circuitOpenUntil: number
   /** Generation minted by the last successful upstream refresh (`0` = none yet). */
   refreshedGeneration: number
@@ -339,6 +341,7 @@ export class PersonaSessionPool {
       existing.generation += 1
       existing.consecutiveFailures = 0
       existing.nextRetryAt = 0
+      existing.throttledUntil = 0
       existing.circuitOpenUntil = 0
       return
     }
@@ -362,6 +365,7 @@ export class PersonaSessionPool {
       lastRefreshedAt: 0,
       consecutiveFailures: 0,
       nextRetryAt: 0,
+      throttledUntil: 0,
       circuitOpenUntil: 0,
       refreshedGeneration: 0,
       succeededGeneration: 0,
@@ -417,6 +421,11 @@ export class PersonaSessionPool {
     return this.resolveEntry(handle, runId)?.refreshCount ?? 0
   }
 
+  /** The app throttled the last renewal, and its wait is not over: that renewal did not fail, it is still to come. */
+  isThrottled(handle: string, runId?: string): boolean {
+    return (this.resolveEntry(handle, runId)?.throttledUntil ?? 0) > this.policy.now()
+  }
+
   isExpired(handle: string, runId?: string, skewMs = 5_000): boolean {
     const entry = this.resolveEntry(handle, runId)
     if (!entry) return true
@@ -437,6 +446,7 @@ export class PersonaSessionPool {
     entry.generation += 1
     entry.consecutiveFailures = 0
     entry.nextRetryAt = 0
+    entry.throttledUntil = 0
     entry.circuitOpenUntil = 0
     return entry.generation
   }
@@ -476,6 +486,7 @@ export class PersonaSessionPool {
     if (error instanceof PersonaRateLimitedError) {
       const askedMs = (error.retryAfterSec ?? 0) * 1_000
       entry.nextRetryAt = now + Math.max(policy.failureBackoffBaseMs, askedMs)
+      entry.throttledUntil = entry.nextRetryAt
       return
     }
     entry.consecutiveFailures += 1
@@ -586,6 +597,7 @@ export class PersonaSessionPool {
       entry.lastRefreshedAt = policy.now()
       if (!priorRefreshDead) entry.consecutiveFailures = 0
       entry.nextRetryAt = 0
+      entry.throttledUntil = 0
       entry.circuitOpenUntil = 0
     } catch (err) {
       if (err instanceof KillSwitchTrippedError) throw err

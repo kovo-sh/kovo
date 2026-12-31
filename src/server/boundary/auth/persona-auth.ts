@@ -203,6 +203,10 @@ function preferredVerifyOrigin(persona: ResolvedPersona, config: BrowserSessionL
   return allowlisted ? configured.origin : null
 }
 
+/** The copy of the app a login goes to: each counts its own sign-ins. */
+const appCopyOf = (universe: LoginUniverse, origin: string): string =>
+  universe.kind === 'fork' ? `${origin} in the fork ${universe.dial.forkId}` : origin
+
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 
@@ -456,9 +460,11 @@ export class PersonaAuthManager {
       const run = normalizedRunId ? this.runControllers.get(normalizedRunId) : undefined
       if (run?.controller.signal.aborted) return { kind: 'skipped', reason: 'aborted' }
       try {
-        return poolRefreshToReauthOutcome(
-          await this.sessionPool.refresh(handle, trigger, runId, { signal }),
-        )
+        const outcome = await this.sessionPool.refresh(handle, trigger, runId, { signal })
+        const waits = outcome === 'failed' || outcome === 'paced'
+        if (waits && this.sessionPool.isThrottled(handle, runId))
+          return { kind: 'skipped', reason: 'throttled' }
+        return poolRefreshToReauthOutcome(outcome)
       } catch (err) {
         return {
           kind: 'failed',
@@ -472,7 +478,8 @@ export class PersonaAuthManager {
 
   /**
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
-   * or imported credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
+   * or imported credential, `fault` when the store or config names no login to run. The sign-ins of one account take turns,
+   * and one the app throttled is tried again after the wait it named, as long as somebody is `waiting`. THROWS when the login itself aborts or yields no
    * session. A `fork` universe signs in to that lab fork only (`loginHostIn`): not one byte reaches the live target.
    */
   async mintIsolatedPersonaSession(
@@ -484,6 +491,8 @@ export class PersonaAuthManager {
       personaId?: string
       origin?: string
       signal?: AbortSignal
+      /** Aborts once nobody waits for the session any more: a sign-in that has not begun, or was throttled, is given up. */
+      waiting: AbortSignal
       universe: LoginUniverse
     },
   ): Promise<IsolatedMintResult> {
@@ -501,14 +510,21 @@ export class PersonaAuthManager {
     // A scripted login that fails is `mint_failed` (throws), never `unisolatable` (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
-    const authRes = await this.loginHostIn(options.universe).authenticatePersona(
-      target.storage,
-      target.projectId,
-      target.personaId,
-      effectiveSignal,
-      runKey,
-      // A round asks for it, and waits.
-      { persist: false, changeTurns: this.changeTurnsOf(runKey, AbortSignal.abort()) },
+    const app = appCopyOf(options.universe, originAllowlist[0] ?? target.projectId)
+    const signal = AbortSignal.any([options.waiting, ...(effectiveSignal ? [effectiveSignal] : [])])
+    const tenantId = target.storage.project(target.projectId).tenantId ?? null
+    const authRes = await this.signInTurns().takeUntilLetIn(
+      { account: `${app} ${target.personaId}`, app, signal, killSwitch: this.killSwitch, tenantId },
+      () =>
+        this.loginHostIn(options.universe).authenticatePersona(
+          target.storage,
+          target.projectId,
+          target.personaId,
+          effectiveSignal,
+          runKey,
+          // A round asks for it, and waits.
+          { persist: false, changeTurns: this.changeTurnsOf(runKey, AbortSignal.abort()) },
+        ),
     )
     if (!authRes.session)
       throw new Error(`Isolated login of persona "${personaHandle}" returned no session.`)

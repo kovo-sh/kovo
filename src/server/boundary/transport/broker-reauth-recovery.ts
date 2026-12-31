@@ -15,7 +15,11 @@ import {
 } from '../../broker-session-isolation.ts'
 import { type ReauthOutcome, reauthErrorClass } from '../auth/session-liveness.ts'
 import type { UnisolatableReason } from '../auth/isolated-mint-target.ts'
-import type { CredentialGeneration, RefreshTrigger } from '../auth/persona-auth-types.ts'
+import {
+  type CredentialGeneration,
+  PersonaRateLimitedError,
+  type RefreshTrigger,
+} from '../auth/persona-auth-types.ts'
 import type { BrokerReauthHandler } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
@@ -24,7 +28,8 @@ import type { SecondOrderStore } from './canary-broker-types.ts'
  * recovery `rotated` the login, or the `current` one already postdates the rejected request. `unconfigured`: the
  * broker-wide re-auth has no replayable refresh for the persona. `aborted`: the caller signal fired first, or the
  * re-auth deadline did and the renewal runs on. `unisolatable`: the persona has no login of its own to replay (`why`).
- * `failed`: declined (`errorClass` null) or threw (`errorClass` = its secret-free class).
+ * `session_lives`: the account's check page still serves the session, so nothing was renewed. `throttled`: the app let
+ * nobody sign in just now, which judged nothing. `failed`: declined (`errorClass` null) or threw (its secret-free class).
  */
 export type PersonaRecoveryOutcome =
   | {
@@ -34,11 +39,16 @@ export type PersonaRecoveryOutcome =
     }
   | { readonly kind: 'unconfigured' }
   | { readonly kind: 'aborted' }
+  | { readonly kind: 'session_lives' }
+  | { readonly kind: 'throttled' }
   | { readonly kind: 'unisolatable'; readonly why: UnisolatableReason }
   | { readonly kind: 'failed'; readonly errorClass: string | null }
 
 /** A recovery path declined without an error (no liveness template, paced, not dead, no credential to adopt). */
 export const NOT_RECOVERED: PersonaRecoveryOutcome = { kind: 'failed', errorClass: null }
+
+export const SESSION_LIVES: PersonaRecoveryOutcome = { kind: 'session_lives' }
+export const THROTTLED = { kind: 'throttled' } as const satisfies PersonaRecoveryOutcome
 
 /** A recovery retrying with `rebuilt` persona headers (`null` = the persona's current credential). */
 export const recoveredWith = (
@@ -57,6 +67,7 @@ function reauthRecovery(outcome: ReauthOutcome): PersonaRecoveryOutcome {
       return NOT_RECOVERED
     case 'skipped':
       if (outcome.reason === 'no_handler') return { kind: 'unconfigured' }
+      if (outcome.reason === 'throttled') return THROTTLED
       return outcome.reason === 'aborted' ? { kind: 'aborted' } : NOT_RECOVERED
     case 'failed':
       return { kind: 'failed', errorClass: outcome.errorClass ?? outcome.reason }
@@ -108,7 +119,7 @@ export async function invokeBrokerReauth(call: BrokerReauthCall): Promise<Person
       `Re-auth of persona "${personaHandle}" threw (${errorClass}); the exchange is not retried.`,
       { persona: personaHandle, errorClass, ...(origin !== undefined ? { origin } : {}) },
     )
-    return { kind: 'failed', errorClass }
+    return err instanceof PersonaRateLimitedError ? THROTTLED : { kind: 'failed', errorClass }
   }
   return reauthRecovery(outcome)
 }
@@ -153,9 +164,11 @@ export async function refreshBrokerPersonaHeadersForRetry(params: {
       // An exchange with no known login of its own never vouches for a cached one.
       params.servedIsolated ?? { mintedAt: Number.POSITIVE_INFINITY, deadSince: null },
       loginIn(mintIsolatedSession, params.universe),
+      callerSignal,
     )
     // A thrown or faulted re-login keeps its error class (audited by the sentinel); a persona without one says why.
-    if (reminted.kind === 'mint_failed') return { kind: 'failed', errorClass: reminted.error }
+    if (reminted.kind === 'mint_failed')
+      return reminted.throttled ? THROTTLED : { kind: 'failed', errorClass: reminted.error }
     if (reminted.kind === 'unisolatable') return { kind: 'unisolatable', why: reminted.why }
     const { headers, fresh, mintedAt } = reminted.lookup
     params.clearJarCookies(headers, fresh ? null : mintedAt)

@@ -241,23 +241,29 @@ export abstract class BrokerRecordingBase {
     assignmentId: string
     origin: string
     forkDial: RuntimeForkDial | null
+    /** The round's own: it stops waiting for the login with it. */
+    signal: AbortSignal
   }): Promise<RoundPersonaLoginOutcome> {
-    const { personaHandle, session, assignmentId, origin, forkDial } = input
+    const { personaHandle, session, assignmentId, origin, forkDial, signal } = input
     const ownKey = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle })
     if (ownKey === null) return Promise.resolve({ kind: 'unisolatable' })
     const runId = this.resolveScopeRunKey({ runId: input.runId })
     const mint = this.mintIsolatedSessionHandler
     const key = { runId, personaHandle, origin }
     if (forkDial === null)
-      return mintRoundPersonaLogin(this.isolatedSessions, mint, CANONICAL_LOGIN, {
-        ...key,
-        sessionKey: ownKey,
-      })
+      return mintRoundPersonaLogin(
+        this.isolatedSessions,
+        mint,
+        CANONICAL_LOGIN,
+        { ...key, sessionKey: ownKey },
+        signal,
+      )
     return mintRoundPersonaLogin(
       this.forkSessions,
       mint,
       { kind: 'fork', dial: forkDial },
       { ...key, sessionKey: forkSessionKey(forkDial.forkId, ownKey) },
+      signal,
     )
   }
 

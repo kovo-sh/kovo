@@ -189,6 +189,19 @@ export function stepThrottlePacing(input: ThrottlePacingInput): {
 }
 
 /**
+ * The wait at an address that threw Kovo back without naming one, after `consecutive` times in a row: `base`, doubled each
+ * time up to `max`.
+ */
+export function throttleBackoffMs(
+  consecutive: number,
+  base: number = TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffBaseMs,
+  max: number = TARGET_LOAD_POLICY_DEFAULTS.circuitBackoffMaxMs,
+): number {
+  const exponent = Math.min(16, Math.max(0, consecutive - 1))
+  return Math.min(max, Math.round(base * 2 ** exponent))
+}
+
+/**
  * Origin pacing cooldown armed when origin-scope 429s exhaust the circuit window. 429 is the target signalling "slow
  * down", never an outage, so it paces admissions (`retryAfterUntil`) instead of opening the hard breaker. A positive
  * server-declared reset (Retry-After / RateLimit reset) is authoritative — exactly that long, never the doubling
