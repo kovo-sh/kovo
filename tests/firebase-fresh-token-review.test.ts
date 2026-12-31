@@ -378,8 +378,8 @@ const handOver = (token: string): Asked => ({
   body: JSON.stringify({ idToken: token }),
 })
 
-describe('the one hand-off after a renewal', () => {
-  test('of two at once with an old and a new token one leaves, however often the page renews', async () => {
+describe('the hand-off after a renewal', () => {
+  test('of two at once with an old and a new token the second waits for the answer to the first, however often the page renews', async () => {
     const { gate, reads, answer, send } = gateOf()
     await gate.withSubmit(SECRET, 5, async () => {
       assert.equal(await send(SIGNS_IN, 200, [ID_TOKEN, RENEWAL]), 'continue')
@@ -391,15 +391,23 @@ describe('the one hand-off after a renewal', () => {
       const both = await Promise.all([reads(handOver(ID_TOKEN)), reads(handOver(freshOf(100).id))])
       const [first, second] = both.map(request => gate.onBeforeRequest(request))
       assert.equal((await first)?.kind, 'continue')
+      let left = false
+      void second?.then(() => (left = true))
       // A renewal that comes in between opens nothing for the one that waits.
       assert.equal(await send(renews(RENEWAL), 200, [freshOf(101).id]), 'continue')
+      assert.equal(await send({ ...handOver(ID_TOKEN), url: `${APP}/api/other` }), 'refuse')
+      assert.equal(left, false)
       answer(both[0])
-      assert.equal((await second)?.kind, 'refuse')
+      assert.equal((await second)?.kind, 'continue')
+      answer(both[1])
     })
     await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
       assert.equal(await send(renews(RENEWAL), 200, [freshOf(102).id]), 'continue')
-      for (const token of [ID_TOKEN, RENEWAL, freshOf(1).id, freshOf(102).id])
-        assert.equal(await send(handOver(token)), 'refuse')
+      for (const token of [ID_TOKEN, RENEWAL, freshOf(1).id, freshOf(102).id]) {
+        assert.equal(await send(handOver(token)), 'continue')
+        assert.equal(await send({ ...handOver(token), url: `${APP}/api/other` }), 'refuse')
+      }
+      assert.equal(await send(handOver(freshOf(103).id)), 'refuse', 'nobody gave that one')
     })
     assert.equal(gate.serviceTokens().length, 2 + 200 + 2)
   })
@@ -418,7 +426,33 @@ describe('the one hand-off after a renewal', () => {
         else answer(request, 500)
         await send(renews(RENEWAL), 200, [freshOf(1).id])
         assert.equal(await send(handOver(freshOf(1).id)), then)
-        assert.equal(await send(handOver(freshOf(1).id)), 'refuse')
+        assert.equal(await send(handOver(freshOf(1).id)), then)
+        const elsewhere = await gate.onBeforeRequest(
+          await reads({ ...handOver(freshOf(1).id), url: `${APP}/api/other` }),
+        )
+        assert.ok(elsewhere.kind === 'refuse')
+        const done = `the app had already handed over a token of this sign-in, with POST ${APP}/api/session, `
+        assert.ok(elsewhere.reason.startsWith(done), elsewhere.reason)
+        assert.equal(elsewhere.reason.endsWith('which got no answer'), end === 'lost')
+      })
+    }
+  })
+
+  test('one that waits for a hand-off leaves when that got an error, and not when it got no answer', async () => {
+    for (const [end, then] of [
+      ['lost', 'refuse'],
+      ['error', 'continue'],
+    ] as const) {
+      const { gate, reads, answer, send } = gateOf()
+      await gate.withSubmit(SECRET, 5, async () => {
+        await send(SIGNS_IN, 200, [ID_TOKEN, RENEWAL])
+        const both = await Promise.all([reads(handOver(ID_TOKEN)), reads(handOver(ID_TOKEN))])
+        await gate.onBeforeRequest(both[0])
+        const second = gate.onBeforeRequest(both[1])
+        if (end === 'lost') gate.onBeforeResponse(both[0], { kind: 'lost' })
+        else answer(both[0], 500)
+        assert.equal((await second).kind, then)
+        gate.onBeforeResponse(both[1], { kind: 'lost' })
       })
     }
   })

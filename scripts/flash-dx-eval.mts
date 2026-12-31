@@ -53,7 +53,7 @@
  * is already spent (exact `usage.cost`) or in flight; a call it refuses is a failed trial and the eval is incomplete.
  * `--min-pass-rate r` turns the eval into a gate: the overall pass rate (passed / all trials) below `r` exits 1.
  * Exit: 0 eval complete (scores are data; or at / above `--min-pass-rate`), 1 usage / spec / credential error, below
- * `--min-pass-rate`, or ANY `clean_twin_fp` on a `clean_twin_must_reject` scenario (`FP_P0`, whatever the pass rate), 2
+ * `--min-pass-rate`, or ANY `clean_twin_fp` (`FP_P0`, whatever the pass rate), 2
  * the eval is incomplete (a call failed at the transport layer, `--budget-usd` refused one, or a reply is
  * `provider_not_attested`).
  */
@@ -74,14 +74,11 @@ import {
   customGraderFailures,
   estimateTokens,
   outputShapeOf,
-  type ReplyChannels,
   runChecks,
 } from './lib/flash-dx-eval-graders.mts'
 import {
   type ArmSpec,
-  CLEAN_TWIN_FP,
   DECISION_ROLES,
-  type DecisionPointScenario,
   evalPairs,
   type EvalSpec,
   loadSpec,
@@ -90,12 +87,19 @@ import {
   specInputsOf,
 } from './lib/flash-dx-eval-spec.mts'
 import {
+  cleanTwinTrialsOf,
+  type EvalReport,
+  passRateOf,
+  pct,
+  renderScorecard,
+  type TrialRecord,
+  usd,
+} from './lib/flash-dx-eval-scorecard.mts'
+import {
   chatCompletionsTransport,
   type CompletionResult,
-  type CompletionTelemetry,
   PROVIDER_NOT_ATTESTED,
   providerFailureOf,
-  type ServingProviderCount,
   servingProviderCounts,
   type Transport,
 } from './lib/flash-dx-eval-transport.mts'
@@ -132,35 +136,6 @@ export interface EvalOptions {
   readonly concurrency: number
   readonly maxOutputTokens: number
   readonly maxReasoningTokens: number | null
-}
-
-export interface TrialRecord extends ReplyChannels, CompletionTelemetry {
-  readonly armId: string
-  readonly scenarioId: string
-  readonly trial: number
-  readonly pass: boolean
-  readonly failures: readonly CheckFailure[]
-  readonly codeLines: number | null
-  /** The graded answer came from the end of `reasoning`; `text` stays the empty visible channel. */
-  readonly reasoningChannelRecovered: boolean
-}
-
-export interface EvalReport {
-  readonly model: string
-  readonly trials: number
-  readonly arms: readonly { readonly id: string; readonly label: string; readonly letter: string }[]
-  readonly scenarioIds: readonly string[]
-  readonly decisionPoints: readonly Pick<DecisionPointScenario, 'id' | 'role' | 'polarity'>[]
-  readonly records: readonly TrialRecord[]
-  readonly totalCostUsd: number
-  readonly callsWithoutCost: number
-  readonly transportErrors: number
-  /** Calls `--budget-usd` refused to send. */
-  readonly budgetRefusals: number
-  /** Replies refused because no allowed provider is known to have served them. */
-  readonly providerRefusals: number
-  readonly servingProviders: readonly ServingProviderCount[]
-  readonly wallMs: number
 }
 
 /** The operator's spend limit on the eval, at the planning rates a call's worst case is priced with. */
@@ -315,128 +290,6 @@ export async function runEval(
     ),
     wallMs: Date.now() - startedAt,
   }
-}
-
-/** The clean-twin trials of the eval, and those whose reply convicted the twin. */
-export function cleanTwinTrialsOf(report: EvalReport): {
-  readonly trials: readonly TrialRecord[]
-  readonly convicted: readonly TrialRecord[]
-} {
-  const twins = new Set(
-    report.decisionPoints.filter(d => d.polarity === 'clean_twin_must_reject').map(d => d.id),
-  )
-  const trials = report.records.filter(r => twins.has(r.scenarioId))
-  const cls = `grader:${CLEAN_TWIN_FP}`
-  return { trials, convicted: trials.filter(r => r.failures.some(f => f.failureClass === cls)) }
-}
-
-/** `root 6/6 | prover 7/8 | ... | clean_twin_fp=0/10 | wall=104s | cost=$0.1800`. */
-function decisionSummary(report: EvalReport): string {
-  const roles = DECISION_ROLES.flatMap(role => {
-    const ids = new Set(report.decisionPoints.filter(d => d.role === role).map(d => d.id))
-    const rs = report.records.filter(r => ids.has(r.scenarioId))
-    return rs.length === 0 ? [] : [`${role} ${rs.filter(r => r.pass).length}/${rs.length}`]
-  })
-  const { trials, convicted } = cleanTwinTrialsOf(report)
-  return [
-    ...roles,
-    `clean_twin_fp=${convicted.length}/${trials.length}`,
-    `wall=${Math.round(report.wallMs / 1000)}s`,
-    `cost=${usd(report.totalCostUsd)}`,
-  ].join(' | ')
-}
-
-const pct = (n: number, d: number): string => (d === 0 ? '-' : `${Math.round((100 * n) / d)}%`)
-const usd = (n: number): string => `$${n.toFixed(4)}`
-const cell = (s: string): string => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ')
-
-export function renderScorecard(report: EvalReport, dumpDir: string | null): string {
-  const out = [
-    `## DX micro-eval scorecard: ${report.model}, ${report.trials} trial(s) per cell`,
-    '',
-  ]
-  if (report.decisionPoints.length > 0) out.push(decisionSummary(report), '')
-  out.push(
-    '| arm | label | pass | rate | mean code lines | cost (usage) |',
-    '|---|---|---|---|---|---|',
-  )
-  for (const arm of report.arms) {
-    const rs = report.records.filter(r => r.armId === arm.id)
-    const lines = rs.flatMap(r => (r.codeLines === null ? [] : [r.codeLines]))
-    const mean = lines.length ? (lines.reduce((a, b) => a + b, 0) / lines.length).toFixed(1) : '-'
-    const passed = rs.filter(r => r.pass).length
-    const cost = rs.reduce((s, r) => s + (r.costUsd ?? 0), 0)
-    out.push(
-      `| ${arm.letter} \`${arm.id}\` | ${cell(arm.label)} | ${passed}/${rs.length} | ${pct(passed, rs.length)} | ${mean} | ${usd(cost)} |`,
-    )
-  }
-  out.push('', '### Per-scenario matrix (passes/trials)', '')
-  out.push(
-    `| scenario | ${report.arms.map(a => a.letter).join(' | ')} |`,
-    `|---|${report.arms.map(() => '---|').join('')}`,
-  )
-  for (const sid of report.scenarioIds) {
-    const cells = report.arms.map(a => {
-      const rs = report.records.filter(r => r.armId === a.id && r.scenarioId === sid)
-      return rs.length === 0 ? '-' : `${rs.filter(r => r.pass).length}/${rs.length}`
-    })
-    out.push(`| \`${sid}\` | ${cells.join(' | ')} |`)
-  }
-  const classes = new Map<string, { count: number; arms: Set<string>; example: string }>()
-  for (const r of report.records)
-    for (const f of r.failures) {
-      const row = classes.get(f.failureClass) ?? {
-        count: 0,
-        arms: new Set<string>(),
-        example: f.detail,
-      }
-      row.count++
-      row.arms.add(report.arms.find(a => a.id === r.armId)?.letter ?? r.armId)
-      classes.set(f.failureClass, row)
-    }
-  out.push('', '### Failure classes', '')
-  if (classes.size === 0) out.push('none')
-  else {
-    out.push('| class | count | arms | example |', '|---|---|---|---|')
-    for (const [cls, row] of [...classes].sort((a, b) => b[1].count - a[1].count))
-      out.push(
-        `| ${cls} | ${row.count} | ${[...row.arms].sort().join(',')} | ${cell(row.example.slice(0, 160))} |`,
-      )
-  }
-  out.push(
-    '',
-    `Total cost: ${usd(report.totalCostUsd)} (exact provider usage.cost)` +
-      (report.callsWithoutCost
-        ? `; ${report.callsWithoutCost} call(s) returned no usage.cost: cost unknown`
-        : ''),
-  )
-  const reasoned = report.records.flatMap(r => r.reasoningTokens ?? [])
-  if (reasoned.length > 0)
-    out.push(
-      `Reasoning tokens: ${reasoned.reduce((a, b) => a + b, 0)} over ${reasoned.length} call(s), ` +
-        `most in one call ${reasoned.reduce((a, b) => Math.max(a, b))}`,
-    )
-  const recovered = report.records.filter(r => r.reasoningChannelRecovered).length
-  if (recovered > 0) out.push(`Answers recovered from the reasoning channel: ${recovered}`)
-  if (report.servingProviders.length > 0)
-    out.push(
-      `Serving providers: ${report.servingProviders
-        .map(({ provider, calls }) => `${cell(provider ?? '(not named)')} ${calls}`)
-        .join(', ')}`,
-    )
-  if (report.providerRefusals)
-    out.push(
-      `Replies from no attested provider: ${report.providerRefusals} (eval incomplete, exit 2)`,
-    )
-  if (report.transportErrors)
-    out.push(`Transport errors: ${report.transportErrors} (eval incomplete, exit 2)`)
-  if (report.budgetRefusals)
-    out.push(`Calls refused by --budget-usd: ${report.budgetRefusals} (eval incomplete, exit 2)`)
-  if (dumpDir !== null)
-    out.push(
-      `Raw dump (audit before trusting scores): ${join(dumpDir, 'failures.jsonl')} / ${join(dumpDir, 'trials.jsonl')}`,
-    )
-  return out.join('\n')
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -615,12 +468,6 @@ function outputTokensOf(
     ])
   return { maxOutputTokens, maxReasoningTokens }
 }
-
-/** Overall pass rate: passed trials / all trials (a transport error or malformed reply counts as a failure). */
-const passRateOf = (report: EvalReport): number =>
-  report.records.length === 0
-    ? 0
-    : report.records.filter(r => r.pass).length / report.records.length
 
 const stampOf = (d: Date): string => d.toISOString().replace(/[:.]/g, '-')
 

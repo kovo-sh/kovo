@@ -191,7 +191,7 @@ test('a typed boot asks about a lab without a start on record behind a link, whi
   // In a terminal, where an answer may say a long command twice.
   const args = ['lab', 'boot', '--repo', pc.desk.repo, '--compose-file', '.kovo/more.yml']
   const { stderr } = await pc.h.cli(args, pc.run)
-  const command = `kovo lab boot --repo ${pc.desk.repo} --compose-file .kovo/more.yml --same-app --json`
+  const command = `kovo lab boot --repo ${pc.desk.repo} --compose-file .kovo/more.yml --same-app`
   assert.ok(stderr.includes(`\`${command}\``), stderr)
   const yes = await pc.desk.boot('--same-app')
   assert.equal(yes.envelope.status, 'ok', yes.stdout)
@@ -468,6 +468,31 @@ test('kovo status tells of a killed boot, and setup starts it again with the yes
   const answer = await pc.kovo('setup')
   assert.equal(answer.data.complete, true, answer.stdout)
   assert.deepEqual([pc.starts, pc.shop.place()], [[['boot', pc.shop.repo]], pc.shop.repo])
+})
+
+test('a killed boot with a yes that kovo status told of is over: the next plain boot boots, or asks for the yes again', async t => {
+  for (const [kind, isAsked] of [
+    [null, false],
+    ['isOlder', true],
+    ['isUnfinished', true],
+  ]) {
+    const pc = await computer(t)
+    const { shop } = pc
+    if (kind !== null) shop[kind]()
+    if (kind === 'isUnfinished') shop.link()
+    pc.shutdown()
+    shop.job(gone(), { sameApp: yesTo(shop.repo) })
+    const status = await pc.kovo('status')
+    assert.match(status.data.message, /stopped before it finished/, status.stdout)
+    const answer = await shop.boot()
+    assert.doesNotMatch(answer.stdout, /stopped before it finished/)
+    if (isAsked) {
+      asks(pc, answer, shop.repo)
+      continue
+    }
+    assert.equal(answer.envelope.status, 'ok', answer.stdout)
+    assert.deepEqual(pc.starts, [['boot', shop.repo]])
+  }
 })
 
 test('a boot job whose path leads elsewhere by the time it starts does not count the yes', async t => {

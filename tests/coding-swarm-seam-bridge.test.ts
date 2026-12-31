@@ -55,6 +55,7 @@ import type { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-l
 import { ZERO_SEAM_METRICS } from './helpers/seam-test-factory.ts'
 import { custodyStamps } from './helpers/live-denial-sequential.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 /** A persona hop carries the broker's credential attestation, exactly as live egress forwards it. */
 const withBrokerAttestation = (
@@ -522,8 +523,11 @@ describe('coding swarm seam bridge: kernel port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-1' })
     const { workspaces, surfaceLedger } = bridge.runtime
     assert.equal(workspaces.kind, 'provisioned')
-    // The first workspace prepares the shared plane, with the graph on it.
-    if (workspaces.kind === 'provisioned') await workspaces.open('w1', new AbortController().signal)
+    // The first workspace prepares the shared plane and starts the graph beside it.
+    if (workspaces.kind === 'provisioned') {
+      const { shared } = await workspaces.open('w1', new AbortController().signal)
+      await codeGraphSettled(shared.hostDir)
+    }
     assert.equal(bridge.snapshot().counters['surface.code_graph.built'], 1)
     const route = { origin: ORIGIN, method: 'GET', path: '/api/records/:id' }
     surfaceLedger.recordSourceHandler(route, 'records.mjs:3')

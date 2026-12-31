@@ -383,6 +383,8 @@ describe('browser_exec: cross-principal sink witness', () => {
 })
 
 const store = (who: string, token: string): Raw => ({
+  // Host-attested member custody: the carrier-writer gate admits only an attested unprivileged writer.
+  role: 'member',
   method: 'POST',
   pathAndQuery: '/api/webhooks',
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },
@@ -390,6 +392,7 @@ const store = (who: string, token: string): Raw => ({
   ...jsonRes(201, { id: 'w-1' }),
 })
 const trigger = (who: string): Raw => ({
+  role: 'member',
   method: 'POST',
   pathAndQuery: '/api/notes/n-1/sync',
   requestHeaders: { ...plane(who), 'content-type': 'application/json' },

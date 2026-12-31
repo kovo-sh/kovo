@@ -22,15 +22,14 @@ import { test, type TestContext } from 'node:test'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 import { Store } from '../src/server/store.ts'
 import { parseRemoteDest } from '../tools/run-viewer/collect/deliver.ts'
-import { type Manifest, readManifest, recordRun } from '../tools/run-viewer/collect/manifest.ts'
-import { destProblem, storageReport } from '../tools/run-viewer/collect/destination.ts'
+import { readManifest, recordRun } from '../tools/run-viewer/collect/manifest.ts'
+import { collectedRuns, destProblem } from '../tools/run-viewer/collect/destination.ts'
 
 const VIEWER = join(import.meta.dirname, '../tools/run-viewer')
 const SWEEP = join(VIEWER, 'collect/sweep.mts')
 const INSTALL = join(VIEWER, 'deploy/install.sh')
 const LOGIN = 'planted-login-7f3a9c21e4b8d605'
 const ORIGIN = 'https://app-a.example.test'
-const DAY_MS = 86_400_000
 
 interface Machine {
   readonly home: string
@@ -128,7 +127,7 @@ test('a sweep copies every finished run once, and a second one changes nothing',
   assert.equal(first.status, 0, first.stderr)
   assert.match(
     first.stdout,
-    /^collected: 2, already_collected: 0, not_copied: 0, refused: 0, unfinished: 1\nstorage: 2 runs, \d+ bytes, ~\d+ bytes\/day\n/,
+    /^collected: 2, already_collected: 0, not_copied: 0, refused: 0, unfinished: 1\nstorage: 2 runs\n/,
   )
   assert.deepEqual(snapshot(m.root), before)
   assert.deepEqual(Object.keys(readManifest(m.dest).runs).sort(), [...ids].sort())
@@ -306,29 +305,21 @@ test('older-format runs are counted, and the lines earlier sweeps gave them are 
   assert.deepEqual(snapshot(shared.dest), after)
 })
 
-test('the storage report counts copies and spreads their size over the days since the first', t => {
-  const dest = tempDir(t)
-  const empty: Manifest = { version: 1, runs: {}, machines: {} }
-  const now = Date.parse('2026-01-11T00:00:00Z')
-  assert.deepEqual(storageReport(dest, empty, now), { totalRuns: 0, totalBytes: 0, bytesPerDay: 0 })
+test('the total counts the collected runs in the list, without reading the copies', t => {
+  const m = machine(tempDir(t))
+  const ids = [addRun(m.root, 'cell-1'), addRun(m.root, 'cell-2')]
+  mkdirSync(join(m.root, 'cell-3'))
+  writeFileSync(join(m.root, 'cell-3/kovo.sqlite'), 'half-written')
+  const first = sweepJson(m)
+  assert.deepEqual([first.collected, first.not_copied, first.totalRuns], [2, 1, 2])
 
-  const labels = { benchmark: null, app: null, kovoVersion: null, result: null }
-  const entry = (runId: string, ageDays: number) => ({
-    ...{ status: 'collected' as const, runId, from: 'worker-1', ...labels, costUsd: null },
-    ...{ startedAt: null, omittedFiles: [] },
-    collectedAt: new Date(now - ageDays * DAY_MS).toISOString(),
-  })
-  for (const id of ['a', 'b']) {
-    mkdirSync(join(dest, 'runs', id), { recursive: true })
-    writeFileSync(join(dest, 'runs', id, 'file'), 'x'.repeat(500))
-  }
-  const two = { ...empty, runs: { a: entry('a', 10), b: entry('b', 2) } }
-  assert.deepEqual(storageReport(dest, two, now), {
-    ...{ totalRuns: 2, totalBytes: 1000, bytesPerDay: 100 },
-  })
-  // All copied just now: one day, not a division by nothing.
-  const fresh = { ...empty, runs: { a: entry('a', 0) } }
-  assert.equal(storageReport(dest, fresh, now).bytesPerDay, 1000)
+  const manifest = readManifest(m.dest)
+  assert.equal(collectedRuns(manifest), 2)
+  assert.equal(collectedRuns({ ...manifest, runs: {} }), 0)
+  // The list alone decides, whatever the folder of copies holds.
+  rmSync(join(m.dest, 'runs', ids[0]!), { recursive: true })
+  mkdirSync(join(m.dest, 'runs/not-in-the-list'))
+  assert.equal(collectedRuns(readManifest(m.dest)), 2)
 })
 
 test('a destination that a scan, sandbox or checkout can reach is refused before anything is written', t => {

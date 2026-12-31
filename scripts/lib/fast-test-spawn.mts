@@ -23,6 +23,7 @@ import type { TeardownHost } from '../../src/server/core/fx/run-scope.ts'
 import { spawnDisposable } from '../../src/server/runtime/disposable-handles.ts'
 import { drainExitedChild } from './exit-settled-spawn.mts'
 import { type FileStop, watchStuckFile } from './fast-test-stuck-watch.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 
 /** Group `SIGTERM` -> `SIGKILL` escalation grace on a timed-out test child. */
 export const FAST_TEST_KILL_GRACE_MS = 5_000
@@ -65,11 +66,10 @@ let reaperInstalled = false
 function killLiveGroupsSync(): void {
   for (const pid of liveGroups) {
     try {
-      process.kill(-pid, 'SIGKILL')
+      signalGroupOrThrow(pid, 'SIGKILL')
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (code !== 'ESRCH')
-        process.stderr.write(`fast-test-spawn: SIGKILL group ${pid} failed: ${code}\n`)
+      process.stderr.write(`fast-test-spawn: SIGKILL group ${pid} failed: ${code}\n`)
     }
   }
   liveGroups.clear()

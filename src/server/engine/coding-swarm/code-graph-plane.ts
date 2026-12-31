@@ -23,15 +23,12 @@ import {
   codeGraphFailureReason,
   codeGraphReadsStdin,
   parseCodeGraphArgv,
-  readGraphHandlers,
-  readGraphSourceFiles,
   renderHeaderHeads,
   runCodeGraphQuery,
 } from '../../discovery/code-graph/index.ts'
 import { spawnDisposable } from '../../runtime/disposable-handles.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { PLAIN_STEP, type Turn0Timeline } from '../../observability/turn0-timeline.ts'
-import type { GraphAvailability } from './code-graph-frontier.ts'
 import type { RunSharedPlane } from './run-artifacts.ts'
 import {
   CODE_GRAPH_DB_FILE,
@@ -186,42 +183,6 @@ function readyOpeningLine(plane: RunSharedPlane, summary: string): string {
     `decorated <Name> | sql "<SELECT>" (host builtin, read-only; --help); summary: ` +
     `${plane.mountedAt}/${CODE_GRAPH_SUMMARY_FILE}`
   return `${pointer}\n${summary.trimEnd()}`
-}
-
-/**
- * The plane's graph as `CodeGraphFrontier` reads it. An unreadable build mark or graph is counted and typed
- * `unreadable`, never taken for a run without a graph.
- */
-export function readCodeGraphIndex(
-  planeHostDir: string,
-  bump: (name: string) => void,
-): GraphAvailability {
-  let reason: Extract<GraphAvailability, { kind: 'unreadable' }>['reason'] = 'status_unreadable'
-  try {
-    const status = codeGraphStatus(planeHostDir)
-    switch (status.kind) {
-      case 'pending':
-        return { kind: 'pending' }
-      case 'absent':
-        return { kind: 'unavailable', reason: 'no_repository' }
-      case 'failed':
-        return { kind: 'unavailable', reason: 'build_failed' }
-      case 'ready': {
-        reason = 'index_unreadable'
-        const dbPath = join(planeHostDir, CODE_GRAPH_DB_FILE)
-        const index = {
-          sources: readGraphSourceFiles(dbPath),
-          handlers: readGraphHandlers(dbPath),
-        }
-        return { kind: 'ready', index }
-      }
-      default:
-        return assertNever(status, 'code graph status')
-    }
-  } catch {
-    bump('surface.code_graph.index_unreadable')
-    return { kind: 'unreadable', reason }
-  }
 }
 
 /** Render one query result like a shell call: stdout, then the frontier / diagnostics under `[stderr]`. */

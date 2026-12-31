@@ -17,6 +17,12 @@ import { plainRejectHintOf } from '../src/server/verify/coding-prove/prove-rejec
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import {
+  crossPersonaOps,
+  redirectOnlyOps,
+  singlePersonaOps,
+  sourceOpenOps,
+} from './helpers/open-rows.ts'
 
 const A = 'http://app-a.test'
 const NOW = 1_000_000
@@ -137,11 +143,10 @@ function rootOver(dirs: readonly string[] = []) {
   const ops = () => {
     const c = adapter.coverage()
     return {
-      source: c.unproved_source_routes.map(r => r.op),
-      cross: c.unproved_cross_persona_2xx.map(r => r.op),
-      single: c.unproved_single_persona_2xx.map(r => r.op),
-      redirect: c.unproved_redirect_only.map(r => r.op),
-      deletes: c.unproved_delete_beside_collection_403.map(r => r.op),
+      source: sourceOpenOps(c),
+      cross: crossPersonaOps(c.open_operations),
+      single: singlePersonaOps(c.open_operations),
+      redirect: redirectOnlyOps(c.open_operations),
       unsent: c.unsent_mutating_ops.map(r => [r.op, r.sibling2xxPersonas]),
     }
   }
@@ -152,7 +157,7 @@ function rootOver(dirs: readonly string[] = []) {
 const SENT = ['GET /items', 'GET /items/7', 'POST /items', 'PATCH /items/7', 'DELETE /items/7']
 const FIRST_SEEN = SENT.map(op => op.replace('7', ':id'))
 
-describe('unproved_* order', () => {
+describe('open_operations order', () => {
   it('is first-seen: no verb or path shape ranks a row', () => {
     const cross = rootOver()
     for (const op of SENT) for (const p of ['mia', 'max']) cross.answer(op, p, 200)
@@ -163,16 +168,6 @@ describe('unproved_* order', () => {
     const redirect = rootOver()
     for (const op of SENT) redirect.answer(op, 'mia', 302, { to: '/done' })
     assert.deepEqual(redirect.ops().redirect, FIRST_SEEN)
-  })
-
-  it('keeps a 2xx beside a 403 and a cross-fork 2xx ahead of any one-sided write', () => {
-    const { answer, ops } = rootOver()
-    answer('DELETE /one-sided/7', 'mia', 204)
-    answer('GET /beside', 'mia', 200)
-    answer('GET /beside', 'max', 403)
-    answer('GET /forked/7', 'mia', 200)
-    answer('GET /forked/7', 'max', 200, { universe: { kind: 'fork', forkId: 'f1' } })
-    assert.deepEqual(ops().single, ['GET /beside', 'GET /forked/:id', 'DELETE /one-sided/:id'])
   })
 })
 
@@ -203,13 +198,11 @@ describe('a source method nobody sent on a served path', () => {
       ['DELETE /api/users/:id', ['mia']],
       ['PUT /other/:id', []],
     ])
-    assert.deepEqual(ops().deletes, ['DELETE /api/users/:id'])
     answer('DELETE /api/users/7', 'mia', 403)
     assert.deepEqual(ops().unsent, [['PUT /other/:id', []]])
     prove('DELETE /api/users/7')
     prove('GET /api/users/7')
     assert.deepEqual(ops().source, ['PUT /other/:id'])
-    assert.deepEqual(ops().deletes, [])
   })
 
   it('reads under a mount the app redirected a sibling method to', () => {

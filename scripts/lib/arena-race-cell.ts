@@ -167,6 +167,7 @@ function warmFarmPersonaConfig(id: string, rec: Record<string, unknown>): InProc
     id,
     tenantId: optString(rec.tenantRef) ?? optString(rec.tenant) ?? `tenant-${id}`,
     role: privilege ?? optString(rec.role) ?? optString(rec.roleLabel) ?? 'member',
+    privilege,
     ...declaredTier(id, rec, privilege),
     authKind: kind,
     ...(headerName !== undefined && kind !== 'basic' ? { headerName } : {}),

@@ -173,7 +173,7 @@ async function signInAsAda(t: TestContext, afterSignIn: string, redirectsAfter: 
   return { lab, app, kovo, session }
 }
 
-test('of all a page tries before, in and after the step, one sign-in, its reads and one hand-off arrive', async t => {
+test('of all a page tries before, in and after the step, one sign-in, its reads and its hand-off arrive', async t => {
   const { lab, app, session } = await signInAsAda(
     t,
     `const idToken = tokens.idToken
@@ -182,7 +182,7 @@ test('of all a page tries before, in and after the step, one sign-in, its reads 
      await post('/api/session', JSON.stringify({ idToken }))
      await post('/api/session', JSON.stringify({ idToken, again: true }))
      await post('/api/audit', '{}')`,
-    // A write that asks the app for a redirect and carries a token would be the one hand-off.
+    // A write that asks the app for a redirect and carries a token would be the hand-off.
     "({ method }) => method === 'GET'",
   )
   assert.deepEqual(arrivals(lab), ['signInWithPassword 200', 'lookup 200', 'lookup 200'])
@@ -191,7 +191,8 @@ test('of all a page tries before, in and after the step, one sign-in, its reads 
   const writes = app.writes.filter(write => !write.startsWith('POST /to?'))
   assert.deepEqual(
     writes.map(write => write.split(' ').slice(0, 2).join(' ')),
-    ['POST /api/session'],
+    ['POST /api/session', 'POST /api/session'],
+    'the same hand-off may leave again, and nothing else',
   )
   assert.ok(
     session?.bundle?.cookies?.some(({ name }) => name === 'sid'),
@@ -250,6 +251,103 @@ test('an app that makes the person in its first call gets that call, and a secon
     for (const secret of [idToken, refreshToken, ADA.password])
       assert.ok(!JSON.stringify(result).includes(secret))
   }
+})
+
+const RENEW = `https://securetoken.googleapis.com/v1/token?key=${WEB_KEY}`
+/** A page that signs in at the service, goes on with `then` and leaves for `/home`; `call` answers with the status, or `refused`. */
+const handsOver = (then: string) => `
+  <form id="login"><input name="email" type="email"><input name="password" type="password"><button>Go</button></form>
+  <script>
+    const json = { 'content-type': 'application/json' }
+    const answers = []
+    const call = async (token, { path = '/auth/verify-token', method = 'POST', headers = {} } = {}) => {
+      const body = JSON.stringify(token === null ? {} : { token })
+      const status = await fetch(path, { method, headers: { ...json, ...headers }, body }).then(res => res.status, () => 'refused')
+      answers.push(status)
+      return status
+    }
+    document.getElementById('login').addEventListener('submit', async event => {
+      event.preventDefault()
+      const { email, password } = Object.fromEntries(new FormData(event.target))
+      const { idToken, refreshToken } = await (await fetch(${JSON.stringify(SIGN_IN)}, { method: 'POST', headers: json,
+        body: JSON.stringify({ email, password, returnSecureToken: true }) })).json()
+      const renew = async () => (await (await fetch(${JSON.stringify(RENEW)}, { method: 'POST',
+        body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }) })).json()).id_token
+      ${then}
+      await fetch('/seen?' + answers.join())
+      location.href = '/home'
+    })
+  </script>`
+
+test('an app that hands its session over in two places of its code is signed in, though only the second gives the cookie', async t => {
+  const lab = await startFirebaseLab(t)
+  const tokens: string[] = []
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      // The form is gone at once, so only what the page still sends shows that the sign-in is not over.
+      body: handsOver(`document.getElementById('login').remove()
+        if (await call(idToken) !== 200) return
+        if (await call(await renew()) !== 200) return`),
+    }),
+    'POST /auth/verify-token': async ({ body }) => {
+      const cookie = { 'set-cookie': 'sid=firebase_cookie_0123456789abcdef; Path=/; HttpOnly' }
+      if (tokens.push(JSON.parse(body).token) < 2) {
+        // A token of the same second is the same text.
+        lab.rig.pass(1)
+        return { body: '{}' }
+      }
+      // An app may compile what it calls first.
+      await new Promise(done => setTimeout(done, 1_500))
+      return { headers: cookie, body: '{}' }
+    },
+    'GET /api/me': ({ headers }) =>
+      headers.cookie?.includes('sid=firebase_cookie_0123456789abcdef')
+        ? { headers: { 'content-type': 'application/json' }, body: '{"id":"ada"}' }
+        : { status: 401, body: '{}' },
+  })
+  const { session } = await kovoProject(t, lab, app).signIn('ada', ADA)
+  assert.deepEqual(app.seen, ['200,200'])
+  assert.equal(new Set(tokens).size, 2, 'the second one is the renewed token')
+  assert.ok(session?.bundle?.cookies?.some(({ name }) => name === 'sid'))
+})
+
+test('hand-offs at the same moment, a third one and one after an error arrive; what differs from them does not', async t => {
+  const lab = await startFirebaseLab(t)
+  const arrivedAt: string[] = []
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: handsOver(`await call(idToken)
+        const fresh = await renew()
+        await Promise.all([call(idToken), call(fresh)])
+        await call(fresh)
+        await call(fresh, { path: '/auth/profile' })
+        await call(fresh, { method: 'PUT' })
+        await call(null)
+        await call(idToken + 'x')
+        await call(null, { headers: { authorization: 'Bearer from-elsewhere' } })`),
+    }),
+    'POST /auth/verify-token': () => {
+      const status = arrivedAt.push('one') === 1 ? 503 : 200
+      const cookie = { 'set-cookie': 'sid=firebase_cookie_0123456789abcdef; Path=/; HttpOnly' }
+      return { status, headers: status === 200 ? cookie : {}, body: '{}' }
+    },
+  })
+  const kovo = kovoProject(t, lab, app)
+  await kovo.signIn('ada', ADA)
+  assert.deepEqual(app.seen, ['503,200,200,200,refused,refused,refused,refused,refused'])
+  app.seen.length = arrivedAt.length = 0
+  const { heldBack } = await kovo.check('ada', '/home')
+  const [path, method, ...sameAddress] = heldBack
+  const done = `the app had already handed over a token of this sign-in, with POST ${app.origin}/auth/verify-token, and after that only the same request may leave again, with a token the service gave, but this one `
+  assert.equal(path?.reason, `${done}went to another address, so the POST was not sent`)
+  assert.equal(method?.reason, `${done}had another method, so the PUT was not sent`)
+  // The last of those to the same address stands for them.
+  assert.deepEqual(
+    sameAddress.map(({ reason }) => reason),
+    [
+      `${done}was signed with another credential header ("authorization"), so the POST was not sent`,
+    ],
+  )
 })
 
 test("a scan's browser reads the account of the saved session, and nothing a page tries there arrives", async t => {

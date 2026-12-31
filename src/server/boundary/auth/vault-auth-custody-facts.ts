@@ -5,7 +5,7 @@
  *
  * Only what the operator attested or the host's own login adapter used is bound — nothing is defaulted and no path
  * is inferred:
- * - attested principals: each persona's operator-configured login identifier (`loginConfig.email`), digested;
+ * - attested principals: every custody identifier of each persona ({@link personaCustodyIdentifiers}), digested;
  * - verified login targets: the operator-configured `loginUrl` of a JSON-adapter persona (the host itself POSTs the
  *   persona credential there; an unset URL contributes nothing, never the adapter's conventional fallback path);
  * - credential carriers: the persona's minted session carrier (`header:authorization` for a bearer session,
@@ -65,8 +65,7 @@ export function deriveVaultAuthCustodyFacts(
   const principals: string[] = []
   const namespaces: string[] = []
   for (const persona of personas.values()) {
-    const email = persona.loginConfig?.email
-    if (email) principals.push(attestPrincipalValue(email))
+    principals.push(...personaCustodyIdentifiers(persona).map(attestPrincipalValue))
     const target = jsonLoginTarget(persona)
     if (target) verifiedLoginTargets.push(target)
     if (persona.session) namespaces.push(...sessionCarriers(persona, persona.session))

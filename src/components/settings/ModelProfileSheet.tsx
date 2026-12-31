@@ -7,8 +7,9 @@ import {
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { PublicModelProfile, PublicModelProvider, RoleAffinity, ThinkingLevel } from '../../domain.ts'
+import type { PublicModelProfile, PublicModelProvider, ThinkingLevel } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
+import { namesAnthropicModel } from '../../shared/anthropic-model.ts'
 import { useAction } from '../common.tsx'
 import { Icon } from '../run/icons.tsx'
 import { Badge } from '../ui/badge.tsx'
@@ -25,6 +26,7 @@ import {
   type ProfileFormDefaults,
   PROTOCOL_LABEL,
   readAutoLimitFields,
+  ROLE_LABEL,
 } from './model-profile-form.ts'
 import {
   defaultSetupProvider,
@@ -87,12 +89,6 @@ function CustomProviderIllustration() {
   )
 }
 
-const ROLE_LABEL: Record<RoleAffinity, string> = {
-  reasoning: 'Reasoning (audit, repair, patch)',
-  tactical: 'Tactical (specialists, planner)',
-  fast: 'Fast (triage, dedupe)',
-  any: 'Any (all roles)',
-}
 const THINKING_LABEL: Record<ThinkingLevel, string> = {
   off: 'Off', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high',
 }
@@ -162,6 +158,8 @@ export function ModelProfileSheet({
   const [formSource, setFormSource] = useState<PublicModelProfile>()
   // Auto fields (window/prices) the operator typed into since the form was (re)keyed; never auto-cleared.
   const touchedAutoFields = useRef(new Set<string>())
+  // Model ID and base URL typed since the form was (re)keyed; only the Anthropic warning reads them.
+  const [typed, setTyped] = useState<{ model?: string; endpoint?: string }>({})
   const liveEditing = editing ? profiles.find(profile => profile.id === editing.id) ?? editing : undefined
   const [, , serverDraft] = useServerDraft(liveEditing ? profileConfigKey(liveEditing) : '', {
     hold: Boolean(open && editing && openedFor === editing.id),
@@ -209,7 +207,13 @@ export function ModelProfileSheet({
 
   useEffect(() => {
     touchedAutoFields.current = new Set()
+    setTyped({})
   }, [formKey])
+
+  const endpointInUse = newProvider
+    ? typed.endpoint ?? defaults.endpoint
+    : choices.find(provider => provider.id === providerId)?.endpoint ?? ''
+  const anthropicProfile = !isDefaultMode && [typed.model ?? defaults.model, endpointInUse].some(namesAnthropicModel)
 
   function selectMode(next: SetupMode) {
     if (next === mode) return
@@ -280,7 +284,9 @@ export function ModelProfileSheet({
             setFeedback('')
             const target = event.target as HTMLInputElement
             if ((AUTO_LIMIT_FIELDS as readonly string[]).includes(target.name)) touchedAutoFields.current.add(target.name)
+            if (target.name === 'endpoint') setTyped(prev => ({ ...prev, endpoint: target.value }))
             if (target.name !== 'model') return
+            setTyped(prev => ({ ...prev, model: target.value }))
             // Editing the model ID: untouched window/price fields stop carrying the previous model's values.
             for (const field of AUTO_LIMIT_FIELDS) {
               const input = event.currentTarget.elements.namedItem(field)
@@ -461,12 +467,23 @@ export function ModelProfileSheet({
               <>
                 <ProfileBasicsFields defaults={defaults} />
 
-                <ProviderPicker providers={choices} value={providerId} onChange={setProviderId} />
+                <ProviderPicker
+                  providers={choices}
+                  value={providerId}
+                  onChange={next => {
+                    setProviderId(next)
+                    // The base URL field remounts with its default value.
+                    setTyped(({ model }) => ({ model }))
+                  }}
+                />
 
                 {newProvider && (
                   <label className={FIELD_CLASS}>
                     Base URL
                     <Input className="w-full font-mono" name="endpoint" type="url" required defaultValue={defaults.endpoint} />
+                    <small className="text-[11.5px] font-normal text-fg-subtle" data-testid="local-model-hint">
+                      For a local model (Ollama, vLLM), start Kovo with <code className="font-mono">KOVO_ALLOW_LOCAL_MODEL=1</code>.
+                    </small>
                   </label>
                 )}
 
@@ -486,6 +503,8 @@ export function ModelProfileSheet({
                     </label>
                   )}
                 </div>
+
+                {anthropicProfile && <AnthropicProfileWarning />}
 
                 {newProvider && (
                   <label className={FIELD_CLASS}>
@@ -573,6 +592,23 @@ function ProfileBasicsFields({ defaults }: { defaults: ProfileFormDefaults }) {
           {roleAffinities.map(role => <option key={role} value={role}>{ROLE_LABEL[role]}</option>)}
         </NativeSelect>
       </label>
+    </div>
+  )
+}
+
+/** One Anthropic profile in the pool that serves scans makes the server skip the whole Tier 2 review. */
+function AnthropicProfileWarning() {
+  return (
+    <div
+      role="status"
+      data-testid="anthropic-profile-warning"
+      className="flex items-start gap-2.5 rounded-lg border border-warn-line bg-warn-soft px-3 py-2.5 text-[12px] leading-[17px] text-fg"
+    >
+      <Icon name="alert" size={14} className="mt-0.5 flex-none text-warn" />
+      <span className="min-w-0 flex-1">
+        <strong className="font-medium">Anthropic models cannot run the Tier 2 review.</strong>{' '}
+        {`If this profile can serve scans, Kovo skips that review for the whole run. Set its role to “${ROLE_LABEL.reasoning}” or “${ROLE_LABEL.fast}”, and keep another model enabled for “${ROLE_LABEL.tactical}”.`}
+      </span>
     </div>
   )
 }

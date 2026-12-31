@@ -195,9 +195,6 @@ describe('sibling board traffic never holds an exiting worker open', () => {
 
 test('the text-only end notice is given once, then never again', () => {
   const shape = new WorkerTurnShape()
-  assert.match(shape.endWarning(() => null) ?? '', /your next text-only reply ends this session/)
-  assert.equal(
-    shape.endWarning(() => null),
-    null,
-  )
+  assert.match(shape.endWarning() ?? '', /your next text-only reply ends this session/)
+  assert.equal(shape.endWarning(), null)
 })

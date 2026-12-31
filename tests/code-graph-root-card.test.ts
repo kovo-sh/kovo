@@ -17,6 +17,7 @@ import {
   CODE_GRAPH_SUMMARY_FILE,
 } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
 import { writeCodeGraphCorpus } from './helpers/code-graph-corpus.ts'
+import { codeGraphSettled } from './helpers/code-graph-settled.ts'
 
 const dirs: string[] = []
 after(() => {
@@ -56,8 +57,8 @@ const liveSeam = (repoRoot: string, seedThrows = false) => {
   return { counters, surface, sandbox }
 }
 
-describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace path)', () => {
-  test('the first openWorkspace resolves with code-graph.sqlite + code-graph.md already on the plane', async () => {
+describe('the code graph is built beside the first workspace (real seam-surface -> openWorkspace path)', () => {
+  test('the first openWorkspace opens on a pending graph, which lands on its plane once', async () => {
     const repo = writeCodeGraphCorpus()
     dirs.push(repo)
     const { counters, surface, sandbox } = liveSeam(repo)
@@ -65,7 +66,9 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
     const ws = await sandbox.openWorkspace('root', ac.signal)
     try {
       const planeDir = ws.shared.hostDir
-      // No polling, no pre-written summary: the files exist the moment `openWorkspace` returns.
+      assert.equal(counters['surface.code_graph.built'], undefined, 'the opening did not wait')
+      assert.match(codeGraphOpeningLine(ws.shared), /^Code graph: still building; use rg/)
+      await codeGraphSettled(planeDir)
       assert.equal(counters['surface.code_graph.built'], 1)
       assert.ok(statSync(join(planeDir, CODE_GRAPH_DB_FILE)).isFile())
       assert.ok(statSync(join(planeDir, CODE_GRAPH_SUMMARY_FILE)).isFile())
@@ -83,7 +86,7 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
     assert.ok(!existsSync(ws.shared.hostDir), 'dispose cleaned the plane after the join')
   })
 
-  test('a disposed sandbox aborts the seed wait: openWorkspace fails closed, dispose joins and cleans', async () => {
+  test('a disposed sandbox: openWorkspace fails closed, dispose joins and cleans', async () => {
     const repo = writeCodeGraphCorpus()
     dirs.push(repo)
     const { counters, surface, sandbox } = liveSeam(repo)
@@ -92,7 +95,6 @@ describe('Root turn 1 sees the code graph (real seam-surface -> openWorkspace pa
     await assert.rejects(opening, /closed or aborted/)
     await disposing
     await surface.drainCodeGraph()
-    assert.equal(counters['surface.code_graph.stage_wait_aborted'], 1)
     assert.equal(counters['workspace.opened'], undefined)
   })
 

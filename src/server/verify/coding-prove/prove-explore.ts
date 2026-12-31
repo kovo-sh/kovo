@@ -24,6 +24,7 @@ import { readFileSync } from 'node:fs'
 import { join, posix } from 'node:path'
 import { type Context, Script } from 'node:vm'
 import { isSensitiveHttpHeaderName } from '../../../secret-redaction.ts'
+import type { ExploreSensorFacts } from '../../core/ports/host-sensor-digest.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import {
   compileSecretMatcher,
@@ -467,6 +468,8 @@ export interface OpenedExploreRound {
   redirectCanaryOrigins(): ReadonlySet<string>
   /** The round's owner-attributed canary mints (read after the script phase, like `redirectCanaryOrigins`). */
   personaCanaries(): readonly OwnedPersonaCanary[]
+  /** What the round's physical sensors saw so far (read once: after the script phase, before `afterEach`). */
+  sensors(): ExploreSensorFacts
   scrub(text: string): string
 }
 
@@ -521,8 +524,8 @@ const INVALID_EXPLORE_SCRIPT = refusedExploreOutcome({
 
 /**
  * Run ONE explore round to completion: open the sandbox (with `io.state` when a scratch dir is supplied), compile
- * (1-line expression allowed), execute under the round timeout, always run `afterEach` cleanups and drain the
- * realm, then project console / notes / exchanges / return value.
+ * (1-line expression allowed), execute under the round timeout, read the sensors, always run `afterEach` cleanups and
+ * drain the realm, then project console / notes / exchanges / return value.
  * Never settles: no confirmation kernel, no `FindingSink`, no custody.
  */
 export async function runExploreRound(
@@ -613,9 +616,12 @@ export async function runExploreRound(
     round.roundAbort.abort(new Error('explore script phase ended'))
   }
   let settled: SettledRead
+  let sensors: ExploreSensorFacts
   try {
     settled = await readSettledInRealm(round, timeoutMs, read)
     if (settled === UNREAD) onCounter?.('coding_prove.explore.outcome_read_timeout')
+    // Before `afterEach`: a cleanup may trigger, or undo, the very effect the script armed a sensor for.
+    sensors = round.sensors()
   } finally {
     await runDeferredCleanups(round.deferred, timeoutMs, onCounter, {
       realm: round.vmContext,
@@ -674,6 +680,7 @@ export async function runExploreRound(
     consoleLines: round.consoleSnapshot(),
     notes: [...round.notes.values()].map(n => ({ ...n })),
     exchanges,
+    sensors,
     browserExchanges: 0, // a live page's requests are round exchanges themselves (`exchanges`)
     ...(roundHar ? { roundHar } : {}),
     ...(logs.kind === 'bound' ? { targetLogs: 'bound' as const } : {}),

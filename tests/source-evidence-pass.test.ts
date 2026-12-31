@@ -507,14 +507,6 @@ const DEFECT_ARGS = {
   ],
 }
 
-/** `kovo-board acquit` of lead `seq` on the guard line of the checkout. */
-const acquits = (scan: Scan, seq: string): void => {
-  scan.board('claim', seq)
-  scan.board(
-    ...['acquit', seq, '--basis', 'source'],
-    ...['--at', `${GUARD.path}:${GUARD.startLine}`, 'the guard runs first'],
-  )
-}
 const NEVER_JUDGED: ModelScript = { tier2: () => assert.fail('nothing is left to review') }
 
 describe('the close releases the live targets, then judges, then settles the run', () => {
@@ -528,12 +520,12 @@ describe('the close releases the live targets, then judges, then settles the run
     assert.equal(run.counters()['policy.blind_judge.offline_only'], 1)
   })
 
-  test('board posts alone, acquitted or not, open no review: the close is synchronous', async t => {
+  test('board posts alone, claimed or not, open no review: the close is synchronous', async t => {
     const run = await closeScan(t, {
       leads: scan => {
         scan.board(...WEBHOOK_LEAD)
         scan.board(...WEBHOOK_LEAD.slice(0, 6), 'The same pair, worded otherwise.')
-        acquits(scan, '1')
+        scan.board('claim', '1')
       },
       model: NEVER_JUDGED,
     })
@@ -980,6 +972,7 @@ describe('clean-twin FP pins: closed facts, sticky admissions, executable restri
         'same_entity_read_restricted',
         'same_entity_same_operation_restricted',
         'cross_principal_auth_material',
+        'self_privilege_elevation',
       ],
       requirementBasis: ['executable_production_code'],
     }

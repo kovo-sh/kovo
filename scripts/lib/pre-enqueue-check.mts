@@ -151,9 +151,6 @@ export interface PreEnqueueStats {
   /** Case counts per finished test file: what the fan-out reads of a tests-only machine (tests-only-failures.mts).
    *  Dropped from a settled check. */
   suites?: SuiteCases[]
-  /** Files that passed only on a tests-only machine (tests-only-trust.mts). Such a result is no proof for a landing:
-   *  its verdict row says so (pre-enqueue-deferral.mts). */
-  testsOnlyPassed?: string[]
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the fan-out's exact-cover check; absent / [] = none). */

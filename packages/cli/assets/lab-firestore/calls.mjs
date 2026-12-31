@@ -8,7 +8,8 @@ import { badPayload, badRequest, noDatabase, notInLab, otherProject } from './re
  *   collection, nothing, or either nothing or a document
  * @typedef {{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE', place: Place, verb: string | null, query: Record<string, QueryKind>,
  *   body: { message: string, at: string } | null, answer: string, streams: boolean, onlyAdministrator: boolean }} Call
- *   `verb`: after the colon; `body`: the message it takes, and where that stands in the request in Google's words; `answer`: the
+ *   `verb`: after the colon; `body`: the message it takes, which also says what that may name (`MESSAGES` of `messages.mjs`), and where
+ *   it stands in the request in Google's words; `answer`: the
  *   message that comes back; `streams`: a list of them does, and then a refusal is in a list too
  * @typedef {'text' | 'texts' | 'flag' | 'small' | 'time' | 'later' | 'transaction'} QueryKind `later`: the lab does not have it yet
  * @typedef {{ name: string, call: Call, project: string, database: string, ids: string[], query: URLSearchParams,
@@ -17,7 +18,8 @@ import { badPayload, badRequest, noDatabase, notInLab, otherProject } from './re
  *   and judged
  */
 
-const DOCUMENT = { message: 'Document', at: 'document' }
+/** @param {'CreatedDocument' | 'PatchedDocument'} message */
+const document = message => ({ message, at: 'document' })
 /** @param {string} message */
 const whole = message => ({ message, at: '' })
 /** @param {Omit<Call, 'verb' | 'query' | 'streams' | 'onlyAdministrator' | 'body'> & Partial<Call>} call @returns {Call} */
@@ -36,10 +38,11 @@ export const CALLS = {
     query: { ...READ, pageSize: 'small', pageToken: 'text', orderBy: 'text', showMissing: 'flag' },
   }),
   createDocument: call({
-    method: 'POST', place: 'collection', body: DOCUMENT, answer: 'Document', query: { documentId: 'text', 'mask.fieldPaths': 'texts' },
+    method: 'POST', place: 'collection', body: document('CreatedDocument'), answer: 'Document',
+    query: { documentId: 'text', 'mask.fieldPaths': 'texts' },
   }),
   patch: call({
-    method: 'PATCH', place: 'document', body: DOCUMENT, answer: 'Document',
+    method: 'PATCH', place: 'document', body: document('PatchedDocument'), answer: 'Document',
     query: { 'updateMask.fieldPaths': 'texts', 'mask.fieldPaths': 'texts', ...PRECONDITION },
   }),
   delete: call({ method: 'DELETE', place: 'document', query: PRECONDITION, answer: 'Empty' }),
@@ -186,9 +189,7 @@ export function readAsked(address, body, reader) {
   const query = readQuery(address, reader)
   if (call.body === null) return { name, call, ids, query, body: null }
   const { message, at } = call.body
-  const read = reader.readMessage(json(body), message, at)
-  // The address names the document, and the service sets its times.
-  return { name, call, ids, query, body: message === 'Document' ? { ...(read.fields === undefined ? {} : { fields: read.fields }) } : read }
+  return { name, call, ids, query, body: reader.readMessage(json(body), message, at) }
 }
 
 /** Whether only the administrator may ask this. @param {Asked} asked */

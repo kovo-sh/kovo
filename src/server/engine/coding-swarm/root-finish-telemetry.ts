@@ -35,23 +35,18 @@ import { proveDispositionOf } from './prove-rejection-disposition.ts'
 import { assertNever } from './seam-contracts.ts'
 import type { MethodSiblings } from './method-sibling-frontier.ts'
 import type { RefusedWriteRow } from './refused-write-lead.ts'
-import type {
-  RouteLedgerTally,
-  SurfaceCoverage,
-  UnvisitedGraphTally,
-} from './seam-surface-adapter.ts'
+import type { RouteLedgerTally, SurfaceCoverage } from './seam-surface-adapter.ts'
 import { renderOpenWorkCounts } from './surface-rows.ts'
 import { isSwarmNonAuthzOracle } from './swarm-floor.ts'
 import type { ServedLeadRow } from './served-lead-rows.ts'
 import type { LeadAnchor, SwarmBoardEvent } from './swarm-board.ts'
 import {
-  isTriedByOthers,
+  namedOpenRowsOf,
   renderNamedRows,
-  type CrossPersonaRow,
-  type RedirectOnlyRow,
-  type SinglePersonaRow,
-  type UnprovedTally,
+  unprovedServedOf,
+  type OpenOperationRow,
 } from './unproved-operations.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 
 /** A `finish_scan` disposition argument the tool schema admits. */
 export const isDisposition = (v: unknown): v is TerminalDisposition =>
@@ -219,7 +214,7 @@ export interface RootFooterFacts {
   readonly refusedWrites: number
   /** Source directories a verified anchor names, of the checkout's live ones (`anchored_dirs`). */
   readonly anchoredDirs: AnchoredDirShare
-  /** Raw surface-ledger counts: `unproved_*`, and `route_ledger` through `unvisited_graph_files`. */
+  /** Raw surface-ledger counts: the method siblings, `open_work`, and `route_ledger` through `unanchored_sibling_files`. */
   readonly surface: RouteLedgerTally
   /** Path commands read the latest `route-coverage.json` spill at (`null`: none written yet). */
   readonly routeCoverageFile: string | null
@@ -262,27 +257,6 @@ const spaced = (key: RootFooterKey, text: string): RootFooterSegment[] =>
 const counted = (key: RootFooterKey, n: number): RootFooterSegment[] =>
   n === 0 ? [] : [{ key, text: `${key}=${n}` }]
 
-/** `N (reads=R writes=W untried_by_others=U)`, elided at zero. */
-function singlePersonaSegment(rows: readonly SinglePersonaRow[]): RootFooterSegment[] {
-  if (rows.length === 0) return []
-  const key = 'unproved_single_persona_2xx'
-  const writes = rows.filter(r => r.access === 'write').length
-  const untried = rows.filter(r => !isTriedByOthers(r)).length
-  const split = `reads=${rows.length - writes} writes=${writes} untried_by_others=${untried}`
-  return [{ key, text: `${key}=${rows.length} (${split})` }]
-}
-
-/** `N (reads=R writes=W)`, elided at zero. */
-function accessSegment(
-  key: 'unproved_cross_persona_2xx' | 'unproved_redirect_only',
-  rows: readonly (CrossPersonaRow | RedirectOnlyRow)[],
-): RootFooterSegment[] {
-  if (rows.length === 0) return []
-  const writes = rows.filter(r => r.access === 'write').length
-  const split = `reads=${rows.length - writes} writes=${writes}`
-  return [{ key, text: `${key}=${rows.length} (${split})` }]
-}
-
 /** `N (sibling_2xx=S)`, elided at zero. */
 function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFooterSegment[] {
   if (rows.length === 0) return []
@@ -291,45 +265,18 @@ function unsentMutatingSegment({ unsentMutating: rows }: MethodSiblings): RootFo
   return [{ key, text: `${key}=${rows.length} (sibling_2xx=${beside})` }]
 }
 
-/**
- * The `unproved_*` counts, elided (lossless) at zero. The collection-403 `DELETE`s are named in full beside their count:
- * each is one concrete prove. `route-coverage.json` holds every row, and `finish-facts.json`
- * (`footer.surface.unproved.rows`) the ones still open at a `finish_scan`.
- */
-function unprovedSegments(u: UnprovedTally): RootFooterSegment[] {
-  const deletes = renderNamedRows(u.rows.deleteBesideCollection403)
-  const deleteKey = 'unproved_delete_beside_collection_403'
-  return [
-    ...counted('unproved_source_routes', u.sourceRoutes),
-    ...accessSegment('unproved_cross_persona_2xx', u.rows.crossPersona2xx),
-    ...singlePersonaSegment(u.rows.singlePersona2xx),
-    ...accessSegment('unproved_redirect_only', u.rows.redirectOnly),
-    ...(deletes === '' ? [] : [{ key: deleteKey, text: `${deleteKey}=${deletes}` } as const]),
-  ]
-}
-
-/** An unproved operation the target answered `2xx`. */
-export type UnprovedServedRow = CrossPersonaRow | SinglePersonaRow
-
-/** Every unproved `access` answered `2xx`, the ones served to several personas first (the two lists share no row). */
-const unprovedServedOf = (
-  { rows }: UnprovedTally,
-  access: UnprovedServedRow['access'],
-): UnprovedServedRow[] =>
-  [...rows.crossPersona2xx, ...rows.singlePersona2xx].filter(r => r.access === access)
-
-export const unprovedServedWritesOf = (u: UnprovedTally): UnprovedServedRow[] =>
-  unprovedServedOf(u, 'write')
-
-export const unprovedServedReadsOf = (u: UnprovedTally): UnprovedServedRow[] =>
-  unprovedServedOf(u, 'read')
+/** Every write answered `2xx` whose access claim is still open, first-seen order. */
+export const unprovedServedWritesOf = (
+  open: readonly OpenOperationRow[],
+): ReturnType<typeof namedOpenRowsOf> =>
+  namedOpenRowsOf(unprovedServedOf(open).filter(r => isStateChangingMethod(r.method)))
 
 /**
  * The host-fact line a held `finish_scan` answers with: `unproved_served_writes=N [PATCH /a/:id; ...]`, every one named,
  * on a line of its own; `''` when there is none. A fact beside the hold, never a reason for one.
  */
-export function renderUnprovedServedWrites(u: UnprovedTally): string {
-  const named = renderNamedRows(unprovedServedWritesOf(u))
+export function renderUnprovedServedWrites(open: readonly OpenOperationRow[]): string {
+  const named = renderNamedRows(unprovedServedWritesOf(open))
   return named === '' ? '' : `\n[host facts] unproved_served_writes=${named}`
 }
 
@@ -342,21 +289,6 @@ const siblingSegments = (m: MethodSiblings): RootFooterSegment[] => [
   ...counted('get_only_paths', m.getOnlyPaths.length),
   ...counted('unsent_allowed_methods', m.unsentAllowed.length),
 ]
-
-/** `unvisited_graph_dirs=<n>/<indexed> unvisited_graph_files=<n>/<indexed>`, zeros included; elided without a graph. */
-const unvisitedGraph = (g: UnvisitedGraphTally | null): RootFooterSegment[] =>
-  g === null
-    ? []
-    : [
-        {
-          key: 'unvisited_graph_dirs',
-          text: `unvisited_graph_dirs=${g.unvisitedDirs}/${g.indexedDirs}`,
-        },
-        {
-          key: 'unvisited_graph_files',
-          text: `unvisited_graph_files=${g.unvisitedFiles}/${g.indexedFiles}`,
-        },
-      ]
 
 /** `lab_copy=preparing(<N>s; ...)`: what waits for the first lab copy and what does not, elided unless one is prepared. */
 function labCopySegment(copy: LabCopyState): RootFooterSegment[] {
@@ -380,13 +312,11 @@ function openWorkSegment({ surface, openLeads }: RootFooterFacts): RootFooterSeg
 }
 
 /**
- * The footer's segments in render order. Elided segments (`open_leads`, `unproved_*`, `unsent_mutating_ops`,
- * `get_only_paths`, `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`,
- * `transport_error_unresolved`, `reject_split`, `status_403`,
- * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is elided before the first spill,
- * `unvisited_graph_*` on a run without a code graph). `active_children`, `proves_run`,
- * `anchored_dirs` (`0/0` on a black-box run), `unsent_operations`, `live_routes`, `verbs_sent` and
- * `declared_spec_ops` always render, zeros included.
+ * The footer's segments in render order. Elided segments (`open_leads`, `unsent_mutating_ops`, `get_only_paths`,
+ * `unsent_allowed_methods`, `lab_copy`, `uncollected_reports`, `transport_error_unresolved`, `reject_split`, `status_403`,
+ * `board_leads`, `refused_writes`, `unanchored_sibling_files`, `open_work`) are lossless `0`s / `none` (`route_coverage` is
+ * elided before the first spill). `active_children`, `proves_run`, `anchored_dirs` (`0/0` on a black-box run),
+ * `unsent_operations`, `live_routes`, `verbs_sent` and `declared_spec_ops` always render, zeros included.
  */
 export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
   const { forbidden: s, rejectSplit: r } = f
@@ -396,7 +326,6 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'left', text: renderRunway(f) },
     { key: 'active_children', text: `active_children=${f.activeChildren}` },
     ...openLeadSegment(f.openLeads, f.servedLeads),
-    ...unprovedSegments(f.surface.unproved),
     ...siblingSegments(f.surface.siblings),
     { key: 'idle_worker_slots', text: `idle_worker_slots=${f.idleSlots}` },
     { key: 'max_children', text: `max_children=${f.maxChildren}` },
@@ -431,7 +360,6 @@ export function rootFooterSegments(f: RootFooterFacts): RootFooterSegment[] {
     { key: 'verbs_sent', text: renderVerbsSent(f.surface) },
     { key: 'declared_spec_ops', text: `declared_spec_ops=${f.surface.declaredSpecOps}` },
     ...counted('unanchored_sibling_files', f.surface.unanchoredSiblingFiles),
-    ...unvisitedGraph(f.surface.codeGraph),
     ...openWorkSegment(f),
     ...(f.routeCoverageFile === null
       ? []
@@ -451,20 +379,10 @@ export interface RootFooterDeltaState {
   readonly prev: ReadonlyMap<RootFooterKey, string>
 }
 
-/**
- * The segments every delta repeats unchanged: a lab copy still being prepared, the open-surface counts while they are not
- * zero (a zero one renders no segment), and the file behind them. The two that also name their rows (`open_leads`,
- * `unproved_delete_beside_collection_403`) are stated on change; `open_work` repeats their counts.
- */
+/** The segments every delta repeats unchanged: a lab copy still being prepared, and the file behind the counts. */
 function standsOpen({ key }: RootFooterSegment): boolean {
   switch (key) {
     case 'lab_copy':
-    case 'unproved_source_routes':
-    case 'unproved_cross_persona_2xx':
-    case 'unproved_single_persona_2xx':
-    case 'unproved_redirect_only':
-    case 'unsent_mutating_ops':
-    case 'open_work':
     case 'route_coverage':
       return true
     default:
@@ -478,7 +396,7 @@ export const FRESH_ROOT_FOOTER: RootFooterDeltaState = { prev: new Map() }
 /**
  * The per-turn footer delta (Law 3 raw facts on the append-only tail, never a prefix rewrite): every segment whose
  * text changed since `state`, then each previously shown segment now elided as `<key>=none` (zero / cleared). The
- * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the open-surface counts, the
+ * `left` runway (remaining budget % and wall) rides EVERY delta, changed or not, and so do the
  * `route_coverage` file pointer and a `lab_copy` in preparation (`standsOpen`); every other unchanged segment is stated
  * once. A `lab_copy` that ends just disappears: `none` would read as a run without a lab.
  */
@@ -542,7 +460,7 @@ export interface FinishFacts {
   /** Every refused shared-explore write still open. */
   readonly refusedWrites: readonly RefusedWriteRow[]
   /** Every write answered `2xx` with no settled access prove, by operation and persona (`unprovedServedWritesOf`). */
-  readonly unprovedServedWrites: readonly UnprovedServedRow[]
+  readonly unprovedServedWrites: ReturnType<typeof unprovedServedWritesOf>
 }
 
 /** Atomically (re)write the spill. */

@@ -560,12 +560,10 @@ export function roundMintApi(
       // `reply` (`{ reply: new Response(...) }`): the live readback's declared Stage-1 body, sealed at mint.
       const { reply, carrierOpts } = oobReplyOptionOf(mintOpts, state.mints)
       const carrier = oobMintCarrierOf(carrierOpts)
-      const oob = !state.explore ? mintRoundOobCanary(core.oobCustody, carrier, reply) : null
-      if (oob?.kind === 'minted') state.oobMints.push(oob.mint)
+      const oob = mintRoundOobCanary(core.oobCustody, carrier, reply)
+      if (oob.kind === 'minted') state.oobMints.push(oob.mint)
       const plaintext =
-        oob?.kind === 'minted'
-          ? oob.mint.value
-          : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
+        oob.kind === 'minted' ? oob.mint.value : mintUniqueSecret('kovo_oob', usedPlaintexts, state)
       // Length-matched to the callback URL / token, so a binary carrier (an archive, an image) substitutes in place.
       const handle = mintHandle(plaintext)
       state.mints.set(handle, { handle, kind, plaintext })

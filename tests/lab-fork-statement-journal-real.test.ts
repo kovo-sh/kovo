@@ -242,6 +242,12 @@ function witnessOver(
 const boundOf = ({ port }: ReturnType<typeof witnessOver>) =>
   port.kind === 'bound' ? port : assert.fail(port.reason)
 
+/** Where the sink of `argv` listens, read from the address and port its script is started with. */
+function sinkUrlOf(argv: readonly string[] | undefined): string {
+  const [address, port] = argv?.slice(argv.indexOf('-e') + 2) ?? []
+  return address && port ? `http://${address}:${port}` : assert.fail('no sink was started')
+}
+
 function dropDir(t: TestContext, root = tmpdir()) {
   mkdirSync(root, { recursive: true })
   const hostDir = mkdtempSync(join(root, 'kovo-witness-'))
@@ -283,11 +289,12 @@ describe('cold_docker ForkWitnessPort', () => {
     const { docker, runs } = localSink(t)
     const witness = witnessOver(docker, sentinel)
     const port = boundOf(witness)
-    assert.deepEqual([port.backend, port.witnessDir], ['cold_docker', '/kovo-sentinel/write'])
+    assert.equal(port.backend, 'cold_docker')
     assert.equal(runs.length, 0, 'a fork nobody arms starts no sink')
 
     await port.arm('arm-a', NO_SIGNAL)
-    await fetch(`${port.witnessUrl}/before-b`)
+    const sinkUrl = sinkUrlOf(runs[0])
+    await fetch(`${sinkUrl}/before-b`)
     await port.arm('arm-b', NO_SIGNAL)
     assert.equal(runs.length, 1, 'one sink serves every arm')
     assert.ok(runs[0]?.includes('container:kovo-lab-fork-app-a'))
@@ -298,7 +305,7 @@ describe('cold_docker ForkWitnessPort', () => {
     )
 
     writeFileSync(join(hostDir, 'arm-a', 'out'), 'first')
-    await fetch(`${port.witnessUrl}/hit?x=1`, { method: 'POST', body: 'n=42' })
+    await fetch(`${sinkUrl}/hit?x=1`, { method: 'POST', body: 'n=42' })
     const one = await port.fence('arm-a', 0, NO_SIGNAL)
     assert.deepEqual(one, {
       nextSeq: 3,
@@ -329,7 +336,8 @@ describe('cold_docker ForkWitnessPort', () => {
 
   it('a capture it cannot read whole is truncated, with why, and moves no cursor', async t => {
     const { hostDir, sentinel } = dropDir(t)
-    const port = boundOf(witnessOver(localSink(t).docker, sentinel))
+    const { docker, runs } = localSink(t)
+    const port = boundOf(witnessOver(docker, sentinel))
     const plants: [string, (dir: string) => void][] = [
       ['non_utf8', dir => writeFileSync(join(dir, 'f'), Buffer.from([0xff, 0xfe]))],
       ['oversized', dir => writeFileSync(join(dir, 'f'), 'x'.repeat(64 * 1024 + 1))],
@@ -344,7 +352,7 @@ describe('cold_docker ForkWitnessPort', () => {
       })
     }
     await port.arm('big-body', NO_SIGNAL)
-    await fetch(port.witnessUrl, { method: 'POST', body: 'x'.repeat(64 * 1024 + 1) })
+    await fetch(sinkUrlOf(runs[0]), { method: 'POST', body: 'x'.repeat(64 * 1024 + 1) })
     const big = await port.fence('big-body', 0, NO_SIGNAL)
     assert.deepEqual(big.capture, { kind: 'truncated', reason: 'oversized' })
   })
@@ -537,7 +545,12 @@ describe('real containers', { concurrency: true, skip }, () => {
       ...['-e', 'setInterval(() => {}, 1000)'],
     ])
     await execFileAsync('chmod', ['0777', hostDir])
-    const witness = witnessOver(docker, sentinel, app, { 'dev.kovo.test-witness': app })
+    const runs: string[][] = []
+    const recorded: DockerRunner = (args, signal) => {
+      if (args[0] === 'run') runs.push([...args])
+      return docker(args, signal)
+    }
+    const witness = witnessOver(recorded, sentinel, app, { 'dev.kovo.test-witness': app })
     t.after(async () => {
       const filter = ['--all', '--quiet', '--filter', `label=${label}`]
       const { stdout } = await execFileAsync('docker', ['ps', ...filter])
@@ -546,9 +559,10 @@ describe('real containers', { concurrency: true, skip }, () => {
     })
     const port = boundOf(witness)
     await port.arm('arm-a', t.signal)
+    const sinkUrl = sinkUrlOf(runs[0])
     const program =
-      `require('fs').writeFileSync('${port.witnessDir}/arm-a/out','42');` +
-      `fetch('${port.witnessUrl}/hit',{method:'POST',body:'n=42'}).then(r=>console.log(r.status))`
+      "require('fs').writeFileSync('/kovo-sentinel/write/arm-a/out','42');" +
+      `fetch('${sinkUrl}/hit',{method:'POST',body:'n=42'}).then(r=>console.log(r.status))`
     const status = await docker(['exec', app, 'node', '-e', program], t.signal)
     assert.equal(status.trim(), '204')
     const { capture } = await port.fence('arm-a', 0, t.signal)
@@ -557,7 +571,7 @@ describe('real containers', { concurrency: true, skip }, () => {
       dropEntries: [{ name: 'out', bytesUtf8: '42' }],
       loopbackRequests: [{ target: '/hit', bodyUtf8: 'n=42' }],
     })
-    await assert.rejects(fetch(port.witnessUrl), 'the host reaches no loopback of the fork')
-    await docker(['exec', app, 'rm', '-r', `${port.witnessDir}/arm-a/out`], t.signal)
+    await assert.rejects(fetch(sinkUrl), 'the host reaches no loopback of the fork')
+    await docker(['exec', app, 'rm', '-r', '/kovo-sentinel/write/arm-a/out'], t.signal)
   })
 })

@@ -58,6 +58,7 @@ import { createLockFile, readLockFile, removeLockIf } from './lib/file-lock.mts'
 import { runHeavyScript } from './lib/heavy-script-offload.mts'
 import { spawnPoolScheduler } from './lib/post-job-remote-offload.mts'
 import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
+import { signalGroupOrThrow } from './lib/process-group-reaper.mts'
 
 const { lintWorkerBrief, neutralizeSecurityBriefText } = (await import(
   new URL('./check-worker-brief.mjs', import.meta.url).href
@@ -472,13 +473,10 @@ async function main(): Promise<number> {
     if (text !== null) removeLockIf(lock, cur => cur.text === text)
   }
   process.once('SIGTERM', () => {
-    if (activeChild?.pid) {
-      try {
-        process.kill(-activeChild.pid, 'SIGTERM')
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ESRCH')
-          process.stderr.write(`${NAME}: ${err}\n`)
-      }
+    try {
+      signalGroupOrThrow(activeChild?.pid, 'SIGTERM')
+    } catch (err) {
+      process.stderr.write(`${NAME}: ${err}\n`)
     }
     release()
     process.exit(143)

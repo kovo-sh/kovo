@@ -1,5 +1,5 @@
 // Reviewed leads tab (Findings → Reviewed leads) and the Report's reviewed-tier section. Both show only what a blind
-// reviewer promoted: Tier 2 — Live Verified and Tier 3 — Source-Evidenced, kept apart from confirmed findings so no
+// reviewer promoted: Tier 2 — Live Verified, and the retired Tier 3 of old runs, kept apart from confirmed findings so no
 // lead is ever counted, ranked or styled as one. Everything unreviewed sits in the collapsed `InternalLeadsDrawer`.
 import { useState } from 'react'
 import { dismissSourceEvidencedFindingAction } from '../../../actions-triage.ts'
@@ -18,6 +18,9 @@ import {
   useLeadsRead,
 } from './reviewed-lead-cards.tsx'
 import type { SourceEvidencedWire } from './reviewed-lead-cards.tsx'
+
+const TIER2_BASIS =
+  'Kovo saw the effect of each Tier 2 lead live, and a model judged that it breaks a rule in the source.'
 
 export function LeadsView({
   filter = '',
@@ -63,7 +66,7 @@ export function LeadsView({
       {failed && <LeadsReadError what="the reviewed leads" />}
       {data && total === 0 && (
         <EmptyState icon="findings" title="No reviewed leads">
-          No Tier 2 or Tier 3 lead passed review in this run.
+          No Tier 2 lead passed review in this run.
         </EmptyState>
       )}
       {total > 0 && matching.length + judged.length === 0 && (
@@ -85,8 +88,8 @@ export function LeadsView({
         <p data-slot="leads-summary" className="m-0 text-[12.5px] leading-[19px] text-fg-muted">
           {plural(open.length + judged.length, 'reviewed lead')}
           {dismissed.length > 0 ? ` · ${dismissed.length} dismissed` : ''}
-          {' — '}advisory: argued from source by a blind reviewer, not confirmed by automated
-          replay. Leads are never counted as findings and carry no severity.
+          {judged.length > 0 ? `. ${TIER2_BASIS}` : '.'} Leads are advisory: they are never counted
+          as findings and carry no severity.
         </p>
       )}
       <ReviewedTierSections
@@ -126,8 +129,8 @@ export function ReportLeadsSection(props: { headingClassName: string; bodyClassN
       <div>
         <h2 className={props.headingClassName}>Reviewed leads</h2>
         <p className={props.bodyClassName}>
-          Argued from source by a blind reviewer, not confirmed by automated replay. Leads carry no
-          severity and are not counted as findings.
+          {judged.length > 0 ? `${TIER2_BASIS} ` : ''}Leads are advisory: they carry no severity and
+          are not counted as findings.
         </p>
       </div>
       {failed && <LeadsReadError what="the reviewed leads" />}

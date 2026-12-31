@@ -13,6 +13,7 @@ import {
   type CodingProveHostOptions,
 } from '../../src/server/verify/coding-prove/prove-host-core.ts'
 import { releaseRoundFork } from '../../src/server/verify/coding-prove/prove-fork-universe.ts'
+import { exploreSensorsOf } from '../../src/server/verify/coding-prove/prove-host-sensor-digest.ts'
 import { openRoundSandbox } from '../../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { releaseRoundQuiesce } from '../../src/server/verify/coding-prove/prove-round-origin-lease.ts'
 import {
@@ -47,6 +48,7 @@ export function proofRoundScriptRunner(options: CodingProveHostOptions) {
           consoleSnapshot: () => state.console.snapshot(),
           redirectCanaryOrigins: () => new Set<string>(),
           personaCanaries: () => [],
+          sensors: () => exploreSensorsOf(core, state),
           scrub: t => scrubMintedSecretsFromBody(t, state),
         }
       },

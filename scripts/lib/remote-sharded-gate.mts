@@ -51,6 +51,8 @@
  *      time out there too), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
  *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
  *      before its gate ran) falls back to the single-node gate;
+ *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take short tail batches beside the shards;
+ *      they are leased apart from step 1 and count for none of it;
  *   5. logs one `GATE_TIMING` line with per-shard walls and their spread (merge-batch harvests the shards'
  *      `GATE_FILE_MS` timings from the gate log);
  *   6. appends the shards' flake-ledger rows (`FLAKE_LEDGER_ROW` lines of the gate-log bytes this gate wrote,
@@ -115,7 +117,9 @@ import {
   type GateShardRole,
 } from './sharded-gate-check-lane.mts'
 import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
+import { signalGroupOrThrow } from './process-group-reaper.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
+import { openTestsOnlySide, type TestsOnlySide } from './tests-only-gate.mts'
 import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
 import { formatGateLogPlacement, writeGateLogPlacement } from './merge-gate-log-placement.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
@@ -369,6 +373,8 @@ export interface ShardedGateDeps {
     capacities: readonly number[],
     selection: SelectedFiles,
   ): Promise<ShardPlan>
+  /** The tests-only machines that may take tail batches of this gate, or null (tests-only-gate.mts). */
+  testsOnly(req: ShardedGateRequest, selection: SelectedFiles): Promise<TestsOnlySide | null>
   shardArgv(req: ShardedGateRequest, shard: Shard): readonly string[]
   spawnShard(argv: readonly string[], logPath: string): ShardHandle
   /** Answer a shard's WANT: write tail batch `n` (null = END) into its inbox (`deliverGateBatch`). */
@@ -1114,12 +1120,8 @@ export function spawnShardProcess(
     })
   }).finally(() => closeSync(fd))
   const signalGroup = (sig: NodeJS.Signals) => {
-    if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return
-    try {
-      process.kill(-child.pid, sig)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err
-    }
+    if (child.exitCode !== null || child.signalCode !== null) return
+    signalGroupOrThrow(child.pid, sig)
   }
   return {
     done,
@@ -1191,6 +1193,8 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
     },
     selectFiles: selectInTipWorktree,
     planShards: planSelection,
+    testsOnly: (req, selection) =>
+      openTestsOnlySide(req, selection, line => say(`merge-batch: ${line} for ${req.label}`)),
     shardArgv: remoteShardArgv,
     spawnShard: spawnShardProcess,
     deliverBatch: deliverGateBatch,
@@ -1440,6 +1444,12 @@ export async function runShardedRemoteGate(
       total,
       late,
       spawn,
+      testsOnly: {
+        open: () => deps.testsOnly(req, selection),
+        pollMs: () => deps.attachPollMs(),
+        spawn: (argv: readonly string[], logPath: string) =>
+          untilDropped(req.dropped, () => deps.spawnShard(argv, logPath)),
+      },
       crossHost,
     }
     const outcome = await runShardSet(run)

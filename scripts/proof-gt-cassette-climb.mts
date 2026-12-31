@@ -56,7 +56,7 @@ export const ORACLE_LANES = [
     id: 'rbac',
     oracleFiles: ['src/server/kernel/authz/wire-rbac-core.ts'],
     rejectCodes: ['rbac'],
-    buckets: ['effect_policy_open', 'missing_role_restriction_premise'],
+    buckets: ['effect_policy_open', 'missing_role_restriction_premise', 'rbac_probe_not_served'],
   },
   {
     id: 'browser',

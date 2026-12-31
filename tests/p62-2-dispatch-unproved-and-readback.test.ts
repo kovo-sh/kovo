@@ -1,147 +1,27 @@
 /**
  * Recorded host facts name the next prove (< 10s, `$0`, no internal mocks):
- *   (a) the Root's footer names every unproved item `DELETE` whose collection answered `403`; `anchored_dirs` stays a
- *       number and `finish_scan` is never held for either;
  *   (b) a refused `intra_tenant_rbac` probe names the other personas the host saw answered `2xx` on the operation;
  *   (c) a served same-tenant write nobody else read around carries the SDK script that witnesses it, and that script,
  *       run as printed, seals the `state_delta` the Tier 2 review admits.
  */
 import assert from 'node:assert/strict'
-import { describe, it, test, type TestContext } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import { legacyDialectsIn } from '../scripts/static-invariants/no-legacy-sdk-dialect-in-docs.mts'
 import { classifyProveOutcome } from '../src/server/core/coverage/prove-outcome-classifier.ts'
-import { RunSurfaceLedger } from '../src/server/core/coverage/run-surface-ledger.ts'
-import {
-  RootOrchestrator,
-  type RootOrchestrationHost,
-} from '../src/server/engine/coding-swarm/root-orchestration.ts'
 import { createRoleWitnessPort } from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
-import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { WorkerTurnShape } from '../src/server/engine/coding-swarm/worker-turn-shape.ts'
 import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
 import { thinWireEffectOf } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { ONE_WORKSPACE, proveOnForks, useAuthzLoopbackHost } from './helpers/authz-core-loopback.ts'
-import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
   type FixtureReply,
   type LoopbackPersona,
 } from './helpers/universal-prove-loopback.ts'
-import { moneyLeft } from './helpers/main-part-money.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 useAuthzLoopbackHost()
-
-const A = 'http://app-a.test'
-const B = 'http://app-b.test'
-const NOW = 1_000_000
-
-/** A Root over the real surface ledger and adapter, on a checkout with `dirs` no anchor names. */
-function rootOver(dirs: readonly string[]) {
-  const ledger = new RunSurfaceLedger()
-  const adapter = new RunSurfaceAdapter({
-    target: A,
-    ledger,
-    counter: () => {},
-    personas: ['alice', 'bob'].map(id => ({ id, authenticated: true })),
-    onAnomaly: () => {},
-  })
-  let n = 0
-  const refuse = (path: string, origin = A, method = 'GET'): void => {
-    const id = `ex-${++n}`
-    const by = { exchangeId: id, persona: 'bob', authenticated: true, status: 403 }
-    const round = {
-      workerId: 'w1',
-      roundId: id,
-      liveExemplar: null,
-      locationTemplate: null,
-      wireObservedServedIdParams: [],
-      attestedOwners: [],
-    }
-    const universe = { kind: 'canonical' } as const
-    const sent = ledger.recordExchange({ origin, method, path, ...by, ...round, universe })
-    assert.equal(sent.kind, 'recorded')
-  }
-  const host: RootOrchestrationHost = {
-    launch: () => {},
-    isRunning: () => false,
-    stopWorker: () => 'not_running',
-    activeChildren: () => 0,
-    uncollectedReports: () => 0,
-    provesRun: () => ({ authz: 0, nonAuthz: 0 }),
-    confirmed: () => ({ authz: 0, nonAuthz: 0 }),
-    unresolvedTransportErrorProves: () => 0,
-    repeatedRejectClasses: () => [],
-    proveRejects: () => ({
-      split: { notApplicable: 0, noRound: 0, hostUnarmed: 0, kernelOpen: 0, transient: 0 },
-    }),
-    forbiddenShare: () => ({ forbidden: 0, sends: 0 }),
-    authenticatedPersonaSends: () => [],
-    personaExchanges: () => [],
-    ...emptySurfaceHost(),
-    liveSourceDirs: () => ({ kind: 'listed', dirs: new Set(dirs) }),
-    surfaceTally: () => adapter.tally(),
-    spendUsd: () => 4,
-    mainPartMoney: () => moneyLeft(10, 4),
-    elapsedSec: () => 60,
-    counter: () => {},
-  }
-  const root = new RootOrchestrator({
-    cfg: {
-      budgetUsd: 10,
-      deadlineMs: NOW + 1_260_000,
-      concurrencyTopology: { explicitOverride: 2 },
-    },
-    board: new SwarmBoard(() => {}),
-    host,
-    rootId: 'root',
-    hostMemory: { memAvailableBytes: 64 * 1024 ** 3, standbyReserveBytes: 0 },
-    leadPacket: () => null,
-    now: () => NOW,
-  })
-  return { adapter, refuse, root }
-}
-
-describe('(a) the Root footer names each unproved DELETE beside a refused collection', () => {
-  const KEY = 'unproved_delete_beside_collection_403'
-
-  it('lists every operation, however many, beside a scalar anchored_dirs', () => {
-    const dirs = Array.from({ length: 30 }, (_, i) => `src/area${'x'.repeat(i)}/`)
-    const { adapter, refuse, root } = rootOver(dirs)
-    assert.ok(!root.hostFacts().includes(KEY), root.hostFacts())
-    const sets = Array.from({ length: 40 }, (_, i) => `/set${'x'.repeat(i)}`)
-    adapter.declareSource(sets.map(s => ({ method: 'DELETE', pathTemplate: `${s}/{id}` })))
-    for (const set of sets) refuse(set)
-    const footer = root.hostFacts()
-    const ops = sets.map(s => `DELETE ${s}/:id`).join('; ')
-    assert.ok(footer.includes(` ${KEY}=40 [${ops}] `), footer)
-    assert.match(footer, / anchored_dirs=0\/30 /)
-    assert.ok(!footer.includes('src/area'), footer)
-  })
-
-  it('tells one operation on two origins apart', () => {
-    const { refuse, root } = rootOver([])
-    for (const origin of [A, B]) {
-      refuse('/keys/7', origin, 'DELETE')
-      refuse('/keys', origin)
-    }
-    const named = `DELETE /keys/:id @${A}; DELETE /keys/:id @${B}`
-    assert.ok(root.hostFacts().includes(` ${KEY}=2 [${named}] `), root.hostFacts())
-  })
-
-  it('finish_scan is accepted on call #1 with such a row open', async () => {
-    const { adapter, refuse, root } = rootOver(['src/'])
-    adapter.declareSource([{ method: 'DELETE', pathTemplate: '/keys/{id}' }])
-    refuse('/keys')
-    assert.ok(root.hostFacts().includes(`${KEY}=1 [DELETE /keys/:id]`), root.hostFacts())
-    const args = { disposition: 'inconclusive', summary: 'done' }
-    const call = { name: 'finish_scan', arguments: JSON.stringify(args) }
-    const answered = await root.dispatch({ id: 'f', type: 'function', function: call })
-    assert.deepEqual(answered, { kind: 'finished', ...args })
-  })
-})
 
 const PERSONAS: readonly LoopbackPersona[] = [
   { handle: 'owner', tenant: 'org-a', role: 'owner', token: 'tok-owner-p62-4be1' },
@@ -271,7 +151,7 @@ await kovo.probe(() => kovo.user('mia').fetch('${REPORT}'))`)
 })
 
 test('the text-only end notice stays', () => {
-  const notice = new WorkerTurnShape().endWarning(() => null) ?? ''
+  const notice = new WorkerTurnShape().endWarning() ?? ''
   assert.match(
     notice,
     /^\[host notice\] Text-only reply .* your next text-only reply ends this session\./,

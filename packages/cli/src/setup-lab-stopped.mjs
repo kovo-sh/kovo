@@ -8,6 +8,7 @@ import { existsSync } from 'node:fs'
 import { labProjectName } from './lab-engine.mjs'
 import { clearStoppedByUser, leadsNow } from './lab-folders.mjs'
 import { linksText } from './nested-labs.mjs'
+import { confirm } from './setup-host.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
 import { needsHuman, remediation, STEP_COMMAND_RESUME } from './setup-recovery.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -41,7 +42,8 @@ export function labStoppedAnswer(ctx, { repo, off: place }) {
     const next = { kind, step, reason, action, command: LAB_BOOT }
     return { message: reason, next, live: { kind: /** @type {const} */ ('lab_stopped') }, fixes }
   }
-  const again = remediation(`Continue setup once the ${place.kind === 'elsewhere' ? 'folder is back' : 'lab runs'}`, STEP_COMMAND_RESUME)
+  const isBackFirst = place.kind === 'elsewhere' || !existsSync(repo)
+  const again = remediation(`Continue setup once ${isBackFirst ? 'the folder is back' : 'the folder is confirmed'}`, STEP_COMMAND_RESUME)
   if (place.kind !== 'elsewhere') {
     const which = place.kind === 'back' ? 'belongs to' : 'was started with'
     const question = existsSync(repo) ? `whether this is the app the lab ${which}` : 'where the folder of the app is'
@@ -71,21 +73,20 @@ export const labUnknownAnswer = reason => ({
 /**
  * Ask the person at the terminal whether to start the lab. `sameApp`: what they said yes to, for the job that starts it; null when it was
  * only stopped. Until that start the lab stays as it is.
- * @param {{ ask: (question: string) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab
+ * @param {{ ask: (question: string, onLeft: () => void) => Promise<string> }} deps @param {string} home @param {StoppedLab} lab
  * @returns {Promise<{ kind: 'no' } | { kind: 'yes', sameApp: import('./lab-folders.mjs').SameApp | null }>}
  */
 export async function askToStartLab(deps, home, { repo, off }) {
   const project = labProjectName(repo)
   // Of a folder that is another one, or none, there is nothing to ask here: only a boot may start the lab. The answer names the command.
   if (off !== null && off.kind !== 'unclear' && (off.kind !== 'unfinished' || !existsSync(repo))) return { kind: 'no' }
-  const { links } = leadsNow(repo)
-  const onTheWay = links.length > 0 ? `. On that path, ${linksText(links)}` : ''
+  const led = leadsNow(repo)
+  const onTheWay = led.kind === 'read' && led.links.length > 0 ? `. On that path, ${linksText(led.links)}` : ''
   const began = off?.kind === 'unclear' ? `An older Kovo started the lab of ${repo}` : `The first start of the lab of ${repo} did not end`
   const question = off !== null
     ? `${began}${onTheWay}, and that path leads to ${off.now} now. Is that the same app, and may Kovo start its lab?`
     : `You stopped the lab of ${repo} with \`kovo lab stop\`. Start it again?`
-  const answer = await deps.ask(`${question} [y/N]\n> `)
-  if (!/^y(es)?$/i.test(String(answer).trim())) return { kind: 'no' }
+  if ((await confirm(deps.ask, question, 'no')) !== 'yes') return { kind: 'no' }
   clearStoppedByUser(home, project)
   return { kind: 'yes', sameApp: off === null ? null : { repo, real: off.now } }
 }

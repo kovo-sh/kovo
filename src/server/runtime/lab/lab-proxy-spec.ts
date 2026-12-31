@@ -2,6 +2,8 @@ import { validateOciImageReference } from '../../compose-parse.ts'
 import type { ComposeHealthcheckSpec } from '../../compose-parse.ts'
 import type { SandboxRuleRole } from './sandbox-rule.ts'
 
+export { LAB_LABELS } from './lab-labels.ts'
+
 export interface LabServiceHealthcheck {
   test?: string | string[]
   intervalMs?: number
@@ -93,14 +95,6 @@ export type DockerRunner = (
 export const SAFE_ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/
 export const SAFE_SERVICE_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/
 export const SAFE_LABEL_VALUE = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/
-
-/** Docker labels used to persist and reap every lab resource. */
-export const LAB_LABELS = {
-  lab: 'dev.kovo.lab',
-  run: 'dev.kovo.run',
-  service: 'dev.kovo.service',
-  role: 'dev.kovo.role',
-} as const
 
 /**
  * `dev.kovo.role` values of a run's own relays a fork bridge may carry (`lab-fork-pg-bridge.ts`), stamped by the host

@@ -4,12 +4,10 @@
  * ready-to-run example commands built from those frequencies. Pure counting over the graph; no heuristics.
  */
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite'
-import type { RepoWalkSkipReason, SourceFileCoverage } from '../repo-walk.ts'
 import { codeGraphGaps } from './coverage.ts'
 import { tierToRank } from './grammar-fields.ts'
 import { rowOf, rowsOf } from './schema.ts'
 
-const PATH = { path: 'str' } as const
 const COUNT = { head: 'str', c: 'int' } as const
 const HEAD = { role: 'str', head: 'str', c: 'int', path: 'str', line: 'int' } as const
 
@@ -47,42 +45,6 @@ export function renderHeaderHeads(dbPath: string): string {
     return headerHeads(db)
       .map(h => `${h.role}\t${h.head}\t${h.c}\t${h.path}:${h.line}\n`)
       .join('')
-  } finally {
-    db.close()
-  }
-}
-
-/** One repo-relative source path of the graph; for `max_depth` it is the directory the walk did not enter. */
-export interface GraphSource {
-  readonly path: string
-  readonly coverage: SourceFileCoverage
-}
-
-/**
- * The gaps that name first-party source the checkout still holds in readable form. A `walk_budget` row names whichever
- * path came next, unclassified, so it is no source fact.
- */
-const LISTED_ONLY_REASONS = [
-  'max_depth',
-  'no_grammar',
-  'oversize',
-] as const satisfies readonly RepoWalkSkipReason[]
-
-/** Every source path of the graph at `dbPath`: the indexed files, then the ones it only lists, per reason. */
-export function readGraphSourceFiles(dbPath: string): GraphSource[] {
-  const db = new DatabaseSync(dbPath, { readOnly: true })
-  try {
-    const indexed = rowsOf(db.prepare('SELECT path FROM files ORDER BY path').all(), PATH)
-    const gapsOf = db.prepare('SELECT path FROM coverage_gaps WHERE reason = ? ORDER BY path')
-    return [
-      ...indexed.map(({ path }): GraphSource => ({ path, coverage: { kind: 'indexed' } })),
-      ...LISTED_ONLY_REASONS.flatMap(reason =>
-        rowsOf(gapsOf.all(reason), PATH).map(({ path }): GraphSource => ({
-          path,
-          coverage: { kind: 'listed_only', reason },
-        })),
-      ),
-    ]
   } finally {
     db.close()
   }

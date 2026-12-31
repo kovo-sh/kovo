@@ -373,25 +373,28 @@ function judged() {
 
 describe('the judge of the page, after the service gave its tokens', () => {
   const handOff: Asked = { url: `${APP}/api/session`, body: JSON.stringify({ idToken: ID_TOKEN }) }
-  test('no write leaves once the hand-off was taken, in this step or a later one', async () => {
+  test('no write but the same one leaves once the hand-off was taken, in this step or a later one', async () => {
     const { gate, ask } = judged()
+    const other = { ...handOff, url: `${APP}/api/other` }
     await gate.withSubmit(SECRET, 5, async () => {
       ;(await ask(right)).answer(200, [ID_TOKEN, RENEWAL])
       const first = await ask(handOff)
       assert.ok(first.left)
-      // Two at once: the second waits for the first, and is refused by its answer.
-      const second = ask({ ...handOff, url: `${APP}/api/other` })
+      const second = ask(other)
       first.answer(200)
       assert.ok(!(await second).left)
     })
     await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
-      assert.ok(!(await ask(handOff)).left)
+      assert.ok(!(await ask(other)).left)
+      const again = await ask(handOff)
+      assert.ok(again.left)
+      again.answer(200)
     })
-    // A second sign-in with the same or another typed secret opens no second hand-off.
+    // A second sign-in with the same or another typed secret opens no other hand-off.
     await gate.withSubmit(SECRET, 5, async () => {
       // The route refuses that one, so it ends without an answer.
       ;(await ask(right)).lose()
-      assert.ok(!(await ask(handOff)).left)
+      assert.ok(!(await ask(other)).left)
     })
   })
   test('a hand-off whose answer never came is the one hand-off', async () => {

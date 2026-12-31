@@ -99,12 +99,16 @@ describe("a renewal in Kovo's sign-in browser", () => {
     const named = came.map(({ path }) => new URL(path, RENEW_URL).searchParams.get('try'))
     assert.deepEqual(named, ['at-once', 'at-once', null, 'after', null])
     assert.deepEqual(new Set(bodiesOf(came)), new Set([formOf(RENEWAL)]))
-    assert.deepEqual(writesOf(app), ['POST /api/session'])
-    assert.ok(app.writes[0]?.includes(freshOf(3).id), 'the hand-off had the new token')
+    // Each with the token the page gave it, the one of the next page included: Kovo waits until the page falls silent.
+    const handedOver = [freshOf(3).id, ID_TOKEN, freshOf(3).id, freshOf(5).id]
+    assert.deepEqual(
+      app.writes,
+      handedOver.map(idToken => `POST /api/session ${JSON.stringify({ idToken })}`),
+    )
     assertSecretFree(printed.join('\n'), 5)
   })
 
-  test('a hundred, each with the newest token and each handed over: one hand-off, and Kovo keeps every token', async t => {
+  test('a hundred, each with the newest token and each handed over: all go to one address, and Kovo keeps every token', async t => {
     const COUNT = 100
     const { lab, app, outcome, printed, kovo } = await signAdaIn(t, {
       timeoutMs: 30_000,
@@ -124,7 +128,7 @@ describe("a renewal in Kovo's sign-in browser", () => {
       bodiesOf(renewalsAt(lab)),
       [RENEWAL, ...tokens.slice(0, -1).map(([, refresh = '']) => refresh)].map(formOf),
     )
-    assert.deepEqual(writesOf(app), ['POST /api/session'])
+    assert.deepEqual(writesOf(app), Array(3 * COUNT).fill('POST /api/session'))
     assertSecretFree(printed.join('\n'), COUNT)
     const secrets = new Set(personaSecrets(kovo.personasOf('ada')).map(({ value }) => value))
     const missing = [ID_TOKEN, RENEWAL, ...tokens.flat()].filter(token => !secrets.has(token))

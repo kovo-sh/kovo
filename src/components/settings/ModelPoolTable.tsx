@@ -7,7 +7,7 @@ import type { PublicModelProfile, PublicModelProvider } from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { failoverRoleLabel } from '../../model-pool-presets.ts'
 import { toneDotClass } from './model-pool-live.ts'
-import { PROTOCOL_LABEL } from './model-profile-form.ts'
+import { PROTOCOL_LABEL, ROLE_LABEL } from './model-profile-form.ts'
 import { providerKeyStatus } from './ProvidersSection.tsx'
 
 export function ModelProfilesEmptyIllustration() {
@@ -183,7 +183,7 @@ function ProfileMetaLine({
             {shortEndpointHost(profile.endpoint)}
           </span>
         )}
-        <span>Role: {profile.roleAffinity ?? 'any'}</span>
+        <span>Role: {ROLE_LABEL[profile.roleAffinity ?? 'any']}</span>
         {updated && (
           <span className="tabular-nums" title={formatFullDateTime(profile.updatedAt)}>
             Updated {updated}

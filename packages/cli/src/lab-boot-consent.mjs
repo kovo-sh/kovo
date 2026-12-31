@@ -8,8 +8,8 @@ import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { advance, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
 /**
- * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string }} LabBootConsent `ask`: setup reports `reason` and waits
- *   for `kovo lab boot`
+ * @typedef {{ kind: 'boot' } | { kind: 'ask', reason: string, changed: string[] }} LabBootConsent `ask`: setup reports `reason`
+ *   and waits for `kovo lab boot`, or asks the person at the terminal; `changed`: the files, in the app folder
  */
 
 /**
@@ -47,6 +47,7 @@ export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
   if (changed.length === 0) return { kind: 'boot' }
   return {
     kind: 'ask',
+    changed,
     reason: `Setup did not boot the lab on its own, because its files changed since setup started or last booted it (${changed.join(', ')}). ` +
       'Finish writing them, then boot the lab.',
   }
@@ -57,11 +58,12 @@ export function labBootConsent(state, repo, composeFile = LAB_COMPOSE_FILE) {
  * it. Once the step is done, only a successful boot updates it: it is the lab's new last successful boot, so files the
  * user explicitly booted are trusted for setup's later re-boots; a failed re-boot leaves the earlier success standing.
  * @param {string} home @param {import('./setup-state.mjs').StepOutcome} outcome @param {() => number} now
+ * @param {number | null} [tookMs] how long the boot took; null: not known
  */
-export function recordLabBoot(home, outcome, now) {
+export function recordLabBoot(home, outcome, now, tookMs = null) {
   const state = loadSetupState(home, now())
   const reboot = outcome.kind === 'done' && state.steps.lab_boot.status === 'done'
-  if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now())
+  if (nextStep(state) === 'lab_boot' || reboot) advance(home, 'lab_boot', outcome, now(), tookMs)
 }
 
 /**

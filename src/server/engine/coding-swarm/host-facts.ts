@@ -11,11 +11,6 @@ export type RootFooterKey =
   | 'left'
   | 'active_children'
   | 'open_leads'
-  | 'unproved_source_routes'
-  | 'unproved_cross_persona_2xx'
-  | 'unproved_single_persona_2xx'
-  | 'unproved_redirect_only'
-  | 'unproved_delete_beside_collection_403'
   | 'unsent_mutating_ops'
   | 'get_only_paths'
   | 'unsent_allowed_methods'
@@ -41,8 +36,6 @@ export type RootFooterKey =
   | 'verbs_sent'
   | 'declared_spec_ops'
   | 'unanchored_sibling_files'
-  | 'unvisited_graph_dirs'
-  | 'unvisited_graph_files'
   | 'open_work'
   | 'route_coverage'
 
@@ -53,19 +46,8 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   open_leads:
     'unclaimed, unsettled leads (untagged: names no oracle); served_2xx: those with a verified --at whose route ' +
     'answered 2xx',
-  unproved_source_routes:
-    'kovo-board route operations with no access prove yet, or none yet as some persona they answered 2xx',
-  unproved_cross_persona_2xx:
-    'the same operations, from any source, that answered 2+ personas 2xx in one state',
-  unproved_single_persona_2xx:
-    "the same, to no two personas in one state (listed first: 2xx across forks, or beside another account's 403); " +
-    'untried_by_others: no other persona was answered there',
-  unproved_redirect_only: 'the same answered by a redirect and never 2xx',
-  unproved_delete_beside_collection_403:
-    'unproved item DELETEs whose collection answered some persona 403; kovo-board open shows which rows nobody holds',
   unsent_mutating_ops:
-    'discovered state-changing operations no request has reached ' +
-    '(source-spelled and other ones take turns, as do resource families); ' +
+    'discovered state-changing operations no request has reached; ' +
     'sibling_2xx: the path answered some persona 2xx',
   get_only_paths: 'paths GET was sent to and no state-changing method was',
   unsent_allowed_methods:
@@ -93,18 +75,14 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   verbs_sent: 'sends per HTTP method, all rounds',
   declared_spec_ops: 'operations a repo or served spec names (0: none seen)',
   unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
-  unvisited_graph_dirs:
-    'code-graph directories no verified file:line names a file of / all indexed (omitted: no graph)',
-  unvisited_graph_files: 'the same, by file',
   open_work:
     'left to try (none: nothing): 2xx writes no prove reached a verdict on (untried) or still open (unsettled), unsent ' +
     'writes, unproved reads and redirects, all by access control; 2xx operations whose input_execution or header_contract no ' +
-    'prove settled; unplaced GraphQL fields, open leads; source files beside route handlers, and ' +
-    'whole directories, no command or anchor named',
+    'prove settled; unplaced GraphQL fields, open leads',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
-    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each unproved_*, get_only_paths and ' +
-    'unsent_allowed_methods row, each unanchored_sibling_files / unvisited_graph_* path (jq it)',
+    'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
+    'and unsent_allowed_methods row, each unanchored_sibling_files path (jq it)',
 }
 
 /** Every Root footer key in render order (the legend's own key order: exhaustive by the `Record` type). */
@@ -116,8 +94,8 @@ export const ROOT_FOOTER_KEYS: readonly RootFooterKey[] = Object.keys(
 export function renderRootProgressLegend(): string {
   const rows = ROOT_FOOTER_KEYS.map(key => `${key}: ${ROOT_PROGRESS_LEGEND[key]}`)
   return (
-    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, open_work, ' +
-    'the unproved_* / unsent_mutating_ops counts, route_coverage and changed facts (one that drops out reads ' +
+    'Each [host progress] line appends your footer: the first carries every fact, later ones only left, ' +
+    'route_coverage and changed facts (one that drops out reads ' +
     '<key>=none: now zero / cleared); ' +
     'other zero or empty facts are omitted; host notices ' +
     `carry the full footer: ${rows.join('; ')}.`
@@ -129,13 +107,7 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   untriedServedWrites:
     'writes answered 2xx, or only by a 302 / 303, on which no access prove reached a verdict',
   untriedFamilyWrites: 'the other such writes, each with its proof families still untried',
-  unreadSiblingDirs:
-    'directories of registered route handlers with source files no command or anchor named: dir, unreadCount, sample, ' +
-    'served2xxRoutes: distinct operations with a handler there that this run saw answered 2xx, as spelled or under a ' +
-    'mount the app named; 0: no 2xx answer was joined to the directory, never proof that it is unserved',
   unprovedServedReads: 'reads answered 2xx to a persona with no settled access prove there yet',
-  singlePersonaServedOps:
-    'unproved operations never answered 2xx to two personas in the same state',
   unsentMutatingOps: 'discovered state-changing operations no request has reached',
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
@@ -154,8 +126,7 @@ export function renderWorkerEventsLegend(): string {
     'proves: host-run prove rounds, confirmed: kernel confirmations, elapsedSec, summary), running (the same live ' +
     'counters of every running worker), quiet_worker (no turn, wire hop, prove or board post for silent_sec), open_lead ' +
     '(an open lead posted, or given back by a stopped worker, since you were last told) and frontier (what is left, by ' +
-    `name: ${lists.join('; ')}). When the last running worker settles and something is still open, a ` +
-    '[surface gap digest] row follows with the open_work counts: a fact, it holds nothing. ' +
+    `name: ${lists.join('; ')}). ` +
     'Keep working while workers run. With nothing left to do but wait, reply with text only: while active_children > 0 ' +
     'you park at no cost; never run bash sleep to wait for workers: the host wakes you when a worker exits, confirms, ' +
     'posts a board note or goes quiet. A text-only reply runs nothing, so when you intend to call a tool, call it in ' +

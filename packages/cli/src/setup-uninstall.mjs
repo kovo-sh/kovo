@@ -7,9 +7,13 @@ import { keptData } from './kept-data.mjs'
 import { forgetLabFolders } from './lab-folders.mjs'
 import { resolveHome } from './rpc.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
+import { ask, confirm } from './setup-host.mjs'
 import { normalizeRemediation } from './setup-recovery.mjs'
 import { resetKeepingAnswers } from './setup-state.mjs'
+import { inTerminal } from './terminal-jobs.mjs'
 import { cliRemoved, uninstallLocal } from './uninstall.mjs'
+import { steadyProgress } from './uninstall-progress.mjs'
+import { dataThatStays, staysText } from './uninstall-stays.mjs'
 import { printedCommand } from './user-command.mjs'
 import { assertNever } from './util.mjs'
 
@@ -120,19 +124,50 @@ function keptSandboxNote(preserveRuntime, sandboxes) {
     `later install uses it again: ${sandboxes.map(({ data }) => data).join(', ')}.`
 }
 
-export async function cmdUninstall(ctx, flags) {
+/** What stays, looked at before anything stops. @param {object} ctx @param {string} home */
+async function lookAtStays(ctx, home) {
+  const progress = steadyProgress(line => ctx.err(`[kovo] ${line}`))
+  progress.start("measuring Kovo's data")
+  try {
+    return await dataThatStays(ctx, home)
+  } finally {
+    progress.stop()
+  }
+}
+
+/**
+ * The person at the terminal reads what stays, and says once whether the data goes too.
+ * @param {object} ctx @param {typeof ask} askPerson @param {import('./uninstall-stays.mjs').Stays} stays
+ */
+function askForData(ctx, askPerson, stays) {
+  const more = stays.inDocker ? " More of it is in your Docker: Kovo's images, and the volumes of Kovo and of the labs." : ''
+  ctx.err(`An uninstall keeps Kovo's data, and a later install uses it again. ${staysText(stays)}${more}`)
+  const what = "Kovo's accounts and scans, the labs with their data, and Kovo's sandbox and images"
+  return confirm(askPerson, `Delete the data now, too (${what})? Nothing brings it back.`, 'no')
+}
+
+/** @param {{ interactive?: boolean, ask?: typeof ask }} overrides for tests */
+export async function cmdUninstall(host, flags, overrides = {}) {
+  const terminal = !flags.json && inTerminal(overrides)
+  const ctx = { ...host, terminal }
   return onboardingCommand(ctx, flags, 'uninstall', async emit => {
     const home = resolveHome(ctx)
+    const stays = flags.purge ? null : await lookAtStays(ctx, home)
+    const wish = terminal && stays !== null ? await askForData(ctx, overrides.ask ?? ask, stays) : 'no'
+    if (wish === 'left') return emit('interrupted', 'Nothing was removed: Kovo is still installed.')
+    const purge = Boolean(flags.purge) || wish === 'yes'
     const { result, preserveRuntime, keptSandboxes, keptPackages, kvmGroup, docker, ...more } =
-      await uninstallLocal(ctx, home, Boolean(flags.purge))
+      await uninstallLocal(ctx, home, purge)
     // A blocked uninstall removed nothing, so there only what it could not see in Docker is worth a word.
-    const folder = result.kind !== 'blocked' && !flags.purge && existsSync(home) ? [keptFolder(home, docker.kept)] : []
+    const folder = result.kind !== 'blocked' && !purge && existsSync(home) ? [keptFolder(home, docker.kept)] : []
     /** @type {Kept[]} */
     const kept = [...folder, ...(docker.kept ?? [])]
     const data = { ...result, kept, keptSandboxes, keptPackages, kvmGroup, keptImages: docker.keptImages, ...more }
     const dockerNotes = docker.notes.map(text => ` ${text}`).join('')
     const inDocker = dockerNote(ctx, kept, cliRemoved(result.steps, ctx.platform))
-    const stillHere = `${stillHereNote(more, kept, await keptData(ctx))}${inDocker}`
+    // As long as the command is there, it deletes the data itself.
+    const takes = purge || stays === null || !cliRemoved(result.steps, ctx.platform) ? '' : ` ${staysText(stays)}`
+    const stillHere = `${stillHereNote(more, kept, await keptData(ctx))}${takes}${inDocker}`
     const byHand = result.steps.flatMap(({ result: step }) => (step.kind === 'left_to_user' ? [` ${step.detail}`] : [])).join('')
     const note = `${byHand}${dockerNotes}${stillHere}${keptPackagesNote(keptPackages)}${kvmGroupNote(kvmGroup)}`
     // This answer names them. A purge has deleted the list with the rest.
@@ -143,7 +178,7 @@ export async function cmdUninstall(ctx, flags) {
     if (result.kind === 'uninstalled') {
       // A future reinstall must start the stopped stack again.
       // Only Linux has two sandboxes to choose from.
-      if (!flags.purge) resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
+      if (!purge) resetKeepingAnswers(home, ctx.now(), ctx.platform === 'linux' && keptSandboxes.length > 0)
       return emit('ok', `Kovo was uninstalled.${keptSandboxNote(preserveRuntime, keptSandboxes)}${note}`, data)
     }
     if (result.kind === 'needs_root') {

@@ -31,6 +31,7 @@ import {
   surfaceCheckpointOf,
 } from '../src/server/engine/coding-swarm/seam-surface-checkpoint.ts'
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
+import { openOpOf } from '../src/server/engine/coding-swarm/unproved-operations.ts'
 import { servedIdParamsReader } from '../src/server/engine/coding-swarm/served-id-params.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import type { ProveRejectionFacts } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
@@ -38,6 +39,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { exportedArtifactLiveHost } from './helpers/exported-artifact-live-host.ts'
 import { tappedHop } from './helpers/route-hops.ts'
 import { declareClosedSchema } from './helpers/closed-schema.ts'
+import { singlePersonaOps, sourceOpenOps } from './helpers/open-rows.ts'
 
 const TENANT = { owner: 'tenant-a', outsider: 'tenant-b' } as const
 type Who = keyof typeof TENANT
@@ -259,12 +261,11 @@ function surface(t: TestContext) {
       )
     },
     ops: () => adapter.coverage().operations.map(o => `${o.op} ${o.state}`),
-    openSource: () => adapter.coverage().unproved_source_routes.map(r => r.op),
-    openServed: () => adapter.coverage().unproved_single_persona_2xx.map(r => r.op),
-    partlyJudged: () =>
-      adapter
-        .coverage()
-        .partly_judged.map(({ op, judged, unproved }) => ({ op, judged, unproved })),
+    openSource: () => sourceOpenOps(adapter.coverage()),
+    openServed: () => singlePersonaOps(adapter.coverage().open_operations),
+    /** The families still open on each open row. */
+    outstanding: () =>
+      adapter.coverage().open_operations.map(r => [openOpOf(r), r.outstandingProofFamilies]),
   }
 }
 
@@ -380,8 +381,7 @@ describe('a verdict retires its own proof family only', () => {
     s.reject('/items/7', 'header_contract')
     assert.deepEqual(s.openSource(), [OP])
     assert.deepEqual(s.openServed(), [OP])
-    const open = { op: OP, unproved: ['authz', 'input_execution'] }
-    assert.deepEqual(s.partlyJudged(), [{ ...open, judged: ['header_contract'] }])
+    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution']]])
   })
 
   it('access control and input execution each retire on their own verdict', t => {
@@ -389,16 +389,14 @@ describe('a verdict retires its own proof family only', () => {
     s.register(OP)
     s.send('/items/7')
     declareClosedSchema(s.ledger, A, 'GET /items/7')
-    assert.deepEqual(s.partlyJudged(), [])
+    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'input_execution', 'header_contract']]])
     s.reject('/items/7', 'xss_stored')
     assert.deepEqual(s.openSource(), [OP], 'a script-execution verdict says nothing about access')
-    assert.deepEqual(s.partlyJudged(), [
-      { op: OP, judged: ['input_execution'], unproved: ['authz', 'header_contract'] },
-    ])
+    assert.deepEqual(s.outstanding(), [[OP, ['authz', 'header_contract']]])
     s.reject('/items/7')
     assert.deepEqual([s.openSource(), s.openServed()], [[], []])
     s.reject('/items/7', 'header_contract')
-    assert.deepEqual(s.partlyJudged(), [])
+    assert.deepEqual(s.outstanding(), [])
   })
 
   it('an access-control verdict alone keeps the operation listed as open for input execution', t => {
@@ -407,8 +405,6 @@ describe('a verdict retires its own proof family only', () => {
     s.send('/items/7')
     s.reject('/items/7')
     assert.deepEqual([s.openSource(), s.openServed()], [[], []])
-    assert.deepEqual(s.partlyJudged(), [
-      { op: OP, judged: ['authz'], unproved: ['input_execution', 'header_contract'] },
-    ])
+    assert.deepEqual(s.outstanding(), [[OP, ['input_execution', 'header_contract']]])
   })
 })

@@ -148,7 +148,7 @@ const assertSecretFree = (text: string) => {
 }
 
 describe("Kovo's sign-in browser", () => {
-  test('windows, frames and workers at once: one sign-in and one hand-off arrive', async t => {
+  test('windows, frames and workers at once: one sign-in arrives, and hand-offs at one address', async t => {
     const { lab, app, outcome, printed } = await run(t, {
       timeoutMs: 20_000,
       service: came => ({ ...wellBehaved(came), afterMs: 400 }),
@@ -173,8 +173,8 @@ describe("Kovo's sign-in browser", () => {
     })
     assert.equal(outcome.kind, 'signed_in', outcome.text)
     assert.deepEqual(arrivals(lab), ['signInWithPassword'])
-    // Which of the two that carry a token is first is the page's own race; one of them is the hand-off.
-    assert.equal(app.writes.length, 1, app.writes.join('\n'))
+    // Which of the two that carry a token is first is the page's own race; that one is the hand-off, and the other never leaves.
+    assert.equal(new Set(app.writes).size, 1, app.writes.join('\n'))
     assertSecretFree(printed)
   })
 

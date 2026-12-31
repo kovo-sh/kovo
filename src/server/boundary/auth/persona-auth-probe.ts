@@ -391,8 +391,8 @@ async function signInAgain(
       authManager.custodyTelemetry(),
     )
     const secrets = personaSecrets(resolved)
-    const heldBack = authRes.heldBack.map(({ method, url, reason }) => ({
-      ...{ method, url: redact(url, secrets), reason: redact(reason, secrets) },
+    const heldBack = authRes.heldBack.map(({ method, url, reason, makesNothing }) => ({
+      ...{ method, makesNothing, url: redact(url, secrets), reason: redact(reason, secrets) },
     }))
     return { kind: 'signed_in', hint, pageGets: authRes.pageGets, heldBack }
   } catch (err) {

@@ -157,75 +157,7 @@ const fullFacts: RootFooterFacts = {
   refusedWrites: 3,
   anchoredDirs: { anchored: 1, total: 2, unvisited: ['lib/'] },
   surface: {
-    unproved: {
-      sourceRoutes: 4,
-      deleteBesideCollection403: 1,
-      rows: {
-        partlyJudged: [],
-        open: [],
-        sourceRoutes: ['GET /a', 'GET /b', 'POST /c', 'DELETE /d/:id'].map(op => ({
-          op,
-          origin,
-          wireObservedServedIdParams: [],
-        })),
-        crossPersona2xx: [
-          {
-            op: 'GET /a',
-            origin,
-            wireObservedServedIdParams: [],
-            access: 'read',
-            personas: ['alice', 'bob'],
-            refusedElsewhere: [],
-          },
-          {
-            op: 'GET /b',
-            origin,
-            wireObservedServedIdParams: [],
-            access: 'read',
-            personas: ['alice', 'bob'],
-            refusedElsewhere: [],
-          },
-          {
-            op: 'POST /c',
-            origin,
-            wireObservedServedIdParams: [],
-            access: 'write',
-            personas: ['alice', 'bob'],
-            refusedElsewhere: [],
-          },
-        ],
-        singlePersona2xx: [
-          {
-            op: 'GET /f',
-            origin,
-            wireObservedServedIdParams: [],
-            access: 'read',
-            personas: ['alice'],
-            otherPersonas: [],
-            refusedElsewhere: [],
-          },
-        ],
-        redirectOnly: [
-          {
-            op: 'POST /g',
-            origin,
-            wireObservedServedIdParams: [],
-            access: 'write',
-            personas: ['alice'],
-            locations: ['/g/:id'],
-          },
-        ],
-        deleteBesideCollection403: [
-          {
-            op: 'DELETE /d/:id',
-            origin,
-            wireObservedServedIdParams: [],
-            collection: '/d',
-            refusedPersonas: ['bob'],
-          },
-        ],
-      },
-    },
+    open: [],
     discovered: 3,
     wireSent: 2,
     unsent: 1,
@@ -241,7 +173,6 @@ const fullFacts: RootFooterFacts = {
     },
     declaredSpecOps: 2,
     unanchoredSiblingFiles: 1,
-    codeGraph: { unvisitedDirs: 1, indexedDirs: 2, unvisitedFiles: 3, indexedFiles: 4 },
     unplacedGraphql: [],
     tracedSinks: [],
     openWork: {
@@ -255,18 +186,7 @@ const fullFacts: RootFooterFacts = {
       untriedInputExecutionWritesCount: 0,
       untriedHeaderContractWritesCount: 0,
       unplacedGraphqlCount: 0,
-      unreadSiblingsTotal: 3,
-      unreadSiblingDirCount: 2,
-      unreadDirsCount: 1,
-      partlyReadDirsCount: 0,
-      unreadHandlersCount: 0,
     },
-    partlyReadDirs: [],
-    unreadHandlers: [],
-    unreadSiblingDirs: [
-      { dir: 'src/a/', unreadCount: 2, sample: 'src/a/b.ts', served2xxRoutes: 1 },
-      { dir: 'src/c/', unreadCount: 1, sample: 'src/c/d.ts', served2xxRoutes: 0 },
-    ],
   },
   routeCoverageFile: '/kovo-shared/route-coverage.json',
 }
@@ -282,42 +202,32 @@ describe('typed Root footer legend + delta footer', () => {
     assert.equal(new Set(ROOT_FOOTER_KEYS).size, ROOT_FOOTER_KEYS.length)
   })
 
-  test('first footer full, then left, the open counts and only changed segments, a dropped segment reads none', () => {
+  test('first footer full, then left and only changed segments, a dropped segment reads none', () => {
     const footer = renderRootFooter(fullFacts)
     const left = footer.slice(0, footer.indexOf(' active_children='))
     const first = renderRootFooterDelta(rootFooterSegments(fullFacts), FRESH_ROOT_FOOTER)
     assert.equal(first.text, footer)
     assert.equal(first.state.prev.size, ROOT_FOOTER_KEYS.length - 1)
-    // The full footer states each count beside the coverage file and names only the refused-collection DELETEs.
+    // The full footer states each count beside the coverage file and names no operation.
     assert.ok(
       footer.includes(
-        ' unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
-          'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
-          'unproved_redirect_only=1 (reads=0 writes=1) ' +
-          'unproved_delete_beside_collection_403=1 [DELETE /d/:id] ' +
-          'unsent_mutating_ops=1 (sibling_2xx=1) get_only_paths=1 ' +
+        ' unsent_mutating_ops=1 (sibling_2xx=1) get_only_paths=1 ' +
           'unsent_allowed_methods=1 idle_worker_slots=2 ',
       ),
       footer,
     )
     assert.ok(footer.endsWith(' route_coverage=/kovo-shared/route-coverage.json'), footer)
     assert.equal(footer.includes(origin), false, footer)
-    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared,
-    // the open-surface counts and the coverage file pointer.
-    const open =
-      'unproved_source_routes=4 unproved_cross_persona_2xx=3 (reads=2 writes=1) ' +
-      'unproved_single_persona_2xx=1 (reads=1 writes=0 untried_by_others=1) ' +
-      'unproved_redirect_only=1 (reads=0 writes=1) unsent_mutating_ops=1 (sibling_2xx=1)'
+    // Spend moved (left only) and nothing else: the delta is the runway, the lab copy still being prepared
+    // and the coverage file pointer.
     const pointer =
       'lab_copy=preparing(12s; kovo-run waits for it, spawn_worker and source reading do not) ' +
-      'open_work(untried_2xx_writes=1 unsent_mutating_ops=1 unsettled_2xx_writes=1 unproved_2xx_reads=3 ' +
-      'unproved_3xx_ops=1 unread_siblings=3 in 2 dirs unread_dirs=1 open_leads=1) ' +
       'route_coverage=/kovo-shared/route-coverage.json'
     const spentFacts = { ...fullFacts, spendUsd: 4, money: moneyLeft(10, 4) }
     const spent = renderRootFooter(spentFacts)
     assert.equal(
       renderRootFooterDelta(rootFooterSegments(spentFacts), first.state).text,
-      `${spent.slice(0, spent.indexOf(' active_children='))} ${open} ${pointer}`,
+      `${spent.slice(0, spent.indexOf(' active_children='))} ${pointer}`,
     )
     const changed = renderRootFooterDelta(
       rootFooterSegments({ ...fullFacts, activeChildren: 3, idleSlots: 1, boardLeads: 0 }),
@@ -325,7 +235,7 @@ describe('typed Root footer legend + delta footer', () => {
     )
     assert.equal(
       changed.text,
-      `${left} active_children=3 ${open} idle_worker_slots=1 ${pointer} board_leads=none`,
+      `${left} active_children=3 idle_worker_slots=1 ${pointer} board_leads=none`,
     )
     // A fresh baseline (checkpoint reset) renders every segment again.
     assert.equal(
@@ -352,32 +262,20 @@ test('spawn_worker documents every row and field of a [worker events] push', () 
     frontier: {
       untriedServedWrites: ['POST /a'],
       untriedFamilyWrites: [],
-      unreadSiblingDirs: [
-        { dir: 'src/a/', unreadCount: 1, sample: 'src/a/b.ts', served2xxRoutes: 0 },
-      ],
       unprovedServedReads: [],
-      singlePersonaServedOps: [],
       unsentMutatingOps: ['POST /e'],
       unprovedRedirectOps: [],
       unplacedGraphqlOps: [],
       unprovedNonAuthzOps: [],
     },
-    gapDigest: '[surface gap digest] active_children=0 open_work(untried_2xx_writes=1)',
   }
   const [head, ...rows] = renderWorkerEvents(push).split('\n')
   assert.equal(head, '[worker events e1] reports=1 running=1')
-  assert.equal(rows.pop(), push.gapDigest, 'the digest closes the push')
-  assert.ok(!renderWorkerEvents({ ...push, gapDigest: null }).includes('surface gap digest'))
   const names = rows.map(row => /^\w+/.exec(row)![0])
   assert.deepEqual(names, ['report', 'quiet_worker', 'running', 'open_lead', 'frontier'])
   const { description } = SPAWN_WORKER_PI_TOOL
-  const fields = [push.reports[0]!, push.frontier, push.frontier.unreadSiblingDirs[0]!]
-  for (const word of [
-    '[worker events]',
-    '[surface gap digest]',
-    ...names,
-    ...fields.flatMap(Object.keys),
-  ])
+  const fields = [push.reports[0]!, push.frontier]
+  for (const word of ['[worker events]', ...names, ...fields.flatMap(Object.keys)])
     assert.ok(description.includes(word), word)
 })
 

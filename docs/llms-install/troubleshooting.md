@@ -281,6 +281,8 @@ starts empty.
 `lab_folder_unclear` is about a lab that an older Kovo started without writing down where its folder was. After an update from the
 first release candidate of 0.0.7, each lab asks this once, also when nothing about its folder changed. A lab that runs is left running and asks
 at its next start. Until then Kovo does not start it: not with setup, not with `kovo up`, not after a restart. This is no failure.
+`kovo status` and `kovo setup` answer `needs_human` with the question when they wait for the user's yes; about a lab that may run on, they
+put it in `warnings`. Kovo cannot see that a folder was put back, so it asks after that too: then only the user's yes is missing.
 `message` names each link on the path of the app, then the place it leads to now. Show the user both, and ask whether that is the
 app the lab was started with; never answer for them. `kovo lab boot` asks the same with `needs_human`. Only if they say yes, run the
 `kovo lab boot … --same-app --json` command it gives. The lab then goes on with its data and its test accounts, and from then on it

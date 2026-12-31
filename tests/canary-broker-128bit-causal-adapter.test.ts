@@ -150,6 +150,7 @@ function factsOf(exs: readonly Ex[]) {
       pathAndQuery: e.path,
       status: e.status ?? 200,
       actor: e.who,
+      actorPrivilege: 'member',
       requestHeaders: { 'content-type': 'application/json', cookie: `sid=${e.who}` },
       rawRequestBody: JSON.stringify(e.body),
       responseHeaders: { 'content-type': 'application/json' },

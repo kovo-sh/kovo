@@ -1,6 +1,6 @@
 /**
  * What the open-work list reads off the wire (Rung 1, `$0`, no internal mocks): a signed-out redirect is no coverage of a
- * route, and an explored answer that showed another persona's canary names its owner, on the row and in the row's place.
+ * route, and an explored answer that showed another persona's canary names its owner on the row.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -12,9 +12,9 @@ import { redirectTargetOf } from '../src/server/core/http/redirect-location.ts'
 import type { ExploreForeignCanaryHit } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   renderFrontierItem,
-  wireStateOf,
   type FrontierItem,
 } from '../src/server/engine/coding-swarm/board-frontier.ts'
+import { redirectOnlyOps } from './helpers/open-rows.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
 import {
   parseSurfaceCheckpoint,
@@ -110,7 +110,6 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       adapter.declareSource(
         ops.map(op => ({ method: spelled(op).method, pathTemplate: spelled(op).path })),
       ),
-    order: () => items().map(nameOf),
     cells: (op: string) => renderFrontierItem(item(op), 'open').split('\t'),
   }
 }
@@ -123,22 +122,17 @@ describe('a signed-out redirect', () => {
     assert.equal(row.personaCoverage, 'unserved')
     assert.deepEqual(row.answeringPersonas, { anonymous: [302] })
     assert.deepEqual(row.redirectLocations, ['/welcome'])
-    assert.deepEqual(s.adapter.coverage().unproved_redirect_only, [], 'both reads agree')
+    assert.deepEqual(redirectOnlyOps(s.adapter.coverage().open_operations), [], 'both reads agree')
   })
 
-  it('never moves a write behind the others beside a served sibling', t => {
+  it('leaves a write beside a served sibling unserved, and names who that sibling served', t => {
     const s = surface(t)
     s.source('DELETE /orders/{id}', 'PATCH /orders/{id}')
     s.explore('GET /orders/7', 'bob', 200)
-    s.explore('PUT /profile', 'bob', 200)
     s.explore('DELETE /orders/7', 'anonymous', 302, { to: '/welcome' })
-    assert.equal(wireStateOf(s.item('DELETE /orders/:id')), 'unsent_write_beside_2xx')
-    assert.deepEqual(s.order(), [
-      'PUT /profile',
-      'DELETE /orders/:id',
-      'GET /orders/:id',
-      'PATCH /orders/:id',
-    ])
+    const { row, sibling2xxPersonas } = s.item('DELETE /orders/:id')
+    assert.equal(row.personaCoverage, 'unserved')
+    assert.deepEqual(sibling2xxPersonas, ['bob'])
   })
 
   it('leaves a signed-in redirect the coverage it was', t => {
@@ -146,8 +140,9 @@ describe('a signed-out redirect', () => {
     s.explore('POST /orders', 'anonymous', 302, { to: '/welcome' })
     s.explore('POST /orders', 'bob', 303, { to: '/orders/:id' })
     assert.equal(s.item('POST /orders').row.personaCoverage, 'redirect_only')
-    const [row] = s.adapter.coverage().unproved_redirect_only
-    assert.deepEqual(row?.personas, ['anonymous', 'bob'])
+    const { open_operations: open } = s.adapter.coverage()
+    assert.deepEqual(redirectOnlyOps(open), ['POST /orders'])
+    assert.deepEqual(open[0]?.answeringPersonas, { anonymous: [302], bob: [303] })
   })
 })
 
@@ -181,29 +176,25 @@ describe('the owners explored answers name', () => {
 })
 
 describe("a lower-ranked persona served a higher-ranked owner's object", () => {
-  it('comes first, get-only object path or not, until a round as that persona settles it', t => {
+  it('names both on its row, until a round as that persona settles it', t => {
     const s = surface(t)
     for (const persona of ['bob', 'cy']) s.explore('GET /shared', persona, 200)
     s.explore('PUT /profile', 'bob', 200)
     const [hit] = s.explore('GET /payroll/7', 'bob', 200, { body: SEED })
     assert.equal(hit?.relation, 'vertical_canary')
     s.explore('GET /payroll/7', 'cy', 200)
-    assert.equal(s.order()[0], 'GET /payroll/:id')
     const cells = s.cells('GET /payroll/:id')
     assert.ok(cells.includes('servedOwners=(bob,ada),(bob,abe),(cy,?)'), cells.join('\n'))
     assert.ok(cells.includes('crossRankServed=(bob,ada),(bob,abe)'), cells.join('\n'))
 
     s.prove('GET /payroll/7', 'bob', ['ada'], false)
-    assert.equal(s.order()[0], 'GET /payroll/:id', 'an open round settles nothing')
+    assert.equal(
+      s.item('GET /payroll/:id').crossRankServed.length,
+      2,
+      'an open round settles nothing',
+    )
     s.prove('GET /payroll/7', 'bob', ['ada'], true)
     assert.deepEqual(s.item('GET /payroll/:id').crossRankServed, [])
-  })
-
-  it('takes a lone get-only object path out of the get-only lane', t => {
-    const s = surface(t)
-    s.explore('PUT /profile', 'bob', 200)
-    s.explore('GET /payroll/7', 'bob', 200, { body: SEED })
-    assert.deepEqual(s.order(), ['GET /payroll/:id', 'PUT /profile'])
   })
 
   it('is never guessed: no owner, a peer, an undeclared rank, a refusal, a prove round alone', t => {

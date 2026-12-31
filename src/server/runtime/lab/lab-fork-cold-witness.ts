@@ -148,7 +148,7 @@ export function bindColdDockerWitness(
   const { runId } = ledger
   const { docker } = io.pod
   const address = `127.${[1, 1, 1].map(low => randomInt(low, 255)).join('.')}`
-  const port = randomInt(10_000, 60_000)
+  const port = randomInt(10_081, 60_000) // above 10080, the last port the Fetch standard blocks
   const arms = new Map<string, Arm>()
   let sink: Promise<string> | null = null
   lifetime.onBeforeTeardown(async () => void (await Promise.allSettled([sink])))
@@ -208,8 +208,6 @@ export function bindColdDockerWitness(
   return {
     kind: 'bound',
     backend: 'cold_docker',
-    witnessDir: sentinel.writeDir,
-    witnessUrl: `http://${address}:${port}`,
     arm: async (subDir, callerSignal) => {
       const signal = bounded(callerSignal)
       signal.throwIfAborted()
