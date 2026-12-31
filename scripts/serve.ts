@@ -44,6 +44,7 @@ export { isAllowedSecFetchSite } from './lib/serve-http-guards.ts'
 export { assertObjectPrototypeIntegrity, hardenHostProcess, type HostHardeningStatus } from './lib/serve-host-hardening.ts'
 
 const maxBody = 8 * 1024 * 1024
+const maxOpenDeviceLinks = 10
 const pairingLinkPath = '/_kovo/auth/pairing-link'
 const rotateSessionPath = '/_kovo/auth/rotate-session'
 const authStatusPath = '/_kovo/auth/status'
@@ -125,7 +126,7 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
   let bootstrapConsumed = false
   let lastBootstrapReminderMs = -Infinity
   const failedBootstrapAttempts: number[] = []
-  const signInLinks = new SignInLinks(directory)
+  const signInLinks = new SignInLinks(directory, maxOpenDeviceLinks)
   const clientRoot = resolve('build/client')
   const publicRoot = resolve('public')
 

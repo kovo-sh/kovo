@@ -24,7 +24,6 @@ export const signInLinkLifetimeMs = {
 /** What the sign-in page says about a link to a run. */
 export const runLinkTerms = `works once, for ${signInLinkLifetimeMs.run / (60 * 60 * 1000)} hours`
 
-const maxOpenDeviceLinks = 10
 const runLinksFilename = 'run-links'
 
 const tokenRegex = /^[a-f0-9]{64}$/
@@ -44,12 +43,15 @@ const isOver = (link: OpenLink, purpose: SignInLinkPurpose['for'], nowMs: number
  */
 export class SignInLinks {
   readonly #directory: string
+  readonly #maxOpenDeviceLinks: number
   #device: readonly OpenLink[] = []
   /** By run: each has one open link at most. */
   #run: ReadonlyMap<string, OpenLink>
 
-  constructor(directory: string) {
+  /** One device link more than `maxOpenDeviceLinks` ends the oldest of them. */
+  constructor(directory: string, maxOpenDeviceLinks: number) {
     this.#directory = directory
+    this.#maxOpenDeviceLinks = maxOpenDeviceLinks
     this.#run = readRunLinks(directory)
   }
 
@@ -58,8 +60,7 @@ export class SignInLinks {
     this.#dropOver(nowMs)
     const known = purpose.for === 'run' ? this.#run.get(purpose.runId) : undefined
     const link = known ?? { token: randomBytes(32).toString('hex'), mintedAtMs: nowMs }
-    if (purpose.for === 'device')
-      this.#device = [...this.#device, link].slice(-maxOpenDeviceLinks)
+    if (purpose.for === 'device') this.#device = [...this.#device, link].slice(-this.#maxOpenDeviceLinks)
     else if (known === undefined) this.#saveRun([...this.#run, [purpose.runId, link]])
     return { token: link.token, expiresAtMs: link.mintedAtMs + signInLinkLifetimeMs[purpose.for] }
   }

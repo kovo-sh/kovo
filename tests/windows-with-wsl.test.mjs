@@ -435,9 +435,16 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   t.after(() => store.close())
   const seeds = ['https://app-a.example.com']
   const scope = { environment: 'public', includeSubdomains: false }
-  const { id: projectId } = store.createProject({ requestId: randomUUID(), name: 'app-a', seeds, ...scope })
+  const { id: projectId } = store.createProject({
+    requestId: randomUUID(),
+    name: 'app-a',
+    seeds,
+    ...scope,
+  })
   const newRunId = () =>
-    store.createRun(newRun.parse({ requestId: randomUUID(), projectId, goal: 'QA', capabilityTier: 1 })).id
+    store.createRun(
+      newRun.parse({ requestId: randomUUID(), projectId, goal: 'QA', capabilityTier: 1 }),
+    ).id
   const [run, old, unknown] = [newRunId(), newRunId(), randomUUID()]
   const recent = { id: run, status: 'complete', projectName: 'app-a' }
   const answers = new Map([
@@ -469,7 +476,11 @@ test('`kovo login --run` against a real server: the link opens the run once, and
   assert.ok(Date.parse(expiresAt) > Date.now() + 23 * 60 * 60 * 1000)
   assert.ok(told.data.message.includes(url))
   assert.match(told.data.message, /it works once, for 24 hours, until /)
-  assert.deepEqual((await login(run)).data.dashboardLink, { url, expiresAt }, 'unused: the same link')
+  assert.deepEqual(
+    (await login(run)).data.dashboardLink,
+    { url, expiresAt },
+    'unused: the same link',
+  )
   assert.deepEqual(
     [...new Set(told.stdout.match(new RegExp(`${origin}[^\\s"]*`, 'g')))],
     [url],
