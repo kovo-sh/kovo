@@ -9,7 +9,7 @@
 import { isSafeMethod } from '../../core/http/method-semantics.ts'
 import { normalizeRouteTemplate } from '../../core/url/route-template.ts'
 import { isSessionUnattested } from '../../kernel/fact-graph/types.ts'
-import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
+import { foldStatus, outcomeIsNotFound, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import {
@@ -28,7 +28,7 @@ import { decodedRequestOf, isAnonymousKisFact } from './wire-request.ts'
 export interface RecordedRefusal {
   readonly refusedExchangeId: string
   readonly actor: string
-  readonly status: 403 | 404
+  readonly status: number
   readonly method: string
   /** The path and query as sent: a caller masks it before anyone reads it (`shownIntakeOf`). */
   readonly path: string
@@ -36,14 +36,16 @@ export interface RecordedRefusal {
   readonly servedStatus: number
 }
 
-type RefusedFact = KisFact & { readonly status: 403 | 404 }
-
 /** A signed-in read answered `403` / `404`. A hop whose session the broker doubts refuses nobody. */
-const isRefusedRead = (f: KisFact): f is RefusedFact =>
-  (f.status === 403 || f.status === 404) &&
-  isSafeMethod(f.method) &&
-  decodedRequestOf(f).isReadOperation &&
-  !isSessionUnattested(f)
+function isRefusedRead(f: KisFact): boolean {
+  const outcome = foldStatus(f.status)
+  return (
+    (outcome.kind === 'forbidden' || outcomeIsNotFound(outcome)) &&
+    isSafeMethod(f.method) &&
+    decodedRequestOf(f).isReadOperation &&
+    !isSessionUnattested(f)
+  )
+}
 
 const pathnameOf = (f: KisFact): string => f.path.split('?', 1)[0] ?? ''
 

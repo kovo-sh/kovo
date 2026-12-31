@@ -12,6 +12,7 @@ import {
   liveIntakeHintOf,
   liveIntakeOf,
   shownIntakeOf,
+  type LiveIntake,
 } from '../src/server/verify/coding-prove/projector/authz-core-lane.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import type {
@@ -241,20 +242,28 @@ describe('which recorded refusal bears on the probe', () => {
 })
 
 test('a planted value in the refused path is never shown: a handle in the round, `:id` before it', () => {
-  const refusal = {
-    ...{ refusedExchangeId: 'r', actor: 'actor', status: 404, method: 'GET' },
-    ...{ path: `/items/${CANARY}`, servedTo: 'owner', servedStatus: 200 },
-  } as const
-  const effect = {
-    ...{ kind: 'disclosure', probeExchangeId: 'probe' },
-    ...{ bearing: { kind: 'principal', mint: 'counterparty' } },
-    carrier: { kind: 'decoded_leaves', leafCount: 1 },
-  } as const
+  const recordedRefusal = {
+    refusedExchangeId: 'r',
+    actor: 'actor',
+    status: 404,
+    method: 'GET',
+    path: `/items/${CANARY}`,
+    servedTo: 'owner',
+    servedStatus: 200,
+  }
   const shown = (exchanges: readonly unknown[]): string => {
     const state = { exchanges, mints: new Map(), mathChallenges: [] }
-    const intake = {
-      ...{ kind: 'live_effect', effect, bearing: 'wire_only', recordedRefusal: refusal },
-    } as const
+    const intake: LiveIntake = {
+      kind: 'live_effect',
+      effect: {
+        kind: 'disclosure',
+        probeExchangeId: 'probe',
+        bearing: { kind: 'principal', mint: 'counterparty' },
+        carrier: { kind: 'decoded_leaves', leafCount: 1 },
+      },
+      bearing: 'wire_only',
+      recordedRefusal,
+    }
     return liveIntakeHintOf(shownIntakeOf(intake, state as unknown as RoundState))
   }
   const own = { exchangeId: 'r', origin: 'http://app.test', rawRequestUrl: '/items/MINT_1?x=1' }
