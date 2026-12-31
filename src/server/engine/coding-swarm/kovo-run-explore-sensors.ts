@@ -2,7 +2,11 @@
  * The sensor lines of one explore round's output: what the host saw out of band, in a browser, on the planted file and
  * in the lab database. They state observations only; a proof takes a `kovo.probe` script. An unarmed sensor has no line.
  */
-import type { ExploreSensorFacts, HostSensorDigest } from '../../core/ports/host-sensor-digest.ts'
+import type {
+  ExploreOobCredit,
+  ExploreSensorFacts,
+  HostSensorDigest,
+} from '../../core/ports/host-sensor-digest.ts'
 import { assertNever } from '../../run-status.ts'
 
 /** How the output names an exchange: its row number (`#2`). */
@@ -11,8 +15,21 @@ type ExchangeLabel = (exchangeId: string) => string
 const HEAD =
   'sensors (seen by the host when the script ended, before afterEach; an observation, not a proof):'
 
+/** Why the silence of the round's callbacks says nothing (`''`: the host would have credited one). */
+function silenceCaveatOf(credit: ExploreOobCredit): string {
+  if (credit.kind === 'credited') return ''
+  switch (credit.reason) {
+    case 'fork_no_egress_sink':
+      return ' (this fork has no host egress sink: not evidence of silence)'
+    case 'lab_relay_absent':
+      return ' (lab relay absent: not evidence of silence)'
+    default:
+      return assertNever(credit.reason, 'ExploreOobCredit.reason')
+  }
+}
+
 function oobLinesOf(
-  { digest: { oob }, universe, unadmittedOobCallbacks: unadmitted }: ExploreSensorFacts,
+  { digest: { oob }, oobCredit, unadmittedOobCallbacks: unadmitted }: ExploreSensorFacts,
   label: ExchangeLabel,
 ): string[] {
   const others =
@@ -22,16 +39,11 @@ function oobLinesOf(
   switch (oob.kind) {
     case 'none':
       return []
-    case 'minted_silent': {
-      const fork =
-        universe === 'fork'
-          ? ' (this round ran on a lab fork, whose callbacks the host cannot credit: not evidence of silence)'
-          : ''
+    case 'minted_silent':
       return [
-        `oob: no credited callback on ${oob.liveCount} live oobCanary mint(s)${fork}`,
+        `oob: no credited callback on ${oob.liveCount} live oobCanary mint(s)${silenceCaveatOf(oobCredit)}`,
         ...others,
       ]
-    }
     case 'landed':
       return [
         ...oob.hits.map(h => `oob: callback landed for ${label(h.exchangeId)} (${h.tier})`),

@@ -133,21 +133,29 @@ export function placeOfModel(model) {
 
 /**
  * What of the setup state says whose key it is.
- * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, steps: Record<'model_key', any> }} KeyState
+ * @typedef {{ modelProvider?: ModelPlace, keptKey?: Record<string, unknown>, declinedKeyPlace?: ModelPlace,
+ *   steps: Record<'model_key', any> }} KeyState
  */
-
-/** Whose key Kovo uses now; null: setup has saved none. @param {KeyState} state @returns {ModelPlace | null} */
-export const placeInUse = ({ steps: { model_key: step } }) => (step.status === 'done' ? recordedPlace(step.details) : null)
 
 /**
- * Whose key this is about: the provider the user asked for, else the one in use, else the one before a reinstall.
+ * Whose key Kovo's server uses now, and so who is paid: the one that setup has saved, else the one in the kept data of an earlier
+ * install, also after a no to it, until there is another. Null: there is none.
+ * @param {KeyState} state @returns {ModelPlace | null}
+ */
+export function placeInUse({ steps: { model_key: step }, keptKey, declinedKeyPlace }) {
+  if (step.status === 'done') return recordedPlace(step.details)
+  return keptKey === undefined ? (declinedKeyPlace ?? null) : recordedPlace(keptKey)
+}
+
+/**
+ * Whose key setup is about: the provider the user asked for, else the one in use. Who is paid is another question: {@link placeInUse}.
  * @param {KeyState} state
  */
-export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? recordedPlace(state.keptKey)
+export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? OPENROUTER_PLACE
 
 /** The title of the key step as setup stands now. @param {KeyState} state */
 export function keyTitleNow(state) {
-  const isOpen = state.modelProvider === undefined && placeInUse(state) === null && state.keptKey === undefined
+  const isOpen = state.modelProvider === undefined && placeInUse(state) === null
   return isOpen ? KEY_STEP : keyStepTitle(wantedPlace(state))
 }
 
@@ -178,11 +186,11 @@ export function askedPlace(flags, state) {
 }
 
 /**
- * `state` with what this call asks for. What is in use already is no wish.
+ * `state` with what this call asks for. What setup has saved a key for is no wish; before that, the key step has to look for one.
  * @template {KeyState} S @param {S} state @param {ModelPlace} place @returns {S}
  */
 export function withAskedPlace(state, place) {
-  const now = placeInUse(state)
+  const now = state.steps.model_key.status === 'done' ? placeInUse(state) : null
   if (now === null || !samePlace(now, place)) return { ...state, modelProvider: place }
   const { modelProvider: _, ...rest } = state
   return /** @type {S} */ (rest)

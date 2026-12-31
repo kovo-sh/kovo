@@ -7,14 +7,31 @@
  * `KOVO_WORKER_MEM_MAX` overrides, `KOVO_WORKER_MEM_CAP=0` turns it off, off under `node --test`) and no swap, plus
  * `NODE_OPTIONS=--max-old-space-size` (a smaller explicit value is kept). A host without a usable user scope gets the
  * heap cap only, and says so once. `systemd-run --scope` execs in place: pid, signals, stdio and cwd are the child's.
+ *
+ * `cappedRunSh` is the same cap as shell text, for a command on a node whose checkout may predate this file.
  */
 import { randomBytes } from 'node:crypto'
 import { totalmem } from 'node:os'
-import { resolveCgroupMemoryMax } from './cgroup-memcap.mts'
+import {
+  resolveCgroupMemoryMax,
+  TSC_HEAP_FRACTION,
+  TSC_HEAP_MAX_MB,
+  TSC_HEAP_MIN_MB,
+} from './cgroup-memcap.mts'
 import { resolveWorkerHeap } from './dispatch-safeguards.mts'
 import { resolveDispatchMemCapConfig } from './dispatch-worker-options.mts'
-import { withSessionBus } from './session-bus-env.mts'
-import { createMemCap, makeSystemRunner } from './worker-memcap.mjs'
+import { SCOPE_WITHOUT_BUS_ARG, sessionBusSh, withSessionBus } from './session-bus-env.mts'
+import {
+  createMemCap,
+  DEFAULT_WORKER_MEM_MAX,
+  HIGH_RAM_HOST_BYTES,
+  HIGH_RAM_WORKER_MEM_MAX,
+  makeSystemRunner,
+  OOM_EXIT_CODE,
+  parseMemSize,
+  UNIT_PREFIX,
+  WORKERS_SLICE,
+} from './worker-memcap.mjs'
 
 interface Invocation {
   readonly command: string
@@ -40,13 +57,14 @@ const verbatimArgs = (description: string) => [
   `--description=${description}`,
 ]
 
+const heapOnlyWarning = (role: string, reason: string) =>
+  `[child-mem-cap] warning: no systemd user scope (${reason}); ${role} runs with the Node heap cap only`
+
 let warned = false
 function warnHeapOnly(role: string, reason: string): void {
   if (warned) return
   warned = true
-  process.stderr.write(
-    `[child-mem-cap] warning: no systemd user scope (${reason}); ${role} runs with the Node heap cap only\n`,
-  )
+  process.stderr.write(`${heapOnlyWarning(role, reason)}\n`)
 }
 
 /**
@@ -123,3 +141,69 @@ export function capInvocation(
     },
   }
 }
+
+/**
+ * Defines the bash function `kovo_mem_capped <role> <command> [args...]`: `capInvocation` for a node that may not have
+ * this file. It needs nothing from the checkout it runs in, and reads the node's own RAM and `KOVO_WORKER_MEM_*`.
+ * Stdio and the exit code are the command's. A cap kill is named on stderr and turns a failure into exit 137; a command
+ * that lost only a child to the cap and still exited 0 keeps its 0, for its answer stands. The scope of the command
+ * itself is not `--collect`ed (only the probe is): systemd would drop `Result=oom-kill` with the unit before it is read,
+ * so the function resets the unit itself.
+ */
+export const cappedRunSh = (): string => `${sessionBusSh()}
+kovo_mem_capped() (
+  role="$1"; shift
+  host="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo 2>/dev/null)"
+  host=$(( \${host:-0} * 1024 ))
+  cap=${DEFAULT_WORKER_MEM_MAX} bytes=${parseMemSize(DEFAULT_WORKER_MEM_MAX)}
+  if [ "$host" -ge ${HIGH_RAM_HOST_BYTES} ]; then
+    cap=${HIGH_RAM_WORKER_MEM_MAX} bytes=${parseMemSize(HIGH_RAM_WORKER_MEM_MAX)}
+  fi
+  if [ -n "\${KOVO_WORKER_MEM_MAX:-}" ]; then
+    cap="$(printf '%s' "$KOVO_WORKER_MEM_MAX" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')"
+    bytes="$(printf '%s' "$cap" | sed -E 's/I?B$//' | LC_ALL=C numfmt --from=iec 2>/dev/null)"
+  fi
+  case "$bytes" in
+    '' | 0 | *[!0-9]*) echo "[child-mem-cap] invalid KOVO_WORKER_MEM_MAX '$cap'" >&2; exit 2 ;;
+  esac
+  limit="$bytes"
+  if [ "$host" -gt 0 ] && [ "$host" -lt "$limit" ]; then limit="$host"; fi
+  heap=$(( limit / 1048576 * ${Math.round(TSC_HEAP_FRACTION * 100)} / 100 ))
+  if [ "$heap" -lt ${TSC_HEAP_MIN_MB} ]; then heap=${TSC_HEAP_MIN_MB}; fi
+  if [ "$heap" -gt ${TSC_HEAP_MAX_MB} ]; then heap=${TSC_HEAP_MAX_MB}; fi
+  flag='(^|[[:space:]])(--max-old-space-size(=|[[:space:]]+)([0-9]+))([[:space:]]|$)'
+  if ! [[ "\${NODE_OPTIONS:-}" =~ $flag ]]; then
+    NODE_OPTIONS="\${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=$heap"
+  elif [ "\${BASH_REMATCH[4]}" -gt "$heap" ]; then
+    NODE_OPTIONS="\${NODE_OPTIONS/"\${BASH_REMATCH[2]}"/--max-old-space-size=$heap}"
+  fi
+  export NODE_OPTIONS
+  case "$(printf '%s' "\${KOVO_WORKER_MEM_CAP:-}" | tr '[:upper:]' '[:lower:]')" in
+    0 | false | off | no) "$@"; exit $? ;;
+  esac
+  if [ -n "\${NODE_TEST_CONTEXT:-}" ] && [ "\${KOVO_WORKER_MEM_CAP:-}" != 1 ]; then "$@"; exit $?; fi
+  # The calls to the user manager have the session bus, the command has not.
+  session_bus_off; session_bus_on
+  if [ -z "\${XDG_RUNTIME_DIR:-}" ] && [ -d "/run/user/$(id -u)" ]; then
+    export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+  fi
+  scope=(systemd-run --user --scope -q --slice=${WORKERS_SLICE} -p "MemoryMax=$bytes" -p MemorySwapMax=0)
+  scope+=(${verbatimArgs('"$role"').join(' ')})
+  if ! why="$(timeout 10 "\${scope[@]}" --collect -- true 2>&1)"; then
+    why="$(printf '%s' "$why" | tr '\\n' ' ')"
+    echo "${heapOnlyWarning('$role', 'unavailable:systemd-run-scope:${why:-failed}')}" >&2
+    session_bus_off
+    "$@"; exit $?
+  fi
+  unit="${UNIT_PREFIX}$role-$(date +%s)-$$-$RANDOM.scope"
+  "\${scope[@]}" "--unit=$unit" ${SCOPE_WITHOUT_BUS_ARG} -- "$@"
+  rc=$?
+  result="$(timeout 10 systemctl --user show "$unit" -p Result 2>/dev/null)"
+  timeout 10 systemctl --user reset-failed "$unit" >/dev/null 2>&1
+  case "$result" in
+    *Result=oom-kill*)
+      echo "[child-mem-cap] $role oom:MemoryMax=$cap:result:oom-kill (exit was $rc)" >&2
+      if [ "$rc" -ne 0 ]; then rc=${OOM_EXIT_CODE}; fi ;;
+  esac
+  exit "$rc"
+)`

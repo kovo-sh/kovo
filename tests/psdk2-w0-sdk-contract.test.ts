@@ -101,9 +101,10 @@ const SCRIPTS: readonly TaughtScript[] = [
   },
 ]
 
+// Session cookies: the taught scripts open pages, and a browser attaches no bearer token to a document.
 const PERSONAS = {
-  alice: { tenant: 't1', role: 'member', headers: { authorization: 'Bearer alice-token-93ab' } },
-  bob: { tenant: 't2', role: 'member', headers: { authorization: 'Bearer bob-token-93ab' } },
+  alice: { tenant: 't1', role: 'member', cookies: { sid: 'alice-token-93ab' } },
+  bob: { tenant: 't2', role: 'member', cookies: { sid: 'bob-token-93ab' } },
 } as const
 type User = keyof typeof PERSONAS
 
@@ -132,7 +133,7 @@ async function startApp(t: TestContext, clean: boolean): Promise<string> {
         .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
         .end(`<!doctype html><main>${body}</main>`)
     const user = (Object.keys(PERSONAS) as User[]).find(
-      u => PERSONAS[u].headers.authorization === req.headers.authorization,
+      u => req.headers.cookie === `sid=${PERSONAS[u].cookies.sid}`,
     )
     if (user === undefined) return json(401, { error: 'unauthorized' })
     const body: Record<string, string> = raw === '' ? {} : JSON.parse(raw)

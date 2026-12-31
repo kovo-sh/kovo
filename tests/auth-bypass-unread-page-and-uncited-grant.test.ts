@@ -34,6 +34,7 @@ function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}): stri
     keptRequests: new Map(),
     universes: new Map(),
     canaries: [],
+    mintedReach: [],
     controls: ['ctl'],
     probes: ['prb'],
     ledger: hops.map((hop, i) => ({

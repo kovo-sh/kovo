@@ -70,6 +70,8 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
+import { kernelLaneOf } from './kernel-lane.mts'
+import { literalLeaseFiles } from './kovo-dispatch-kernel-launch.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
 import { refusedHeadVerdict } from './pre-enqueue-deferral.mts'
@@ -773,6 +775,8 @@ function prepareJob(
   const promptFile = resolve(dir, `${fileStem}.md`)
   const generated = writeOrphanBrief(promptFile, brief, ticket.stream)
   const manifestFile = resolve(dir, `${fileStem}.dag.json`)
+  // A kernel job's repair keeps its flag even when the branch touches no kernel file yet: its lease still names one.
+  kernel ||= lease !== null && kernelLaneOf(repo, literalLeaseFiles(lease.globs)).length > 0
   const manifest = orphanDispatchManifest({
     stream: ticket.stream,
     promptFile,

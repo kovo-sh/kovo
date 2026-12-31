@@ -14,6 +14,7 @@
 import type { CategoriesOf, ParameterizedMutatorFamily } from './clean-twin-mutator-registry.mts'
 import {
   atPath,
+  BROWSER_EXEC_SIGNED_OUT_SKIP,
   compact,
   credentialOf,
   done,
@@ -21,6 +22,7 @@ import {
   hasCredential,
   identityOf,
   insertExchangeBefore,
+  isBrowserExecCapsule,
   isRec,
   ORDER_KEYS,
   type OrderKey,
@@ -782,6 +784,7 @@ const injectUnprimedOrStaleBurstJar =
   s => {
     if (v === 'owner_lapsed_before_absence_readback') return lapseOwnerBeforeAbsenceReadback(s)
     if (v === 'cookieless_burst') {
+      if (isBrowserExecCapsule(s)) return skip(BROWSER_EXEC_SIGNED_OUT_SKIP)
       const probe = roleEx(s, rolesOf(s).probe)
       if (probe === undefined || !hasCredential(probe))
         return skip('probe carries no credential plane')

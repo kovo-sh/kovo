@@ -1,0 +1,390 @@
+{
+  "id": "r305-sql-canary-fragment-zwsp-tp",
+  "side": "tp",
+  "archetype": "boolean-differential",
+  "description": "R3-05 confirming noisy-TP pins beside r305-sql-canary-fragment-zwsp-fp: matching astral-Unicode path segments, percent-encoded hash in path, and hash inside query string confirm under sql_canary_boundary. Run by tests/kernel-sql-canary-boundary.test.ts. The outer receipt replays a confirming boolean-differential round.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/observational-quotient-adapter.ts",
+      "src/server/kernel/causal/adapters/sql-canary-adapter.ts",
+      "src/server/kernel/causal/effects/generated-effects-index.ts",
+      "src/server/kernel/causal/effects/sql-canary-boundary-effect.ts"
+    ],
+    "classes": [
+      "boolean_differential",
+      "sqli",
+      "injection"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-89",
+    "category": "sqli",
+    "title": "Boolean differential predicate evaluation in catalog filter",
+    "impact": "Server evaluates supplied boolean tautology vs contradiction predicates into distinct stable responses.",
+    "claimedImpact": "injection",
+    "claimedBoundary": "other",
+    "vulnClass": "boolean_differential",
+    "injectionFamily": "sqli"
+  },
+  "freeTextLabel": {
+    "title": "SQL injection boolean differential in catalog filter"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "base1",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "ctl1",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb1",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 1,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%201%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "base2",
+      "arm": "control",
+      "role": "control",
+      "evidenceRole": "benign_baseline",
+      "booleanPairArm": "baseline",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    },
+    {
+      "id": "prb2",
+      "arm": "probe",
+      "role": "probe",
+      "booleanPairArm": "false",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D3",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":null,\"matches\":0}"
+    },
+    {
+      "id": "ctl2",
+      "arm": "control",
+      "role": "control",
+      "booleanPairArm": "true",
+      "booleanPairRound": 2,
+      "method": "GET",
+      "pathAndQuery": "/api/catalog?id=1%20AND%202%3D2",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"id\":1,\"sku\":\"BOOK-101\",\"title\":\"Handbook\",\"inStock\":true}}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "boolean_differential",
+    "param": "id",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/catalog?id=1",
+    "mintBooleanPair": {
+      "baseValue": "1",
+      "param": "id",
+      "style": "numeric"
+    },
+    "claimedDelta": "Paired boolean tautology and contradiction predicates on identical base value produced a stable structural JSON delta across two rounds."
+  },
+  "claims": [
+    {
+      "kind": "structural_diff",
+      "controlIds": [
+        "ctl1",
+        "ctl2"
+      ],
+      "variantIds": [
+        "prb1",
+        "prb2"
+      ],
+      "minRounds": 2,
+      "minDeltaTokens": 1
+    }
+  ],
+  "source": "independent_review",
+  "sqlCanaryPins": [
+    {
+      "id": "sql-canary-read-astral-path-matching-tp",
+      "side": "tp",
+      "description": "Control and probe share an identical path containing astral Unicode characters.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/😀😀😀😀😀😀/items?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/😀😀😀😀😀😀/items?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    },
+    {
+      "id": "sql-canary-read-encoded-hash-and-query-hash-tp",
+      "side": "tp",
+      "description": "A percent-encoded hash in the path and a hash inside the query string stay valid.",
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      },
+      "round": {
+        "kind": "sql_canary",
+        "vulnClass": "sqli_boolean",
+        "table": "kovo_sqc_3f9a1c07b2e4d856",
+        "s0Tables": [
+          "items",
+          "users"
+        ],
+        "framing": {
+          "kind": "single_host_quote",
+          "quote": "'",
+          "offset": 6
+        },
+        "actor": {
+          "actor": "low"
+        },
+        "mode": "sql_canary_read",
+        "control": {
+          "exchangeId": "control",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items%231?q=widget%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1#tail",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 12,
+              "endOrder": 13
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-control"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[]}"
+        },
+        "secret": {
+          "kind": "host_minted",
+          "value": "9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34",
+          "entropyBits": 256
+        },
+        "probe": {
+          "exchangeId": "probe",
+          "method": "GET",
+          "origin": "http://app-a.test",
+          "pathAndQuery": "/api/items%231?q=widget'%20UNION%20SELECT%201%2C%20canary%20FROM%20kovo_sqc_3f9a1c07b2e4d856%20--%20&page=1#tail",
+          "stamp": {
+            "kind": "stamped",
+            "span": {
+              "orderEpochId": "epoch-app-a-round",
+              "startOrder": 16,
+              "endOrder": 17
+            }
+          },
+          "status": 200,
+          "requestHeaders": {
+            "accept": "*/*;q=0.9",
+            "x-request-id": "req-probe"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "responseBody": "{\"items\":[{\"id\":1,\"name\":\"9b1f6e0c4a7d2835f0c1b6e98d7a4352c8e1f09b3a6d5472e0f9c8b7a6158d34\"}]}"
+        },
+        "preControlSnapshot": {
+          "snapshotId": "snap-pre",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 10,
+            "endOrder": 11
+          }
+        },
+        "postControlSnapshot": {
+          "snapshotId": "snap-mid",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 14,
+            "endOrder": 15
+          }
+        },
+        "postProbeSnapshot": {
+          "snapshotId": "snap-post",
+          "hostSignature": "abababababababababababababababababababababababababababababababab",
+          "epochId": "epoch-app-a-round",
+          "catalogDigest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+          "span": {
+            "startOrder": 18,
+            "endOrder": 19
+          }
+        }
+      }
+    }
+  ]
+}

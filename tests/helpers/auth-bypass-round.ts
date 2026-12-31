@@ -38,6 +38,7 @@ export function judge(hops: readonly Hop[], scope: Partial<AuthBypassRound> = {}
       keptRequests: new Map(),
       universes: new Map(),
       canaries: [],
+      mintedReach: [],
     },
     ...{ controls: ['ctl'], probes: ['prb'], ledger: hops.map(seat) },
     ...scope,

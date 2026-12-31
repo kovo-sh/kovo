@@ -4,6 +4,7 @@
 import { hasToken, json } from './calls.mjs'
 import { createPageChannel } from './page-channel.mjs'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
+import { Refusal, REQUEST_END } from './refusals.mjs'
 import { checkDatabase, LOOK_MS } from './streams.mjs'
 import { authorizationsOf } from './who.mjs'
 
@@ -22,12 +23,15 @@ const authorizationIn = blocks =>
 
 /** The messages of a request, or null: it is not whole. @param {URLSearchParams} form */
 function messagesIn(form) {
-  const [first, count] = ['ofs', 'count'].map(name => (/^\d+$/.test(form.get(name) ?? '') ? Number(form.get(name)) : NaN))
-  if (Number.isNaN(first) || Number.isNaN(count)) return null
+  /** The first of each name, as `form.get` has it, which walks the whole form for each. @type {Map<string, string>} */
+  const fields = new Map()
+  for (const [name, value] of form) if (!fields.has(name)) fields.set(name, value)
+  const [first, count] = ['ofs', 'count'].map(name => (/^\d+$/.test(fields.get(name) ?? '') ? Number(fields.get(name)) : NaN))
+  if (Number.isNaN(first) || Number.isNaN(count) || count > fields.size) return null
   const texts = []
   for (let i = 0; i < count; i++) {
-    const text = form.get(`req${i}___data__`)
-    if (text === null) return null
+    const text = fields.get(`req${i}___data__`)
+    if (text === undefined) return null
     texts.push(text)
   }
   return { first, texts }
@@ -81,7 +85,15 @@ export function createChannels({ now, project, streams }) {
     const mayOpen = sid === null && req.method === 'POST'
     // Whoever names a channel that is not there costs no memory: Node throws away what of a message nobody read.
     const isRead = req.method === 'POST' && (mayOpen || pageNow() !== undefined)
-    const form = new URLSearchParams(isRead ? (await readMessageBody(req)).toString('utf8') : '')
+    let body = ''
+    try {
+      if (isRead) body = (await readMessageBody(req, REQUEST_END)).toString('utf8')
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error
+      say(error.status, error.message)
+      return true
+    }
+    const form = new URLSearchParams(body)
     // Not before the message is here: the channel may have ended meanwhile, and then nothing of it is taken.
     const page = pageNow()
     if (mayOpen) {

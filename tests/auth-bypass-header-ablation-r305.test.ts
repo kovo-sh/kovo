@@ -71,7 +71,7 @@ function settle(run: Run) {
   ]
   const isPrior = run.witnessIn === 'prior'
   return settleAuthBypassLedger({
-    ...{ targetOrigin: ORIGIN, canaries: [], universes: new Map() },
+    ...{ targetOrigin: ORIGIN, canaries: [], mintedReach: [], universes: new Map() },
     ledger: (isPrior ? round : [...round, witness]).sort(bySeq),
     priorRun: isPrior ? [witness] : [],
     keptAnswers: new Map(isPrior ? [['witness', PLANS]] : []),
@@ -184,6 +184,7 @@ test('FP: a bare denial outside the round (e.g. on another state universe) never
   const v = settleAuthBypassLedger({
     targetOrigin: ORIGIN,
     canaries: [],
+    mintedReach: [],
     ledger: [
       make('seed', 1, 1, 2, {
         ...OWNER,

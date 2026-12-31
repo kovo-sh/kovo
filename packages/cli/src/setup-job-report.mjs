@@ -445,7 +445,6 @@ export function labData(result) {
           projectId: result.projectId,
           hostPorts: result.hostPorts,
           externalServices: result.externalServices,
-          warnings: result.warnings,
           blockedHosts: result.blockedHosts,
           blockedSummary: blockedHostsSummary(result.blockedHosts, { kind: 'ready' }),
           baseImageRegistries: result.baseImageRegistries,

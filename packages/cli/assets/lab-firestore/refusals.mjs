@@ -72,6 +72,16 @@ export const badRequest = () => invalid('Request contains an invalid argument.')
 /** Kovo's words, never Google's: the real service has this and the lab does not. @param {string} what */
 export const notInLab = what => new Refusal(501, 'UNIMPLEMENTED', `${what} is not supported in a Kovo lab.`)
 
+/**
+ * The largest request that Google takes, and no limit of Kovo's: "Maximum API request size: 18 MiB", under "Writes and transactions" of
+ * https://firebase.google.com/docs/firestore/quotas (as of 2026-12-18).
+ */
+export const REQUEST_BYTES = 18 * 1024 * 1024
+/** Not recorded: the words that apps report from the real service. */
+export const tooLarge = () => invalid(`Request payload size exceeds the limit: ${REQUEST_BYTES} bytes.`)
+/** Where the body of a plain call, or of a request of a channel, ends. */
+export const REQUEST_END = Object.freeze({ most: REQUEST_BYTES, onMore: tooLarge })
+
 /** @param {string} name */
 export const noDocument = name => new Refusal(404, 'NOT_FOUND', `Document "${name}" not found.`)
 /** @param {string} name */

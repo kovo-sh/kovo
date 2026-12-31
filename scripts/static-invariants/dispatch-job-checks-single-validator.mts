@@ -1,6 +1,6 @@
 /**
  * One job validator for a launch and `--append`: the per-job dispatch checks (agent-docs leases, the repeat-patch
- * tripwire, the Design-Jam sign-off origin) are called ONLY inside `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
+ * tripwire, the kernel lease flags, the Design-Jam sign-off origin) are called ONLY inside `scripts/lib/kovo-dispatch-job-validate.mts` (`validateDispatchJobs`), which kovo-dispatch.mjs (launch) and
  * planAppend (appender + runner pickup) both run. A direct call anywhere else under `scripts/` is a per-path copy that
  * lets the two paths drift again (three QA cycles shipped a check that ran at launch but not on `--append`).
  */
@@ -13,6 +13,7 @@ const CHECKS: ReadonlySet<string> = new Set([
   'assertJamSignoffOrigin',
   'admitAppendSignoffOrigin',
   'assertRepeatPatchTripwire',
+  'assertKernelLeaseFlags',
 ])
 const SOURCE = /\.(?:mts|mjs|ts|js)$/
 

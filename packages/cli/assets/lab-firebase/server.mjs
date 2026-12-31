@@ -242,7 +242,9 @@ export async function startLabFirebase({ settings, now = Date.now, log = console
     const name = String(req.headers.host).toLowerCase().replace(/:\d+$/, '')
     const target = `https://${name}${req.url}`
     const url = URL.canParse(target) ? new URL(target) : null
-    const raw = await readMessageBody(req)
+    // Without an end, as Google publishes no size for these calls: https://firebase.google.com/docs/auth/limits and
+    // https://cloud.google.com/identity-platform/quotas name none.
+    const raw = await readMessageBody(req, null)
     const body = raw.toString('utf8')
     const isPreflight = req.method === 'OPTIONS'
     const method = String(isPreflight ? req.headers['access-control-request-method'] : req.method)

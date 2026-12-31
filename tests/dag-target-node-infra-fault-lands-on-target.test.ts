@@ -1,6 +1,7 @@
 /**
  * --dag: the infra-fault retry of a `--target-branch` node lands through its resumed job-done chain (which fast-merges
- * onto the target), never through `remerge`, which lands on main. A main node keeps the `remerge` landing.
+ * onto the target), never through `remerge`, which lands on main. A held node takes the same chain and lands nowhere; a
+ * main node keeps the `remerge` landing.
  * A node-owned `promoteMain` target is promoted after a green resume, and the resumed chain's failure is the node's.
  */
 import assert from 'node:assert/strict'
@@ -29,6 +30,8 @@ interface Chain {
   readonly resumed?: { exit: number; detail: string | null }
   /** The node owns its target with promoteMain; the value is the exit of a promotion that really runs. */
   readonly promoteExit?: number
+  /** `--hold`: the plan's job has no merge command. */
+  readonly held?: boolean
 }
 
 async function runDagChain(name: string, targetBranch: Rec | null, armed: boolean, c: Chain = {}) {
@@ -44,7 +47,8 @@ async function runDagChain(name: string, targetBranch: Rec | null, armed: boolea
     { baseDir: f.root, normalizeJob: cli.normalizeJob },
   )
   const resumeJobDone = async () => (calls.push('resume'), c.resumed ?? GREEN)
-  const cliOpts = { autoMerge: true, targetBranch: null, promoteMain: false }
+  const cliOpts = { autoMerge: !c.held, targetBranch: null, promoteMain: false }
+  const autoMerge = c.held || targetBranch ? null : { cmd: 'merge' }
   const exit = await dag.runDagDispatch(
     { dag: nodes, jobs: nodes.map((x: Rec) => x.job), ...cliOpts },
     {
@@ -52,7 +56,7 @@ async function runDagChain(name: string, targetBranch: Rec | null, armed: boolea
         repoRoot: f.repo,
         baseSha: f.base,
         targetBranch,
-        jobs: [{ branch: `agents/${o.jobs[0].stream}` }],
+        jobs: [{ branch: `agents/${o.jobs[0].stream}`, autoMerge }],
       }),
       executePlan: async (_p: Rec, o: Rec) => {
         const { stream } = o.jobs[0]
@@ -84,13 +88,18 @@ async function runDagChain(name: string, targetBranch: Rec | null, armed: boolea
   )
   return { calls, exit, summary: log.join('') }
 }
-const runChain = async (name: string, target: Rec | null, armed: boolean) =>
-  (await runDagChain(name, target, armed)).calls
+const runChain = async (name: string, target: Rec | null, armed: boolean, held = false) =>
+  (await runDagChain(name, target, armed, { held })).calls
 
 test('a target node resumes job-done; unarmed it fails closed; a main node re-merges', async () => {
   assert.deepEqual(await runChain('target', target, true), ['resume', 'down'])
   assert.deepEqual(await runChain('unarmed', target, false), [])
   assert.deepEqual(await runChain('main', null, true), ['remerge-main', 'down'])
+})
+
+test('a held node resumes job-done and never re-merges; unarmed it fails closed', async () => {
+  assert.deepEqual(await runChain('held', null, true, true), ['resume', 'down'])
+  assert.deepEqual(await runChain('held-unarmed', null, false, true), [])
 })
 
 const target = { ref: 'agents/c-int', intMerge: true }

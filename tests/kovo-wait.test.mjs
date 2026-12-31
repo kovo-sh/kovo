@@ -3,7 +3,15 @@
 // or `kovo scan` gives. The setup harness with temp homes and the real sign-in code; no network but this computer's loopback.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { get } from 'node:http'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -1320,14 +1328,52 @@ test('a scan that was cut off: a failed export, an error of the server and a wai
   assert.match(again.data.message, new RegExp(`^Run ${RUN} passed`))
 })
 
+test('a scan that ended before this Kovo was installed is no news, and an answer that repeats an old end writes no file', async t => {
+  const h = harness(t)
+  stateAt(h, null)
+  const labs = join(h.home, 'labs')
+  mkdirSync(labs, { recursive: true })
+  const lab = JSON.stringify({ projectId: PROJECT, origin: 'http://web:3000' })
+  writeFileSync(join(labs, `${labProjectName(h.repo)}.json`), lab)
+  const sarif = join(h.repo, 'out.sarif')
+  const report = join(h.repo, '.kovo', 'runs', RUN, 'report.md')
+  cutOff(h, { sarif })
+  const endedAt = createdAt => ({
+    ...runOf('complete'),
+    reports: [{ id: PROJECT, version: 1, createdAt }],
+  })
+  const world = server({ [RUN]: endedAt(Date.parse('2001-01-01T10:00:00.000Z')) })
+  const at = online(world)
+  assert.match((await wait(h, undefined, at)).data.message, NOTHING)
+  // Asked for by its id it is answered, and says how to get the report.
+  const old = await wait(h, undefined, { ...at, args: [RUN, '--json'] })
+  assert.match(old.data.message, new RegExp(`^Run ${RUN} passed`))
+  assert.equal(old.data.export.kind, 'skipped')
+  assert.ok(old.data.export.reason.includes(`kovo runs export ${RUN}`), old.data.export.reason)
+  assert.deepEqual(old.data.reports, {})
+  assert.deepEqual([existsSync(sarif), existsSync(report)], [false, false])
+
+  // One that ended since is news, with its files. They are the user's from then on.
+  forgetTold(h.home, `scan:${RUN}`)
+  world.runs[RUN] = endedAt(Date.now())
+  const first = await wait(h, undefined, at)
+  assert.deepEqual([first.data.export.report, first.data.reports], [report, { sarif }])
+  for (const file of [sarif, report]) writeFileSync(file, 'changed by the user')
+  const again = await wait(h, undefined, { ...at, args: [RUN, '--json'] })
+  assert.deepEqual([again.data.export, again.data.reports], [first.data.export, { sarif }])
+  for (const file of [sarif, report])
+    assert.equal(readFileSync(file, 'utf8'), 'changed by the user')
+})
+
 test('a scan whose project is gone is told once, and one that ran on after `--no-wait` too', async t => {
-  for (const args of [['--json'], [RUN, '--json']]) {
+  // In the terminal the error itself is the answer.
+  for (const args of [['--json'], [RUN, '--json'], [RUN]]) {
     const h = harness(t)
     stateAt(h, null)
     cutOff(h)
     const at = online(server({}))
     const gone = await h.cli(['wait', ...args], at)
-    assert.match(gone.data.message, /Run not found\./)
+    assert.match(gone.data?.message ?? gone.stderr, /Run not found\./)
     assert.match((await wait(h, undefined, at)).data.message, NOTHING)
   }
 

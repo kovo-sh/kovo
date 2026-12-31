@@ -228,6 +228,11 @@ The app gets `AWS_ENDPOINT_URL_DYNAMODB=http://db:8000`, `AWS_REGION=us-east-1`,
 
 ## Firestore emulator
 
+**Kovo runs Firestore itself: turn it on as "Firestore" in `kovo guide firebase` says, and write no service for it.** Its server asks who
+is calling, as production does. The rest of this section is only for an app that needs something from the list there of what Kovo's
+Firestore does not have, and so an emulator of its own. With `FIRESTORE_EMULATOR_HOST` the app's server asks without a token, and an
+emulator without the app's rules lets everybody in.
+
 ```yaml
 services:
   db:

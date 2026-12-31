@@ -172,6 +172,8 @@ export function verifyAuthBypassReceipt<E extends ReceiptEntry>(
           // A receipt entry records no state universe, so every write of the transcript counts.
           universes: new Map(),
           canaries: [],
+          // Nor does it record the host's word that a minted token is new, so a transcript alone never re-proves that reach.
+          mintedReach: [],
         })
       : UNSEALED_RUN
   const rule = 'auth_bypass'

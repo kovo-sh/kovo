@@ -99,6 +99,7 @@ export function dispatchArgs(root: string, env: Record<string, string>, jobs: nu
   const repo = join(root, 'repo')
   mkdirSync(join(repo, 'scripts'), { recursive: true })
   writeFileSync(join(repo, 'scripts', 'kovo-dispatch.mjs'), '// fixture\n')
+  writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), '{"files":["src/kernel.ts"]}\n')
   const init = 'git init -q -b main && git add -A && git commit -q -m init'
   const made = spawnSync('sh', ['-c', init], { cwd: repo, env, encoding: 'utf8' })
   if (made.status !== 0) throw new Error(`fixture repo: ${made.stderr}`)

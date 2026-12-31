@@ -2,8 +2,8 @@
  * Which selected tests of a merge gate have nothing to do with the kernel files its diff touches, so that a tests-only
  * machine may run them (tests-only-gate.mts). Kernel tests stay on Linux: a test counts as clear only when the gate's own
  * test selection (`computeImpactedTests`) knows its dependencies and finds none of the touched files among them, through
- * any number of helpers, programs it starts included. A test with an unknown dependency, and one outside the selection's
- * inventory, is not clear.
+ * any number of helpers, programs it starts included. A test with an unknown dependency, a guard whose reach over the
+ * repository nothing bounds, and a test outside the selection's inventory are not clear.
  *
  * Asked where the gate's plan is made: that checkout has the merged tree and a parser, and its import graph is cached.
  */
@@ -45,15 +45,20 @@ export async function kernelClearOf(
   try {
     const touched = await kernelFilesOf(root, base, 'HEAD')
     if (touched.length === 0) return { kind: 'none' }
-    const { computeImpactedTests, listFastTests } = await import('./test-impact.ts')
+    const { computeImpactedTests, importGraphSession, listFastTests } =
+      await import('./test-impact.ts')
+    const graphs = importGraphSession()
     const impact = computeImpactedTests(root, touched, {
       maxClosureRatio: 1,
       kernelScope: 'pre-enqueue-closure',
       env: {}, // a gate forced to run every test still knows what each of them reaches
+      graphs,
     })
     if (impact.mode === 'full') return { kind: 'unread', reason: impact.reason }
     const known = new Set(listFastTests(root).universe)
-    for (const f of [...impact.closureTests, ...impact.opaqueTests]) known.delete(f)
+    const { unboundedReach } = graphs.guards(root)
+    for (const f of [...impact.closureTests, ...impact.opaqueTests, ...unboundedReach])
+      known.delete(f)
     return { kind: 'read', files: tests.filter(f => known.has(f)) }
   } catch (err) {
     return { kind: 'unread', reason: String((err as Error)?.message ?? err).split('\n')[0] ?? '' }

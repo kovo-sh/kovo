@@ -186,15 +186,16 @@ describe('scoped-browser unauthenticated persona reaches the broker as no person
     assert.deepEqual([trace.visit, trace.broker, trace.routes], [['-'], ['-', '-'], OK_ROUTES])
   })
 
-  test('a configured persona still rides every same-origin request to the broker', async t => {
+  test('a configured persona speaks for the document and the page fetch; its bearer token rides the fetch alone', async t => {
     const { trace, app, runtime } = await harness(t)
     await runtime.visitPage('owner', `${app}/home`, {
       requestGuard: UNGUARDED_REQUESTS,
       signal: undefined,
     })
+    // A browser attaches no `Authorization` to a document it loads: only the page's own fetch carries the token.
     assert.deepEqual(
       [trace.visit, trace.broker, trace.routes],
-      [['owner'], ['owner', 'owner'], OK_ROUTES],
+      [['owner'], ['-', 'owner'], OK_ROUTES],
     )
   })
 

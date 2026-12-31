@@ -1,11 +1,12 @@
 // What `kovo scan` was asked, one file per run in `<kovoHome>/scans`. A coding agent's tool can cut the command off while the run goes on
 // in Kovo's server, so `kovo wait` reads here how to give the answer that the scan would have given. It holds no secret.
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { runMark, runTurn } from './run-hold.mjs'
 import { lockHolder, lockRecord } from './setup-lock.mjs'
-import { toldMark } from './told.mjs'
+import { isTold, toldMark } from './told.mjs'
+import { INSTALL_DIR } from './version.mjs'
 
 /**
  * @typedef {{ failOn: string, projectId: string | null, budget: { kind: 'preset' | 'custom', preset: string | null, usd: number },
@@ -58,6 +59,25 @@ const GONE = 'gone'
 
 /** The server knows that run no more. @param {string} runId @returns {import('./told.mjs').End} */
 export const goneScan = runId => ({ thing: scanThing(runId), mark: GONE })
+
+/**
+ * The server went away while that run was at work. How the run ends is still to be told.
+ * @param {string} runId @returns {import('./told.mjs').End}
+ */
+export const lostScan = runId => ({ thing: scanThing(runId), mark: 'server_gone' })
+
+/** When this Kovo was installed: an installer writes every file anew, but may keep the time of the release as their `mtime`. */
+const installedAt = () => statSync(join(INSTALL_DIR, 'package.json')).ctimeMs
+
+/**
+ * Whether the end of a run that is over is no news: an answer has told it, or it is older than this Kovo, and then nobody recorded
+ * whether one has. The server gives no time of an end, but it writes the last report there. A run without one counts as news.
+ * @param {string} home @param {string} runId @param {any} data its `runData`
+ */
+export function isOldEnd(home, runId, data) {
+  const reportedAt = data.reports?.[0]?.createdAt
+  return isTold(home, scanEnd(runId, data)) || (Number.isFinite(reportedAt) && reportedAt < installedAt())
+}
 
 /**
  * The runs that a `kovo scan` of this computer made at the server at `url`, without those whose last end has been told, and those whose

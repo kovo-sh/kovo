@@ -9,7 +9,7 @@ import { listWorkspace, RpcError } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, isServerGone, lookAtRun, RUN_LOOK_MS, serverGoneText } from './runs.mjs'
 import { runLine } from './scan-overview.mjs'
-import { goneScan, isScanAtWork, readScan, scanEnd, untoldScans } from './scan-record.mjs'
+import { goneScan, isOldEnd, isScanAtWork, lostScan, readScan, scanEnd, untoldScans } from './scan-record.mjs'
 import { appRepo, labJobName, RUNTIME_JOB, START_JOB } from './setup-job-poll.mjs'
 import { jobAim, jobTurn } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
@@ -150,6 +150,8 @@ function scanSource(ctx, flags, home) {
   const idOf = runId => `scan:${runId}`
   /** @type {(Going | Over | Unknown)[]} */
   let latest = []
+  /** Runs whose end is no news: one look at each is enough. @type {Set<string>} */
+  const old = new Set()
 
   /** An error for an answer: once is no reason to give up. @param {string} id @param {string} said @returns {Unknown} */
   const unknown = (id, said) => ({
@@ -184,6 +186,10 @@ function scanSource(ctx, flags, home) {
       case 'needs_user':
         return [ends(`Run ${runId} waits for the user.`)]
       case 'over':
+        if (!seen.has(id) && isOldEnd(home, runId, runData)) {
+          old.add(runId)
+          return []
+        }
         return [ends(`Run ${runId} is over.`)]
       default:
         return assertNever(turn, 'turn with a run')
@@ -202,7 +208,7 @@ function scanSource(ctx, flags, home) {
       if (!(error instanceof CliError) || error instanceof RpcError) throw error
       unlisted.push(unknown('scans', `Kovo could not see whether a scan runs: ${error.message}`))
     }
-    const all = [...new Set([...mine, ...open, ...untoldScans(home, conn.url)])]
+    const all = [...new Set([...mine, ...open, ...untoldScans(home, conn.url).filter(runId => !old.has(runId))])]
     return [...unlisted, ...(await Promise.all(all.map(runId => lookAt(conn, runId, seen)))).flat()]
   }
 
@@ -217,12 +223,14 @@ function scanSource(ctx, flags, home) {
         latest = await lookAtAll(conn, mine, seen)
       } catch (error) {
         if (!(error instanceof RpcError)) throw error
-        const isGone = isServerGone(error)
-        if (mine.length > 0 && !isGone) throw error
-        // That Kovo is off, the answer says itself.
-        const about = isGone ? mine.map(runId => [idOf(runId), serverGoneText(runId, error)])
-          : [['scans', `Kovo could not see whether a scan runs: ${error.message}`]]
-        latest = about.map(([id, said]) => ({ kind: 'unknown', id, said, looksAgain: false }))
+        if (isServerGone(error)) {
+          // Nobody brings news of these any more. That Kovo is off, the answer says itself.
+          latest = mine.map(runId => over(idOf(runId), lostScan(runId), serverGoneText(runId, error), { failed: true, isFault: true }))
+          return latest
+        }
+        if (mine.length > 0) throw error
+        const said = `Kovo could not see whether a scan runs: ${error.message}`
+        latest = [{ kind: 'unknown', id: 'scans', said, looksAgain: false }]
       }
       return latest
     },
