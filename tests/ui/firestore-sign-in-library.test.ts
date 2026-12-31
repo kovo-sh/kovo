@@ -5,7 +5,8 @@
  * test moves. In every version Ada signs in, twice: on a page that then closes and keeps its documents in the browser, and on
  * one that stays open, hears of somebody else's change, and goes on after its token ran out. She also signs in to an app that needs
  * the profile before it asks its own server for a session, however long the profile takes. And to two apps that write her own record
- * during the sign-in and wait for it, five times each. What a page may not do there:
+ * during the sign-in and wait for it, five times each. And, with Google's own emulator behind the server, to one that deletes a field of
+ * her record (`deleteField()`). What a page may not do there:
  * `tests/firestore-sign-in-rules.test.ts` and `tests/ui/firestore-sign-in-pages.test.ts`.
  *
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`: the library comes from a small image with pinned npm packages.
@@ -14,6 +15,7 @@ import assert from 'node:assert/strict'
 import { before, test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
 import { firebaseLibraries, type FirebaseLibraries } from '../helpers/firebase-libraries.ts'
+import { startRealEmulator } from '../helpers/real-firestore-emulator.ts'
 import {
   ADA,
   kovoProject,
@@ -60,6 +62,7 @@ const loaded = (version: Version, store: Store, code: string): string =>
       const watch = (path, then, failed) => db.doc(path).onSnapshot(got => then(got.data()), failed)
       const read = path => db.doc(path).get().then(got => got.data())
       const now = () => firebase.firestore.FieldValue.serverTimestamp()
+      const gone = () => firebase.firestore.FieldValue.delete()
       const write = (path, data, how = {}) => db.doc(path).set(data, how)
       ${code}</script>`
     : `<script type="importmap">
@@ -67,7 +70,7 @@ const loaded = (version: Version, store: Store, code: string): string =>
       <script type="module">
       import { initializeApp } from '/lib/app.js'
       import { getAuth, onAuthStateChanged, signInWithEmailAndPassword } from '/lib/auth.js'
-      import { doc, enableIndexedDbPersistence, getDoc, getFirestore, initializeFirestore, onSnapshot, serverTimestamp, setDoc }
+      import { deleteField, doc, enableIndexedDbPersistence, getDoc, getFirestore, initializeFirestore, onSnapshot, serverTimestamp, setDoc }
         from '/lib/firestore.js'
       ${version === '9.9.0' ? '' : "import { persistentLocalCache } from '/lib/firestore.js'"}
       const app = initializeApp(${CONFIG})
@@ -78,6 +81,7 @@ const loaded = (version: Version, store: Store, code: string): string =>
       const watch = (path, then, failed) => onSnapshot(doc(db, path), got => then(got.data()), failed)
       const read = path => getDoc(doc(db, path)).then(got => got.data())
       const now = () => serverTimestamp()
+      const gone = () => deleteField()
       const write = (path, data, how = {}) => setDoc(doc(db, path), data, how)
       ${code}</script>`
 /**
@@ -138,6 +142,13 @@ const MAKES_IT_ONCE = recordFirst(
     if (!found) await write(record, { t: email, seenAt: now() })`,
 )
 
+const DELETES_A_FIELD = recordFirst(
+  `await write(record, { t: email, old: 'was there' })
+    const before = Object.keys(await read(record)).sort().join()
+    await write(record, { old: gone() }, { merge: true })
+    await tell('had ' + before + ', has ' + Object.keys(await read(record)).sort().join())`,
+)
+
 function appWith(library: FirebaseLibraries<Version>, version: Version): AppRoutes {
   const script = (body: string) => () => ({ headers: { 'content-type': 'text/javascript' }, body })
   const page =
@@ -152,6 +163,7 @@ function appWith(library: FirebaseLibraries<Version>, version: Version): AppRout
     'GET /profile-first': page('memory', PROFILE_FIRST),
     'GET /writes-each-time': page('memory', WRITES_EACH_TIME),
     'GET /makes-it-once': page('memory', MAKES_IT_ONCE),
+    'GET /deletes-a-field': page('memory', DELETES_A_FIELD),
     'POST /session': () => ({ headers: { 'set-cookie': 'sid=session-of-ada; Path=/; HttpOnly' } }),
   }
 }
@@ -280,3 +292,29 @@ test('Ada signs in to an app that writes her own record', { skip: SKIP }, async 
       t.diagnostic(`2 s for the change: ${await signsIn('writes-each-time', 'slow')} ms`)
     })
 })
+
+test(
+  "Ada signs in at Google's own emulator to an app that deletes a field of her record",
+  { skip: SKIP },
+  async t => {
+    const versions = ['13.5.1', '8.10.1'] as const
+    const [library, behind] = await Promise.all([
+      firebaseLibraries(t, VERSIONS),
+      startRealEmulator(t),
+    ])
+    const lab = await startFirebaseLab(t, 'firestore', behind)
+    for (const version of versions)
+      await t.test(`firebase ${version}`, async t => {
+        const app = await startApp(t, appWith(library, version))
+        const kovo = kovoProject(t, lab, app, TIME_LIMIT_MS)
+        const from = Date.now()
+        const { heldBack } = await kovo.signIn(`deletes-${version}`, ADA, '/deletes-a-field')
+        t.diagnostic(`signed in: ${Date.now() - from} ms`)
+        assert.deepEqual([heldBack, app.seen], [[], ['had old,t, has t']])
+        assert.deepEqual(await lab.firestore.fieldsAt('kc_signed/ada'), {
+          t: { stringValue: ADA.email },
+        })
+      })
+    assert.deepEqual(lab.firestore.emulator.received(), [], 'the stand-in was not asked')
+  },
+)

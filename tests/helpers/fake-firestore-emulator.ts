@@ -82,7 +82,13 @@ export async function startFakeEmulator(t: TestContext) {
           invalid(`The value of property "${tooLong[0]}" is longer than 1048487 bytes.`),
         )
       const old = documents.get(name)
-      const kept = one.updateMask ? old?.fields : {}
+      // A field that the mask names and the document lacks is taken away.
+      const masked: readonly string[] | undefined = one.updateMask?.fieldPaths
+      const kept = Object.fromEntries(
+        Object.entries(masked ? (old?.fields ?? {}) : {}).filter(
+          ([field]) => !masked?.includes(field),
+        ),
+      )
       const createTime = old?.createTime ?? time()
       documents.set(name, {
         name,
@@ -160,8 +166,11 @@ export async function startFakeEmulator(t: TestContext) {
       write(uid, { delete: name })
       return { status: 200, body: {} }
     }
-    if (method === 'PATCH')
-      write(uid, { update: { name, fields: body.fields }, updateMask: path.includes('updateMask') })
+    if (method === 'PATCH') {
+      const fieldPaths = new URLSearchParams(path.split('?')[1]).getAll('updateMask.fieldPaths')
+      const updateMask = fieldPaths.length > 0 ? { fieldPaths } : undefined
+      write(uid, { update: { name, fields: body.fields }, updateMask })
+    }
     mayUse(uid, name)
     const document = documents.get(name)
     return document === undefined

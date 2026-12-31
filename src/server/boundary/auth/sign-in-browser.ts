@@ -38,8 +38,8 @@ export interface SignInBrowser extends AuthBrowserSession {
   /** The lab origin whose page asked for `crypto.subtle` and got none, or null. */
   readonly subtleAskedAt: () => string | null
   /**
-   * The sign-in completed: from here on the page changes nothing. First each change it made at the lab's Firestore gets its answer, for
-   * at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
+   * The sign-in completed: from here on the page changes nothing new. Each change that it had made at the lab's Firestore by now gets
+   * its answer, for at most `timeoutMs`: one may be made late, and a scan would then meet it. Throws when one got none.
    */
   readonly endSignIn: (timeoutMs: number) => Promise<void>
   /** The first error that the page threw and nobody caught, as the page wrote it, or null. */

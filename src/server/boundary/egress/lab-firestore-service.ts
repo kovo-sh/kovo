@@ -11,7 +11,7 @@
  *   the channel `Write`, `commit`,      in a sign-in, with a token, until it is over: changes of documents that are the account's own,
  *   `createDocument`, `patch`           by the token's user and the document's path (`lab-firestore-changes.ts`). In a scan none, and
  *                                       each one is told ({@link ScanBrowser.onHeldBack})
- *   everything else                     refused by name: what deletes, whatever belongs to a transaction
+ *   everything else                     refused by name: what deletes a document, whatever belongs to a transaction
  *
  * Who asks is said by one ID token, in a sign-in one that the lab's sign-in service gave this very browser, in a scan one that the
  * account came with whose page it is, never that of another account of the scan. It stands in the one place its form has: the
@@ -25,9 +25,14 @@
  * The token is taken out here, the caller searches everything else of the request for secrets, and what leaves is the address,
  * form or JSON that was read, written anew. A secret cut in pieces or written in another code (base64) is not found and does leave:
  * the page is the app's own, where the password is typed, and the receiver is the lab's own server.
+ * A one-time code inside a longer text is not found: it counts only as a whole value.
+ * A path in another project or database leaves, and the lab's server refuses it.
  *
  * The waiting `GET` always asks for short answers (`CI=1`): the lab's route hands an answer on when it is whole, and one that lasts
  * would reach the page when it is over.
+ *
+ * The messages of a channel are read as the lab's server reads them, and a request in which a number has a second text is refused whole:
+ * Kovo would count one of the two, and the server make the other.
  *
  * A change that left is on its way until its answer is here: Firestore makes one also when the page is gone. {@link
  * LabFirestoreCustody.changes} says whether any is, and `lab-vendor-route.ts` waits for it before the sign-in is over.
@@ -44,6 +49,7 @@ import {
   JSON_TYPE,
   refuse,
   staysWithKovo,
+  type Asking,
   type FirebaseBrowser,
   type Leaving,
 } from './lab-firebase-service.ts'
@@ -58,14 +64,15 @@ import {
   type PlainChange,
 } from './lab-firestore-changes.ts'
 import {
+  holdsWords,
   ListenChannel,
-  listenMessages,
   readPageWords,
   readServerWords,
   unknownToListen,
   type AskedTarget,
   type FirestoreListening,
   type PageMessage,
+  type WrongWords,
 } from './lab-firestore-listening.ts'
 
 type PlainRead = 'get' | 'list' | 'runQuery' | 'batchGet' | 'runAggregationQuery'
@@ -93,7 +100,7 @@ type Never =
 export const asksFirestore = ({ hostname }: URL): boolean => hostname === FIRESTORE_HOST
 
 /** The browsers whose pages may ask at all. */
-type Asking = Exclude<FirebaseBrowser['kind'], 'no_account'>
+type AskingBrowser = Exclude<FirebaseBrowser['kind'], 'no_account'>
 
 const UNKNOWN: Never = { kind: 'other', what: null }
 const other = (what: string): Never => ({ kind: 'other', what })
@@ -103,7 +110,7 @@ const noChangeInScan = (what: string): string =>
   `Kovo does not let a page change data in Firestore during a scan yet (${what}): a button that saves something does nothing here, ` +
   'and that is no fault of the app'
 
-function refusedIn(browser: Asking, { kind, what }: Never): Refusal {
+function refusedIn(browser: AskingBrowser, { kind, what }: Never): Refusal {
   const isScan = browser === 'scan'
   if (kind === 'other_change') return isScan ? refuse(noChangeInScan(what)) : refusedChange(what)
   const may = isScan
@@ -122,8 +129,9 @@ function callOf(word: string): PlainRead | 'commit' | Never {
       return word
     case 'batchWrite':
     case 'write':
-      return { kind: 'other_change', what: word }
+    // A page begins one to save something in it.
     case 'beginTransaction':
+      return { kind: 'other_change', what: word }
     case 'rollback':
     case 'listCollectionIds':
     case 'partitionQuery':
@@ -240,7 +248,7 @@ const TRANSACTION_WORDS: ReadonlySet<string> = new Set([
 ])
 const ofTransaction = (word: string): boolean => TRANSACTION_WORDS.has(word.split('.', 1)[0] ?? '')
 
-const notItsOwn = (browser: Asking): string =>
+const notItsOwn = (browser: AskingBrowser): string =>
   browser === 'scan'
     ? 'the token in it was not an ID token of the account whose page this is'
     : "the token in it was not an ID token that the lab's Firebase sign-in service had given this browser"
@@ -303,12 +311,25 @@ function channelIdIn(said: ReturnType<typeof readServerWords>): string | null {
   return word === 'c' && typeof id === 'string' ? id : null
 }
 
-const MORE: Never = { kind: 'other', what: 'a message with more in it than a target' }
+function wrongWords(why: WrongWords): Never {
+  switch (why) {
+    case 'no_object':
+      return other('a message that was no JSON object')
+    case 'more':
+      return other('a message with more in it than a target')
+    case 'two_texts':
+      return other('a message whose number had another text')
+    case 'not_whole':
+      return other('a request without all of its messages')
+    default:
+      return assertNever(why)
+  }
+}
 /** What a message in the channel `Listen` is besides. A field that Kovo does not know is not told: it is the page's own text. */
 function notListening(messages: readonly PageMessage[]): Never | null {
-  const more = messages.map(unknownToListen).find(field => field !== null)
-  if (more === undefined) return null
-  return more === 'writes' ? { kind: 'other_change', what: 'writes in the channel Listen' } : MORE
+  if (messages.some(({ said }) => Object.hasOwn(said, 'writes')))
+    return { kind: 'other_change', what: 'writes in the channel Listen' }
+  return messages.some(unknownToListen) ? wrongWords('more') : null
 }
 
 export interface FirestoreRequest {
@@ -342,12 +363,10 @@ export class LabFirestoreCustody implements FirestoreListening {
   readonly #changing = new Set<FirestoreCall>()
   /** The waits for news that left and have no answer yet. */
   readonly #waiting = new Set<FirestoreCall>()
-  /** What a request added to its channel `Write`, until its answer is here. */
-  readonly #added = new Map<FirestoreCall, readonly PageMessage[]>()
   /** One of the changes left, and nobody will ever hear what became of it. */
   #lost = false
-  /** The sign-in is over: nothing changes any more. */
-  #over = false
+  /** `closing`: no new change leaves, and each that was on its way still does. `over`: nothing changes any more. */
+  #changesAre: 'open' | 'closing' | 'over' = 'open'
 
   /** `isIdToken`: whether a text is an ID token of the account in this browser. */
   constructor(browser: FirebaseBrowser, isIdToken: (token: string) => boolean) {
@@ -359,6 +378,7 @@ export class LabFirestoreCustody implements FirestoreListening {
   admit(
     { method, url, headers, body }: FirestoreRequest,
     hidden: (text: string) => boolean,
+    asking: Asking,
   ): FirestoreAdmission {
     const browser = this.#browser
     if (browser.kind === 'no_account')
@@ -374,7 +394,7 @@ export class LabFirestoreCustody implements FirestoreListening {
     const change = changeIn(ask)
     if (change !== null && kind === 'scan')
       return this.#never({ kind: 'other_change', what: change })
-    if (change !== null && this.#over) return refuse(changeNotNow('after'))
+    if (change !== null && !this.#mayChange(asking)) return refuse(changeNotNow('after'))
     if (
       [...url.searchParams.keys()].some(word =>
         TOKEN_WORDS.has(word.startsWith('$') ? word.slice(1) : word),
@@ -399,16 +419,20 @@ export class LabFirestoreCustody implements FirestoreListening {
     const known = ask.channel === 'Write' ? this.#writes : this.#listens
     if (ask.kind !== 'opening' && !known.has(ask.id)) return refuse(OTHER_CHANNEL)
     const words = readPageWords(form.others)
-    if (words.kind === 'no_object') return this.#never(other('a message that was no JSON object'))
-    if (words.kind === 'more') return this.#never(MORE)
-    const user =
-      ask.kind === 'opening' ? userOf(token.value) : (this.#writes.get(ask.id)?.user ?? null)
     const besides = ask.channel === 'Listen' ? notListening(words.messages) : null
     if (besides !== null) return this.#never(besides)
+    const isSilent = ask.kind === 'goodbye' || ask.kind === 'wait'
+    if (isSilent && [form.others, url.searchParams].some(holdsWords))
+      return this.#never(other(`a ${ask.kind} with something of a message in it`))
+    if (!isSilent && words.kind === 'wrong') return this.#never(wrongWords(words.why))
+    if (ask.kind !== 'opening' && this.#channel(ask.id)?.contradicts(words.messages))
+      return this.#never(wrongWords('two_texts'))
+    const user =
+      ask.kind === 'opening' ? userOf(token.value) : (this.#writes.get(ask.id)?.user ?? null)
     const why = ask.channel === 'Write' ? refusedInWrite(ask, words.messages, user, hidden) : null
     if (why !== null) return why
     if (ask.kind === 'wait') query.others.set('CI', '1')
-    const said = ask.channel === 'Write' ? { ...form, others: words.form } : form
+    const said = words.kind === 'said' ? { ...form, others: words.form } : form
     const [inQuery, inForm] = form.held.length > 0 ? [null, token.value] : [token.value, null]
     const search = withBlock(query, '$httpHeaders', inQuery)
     const written = withBlock(said, 'headers', inForm)
@@ -438,7 +462,7 @@ export class LabFirestoreCustody implements FirestoreListening {
 
   /** The one token that says who asks; null for a visitor. `inPlace`, `outside`: what stands where one belongs, and elsewhere. */
   #token(
-    browser: Asking,
+    browser: AskingBrowser,
     inPlace: readonly string[],
     outside: readonly string[],
   ): Refusal | { readonly kind: 'asks'; readonly value: string | null } {
@@ -481,9 +505,27 @@ export class LabFirestoreCustody implements FirestoreListening {
     return isUnderWay || this.#changing.size > 0 ? 'under_way' : 'none'
   }
 
+  #mayChange(asking: Asking): boolean {
+    switch (this.#changesAre) {
+      case 'open':
+        return true
+      case 'closing':
+        return asking === 'again'
+      case 'over':
+        return false
+      default:
+        return assertNever(this.#changesAre)
+    }
+  }
+
+  /** From now on no new change leaves. */
+  closeChanges(): void {
+    if (this.#changesAre === 'open') this.#changesAre = 'closing'
+  }
+
   /** From now on nothing changes. */
   endChanges(): void {
-    this.#over = true
+    this.#changesAre = 'over'
   }
 
   /** Whether a goodbye has to wait: the server would tell nobody any more what became of a change that is on its way. */
@@ -506,9 +548,7 @@ export class LabFirestoreCustody implements FirestoreListening {
     const { ask, says } = call
     switch (ask.kind) {
       case 'message':
-        this.#listens.get(ask.id)?.says(listenMessages(says))
-        this.#added.set(call, this.#writes.get(ask.id)?.says(says) ?? [])
-        return
+        return this.#channel(ask.id)?.says(says)
       case 'goodbye':
         return this.#channel(ask.id)?.ends()
       case 'change':
@@ -526,14 +566,12 @@ export class LabFirestoreCustody implements FirestoreListening {
 
   /** `call` got no answer. `left`: whether it may have reached the server. */
   unanswered(call: FirestoreCall, left: boolean): void {
-    const { ask } = call
-    const added = this.#added.get(call) ?? []
-    this.#added.delete(call)
+    const { ask, says } = call
     this.#waiting.delete(call)
     if (this.#changing.delete(call) && left) this.#lost = true
     if (ask.kind === 'wait') this.#writes.get(ask.id)?.waitEnds()
     // One that left may have arrived, and then the channel tells its answer.
-    if (ask.kind === 'message' && !left) this.#writes.get(ask.id)?.unsays(added)
+    if (ask.kind === 'message') this.#writes.get(ask.id)?.ended(says, left)
   }
 
   /** Nobody can ask any more what became of the changes in a channel. */
@@ -544,8 +582,6 @@ export class LabFirestoreCustody implements FirestoreListening {
   /** The lab's Firestore answered `call`: from the opening on, the channel is this browser's. */
   answered(call: FirestoreCall, status: number, body: Buffer): void {
     const { ask, says, user } = call
-    const added = this.#added.get(call) ?? []
-    this.#added.delete(call)
     this.#waiting.delete(call)
     switch (ask.kind) {
       case 'opening': {
@@ -557,11 +593,12 @@ export class LabFirestoreCustody implements FirestoreListening {
           const channel = new WriteChannel(user)
           this.#writes.set(id, channel)
           channel.says(says)
+          channel.ended(says, true)
           return channel.hears(said)
         }
         const channel = new ListenChannel()
         this.#listens.set(id, channel)
-        channel.says(listenMessages(says))
+        channel.says(says)
         return channel.hears(said)
       }
       case 'wait':
@@ -569,13 +606,13 @@ export class LabFirestoreCustody implements FirestoreListening {
         const writes = this.#writes.get(ask.id)
         const channel = this.#listens.get(ask.id) ?? writes
         if (ask.kind === 'wait') writes?.waitEnds()
+        // The server takes all messages of a request, or none.
+        else writes?.ended(says, status === 200)
         if (status === 200)
           return ask.kind === 'wait'
             ? channel?.hears(readServerWords(body.toString('utf8')))
             : undefined
-        // The server knows the channel no longer: the library opens another one. It did not take what came now, but nobody hears
-        // what became of a change before that.
-        writes?.unsays(added)
+        // The server knows the channel no longer: the library opens another one. Nobody hears what became of a change before that.
         if (writes?.changes()) this.#lost = true
         return channel?.ends()
       }

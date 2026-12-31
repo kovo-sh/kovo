@@ -5,8 +5,6 @@
  * else at hand, and one listens to a great deal. Counted is what arrived at Kovo's real Firestore server, or at a Firestore of the
  * test that never answers, never what a page says. Without a browser: `tests/lab-firestore-own-record-review.test.ts`.
  *
- * A test with `todo` shows a point that does not hold yet: it states what should be, and fails.
- *
  * Defensive QA verification only: loopback-only benign sign-in lab. No test asks a real address of Google.
  */
 import assert from 'node:assert/strict'
@@ -53,7 +51,9 @@ const ASKS = `
   const form = (first, said, token) => new URLSearchParams({ count: '1', ofs: String(first), req0___data__: JSON.stringify(said),
     ...(token ? { headers: 'Authorization:Bearer ' + token + '\\r\\n' } : {}) })
   const greeting = token => form(0, { database: '${DATABASE}' }, token)
-  const saying = (uid, t, number = 1) => form(number, { streamToken: 'MA==', writes: [change(uid, t)] })
+  // Each message has a number of its own: one that comes again with another text is refused for that alone.
+  let said = 0
+  const saying = (uid, t, number = ++said) => form(number, { streamToken: 'MA==', writes: [change(uid, t)] })
   const opened = answer => answer.text().then(text => /"c","([^"]+)"/.exec(text)[1])
   const openWrite = (who, token) => fetch(at('Write', who, '&RID=1&CVER=22'), { method: 'POST', body: greeting(token) }).then(opened)
   const openListen = (who, token, addTarget) => fetch(at('Listen', who, '&RID=1&CVER=22'),
@@ -104,6 +104,7 @@ test('after the end nothing changes by any way a page has, and another site chan
   const { arrived, emulator } = inner.firestore
   const site: Program = (_visit, res) =>
     res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><script>${ASKS}
+      said = 100
       onmessage = ({ data: { token, id, uid } }) => everyWay('site', token, uid, id).then(() => parent.postMessage('asked', '*'))
     </script>`)
   const lab = await withPrograms(t, inner, { [SITE]: site })
@@ -209,15 +210,8 @@ test('a page that goes on saving signs in while Kovo refuses each change', async
   // So it was for every change before the branch.
   assert.equal(await signsInWhileItSaves(t, `'somebody-else'`), 0)
 })
-test(
-  "a page that goes on saving the account's own record signs in as well",
-  {
-    todo:
-      'src/server/boundary/egress/lab-vendor-route.ts endChanges: new changes leave while it waits for the old ones, so with one ' +
-      'always on its way the sign-in fails; before the branch it worked',
-  },
-  async t => void (await signsInWhileItSaves(t, 'uid')),
-)
+test("a page that goes on saving the account's own record signs in as well", async t =>
+  void (await signsInWhileItSaves(t, 'uid')))
 
 const note = (owner: string, t: string) => ({
   owner: { stringValue: owner },

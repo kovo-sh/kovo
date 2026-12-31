@@ -128,6 +128,7 @@ describe("the pages of a scan at the lab's Firestore", () => {
       ['commit', post(`${DOCUMENTS}:commit`, { writes: [{ delete: NOTE }] }, bearer(ada))],
       ['commit', post(`${DOCUMENTS}:commit`, writes)],
       ['batchWrite', post(`${DOCUMENTS}:batchWrite`, writes, bearer(ada))],
+      ['beginTransaction', post(`${DOCUMENTS}:beginTransaction`, {}, bearer(ada))],
       ['createDocument', post(`${DOCUMENTS}/kc_open`, fields, bearer(ada))],
       ['patch', { ...post(`${HOST}/v1/${NOTE}`, fields, bearer(ada)), method: 'PATCH' }],
       ['delete', { ...get(`${HOST}/v1/${NOTE}`, bearer(ada)), method: 'DELETE' }],
@@ -189,7 +190,6 @@ describe("the pages of a scan at the lab's Firestore", () => {
         'another call',
         OTHER,
         [
-          post(`${DOCUMENTS}:beginTransaction`, {}, bearer(ada)),
           post(`${DOCUMENTS}:batchGet`, { documents: [NOTE], newTransaction: {} }, bearer(ada)),
           opens({ message: '[]' }),
           get(`${HOST}/`),

@@ -73,11 +73,18 @@ const RULES = readFileSync(
   'utf8',
 )
 
-/** The lab's Firestore beside the sign-in service of `rig`: whatever arrives there is kept before it is answered. */
-export async function startFirestore(t: TestContext, rig: any) {
+/**
+ * The lab's Firestore beside the sign-in service of `rig`: whatever arrives there is kept before it is answered. `behind`: the emulator
+ * that judges and keeps the data, unless it is the stand-in for Google's.
+ */
+export async function startFirestore(
+  t: TestContext,
+  rig: any,
+  behind?: { host: string; port: number },
+) {
   const emulator = await startFakeEmulator(t)
   const { ask, started, place, log } = await startFirestoreLab(t, {
-    ...{ emulator: emulator.address, rules: RULES, beside: rig },
+    ...{ emulator: behind ?? emulator.address, rules: RULES, beside: rig },
   })
   const arrived: Omit<Arrived, 'status' | 'answer'>[] = []
   return {
@@ -92,14 +99,26 @@ export async function startFirestore(t: TestContext, rig: any) {
       const { status, text } = await ask(name, { method: 'PATCH', headers, body })
       assert.equal(status, 200, text)
     },
+    /** The fields of a document as an administrator reads them, from whichever emulator. */
+    async fieldsAt(path: string): Promise<any> {
+      const name = `/v1/projects/${place.project}/databases/(default)/documents/${path}`
+      const headers = { authorization: `Bearer ${await place.administrator()}` }
+      const { status, text } = await ask(name, { headers })
+      assert.equal(status, 200, text)
+      return JSON.parse(text).fields
+    },
   }
 }
 export type LabFirestore = Awaited<ReturnType<typeof startFirestore>>
 
-/** The service behind the gate, and everything that arrived at any host of the lab. `data`: whether it has a Firestore. */
+/**
+ * The service behind the gate, and everything that arrived at any host of the lab. `data`: whether it has a Firestore; `behind`: see
+ * {@link startFirestore}.
+ */
 export async function startFirebaseLab<Data extends 'no_data' | 'firestore' = 'no_data'>(
   t: TestContext,
   data?: Data,
+  behind?: { host: string; port: number },
 ) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-sign-in-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -109,7 +128,7 @@ export async function startFirebaseLab<Data extends 'no_data' | 'firestore' = 'n
   }))
   const rig = await startRig(t, { webKey: WEB_KEY, accounts })
   const firestore = (
-    data === 'firestore' ? await startFirestore(t, rig) : null
+    data === 'firestore' ? await startFirestore(t, rig, behind) : null
   ) as Data extends 'firestore' ? LabFirestore : null
   const block = {
     kind: 'on',

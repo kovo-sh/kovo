@@ -208,9 +208,9 @@ token, but only to the same address with the same method. Every other write to t
 
 At the lab's Firestore the page may read and listen the whole time. From the moment the account has its token until the sign-in is over,
 it may also **write the account's own record**, as often as it likes: every document it names must have the account's user id as the id of
-a document in its path (`users/<user id>`, `users/<user id>/visits/1`). Kovo waits until each such change is made. Still held back are a
-change of any other document, a batch with one such document in it, every delete, transactions, and whatever the page wants to change
-before the account has signed in or after the sign-in is over.
+a document in its path (`users/<user id>`, `users/<user id>/visits/1`), and a field of that record may be deleted too (`deleteField()`).
+Kovo waits until each such change is made. Still held back are a change of any other document, a batch with one such document in it, every
+delete of a document, transactions, and whatever the page wants to change before the account has signed in or after the sign-in is over.
 
 **The pages that the scan itself opens read and listen there, and change nothing yet.** A page asks as the account it was opened for, a
 page without one as a visitor, so each shows what the app's rules let it see. Whatever a page wants to save is held back, the account's own
@@ -218,7 +218,7 @@ record included, and the scan is told so: a button that does nothing there is no
 save in Firestore stays untested.
 
 If `kovo persona test` says that Kovo blocked a request the sign-in page needs, read its reason in
-`data.check.signIn.blockedRequests`. For Firestore it names the place of the document that the page wanted to change, without its id: let
+`data.check.signIn.blockedRequests`. For Firestore it names the place of the document that the page wanted to change, without its id, if its names are plain ones: let
 the lab's seed make that record, boot with `--force` and test again. A page that saves something else before it goes on cannot be signed in
 to yet. Do not change the app for it: tell the user. A session made by hand (`--storage-state`) does not help: outside the lab a browser
 asks the real Google.

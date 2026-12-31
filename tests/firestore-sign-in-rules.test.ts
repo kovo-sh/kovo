@@ -231,7 +231,9 @@ describe("a sign-in browser at the lab's Firestore", () => {
       post(opens({}).url.replace('Listen', 'Write'), opens({ inForm }).body),
       opens({ inForm, message: listens({ writes: [] }) }),
       later(writes),
-      ...['batchWrite', 'write'].map(word => post(`${DOCUMENTS}:${word}`, writes, bearer(token))),
+      ...['batchWrite', 'write', 'beginTransaction'].map(word =>
+        post(`${DOCUMENTS}:${word}`, writes, bearer(token)),
+      ),
       { ...get(`${HOST}/v1/${NOTE}`, bearer(token)), method: 'DELETE' },
     )
     add(
@@ -249,7 +251,7 @@ describe("a sign-in browser at the lab's Firestore", () => {
     add('a channel for reading', NOT_OPENED, get(waits(id).url.replace('Listen', 'Write')))
     add(
       ...(['another call', OTHER] as const),
-      ...['beginTransaction', 'rollback', 'listCollectionIds', 'nothing'].map(word =>
+      ...['rollback', 'listCollectionIds', 'nothing'].map(word =>
         post(`${DOCUMENTS}:${word}`, {}, bearer(token)),
       ),
       ...['transaction', 'newTransaction', 'new_transaction'].map(word =>
@@ -375,12 +377,9 @@ test('what the server says of a target the page let go completes no later one wi
     channel.hears(readServerWords(pieces.join('')))
     return channel.awaited().map(({ target }) => target)
   }
-  channel.says([
-    { number: 0, adds: 2, letsGo: null },
-    { number: 1, adds: null, letsGo: 2 },
-    { number: 2, adds: 2, letsGo: null },
-    { number: 3, adds: 4, letsGo: null },
-  ])
+  const adds = (targetId: number) => ({ addTarget: { targetId } })
+  const page = [adds(2), { removeTarget: 2 }, adds(2), adds(4)]
+  channel.says(page.map((said, number) => ({ number, said, text: JSON.stringify(said) })))
   const cause = { cause: { code: 7 } }
   assert.deepEqual(awaits(piece([1, change('ADD', [2])], [2, change('CURRENT', [2])])), [2, 4])
   assert.deepEqual(awaits(piece([3, change('REMOVE', [2], cause)])), [2, 4])
@@ -397,10 +396,11 @@ test("every call of the lab's own table is a read, a change or another one, as t
     const place = places[call.place as keyof typeof places]
     const url = new URL(DOCUMENTS + place + (call.verb === null ? '' : `:${call.verb}`))
     const why = askedAtFirestore(call.method, url)
-    if (name === 'delete')
+    // A page begins a transaction to save something in it.
+    if (name === 'delete' || name === 'beginTransaction')
       assert.match(
         why.kind === 'refused' ? why.reason : '',
-        changeWas(/was another change \(delete\)/),
+        changeWas(new RegExp(`was another change \\(${name}\\)`)),
       )
     else if (call.onlyAdministrator)
       assert.match(why.kind === 'refused' ? why.reason : '', new RegExp(`and this was ${name}$`))

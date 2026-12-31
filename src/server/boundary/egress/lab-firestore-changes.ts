@@ -2,7 +2,8 @@
  * What a page may change at the lab's Firestore while an account signs in: the account's own record, and nothing else. Apps write one
  * such record at every sign-in, or make it at the first, and wait for it. The token says who it is (`sub`), and the path of the
  * document whose record it is: the account's user id has to be the id of a document in it, as in `users/<id>` or
- * `users/<id>/visits/<any>`. A batch with one other document is refused whole, and nothing is deleted.
+ * `users/<id>/visits/<any>`. A batch with one other document is refused whole, and no document is deleted. A field of the account's own
+ * record may be taken away (`deleteField()`, a mask): the record is the account's, and apps save their profile so.
  *
  * Whatever names a document counts, also one that is only verified. A reference in a field of a document changes nothing there. A field
  * of a write that Kovo does not know is refused, because it may name one.
@@ -12,7 +13,12 @@
  */
 import { decodeJwtClaims } from '../../core/http/jwt-claims.ts'
 import { refuse, type JsonObject } from './lab-firebase-service.ts'
-import type { AskedTarget, PageMessage, ServerMessage } from './lab-firestore-listening.ts'
+import {
+  SaidByNumber,
+  type AskedTarget,
+  type PageMessage,
+  type ServerMessage,
+} from './lab-firestore-listening.ts'
 
 type Refusal = ReturnType<typeof refuse>
 
@@ -47,14 +53,36 @@ export interface OwnRecord {
   readonly hidden: (text: string) => boolean
 }
 
+/**
+ * A name in a path that a refusal may repeat: letters, digits, `_` and `-`, so no sentence of the page. Firestore itself allows any
+ * text without a slash but `.`, `..` and `__.*__`, of 1,500 bytes at most, and 6 KiB for the whole name of a document:
+ * https://firebase.google.com/docs/firestore/quotas, "Collections, documents, and fields".
+ */
+const isOrdinaryName = (name: string): boolean =>
+  PLAIN_LETTERS.test(name) &&
+  name.length <= FIRESTORE_ID_MAX_BYTES &&
+  !(name.startsWith('__') && name.endsWith('__'))
+// @syntactic-regex: wire-grammar RFC 4648 §5 — the base64url alphabet, one byte each: no blank, no line end and no other script
+const PLAIN_LETTERS = /^[A-Za-z0-9_-]+$/
+const FIRESTORE_ID_MAX_BYTES = 1_500
+const FIRESTORE_DOCUMENT_NAME_MAX_BYTES = 6 * 1024
+
+/** ` in <place>`: the path without the id of the document, or nothing when that is no ordinary place or holds a secret. */
+function toldPlace(parts: readonly string[], hidden: OwnRecord['hidden']): string {
+  const names = parts.length % 2 === 0 ? parts.slice(0, -1) : parts
+  const where = names.join('/')
+  const isOrdinary =
+    names.every(isOrdinaryName) && where.length <= FIRESTORE_DOCUMENT_NAME_MAX_BYTES
+  return isOrdinary && !hidden(where) ? ` in ${where}` : ''
+}
+
 /** `parts`: a path below `documents`, collection first, as Firestore reads it. An odd number of them ends with a collection. */
 function refusedPath(parts: readonly string[], { user, hidden }: OwnRecord): Refusal | null {
   const isPath = parts.every(
     part => part !== '' && part !== '.' && part !== '..' && !part.includes('/'),
   )
   if (isPath && parts.some((part, i) => i % 2 === 1 && part === user)) return null
-  const where = (parts.length % 2 === 0 ? parts.slice(0, -1) : parts).join('/')
-  const told = !isPath || hidden(where) ? '' : ` in ${where}`
+  const told = isPath ? toldPlace(parts, hidden) : ''
   return refuse(`${ONLY_OWN}, and this was for another document${told}; ${WAITS}`)
 }
 
@@ -93,8 +121,8 @@ function refusedWrite(write: unknown, own: OwnRecord): Refusal | null {
   const fields = object(write)
   if (fields === null) return refusedChange('a write that was no JSON object')
   if (Object.hasOwn(fields, 'delete')) {
-    const where = pathIn(fields.delete)?.slice(0, -1).join('/')
-    const told = where === undefined || own.hidden(where) ? '' : ` in ${where}`
+    const path = pathIn(fields.delete)
+    const told = path === null ? '' : toldPlace(path, own.hidden)
     return refuse(`${ONLY_OWN}, and this would have deleted a document${told}; ${WAITS}`)
   }
   let names = 0
@@ -193,7 +221,7 @@ export function refusedWriteMessage(
 export class WriteChannel {
   /** The user whose token opened it. */
   readonly user: string
-  readonly #said = new Set<number>()
+  readonly #said = new SaidByNumber()
   #heardUpTo = 0
   #unanswered: {
     readonly number: number
@@ -211,31 +239,31 @@ export class WriteChannel {
     return this.#unanswered.map(({ asked }) => asked)
   }
 
-  /** Whether a change is on its way in it. */
+  /** Whether a change is on its way in it. One behind a number that is missing is not: the server keeps it, and makes it no sooner. */
   changes(): boolean {
-    return this.#unanswered.some(({ changes }) => changes)
+    const missing = this.#said.missing()
+    return this.#unanswered.some(({ number, changes }) => changes && number < missing)
   }
 
-  /** Gives back those that it had not said before. */
-  says(messages: readonly PageMessage[]): readonly PageMessage[] {
-    const fresh: PageMessage[] = []
-    for (const message of messages) {
-      const { number, said } = message
-      if (number === null || this.#said.has(number)) continue
-      this.#said.add(number)
-      fresh.push(message)
-      const changes = said.writes !== undefined
-      this.#unanswered.push({ number, changes, asked: { target: number } })
-    }
+  /** Whether the page gives a number that it had used another text now. */
+  contradicts(messages: readonly PageMessage[]): boolean {
+    return this.#said.contradicts(messages)
+  }
+
+  /** A request with `messages` is on its way; its end: {@link ended}. */
+  says(messages: readonly PageMessage[]): void {
+    for (const { number, said } of this.#said.leaves(messages))
+      if (number !== null)
+        this.#unanswered.push({
+          ...{ number, changes: said.writes !== undefined, asked: { target: number } },
+        })
     this.#unanswered.sort((a, b) => a.number - b.number)
-    return fresh
   }
 
-  /** These never reached the server, or it did not take them. */
-  unsays(messages: readonly PageMessage[]): void {
-    const numbers = new Set(messages.map(({ number }) => number))
-    for (const number of numbers) if (number !== null) this.#said.delete(number)
-    this.#unanswered = this.#unanswered.filter(({ number }) => !numbers.has(number))
+  /** `isThere`: whether the request may have brought `messages` to the server, and the server took them. */
+  ended(messages: readonly PageMessage[], isThere: boolean): void {
+    const unsaid = this.#said.ended(messages, isThere)
+    this.#unanswered = this.#unanswered.filter(({ number }) => !unsaid.has(number))
   }
 
   hears(messages: readonly ServerMessage[]): void {

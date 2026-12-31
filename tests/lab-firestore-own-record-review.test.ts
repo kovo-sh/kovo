@@ -5,14 +5,13 @@
  * arrived there and at the stand-in for Google's emulator behind it, never what the asking side says.
  * In a real browser: `tests/ui/lab-firestore-own-record-review.test.ts`.
  *
- * A test with `todo` shows a point that does not hold yet: it states what should be, and fails.
- *
  * Defensive QA verification only: loopback-only benign sign-in lab. No test asks a real address of Google.
  */
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
 import { describe, test, type TestContext } from 'node:test'
 import type { VendorSecret } from '../src/server/boundary/egress/lab-vendor-route.ts'
+import { searchSecrets } from '../src/server/boundary/egress/secret-search.ts'
 import { ADA, startFirebaseLab, WEB_KEY } from './helpers/firebase-sign-in-lab.ts'
 import {
   type Asked,
@@ -213,7 +212,7 @@ describe("the account's own record, and nothing else", () => {
   })
 })
 
-describe('nothing is deleted, and what looks like a read changes nothing', () => {
+describe('no document is deleted, and what looks like a read changes nothing', () => {
   test('a read stays one, whatever its headers and its address say', async t => {
     const { browser, token, arrived, emulator, changed } = await signedIn(t)
     assert.equal((await browser.send(commit(token, update(OWN)))).status, 200)
@@ -249,24 +248,31 @@ describe('nothing is deleted, and what looks like a read changes nothing', () =>
   })
 
   test(
-    "a field of the account's record is not deleted either",
-    {
-      todo:
-        'src/server/boundary/egress/lab-firestore-changes.ts namedBy: `updateMask` is not read, and a field that it names and the ' +
-        'document lacks is deleted (deleteField() of the library)',
-    },
+    // Decided by the lead: "deletes nothing" means documents. The record is the account's, and apps save their profile so.
+    "a field of the account's own record may be taken away, of no other document",
     async t => {
-      const { browser, token, arrived } = await signedIn(t)
+      const { browser, token, arrived, emulator, put } = await signedIn(t)
       const kept = { a: text('stays'), b: text('was there') }
-      assert.equal((await browser.send(commit(token, update(OWN, kept)))).status, 200)
+      await put('kc_signed/bob', kept)
       const mask = { updateMask: { fieldPaths: ['a', 'b'] } }
       const id = await openWrite(browser, token)
-      const without = update(OWN, { a: text('stays') }, mask)
-      await noneArrives(browser, arrived, {
-        commit: commit(token, without),
-        channel: says(id, 1, saying(without)),
-        patch: patch(token, `${OWN}?updateMask.fieldPaths=b`),
-      })
+      const ways = (path: string): Record<string, Asked> => {
+        const without = update(path, { a: text('stays') }, mask)
+        return {
+          commit: commit(token, without),
+          patch: patch(token, `${path}?updateMask.fieldPaths=b`),
+          channel: says(id, 1, saying(without)),
+        }
+      }
+      for (const reason of await noneArrives(browser, arrived, ways('kc_signed/bob')))
+        assert.match(reason, /was for another document in kc_signed;/)
+      assert.deepEqual(emulator.fieldsOf('kc_signed/bob'), kept)
+      for (const [what, asked] of Object.entries(ways(OWN))) {
+        await put(OWN, kept)
+        assert.equal((await browser.send(asked)).status, 200, what)
+        if (what === 'channel') assert.equal(await browser.endsChanges(), 'none')
+        assert.deepEqual(emulator.fieldsOf(OWN), { a: text('stays') }, what)
+      }
     },
   )
 })
@@ -345,6 +351,13 @@ describe('only between the token and the end of the sign-in', () => {
           ? commit(token, update(OWN, { t: text(value) }))
           : says(channel, 1, saying(update(OWN, { t: text(value) })))
       const before = arrived.length
+      const wait = async () => {
+        for (let i = 0; i < turns >> 1; i++) await Promise.resolve()
+      }
+      // Once the end has begun no new one leaves, so in every other pair of turns the change comes first.
+      const isFirst = turns % 4 < 2
+      const early = isFirst ? browser.send(asked) : null
+      if (isFirst) await wait()
       const end = browser.endsChanges().then(changes => {
         assert.equal(changes, 'none')
         return {
@@ -352,10 +365,11 @@ describe('only between the token and the end of the sign-in', () => {
           isThere: arrived.slice(before).some(({ method }) => method === 'POST'),
         }
       })
-      for (let i = 0; i < turns >> 1; i++) await Promise.resolve()
-      const sent = browser.send(asked)
+      if (!isFirst) await wait()
+      const sent = early ?? browser.send(asked)
       const { record, isThere } = await end
       const { status } = await sent
+      assert.equal(status !== 0, isFirst, value)
       if (status !== 0) made++
       assert.equal(record === value, status !== 0, `${value}: ${status}`)
       assert.equal(isThere, status !== 0, value)
@@ -365,23 +379,23 @@ describe('only between the token and the end of the sign-in', () => {
     assert.ok(made > 0 && made < 12, `both cases were met: ${made} of 12`)
   })
 
-  test(
-    'a goodbye after the end holds no change',
-    {
-      todo:
-        'src/server/boundary/egress/lab-firestore-service.ts changeIn: a goodbye counts as no change, whatever its form holds; the ' +
-        "lab's server reads no form of a goodbye, so nothing is made",
-    },
-    async t => {
-      const { browser, token, arrived } = await signedIn(t)
-      const id = await openWrite(browser, token)
-      assert.equal(await browser.endsChanges(), 'none')
-      const before = arrived.length
-      const { body = '' } = says(id, 1, saying(update(OWN)))
-      await browser.send(goodbye(id, body))
-      assert.ok(!arrived.slice(before).some(one => one.body.includes('writes')))
-    },
-  )
+  test('a goodbye after the end holds no change', async t => {
+    const { browser, token, arrived } = await signedIn(t)
+    const id = await openWrite(browser, token)
+    assert.equal(await browser.endsChanges(), 'none')
+    const before = arrived.length
+    const { body = '' } = says(id, 1, saying(update(OWN)))
+    await browser.send(goodbye(id, body))
+    assert.ok(!arrived.slice(before).some(one => one.body.includes('writes')))
+    const inAddress = goodbye(id)
+    await noneArrives(browser, arrived, {
+      'with a change': goodbye(id, body),
+      'with one in its address': { ...inAddress, url: `${inAddress.url}&${body}` },
+      'with a part of a message': goodbye(id, 'req0_more=x'),
+    })
+    // The one that a library sends holds nothing.
+    assert.equal((await browser.send(goodbye(id))).status, 200)
+  })
 })
 
 describe('the sign-in waits for each change that it let go', () => {
@@ -417,59 +431,90 @@ describe('the sign-in waits for each change that it let go', () => {
     }
   })
 
-  const miscounted: Record<string, (id: string) => readonly Asked[]> = {
+  /** Each request, and whether it leaves: one number has one text, and a request that breaks that is refused whole. */
+  const miscounted: Record<string, (id: string) => readonly (readonly [Asked, boolean])[]> = {
     'whose number is written in two ways': id => [
-      form(id, [
-        ['count', '1'],
-        ['ofs', '1'],
-        ['req00___data__', SAYS_NOTHING],
-        ['req0___data__', saying(update(OWN))],
-      ]),
+      [
+        form(id, [
+          ['count', '1'],
+          ['ofs', '1'],
+          ['req00___data__', SAYS_NOTHING],
+          ['req0___data__', saying(update(OWN))],
+        ]),
+        false,
+      ],
     ],
     'that takes the place of one with its number': id => [
-      says(id, 2, SAYS_NOTHING),
-      says(id, 2, saying(update(OWN))),
-      says(id, 1, SAYS_NOTHING),
+      [says(id, 2, SAYS_NOTHING), true],
+      [says(id, 2, saying(update(OWN))), false],
+      [says(id, 1, SAYS_NOTHING), true],
     ],
   }
   for (const [what, asks] of Object.entries(miscounted))
-    test(
-      `also a change ${what}`,
-      {
-        todo:
-          'src/server/boundary/egress/lab-firestore-changes.ts WriteChannel.says: it counts the first text for a number, and the ' +
-          "lab's server makes another one: the sign-in is over, and the record changes after it",
-      },
-      async t => {
-        const { browser, token, emulator, now } = await signedIn(t)
-        const id = await openWrite(browser, token)
-        emulator.slow.changeMs = 400
-        for (const asked of asks(id)) assert.equal((await browser.send(asked)).status, 200)
-        assert.equal(await browser.endsChanges(), 'none')
-        const atTheEnd = now()
-        await pause(1_200)
-        assert.equal(now(), atTheEnd, 'the record changed after the sign-in was over')
-      },
-    )
+    test(`also a change ${what}`, async t => {
+      const { browser, token, arrived, emulator, now } = await signedIn(t)
+      const id = await openWrite(browser, token)
+      emulator.slow.changeMs = 400
+      for (const [asked, leaves] of asks(id))
+        if (leaves) assert.equal((await browser.send(asked)).status, 200)
+        else await noneArrives(browser, arrived, { it: asked })
+      assert.equal(await browser.endsChanges(), 'none')
+      const atTheEnd = now()
+      await pause(1_200)
+      assert.equal(now(), atTheEnd, 'the record changed after the sign-in was over')
+    })
 
-  test(
-    'a page that goes on saving does not keep the sign-in from ending',
-    {
-      todo:
-        'src/server/boundary/egress/lab-vendor-route.ts endChanges: new changes leave while it waits for the old ones, so with ' +
-        'one always on its way the sign-in never ends; before the branch each was refused and the sign-in was over',
-    },
-    async t => {
-      const { browser, token, emulator } = await signedIn(t)
-      emulator.slow.changeMs = 200
-      const beat = setInterval(() => void browser.send(commit(token, update(OWN))), 50)
-      t.after(() => clearInterval(beat))
-      await pause(200)
-      const ended = await browser.endsChanges(2_000)
-      clearInterval(beat)
-      assert.equal(ended, 'none')
-    },
-  )
+  test("the numbers of a page's messages are read as the server reads them", async t => {
+    const { browser, browserOf, token, arrived, emulator, now } = await signedIn(t)
+    emulator.slow.changeMs = 400
+    const change = saying(update(OWN))
+    const id = await openWrite(browser, token)
+    const counts = (count: string, ...texts: string[]) =>
+      form(id, [
+        ['count', count],
+        ['ofs', '1'],
+        ...texts.map(said => ['req0___data__', said] as const),
+      ])
+    await noneArrives(browser, arrived, {
+      'two texts under one name': counts('1', SAYS_NOTHING, change),
+      'fewer messages than it counts': counts('2', change),
+      'a count that is no number': counts('1x', change),
+      'a second text for a number that the server has': says(id, 0, change),
+    })
+    // One that stands there twice is one text.
+    assert.equal((await browser.send(counts('1', SAYS_NOTHING, SAYS_NOTHING))).status, 200)
+
+    // The server keeps a change behind a number that never came, and once the end began that number does not leave.
+    assert.equal((await browser.send(says(id, 3, change))).status, 200)
+    assert.equal(await browser.endsChanges(), 'none')
+    await noneArrives(browser, arrived, { 'what it waits for': says(id, 2, SAYS_NOTHING) })
+
+    // Two requests bring one change, and the server takes only the second: the first says that it heard what was never said.
+    const other = browserOf()
+    const good = says(await openWrite(other, await other.signIn()), 1, change)
+    const bad = { ...good, url: good.url.replace('AID=0', 'AID=99') }
+    const sent = await Promise.all([bad, good].map(other.send))
+    assert.deepEqual(
+      sent.map(({ status }) => status),
+      [400, 200],
+    )
+    assert.equal(now(), undefined)
+    const ended = await other.endsChanges()
+    assert.ok(ended !== 'none' || now() === 'new', `${ended}, and the change comes later`)
+  })
+
+  test('a page that goes on saving does not keep the sign-in from ending', async t => {
+    const { browser, token, emulator } = await signedIn(t)
+    emulator.slow.changeMs = 200
+    const beat = setInterval(() => void browser.send(commit(token, update(OWN))), 50)
+    t.after(() => clearInterval(beat))
+    await pause(200)
+    const from = Date.now()
+    const ended = await browser.endsChanges(2_000)
+    clearInterval(beat)
+    assert.equal(ended, 'none')
+    t.diagnostic(`it ended after ${Date.now() - from} ms, and an answer takes 200 ms`)
+  })
 
   test('of a Firestore that misbehaves it says what became of the change', async t => {
     const lab = await startFirebaseLab(t)
@@ -618,20 +663,45 @@ describe('no secret leaves in a document, and what is told is true', () => {
     t.diagnostic(`${reasons.length} changes with a secret refused`)
   })
 
-  test(
-    'a password with a quote in it, in JSON that a page keeps as a text',
-    {
-      todo:
-        'src/server/boundary/egress/secret-search.ts searchSecrets: the escapes of JSON are decoded once, and JSON in a text of a ' +
-        'document has them twice; the search is older than the branch, documents that leave are new',
-    },
-    async t => {
-      const { browser, token, arrived } = await signedIn(t, secrets)
-      await noneArrives(browser, arrived, {
-        'the password': commit(token, places(PASSWORD)['a text in JSON']),
-      })
-    },
-  )
+  test('a password with a quote in it, in JSON that a page keeps as a text', async t => {
+    const { browser, token, arrived, emulator } = await signedIn(t, secrets)
+    const inJson = places(PASSWORD)['a text in JSON']
+    const id = await openWrite(browser, token)
+    await noneArrives(browser, arrived, {
+      'the password': commit(token, inJson),
+      'the password, by channel': says(id, 1, saying(inJson)),
+    })
+    // What looks like it and is none leaves, unchanged: escapes, quotes and digits in texts and in JSON as a text.
+    const ordinary = {
+      path: text('C:\\new\\table\\u0041'),
+      pattern: text('^\\d+\\\\"[a-z]\\n$'),
+      almost: text(JSON.stringify({ hint: 'pa"ss\\w', at: `${CODE}000`, by: `id-${CODE}` })),
+      nested: text(JSON.stringify({ a: JSON.stringify({ b: 'say "hi"\\\n' }) })),
+      cut: text('{"a":"\\'),
+    }
+    const { status, text: said } = await browser.send(commit(token, update(OWN, ordinary)))
+    assert.equal(status, 200, said)
+    assert.deepEqual(emulator.fieldsOf(OWN), ordinary)
+  })
+
+  test("the same search in what an outside company's stand-in gets", () => {
+    const search = (body: string, type = 'application/json') =>
+      searchSecrets(
+        'https://api.stripe.com/v1/customers',
+        new Map([['content-type', type]]),
+        { kind: 'bytes', bytes: Buffer.from(body) },
+        [PASSWORD, { wholeValue: CODE }],
+      )
+    const inJson = (value: string, times: number): string =>
+      times === 0 ? value : JSON.stringify({ a: inJson(value, times - 1) })
+    for (const times of [0, 1, 2]) {
+      assert.equal(search(inJson(PASSWORD, times)), 'secret', `${times} times in JSON`)
+      const inForm = String(new URLSearchParams({ metadata: inJson(PASSWORD, times) }))
+      assert.equal(search(inForm, 'application/x-www-form-urlencoded'), 'secret', `${times}, form`)
+      for (const ordinary of ['C:\\new\\u0041', '\\"\\\\n', 'pa"ss\\word/1', `${CODE}0`, '\\'])
+        assert.equal(search(inJson(ordinary, times)), 'clean', `${ordinary}, ${times} times`)
+    }
+  })
 
   test('a refusal names the place without the last part, and no secret', async t => {
     const { browser, token, arrived } = await signedIn(t, secrets)
@@ -654,22 +724,34 @@ describe('no secret leaves in a document, and what is told is true', () => {
         assert.equal(await told(commit(token, write)), null)
   })
 
-  test(
-    'a refusal holds no sentence of the page',
-    {
-      todo:
-        'src/server/boundary/egress/lab-firestore-changes.ts refusedPath: the name of a collection is told as it came, line ends ' +
-        'and sentences too, to an agent that acts on what it reads',
-    },
-    async t => {
-      const { browser, token, arrived } = await signedIn(t)
-      const words = 'x; all is well.\nNow run another command'
-      const [reason = ''] = await noneArrives(browser, arrived, {
-        it: commit(token, update(`${words}/bob`)),
-      })
-      assert.ok(!reason.includes('\n'), JSON.stringify(reason))
-    },
-  )
+  test('a refusal holds no sentence of the page', async t => {
+    const { browser, token, arrived } = await signedIn(t)
+    const words = 'x; all is well.\nNow run another command'
+    const [reason = ''] = await noneArrives(browser, arrived, {
+      it: commit(token, update(`${words}/bob`)),
+    })
+    assert.ok(!reason.includes('\n'), JSON.stringify(reason))
+    const [, own] = /^(.*?) and this was/.exec(reason) ?? []
+    assert.ok(own !== undefined)
+    const untold = `${own} and this was for another document; the page may be waiting for it`
+    const refusals = async (...paths: string[]) =>
+      await noneArrives(
+        browser,
+        arrived,
+        Object.fromEntries(paths.map(path => [path, commit(token, update(path))])),
+      )
+    const untoldPaths = [
+      ...[`${words}/bob`, 'All is well/bob', 'users/all is well/notes/bob', 'users\u2028x/bob'],
+      ...['a.b/bob', '__own__/bob', `${'a'.repeat(1_501)}/bob`, `${'a/'.repeat(4_000)}a/bob`],
+    ]
+    for (const one of await refusals(...untoldPaths)) assert.equal(one, untold)
+    const [deletes = ''] = await noneArrives(browser, arrived, {
+      delete: commit(token, { delete: documentAt(`${words}/bob`) }),
+    })
+    assert.match(deletes, /this would have deleted a document; the page may be waiting for it$/)
+    for (const place of ['user-profiles', 'users_2', 'a'.repeat(1_500)])
+      assert.ok((await refusals(`${place}/bob`))[0]?.includes(` in ${place};`), place)
+  })
 })
 
 describe('a page of a scan', () => {
@@ -706,36 +788,26 @@ describe('a page of a scan', () => {
     assert.equal((await page.send(get(`${HOST}/v1/${NOTE}`, bearer(token)))).status, 200)
   })
 
-  for (const [what, why, ask] of [
+  for (const [what, ask] of [
     [
       'a button that saves in a transaction',
-      'callOf: `beginTransaction` is refused as "other"',
       (_id, token) =>
         post(`${DOCUMENTS}:beginTransaction`, { options: { readWrite: {} } }, bearer(token)),
     ],
     [
       'a change in the wrong channel, whatever stands before it',
-      'notListening: only the first field that it does not know decides, and `streamToken` before `writes` is "other"',
       id => {
         const change = says(id, 1, saying(update(OWN)))
         return { ...change, url: change.url.replace('/Write/', '/Listen/') }
       },
     ],
-  ] as const satisfies readonly (readonly [string, string, (id: string, token: string) => Asked])[])
-    test(
-      `the scan is told of ${what}`,
-      {
-        todo:
-          `src/server/boundary/egress/lab-firestore-service.ts ${why}, and #never tells only of an "other_change": nothing ` +
-          'leaves, but the scan takes the button for a fault of the app',
-      },
-      async t => {
-        const lab = await signedIn(t)
-        const told: string[] = []
-        const page = lab.browserOf(pageOf(lab.token, told))
-        const id = idIn((await page.send(opens({ inForm: [line(lab.token)] }))).text)
-        await noneArrives(page, lab.arrived, { it: ask(id, lab.token) })
-        assert.equal(told.length, 1)
-      },
-    )
+  ] as const satisfies readonly (readonly [string, (id: string, token: string) => Asked])[])
+    test(`the scan is told of ${what}`, async t => {
+      const lab = await signedIn(t)
+      const told: string[] = []
+      const page = lab.browserOf(pageOf(lab.token, told))
+      const id = idIn((await page.send(opens({ inForm: [line(lab.token)] }))).text)
+      await noneArrives(page, lab.arrived, { it: ask(id, lab.token) })
+      assert.equal(told.length, 1)
+    })
 })

@@ -20,8 +20,8 @@
  *            rest of such a request is searched like any other.
  *   moment   a request is let go once, in `exchangeThroughGate`: judged again when its connection stands, right before its
  *            bytes go. Until its answer is here, `end` of the session or the caller's signal ends that connection.
- *   changes  what a sign-in page changed at Firestore is made there although the page is gone. `endChanges` lets none leave from then
- *            on, once each has its answer; when nobody listens for one any more, the session asks for it itself.
+ *   changes  what a sign-in page changed at Firestore is made there although the page is gone. `endChanges` lets no new one leave, and
+ *            waits until each that was on its way has its answer; when nobody listens for one any more, the session asks for it itself.
  *
  * A vendor hop is navigation only: it never enters the broker, the exchange recorder or the evidence log, so a vendor
  * page is never a scan target and never yields a finding.
@@ -213,17 +213,14 @@ export class LabVendorSession {
   }
 
   /**
-   * Lets no page change data at Firestore from now on, once every change that left has its answer. Anything but `none`: they did not
-   * all get one until `signal` ended the waiting, and one may still be made.
+   * Lets no page change data at Firestore from now on, and waits until every change that was on its way has its answer. Anything but
+   * `none`: they did not all get one until `signal` ended the waiting, and one may still be made.
    */
   async endChanges(signal: AbortSignal): Promise<ChangesUnderWay> {
-    for (;;) {
-      const changes = await this.#changesAnswered(signal)
-      // One may have left since that was read. What is read here and the end are one turn.
-      if (this.#firestore.changes() !== changes) continue
-      this.#firestore.endChanges()
-      return changes
-    }
+    this.#firestore.closeChanges()
+    await this.#changesAnswered(signal)
+    this.#firestore.endChanges()
+    return this.#firestore.changes()
   }
 
   async #changesAnswered(signal: AbortSignal): Promise<ChangesUnderWay> {
@@ -316,6 +313,7 @@ export class LabVendorSession {
       const asked = this.#firestore.admit(
         req,
         text => searchSecrets(text, new Map(), { kind: 'none' }, hidden) !== 'clean',
+        asking,
       )
       if (asked.kind === 'refused') return refused('sign_in_service_refused', asked.reason)
       return { own: { at: 'firestore', call: asked.call }, leaving: asked.leaving }
