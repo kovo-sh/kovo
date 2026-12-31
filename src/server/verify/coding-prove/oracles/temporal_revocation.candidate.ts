@@ -5,11 +5,13 @@
  *     the last replay with `kovo.probe` in place of its slot, or marks the revocation and lets `observe` read around it. It
  *     settles through the causal kernel (`prove-temporal-revocation-settlement.ts`), which cites the round's
  *     `kovo.coldRestart()` when it made one (`prove-cold-restart.ts`);
- *   - `revoked_credential_reuse`: the marked `setup` / `control` / `probe` are one user's served baseline, its refusal after
- *     a write, and a served read of another surface, under the family's kernel role fields (`roleSlots`).
+ *   - `revoked_credential_reuse`: the marked `setup` / `control` / `probe` are one user's served read, its refusal after a
+ *     write, and a served read of another surface, under the family's kernel role fields (`roleSlots`).
  */
 import { isUnauthenticatedPersonaId } from '../../../core/auth/unauthenticated-persona.ts'
+import { normRedirectPath } from '../../../core/http/canonical-path-redirect.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
+import { splitPathTail } from '../../../core/url/host-marker-path.ts'
 import type {
   RouteAdmitModes,
   RouteCanSettle,
@@ -66,7 +68,22 @@ function reusesOneSurface(f: SealedRoundFacts): boolean {
   )
 }
 
-/** One user served, then refused after somebody's write, then served on another surface. */
+/** One origin, method, query and path, whatever the letter case or trailing slash of the path. */
+const sameResource = (a: RecordedProveExchange, b: RecordedProveExchange): boolean => {
+  const [pathA, tailA] = splitPathTail(a.pathAndQuery)
+  const [pathB, tailB] = splitPathTail(b.pathAndQuery)
+  return (
+    a.origin === b.origin &&
+    a.method === b.method &&
+    tailA === tailB &&
+    normRedirectPath(pathA) === normRedirectPath(pathB)
+  )
+}
+
+/**
+ * One user served a read, then refused that same read after somebody's write, then served on another surface. A refusal of
+ * a resource the user was never served in the round shows no revocation, so such a round is another oracle's.
+ */
 function reusesAnotherSurface(f: SealedRoundFacts): boolean {
   if (f.arms.kind === 'none') return false
   const { setup, control, probe } = f.arms
@@ -74,6 +91,8 @@ function reusesAnotherSurface(f: SealedRoundFacts): boolean {
   return (
     [setup, control].every(e => e.actorPersona === probe.actorPersona) &&
     !isUnauthenticatedPersonaId(probe.actorPersona) &&
+    isReplaySafeReadMethod(setup.method) &&
+    sameResource(setup, control) &&
     wasServed(setup) &&
     wasDenied(control) &&
     wasServed(probe) &&
