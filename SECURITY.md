@@ -43,7 +43,7 @@ Kovo's guardrails are enforced by the host, not by prompts. In-scope security bo
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/DOCKER.md](docs/DOCKER.md) for details.
 
-**Generally out of scope:** findings that require an already-compromised host or Docker daemon, vulnerabilities in your own target applications discovered *by* Kovo, and issues in third-party LLM providers.
+**Generally out of scope:** findings that require an already-compromised host or Docker daemon, vulnerabilities in your own target applications discovered _by_ Kovo, and issues in third-party LLM providers.
 
 ## Authorized Use Policy
 
@@ -54,7 +54,7 @@ Kovo is built for defensive security testing. **Only scan systems you own or hav
 Published advisories are listed on [GitHub Security Advisories](https://github.com/kovo-sh/kovo/security/advisories).
 
 | Date | Advisory | Summary | Fixed in |
-| --- | --- | --- | --- |
-| — | — | — | — |
+| ---- | -------- | ------- | -------- |
+| —    | —        | —       | —        |
 
-*No published security advisories yet. Published advisories will be archived here and on GitHub Security Advisories.*
+_No published security advisories yet. Published advisories will be archived here and on GitHub Security Advisories._
