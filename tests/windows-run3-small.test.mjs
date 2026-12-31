@@ -221,10 +221,10 @@ const STARTING_SERVER = 'starting the Kovo server (step 3 of 3)'
 test("downloading Kovo's images is a step of its own, with the size the registry tells", async t => {
   const seen = await firstStart(t, () => false)
   assert.equal(seen.pulls.length, 2)
-  assert.match(seen.pulls[0], /: downloading Kovo's images \(1 of 2, 505 MB\) \(step 2 of 3\)\.$/)
+  assert.match(seen.pulls[0], /: downloading Kovo's images \(1 of 2, 505 MB\) \(step 2 of 3\)\. Run `kovo wait --json`, in the background if /)
   assert.match(
     seen.pulls[1],
-    /: downloading Kovo's images \(2 of 2\) \(step 2 of 3\)\.$/,
+    /: downloading Kovo's images \(2 of 2\) \(step 2 of 3\)\. Run /,
     'no size is made up',
   )
   assert.equal(seen.after, STARTING_SERVER)

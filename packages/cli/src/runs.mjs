@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
-import { WAIT_AGAIN } from './agent-wait.mjs'
+import { waitForRunText } from './agent-wait.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import {
@@ -346,10 +346,11 @@ export function cmdRunsInspect(ctx, flags, positionals) {
         'list them for the user so they can review them.'
       : ''
     const seenLive = liveVerifiedSentence(live, 'data.run.liveVerified.findings')
+    const turn = runTurn(data).kind
     const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}${auto}`
-      + (seenLive ? ` ${seenLive}` : '')
+      + `${seenLive ? ` ${seenLive}` : ''}${turn === 'working' ? ` ${waitForRunText(runId)}` : ''}`
     // A run that is still at work has no results to open.
-    const link = runTurn(data).kind === 'over' ? await dashboardLink(ctx, conn, runId) : null
+    const link = turn === 'over' ? await dashboardLink(ctx, conn, runId) : null
     if (emit) {
       const shown = shownScans(resolveHome(ctx, flags.dir), [data])
       const payload = {
@@ -689,7 +690,7 @@ async function scan(ctx, typed, emit) {
     const link = await dashboardLink(ctx, conn, runId)
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN} ${stopText(runId)}${personaHint(personas)}${openScan(link)}`
+        + `${waitForRunText(runId)} ${stopText(runId)}${personaHint(personas)}${openScan(link)}`
       const { dashboardLink } = link
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, dashboardLink, ...shown })
     }

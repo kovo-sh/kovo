@@ -1,6 +1,6 @@
 // Onboarding command envelope: one-line agent JSON envelope or human text, with shared error handling.
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
-import { WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
+import { IN_BACKGROUND, WAIT_AGAIN, WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { emitWithNews, takeLabNews } from './lab-news.mjs'
 import { nameKeyTurn, withModelKey } from './model-key-state.mjs'
@@ -23,8 +23,8 @@ const SETUP_COMMANDS = Object.freeze(['setup', 'status', 'wait'])
  * For the agent, not the user, who would be left without the link: some tools show the text before a further command as one line, and
  * others show nothing while a command runs.
  */
-const SHOW_IT = 'Agent: the user cannot see the text above until you write it, all of it, with its link or command in full. If your ' +
-  `tool can run \`${WAIT_COMMAND}\` in the background and tells you when it ends (Claude Code: \`run_in_background\`), start it first, ` +
+const SHOW_IT = 'Agent: the user cannot see the text above until you write it, all of it, with its link or command in full. ' +
+  `Run \`${WAIT_COMMAND}\`${IN_BACKGROUND}: then start it first, ` +
   `and write the text last, as the end of your turn. Else write the text first, and only then run \`${WAIT_COMMAND}\`.${WAIT_AGAIN}`
 
 /** Error hints that are themselves the exact command to run. */
@@ -103,7 +103,9 @@ export async function onboardingCommand(ctx, flags, command, run) {
     if (overview === null) return emitOnboarding(ctx, flags, command, started, status, text, all, ...rest)
     if (flags.json) {
       const lines = overviewLines(overview, { now: ctx.now(), columns: Number.POSITIVE_INFINITY, marks: CHAT_MARKS })
-      const shown = { ...all, ...overviewData(lines.join('\n'), isNewOverview(home, overview, all)) }
+      // The next command brings a newer one within seconds. What is new here counts as not shown, so that one has it.
+      const goesOnAtOnce = status === 'ok' && overview.standing.kind === 'next'
+      const shown = { ...all, ...overviewData(lines.join('\n'), !goesOnAtOnce && isNewOverview(home, overview, all)) }
       return emitOnboarding(ctx, flags, command, started, status, text, shown, ...rest)
     }
     const screen = screenOf(status === 'ok' ? process.stdout : process.stderr, ctx)

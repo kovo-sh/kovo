@@ -6,6 +6,7 @@ import { mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { lockHolder, lockRecord } from './setup-lock.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 const PREFIX = 'agent-wait-'
 
@@ -24,8 +25,18 @@ export const WAIT_COMMAND = 'kovo wait --json'
  */
 export const WAIT_AGAIN = ' If your tool comes back while it still runs, do not end your turn: wait on it again, until it ends.'
 
+/**
+ * Stands behind the command wherever an answer to an agent names the wait: during one in the foreground, what the user writes (a "stop",
+ * say) reaches nobody. A person reads none of it (`person-words.mjs`).
+ */
+export const IN_BACKGROUND = ', in the background if your tool can do that and tells you when it ends (Claude Code: `run_in_background`)'
+
 /** What an answer says while Kovo is at work: the one place that words when to look again. */
-export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`: it ends as soon as there is something for you to do.${WAIT_AGAIN}`
+export const WAIT_UNTIL_OVER = `Run \`${WAIT_COMMAND}\`${IN_BACKGROUND}: it ends as soon as there is something for you to do.${WAIT_AGAIN}`
+
+/** The same while a scan is at work. @param {string} runId */
+export const waitForRunText = runId =>
+  `Run \`${kovoCommand(['wait', runId, '--json'])}\`${IN_BACKGROUND}: it ends when the scan is over or asks the user.${WAIT_AGAIN}`
 
 /** What the user reads in place of "tell your agent" while a wait is there. */
 export const AGENT_GOES_ON = 'Your agent notices when it is done. ' +

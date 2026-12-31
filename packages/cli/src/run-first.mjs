@@ -42,7 +42,8 @@ export function budgetAnswer(ctx, flags, provider) {
   const on = (/** @type {string} */ said, /** @type {keyof typeof BUDGET_PRESETS} */ preset) =>
     ({ text: `If the user says ${said} (at most $${BUDGET_PRESETS[preset]})${token}`, command: withBudget(ctx, flags, preset) })
   return {
-    message: 'No scan has started. Ask the user the question in data.question word for word, and start nothing without a yes.',
+    message: 'No scan has started. Show the user the question in data.question word for word, also when they have named a budget before, ' +
+      'and start nothing without a yes.',
     data: { question: question(provider) },
     fixes: [on('yes', 'standard'), on('quick', 'quick'), on('deep', 'deep')],
   }

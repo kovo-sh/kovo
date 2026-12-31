@@ -36,8 +36,8 @@ export function commitOfferText(ctx, home, offer) {
   switch (offer.kind) {
     case 'new_files':
       nameEnd(ctx, home, askedOf(offer.repo))
-      return ` Ask the user (and never commit for them): "Kovo's lab setup has new files in this repo: ${offer.files.join(', ')}. ` +
-        'Do you want to commit them so anyone can boot the same lab? Secrets stay in `.kovo/.env`, which git ignores."'
+      return ` Ask the user (and never commit for them): "Git does not know these lab files yet: ${offer.files.join(', ')}. ` +
+        'Do you want to commit them, so that anyone can start the same lab? Secrets stay in `.kovo/.env`, which git ignores."'
     case 'nothing':
       return ''
     default:

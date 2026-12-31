@@ -16,9 +16,13 @@ test('setup ends in the chat: no browser opens, and the dashboard waits for kovo
     /127\.0\.0\.1:8000/,
     'an address that opens nothing without a sign-in',
   )
-  assert.match(
+  assert.ok(
+    result.data.message.startsWith(
+      'Kovo is ready. Next, set up the test accounts and run the first scan in this chat (start with `kovo persona list --json`). ' +
+        'Do not ask about a scan or a budget yourself: `kovo scan` gives you the question with the sums. Show the user that ' +
+        'question, also when they have named a budget before. ',
+    ),
     result.data.message,
-    /^Kovo is ready\. Next, set up the test accounts and run the first scan/,
   )
   assert.match(result.data.message, /Only if the user asks for it, run `kovo login --json`/)
   assert.equal(result.envelope?.remediation[0]?.command, 'kovo persona list --json')
@@ -32,7 +36,7 @@ test('a person setting up alone in a terminal reads what to run next there, and 
     result.stdout,
     /^Kovo is ready\. Next, from the app's folder, add the test accounts \(`kovo persona add --help`\) and run the first scan \(`kovo scan`\)\./,
   )
-  assert.doesNotMatch(result.stdout, /coding agent/)
+  assert.doesNotMatch(result.stdout, /coding agent|Do not ask about a scan/)
   assert.match(result.stdout, /To open the dashboard, run `kovo login`/)
   assert.doesNotMatch(result.stdout, /kovo persona list --json|kovo login --json/)
   assert.match(result.stderr, /\[kovo\] Finishing setup/)
