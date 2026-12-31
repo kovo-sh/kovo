@@ -16,10 +16,15 @@ The most serious problems show up only when somebody is signed in. Can one custo
 
 Kovo needs at least two accounts to find out. If your app has roles, add one account for each. Your agent creates them in the lab, with made-up passwords. Never use your own account.
 
-To add an account of your app by hand, and to check that both can sign in:
+To add an account of your app by hand:
 
 ```sh
 kovo persona add --handle ada --kind login --email ada@example.com --tenant ada --secret-prompt
+```
+
+Type the password when Kovo asks. Add `bob` the same way. Then check that both can sign in:
+
+```sh
 kovo persona test ada bob
 ```
 
@@ -62,18 +67,18 @@ If a finding has no recorded proof, scan again.
 
 You can ask your agent for all of this in your own words, or type the command.
 
-| What you want                              | Command             |
-| ------------------------------------------ | ------------------- |
-| See whether Kovo runs, and what to do next | `kovo status`       |
-| Stop Kovo and free its memory              | `kovo down`         |
-| Start Kovo again, also after a restart     | `kovo setup`        |
-| Open the dashboard                         | `kovo login`        |
-| See earlier scans                          | `kovo runs list`    |
-| List your test accounts                    | `kovo persona list` |
-| Start the lab with new code                | `kovo lab boot`     |
-| Stop the lab and keep its data             | `kovo lab stop`     |
-| Delete the lab's data                      | `kovo lab down`     |
-| Find out what is wrong                     | `kovo doctor`       |
+| What you want                              | Command                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| See whether Kovo runs, and what to do next | `kovo status`                                                       |
+| Stop Kovo and free its memory              | `kovo down`                                                         |
+| Start Kovo again, also after a restart     | `kovo setup`                                                        |
+| Open the dashboard                         | `kovo login`, then open the link it prints. It works for 5 minutes. |
+| See earlier scans                          | `kovo runs list`                                                    |
+| List your test accounts                    | `kovo persona list`                                                 |
+| Start the lab with new code                | `kovo lab boot`                                                     |
+| Stop the lab and keep its data             | `kovo lab stop`                                                     |
+| Delete the lab's data                      | `kovo lab down`                                                     |
+| Find out what is wrong                     | `kovo doctor`                                                       |
 
 Type the `kovo lab` and `kovo scan` commands in the folder of your app.
 
@@ -113,7 +118,9 @@ Choose one. This keeps your data for a later install, which is several GB:
 kovo uninstall
 ```
 
-This deletes the data too, which you cannot undo:
+Kovo asks whether to delete the data too. Press Enter to keep it.
+
+This deletes the data too. Kovo does not ask again, and you cannot undo it:
 
 ```sh
 kovo uninstall --purge
@@ -154,7 +161,7 @@ In the lab, a stand-in usually answers in place of other companies' services. No
 **Not covered yet:**
 
 - **Supabase:** Realtime, Edge Functions and image transformations
-- **Clerk:** sign-in with Google or another provider, and events about organizations
+- **Clerk:** sign-in with Google or another provider
 - **Firebase:** sign-in with Google or a mailed link, and apps whose pages use Firestore directly
 
 The report lists what was left out under “Not tested”.
@@ -185,6 +192,8 @@ If a Docker is already running on Windows or Mac at the first setup, Kovo uses t
 | `.kovo` in your home folder         | The `kovo` command, settings, logs, and usually the sandbox with your scans |
 | `.colima` in your home folder (Mac) | The virtual machine with your scans                                         |
 | `.kovo` in the folder of your app   | The files that start the lab, its test keys, and the reports                |
+
+Your app's own folder stays where it is. If you gave Kovo a GitHub address, it puts the app into `.kovo/apps` in your home folder. After you change code, `kovo lab boot` starts the lab with it.
 
 Kovo also adds itself to your PATH. On Windows, it turns on WSL if it was off.
 
