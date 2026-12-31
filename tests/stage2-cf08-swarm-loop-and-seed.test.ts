@@ -229,8 +229,8 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
           command: "kovo-board lead items --route 'GET /items' 'answers every persona'",
         }
         if (turn === 0) return reply('', 'bash', lead)
-        // The lead alone never wakes the Root; this note does.
-        if (turn === 1) return reply('', 'bash', { command: 'kovo-board note items half read' })
+        // No worker reached the wire, so the lead wakes the Root; the fact alone would not.
+        if (turn === 1) return reply('', 'bash', { command: 'kovo-board fact items half read' })
         return reply('items covered')
       }
       if (turn === 0) return reply('', 'spawn_worker', { area: 'items', brief: 'probe items' })
@@ -240,7 +240,7 @@ describe('(f) a board post that woke the Root never strands finish_scan', () => 
       return finish()
     }, 1)
     assert.equal(rootSaw.length, 2, 'one held finish_scan per worker, never one per poll')
-    assert.equal(rootSaw[0]!.pushed, '', 'the note woke it before the child settled')
+    assert.equal(rootSaw[0]!.pushed, '', 'the lead woke it before the child settled')
     assert.match(rootSaw[1]!.tool, /finish_scan not applied: sub-worker results not delivered yet/)
     assert.match(rootSaw[1]!.pushed, /items covered/)
     assert.equal(r.counters.get('coding_swarm.root.tool.finish_scan'), 2)

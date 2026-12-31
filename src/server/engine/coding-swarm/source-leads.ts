@@ -26,7 +26,12 @@ import {
   type LeadAcquittal,
   type LeadWireRead,
 } from './board-lead-lifecycle.ts'
-import { leadWireAnswerOf, type LeadWireRow, type LeadWireUniverse } from './lead-wire-answer.ts'
+import {
+  leadWireAnswerOf,
+  sentPathOf,
+  type LeadWireRow,
+  type LeadWireUniverse,
+} from './lead-wire-answer.ts'
 import type { MinimalSwarmRuntime, MinimalWorkerOptions } from './worker-loop.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import { toCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -48,10 +53,6 @@ function universeOf(fork: unknown): LeadWireUniverse {
   return egressUniverseOf(fork === CANONICAL_UNIVERSE ? null : { forkId: fork })
 }
 
-/** The path a ledger line was sent on; `null` once it holds a folded segment, which may stand for any object. */
-const sentPathOf = (wireRoute: unknown): string | null =>
-  typeof wireRoute === 'string' && !wireRoute.split('/').includes(':id') ? wireRoute : null
-
 /** Whether a ledger line's `graphqlErrors` (`GraphqlErrorReading`) says no field was served. */
 const isGraphqlRefused = (errors: unknown): boolean =>
   typeof errors === 'object' && errors !== null && 'kind' in errors && errors.kind === 'refused'
@@ -66,6 +67,7 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
     return null
   }
   const { workerId, roundId, method, pathTemplate, opId, surfacePath, persona, status } = r
+  const { wireRoute } = r
   const origin = typeof r.origin === 'string' ? toCanonicalOrigin(r.origin) : null
   if (origin === null || typeof workerId !== 'string' || typeof roundId !== 'string') return null
   if (typeof persona !== 'string' || typeof status !== 'number') return null
@@ -84,7 +86,7 @@ function wireRowOf(line: string, onUnparsable: () => void): LeadWireRow | null {
     roundId,
     origin,
     op,
-    path: sentPathOf(r['wireRoute']),
+    path: typeof wireRoute === 'string' ? sentPathOf(wireRoute) : null,
     persona,
     universe,
     answer,

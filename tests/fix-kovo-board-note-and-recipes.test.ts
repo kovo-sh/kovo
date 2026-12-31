@@ -1,7 +1,7 @@
 /**
  * Worker ergonomics pins:
- *   - `kovo-board note` (the verb the board renders as `#N note`) posts instead of exiting 2; every worker-postable
- *     rendered line (`#N note`, `#N fact`, `#N lead`) names a verb the CLI accepts, and the usage error lists exactly
+ *   - `kovo-board note` is retired and says what replaces it; every worker-postable
+ *     rendered line (`#N fact`, `#N lead`) names a verb the CLI accepts, and the usage error lists exactly
  *     those verbs.
  *   - Cross-tenant oracle recipes bind `a` / `b` to personas in DISTINCT tenants (never the first two personas,
  *     which may share one tenant); the intra-tenant RBAC recipe binds a same-tenant pair by declared role rank.
@@ -15,46 +15,31 @@ import { boardLeadHost, factBoundBoard } from './helpers/swarm-board-test-factor
 import { ROUTE_ORACLE_SPECS } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 
 describe('kovo-board verbs match the rendered board 1:1', () => {
-  it('note <area> <text> and note <text> post untargeted notes (exit 0)', () => {
+  it('note is retired: it posts nothing and names the verbs that replace it', () => {
     const b = new SwarmBoard(() => undefined)
-    const withArea = runKovoBoardCommand(
-      b,
-      'w13',
-      ['note', 'billing', 'dry_run_ready on refunds'],
-      undefined,
-      new SourceRouteSink(),
-      boardLeadHost(),
-    )
-    assert.equal(withArea.exitCode, 0, withArea.text)
-    assert.match(withArea.text, /^posted note #1 /)
-    assert.equal(
-      runKovoBoardCommand(
+    for (const [argv, stdin] of [
+      [['note', 'billing', 'dry_run_ready on refunds'], undefined],
+      [['note'], 'from stdin\n'],
+      [['note'], undefined],
+    ] as const) {
+      const out = runKovoBoardCommand(
         b,
         'w13',
-        ['note'],
-        'from stdin\n',
+        argv,
+        stdin,
         new SourceRouteSink(),
         boardLeadHost(),
-      ).exitCode,
-      0,
-    )
-    assert.equal(
-      runKovoBoardCommand(b, 'w13', ['note'], undefined, new SourceRouteSink(), boardLeadHost())
-        .exitCode,
-      2,
-      'empty note is a usage error',
-    )
-    assert.deepEqual(b.readDeltaSince(0).events.map(renderSwarmBoardEvent), [
-      '#1 note (w13) billing dry_run_ready on refunds',
-      '#2 note (w13) from stdin',
-    ])
+      )
+      assert.equal(out.exitCode, 2)
+      assert.match(out.text, /^kovo-board note: retired; .*kovo-board fact <text>.*kovo-board lead/)
+    }
+    assert.equal(b.head, 0)
   })
 
   it('every rendered worker post names an accepted verb; usage lists the same verbs', () => {
     const { board: b } = factBoundBoard()
     for (const argv of [
       ['fact', 'x'],
-      ['note', 'y'],
       ['lead', 'orders', '--route', 'GET /orders', 'z'],
     ])
       assert.equal(
@@ -64,7 +49,7 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
         argv.join(' '),
       )
     const verbs = b.readDeltaSince(0).events.map(e => renderSwarmBoardEvent(e).split(' ')[1]!)
-    assert.deepEqual(verbs, ['fact', 'note', 'lead'])
+    assert.deepEqual(verbs, ['fact', 'lead'])
     const usage = runKovoBoardCommand(
       b,
       'w1',
@@ -82,8 +67,8 @@ describe('kovo-board verbs match the rendered board 1:1', () => {
       'fact',
       'lead',
       'leads',
-      'note',
       'open',
+      'release',
       'route',
     ])
     for (const v of verbs) assert.ok(usageVerbs.includes(v), `rendered verb ${v} is accepted`)

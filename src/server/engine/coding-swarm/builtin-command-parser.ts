@@ -159,7 +159,7 @@ function lex(command: string, isBuiltin: (word: string) => boolean): LexedLine |
     cur = ''
     has = false
   }
-  /** `#<digits>` where `kovo-board claim|attach|acquit` takes its lead number (never a comment there). */
+  /** `#<digits>` where `kovo-board claim|release|attach|acquit` takes its lead number (never a comment there). */
   const atLeadNumber = (s: Segment, at: number): boolean => {
     let end = at + 1
     while (end < command.length && isAsciiDigit(command[end]!)) end += 1
@@ -359,16 +359,16 @@ function lineArgvOf({ segments, operators }: LexedLine): string[] {
 
 const isEmpty = (s: Segment): boolean => s.words.length === 0 && s.heredocs.length === 0
 
-/** `kovo-board claim|attach|acquit` (after wrapper prefixes): the next word is a lead number. */
+/** `kovo-board claim|release|attach|acquit` (after wrapper prefixes): the next word is a lead number. */
 function isLeadNumberHead(words: readonly string[]): boolean {
   const [head, verb, ...rest] = unwrapCommandPrefix(words)
-  const takesLead = verb === 'claim' || verb === 'attach' || verb === 'acquit'
+  const takesLead = ['claim', 'release', 'attach', 'acquit'].includes(verb ?? '')
   return head === 'kovo-board' && takesLead && rest.length === 0
 }
 
 /**
  * `kovo-board note|fact`, `kovo-board lead <targetArea>` or `kovo-board acquit <lead#>` with its two flags (after wrapper
- * prefixes): board prose follows.
+ * prefixes): board prose follows. `note` is retired; it is still read so that its refusal reaches the model whole.
  */
 function isBoardProseHead(words: readonly string[]): boolean {
   const [head, verb, ...rest] = unwrapCommandPrefix(words)
