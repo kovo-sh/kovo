@@ -84,7 +84,7 @@ async function harness(t: TestContext) {
     return { sourceLeadRef, origin, method, pathTemplate, operationKey }
   }
   const tier2 = (l: StoredVerificationLead) =>
-    storage.recordPolicyCorroboratedAssessment(runId, l, JUDGED)
+    storage.recordPolicyCorroboratedAssessment(runId, l, JUDGED, null)
   const tier3 = (l: StoredVerificationLead) => {
     const verdict = mintSourceEvidence(
       {

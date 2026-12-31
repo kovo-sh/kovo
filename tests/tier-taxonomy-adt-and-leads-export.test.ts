@@ -44,6 +44,7 @@ import { g4SnapshotOf, loadG4Cases } from './fixtures/c111-open-by-design/g4-cor
 import { mintSourceEvidence } from './helpers/source-evidence-verdict.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
 
+const VECTOR = 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N'
 const SECRET = 'q7Z!tier-taxonomy-secret-9xK'
 const POLICY: RedactionPolicy = {
   zdr: false,
@@ -239,6 +240,10 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
     runId,
     judgedRow,
     judgedVerdict(judgedLead!.operationKey),
+    {
+      ...{ score: 4.3, severity: 'medium', effectDataClass: 'metadata' },
+      vector: VECTOR,
+    },
   )
 
   const subject = {
@@ -342,6 +347,8 @@ test('leads.json + Markdown: only reviewed Tier 2 / Tier 3 rows; unreviewed lead
   const h2 = md.indexOf('### Tier 2: Live Verified (1)')
   const h3 = md.indexOf('### Tier 3: Source-Evidenced (2)')
   assert.ok(h2 > 0 && h3 > h2, 'Tier 2 then Tier 3 render as separate sections')
+  assert.ok(md.slice(h2, h3).includes(`| 4.3 medium (\`${VECTOR}\`) |`))
+  assert.doesNotMatch(md.slice(h3), /CVSS|calibrated/i, 'Tier 3 is unrated')
   assert.ok(md.slice(h3).includes('src/routes/webhooks.ts:42-68'))
   assert.ok(md.slice(h3).includes(wireWitness.kisSnapshotId), 'the wire witness is named')
   assert.doesNotMatch(md, /Runtime-Evidenced|Unverified Lead|explore_unproved/)

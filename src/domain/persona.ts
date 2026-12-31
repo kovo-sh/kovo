@@ -126,7 +126,7 @@ function isJson(text: string): boolean {
 }
 
 /** A provider the lab's sign-in fake plays (`signIn` in `.kovo/lab.json`; `SignInKind` in `packages/cli/src/lab-idp.mjs`). */
-const labIdpKinds = ['google', 'microsoft', 'oidc'] as const
+const labIdpKinds = ['google', 'microsoft', 'oidc', 'auth0'] as const
 export type LabIdpKind = (typeof labIdpKinds)[number]
 
 /** Sign-ins without a password: the app mails the account a link to open, or a code to type (local labs only). */

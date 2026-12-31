@@ -97,9 +97,10 @@ test('a mailed token is redacted from log lines in every escaped form', () => {
 const APP = 'http://app-a-web:3000'
 const GOOGLE = 'https://accounts.google.com'
 const OIDC = 'http://mock-idp:8080'
+const AUTH0_DOMAIN = 'app-a.eu.auth0.com'
 
 function signInWith(kinds: string[]): PersonaSignIn {
-  const providers = kinds.map(kind => ({ kind, redirectUris: ['/cb'] }))
+  const providers = kinds.map(kind => ({ kind, redirectUris: ['/cb'], domain: AUTH0_DOMAIN }))
   const on = { kind: 'on', providers, accounts: [] }
   const hosts = [...labIdpCli.signInRoutes(on), ...labIdpCli.labIssuerHosts(on)]
   const vendorRoutes: LabVendorRoutes = {
@@ -185,6 +186,13 @@ test('an account goes to its own provider when the page offers two, else to the 
     assert.equal(new URL(page.url()).origin, origin, via)
     assert.equal(offered.clicked.length, clicks, via)
   }
+  // Every Auth0 tenant has a host of its own, so its label finds it.
+  const { vendorRoutes } = signInThrough(signInWith(['google', 'auth0']), 'auth0')
+  assert.ok(vendorRoutes.kind === 'gate')
+  assert.deepEqual(
+    vendorRoutes.hosts.map(h => h.host),
+    [AUTH0_DOMAIN],
+  )
 })
 
 test('an account whose provider is not on the page or not in the lab never goes to another one', async () => {

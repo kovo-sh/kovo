@@ -3,7 +3,8 @@
  * headers the context-window probe sends, no model needed). HTTP 401/403 and 402 map through the shared failure
  * policy to `rejected` / `no_credit`; a 2xx answer is `ok`. A network failure or any other status proves nothing about
  * the key, so it is `unchecked` and records nothing new. A provider that runs its models itself is then asked for one
- * very small answer of Kovo's default model, because its model list does not tell whether the account can pay. A rejected
+ * very small answer of Kovo's default model, because its model list does not tell whether the account can pay, and a key
+ * that may not read the list may still run models: only a rejected key is not asked. A rejected
  * key is still saved (credit can be added later); the provider row shows the problem.
  */
 import type { z } from 'zod'
@@ -95,7 +96,7 @@ export async function probeProviderKey(target: ProviderKeyTarget): Promise<Provi
   }
   const listed = keyCheckFromStatus(target.endpoint, status)
   const serving = knownProviderAt(target.endpoint)?.serving
-  if (listed.kind !== 'ok' || serving?.kind !== 'own') return listed
+  if (listed.kind === 'rejected' || serving?.kind !== 'own') return listed
   return callOnce(target, serving.anywhere.model)
 }
 

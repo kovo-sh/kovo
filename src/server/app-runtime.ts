@@ -24,6 +24,7 @@ import {
 import { composeRun, type RunComposeDeps } from './app/compose/compose-run.ts'
 import type { LiveRunGraph } from './engine/live-adapters.ts'
 import type { KovoConfig } from './app/config/index.ts'
+import { loadExportRedactionPolicy } from './app/export/export-redaction-policy.ts'
 import { CanaryBroker } from './boundary/transport/canary-broker.ts'
 import {
   configureGlobalKillSwitch,
@@ -323,6 +324,8 @@ export class AppRuntime {
           !this.killSwitch.isActive() && licenseAllows(readLicense(this.store, this.licenseOptions), 'scheduler'),
         dashboardOrigin: this.dashboardOrigin,
         webhookPolicy: { allowLoopback: this.config.safety.allowLoopbackSlackWebhook },
+        redactionPolicy: run =>
+          loadExportRedactionPolicy(this.store, run, { zdr: undefined, extraSecrets: [], context: 'Slack alert' }),
         now: Date.now,
       })
       this.registerDisposer('project-scheduler', () => scheduler.stop())

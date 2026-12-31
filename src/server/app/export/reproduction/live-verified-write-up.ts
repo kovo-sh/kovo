@@ -7,21 +7,16 @@ import type {
   ReproductionStep,
   ReproductionSteps,
 } from '../../../../shared/finding-reproduction.ts'
-import { storedWitnessSnapshotIds } from '../../../../lead.ts'
 import { lookupVulnTaxonomy } from '../../../../vuln-taxonomy.ts'
 import { CANONICAL_UNIVERSE } from '../../../core/ids/exchange-universe.ts'
+import { judgedAttemptOf } from '../../../orchestration/judged-attempt.ts'
 import { TIER2_JUDGED_EVENT } from '../../../orchestration/run-session-judged.ts'
 import type { RedactionPolicy } from '../../../redact.ts'
 import type { StandingPolicyCorroboratedAssessment } from '../../../storage/repos/policy-corroborated-assessments.ts'
-import {
-  judgedCasesOf,
-  sealedAttemptsOf,
-  type JudgedCase,
-} from '../../../storage/repos/proof-evidence-reads.ts'
+import { judgedCasesOf, type JudgedCase } from '../../../storage/repos/proof-evidence-reads.ts'
 import type { StoredVerificationLead } from '../../../storage/repos/verification-leads.ts'
 import type { Store } from '../../../store.ts'
 import { probedOperationOf } from '../../../verify/leads/lead-admission.ts'
-import { readKernelInputSnapshot } from '../../../verify/replay/kernel-input-snapshot.ts'
 import { accountsOf, NO_REQUEST, REQUEST_GONE, scriptOf } from './finding-reproduction.ts'
 import { lastRoundOf, loadRequests, type RecordedRequest } from './recorded-requests.ts'
 import { requestStepsOf } from './request-steps.ts'
@@ -58,19 +53,9 @@ function judgedExchangeIdsOf(
   probeId: string,
 ): readonly string[] | null {
   if (lead.exchangeIds[0] === probeId) return lead.exchangeIds
-  const named = storedWitnessSnapshotIds(lead.evidence) ?? []
-  const reader = store.createKisExchangeReader(lead.runId)
-  try {
-    for (const sealed of sealedAttemptsOf(store.client, lead.runId, named)) {
-      const read = readKernelInputSnapshot(sealed, reader.read)
-      const probed = read.ok ? probedOperationOf(read.snapshot) : null
-      if (probed?.probe.exchangeId === probeId)
-        return [probeId, ...probed.sameOp.map(f => f.exchangeId)]
-    }
-    return null
-  } finally {
-    reader.dispose()
-  }
+  const attempt = judgedAttemptOf(store, lead.runId, lead, probeId)
+  const probed = attempt && probedOperationOf(attempt)
+  return probed && [probeId, ...probed.sameOp.map(f => f.exchangeId)]
 }
 
 /** `exchangeIds`: the request the lead is about first, then every other one on the same operation. */

@@ -35,6 +35,7 @@
  * never changes the CLI exit code.
  */
 import { readTier2AttorneyConfig } from '../core/config/index.ts'
+import { tier2CvssOf } from '../verify/tier2-cvss-facts.ts'
 import { LEXICAL_SPAN_LIVENESS } from '../verify/policy-corroboration/lexical-liveness.ts'
 import { bootstrapV9Routes } from '../engine/live-bootstrap.ts'
 import { JUDGING_SHORT_OF_MONEY_EVENT } from '../core/ports/llm-spend.ts'
@@ -43,6 +44,7 @@ import type { GridRoute } from '../engine/proxy-grid.ts'
 import { runProviderCircuit } from '../engine/run-provider-circuit.ts'
 import type { ObservedDenialFact } from '../verify/policy-corroboration/case-file.ts'
 import { deriveVaultProberIdentities } from '../boundary/auth/vault-auth-custody-facts.ts'
+import { judgedAttemptOf } from './judged-attempt.ts'
 import { siblingFactIndexOf } from './judged-observed-denials.ts'
 import { caseFundingOf, judgingPricesOf } from './judging-money.ts'
 import { reviewLeadOriginsOf } from './review-lead-origins.ts'
@@ -569,7 +571,12 @@ export async function startTier2JudgedPass(
     const record: Tier2JudgedPass['record'] = (lead, verdict, convictionKey, claims) => {
       // A verdict arriving after the wall budget closed the pass is dropped (the lead stays internal), never persisted late.
       if (!recording) return
-      session.graph.storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict)
+      const { effect } = verdict
+      const cvss = tier2CvssOf({
+        ...{ vulnClass: lead.vulnClass, method: lead.method, effect },
+        snapshot: judgedAttemptOf(storage, session.run.id, lead, effect.probeExchangeId),
+      })
+      storage.recordPolicyCorroboratedAssessment(session.run.id, lead, verdict, cvss)
       // The conviction's argued case and branch facts, keyed to its `(runId, leadId)` row (`lead_abstained` carries the
       // same reply fields).
       reviewEvent(session, TIER2_JUDGED_EVENT.leadJudged, 'Tier 2 Judged lead judged.', {

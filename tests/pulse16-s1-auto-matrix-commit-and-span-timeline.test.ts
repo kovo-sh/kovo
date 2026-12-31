@@ -35,6 +35,7 @@ const leadDoc: DefenseCaseDoc = {
   storedExecution: 'none',
   anonymousWrite: 'none',
   delivery: 'none',
+  vaultMatch: 'none',
   hostMints: [],
   suspectedGrants: [],
   siblingSpans: NO_SIBLING_SPANS,

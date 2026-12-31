@@ -50,6 +50,7 @@ import { forkLabelsOf, type CaseForkLabel } from './case-fork-label.ts'
 import type { ActorOwnerRelation } from './actor-standing.ts'
 import type { OwnerReference } from './pre-write-owner.ts'
 import type { RecordedHeader } from './replay-provenance.ts'
+import { vaultCredentialOwnersOf } from './vault-credential-match.ts'
 import {
   shownSiblingsOf,
   type CaseLead,
@@ -123,6 +124,8 @@ export interface DefenseCaseDoc {
   readonly anonymousWrite: CaseAnonymousWrite | 'none'
   /** `none`: the effect under review is no mail or webhook the probe caused. */
   readonly delivery: CaseDelivery | 'none'
+  /** `none`: the probe's answer holds no vault credential the host can tie to another persona. */
+  readonly vaultMatch: CaseVaultMatch | 'none'
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
@@ -160,6 +163,13 @@ export interface CaseDelivery {
   readonly probe: string
   readonly plane: SealedDeliveryFact['plane']
   readonly link: SealedDeliveryFact['link']
+}
+
+/** Whose vault credentials the probe's answer held: never a value, a length or a digest. */
+export interface CaseVaultMatch {
+  /** The case file's own token of the probe (`x<n>`). */
+  readonly probe: string
+  readonly owners: readonly CaseParty[]
 }
 
 export interface CasePreWriteOwner {
@@ -273,7 +283,7 @@ export const defenseCaseDocOf = (
   caseDocOf(
     reviewerFactsOf(snapshot, suspectedGrants),
     context,
-    blindedSiblingsOf(snapshot, shown),
+    blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
   )
 
@@ -291,11 +301,13 @@ interface BlindedSiblings {
     readonly above: readonly ReviewerPersona[]
     readonly below: readonly ReviewerPersona[]
   }
+  readonly credentialOwners: readonly ReviewerPersona[]
 }
 
 function blindedSiblingsOf(
   snapshot: KernelInputSnapshotV1,
   { denials, identityReads, ownerIdentity, preWrite, rank }: ShownSiblings,
+  credentialOwners: readonly string[],
 ): BlindedSiblings {
   const personaOf = (handle: string): ReviewerPersona => ({
     handle,
@@ -305,6 +317,7 @@ function blindedSiblingsOf(
     rank: { above: rank.above.map(personaOf), below: rank.below.map(personaOf) },
     denials,
     preWrite,
+    credentialOwners: credentialOwners.map(personaOf),
     identityReads: reviewerIdentityReadsOf(snapshot, identityReads),
     ownerIdentity: ownerIdentity.map(({ persona, references, reads }) => ({
       ...{ persona: personaOf(persona), references },
@@ -317,7 +330,7 @@ function blindedSiblingsOf(
 function caseDocOf(
   reviewed: ReviewerFacts,
   { lead, secrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
-  { denials, identityReads, ownerIdentity, preWrite, rank }: BlindedSiblings,
+  { denials, identityReads, ownerIdentity, preWrite, rank, credentialOwners }: BlindedSiblings,
   delivery: SealedDeliveryFact | 'none',
 ): DefenseCaseDoc {
   const { personas, canaries, slots } = reviewed
@@ -338,6 +351,7 @@ function caseDocOf(
     ...ownerIdentity.map(({ persona }) => persona),
     ...rank.above,
     ...rank.below,
+    ...credentialOwners,
   ]
   const personaTokens = tokensFor(
     [
@@ -520,6 +534,13 @@ function caseDocOf(
             probe: readAnswerOf(delivery.causeExchangeId).exchangeId,
             plane: delivery.plane,
             link: delivery.link,
+          },
+    vaultMatch:
+      credentialOwners.length === 0
+        ? 'none'
+        : {
+            probe: readAnswerOf(slots.probe).exchangeId,
+            owners: shuffled(credentialOwners.map(partyOfPersona), draw),
           },
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,

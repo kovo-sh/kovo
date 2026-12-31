@@ -1,0 +1,460 @@
+/**
+ * An app that signs in with Auth0, on Kovo's fake sign-in provider: the lab file's `signIn.auth0`, what the tenant's host
+ * answers, and what its tokens say. In-process (no listener): the lab file goes through the CLI's own code, and a plain
+ * request stands for the app's library. The boot check and a real browser have their cases beside the other providers'.
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { test } from 'node:test'
+import type { TestContext } from 'node:test'
+import {
+  LAB_IDP_FIELDS,
+  LAB_IDP_SIGN_IN_PATH,
+  labIdpProof,
+} from '../src/server/core/auth/lab-idp-challenge.ts'
+import type { ExtHttpReply } from '../src/server/runtime/lab/ext-mock-http.ts'
+import { MockOidcProvider } from '../src/server/runtime/lab/ext-mock-oidc.ts'
+import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
+import { LabIdp } from '../src/server/runtime/lab/lab-idp.ts'
+import { labIdpCli, labRepo, verifiedClaims } from './helpers/lab-idp-lab.ts'
+
+const DOMAIN = 'app-a.eu.auth0.com'
+const ORIGIN = `https://${DOMAIN}`
+const APP = 'http://app-a-web:3000'
+const CALLBACK = `${APP}/auth/callback`
+const REPORTS = 'https://api.app-a.test'
+const ORDERS = 'orders'
+const ROLES = 'https://app-a.test/roles'
+const SPA_ID = 'spaClientIdFromTheCode'
+const ADA = {
+  ...{ email: 'ada@app-a.test', password: 'lab-ada-1', name: 'Ada Owner', roles: ['admin'] },
+  permissions: ['read:reports'],
+}
+const BOB = {
+  ...{ email: 'bob@app-b.test', password: 'lab-bob-1', id: 'auth0|bob' },
+  emailVerified: false,
+}
+const TENANT = {
+  domain: DOMAIN,
+  clients: [
+    { name: 'web', redirectUris: ['/auth/callback'] },
+    { name: 'spa', redirectUris: ['/auth/callback'], public: true, clientId: SPA_ID },
+  ],
+  apis: [
+    { audience: REPORTS, permissions: ['read:reports', 'delete:reports'], rbac: true },
+    { audience: ORDERS, permissions: ['read:orders'] },
+  ],
+}
+const SIGN_IN = { auth0: TENANT, claimNames: { roles: ROLES }, accounts: [ADA, BOB] }
+
+const VERIFIER = 'a-code-verifier-of-the-app-that-is-long-enough'
+const PKCE = {
+  code_challenge: createHash('sha256').update(VERIFIER).digest('base64url'),
+  code_challenge_method: 'S256',
+}
+const DAY_SEC = 86_400
+type Query = Record<string, string>
+type Tokens = Record<string, any>
+type Headers = Array<[string, string]>
+
+const parse = (reply: ExtHttpReply): Tokens => JSON.parse(reply.body)
+const locationOf = (reply: ExtHttpReply): URL => {
+  const location = reply.headers.find(([name]) => name === 'location')?.[1]
+  return new URL(location ?? assert.fail(`${reply.status} ${reply.body}`), ORIGIN)
+}
+
+/** The tenant as a lab boot makes it from the lab file. */
+function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
+  const repo = labRepo(t, { signIn })
+  const file = labIdpCli.readLabSignIn(repo)
+  assert.equal(file.kind, 'on', file.reason)
+  labIdpCli.mintSignInClients(repo, file)
+  const config = labIdpConfigSchema.parse(labIdpCli.planLabIdp(repo, file, [APP]))
+  const tenant = config.providers.find(p => p.kind === 'auth0') ?? assert.fail('no tenant')
+  const [web] = tenant.clients
+  const client = { client_id: web!.clientId, client_secret: web!.clientSecret ?? '' }
+  let now = 1_800_000_000_000
+  const log: string[] = []
+  const budget = 256 * 1024
+  const options = (primary: MockOidcProvider) => ({
+    ...{ primary, grantBudgetBytes: budget, nowMs: () => now },
+    log: (line: string) => void log.push(line),
+  })
+  let primary = MockOidcProvider.create(
+    { issuer: 'http://mock-idp:8080', tokenLifetimeSec: 3600, grantBudgetBytes: budget },
+    () => now,
+  )
+  let idp = LabIdp.configure(config, null, options(primary))
+  const send = (method: string, path: string, headers: Headers = [], body = '') =>
+    idp.handle(DOMAIN, { method, path, headers, body: Buffer.from(body) })
+  const post = (path: string, form: Query, headers: Headers = []) =>
+    send('POST', path, headers, new URLSearchParams(form).toString())
+  const authorize = (query: Query = {}) =>
+    send(
+      'GET',
+      `/authorize?${new URLSearchParams({
+        ...{ client_id: client.client_id, redirect_uri: CALLBACK, response_type: 'code' },
+        ...{ scope: 'openid', state: 'st-1', ...PKCE, ...query },
+      })}`,
+    )
+  /** Where the browser is sent after the account signed in on Kovo's page. */
+  const signIn_ = (query: Query = {}, who: { email: string; password: string } = ADA): URL => {
+    const page = locationOf(authorize(query))
+    assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH, page.href)
+    const request = page.searchParams.get('request') ?? ''
+    return locationOf(
+      post(page.pathname + page.search, {
+        [LAB_IDP_FIELDS.account]: who.email,
+        [LAB_IDP_FIELDS.proof]: labIdpProof(who.password, request, who.email),
+      }),
+    )
+  }
+  const codeFor = (query?: Query, who?: typeof BOB | typeof ADA): string =>
+    signIn_(query, who).searchParams.get('code') ?? assert.fail('no code')
+  const exchange = (code: string) => ({
+    ...{ grant_type: 'authorization_code', code, redirect_uri: CALLBACK, code_verifier: VERIFIER },
+  })
+  const tokensOf = (reply: ExtHttpReply): Tokens => {
+    assert.equal(reply.status, 200, reply.body)
+    return parse(reply)
+  }
+  return {
+    ...{ config, tenant, client, log, send, post, authorize, signIn: signIn_, codeFor, exchange },
+    tokens: (query?: Query, who?: typeof BOB | typeof ADA) =>
+      tokensOf(post('/oauth/token', { ...client, ...exchange(codeFor(query, who)) })),
+    renew: (refresh_token: string, more: Query = {}) =>
+      post('/oauth/token', { ...client, grant_type: 'refresh_token', refresh_token, ...more }),
+    userinfo: (token: string) => send('GET', '/userinfo', [['Authorization', `Bearer ${token}`]]),
+    keys: () => parse(send('GET', '/.well-known/jwks.json')),
+    read: (token: string) =>
+      verifiedClaims(token, parse(send('GET', '/.well-known/jwks.json')) as any),
+    advance: (sec: number) => void (now += sec * 1000),
+    nowSec: () => Math.floor(now / 1000),
+    issued: () => primary.snapshotIssuanceLedger().records,
+    /** The service starts again: from its saved state, and with the settings of the boot. */
+    restart: () => {
+      const saved = JSON.parse(JSON.stringify([primary.snapshot(), idp.snapshot()]))
+      primary = MockOidcProvider.restore(saved[0], () => now)
+      const loaded = LabIdp.restore(saved[1], options(primary))
+      idp = LabIdp.configure(config, loaded.snapshot(), options(primary))
+    },
+  }
+}
+
+test('an app of an Auth0 tenant signs in', async t => {
+  const lab = auth0Lab(t)
+
+  await t.test('the discovery document has the slash and names only what is there', () => {
+    const document = parse(lab.send('GET', '/.well-known/openid-configuration'))
+    assert.equal(document['issuer'], `${ORIGIN}/`)
+    const addresses = Object.entries(document).filter(([name]) => /_(endpoint|uri)$/.test(name))
+    assert.deepEqual(Object.fromEntries(addresses), {
+      authorization_endpoint: `${ORIGIN}/authorize`,
+      token_endpoint: `${ORIGIN}/oauth/token`,
+      userinfo_endpoint: `${ORIGIN}/userinfo`,
+      jwks_uri: `${ORIGIN}/.well-known/jwks.json`,
+    })
+    assert.deepEqual(document['code_challenge_methods_supported'], ['S256'])
+    assert.deepEqual(document['response_modes_supported'], ['query'])
+  })
+
+  await t.test(
+    'a token for an API names it, and with role-based access only what the user has',
+    () => {
+      const scope = 'openid profile email read:reports delete:reports made:up'
+      const got = lab.tokens({ audience: REPORTS, scope })
+      const access = lab.read(got['access_token'])
+      const iat = lab.nowSec()
+      assert.deepEqual(access, {
+        ...{ iss: `${ORIGIN}/`, sub: access['sub'], iat, exp: iat + DAY_SEC },
+        aud: [REPORTS, `${ORIGIN}/userinfo`],
+        azp: lab.client.client_id,
+        scope: 'openid profile email read:reports',
+        permissions: ['read:reports'],
+        [ROLES]: ['admin'],
+      })
+      assert.match(String(access['sub']), /^auth0\|[0-9a-f]{24}$/)
+      assert.equal(got['scope'], access['scope'])
+      assert.equal(got['expires_in'], DAY_SEC)
+      // Bob has no right there; and without `openid` the token is for the API alone.
+      const none = lab.tokens({ audience: REPORTS, scope: 'read:reports' }, BOB)
+      const { aud, permissions, scope: given } = lab.read(none['access_token'])
+      assert.deepEqual([aud, permissions, given], [REPORTS, [], ''])
+      assert.equal('id_token' in none, false)
+      assert.equal(lab.userinfo(none['access_token']).status, 401)
+    },
+  )
+
+  await t.test(
+    'without role-based access everybody gets every known right that is asked for',
+    () => {
+      const got = lab.tokens({ audience: ORDERS, scope: 'openid read:orders write:orders' }, BOB)
+      const access = lab.read(got['access_token'])
+      assert.equal(access['scope'], 'openid read:orders')
+      assert.equal('permissions' in access, false)
+    },
+  )
+
+  await t.test('without an API the access token is a text nobody can read, for userinfo', () => {
+    const got = lab.tokens({ scope: 'openid email' })
+    const token: string = got['access_token']
+    assert.match(token, /^[\w-]+$/, 'no JWT')
+    assert.ok(!Buffer.from(token, 'base64url').includes(ADA.email))
+    const { sub } = lab.read(got['id_token'])
+    const email = { email: ADA.email, email_verified: true }
+    assert.deepEqual(parse(lab.userinfo(token)), { ...email, [ROLES]: ['admin'], sub })
+    // One changed character, a longer spelling of the same bytes, and the ID token.
+    const flipped = `${token.slice(0, 40)}${token[40] === 'A' ? 'B' : 'A'}${token.slice(41)}`
+    for (const other of [flipped, `${token}=`, 'x', got['id_token']]) {
+      const refused = lab.userinfo(other)
+      assert.deepEqual([refused.status, parse(refused)['error']], [401, 'invalid_token'])
+    }
+    assert.equal(
+      lab.issued().filter(r => r.signatureSha256 === null && r.kind === 'access_token').length,
+      1,
+    )
+  })
+
+  await t.test('the ID token has what profile and email ask for, for ten hours', () => {
+    const about = (query: Query, who?: typeof BOB) => {
+      const got = lab.tokens(query, who)
+      const { iss, aud, sub, iat, exp, auth_time, ...rest } = lab.read(got['id_token'])
+      assert.deepEqual([iss, aud], [`${ORIGIN}/`, lab.client.client_id])
+      assert.equal(Number(exp) - Number(iat), 36_000)
+      assert.equal(auth_time, iat)
+      assert.deepEqual(parse(lab.userinfo(got['access_token'])), { ...rest, sub }, 'userinfo')
+      return { sub, rest }
+    }
+    assert.deepEqual(about({ scope: 'openid' }, BOB), { sub: 'auth0|bob', rest: {} })
+    assert.deepEqual(about({ scope: 'openid' }).rest, { [ROLES]: ['admin'] })
+    const { rest } = about({ scope: 'openid profile email' }, BOB)
+    const { picture, ...bob } = rest
+    assert.match(String(picture), /^https:\/\/s\.gravatar\.com\/avatar\/[0-9a-f]{32}\?/)
+    assert.deepEqual(bob, {
+      ...{ name: 'bob', nickname: 'bob', updated_at: new Date(lab.nowSec() * 1000).toISOString() },
+      ...{ email: BOB.email, email_verified: false },
+    })
+  })
+
+  await t.test('a code works once, for its own app, address and verifier', () => {
+    const refused = (form: Query, status: number, error: string) => {
+      const answer = lab.post('/oauth/token', form)
+      assert.deepEqual([answer.status, parse(answer)['error']], [status, error])
+    }
+    const used = { ...lab.client, ...lab.exchange(lab.codeFor()) }
+    refused({ ...used, client_secret: 'wrong' }, 401, 'invalid_client')
+    refused({ ...used, client_id: 'someone-else' }, 401, 'invalid_client')
+    assert.equal(lab.post('/oauth/token', used).status, 200)
+    refused(used, 400, 'invalid_grant')
+    refused({ ...lab.client, ...lab.exchange('made-up') }, 400, 'invalid_grant')
+    const wrong = { ...lab.exchange(lab.codeFor()), code_verifier: 'another' }
+    refused({ ...lab.client, ...wrong }, 400, 'invalid_grant')
+    refused({ client_id: SPA_ID, ...lab.exchange(lab.codeFor()) }, 400, 'invalid_grant')
+    refused({ ...lab.client, grant_type: 'client_credentials' }, 400, 'unsupported_grant_type')
+  })
+
+  await t.test(
+    'the token address takes JSON, a form, Basic, and a public client without a secret',
+    () => {
+      const json = (body: string) =>
+        lab.send(
+          'POST',
+          '/oauth/token',
+          [['Content-Type', 'application/json; charset=utf-8']],
+          body,
+        )
+      const body = () => ({ ...lab.client, ...lab.exchange(lab.codeFor()) })
+      assert.equal(json(JSON.stringify(body())).status, 200)
+      for (const bad of ['{', '[]', 'null', JSON.stringify({ ...body(), code: 7 })])
+        assert.equal(parse(json(bad))['error'], 'invalid_request', bad)
+      const { client_id: id, client_secret: secret } = lab.client
+      const basic = `Basic ${Buffer.from(`${id}:${secret}`).toString('base64')}`
+      const viaBasic = lab.post('/oauth/token', lab.exchange(lab.codeFor()), [
+        ['Authorization', basic],
+      ])
+      assert.equal(viaBasic.status, 200, viaBasic.body)
+      const spa = lab.post('/oauth/token', {
+        ...{ client_id: SPA_ID, ...lab.exchange(lab.codeFor({ client_id: SPA_ID })) },
+      })
+      assert.equal(lab.read(parse(spa)['id_token'])['aud'], SPA_ID)
+    },
+  )
+
+  await t.test('a refused sign-in request goes back to the app, or nowhere', () => {
+    const back = (query: Query) => {
+      const to = locationOf(lab.authorize(query))
+      assert.equal(to.origin + to.pathname, CALLBACK, to.href)
+      assert.equal(to.searchParams.has('code'), false)
+      assert.equal(to.searchParams.get('state'), 'st-1')
+      return to.searchParams.get('error')
+    }
+    assert.equal(back({ prompt: 'none' }), 'login_required')
+    assert.equal(back({ audience: 'https://other.app-a.test' }), 'access_denied')
+    assert.equal(back({ code_challenge_method: 'plain' }), 'invalid_request')
+    assert.equal(back({ code_challenge: '' }), 'invalid_request')
+    assert.equal(back({ response_type: 'token' }), 'unsupported_response_type')
+    assert.equal(back({ organization: 'org_1' }), 'invalid_request')
+    for (const redirect_uri of ['https://elsewhere.test/cb', `${CALLBACK}/`, `${CALLBACK}?a=1`]) {
+      const answer = lab.authorize({ redirect_uri })
+      assert.equal(answer.status, 400, redirect_uri)
+      assert.ok(!answer.headers.some(([name]) => name === 'location'))
+    }
+    assert.equal(lab.authorize({ response_mode: 'form_post' }).status, 400)
+    const bare = new URLSearchParams({
+      ...{ client_id: SPA_ID, redirect_uri: CALLBACK, response_type: 'code', scope: 'openid' },
+    })
+    const spa = locationOf(lab.send('GET', `/authorize?${bare}`))
+    assert.equal(spa.searchParams.get('error'), 'invalid_request', 'a public app needs PKCE')
+    const twice = locationOf(
+      lab.send('GET', `/authorize?${bare}&${new URLSearchParams(PKCE)}&scope=x`),
+    )
+    assert.equal(twice.searchParams.get('error'), 'invalid_request')
+  })
+
+  await t.test('what only changes the page changes nothing, and a hint picks nobody', () => {
+    const more = { connection: 'google-oauth2', screen_hint: 'signup', ui_locales: 'de' }
+    const got = lab.tokens({ ...more, login_hint: ADA.email, scope: 'openid email' }, BOB)
+    assert.equal(lab.read(got['id_token'])['sub'], 'auth0|bob')
+  })
+
+  await t.test('a renewal gives the same rights or fewer, and no new renewal token', () => {
+    assert.equal('refresh_token' in lab.tokens({ audience: REPORTS }), false)
+    const scope = 'openid email offline_access read:reports'
+    const first = lab.tokens({ audience: REPORTS, scope })
+    const signedInAt = lab.nowSec()
+    lab.advance(3600)
+    const renewed = parse(lab.renew(first['refresh_token']))
+    assert.equal('refresh_token' in renewed, false)
+    assert.equal(renewed['scope'], scope)
+    assert.equal(lab.read(renewed['id_token'])['auth_time'], signedInAt, 'no new sign-in')
+    const wants = { scope: 'openid read:reports delete:reports', audience: REPORTS }
+    const fewer = lab.read(parse(lab.renew(first['refresh_token'], wants))['access_token'])
+    assert.equal(fewer['scope'], 'openid read:reports')
+    assert.equal(parse(lab.renew(first['refresh_token']))['scope'], scope, 'not narrowed for good')
+    assert.equal(
+      parse(lab.renew(first['refresh_token'], { audience: ORDERS }))['error'],
+      'invalid_grant',
+    )
+    assert.equal(parse(lab.renew('made-up'))['error'], 'invalid_grant')
+  })
+
+  await t.test('a restart keeps keys, codes, renewal tokens and sealed tokens', () => {
+    const { access_token: sealed, refresh_token: renewal } = lab.tokens({
+      scope: 'openid offline_access',
+    })
+    const keys = lab.keys()
+    const code = lab.codeFor({ audience: REPORTS, scope: 'openid read:reports' })
+    lab.restart()
+    assert.deepEqual(lab.keys(), keys)
+    assert.equal(lab.userinfo(sealed).status, 200)
+    assert.equal(lab.renew(renewal).status, 200)
+    const answer = parse(lab.post('/oauth/token', { ...lab.client, ...lab.exchange(code) }))
+    assert.deepEqual(lab.read(answer['access_token'])['aud'], [REPORTS, `${ORIGIN}/userinfo`])
+    lab.advance(DAY_SEC)
+    assert.equal(lab.userinfo(sealed).status, 401, 'good for a day')
+  })
+
+  await t.test('other addresses answer 404, and the log has no secret', () => {
+    lab.log.length = 0
+    for (const path of ['/v2/logout', '/oidc/logout', '/api/v2/users', '/oauth/revoke', '/token'])
+      assert.equal(lab.send('GET', `${path}?token=s3cret-value`).status, 404, path)
+    assert.equal(lab.log.length, 5)
+    assert.equal(lab.log[0], 'Auth0 stand-in: GET /v2/logout is not in the lab (404)')
+    lab.renew('s3cret-value')
+    lab.userinfo('s3cret-value')
+    lab.authorize({ audience: 's3cret-value' })
+    lab.tokens()
+    assert.deepEqual(lab.log.slice(5), [
+      'Auth0 stand-in: POST /oauth/token refused (400 invalid_grant)',
+      'Auth0 stand-in: GET /userinfo refused (401 invalid_token)',
+      'Auth0 stand-in: GET /authorize refused (302 access_denied)',
+    ])
+    assert.ok(!lab.log.join().includes('s3cret-value'))
+  })
+})
+
+test('a tenant with a default audience, and a role without a claim name', t => {
+  const { claimNames: _none, ...rest } = SIGN_IN
+  const lab = auth0Lab(t, { ...rest, auth0: { ...TENANT, defaultAudience: ORDERS } })
+  const got = lab.tokens({ scope: 'openid profile read:orders' })
+  const access = lab.read(got['access_token'])
+  assert.deepEqual(access['aud'], [ORDERS, `${ORIGIN}/userinfo`])
+  const said = [access, lab.read(got['id_token']), parse(lab.userinfo(got['access_token']))]
+  assert.ok(!JSON.stringify(said).includes('admin'), 'the role is in no token')
+})
+
+test('the lab file: made-up clients, the tenant host, the warning about roles', t => {
+  const repo = labRepo(t, { signIn: SIGN_IN })
+  const file = labIdpCli.readLabSignIn(repo)
+  labIdpCli.mintSignInClients(repo, file)
+  const plan = () => labIdpCli.planLabIdp(repo, file, [APP]).providers[0]
+  const { clients } = plan()
+  labIdpCli.mintSignInClients(repo, file)
+  assert.deepEqual(plan().clients, clients, 'made up once')
+  assert.match(clients[0].clientId, /^[0-9a-f]{32}$/)
+  assert.deepEqual(clients[1], {
+    ...{ clientId: SPA_ID, clientSecret: null, redirectUris: [CALLBACK] },
+  })
+  const [route, ...others] = labIdpCli.signInRoutes(file)
+  assert.deepEqual([route.host, route.composeService, others], [DOMAIN, 'kovo-ext', []])
+  const [report] = labIdpCli.signInReports(file)
+  assert.match(
+    report.note,
+    /KOVO_AUTH0_WEB_CLIENT_ID, KOVO_AUTH0_WEB_CLIENT_SECRET in \.kovo\/\.env/,
+  )
+  assert.doesNotMatch(report.note, /_SPA_/)
+  assert.ok(!JSON.stringify(report).includes(clients[0].clientSecret))
+  assert.deepEqual(labIdpCli.signInOrigins([report]), [{ label: 'Auth0 sign-in', origin: ORIGIN }])
+
+  const oidc = { redirectUris: ['/cb'] }
+  const warned = (signIn: Record<string, unknown>) =>
+    labIdpCli
+      .signInWarnings(labIdpCli.readLabSignIn(labRepo(t, { signIn })))
+      .map((w: { code: string; message: string }) => [w.code, w.message.includes(BOB.email)])
+  const { claimNames: _none, ...unnamed } = SIGN_IN
+  assert.deepEqual(warned(SIGN_IN), [])
+  assert.deepEqual(warned(unnamed), [['auth0_sends_no_roles', false]])
+  assert.deepEqual(warned({ ...unnamed, oidc }), [], 'the other provider sends them')
+})
+
+test('a malformed signIn.auth0 is refused, naming the field', t => {
+  const { apis, clients } = TENANT
+  const refused = (signIn: Record<string, unknown>, reason: RegExp, more: object = {}) => {
+    const read = labIdpCli.readLabSignIn(labRepo(t, { signIn: { ...SIGN_IN, ...signIn }, ...more }))
+    assert.equal(read.kind, 'invalid', String(reason))
+    assert.match(read.reason, reason)
+  }
+  const tenant = (over: object) => ({ auth0: { ...TENANT, ...over } })
+  for (const domain of [
+    ORIGIN,
+    `${DOMAIN}/`,
+    `${DOMAIN}:443`,
+    'App-a.eu.auth0.com',
+    'localhost',
+    7,
+  ])
+    refused(tenant({ domain }), /auth0\.domain must be the bare host/)
+  refused(tenant({ domain: 'accounts.google.com' }), /which another provider of signIn has already/)
+  refused(tenant({ organizations: true }), /auth0 has "organizations"/)
+  refused(tenant({ clients: [] }), /auth0\.clients must list/)
+  refused(tenant({ clients: [{ ...clients[0], name: 'My App' }] }), /clients\[0\] needs a `name`/)
+  refused(tenant({ clients: [clients[0], clients[0]] }), /two named "web"/)
+  refused(tenant({ clients: [{ ...clients[0], logoutUris: ['/'] }] }), /has "logoutUris"/)
+  refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)
+  refused(tenant({ apis: [{ audience: `${ORIGIN}/api/v2/` }] }), /Management API is not in the lab/)
+  refused(tenant({ apis: [...apis, { audience: ORDERS }] }), /one audience twice/)
+  refused(tenant({ defaultAudience: 'other' }), /defaultAudience must be/)
+  for (const name of ['roles', 'permissions', 'org_id', 'email', 'https://app-a.auth0.com/roles'])
+    refused({ claimNames: { roles: name } }, /which Auth0 keeps to itself/)
+  refused({ claimNames: { groups: 'groups' } }, /has "groups", which Auth0 keeps to itself/)
+  refused({ accounts: [{ ...ADA, id: 'ada' }] }, /accounts\[0\]\.id must be the whole user id/)
+  refused({ accounts: [{ ...ADA, id: BOB.id }, BOB] }, /has the id auth0\|bob twice/)
+  refused({ accounts: [{ ...ADA, permissions: ['read:all'] }] }, /"read:all", which no API/)
+  refused({ accounts: [{ ...ADA, emailVerified: 'no' }] }, /emailVerified must be true or false/)
+  const plain = { auth0: undefined, oidc: { redirectUris: ['/cb'] } }
+  refused(plain, /has "permissions"; only signIn\.auth0 takes it/)
+  const externalServices = [{ name: 'Auth0', host: DOMAIN, mode: 'test' }]
+  refused({}, /fakes app-a\.eu\.auth0\.com, which externalServices also lists/, {
+    externalServices,
+  })
+})

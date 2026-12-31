@@ -44,6 +44,7 @@ import {
   LINUX,
   MAC,
   MAC_ENTRY,
+  missingCiBusy,
   PRIMARY,
   ranOn,
   type RigRun,
@@ -74,7 +75,8 @@ async function probed(t: TestContext, body: string | null, entry: object = MAC_E
     chmodSync(join(dir, path), 0o755)
   }
   for (const [name, text] of Object.entries(MAC_SHIMS)) exe(`mac/${name}`, text)
-  if (body !== null) exe('mac/ci-busy', body)
+  const ciBusy = body ?? missingCiBusy()
+  if (ciBusy !== null) exe('mac/ci-busy', ciBusy)
   exe(
     'ssh',
     `while [ "$1" != -- ]; do shift; done; shift 2\nPATH='${dir}/mac':"$PATH" exec sh -c "$*"`,
@@ -386,7 +388,13 @@ test('a shard runs at the lowest priority, and no secret or agent goes with any 
 
 test('a file it proved runs nowhere else, and one it failed is decided elsewhere', async t => {
   const rig = fanoutRig(t)
-  const { out, runs, stderr } = await rig.fanout({ [MAC]: { fail: 'first' } })
+  // The machine gets more than the file it fails, however fast the others are.
+  const wait = { holdBatchesFor: MAC }
+  const { out, runs, stderr } = await rig.fanout({
+    [MAC]: { fail: 'first' },
+    [PRIMARY]: wait,
+    [LINUX]: wait,
+  })
   assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
   const again = new Set(runs.filter(r => r.kind === 'retry').flatMap(r => r.files))
   assert.ok(again.size > 0)

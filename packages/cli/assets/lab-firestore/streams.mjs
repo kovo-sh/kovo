@@ -14,8 +14,9 @@ export const LOOK_MS = 1000
 /**
  * @typedef {keyof typeof OPEN} StreamKind
  * @typedef {{ tell: (message: object) => void, end: (refusal: Refusal) => void, isOver: () => boolean,
- *   whenFree: () => Promise<void> }} Line what carries a stream, and calls its `over` once it ends. `tell`: one message; `end`: the last
- *   word; `whenFree`: resolves when the other side can take more, or is gone
+ *   whenFree: () => Promise<void> }} Line what carries a stream, and calls its `over` once nothing more is to be taken. `tell`: one
+ *   message; `end`: the last word; `isOver`: nobody hears any more; `whenFree`: resolves when the other side has taken what it was told,
+ *   or is gone
  * @typedef {ReturnType<ReturnType<typeof createStreams>['open']>} Stream
  */
 
@@ -32,7 +33,7 @@ export function checkDatabase(asked, project) {
  *   log: (line: string) => void }} lab
  */
 export function createStreams({ keys, now, database, emulator, reader, log }) {
-  /** @type {Set<{ isStillTaken: () => boolean, dataChanged: () => void }>} */
+  /** @type {Set<{ isStillTaken: () => boolean, dataChanged: () => void, over: () => void }>} */
   const streams = new Set()
   emulator.whenChanged(() => streams.forEach(({ dataChanged }) => dataChanged()))
   const looking = setInterval(() => [...streams].forEach(({ isStillTaken }) => isStillTaken()), LOOK_MS).unref()
@@ -41,28 +42,30 @@ export function createStreams({ keys, now, database, emulator, reader, log }) {
   function open(kind, given, line) {
     const who = whoAsks({ keys, now }, given)
     const note = (status, code) => log(`lab-firestore call="${kind}" who=${who.kind} status=${status} code=${code}`)
+    const isOver = () => !streams.has(entry)
     /** Nothing more is taken or told. */
     const over = () => {
       if (streams.delete(entry)) asked.over()
     }
-    /** Ends the stream over whatever was thrown. @param {unknown} error */
+    /** Ends the stream over whatever was thrown, also when nobody hears of it any more. @param {unknown} error */
     const endOver = error => {
-      if (line.isOver()) return
+      if (isOver()) return
       if (!(error instanceof Refusal)) log(`lab-firestore call="${kind}" failed: ${error instanceof Error ? error.name : 'unknown'}`)
       const refusal = error instanceof Refusal ? error : fault()
       note(refusal.status, refusal.code)
       line.end(refusal)
+      over()
     }
     /** A token ends for a stream when a plain call no longer takes it. */
     const isStillTaken = () => {
-      if (who.kind === 'refused' || line.isOver()) return true
+      if (who.kind === 'refused' || isOver()) return true
       const again = whoAsks({ keys, now }, given)
       if (again.kind !== 'refused') return true
       endOver(again.refusal)
       return false
     }
-    const asked = OPEN[kind]({ who, database, line, emulator, reader, note, log })
-    const entry = { isStillTaken, dataChanged: asked.dataChanged }
+    const asked = OPEN[kind]({ who, database, line, emulator, reader, note, log, isOver })
+    const entry = { isStillTaken, dataChanged: asked.dataChanged, over }
     streams.add(entry)
     return {
       /** Refuses at once whom Google's front refuses. @param {() => void} judge what else is known before the first message; throws */
@@ -76,7 +79,7 @@ export function createStreams({ keys, now, database, emulator, reader, log }) {
       },
       /** The next message, one at a time. @param {() => unknown} read it, not judged yet; what it throws ends the stream */
       async receive(read) {
-        if (line.isOver()) return
+        if (isOver()) return
         try {
           if (isStillTaken()) await asked.receive(read())
         } catch (error) {
@@ -88,5 +91,11 @@ export function createStreams({ keys, now, database, emulator, reader, log }) {
     }
   }
 
-  return { open, close: () => clearInterval(looking) }
+  return {
+    open,
+    close() {
+      clearInterval(looking)
+      for (const { over } of [...streams]) over()
+    },
+  }
 }

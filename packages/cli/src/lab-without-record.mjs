@@ -130,7 +130,7 @@ export async function afterDockerStart(ctx, home, runtime) {
 
 /**
  * Kovo is back in the machine that was off when it left ({@link leaveMachineOff}): its labs are as after any other leaving, held until
- * `kovo lab boot`. One that somebody starts right now is theirs.
+ * `kovo lab boot`. One that somebody starts right now is theirs. One that Docker did not let Kovo hold stays noted for the next command.
  * @param {CommandCtx} ctx @param {() => LabEngine} engineOf @param {string} home
  */
 async function holdLeftOff(ctx, engineOf, home) {
@@ -145,6 +145,7 @@ async function holdLeftOff(ctx, engineOf, home) {
         const next = repo === null ? '' : ` Run \`${stopCommand(ctx, repo)}\`.`
         const message = `Docker may start ${nameOf(ctx, home, project)} by itself, because Kovo could not prevent that: ${redactText(stop.reason)}.${next}`
         tellLabNews(ctx, [{ code: 'lab_may_start', message }])
+        continue
       }
     }
     dropLeftOff(home, project)

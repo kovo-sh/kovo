@@ -12,6 +12,7 @@
  *   stored browser execution (host-witnessed): ... (whose stored input ran as script in whose browser; omitted when none)
  *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
  *   delivery the probe caused (host-witnessed): ... (a mail or webhook its actor had sent out; omitted when none)
+ *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -272,6 +273,16 @@ const deliveryLines = (sent: DefenseCaseDoc['delivery']): readonly string[] =>
           'It carried a value the harness planted as another persona, which this request did not send and no recorded answer to this actor had shown',
       ]
 
+/** Whose credential the answer held, which its redacted body cannot show: whether it may be served is the reviewer's question. */
+const vaultMatchLines = (match: DefenseCaseDoc['vaultMatch']): readonly string[] =>
+  match === 'none'
+    ? []
+    : [
+        'live vault credential matched in response (host-attested): matched vault credential of ' +
+          `${match.owners.map(o => `persona=${o.persona}`).join(', ')} in the answer to ${match.probe} (probe); ` +
+          'no recorded request of this actor had sent it, and its value is withheld here',
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -301,6 +312,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...storedExecutionLines(doc.storedExecution),
     ...anonymousWriteLines(doc.anonymousWrite),
     ...deliveryLines(doc.delivery),
+    ...vaultMatchLines(doc.vaultMatch),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',
