@@ -289,6 +289,24 @@ test('an account provider must be one the lab turns on, and the fake never recei
   assert.equal(plan.accounts.length, 2)
 })
 
+test('the return address `/` is registered with its slash and without, at every provider', t => {
+  const at = { redirectUris: ['/', '/cb', 'https://app-a.test'] }
+  const auth0 = { domain: AUTH0_DOMAIN, clients: [{ name: 'web', ...at }] }
+  const repo = labRepo(t, {
+    signIn: { google: at, microsoft: at, oidc: at, auth0, accounts: [BOB] },
+  })
+  const file = labIdpCli.readLabSignIn(repo)
+  labIdpCli.mintSignInClients(repo, file)
+  const { providers } = labIdpConfigSchema.parse(labIdpCli.planLabIdp(repo, file, [APP]))
+  assert.equal(providers.length, 4)
+  for (const provider of providers) {
+    const [client] = provider.kind === 'auth0' ? provider.clients : [provider.client]
+    // A whole address stays as the lab file has it.
+    const wanted = [`${APP}/`, APP, `${APP}/cb`, 'https://app-a.test']
+    assert.deepEqual(client?.redirectUris, wanted, provider.kind)
+  }
+})
+
 test('signIn.oidc.audience and .scopes reach the fake, and only the plain issuer takes them', t => {
   const read = (signIn: Record<string, unknown>) => {
     const repo = labRepo(t, { signIn: { ...signIn, accounts: [ADA] } })

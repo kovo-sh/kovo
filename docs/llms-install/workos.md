@@ -8,9 +8,10 @@ Kovo runs a strict copy of WorkOS's sign-in in the lab. The app stays as it is: 
 that to the copy. You only turn it on. Never write a service for it in the lab file. **Never use the user's own API key**, and never ask
 for it: Kovo makes one for the lab.
 
-**An app with `authkit-react` or `authkit-js` cannot be signed in to yet.** These sign in from the browser alone, and the copy has no
-answer for that. Do not change the app for it, and do not add its accounts as tokens. Tell the user: "Kovo cannot sign in to this app yet,
-because it signs its users in from the browser alone. The scan covers only what a visitor without an account reaches."
+**An app with `authkit-react` or `authkit-js` needs `secureAddress`**, because it signs in from the browser alone. Set it in
+`.kovo/lab.json` (`kovo guide lab-file`, "When the app needs a secure address"), and go on as for any other app: Kovo's own browser signs
+the accounts in. Tell the user that a person who opens such a lab in their own browser cannot sign in there yet, and that Kovo may have
+to sign in anew after a reload of the page.
 
 ## Turn it on in `.kovo/lab.json`
 
@@ -145,7 +146,6 @@ services:
 
 ## What the lab does not have
 
-- apps that sign in from the browser alone (authkit-react, authkit-js). See above.
 - sign-up on the hosted page
 - sign-in with Google and other providers. A button for it on the app's own form leads to a page that refuses it.
 - invitations. `sendInvitation` and the other calls for them answer `404`.

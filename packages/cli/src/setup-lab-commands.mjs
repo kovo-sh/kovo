@@ -24,7 +24,7 @@ import { refuseThroughLink } from './lab-without-record.mjs'
 import { planLab } from './lab-plan.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { standingLab } from './lab-standing.mjs'
-import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
+import { labFileOf, savedLabEntry, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
 import { labCommand, labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
@@ -186,7 +186,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       }
     }
     if (flags.plan) {
-      const plan = planLab(repo, flags.service, port)
+      const plan = planLab(repo, flags.service, port, savedLabEntry(home, labProjectName(repo)))
       // The address of the other app would end up in the lab file of this folder's.
       const here = passedOverFolder(lab, call)
       if (here !== null)

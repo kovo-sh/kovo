@@ -290,3 +290,40 @@ test('what Kovo held back of a sign-in that worked is said once, whether the che
   assert.doesNotMatch(older.env.data.message, /held back/)
   assert.deepEqual(older.env.data.check.heldBack, [])
 })
+
+test("a sign-in that the lab's provider or the app's page stopped reaches the agent in their words, and blames no account", async t => {
+  const saw = (step, cause) => ({
+    ...{ step, url: 'http://app-a-web:3000/login', httpStatus: 200, pageLoad: 'finished', cause },
+    inputs: { identifier: false, password: false, oneTimeCode: false, ssoLink: false },
+  })
+  const answer = {
+    ...{ responder: 'identity_provider', method: 'GET', url: 'http://mock-idp:8080/authorize' },
+    ...{ status: 400, codes: ['invalid_request'], message: 'redirect_uri is not registered' },
+  }
+  const returnTo = `${ORIGIN}/callback`
+  for (const [signIn, authHint, advice] of [
+    [
+      saw('provider_control', { kind: 'no_provider_control', scriptHosts: [] }),
+      'The page itself threw an error: "sdk-js must run on a secure origin". Set `"secureAddress": true`',
+      /correct that error first/,
+    ],
+    [
+      saw('provider_control', { kind: 'provider_refused_app', answer, returnTo }),
+      'It answered GET http://mock-idp:8080/authorize with HTTP 400 and said "redirect_uri is not registered"',
+      /do not change the account.*the app asks for http:\/\/app-a-web:3000\/callback/,
+    ],
+    [
+      saw('completion', { kind: 'no_session_after_provider' }),
+      'The app answered POST http://app-a-web:3000/callback with HTTP 500',
+      /the account and its secret are not the problem/,
+    ],
+  ]) {
+    const failed = { outcome: 'failed', path: null, status: null, signIn, authHint }
+    const { env } = await personaTest(t, [row('ada')], { ada: failed })
+    assert.equal(env.status, 'error')
+    assert.ok(env.data.message.includes(authHint), env.data.message)
+    assert.match(env.data.message, /ada did not sign in/)
+    assert.doesNotMatch(env.data.message, /sign-in itself worked/)
+    assert.match(env.remediation[0].message, advice)
+  }
+})

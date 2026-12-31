@@ -146,6 +146,10 @@ const CAUSE_READERS = {
     const request = parseErrorResponse(raw.request)
     return request?.responder === 'kovo_proxy' ? { request } : null
   },
+  provider_refused_app: raw => {
+    const answer = readAnswer(raw)
+    return answer === null ? null : { ...answer, returnTo: typeof raw.returnTo === 'string' ? raw.returnTo : null }
+  },
   no_session_after_provider: readNothing,
   no_way_back_from_provider: ({ address }) => ({ address: typeof address === 'string' ? address : null }),
   app_did_not_finish: readUnfinished,
@@ -584,6 +588,14 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
         command,
       }]
     }
+    case 'provider_refused_app':
+      return [{
+        text: "The lab's sign-in provider refused the app's own request, whoever signs in, so do not change the account, its secret or "
+          + '--login-url: correct what the provider names. A return address that is not registered goes into `redirectUris` of that provider '
+          + `in .kovo/lab.json${cause.returnTo === null ? '' : ` (the app asks for ${cause.returnTo})`}, unless the lab file gives the app a `
+          + "wrong address or client id. Boot the lab, then test again",
+        command: 'kovo lab boot --json',
+      }]
     case 'no_session_after_provider':
       return [{
         text: "The lab's sign-in provider accepted the account, so the account and its secret are not the problem: the app kept no "
@@ -615,7 +627,8 @@ export function signInObservationFix(o, handles, projectId, update, ctx = THIS_C
       return [...listScriptHosts(cause.scriptHosts), ...remove(
         "The sign-in page does not lead to the lab's sign-in provider: remove the persona and add it again with "
           + "--login-url set to the app's page or URL that starts that sign-in. An account that signs in with the app's own "
-          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json')]
+          + 'password form does not belong in `signIn.accounts` of .kovo/lab.json. If the message quotes an error that the page threw, '
+          + 'keep the persona and correct that error first')]
     case 'no_secret_step':
       return [...listScriptHosts(cause.scriptHosts), ...remove(
         'Kovo submitted the email/username, but no password or one-time-code field followed: make sure the user '

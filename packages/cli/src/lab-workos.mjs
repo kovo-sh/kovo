@@ -33,7 +33,7 @@ import { randomBytes } from 'node:crypto'
 import { parsePersonaLabels } from './lab-persona-labels.mjs'
 import { LAB_EXT_PIPES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { hostVariable } from './lab-engine.mjs'
-import { isHostName, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
+import { atOrigins, isHostName, readLabSecrets, readManifestObject } from './lab-repo-config.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { ENV_NAME, webhookAddress } from './lab-vendor-catalog.mjs'
 import { saveLabSecret } from './lab-vendor-keys.mjs'
@@ -61,7 +61,6 @@ const CLIENT_ID = 'KOVO_WORKOS_CLIENT_ID'
 
 /** What of WorkOS the lab leaves out. */
 const NOT_COVERED = Object.freeze([
-  'apps that sign in from the browser alone (authkit-react, authkit-js)',
   'sign-up on the hosted page',
   'sign-in with Google and other providers',
   'invitations',
@@ -120,18 +119,6 @@ const isUri = uri =>
 /** The addresses of a block that may have one. @param {Block} block */
 const addressesOf = ({ redirectUris, signOutUris, passwordResetUrl = [] }) =>
   [redirectUris, signOutUris, passwordResetUrl].flat()
-
-/**
- * The addresses for the service. The front page has two texts, with its last slash and without: apps write both.
- * @param {string[]} uris @param {string[]} origins the app's own
- */
-const atOrigins = (uris, origins) => [
-  ...new Set(
-    uris.flatMap(uri =>
-      isPath(uri) ? origins.flatMap(at => (uri === '/' ? [`${at}/`, at] : [`${at}${uri}`])) : [uri],
-    ),
-  ),
-]
 
 /** Why the block is wrong, as the end of a sentence that begins with its place. */
 class Wrong extends Error {}
@@ -480,7 +467,9 @@ function report({ block }) {
     `WORKOS_API_KEY to \${${API_KEY}}${client} in the lab file: Kovo keeps what it made in ${LAB_ENV_FILE}. ` +
     events +
     'New `accounts` of .kovo/lab.json are made at the next boot, those there stay as they are, and `kovo persona add --all-lab-accounts` ' +
-    `adds them as test accounts. An access token stays good for up to 5 minutes after the sign-out, as at WorkOS. Not in the lab, so ` +
+    'adds them as test accounts. An app with authkit-react or authkit-js needs `"secureAddress": true` in .kovo/lab.json; Kovo\'s own ' +
+    "browser then signs in, a person's own browser cannot yet. " +
+    `An access token stays good for up to 5 minutes after the sign-out, as at WorkOS. Not in the lab, so ` +
     `untested: ${NOT_COVERED.join('; ')}. Mail with a code or a link to reset a password is in \`kovo lab mail --json\``
   return { untested: [...NOT_COVERED], note }
 }

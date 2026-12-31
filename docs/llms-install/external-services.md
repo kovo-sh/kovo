@@ -125,10 +125,10 @@ app and then fails, read the app's own error with `kovo lab logs --json`. Do not
 or `mock-smtp`: those are Kovo's. To add the accounts to Kovo, see
 `kovo guide test-accounts-more`.
 
-At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. The lab is
-plain HTTP, so **a `SameSite=None` cookie of the app does not come with that form**: unless its code says otherwise, ASP.NET Core
-keeps its sign-in in such cookies alone, fails with "Correlation failed", and cannot be signed in to yet. Do not change the app for it;
-tell the user.
+At Microsoft the answer may come as a form (`response_mode=form_post`), with a code or, given a `nonce`, with an ID token. **A
+`SameSite=None` cookie of the app comes with that form only when `secureAddress` is set** in `.kovo/lab.json` (`kovo guide lab-file`).
+Unless its code says otherwise, ASP.NET Core keeps its sign-in in such cookies alone, so set it for such an app: without it the app
+answers "Correlation failed". Do not change the app for it.
 
 ## Emulate
 

@@ -58,18 +58,32 @@ export function seededLabProject(projects, origin) {
 const originsOf = (project, assets) => [...(project?.seeds ?? []), ...assets.map(a => a?.origin)].map(String)
 
 /**
- * What a boot says when the lab has another project than before. @param {{ platform: string }} ctx
- * @param {Exclude<LabRegistration, { kind: 'failed' }>} registered @returns {ProjectChangedWarning[]}
+ * What is to be done about the accounts of the project the lab has now. @param {{ platform: string }} ctx @param {string} projectId
+ * @param {boolean} isNew @param {boolean} listed `.kovo/lab.json` lists some
  */
-export function changedProjectWarnings(ctx, registered) {
+function accountsHere(ctx, projectId, isNew, listed) {
+  const add = `\`${kovoCommand(['persona', 'add', '--all-lab-accounts', '--project', projectId, '--json'], ctx)}\``
+  if (!isNew) {
+    return 'The accounts and findings it had at this address are in it as before.' +
+      (listed ? ` Only for accounts that .kovo/lab.json lists since then, run ${add} in the app's folder: it adds what is missing.` : '')
+  }
+  const own = 'with its own `kovo persona add` again, a `--login-url` at the new address'
+  if (!listed) return `To add the accounts here, add each one ${own}: .kovo/lab.json lists none.`
+  return `To add the accounts here, run ${add} in the app's folder: it adds those that .kovo/lab.json lists. Give it the flags of the ` +
+    `first time, a \`--login-url\` at the new address. Add every other account ${own}.`
+}
+
+/**
+ * What a boot says when the lab has another project than before. @param {{ platform: string }} ctx
+ * @param {Exclude<LabRegistration, { kind: 'failed' }>} registered
+ * @param {() => boolean} listsAccounts whether `.kovo/lab.json` has any for `--all-lab-accounts` @returns {ProjectChangedWarning[]}
+ */
+export function changedProjectWarnings(ctx, registered, listsAccounts) {
   if (registered.kind !== 'changed') return []
   const { projectId, before, isNew } = registered
-  const add = kovoCommand(['persona', 'add', '--all-lab-accounts', '--project', projectId, '--json'], ctx)
   const now = isNew ? `made a new project for it (${projectId})` : `uses the project again that it had at this address (${projectId})`
   const message = `The address of this lab changed, because \`secureAddress\` in .kovo/lab.json did, so Kovo ${now}. The test accounts ` +
-    `and findings of the project before (${before}) stay there. To add the accounts here, run \`${add}\` in the app's folder: it adds ` +
-    'those that .kovo/lab.json lists. Give it the flags of the first time, a `--login-url` at the new address. Add every other account ' +
-    'with its own `kovo persona add` again.'
+    `and findings of the project before (${before}) stay there. ${accountsHere(ctx, projectId, isNew, listsAccounts())}`
   return [{ code: PROJECT_CHANGED, message }]
 }
 

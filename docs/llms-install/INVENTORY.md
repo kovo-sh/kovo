@@ -274,7 +274,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-66 [ref:external-services] The access token names the API's audience, never the client id by itself; rights must be listed; what to do when the API answers 401 after an update. «The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks.» «The word `"client"` stands for the app's client id» «Any other is left out»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
-- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that lose their cookie with it. «**a `SameSite=None` cookie of the app does not come with that form**» «Do not change the app for it; tell the user.»
+- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that need a secure address for it. «cookie of the app comes with that form only when `secureAddress` is set**» «answers "Correlation failed". Do not change the app for it.»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
@@ -384,7 +384,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - WO-01 [core] When the app signs people in with WorkOS, read the WorkOS page. «When the app signs people in with WorkOS (AuthKit), also read `kovo guide workos`»
 - WO-02 [ref:external-services] The vendor page leads there, and says that the rest of WorkOS is not in the lab. «Turn it on as `kovo guide workos` says»
 - WO-03 [ref:workos] The app stays as it is; never the user's key or environment. «it goes on calling WorkOS's address» «**Never use the user's own API key**»
-- WO-04 [ref:workos] An app that signs in from the browser alone cannot be signed in to yet: do not change it, tell the user. «**An app with `authkit-react` or `authkit-js` cannot be signed in to yet.**» «Do not change the app for it»
+- WO-04 [ref:workos] An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `authkit-react` or `authkit-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
 - WO-05 [ref:workos] The block: addresses as paths, a public client id, another host name. «A path is one on the app's address in the lab» «`clientId` only when the app has one in its code»
 - WO-06 [ref:workos] Tenants are organizations; roles and their permissions. «`owner` and `admin` get the role `admin` there, all others `member`» «with their permissions»
 - WO-07 [ref:workos] The two variables, and the app's own address. «WORKOS_API_KEY: ${KOVO_WORKOS_API_KEY}» «NEXT_PUBLIC_WORKOS_REDIRECT_URI: ${KOVO_APP_URL}/callback» «Kovo refuses to boot a lab with another key»
@@ -411,10 +411,11 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `${KOVO_APP_URL}`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
-- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.**» «Leave `legacySameSiteCookie` on.»
+- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The app's `SameSite=None` cookie comes with the form only when `secureAddress` is set**» «leave `legacySameSiteCookie` on»
 - AU-14 [ref:auth0] The Management API: a client's rights and where they come from, what its calls do, and that accounts are then made at the first start only. «**ask the user when neither says, and do not add rights to make a call work**» «Without `management` a client gets no token for the Management API.» «**With `management`, `accounts` are made at the lab's first start only.**» «403 `insufficient_scope` names the right that is missing.»
 - AU-15 [ref:auth0] The page that shows who is signed in, for each library. «`/auth/profile` for `@auth0/nextjs-auth0` 4» «`/api/auth/session` for Auth.js»
 - AU-16 [ref:auth0] Organizations and invitations through the Management API: roles of a member, where the link leads, and who can take it. «**The `roles` of an account that is in an organization are its roles there, as a member**» «`loginUri` is Auth0's "Application Login URI"» «**The lab has no sign-up, so the invited address needs an account in `accounts`**» «**Connections, also an organization's own (`enabled_connections`), SCIM, and a user's second factors**»
+- AU-17 [ref:auth0] An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused» «`data.missingTenantCalls`»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts-more] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
@@ -432,6 +433,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `warnings`»
 - BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
 - BA-10 [ref:test-accounts-more] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
+- BA-11 [ref:better-auth] Cookies that stay `Secure` need `secureAddress`, not a change of the app. «leave the app as it is and set `secureAddress`»
 
 ## Lab boot
 
@@ -483,6 +485,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-56 [ref:test-accounts] A paid and a free account are a pair of their own in the coverage. «`data.personas[].entitlement`»
 - PA-57 [ref:test-accounts] When the second page is needed, too. «Read `kovo guide test-accounts-more` too when:»
 - PA-58 [ref:test-accounts-more] What every app with a sign-in needs is on the first page. «of this page, read the section that fits the app, or the problem»
+- PA-60 [ref:test-accounts-more] An app that needs a secure address takes its accounts like any other. «takes its accounts like any other once `secureAddress` is set»
 - PA-23 [ref:test-accounts-more] Read how the app links a Stripe customer to a user, then pick api or checkout mode. «read the app's code first» «--customer-metadata userId=user_ada» «--checkout-path '/api/checkout?plan=pro'»
 - PA-24 [cli:persona-subscribe.mjs] A lab on the user's real Stripe test account is refused, with the reason. «only in its fake Stripe»
 - PA-25 [ref:test-accounts-more] Token accounts for an API that ignores cookies: seed a made-up token, name its header and a verify path. «have the lab seed store a made-up token for each user» «--header-name X-Api-Key --verify-path /api/me»

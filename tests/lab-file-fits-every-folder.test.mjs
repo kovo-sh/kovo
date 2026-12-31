@@ -332,6 +332,8 @@ test('an address from while `secureAddress` was on starts nothing, and neither d
     switched.warnings.map(({ code }) => code),
     ['lab_project_changed'],
   )
+  // This lab file lists no accounts.
+  assert.match(switched.warnings[0].message, /\.kovo\/lab\.json lists none\.$/)
   // The copy in another folder has other addresses.
   const other = await copyTo('tom/shop').boot()
   assert.match(
@@ -344,6 +346,24 @@ test('an address from while `secureAddress` was on starts nothing, and neither d
   assert.deepEqual([wrong.stage, wrong.fixBy, mia.lab.up], ['validate', 'compose_file', null])
   assert.match(wrong.hint, /needs `secureAddress` to be true or false/)
   assert.throws(() => planLab(mia.repo, 'web', 3000), /needs `secureAddress` to be true or false/)
+})
+
+test('`--plan` without a service and a port keeps those of the last boot, and one flag alone is no whole choice', t => {
+  const { mia } = computer(t, EVERYWHERE)
+  const planned = planLab(mia.repo, undefined, null, { service: 'web', port: 3000 })
+  assert.deepEqual(planned, planLab(mia.repo, 'web', 3000))
+  const flags = [
+    ['web', null],
+    [undefined, 4000],
+  ]
+  for (const [service, port] of flags)
+    assert.throws(
+      () => planLab(mia.repo, service, port, { service: 'web', port: 3000 }),
+      /--plan needs/,
+    )
+  assert.equal(planLab(mia.repo, 'api', 4000, { service: 'web', port: 3000 }).service, 'api')
+  for (const saved of [null, {}, { service: 'web', port: '3000' }])
+    assert.throws(() => planLab(mia.repo, undefined, null, saved), /--plan needs/)
 })
 
 test('no call of Compose on a lab is made without the names of the lab', () => {

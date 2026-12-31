@@ -407,6 +407,12 @@ test('the ready message says that the copy runs, names both variables, and says 
     /WORKOS_API_KEY to \$\{KOVO_WORKOS_API_KEY\}, WORKOS_CLIENT_ID to \$\{KOVO_WORKOS_CLIENT_ID\}/,
   )
   for (const what of report.untested) assert.ok(report.note.includes(what), what)
+  // Kovo's own browser signs in there, with the setting.
+  assert.ok(!report.untested.some(what => what.includes('authkit-react')))
+  assert.match(
+    report.note,
+    /An app with authkit-react or authkit-js needs `"secureAddress": true` in \.kovo\/lab\.json; Kovo's own browser then signs in, a person's own browser cannot yet\./,
+  )
   // The guide has the same list, each with what else there is to say of it.
   const guide = readFileSync(new URL('../docs/llms-install/workos.md', import.meta.url), 'utf8')
   const [, section] = /\n## What the lab does not have\n([^]*?)\n## /.exec(guide)

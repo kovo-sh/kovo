@@ -66,6 +66,9 @@ function readLabAccounts(repo) {
   return [...accounts.values()]
 }
 
+/** Whether `--all-lab-accounts` has anything to add. @param {string} repo */
+export const listsLabAccounts = repo => readLabAccounts(repo).length > 0
+
 /** A handle from an address: what is before the `@`, or all of it when another account has that one. @param {string} email */
 const handlesFrom = email => [email.slice(0, email.lastIndexOf('@')), email].map(text =>
   text.toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^[^a-z0-9]+/, '').slice(0, 48).replace(/-+$/, ''))
