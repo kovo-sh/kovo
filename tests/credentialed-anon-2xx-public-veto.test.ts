@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
+import type { HmacDomainId, HostArmIdentity } from '../src/server/core/ports/arm-identity-port.ts'
 import type {
   WireAuthCustodyPlane,
   WireCredentialAtom,
@@ -36,17 +36,16 @@ const custodyOf = (...wireCredentialAtoms: WireCredentialAtom[]): WireAuthCustod
     hostPersonaBinding: { kind: 'unbound' },
   },
 })
-const armOf = (...atoms: WireCredentialAtom[]): HostArmIdentity =>
-  ({
-    kind: 'attested',
-    domain: 'd'.repeat(64),
-    principal: { kind: atoms.length === 0 ? 'anonymous' : 'caller_principal' },
-    atoms: atoms.map(atom => ({
-      ...atom,
-      source: { kind: 'caller_supplied', observedInRun: false },
-    })),
-    negotiation: [],
-  }) as HostArmIdentity
+const armOf = (...atoms: WireCredentialAtom[]): HostArmIdentity => ({
+  kind: 'attested',
+  domain: 'd'.repeat(64) as HmacDomainId,
+  principal: { kind: atoms.length === 0 ? 'anonymous' : 'caller_principal' },
+  atoms: atoms.map(atom => ({
+    ...atom,
+    source: { kind: 'caller_supplied', observedInRun: false },
+  })),
+  negotiation: [],
+})
 
 /** Everything the host seals on a request that sent no credential. */
 const BARE: Partial<KisFact> = {
