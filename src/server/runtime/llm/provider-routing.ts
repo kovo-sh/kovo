@@ -5,7 +5,7 @@
  */
 import {
   type HostRegion,
-  isOpenRouterEndpoint,
+  isOpenRouterOrigin,
   OPENROUTER_ORIGIN,
   type ProviderRouting,
   providerRoutingSchema,
@@ -101,7 +101,7 @@ export function routeOf(
   lookup: LlmHostLookup,
   ceiling: LlmCallRates | null,
 ): CallRoute {
-  if (!isOpenRouterEndpoint(settings.endpoint)) return { kind: 'direct' }
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return { kind: 'direct' }
   const { region = 'any', retention, providerRouting } = settings
   const isListed = lookup.kind === 'listed'
   if (region !== 'any' && !isListed)
@@ -335,7 +335,7 @@ export async function listedHosts(
   prices: LlmPriceList | null,
   fetchFn: WireFetch,
 ): Promise<LlmHostLookup> {
-  if (!isOpenRouterEndpoint(settings.endpoint)) return { kind: 'not_asked' }
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return { kind: 'not_asked' }
   if (prices === null) {
     const needsRegion = (settings.region ?? 'any') !== 'any'
     return needsRegion ? lookUpHosts(settings, fetchFn) : { kind: 'not_asked' }
@@ -358,7 +358,7 @@ export async function listedRatesAfterRefusal(
   prices: LlmPriceList,
   fetchFn: WireFetch,
 ): Promise<LlmCallRates | null> {
-  if (!isOpenRouterEndpoint(settings.endpoint)) return null
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return null
   if (status !== 404 && status !== 503) return null
   const known = prices.known.get(priceKey(settings)) ?? null
   // Another call may have looked since.

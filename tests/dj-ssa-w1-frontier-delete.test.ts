@@ -111,13 +111,18 @@ function surface(t: TestContext, ledger = new RunSurfaceLedger()) {
       adapter.recordHop(
         tappedHop({ url: `${A}${path}`, method, persona: 'ada', status, exchangeId: `x${++n}` }),
       ),
-    /** One round whose decisive probe is `GET path`, through the production verdict recorder. */
-    prove: (path: string, oracle: string, ending: Ending): SurfaceProof[] => {
+    /** One round whose decisive probe is `GET path` (with `body` as JSON), through the production verdict recorder. */
+    prove: (path: string, oracle: string, ending: Ending, body?: unknown): SurfaceProof[] => {
       const exchangeId = `p${++n}`
       factLog.recordExchange({
         ...{ exchangeId, origin: A, url: `${A}${path}`, pathAndQuery: path, method: 'GET' },
-        ...{ actor: 'ada', status: 200, requestHeaders: {}, responseHeaders: {} },
-        ...{ rawRequestBody: null, rawResponseBody: '{}' },
+        ...{ actor: 'ada', status: 200, responseHeaders: {}, rawResponseBody: '{}' },
+        ...(body === undefined
+          ? { requestHeaders: {}, rawRequestBody: null }
+          : {
+              requestHeaders: { 'content-type': 'application/json' },
+              rawRequestBody: JSON.stringify(body),
+            }),
       })
       const wireRoute = path.split('?', 1)[0]!
       const probe = {
@@ -273,6 +278,61 @@ describe('an operation whose served spec declares an input the host could not re
     const [proof] = s.prove(`${PATH}?q=1`, 'xss_stored', 'refuted')
     assert.equal(proof?.probedInput?.kind, 'params')
     assert.ok(s.owed(PATH)?.includes('input_execution'))
+  })
+
+  const objectOf = (properties: unknown) => ({ type: 'object', properties })
+  const bodyOf = (properties: unknown, beside: Record<string, unknown> = {}) => ({
+    get: { ...beside, requestBody: json(objectOf(properties)) },
+  })
+  const TIER = objectOf({ tier: { type: 'string' } })
+  /** Each names `profile` or `profile.tier`, and declares something more that nobody could read. */
+  const PARTLY_READ: Readonly<Record<string, Record<string, unknown>>> = {
+    'a nested $ref': bodyOf({ profile: MISSING }),
+    'a $ref two levels down': bodyOf({ profile: objectOf({ tier: MISSING }) }),
+    'a $ref for the entries of a nested array': bodyOf({ profile: { items: MISSING } }),
+    'a $ref in a nested composition': bodyOf({ profile: { allOf: [TIER, MISSING] } }),
+    'a nested key that is no wire name': bodyOf({ profile: objectOf({ tier: {}, 'a\nb': {} }) }),
+    'a nested value that is no schema': bodyOf({ profile: { allOf: [TIER], items: [TIER] } }),
+    'a nested composition that is no list': bodyOf({ profile: { ...TIER, oneOf: TIER } }),
+    'a nested property list that is no object': bodyOf({ profile: { properties: ['tier'] } }),
+    'a request body $ref beside its content': {
+      get: { requestBody: { ...MISSING, ...json(objectOf({ profile: TIER })) } },
+    },
+    'a parameter $ref beside the body': bodyOf({ profile: TIER }, { parameters: [MISSING] }),
+    'a parameter $ref beside its name': bodyOf(
+      { profile: TIER },
+      { parameters: [{ ...MISSING, name: 'profile', in: 'path' }] },
+    ),
+  }
+  /** Settles the one body field any of them lists. */
+  const proveTier = (s: Surface) => {
+    const [proof] = s.prove(PATH, 'xss_stored', 'refuted', { profile: { tier: 'x' } })
+    assert.equal(proof?.probedInput?.kind, 'params')
+  }
+  for (const [what, pathItem] of Object.entries(PARTLY_READ))
+    it(`stays open after a verdict on the field that was read: ${what}`, t => {
+      const s = surface(t)
+      const row = serve(s, pathItem)
+      assert.ok(row.paramSlots.some(slot => slot.name === 'profile'))
+      assert.equal(row.paramRead, 'partial')
+      proveTier(s)
+      assert.ok(s.owed(PATH)?.includes('input_execution'))
+    })
+
+  it('clean twin: closes where every nested field was read, each kind of schema included', t => {
+    const node = { ...TIER, allOf: [{ $ref: '#/paths/~1api~1status/x-node' }] }
+    for (const profile of [
+      TIER,
+      { type: 'array', items: TIER },
+      { allOf: [TIER, true], items: null },
+      { $ref: '#/paths/~1api~1status/x-node' },
+    ]) {
+      const s = surface(t)
+      const row = serve(s, { ...bodyOf({ profile }), 'x-node': node })
+      assert.equal(row.paramRead, 'whole')
+      proveTier(s)
+      assert.deepEqual(s.owed(PATH), ['authz', 'header_contract'])
+    }
   })
 
   it('clean twin: closes where every declaration was read', t => {

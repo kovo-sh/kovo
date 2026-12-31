@@ -360,17 +360,29 @@ export function createSeamSurface(deps: SeamSurfaceDeps): SeamSurfaceBinding {
   }
 }
 
-/** The first of `rows` for each `opKey` that `held` does not carry (the held rows win). */
+/**
+ * Whether `openapi-routes.jsonl`, whose operations `held` names, needs a row more for the operation `key`: its first one,
+ * and the first that was read in part, which a row read whole does not say.
+ */
+export function takeSpecRow(
+  held: Set<string>,
+  key: string,
+  { paramRead }: { readonly paramRead?: OpenapiRouteRow['paramRead'] },
+): boolean {
+  const said = paramRead === 'partial' ? `partial ${key}` : key
+  if (held.has(said)) return false
+  held.add(key).add(said)
+  return true
+}
+
+/** The `rows` that `held` does not carry yet (`takeSpecRow`; the held rows win). */
 function unheldRows(
-  held: readonly Pick<OpenapiRouteRow, 'opKey'>[],
+  held: readonly OpenapiRouteRow[],
   rows: readonly OpenapiRouteRow[],
 ): OpenapiRouteRow[] {
-  const keys = new Set(held.map(r => r.opKey))
-  return rows.filter(r => {
-    if (keys.has(r.opKey)) return false
-    keys.add(r.opKey)
-    return true
-  })
+  const keys = new Set<string>()
+  for (const r of held) takeSpecRow(keys, r.opKey, r)
+  return rows.filter(r => takeSpecRow(keys, r.opKey, r))
 }
 
 /**

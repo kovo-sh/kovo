@@ -220,6 +220,10 @@ const ALLOWED: ReadonlyMap<string, AllowedScope> = new Map([
     not('sweep scope: which of local / origin base contains the other'),
   ],
   [
+    'scripts/lib/post-merge-review-own-reverts.mts#grewFromBase',
+    not('reviewed range: its head must descend from its base before a revert in it is ignored'),
+  ],
+  [
     'scripts/lib/pre-enqueue-merged-commit.mts#mergedCommit',
     not('merge preview: a tip already containing main is its own merged commit'),
   ],

@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { id } from './primitives.ts'
 import {
   DEFAULT_PROVIDER,
+  isOpenRouterOrigin,
   providerProtocols,
   type HostRegion,
   type PromptRetention,
@@ -49,14 +50,9 @@ export function knownProviderAt(endpoint: string): KnownProvider | undefined {
 
 export const OPENROUTER_ORIGIN = 'https://openrouter.ai'
 
-/** OpenRouter itself, or one of its in-region hosts (`eu.openrouter.ai`); never another port or a look-alike name. */
+/** `isOpenRouterOrigin` for a base URL, which may not parse while it is being typed. */
 export function isOpenRouterEndpoint(endpoint: string): boolean {
-  if (!URL.canParse(endpoint)) return false
-  const { origin } = new URL(endpoint)
-  return (
-    origin === OPENROUTER_ORIGIN ||
-    (origin.startsWith('https://') && origin.endsWith('.openrouter.ai'))
-  )
+  return URL.canParse(endpoint) && isOpenRouterOrigin(new URL(endpoint).origin)
 }
 
 // --- Sign-in ----------------------------------------------------------------------------------------------------

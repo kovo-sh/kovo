@@ -1,4 +1,5 @@
 import type { projectData } from '../../actions.ts'
+import type { ProjectScheduleView } from '../../actions-schedules.ts'
 import { canonicalPersonaLoginAdapter } from '../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaLoginAdapter, PublicPersona } from '../../domain.ts'
 import { isDiscoveredSubdomainSource } from '../../shared/subdomain-source.ts'
@@ -18,7 +19,7 @@ export function isProjectTab(value: unknown): value is ProjectTabId {
   return typeof value === 'string' && PROJECT_TABS.some(t => t.id === value)
 }
 
-export type ProjectLoaderData = Awaited<ReturnType<typeof projectData>>
+export type ProjectLoaderData = Awaited<ReturnType<typeof projectData>> & { schedule: ProjectScheduleView }
 
 /** `ok`/`warn` carry the server's typed check outcome; `error` is a thrown sign-in failure. */
 export type PersonaTestState =

@@ -411,10 +411,10 @@ authentication or authorization authority establish the check) yet no cited rest
 CITED SPANS or the PROBE show that it is the actor's own, that the application masks or withholds its value ([redacted]
 in the PROBE is the host's own mark and shows neither), that only an actorIdentity, ownerIdentity or slot=setup body
 holds the datum while the probe's own exchange neither exposes nor changes it, or that an active grant on the path both
-authorizes managing that target in scope and holds or dominates the target principal or granted tier; when
+authorizes managing that target in scope and holds or dominates the target principal and any granted tier; when
 restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cited restriction lines enforcing the
 written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a read, no
-cited restriction line enforces that binding above the actor's current tier, the CITED SPANS or PROBE show only
+cited restriction line enforces that binding above the actor's current tier, or the CITED SPANS or PROBE show only
 own-account credential maintenance, intentional self-service enrollment or feature opt-in, downgrading or revoking a
 privilege, re-sending a tier the actor already holds, or ordinary profile fields; when restrictionBasis is
 unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
@@ -438,7 +438,9 @@ or policy does (for reads, updates or deletes of existing records), and so does 
 write or create
 rule that the executed handler lacks, unless a rule above contradicts it. The cited restriction span never \
 has to run on the
-executed handler itself. Report contradicted when the cited restriction spans refute that restriction, or guard only a
+executed handler itself. An allowlist, or a validation, role or entitlement rule on what a create may set, is a create rule
+for that entity, and one on the executed path that the recorded request gets past establishes the restriction too. \
+Report contradicted when the cited restriction spans refute that restriction, or guard only a
 different entity or an inapplicable operation kind; report not_established when they do neither and none establishes it.
 When anonymousWrite is not none, no guarded sibling write or create rule is needed: executable lines of a cited restriction
 that keep the state it shows changed from anonymous callers, a read or access guard on that state included, establish the
@@ -452,8 +454,11 @@ runtime grant (such as caller ownership, self-scoping, visibility/ACL or share g
 branch or this
 exchange — or that the cited restriction does not apply to this operation or is satisfied by that grant — \
 contradicts the
-violation. Leave to call the operation is no such concession when violationCase rests on a field or state that a
-cited restriction line withholds from this actor; leave to set that field or state is.
+violation. Leave to call the operation is no such concession when violationCase rests on a field, state, or higher
+privilege tier that a cited restriction line withholds from or enforces above this actor; leave to set that field, state,
+or tier is.
+Nor is a shared tenant, or a role in it, when violationCase rests on live authentication or authorization authority, unless
+that role both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
 Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
 declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
 those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an

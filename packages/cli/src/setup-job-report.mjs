@@ -5,6 +5,7 @@ import { WAIT_COMMAND, WAIT_UNTIL_OVER } from './agent-wait.mjs'
 import { dropRead, isStop, markRead, peekJob, readJob } from './background-job.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
+import { clock } from './runtime/stop-wait.mjs'
 import {
   appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
@@ -237,31 +238,46 @@ function setupJobStatus(home, state, now) {
 export const UAC_THEN = 'Setup continues in the background once it is approved.'
 
 /**
- * What `kovo status` says about a live `kovo setup` run: its step's running job, else just the step (the live run
- * itself reports a job that crashed under it).
- * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {string} step @param {number} now
+ * What a command says that finds another `kovo setup` at work: which one, and the way out when that one hangs.
+ * @param {import('./setup-lock.mjs').LockRecord} owner @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
+ */
+export function setupRunsText(owner, step, { platform, now }) {
+  // An unreadable lock names no process: that one is just starting, or the next command finds the lock to be damage.
+  if (owner.pid === 0) return `Kovo setup is already running (it is just starting). ${WAIT_UNTIL_OVER}`
+  const began = Date.parse(owner.startedAt)
+  const since = Number.isNaN(began) ? '' : ` since ${clock(began, now)}`
+  const end = platform === 'win32' ? `taskkill /PID ${owner.pid} /F` : `kill ${owner.pid}`
+  return `Kovo setup is already running (step: ${step}) in process ${owner.pid}${since}. ${WAIT_UNTIL_OVER} If nothing moves, ` +
+    `close the window it runs in, or end that process with \`${end}\`, and run \`kovo setup\` again.`
+}
+
+/**
+ * What `kovo status` says about the live `kovo setup` run `owner`: its step's running job, else which process it is and the way
+ * out when it hangs (the live run itself reports a job that crashed under it).
+ * @param {string} home @param {import('./setup-state.mjs').SetupState} state @param {import('./setup-lock.mjs').LockRecord} owner
+ * @param {string} step @param {{ platform: NodeJS.Platform, now: number }} at
  * @returns {{ message: string, job: ReturnType<typeof runningJobData> | null }}
  */
-function setupRunStatus(home, state, step, now) {
-  const live = stepJobStatus(home, state, step, now)
+function setupRunStatus(home, state, owner, step, at) {
+  const live = stepJobStatus(home, state, step, at.now)
   if (live?.kind === 'running') return { message: live.message, job: live.job }
-  return { message: `Kovo setup is running (step: ${step}). ${WAIT_UNTIL_OVER}`, job: null }
+  return { message: setupRunsText(owner, step, at), job: null }
 }
 
 /**
  * What works on setup now, by the files alone: a `kovo setup` that runs, else a job that the last one left; `crashed`: such a job died.
  * @param {string} home @param {SetupState} state @param {import('./setup-lock.mjs').LockRecord | null} run the setup that runs
- * @param {number} now
+ * @param {{ platform: NodeJS.Platform, now: number }} at
  */
-export function workNow(home, state, run, now) {
+export function workNow(home, state, run, at) {
   const command = WAIT_COMMAND
   if (run) {
     const step = run.step ?? nextStep(state) ?? 'preflight'
-    const { message, job } = setupRunStatus(home, state, step, now)
+    const { message, job } = setupRunStatus(home, state, run, step, at)
     const data = { setupRun: { kind: 'running', ...run }, ...(job ? { job } : {}), next: { kind: 'running', step, command } }
     return { kind: /** @type {const} */ ('running'), message, data }
   }
-  const job = state.restartPending ? null : setupJobStatus(home, state, now)
+  const job = state.restartPending ? null : setupJobStatus(home, state, at.now)
   if (job?.kind !== 'running') return job
   const { message, step } = job
   return { kind: job.kind, message, data: { complete: false, job: job.job, next: { kind: 'running', step, command } } }

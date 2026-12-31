@@ -77,7 +77,7 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
   const lab = labReturn(ctx, home, state, ctx.now())
   const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
-  const work = workNow(home, state, run, ctx.now())
+  const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
     const steps = data.steps.map(rec =>

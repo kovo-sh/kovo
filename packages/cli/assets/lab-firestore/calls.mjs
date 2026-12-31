@@ -7,10 +7,10 @@ import { badPayload, badRequest, noDatabase, notInLab, otherProject } from './re
  * @typedef {'document' | 'collection' | 'database' | 'parent'} Place what the address names below `documents`: a document, a
  *   collection, nothing, or either nothing or a document
  * @typedef {{ method: 'GET' | 'POST' | 'PATCH' | 'DELETE', place: Place, verb: string | null, query: Record<string, QueryKind>,
- *   body: { message: string, at: string } | null, answer: string, streams: boolean, onlyAdministrator: boolean }} Call
+ *   body: { message: string, at: string } | null, answer: string, streams: boolean, onlyAdministrator: boolean, changes: boolean }} Call
  *   `verb`: after the colon; `body`: the message it takes, which also says what that may name (`MESSAGES` of `messages.mjs`), and where
  *   it stands in the request in Google's words; `answer`: the
- *   message that comes back; `streams`: a list of them does, and then a refusal is in a list too
+ *   message that comes back; `streams`: a list of them does, and then a refusal is in a list too; `changes`: it may change data
  * @typedef {'text' | 'texts' | 'flag' | 'small' | 'time' | 'later' | 'transaction'} QueryKind `later`: the lab does not have it yet
  * @typedef {{ name: string, call: Call, project: string, database: string, ids: string[], query: URLSearchParams,
  *   inAddress: boolean }} Address `ids`: the path below `documents`; `inAddress`: a token stands in it
@@ -22,8 +22,8 @@ import { badPayload, badRequest, noDatabase, notInLab, otherProject } from './re
 const document = message => ({ message, at: 'document' })
 /** @param {string} message */
 const whole = message => ({ message, at: '' })
-/** @param {Omit<Call, 'verb' | 'query' | 'streams' | 'onlyAdministrator' | 'body'> & Partial<Call>} call @returns {Call} */
-const call = given => ({ verb: null, query: {}, body: null, streams: false, onlyAdministrator: false, ...given })
+/** @param {Omit<Call, 'verb' | 'query' | 'streams' | 'onlyAdministrator' | 'changes' | 'body'> & Partial<Call>} call @returns {Call} */
+const call = given => ({ verb: null, query: {}, body: null, streams: false, onlyAdministrator: false, changes: false, ...given })
 /** @param {string} verb @param {string} answer @param {Partial<Call>} more */
 const post = (verb, answer, more) => call({ method: 'POST', place: 'database', verb, answer, ...more })
 
@@ -38,20 +38,20 @@ export const CALLS = {
     query: { ...READ, pageSize: 'small', pageToken: 'text', orderBy: 'text', showMissing: 'flag' },
   }),
   createDocument: call({
-    method: 'POST', place: 'collection', body: document('CreatedDocument'), answer: 'Document',
+    method: 'POST', place: 'collection', body: document('CreatedDocument'), answer: 'Document', changes: true,
     query: { documentId: 'text', 'mask.fieldPaths': 'texts' },
   }),
   patch: call({
-    method: 'PATCH', place: 'document', body: document('PatchedDocument'), answer: 'Document',
+    method: 'PATCH', place: 'document', body: document('PatchedDocument'), answer: 'Document', changes: true,
     query: { 'updateMask.fieldPaths': 'texts', 'mask.fieldPaths': 'texts', ...PRECONDITION },
   }),
-  delete: call({ method: 'DELETE', place: 'document', query: PRECONDITION, answer: 'Empty' }),
+  delete: call({ method: 'DELETE', place: 'document', query: PRECONDITION, answer: 'Empty', changes: true }),
   runQuery: post('runQuery', 'RunQueryResponse', { place: 'parent', body: whole('RunQueryRequest'), streams: true }),
   runAggregationQuery: post('runAggregationQuery', 'RunAggregationQueryResponse', {
     place: 'parent', body: whole('RunAggregationQueryRequest'), streams: true,
   }),
   batchGet: post('batchGet', 'BatchGetResponse', { body: whole('BatchGetRequest'), streams: true }),
-  commit: post('commit', 'CommitResponse', { body: whole('CommitRequest') }),
+  commit: post('commit', 'CommitResponse', { body: whole('CommitRequest'), changes: true }),
   beginTransaction: post('beginTransaction', 'BeginTransactionResponse', {
     body: whole('BeginTransactionRequest'), onlyAdministrator: true,
   }),
@@ -69,6 +69,12 @@ const SYSTEM_WORDS = {
   key: 'none', prettyPrint: 'none', quotaUser: 'none', uploadType: 'none', upload_protocol: 'none', '.xgafv': 'none', alt: 'alt',
   fields: 'later', callback: 'later', access_token: 'token', oauth_token: 'token',
 }
+
+/** Whether a token stands in an address. @param {URLSearchParams} query */
+export const hasToken = query => [...query.keys()].some(word => SYSTEM_WORDS[word.replace(/^\$/, '')] === 'token')
+
+/** `alt`: the answer in JSON. The second is what Google's libraries send with `preferRest`: words as numbers, and no answer has a word. */
+const IN_JSON = ['json', 'json;enum-encoding=int']
 
 /** @param {Place} place @param {number} count of ids */
 function fits(place, count) {
@@ -120,11 +126,10 @@ export function readAddress(method, target) {
   const [name, call] = found
   if (!areIds(/** @type {string[]} */ (ids)) || (call.place === 'parent' && ids.length % 2 !== 0)) throw badRequest()
   const query = new URLSearchParams(mark < 0 ? '' : target.slice(mark + 1))
-  const inAddress = [...query.keys()].some(word => SYSTEM_WORDS[word.replace(/^\$/, '')] === 'token')
-  return { name, call, project, database, ids: /** @type {string[]} */ (ids), query, inAddress }
+  return { name, call, project, database, ids: /** @type {string[]} */ (ids), query, inAddress: hasToken(query) }
 }
 
-/** The names in an address, judged. @param {Address} address @param {string} project the lab's */
+/** The names in an address, judged. @param {{ project: string, database: string }} address @param {string} project the lab's */
 export function checkNames({ project: asked, database }, project) {
   if (asked !== project) throw otherProject()
   if (database !== '(default)') throw noDatabase(database, project)
@@ -148,7 +153,7 @@ function readQuery({ call, query }, reader) {
   for (const word of new Set(query.keys())) {
     const system = word.replace(/^\$/, '')
     if (Object.hasOwn(SYSTEM_WORDS, system)) {
-      const isPlain = SYSTEM_WORDS[system] === 'alt' && query.getAll(word).every(value => value === 'json')
+      const isPlain = SYSTEM_WORDS[system] === 'alt' && query.getAll(word).every(value => IN_JSON.includes(value))
       if (SYSTEM_WORDS[system] === 'later' || (SYSTEM_WORDS[system] === 'alt' && !isPlain)) throw notInLab(`"${system}" in an address`)
       continue
     }
@@ -170,7 +175,7 @@ function readQuery({ call, query }, reader) {
 }
 
 /** @param {string} text the body, whatever the request calls its kind: the browser library says `text/plain` */
-function json(text) {
+export function json(text) {
   if (text === '') return {}
   try {
     return JSON.parse(text)
@@ -192,9 +197,11 @@ export function readAsked(address, body, reader) {
   return { name, call, ids, query, body: reader.readMessage(json(body), message, at) }
 }
 
+/** @param {Asked} asked */
+export const isInTransaction = ({ query, body }) =>
+  OF_TRANSACTIONS.some(name => Object.hasOwn(query, name) || Object.hasOwn(body ?? {}, name))
 /** Whether only the administrator may ask this. @param {Asked} asked */
-export const isForAdministrator = ({ call, query, body }) =>
-  call.onlyAdministrator || OF_TRANSACTIONS.some(name => Object.hasOwn(query, name) || Object.hasOwn(body ?? {}, name))
+export const isForAdministrator = asked => asked.call.onlyAdministrator || isInTransaction(asked)
 
 /** The documents a request may change. @param {Asked} asked @param {string} database @returns {string[]} their full names */
 export function changedDocuments({ name, ids, query, body }, database) {

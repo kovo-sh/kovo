@@ -5,6 +5,7 @@
  *     fan-out CLI (`pre-enqueue-sharded.mts pre-enqueue-fanout <dir>`) starts as a process of its own, reading its request
  *     from `<dir>/request.json`. When the wait places a worker, `join` writes `<dir>/primary.json` and waits for
  *     `<dir>/result.json`; `abandon` stops the process when no worker came (whatever the machines proved is dropped).
+ *     A verdict that needs no worker is there before one is placed (`settled`): the wait ends, and `join` takes it.
  *     The process stops by itself when its coordinator dies.
  *   - Fan-out (`watchForPrimary`, `planFirst`): one tests-only machine computes the plan (`PLAN_SCRIPT` without
  *     `--checks`), then test-only shards start from it (`pre-enqueue-sharded.mts`). A machine that gives no plan, or one
@@ -13,8 +14,9 @@
  *
  * A tests-only machine's plan is untrusted text (tests-only-trust.mts). `planRefusal` checks what this host can know
  * without the import graph: the merged commit has every named file, and every test that a selection always holds is in it.
- * It cannot see a missing test of the graph's own finding, so such a plan only starts tests early. The worker computes
- * its own plan beside its checks and runs what the first one lacks: a pass always covers the worker's selection.
+ * It cannot see a missing test of the graph's own finding. A worker that runs the checks computes its own plan beside them
+ * and runs what the first one lacks, so its pass covers its own selection. When a tests-only machine passed the checks
+ * (pre-enqueue-mac-checks.mts), nobody plans again and the first plan stands; the merge gate selects on its own.
  */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -66,7 +68,9 @@ type SpawnText = (
 
 export interface MacFirst {
   /** Hand the placed worker over and wait for the fan-out's reply; null: its process is gone without one. */
-  join(primary: Node, timeoutMs: number): SpawnSyncReturns<string> | null
+  join(primary: Node | null, timeoutMs: number): SpawnSyncReturns<string> | null
+  /** The verdict it already gave without a worker; null: it has none yet. `join(null, ...)` then takes its reply. */
+  settled(): 'pass' | 'fail' | null
   /** No worker takes the check: stop the fan-out (nothing to do once it was joined). */
   abandon(): void
 }
@@ -87,6 +91,16 @@ function terminate(pid: number): void {
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ESRCH') throw err // it ended just now
   }
+}
+
+/** Pass or fail of a reply; null: it leaves the check to its worker. */
+function replyVerdict(reply: string): 'pass' | 'fail' | null {
+  const outcome = JSON.parse(reply) as {
+    readonly kind: string
+    readonly value?: { readonly result: { readonly ok: boolean } } | null
+  }
+  if (outcome.kind !== 'conclusive' || !outcome.value) return null
+  return outcome.value.result.ok ? 'pass' : 'fail'
 }
 
 /** `sh` starts the CLI in the background and ends, so the CLI is no child of the blocked coordinator (no zombie). */
@@ -123,6 +137,7 @@ export function startMacFirst(o: {
   const ended = () => !ownerAlive(pid, owner)
   const replied = () => existsSync(join(dir, RESULT))
   let open = true
+  let verdict: 'pass' | 'fail' | null | undefined
   /** Stop the process if it still runs, and take what it said. */
   const close = (): string => {
     open = false
@@ -136,7 +151,7 @@ export function startMacFirst(o: {
   return {
     join(primary, timeoutMs) {
       if (!open) return null
-      writeFileAtomic(join(dir, PRIMARY), JSON.stringify(primary))
+      if (primary) writeFileAtomic(join(dir, PRIMARY), JSON.stringify(primary))
       const inTime = waitUntil(() => replied() || ended(), Date.now() + timeoutMs)
       const stdout = replied() ? readFileSync(join(dir, RESULT), 'utf8') : ''
       const stderr = close()
@@ -148,6 +163,11 @@ export function startMacFirst(o: {
       }
       say(`PRE_ENQUEUE_MAC_FIRST ended without a reply:\n${stderr.trimEnd()}`)
       return null
+    },
+    settled() {
+      if (verdict === undefined && open && replied())
+        verdict = replyVerdict(readFileSync(join(dir, RESULT), 'utf8'))
+      return verdict ?? null
     },
     abandon() {
       if (open) say(`${close().trimEnd()}\nPRE_ENQUEUE_MAC_FIRST abandoned: no worker was placed`)
@@ -210,7 +230,7 @@ export function earlyTestClock(now: () => number = () => performance.now()) {
   }
 }
 
-function git(repo: string, args: readonly string[]): { code: number; stdout: string } {
+export function git(repo: string, args: readonly string[]): { code: number; stdout: string } {
   const r = spawnSync('git', ['-C', repo, ...args], {
     encoding: 'utf8',
     maxBuffer: Number.POSITIVE_INFINITY,

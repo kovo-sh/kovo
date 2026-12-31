@@ -56,7 +56,7 @@ interface TreeGate {
   /** The commit the node checks out. */
   readonly sha: string
   readonly cmd: string
-  /** `cmd` runs test files only: the one run a tests-only machine takes. */
+  /** `cmd` is a run a tests-only machine may take: test files, or a part of a pre-queue check (plan, checks step). */
   readonly testOnly: boolean
 }
 

@@ -7,7 +7,7 @@ import { stopLabJob } from './lab-lock.mjs'
 import { restLab } from './lab-stop.mjs'
 import { crlfScripts } from './line-endings.mjs'
 import { askLabVendors } from './lab-vendors.mjs'
-import { connectOpenRouter, prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
+import { prepareOpenRouter, promptOpenRouterKey, saveOpenRouter } from './openrouter-auth.mjs'
 import {
   browserSignIn,
   readStagedModel,
@@ -15,6 +15,7 @@ import {
   stageModel,
   stopSignInListener,
 } from './openrouter-signin.mjs'
+import { windowsUserKey } from './found-model-key.mjs'
 import { startImagePrefetch } from './image-prefetch.mjs'
 import { testModelProfile } from './model-credit.mjs'
 import { listSavedModels } from './setup-kept-key.mjs'
@@ -120,7 +121,7 @@ export const setupDeps = {
   preflight: (ctx, home) => preflight(hostPreflightContext(ctx, home)),
   pullStackImages,
   browserSignIn,
-  connectOpenRouter,
+  windowsUserKey,
   prepareOpenRouter,
   saveOpenRouter,
   testModel: testModelProfile,

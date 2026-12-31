@@ -25,7 +25,7 @@ import { planLab } from './lab-plan.mjs'
 import { readLabRecord } from './lab-record.mjs'
 import { standingLab } from './lab-standing.mjs'
 import { labFileOf, saveLabEntry, saveLabFile, unusualLabFile } from './lab-state.mjs'
-import { labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
+import { labCommand, labCommandEmit, labScopedEmit, passedOverFolder, resolveLabRepo } from './lab-repo.mjs'
 import { SUPABASE_NAME } from './lab-supabase.mjs'
 import { resolveHome } from './rpc.mjs'
 import { offSinceDown } from './runtime/index.mjs'
@@ -136,7 +136,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     }
     // Its end is not that of a boot. A person waits for it here, where an agent calls again.
     if (watch.kind === 'watched' && !flags.plan && restoring() !== null) {
-      watch.begin()
+      watch.begin(labCommand({ ...lab, labFile }, 'kovo lab boot'))
       await untilJobEnds(async () => {
         const job = restoring()
         if (job === null) return job
@@ -263,7 +263,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     // ends. A restore at work is only reported to an agent: its end is not that of a boot, so the call after it boots.
     const follow = () => {
       if (watch.kind === 'reported') return restoring() ?? pollLabTask(ctx, home, task, deps, deadline, 'agent')
-      watch.begin()
+      watch.begin(labCommand({ ...lab, labFile }, 'kovo lab boot'))
       return labJobEnd(ctx, home, task, deps)
     }
     const poll = standing === null ? await follow() : { kind: /** @type {const} */ ('finished'), result: standing }

@@ -1,4 +1,4 @@
-/** The recorded questions that the lab's Firestore answers so far: plain calls. The rest needs channels, gRPC or indexes. */
+/** The recorded questions that the lab's Firestore answers so far. The rest needs indexes. */
 import {
   askFirestore,
   differences,
@@ -6,6 +6,7 @@ import {
   type FirestorePlace,
   type Row,
 } from './firestore-questions/index.ts'
+import { sleep } from './firestore-questions/values.ts'
 
 const ONLY: Readonly<Record<string, readonly string[]>> = {
   L: ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10', '12', '17', '19', '20'],
@@ -16,14 +17,35 @@ const ONLY: Readonly<Record<string, readonly string[]>> = {
   T: ['04', '05', '06'],
   U: ['01', '02', '03', '04'],
 }
-/** P: tokens in a channel. G10: a query without its index. */
-const NOT_YET = new Set(['G10', 'P21', 'P22', 'P23', 'P24', 'P28', 'P29', 'P30'])
+const IN_CHANNELS = [
+  ...['P21', 'P22', 'P23', 'P24', 'P28', 'P29', 'P30', 'Q06', 'Q08', 'U05', 'U06'],
+] as const
+/** The questions that a page of the browser library asks through its two channels. J20: a query without its index. */
+export const CHANNEL_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(
+  id => id !== 'J20' && ('JK'.includes(id.charAt(0)) || IN_CHANNELS.some(one => one === id)),
+)
+/** The server looks once a second whether a token has ended: a place whose time jumps lets it look. */
+export const withLooks = (place: FirestorePlace): FirestorePlace => ({
+  ...place,
+  passUntil: async second => {
+    await place.passUntil(second)
+    await sleep(1100)
+  },
+})
+
+/** G10: a query without its index. */
+const NOT_YET = new Set<string>(['G10', ...IN_CHANNELS])
 
 export const PLAIN_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(id => {
   const group = id.charAt(0)
   if (group in ONLY) return ONLY[group]?.includes(id.slice(1)) ?? false
   return 'ABCDEFGHPS'.includes(group) && !NOT_YET.has(id)
 })
+
+/** What only an app's server does: transactions that hold a document, the libraries' own form (gRPC) and the tokens they make. */
+export const SERVER_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(id =>
+  /^(W\d\d|L(11|13|14|15|16|18|21)|N(08|09|1\d))$/.test(id),
+)
 
 /** Group V, what a message says beside its address. V44, V45: Google's emulator stores minus zero as 0. */
 export const MESSAGE_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(

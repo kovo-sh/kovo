@@ -1308,4 +1308,75 @@ describe('Pillar 1 — Real Headless Playwright Full-Stack E2E Golden Journeys',
 
     assert.deepEqual(pageErrors, [], `Unexpected browser pageerror(s): ${pageErrors.join('; ')}`)
   })
+
+  it('Journey 6: the model sheet shows, prefills and submits OpenRouter prompt storage and region', async t => {
+    if (skipReason || !page || !kovo) {
+      t.skip(skipReason ?? 'Browser setup unavailable')
+      return
+    }
+    // A stored OpenRouter profile that already allows prompt storage in the EU.
+    const profileId = withSqlite(kovo.dataDir, db => {
+      const row = db.prepare('SELECT id, provider_id AS providerId FROM model_profiles LIMIT 1').get() as {
+        id: string
+        providerId: string
+      }
+      db.prepare('UPDATE model_providers SET endpoint = ? WHERE id = ?').run('https://openrouter.ai/api/v1', row.providerId)
+      db.prepare("UPDATE model_profiles SET name = 'Router Model', retention = 'allowed', region = 'eu' WHERE id = ?").run(row.id)
+      return row.id
+    })
+    await page.goto(`${kovo.origin}/settings`, { waitUntil: 'domcontentloaded' })
+
+    // New custom provider: the settings follow the base URL being typed.
+    await page.getByRole('button', { name: /Add model profile/ }).click()
+    const sheet = page.getByRole('dialog')
+    await sheet.getByRole('radio', { name: /Custom provider/ }).click()
+    const retention = sheet.getByRole('checkbox', { name: 'Hosts that store prompts' })
+    const region = sheet.getByLabel('Where the model runs')
+    const chosen = async () => [await retention.getAttribute('aria-checked'), await region.inputValue()]
+    await retention.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.deepEqual(await chosen(), ['false', 'any'])
+    await sheet.locator('input[name="endpoint"]').fill('https://api.provider-a.example/v1')
+    await retention.waitFor({ state: 'detached', timeout: 5_000 })
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+    await sheet.waitFor({ state: 'hidden', timeout: 5_000 })
+
+    await page.getByRole('row', { name: /Router Model/ }).getByRole('button', { name: /Edit/ }).click()
+    await retention.waitFor({ state: 'visible', timeout: 5_000 })
+    assert.deepEqual(await chosen(), ['true', 'eu'])
+    for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 720 }, { width: 1440, height: 900 }]) {
+      await page.setViewportSize(viewport)
+      const geometry = await sheet.evaluate(dialog => {
+        const save = Array.from(dialog.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Update profile')
+        // A checkbox reaches past its own box on purpose: `::after` in app.css enlarges the area to click.
+        const fits = Array.from(dialog.querySelectorAll('[data-testid="openrouter-hosts"], [data-testid="openrouter-hosts"] *:not([data-slot="checkbox"])'))
+          .every(el => el.scrollWidth <= el.clientWidth || el.clientWidth === 0)
+        return { fits, overflow: dialog.scrollWidth - dialog.clientWidth, saveBottom: save?.getBoundingClientRect().bottom ?? Infinity }
+      })
+      assert.ok(geometry.fits, `host limit fields overflow at ${viewport.width}px`)
+      assert.ok(geometry.overflow <= 0, `sheet overflows by ${geometry.overflow}px at ${viewport.width}px`)
+      assert.ok(geometry.saveBottom <= viewport.height, `save button below the fold at ${viewport.width}px`)
+    }
+
+    // The save would dial openrouter.ai, so the request is read in the browser and never reaches the server.
+    await region.selectOption('us')
+    const bodies: string[] = []
+    const isPost = (url: URL) => url.origin === kovo!.origin
+    await page.route(isPost, async route => {
+      const body = route.request().method() === 'POST' ? route.request().postData() ?? '' : ''
+      if (!body.includes(profileId)) return route.continue()
+      bodies.push(body)
+      return route.abort()
+    })
+    try {
+      await sheet.getByRole('button', { name: 'Update profile' }).click()
+      await sheet.getByRole('alert').waitFor({ state: 'visible', timeout: 5_000 })
+    } finally {
+      await page.unroute(isPost)
+    }
+    assert.equal(bodies.length, 1)
+    for (const sent of ['"retention"', '"allowed"', '"region"', '"us"']) {
+      assert.ok(bodies[0]!.includes(sent), `the save must send ${sent}: ${bodies[0]}`)
+    }
+    await sheet.getByRole('button', { name: 'Cancel' }).click()
+  })
 })

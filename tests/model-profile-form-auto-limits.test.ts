@@ -11,6 +11,7 @@ import {
 } from '../src/components/settings/model-profile-form.ts'
 import {
   DEFAULT_PROVIDER,
+  isOpenRouterEndpoint,
   providerProtocols,
   providerSettings,
   providerSettingsInput,
@@ -33,12 +34,12 @@ const editedProfile: ProfileFormDefaults = {
   maxTokens: 16_384,
   thinkingLevel: 'medium',
   roleAffinity: 'any',
+  retention: 'none',
+  region: 'any',
   contextWindow: 131_072,
   inputCostPerMtok: 3,
   cachedInputCostPerMtok: 0.3,
   outputCostPerMtok: 15,
-  retention: 'none',
-  region: 'any',
 }
 
 test('model profile form omits blank window and prices instead of submitting 0 or a default', () => {
@@ -77,6 +78,20 @@ test('model profile form drops the previous model window and prices once the mod
     model: DEFAULT_PROVIDER.model,
   }
   assert.equal(autoLimitPrefill(newCustom, 'contextWindow', DEFAULT_PROVIDER.model), '')
+})
+
+test('prompt storage and region are offered for OpenRouter base URLs only', () => {
+  for (const url of [DEFAULT_PROVIDER.endpoint, 'https://eu.openrouter.ai/api/v1'])
+    assert.equal(isOpenRouterEndpoint(url), true, url)
+  for (const url of [
+    '',
+    'https://',
+    'http://openrouter.ai/api/v1',
+    'https://openrouter.ai:8443/api/v1',
+    'https://notopenrouter.ai/v1',
+    'https://openrouter.ai.example.test/v1',
+  ])
+    assert.equal(isOpenRouterEndpoint(url), false, url)
 })
 
 test('model profile form select values narrow to their option tuple', () => {
@@ -154,10 +169,13 @@ test('the form sends the two choices about hosts only when it shows them', () =>
   }
   assert.deepEqual(form({}), {})
   assert.deepEqual(form({ region: 'any' }), { retention: 'none', region: 'any' })
-  assert.deepEqual(form({ region: 'eu', storesPrompts: 'on' }), {
-    retention: 'allowed',
-    region: 'eu',
+  const chosen = form({ region: 'eu', storesPrompts: 'on' })
+  assert.deepEqual(chosen, { retention: 'allowed', region: 'eu' })
+  const wire = providerSettingsInput.parse({
+    ...blankAutoLimitPayload('vendor/model-b'),
+    ...chosen,
   })
+  assert.deepEqual([wire.retention, wire.region], ['allowed', 'eu'])
 })
 
 test('the table names a choice about hosts only where it differs from the default and counts', () => {

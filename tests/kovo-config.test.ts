@@ -37,6 +37,7 @@ describe('KovoConfig schema', () => {
     })
     assert.deepEqual(config.safety, {
       allowLocalLab: true,
+      allowLoopbackSlackWebhook: false,
       allowedPorts: [8443, 3000],
       dataDir: '/data',
       dockerHost: null,
@@ -84,6 +85,15 @@ describe('KovoConfig schema', () => {
   it('defaults are fail-closed for an empty env', () => {
     const config = loadKovoConfig({})
     assert.equal(config.safety.allowLocalLab, false)
+    assert.equal(config.safety.allowLoopbackSlackWebhook, false)
+    for (const [raw, allowed] of [
+      ['1', true],
+      ['true', false],
+      ['yes', false],
+    ] as const) {
+      const { safety } = loadKovoConfig({ KOVO_TEST_ALLOW_LOOPBACK_SLACK_WEBHOOK: raw })
+      assert.equal(safety.allowLoopbackSlackWebhook, allowed)
+    }
     assert.deepEqual(config.safety.allowedPorts, [])
     assert.equal(
       config.safety.dataDir,

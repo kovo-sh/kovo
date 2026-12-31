@@ -159,7 +159,7 @@ export interface RouteRow {
   readonly predictsTargetIds?: true
   /**
    * The roles whose anonymous `2xx` response mints, at `params.credentialPath`, a credential the round then presents: the
-   * host lets the round redeem it (`prove-redeemed-token-custody.ts`).
+   * host lets the round redeem it (`prove-redeemed-token-custody.ts`). An enrollment write may issue the new factor.
    */
   readonly credentialMintRoles?: readonly string[]
   /** The oracle name the route's kernel capsules are sealed under, when it is not the canonical one. */

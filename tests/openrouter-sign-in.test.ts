@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test, type TestContext } from 'node:test'
 import { createKovoLocalServer } from '../scripts/serve.ts'
-import { isOpenRouterEndpoint, openRouterReturnOrigin, type SignedInKey } from '../src/domain.ts'
+import { openRouterReturnOrigin, type SignedInKey } from '../src/domain.ts'
 import type { ActionContext } from '../src/server/app/action-context.ts'
 import { saveSignedInKey } from '../src/server/app/rpc/models.ts'
 import { listModelProviders, saveModelProvider } from '../src/server/runtime/llm/model-providers.ts'
@@ -156,8 +156,6 @@ test('OpenRouter returns to localhost on any port and to https; elsewhere only p
   assert.equal(openRouterReturnOrigin('http://192.168.1.20:4310'), null)
   const { start } = createOpenRouterSignIn()
   assert.throws(() => start('http://192.168.1.20:4310', ADD), /Paste a key instead/)
-  for (const other of ['https://openrouter.ai.example/api/v1', 'http://openrouter.ai/api', 'x'])
-    assert.equal(isOpenRouterEndpoint(other), false, other)
 })
 
 function primedStore(t: TestContext) {

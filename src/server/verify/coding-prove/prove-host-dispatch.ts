@@ -25,6 +25,7 @@ import {
   resolveProveWire,
   sendChainDecoyFirst,
 } from './prove-chain-ablation.ts'
+import { PERSONA_RIDE, type HopRide, type JarAccountCustody } from './prove-auth-jar-account.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { anonTargetRoutingHeaders } from './prove-anon-replay-headers.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
@@ -191,7 +192,12 @@ export async function dispatchPreparedExchange(
   } catch (err) {
     throw proveSendFailureOf(err, 'http')
   }
-  const recorded = recordPreparedExchange(core, state, prepared, sent)
+  const { ride } = prepared
+  const persona =
+    ride.kind === 'jar'
+      ? ride.account.recordedAs({ method: prepared.method, url: prepared.resolvedHref }, sent.res)
+      : prepared.persona
+  const recorded = recordPreparedExchange(core, state, { ...prepared, persona }, sent)
   await sealDbBracketOnProbeArrival(core, state, prepared, recorded)
   const subset = temporalSubsetBaselineOf(state, prepared, recorded)
   if (subset !== null) await dispatchPreparedExchange(core, state, subset)
@@ -230,7 +236,7 @@ const factorsOnlyPlaneOf = (state: RoundState, sender: FactorSender): HopSecretP
 })
 
 /**
- * A `kovo.jar()` hop (`anonymous` on the jar's own session key): {@link prepareExchange} whose `user.secret`
+ * A `kovo.jar()` hop (`anonymous` on the wire, on the jar's own session key): {@link prepareExchange} whose `user.secret`
  * placeholders resolve to the wire from the registries of the round that owns the jar (`owner`). The jar may be signed in
  * as anyone, so its hops hand plaintext to jar `jarId`, never to the anonymous persona.
  */
@@ -239,6 +245,7 @@ export function prepareJarExchange(
   state: RoundState,
   owner: RoundState,
   jarId: string,
+  account: JarAccountCustody,
   scriptReq: ProveHttpRequest,
 ): Promise<PreparedExchange> {
   const plane = (): HopSecretPlane => ({
@@ -246,7 +253,10 @@ export function prepareJarExchange(
     custody: roundSecretCustodyOf(owner),
   })
   const jar = (): NonceRecipient => ({ kind: 'jar', jarId })
-  return prepareHop(core, state, ANONYMOUS_PERSONA, scriptReq, false, plane, ROUND_DIAL, jar)
+  // An `afterEach` cleanup runs in a sub-round of its own, which owns no persona.
+  const persona = state === owner ? account.persona() : ANONYMOUS_PERSONA
+  const ride: HopRide = { kind: 'jar', account }
+  return prepareHop(core, state, persona, scriptReq, false, plane, ROUND_DIAL, jar, ride)
 }
 
 async function prepareHop(
@@ -258,6 +268,7 @@ async function prepareHop(
   secretPlaneOf: (persona: string) => HopSecretPlane,
   dialSource: HopDialSource,
   recipientOf: (persona: string) => NonceRecipient,
+  ride: HopRide = PERSONA_RIDE,
 ): Promise<PreparedExchange> {
   const rawReq = snapshotRealmInput(
     scriptReq,
@@ -283,8 +294,8 @@ async function prepareHop(
   const method = (rawReq.method ?? 'GET').toUpperCase()
   const headerFields = new Map<string, string>()
   for (const [k, v] of Object.entries(rawReq.headers ?? {})) headerFields.set(k, String(v))
-  // An unauthenticated hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
-  if (!personaInfoOf(core, persona).authenticated)
+  // An unauthenticated or jar hop rides no vault frame: it carries the target-wide routing selector every persona's frame sends.
+  if (ride.kind === 'jar' || !personaInfoOf(core, persona).authenticated)
     for (const [k, v] of anonTargetRoutingHeaders(core.personaMap.values(), headerFields.keys()))
       headerFields.set(k, v)
   const wireBody = proveWireBodyOf(rawReq)
@@ -390,7 +401,7 @@ async function prepareHop(
       usedHandles,
     },
     ...resolved,
-    ...{ secrets, jarBearer: NO_JAR_BEARER },
+    ...{ ride, secrets, jarBearer: NO_JAR_BEARER },
     disableAutoReauth: rideFrozen || lone.kind !== 'none',
     wireArm: 'hop' as const,
     dial,
@@ -478,7 +489,7 @@ async function sendAdmittedExchange(
         releases = recordNonceRelease(state, wirePlanesOf(p), p.recipient, 'http', core.onCounter)
       }
       const res = await core.sendFn(
-        p.persona,
+        p.ride.kind === 'jar' ? ANONYMOUS_PERSONA : p.persona,
         {
           method: p.method,
           url: p.resolvedHref,

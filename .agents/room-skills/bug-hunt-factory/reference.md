@@ -22,11 +22,12 @@ Key fields returned on `RUN_FULL`:
 Precompute + pool split: [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full). Commands:
 
 ```bash
-# Lens A: remote read-only audit over attached delta shards (each job sets "attach")
-node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-delta-shards.json" --pool remote
+node scripts/pool-scheduler.mjs status
 
-# lenses + hotspotLenses + siblingSweeps: remote-eligible wide fan-out batch
-node scripts/kovo-dispatch.mjs --dag "$SCRATCH/bug-hunt-batch.json" --pool auto
+# One single-job manifest per reader: bh-remote-*.json for Lens A (sets "attach"), bh-auto-*.json for all other lenses.
+# At most 8 wait or run; the next starts when one ends.
+for pool in remote auto; do printf "$pool %s\n" "$SCRATCH"/bh-$pool-*.json; done |
+  xargs -P 8 -L 1 sh -c 'node scripts/kovo-dispatch.mjs --dag "$1" --pool "$0"'
 ```
 
 ```json

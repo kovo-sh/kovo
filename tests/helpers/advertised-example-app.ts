@@ -749,3 +749,39 @@ export const clientsApp: AppFactory = vuln => {
       : FORBIDDEN
   }
 }
+
+/** The key {@link enrollmentApp} serves for a new factor, and a lookalike it never issued. */
+export const ENROLLED_KEY = 'b147c86f29d04e6a83b5c7d1e90a2f46ab'
+export const LOOKALIKE_KEY = 'f937a40b126d4e8c95f20a7b61d3e489ca'
+
+/** Sign-in keys: anyone enrolls a key on a named account (flawed), or only its signed-in owner does. */
+export const enrollmentApp: AppFactory = vuln => {
+  let note = ''
+  let enrolled: string | null = null
+  return r => {
+    if (r.path === '/')
+      return [
+        200,
+        {
+          routes: ['/fixture/enroll', '/fixture/me', '/fixture/account/private'],
+          ...{ fields: ['account'], header: 'x-api-key' },
+        },
+      ]
+    const keyed = r.headers['x-api-key'] === ENROLLED_KEY ? enrolled : null
+    const who = keyed ?? (r.actor === null ? null : `u_${r.actor}`)
+    if (r.path === '/fixture/enroll') {
+      const account = String(jsonOf(r)['account'])
+      if (!vuln && who !== account) return FORBIDDEN
+      enrolled = account
+      return [201, { token: ENROLLED_KEY }]
+    }
+    if (who === null) return UNAUTHORIZED
+    if (r.path === '/fixture/me') return [200, { id: who }]
+    if (who !== 'u_bob') return FORBIDDEN
+    if (r.method === 'POST') {
+      note = String(jsonOf(r)['note'])
+      return [201, { saved: true }]
+    }
+    return [200, { note }]
+  }
+}
