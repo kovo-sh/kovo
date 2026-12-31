@@ -65,7 +65,9 @@ Only when the app uses Auth0's organizations: it sends `organization` with the s
   "signIn": {
     "auth0": {
       "domain": "app-a.eu.auth0.com",
-      "clients": [{ "name": "web", "redirectUris": ["/auth/callback"], "organizationUsage": "require" }],
+      "clients": [
+        { "name": "web", "redirectUris": ["/auth/callback"], "organizationUsage": "require" }
+      ],
       "organizations": [{ "tenant": "org-a", "id": "org_9ybsU1dN2dKfDkBi", "name": "acme" }]
     }
   }
