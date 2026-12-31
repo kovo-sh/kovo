@@ -1,6 +1,7 @@
 /**
  * The path of a pre-queue test shard on a macOS pool node: the ssh probe and its exit-code proof, the shard receipt, the
- * worktree and temp-folder clean-up, the priority lane, the CPU readers and the merge queue's process readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
+ * worktree and temp-folder clean-up, the priority lane, the CPU readers and the merge queue's
+ * process readers. No Mac is needed: `ps`, `sysctl`, `vm_stat`,
  * `df` and `uname` answer with output in the form macOS prints, and `lsof` tells the real folders of this host's
  * processes in lsof's own format, so the clean-up works on real processes. The scripts under test are the shipped ones.
  */

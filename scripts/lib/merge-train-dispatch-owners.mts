@@ -230,7 +230,8 @@ function macProcessTable(ownQueue: string): ProcessRow[] {
 
 /**
  * Live `kovo-dispatch` processes serving `env`'s queue plus all their descendants, as `{ pid, ppid, argv, cwd }`
- * from /proc, or from `ps` and `lsof` on macOS (one exiting mid-scan is skipped). The process table is host-global: a dispatcher whose exec-time
+ * from /proc, or from `ps` and `lsof` on macOS (one exiting mid-scan is skipped). The process table is
+ * host-global: a dispatcher whose exec-time
  * environment resolves another queue state dir (another checkout, gate or fixture) owns none of this queue's
  * tickets, so neither it nor its subtree is listed.
  */
