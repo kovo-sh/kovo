@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { fakeRoleButtons } from './helpers/fake-sign-in-page.ts'
-import { inFormField } from './helpers/auth-browser-driver-fake.ts'
+import { elementOf, inFormField } from './helpers/auth-browser-driver-fake.ts'
 import { issuedHeaderLab } from './helpers/issued-header-lab.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-lab-checkout-'))
@@ -107,13 +107,16 @@ function fakePage(opens: string, pays: string, opts: { card: boolean; emptyEmail
       if (state === 'visible' && !opts.card)
         throw new Error('locator.waitFor: Timeout exceeded.\nCall log: secret')
     },
-    ...inFormField,
-    fill: async value => void actions.push(`fill ${selector.split('name=')[1]} ${value}`),
-    click: async () => {
-      actions.push('pay')
-      visit(pays, 200)
-    },
-    press: async () => assert.fail('nothing is pressed'),
+    evaluateAll: inFormField.evaluateAll,
+    elementHandle: async () =>
+      elementOf({
+        fill: async value => void actions.push(`fill ${selector.split('name=')[1]} ${value}`),
+        click: async () => {
+          actions.push('pay')
+          visit(pays, 200)
+        },
+        press: async () => assert.fail('nothing is pressed'),
+      }),
   })
   const page: AuthBrowserPage = {
     goto: async to => {

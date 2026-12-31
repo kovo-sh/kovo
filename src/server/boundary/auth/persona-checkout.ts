@@ -8,7 +8,8 @@
  * fake through the lab gate and never Stripe itself; any other page ends the step. What the payment did is for the
  * caller to read from the fake: this module reports only what the browser saw.
  */
-import type { AuthBrowserPage } from './auth-browser-driver.ts'
+import type { AuthBrowserElement, AuthBrowserPage } from './auth-browser-driver.ts'
+import { onPage, typeOnPage, type PageJudge } from './sign-in-on-page.ts'
 import type { z } from 'zod'
 import type { LabVendorRoutes, payPersonaCheckoutSchema } from '../../../domain.ts'
 import { canonicalPersonaLoginAdapter, personaSignsInWith } from '../../../domain.ts'
@@ -124,12 +125,18 @@ export async function payLabCheckout(
       reason: "The page asks for a card but is not the lab's fake Stripe Checkout.",
     }
   }
+  const isSame: PageJudge = url => {
+    if (labCheckoutSession(input.routes, url) !== checkoutSession)
+      throw new Error('The page of the fake Stripe Checkout went away before it was paid.')
+  }
   try {
     const email = page.locator(EMPTY_EMAIL_FIELD).first()
     if (input.email !== null && (await email.count()) > 0)
-      await email.fill(input.email, { timeout: STEP_TIMEOUT_MS })
-    await card.fill(TEST_CARD, { timeout: STEP_TIMEOUT_MS })
-    await page.locator(PAY_BUTTON).first().click({ timeout: STEP_TIMEOUT_MS })
+      await typeOnPage(page, email, input.email, isSame, STEP_TIMEOUT_MS)
+    await typeOnPage(page, card, TEST_CARD, isSame, STEP_TIMEOUT_MS)
+    const pay = page.locator(PAY_BUTTON).first()
+    const click = (button: AuthBrowserElement) => button.click({ timeout: STEP_TIMEOUT_MS })
+    await onPage(page, pay, isSame, click, STEP_TIMEOUT_MS)
     await card.waitFor({ state: 'hidden', timeout: STEP_TIMEOUT_MS })
     await page
       .waitForLoadState?.('networkidle', { timeout: SETTLE_TIMEOUT_MS })

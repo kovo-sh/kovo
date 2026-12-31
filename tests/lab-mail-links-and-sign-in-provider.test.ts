@@ -10,6 +10,7 @@ import type {
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
 import assert from 'node:assert/strict'
+import { elementOf } from './helpers/auth-browser-driver-fake.ts'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -139,6 +140,7 @@ function buttonTab(targets: readonly string[], clicked: string[]): SignInTab {
       first: () => self,
       count: async () => (isButtons ? targets.length : 0),
       waitFor: async () => undefined,
+      elementHandle: async () => elementOf(self),
       click: async () => {
         const target = targets[nth] ?? assert.fail(selector)
         clicked.push(target)

@@ -143,7 +143,7 @@ test('a button that turns on together with the password field sends no form with
         timeoutMs: 10_000,
         instead: '#password',
       },
-      ...{ typeAgain: null, formPressedOpen: false, shown: text => text },
+      ...{ typeAgain: null, formPressedOpen: false, shown: text => text, takes: () => {} },
       byHand: signInByHand(false),
       covering: { cover: null, pressed: null, spentMs: 0 },
     },

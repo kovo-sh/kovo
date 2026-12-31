@@ -6,6 +6,7 @@
 import type {
   AuthBrowserContext,
   AuthBrowserDriver,
+  AuthBrowserElement,
   AuthBrowserLocator,
   AuthBrowserPage,
 } from '../../src/server/boundary/auth/auth-browser-driver.ts'
@@ -74,10 +75,34 @@ export const evaluateFieldOf =
     ] as unknown as Element[])
   }
 
+/** What a fake says happens to its one input or control, whatever document that is in. */
+interface FakeField {
+  fill?(value: string): Promise<unknown>
+  pressSequentially?(text: string): Promise<unknown>
+  click?(options: { timeout: number }): Promise<unknown>
+  press?(key: string): Promise<unknown>
+}
+
+/** `locator.elementHandle` of a fake: the text that the driver puts into the element in the page is the fake's `fill`. */
+export const elementOf = (field: FakeField): AuthBrowserElement => ({
+  evaluate: async <T, A>(_fn: (element: Element, arg: A) => T, arg: A): Promise<T> => {
+    if (typeof arg !== 'string') return true as T
+    await field.fill?.(arg)
+    return 'typed' as T
+  },
+  waitForElementState: async () => {},
+  type: async text => void (await field.pressSequentially?.(text)),
+  press: async key => void (await field.press?.(key)),
+  click: async options => void (await field.click?.(options)),
+})
+
 /** What a fake input inside a `<form>` answers besides its script; one that asks for a code types it itself. */
-export const inFormField: Pick<AuthBrowserLocator, 'evaluateAll' | 'pressSequentially'> = {
+export const inFormField = {
   evaluateAll: evaluateFieldOf({}),
-  pressSequentially: async () => {
+  async elementHandle(this: FakeField): Promise<AuthBrowserElement> {
+    return elementOf(this)
+  },
+  pressSequentially: async (_text: string): Promise<void> => {
     throw new Error('this page asks for no one-time code')
   },
 }
