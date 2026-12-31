@@ -12,7 +12,14 @@ import {
   roleAffinities,
   thinkingLevels,
 } from '../../domain.ts'
-import type { HostRegion, OpenRouterSignInTarget, PublicModelProfile, PublicModelProvider, SignedInKey, ThinkingLevel } from '../../domain.ts'
+import type {
+  HostRegion,
+  OpenRouterSignInTarget,
+  PublicModelProfile,
+  PublicModelProvider,
+  SignedInKey,
+  ThinkingLevel,
+} from '../../domain.ts'
 import { cn } from '../../lib/cn.ts'
 import { namesAnthropicModel } from '../../shared/anthropic-model.ts'
 import { useAction } from '../common.tsx'
@@ -499,7 +506,12 @@ export function ModelProfileSheet({
 
                   <div className="flex-none overflow-hidden rounded-lg border border-line bg-sunk">
                     <Disclosure>
-                      <DisclosureTrigger className="rounded-none bg-transparent px-3 py-2 text-[12px] font-medium text-fg-muted shadow-none hover:bg-hover hover:text-fg">
+                      <DisclosureTrigger
+                        className={cn(
+                          'rounded-none bg-transparent px-3 py-2 text-[12px] font-medium text-fg-muted shadow-none',
+                          'hover:bg-hover hover:text-fg',
+                        )}
+                      >
                         Customize profile name &amp; limits
                       </DisclosureTrigger>
                       <DisclosureContent keepMounted className="flex flex-col gap-2.5 border-t border-line p-3">

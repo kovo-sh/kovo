@@ -4,6 +4,7 @@
  */
 import { DEFAULT_MODEL_LABEL, defaultModelAt, inItsRegion, knownProviders } from '../../domain.ts'
 import type { HostRegion, KnownProvider } from '../../domain.ts'
+import { cn } from '../../lib/cn.ts'
 import { Badge } from '../ui/badge.tsx'
 import { NativeSelect } from '../ui/input.tsx'
 import {
@@ -58,8 +59,11 @@ export function KnownProviderSummary({
 }) {
   const model = defaultModelAt(known)
   const place = inItsRegion({ endpoint: known.endpoint, model, region })
-  const mono =
-    'h-auto max-w-full whitespace-normal bg-panel font-mono font-medium text-fg-muted [overflow-wrap:anywhere]'
+  // The badge cuts a long label off; on a phone these wrap instead, so the whole model name can be read.
+  const mono = cn(
+    'h-auto max-w-full whitespace-normal bg-panel font-mono font-medium text-fg-muted [overflow-wrap:anywhere]',
+    '[&>[data-slot=badge-label]]:whitespace-normal',
+  )
   return (
     <div
       className="flex flex-col gap-1.5 rounded-lg border border-line bg-sunk px-[11px] py-[9px]"

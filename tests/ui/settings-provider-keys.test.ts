@@ -676,6 +676,13 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     const fits = async (dialog: Locator, width: number, height: number) => {
       const overflow = await dialog.evaluate(el => el.scrollWidth - el.clientWidth)
       assert.ok(overflow <= 1, `the dialog fits ${width}px (${overflow}px over)`)
+      const cutOff = await dialog
+        .getByTestId('known-provider-summary')
+        .locator('[data-slot="badge-label"]')
+        .evaluateAll(els =>
+          els.filter(el => el.scrollWidth > el.clientWidth).map(el => el.textContent),
+        )
+      assert.deepEqual(cutOff, [], `names are shown whole at ${width}px`)
       const save = await dialog
         .getByRole('button', { name: /^Save (model|provider)$/ })
         .boundingBox()
