@@ -814,11 +814,17 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
               ? { servedGeneration: this.servedGenerationOf(grant, s.personaHandle) }
               : {}),
           }
-          ctx.result = await this.executePreparedHttp(refreshedPrepared, req, grant, boundSignal(ctx), {
-            ...options,
-            reauthAttempted: true,
-            ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
-          })
+          ctx.result = await this.executePreparedHttp(
+            refreshedPrepared,
+            req,
+            grant,
+            boundSignal(ctx),
+            {
+              ...options,
+              reauthAttempted: true,
+              ...(refreshed.rebuilt ? { refreshedPersonaHeaders: refreshed.rebuilt } : {}),
+            },
+          )
           ctx.meta.shortCircuit = {
             by: 'session-refresh',
             reason: 'persona re-authenticated; exchange retried once',

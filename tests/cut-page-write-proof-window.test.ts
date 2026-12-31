@@ -396,7 +396,11 @@ describe('the app with the real fault is still confirmed', () => {
     t.diagnostic(told(outcome, app))
     assert.equal(app.count('sign-in applied'), 1, 'one new session')
     assert.equal(openWrites.length, 1, 'the sign-in had its mark')
-    assert.equal(app.count('note created'), 2 * (ROUNDS + 1), 'the round it overlapped was played again')
+    assert.equal(
+      app.count('note created'),
+      2 * (ROUNDS + 1),
+      'the round it overlapped was played again',
+    )
     assert.equal(outcome.confirmed, true, told(outcome, app))
   })
 })

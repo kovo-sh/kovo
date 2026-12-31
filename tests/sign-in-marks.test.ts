@@ -87,7 +87,10 @@ function accountAt(origin: string, adapter: 'json' | 'browser_session') {
   })
   const urls =
     adapter === 'json'
-      ? { ...{ loginUrl: `${origin}/api/login`, tokenJsonPath: 'access_token' }, refreshUrl: `${origin}/api/refresh` }
+      ? {
+          ...{ loginUrl: `${origin}/api/login`, tokenJsonPath: 'access_token' },
+          refreshUrl: `${origin}/api/refresh`,
+        }
       : { loginUrl: `${origin}/login` }
   const { id: personaId } = createProjectPersona(storage, {
     ...{ requestId: randomUUID(), projectId, handle: 'olga', roleLabel: 'Owner' },

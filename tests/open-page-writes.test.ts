@@ -68,7 +68,9 @@ for (const [name, status, headers] of [
     const factLog = rt.cell.seam.swarmRuntime?.factLog ?? assert.fail('the scan has a fact log')
     const open = () => originDispatchLedgerOf(factLog).unrecorded()
     const answers = () =>
-      factLog.orderedExchanges().filter(fact => fact.method === 'POST' && fact.pathAndQuery === '/api/undo')
+      factLog
+        .orderedExchanges()
+        .filter(fact => fact.method === 'POST' && fact.pathAndQuery === '/api/undo')
     assert.equal(open().length, 1, 'its mark is open')
     assert.deepEqual(answers(), [])
     const before = [...app.asked]
