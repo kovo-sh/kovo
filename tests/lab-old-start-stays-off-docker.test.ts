@@ -152,6 +152,7 @@ async function computer(t: TestContext) {
     createProject: { id: '00000000-0000-4000-8000-0000000000ec' },
     workspaceData: { projects: [], openRuns: [] },
     registerLabVendorRoutes: { hosts: [] },
+    forgetLabSessions: { sessions: 0 },
   }
   const runner = async () => assert.fail('a plain folder never runs git')
   const ctx = { ...clock, cwd: top, env: {}, platform: process.platform, runner }

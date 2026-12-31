@@ -291,6 +291,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - SB-23 [ref:supabase] What the gateway refuses, as a hosted project does. «the list of tables (`GET /rest/v1/`)»
 - SB-24 [ref:supabase] Users' tokens are signed with a key pair; the one sign of an app that needs the legacy JWT secret, and its setting. «**The sign:** the app's own server code passes the JWT secret» «{ "auth": { "legacyJwtSecret": true } }»
 - SB-05 [ref:supabase] List what the lab cannot run in `unmapped`; what is not in the lab yet. «in `unmapped`, by its `config.toml` name» «**Not in the lab yet:** Realtime, Edge Functions»
+- SB-25 [ref:supabase] Which missing parts the ready message names, and how to find the others in the app's code. «not the app's code» «`.channel(` is Realtime» «Do not mention a part»
 - SB-06 [ref:supabase] One Supabase URL from `--plan`; keys from `.kovo/.env`. «`data.supabase.url` is the one Supabase URL, for the browser and the server alike» «NEXT_PUBLIC_SUPABASE_ANON_KEY: ${KOVO_SUPABASE_ANON_KEY}»
 - SB-07 [ref:supabase] Never the CLI's local keys; no `depends_on`. «Never paste the Supabase CLI's local keys» «Do not add `depends_on` for Supabase.»
 - SB-08 [ref:supabase] Migrations once each, seed once; an app with its own migrations. «A later boot applies only new migrations.» «`DATABASE_URL: ${KOVO_SUPABASE_DB_URL}`»

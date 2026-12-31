@@ -5,6 +5,7 @@
  *     status, and never when its signed-out answers differ from each other;
  *   - after a fresh sign-in ended inconclusive, the same check reuses that session; another check, a new lab boot or
  *     `--fresh` signs in again;
+ *   - `kovo lab down` ends the sessions of that project alone, at once or at the next start of the lab;
  *   - an app that throttles sign-ins is the status `rate_limited`, not an `error`.
  */
 import assert from 'node:assert/strict'
@@ -16,6 +17,7 @@ import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
 import { testPersonaAuth } from '../src/server/boundary/auth/persona-auth-probe.ts'
+import { forgetLabSessions } from '../src/server/boundary/custody/persona-sign-in-check.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { createProjectPersona, listProjectPersonas } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
@@ -23,12 +25,18 @@ import { Store } from '../src/server/store.ts'
 import { AGENT_EXIT_CODES } from '../src/shared/agent-contract/index.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { repeatedFacts } from './helpers/envelope-repeats.ts'
+import { idleSandbox } from './helpers/idle-sandbox.ts'
 import { scriptedSignInBrowser } from './helpers/scripted-sign-in-browser.ts'
 import { withEnv } from './helpers/with-env.ts'
 
 const load = (file: string) =>
   import(pathToFileURL(join(import.meta.dirname, '..', 'packages', 'cli', 'src', file)).href)
 const { runCli } = await load('cli.mjs')
+const { forgetEndedSessions, labDown } = await load('lab-down.mjs')
+const { labProjectName } = await load('lab-engine.mjs')
+const { writeLabRecord } = await load('lab-record.mjs')
+const { cmdLabDown } = await load('setup-lab-commands.mjs')
+const { createContext } = await load('util.mjs')
 const wire = await load('wire.mjs')
 const cliEnvelope = await load('agent-envelope.mjs')
 
@@ -72,15 +80,20 @@ async function app(t: TestContext, api: Api, asks: readonly string[] = []) {
   t.after(() => env[Symbol.dispose]())
   const storage = new Store(tempDir(t))
   t.after(() => storage.close())
-  const { id: projectId } = storage.createProject({
-    ...{ requestId: randomUUID(), name: 'Inconclusive checks', seeds: [origin] },
-    environment: 'local-lab',
-  })
-  const { id: personaId } = createProjectPersona(storage, {
-    ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
-    ...{ originAllowlist: [origin], authKind: 'login', secret: 'undecided-pass-7a1' },
-    ...{ canaryMarkers: [], loginConfig: { adapter: 'browser_session', email: 'ada@app-a.test' } },
-  })
+  const newProject = () => {
+    const { id: projectId } = storage.createProject({
+      ...{ requestId: randomUUID(), name: 'Inconclusive checks', seeds: [origin] },
+      environment: 'local-lab',
+    })
+    const loginConfig = { adapter: 'browser_session', email: 'ada@app-a.test' } as const
+    const { id: personaId } = createProjectPersona(storage, {
+      ...{ requestId: randomUUID(), projectId, handle: 'ada', roleLabel: 'Member' },
+      ...{ originAllowlist: [origin], authKind: 'login', secret: 'undecided-pass-7a1' },
+      ...{ canaryMarkers: [], loginConfig },
+    })
+    return { projectId, personaId }
+  }
+  const { projectId, personaId } = newProject()
   const manager = new PersonaAuthManager({
     launchBrowser: scriptedSignInBrowser(origin, {
       signedIn: async send => {
@@ -98,6 +111,10 @@ async function app(t: TestContext, api: Api, asks: readonly string[] = []) {
   const broker = () => new RequestBroker({ rejectUnauthorized: false })
   const persona = () => listProjectPersonas(storage, projectId).find(p => p.id === personaId)
   return {
+    ...{ storage, projectId, newProject },
+    checkIn: (project: { projectId: string; personaId: string }, path: string) =>
+      testPersonaAuth(storage, broker(), { ...project, path }, manager),
+    persona,
     check: (over: { path?: string; fresh?: boolean } = {}) =>
       testPersonaAuth(storage, broker(), { projectId, personaId, ...over }, manager),
     bootLab: () =>
@@ -187,6 +204,57 @@ test('a held session the app now refuses is replaced, however the last check end
   const { outcome, session } = await site.check()
   assert.deepEqual([outcome, session, site.signIns() > once], ['ok', 'signed_in', true])
 })
+
+for (const server of ['on', 'off'] as const)
+  test(`kovo lab down with the server ${server}: the sessions of that lab are forgotten before they are used again`, async t => {
+    const site = await app(t, (path, user) =>
+      path === '/me' ? { status: user === null ? 401 : 200, body: '{"id":7}' } : null,
+    )
+    const other = site.newProject()
+    const check = () => site.check({ path: '/me' })
+    assert.deepEqual([(await check()).session, (await check()).session], ['signed_in', 'reused'])
+    assert.equal((await site.checkIn(other, '/me')).session, 'signed_in')
+
+    const repo = tempDir(t)
+    const home = join(repo, '.kovo-home')
+    const lab = labProjectName(repo)
+    const record = { projectId: site.projectId, origin: 'http://web:3000', restore: null }
+    writeLabRecord(home, lab, { ...record, hostPorts: [], database: { kind: 'none' } })
+    const rpc = async (name: string, data: { requestId: string; projectId: string }) => {
+      assert.equal(name, 'forgetLabSessions')
+      return forgetLabSessions(site.storage, data)
+    }
+    let stdout = ''
+    const print = { stdout: (text: string) => (stdout += text), stderr: () => {} }
+    const at = { env: { KOVO_HOME: home }, homedir: repo, cwd: repo, platform: 'linux' }
+    const docker = async () => ({ code: 0, stdout: '', stderr: '' })
+    const ports = {
+      ...{ labDown, labEngine: () => ({ docker, sandbox: idleSandbox(home) }) },
+      stopLabJob: async () => ({ kind: 'idle' }),
+      checkHealth: async () => ({ ok: server === 'on', status: server === 'on' ? 200 : 0 }),
+      labRpc: () => (server === 'on' ? rpc : assert.fail('the server does not run')),
+    }
+    assert.equal(await cmdLabDown(createContext({ ...at, ...print }), { repo, json: true }, ports), 0)
+    const { message } = JSON.parse(stdout).data
+    assert.equal(/The sessions of its test accounts went with its data/.test(message), server === 'on')
+    assert.equal(site.persona()?.signInCheck === null, server === 'on')
+
+    // What the next start of the lab does, whoever deleted the data. Once: what is signed in after that stays.
+    const next = await forgetEndedSessions(rpc, home, lab, site.projectId)
+    assert.deepEqual(next, { kind: 'done', sessions: server === 'on' ? 0 : 1 })
+    assert.equal(site.persona()?.signInCheck, null)
+    const once = site.signIns()
+    const again = await check()
+    // The app still takes the old session: the lab keeps its signing key.
+    assert.deepEqual([again.outcome, again.session], ['ok', 'signed_in'])
+    assert.ok(site.signIns() > once)
+    await forgetEndedSessions(rpc, home, lab, site.projectId)
+    assert.equal((await check()).session, 'reused')
+
+    const kept = listProjectPersonas(site.storage, other.projectId)[0]
+    assert.equal(kept?.signInCheck?.outcome, 'ok')
+    assert.equal((await site.checkIn(other, '/me')).session, 'reused')
+  })
 
 // --- Throttling ---
 

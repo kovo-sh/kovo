@@ -7,7 +7,7 @@ import { rpcCall } from './rpc.mjs'
 import { runTurn } from './run-hold.mjs'
 import { connect, RUN_LOOK_MS } from './runs.mjs'
 import { scanDisplay, scansAtWork } from './scan-overview.mjs'
-import { workNow } from './setup-job-report.mjs'
+import { withLastStart, workNow } from './setup-job-report.mjs'
 import { activeSetupRun } from './setup-lock.mjs'
 import { overviewLines, standingOf } from './setup-overview.mjs'
 import { loadSetupState, statusData } from './setup-state.mjs'
@@ -24,7 +24,7 @@ function look(ctx, home) {
   const recorded = loadSetupState(home, now)
   const modelKey = modelKeyState(ctx, home)
   // As in `kovo status`: a key that came since settles what its step had asked for.
-  const state = keyReceived(home) || modelKey.kind === 'saved' ? withReceivedKey(recorded) : recorded
+  const { state } = withLastStart(home, keyReceived(home) || modelKey.kind === 'saved' ? withReceivedKey(recorded) : recorded)
   const work = workNow(home, state, activeSetupRun(home), { platform: ctx.platform, now })
   const data = { ...statusData(state, 'boot'), modelKey, ...(work?.kind === 'running' ? work.data : {}) }
   const standing = standingOf('ok', data, state)

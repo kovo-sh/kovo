@@ -7,10 +7,10 @@ import { redactText } from './fix-prompt.mjs'
 import { blockedHostsSummary } from './lab-egress.mjs'
 import { clock } from './runtime/stop-wait.mjs'
 import {
-  appRepo, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
+  appRepo, isAsking, labJobName, readQuestion, RUNTIME_JOB, SETUP_AGAIN, START_JOB, throwQuestion, waitsOnHuman, yesFor,
 } from './setup-job-poll.mjs'
 import { completed, failed, needsHuman, remediation, WAIT_FIX } from './setup-recovery.mjs'
-import { isPassed, nextStep, stoppedData } from './setup-state.mjs'
+import { applyOutcome, isPassed, nextStep, stoppedData } from './setup-state.mjs'
 import { percentOf } from './terminal-progress.mjs'
 import { kovoCommand, THIS_COMPUTER } from './user-command.mjs'
 import { assertNever } from './util.mjs'
@@ -38,6 +38,9 @@ export const labBootEntry = ({ service, port }, ctx) =>
 
 /** @typedef {'runtime' | 'start' | 'lab_boot'} JobStep */
 const RUNNING_WHAT = { runtime: 'Preparing the sandbox', start: 'Starting Kovo', lab_boot: 'Starting the app in the lab' }
+
+/** What every command says of a start of the lab that ended well. */
+export const LAB_STARTED = `${RUNNING_WHAT.lab_boot} is done.`
 
 /**
  * Why a job ended without what it was for; null when it asks something, or has what it was for.
@@ -130,6 +133,31 @@ export const labJobResult = poll =>
   poll.kind === 'finished'
     ? poll.result
     : { kind: 'error', reason: poll.kind === 'crashed' ? poll.reason : 'The lab job is still running.', fixes: [] }
+
+/**
+ * Setup as the last start of its app's lab left it. Until `kovo lab boot` or `kovo setup` reads how a start ended, only the record of its
+ * job says so, and what the setup state still has of the lab step is of an earlier start: that one counts for nothing any more. A start
+ * that ended well has done the step. One at work, or that failed, tells its own end, so the step is only open. A start that asked
+ * something first has started nothing. Pure: nothing is written.
+ * @param {string} home @param {SetupState} state
+ * @returns {{ state: SetupState, unread: 'lab_boot' | 'lab_restore' | null }} `unread`: a start that ended well did the step, and no
+ *   command has read its end yet
+ */
+export function withLastStart(home, state) {
+  const same = { state, unread: null }
+  const repo = appRepo(state)
+  if (repo === null || nextStep(state) !== 'lab_boot') return same
+  const job = readJob(home, labJobName(repo))
+  const { lab_boot: told } = state.steps
+  if (job === null || ('at' in told && job.startedAt <= Date.parse(told.at))) return same
+  if (job.kind !== 'finished' || job.result.kind !== 'ready') {
+    if (job.kind === 'finished' && isAsking(job.result)) return same
+    return { state: applyOutcome(state, 'lab_boot', { kind: 'pending' }, job.startedAt), unread: null }
+  }
+  const endedAt = job.finishedAt ?? job.startedAt
+  const done = applyOutcome(state, 'lab_boot', { kind: 'done', details: {} }, endedAt, Math.max(0, Math.floor(endedAt - job.startedAt)))
+  return { state: done, unread: job.task.kind === 'lab_restore' ? 'lab_restore' : 'lab_boot' }
+}
 
 /** "building web (step 3 of 7)" @param {JobProgress} progress */
 export function progressText(progress) {

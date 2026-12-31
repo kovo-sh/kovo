@@ -21,8 +21,8 @@ import { scanBlock, scansAtWork, shownScans } from './scan-overview.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import { localConnection, remediation, skippedFixes, STEP_COMMAND_RESUME, WAIT_FIX, waitForKey } from './setup-recovery.mjs'
 import {
-  askLeftQuestion, JOB_WAIT_MS, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay, stepJobStatus, unreadRestoreWarnings,
-  workNow,
+  askLeftQuestion, JOB_WAIT_MS, LAB_BOOT, LAB_STARTED, labHeld, labLiveness, labReturn, markFailureShown, setupLabWay,
+  stepJobStatus, unreadRestoreWarnings, withLastStart, workNow,
 } from './setup-jobs.mjs'
 import { labsDueWarnings, labsLeftOffWarnings } from './nested-labs.mjs'
 import { labsOffWarnings, stopsToAsk } from './lab-without-record.mjs'
@@ -78,10 +78,13 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   const received = keyReceived(home)
   // The browser sign-in has saved it already, and the next setup takes that up.
   const saved = !isPassed(recorded.steps.model_key) && modelKeyState(ctx, home).kind === 'saved'
-  const state = received || saved ? withReceivedKey(recorded) : recorded
+  const { state, unread } = withLastStart(home, received || saved ? withReceivedKey(recorded) : recorded)
   // The pinned server image and the running one the last start verified (`kovo doctor` re-reads it live).
   const lab = labReturn(ctx, home, state, ctx.now())
-  const data = { ...statusData(state, lab), server: serverStatus(ctx, home) }
+  const known = statusData(state, lab)
+  // The command that started the boot reads its end: it says where the lab is, and what to know of it.
+  const next = unread === 'lab_boot' && known.next.kind === 'run' ? { ...known.next, command: LAB_BOOT } : known.next
+  const data = { ...known, next, server: serverStatus(ctx, home) }
   const work = workNow(home, state, run, { platform: ctx.platform, now: ctx.now() })
   if (run && work?.kind === 'running') {
     // Records of the parked steps describe the previous run, not this one.
@@ -213,7 +216,8 @@ export async function answerStatus(ctx, flags, overrides, plainEmit) {
   }
   const message = data.complete
     ? 'Kovo setup is complete.'
-    : (data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`))
+    : `${unread === null ? '' : `${LAB_STARTED} `}${
+      data.next.reason ?? (data.next.step === 'lab_boot' && lab === 'restore' ? KEPT_LAB : `Next setup step: ${data.next.step}.`)}`
   if (state.restartPending) {
     // A sign-in front-loaded before the restart that failed leads, with its fixes before the restart choices.
     const restart = restartStatusWithSignIn(state, RESTART_QUESTION, restartChoices)

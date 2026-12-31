@@ -189,6 +189,7 @@ test('a sealed build on the cache a learning build filled reaches only the locke
     workspaceData: { projects: [] },
     createProject: { id: '00000000-0000-4000-8000-0000000000b1' },
     registerLabVendorRoutes: { hosts: [] },
+    forgetLabSessions: { sessions: 0 },
   }
   /** Boot, and return the calls and the config the build gate was started with. */
   const boot = async (reached = []) => {
