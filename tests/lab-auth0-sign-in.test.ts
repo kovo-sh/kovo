@@ -17,7 +17,7 @@ import { MockOidcProvider } from '../src/server/runtime/lab/ext-mock-oidc.ts'
 import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
 import type { LabIdpConfig } from '../src/server/runtime/lab/lab-idp-config.ts'
 import { LabIdp } from '../src/server/runtime/lab/lab-idp.ts'
-import { labIdpCli, labRepo, verifiedClaims } from './helpers/lab-idp-lab.ts'
+import { labIdpCli, labRepo, selfPostedForm, verifiedClaims } from './helpers/lab-idp-lab.ts'
 
 const DOMAIN = 'app-a.eu.auth0.com'
 const ORIGIN = `https://${DOMAIN}`
@@ -98,18 +98,18 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
         ...{ scope: 'openid', state: 'st-1', ...PKCE, ...query },
       })}`,
     )
-  /** Where the browser is sent after the account signed in on Kovo's page. */
-  const signIn_ = (query: Query = {}, who: { email: string; password: string } = ADA): URL => {
-    const page = locationOf(authorize(query))
+  /** The account's answer to Kovo's page, and what the tenant says to it. */
+  const answerPage = (page: URL, who: { email: string; password: string } = ADA): ExtHttpReply => {
     assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH, page.href)
     const request = page.searchParams.get('request') ?? ''
-    return locationOf(
-      post(page.pathname + page.search, {
-        [LAB_IDP_FIELDS.account]: who.email,
-        [LAB_IDP_FIELDS.proof]: labIdpProof(who.password, { origin: ORIGIN, request }, who.email),
-      }),
-    )
+    return post(page.pathname + page.search, {
+      [LAB_IDP_FIELDS.account]: who.email,
+      [LAB_IDP_FIELDS.proof]: labIdpProof(who.password, { origin: ORIGIN, request }, who.email),
+    })
   }
+  /** Where the browser is sent after the account signed in on Kovo's page. */
+  const signIn_ = (query: Query = {}, who?: { email: string; password: string }): URL =>
+    locationOf(answerPage(locationOf(authorize(query)), who))
   const codeFor = (query?: Query, who?: typeof BOB | typeof ADA): string =>
     signIn_(query, who).searchParams.get('code') ?? assert.fail('no code')
   const exchange = (code: string) => ({
@@ -121,6 +121,7 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
   }
   return {
     ...{ config, tenant, client, log, send, post, authorize, signIn: signIn_, codeFor, exchange },
+    answerPage,
     tokens: (query?: Query, who?: typeof BOB | typeof ADA) =>
       tokensOf(post('/oauth/token', { ...client, ...exchange(codeFor(query, who)) })),
     renew: (refresh_token: string, more: Query = {}) =>
@@ -158,7 +159,8 @@ test('an app of an Auth0 tenant signs in', async t => {
       end_session_endpoint: `${ORIGIN}/oidc/logout`,
     })
     assert.deepEqual(document['code_challenge_methods_supported'], ['S256'])
-    assert.deepEqual(document['response_modes_supported'], ['query'])
+    assert.deepEqual(document['response_types_supported'], ['code', 'id_token'])
+    assert.deepEqual(document['response_modes_supported'], ['query', 'form_post'])
   })
 
   await t.test(
@@ -315,7 +317,8 @@ test('an app of an Auth0 tenant signs in', async t => {
       assert.equal(answer.status, 400, redirect_uri)
       assert.ok(!answer.headers.some(([name]) => name === 'location'))
     }
-    assert.equal(lab.authorize({ response_mode: 'form_post' }).status, 400)
+    for (const response_mode of ['fragment', 'web_message', ''])
+      assert.equal(lab.authorize({ response_mode }).status, 400, response_mode)
     const bare = new URLSearchParams({
       ...{ client_id: SPA_ID, redirect_uri: CALLBACK, response_type: 'code', scope: 'openid' },
     })
@@ -325,6 +328,116 @@ test('an app of an Auth0 tenant signs in', async t => {
       lab.send('GET', `/authorize?${bare}&${new URLSearchParams(PKCE)}&scope=x`),
     )
     assert.equal(twice.searchParams.get('error'), 'invalid_request')
+  })
+
+  // As express-openid-connect asks unless it is told to ask for a code: no secret, no PKCE.
+  const FORM = { response_mode: 'form_post' }
+  const ID_TOKEN = { ...FORM, response_type: 'id_token', nonce: 'n-1', scope: 'openid email' }
+  const withoutPkce = (query: Query) =>
+    lab.send(
+      'GET',
+      `/authorize?${new URLSearchParams({ client_id: SPA_ID, redirect_uri: CALLBACK, state: 'st-1', ...query })}`,
+    )
+
+  await t.test('the answer goes to the app in a form, and no value leaves its field', () => {
+    const state = `"><script>alert(1)</script><form action='https://elsewhere.test/'>&quot;&amp;\r\n\u00e9`
+    const answer = lab.answerPage(locationOf(lab.authorize({ ...FORM, state })))
+    const { action, fields } = selfPostedForm(answer)
+    assert.equal(action, CALLBACK)
+    const { code = '', ...rest } = fields
+    assert.deepEqual(rest, { state })
+    assert.ok(!answer.headers.some(([name]) => name === 'location'))
+    const headers = Object.fromEntries(answer.headers)
+    assert.equal(headers['cache-control'], 'no-store')
+    // The page may run its own script and nothing else.
+    const [, script = ''] = /<script>([^<]*)<\/script>$/.exec(answer.body) ?? []
+    const digest = createHash('sha256').update(script).digest('base64')
+    assert.equal(
+      headers['content-security-policy'],
+      `default-src 'none'; base-uri 'none'; script-src 'sha256-${digest}'`,
+    )
+    const redeemed = lab.post('/oauth/token', { ...lab.client, ...lab.exchange(code) })
+    assert.equal(redeemed.status, 200, redeemed.body)
+  })
+
+  await t.test('an ID token comes at once in a form, is recorded, and one page gives one', () => {
+    const before = lab.issued().length
+    const page = locationOf(withoutPkce(ID_TOKEN))
+    // Another start of the same app stands open beside it.
+    const other = locationOf(withoutPkce({ ...ID_TOKEN, nonce: 'n-2' }))
+    const { action, fields } = selfPostedForm(lab.answerPage(page))
+    assert.equal(action, CALLBACK)
+    assert.deepEqual(Object.keys(fields), ['id_token', 'state'])
+    assert.equal(fields['state'], 'st-1')
+    const token = fields['id_token'] ?? ''
+    const { sub, iat, ...claims } = lab.read(token)
+    assert.deepEqual(claims, {
+      ...{ iss: `${ORIGIN}/`, aud: SPA_ID, nonce: 'n-1', auth_time: iat },
+      ...{ exp: Number(iat) + 36_000, email: ADA.email, email_verified: true, [ROLES]: ['admin'] },
+    })
+    const [record, ...more] = lab.issued().slice(before)
+    assert.deepEqual(more, [], 'no code and no access token')
+    const { kind, clientId, redirectUri, hasPkce, consentPersona, artifactSha256 } = record!
+    assert.deepEqual(
+      { kind, sub: record!.sub, clientId, redirectUri, hasPkce, consentPersona, artifactSha256 },
+      {
+        ...{ kind: 'id_token', sub, clientId: SPA_ID, redirectUri: CALLBACK, hasPkce: null },
+        consentPersona: ADA.email,
+        artifactSha256: createHash('sha256').update(token).digest('hex'),
+      },
+    )
+    assert.equal(lab.answerPage(page).status, 400, 'used up')
+    lab.restart()
+    assert.equal(lab.answerPage(page).status, 400, 'after a restart too')
+    const { id_token: second = '' } = selfPostedForm(lab.answerPage(other, BOB)).fields
+    assert.deepEqual([lab.read(second)['sub'], lab.read(second)['nonce']], ['auth0|bob', 'n-2'])
+    assert.equal(lab.userinfo(token).status, 401, 'it opens nothing at the tenant')
+  })
+
+  await t.test('no ID token without a nonce, outside a form or for a foreign address', () => {
+    const before = lab.issued().length
+    const inForm = (query: Query) => {
+      const { action, fields } = selfPostedForm(withoutPkce({ ...ID_TOKEN, ...query }))
+      assert.deepEqual([action, fields['state']], [CALLBACK, 'st-1'])
+      assert.deepEqual(Object.keys(fields).slice(-2), ['error_description', 'state'])
+      return fields['error']
+    }
+    assert.equal(inForm({ nonce: '' }), 'invalid_request')
+    const { nonce: _none, ...bare } = ID_TOKEN
+    assert.equal(selfPostedForm(withoutPkce(bare)).fields['error'], 'invalid_request')
+    assert.equal(inForm({ scope: 'email' }), 'invalid_request')
+    assert.equal(inForm({ prompt: 'none' }), 'login_required')
+    assert.equal(inForm({ audience: 'https://other.app-a.test' }), 'access_denied')
+    const code = withoutPkce({ ...FORM, response_type: 'code', scope: 'openid' })
+    assert.equal(selfPostedForm(code).fields['error'], 'invalid_request', 'a code needs PKCE')
+    for (const response_type of ['token', 'id_token token', 'code id_token', ''])
+      assert.equal(
+        selfPostedForm(withoutPkce({ ...ID_TOKEN, response_type })).fields['error'],
+        'unsupported_response_type',
+        response_type,
+      )
+    const { response_mode: _form, ...inAddress } = ID_TOKEN
+    for (const query of [inAddress, { ...inAddress, response_mode: 'query' }]) {
+      const to = locationOf(withoutPkce(query))
+      assert.equal(to.origin + to.pathname, CALLBACK)
+      assert.equal(to.searchParams.get('error'), 'unsupported_response_type')
+    }
+    assert.equal(withoutPkce({ ...inAddress, response_mode: 'fragment' }).status, 400)
+    const twice = lab.send(
+      'GET',
+      `/authorize?${new URLSearchParams({ client_id: SPA_ID, redirect_uri: CALLBACK, ...ID_TOKEN })}&nonce=n-2`,
+    )
+    assert.equal(selfPostedForm(twice).fields['error'], 'invalid_request', 'two nonces')
+    for (const redirect_uri of [
+      'https://elsewhere.test/cb',
+      `${CALLBACK}/`,
+      'javascript:alert(1)',
+    ]) {
+      const answer = withoutPkce({ ...ID_TOKEN, redirect_uri })
+      assert.equal(answer.status, 400, redirect_uri)
+      assert.doesNotMatch(answer.body, /<form|elsewhere|javascript/)
+    }
+    assert.equal(lab.issued().length, before, 'nothing was given out')
   })
 
   await t.test('what only changes the page changes nothing, and a hint picks nobody', () => {
@@ -471,12 +584,15 @@ test('an app of an Auth0 tenant signs in', async t => {
       )
     assert.equal(out(`${APP}/Bye?error=s3cret-value`).status, 302, 'the query is the app’s own')
     out('https://s3cret-value.test/')
+    withoutPkce({ ...ID_TOKEN, nonce: 's3cret-value', state: 's3cret-value', scope: 'email' })
+    lab.answerPage(locationOf(withoutPkce({ ...ID_TOKEN, nonce: 's3cret-value' })))
     assert.deepEqual(lab.log.slice(5), [
       'Auth0 stand-in: POST /oauth/token refused (400 invalid_grant)',
       'Auth0 stand-in: GET /userinfo refused (401 invalid_token)',
       'Auth0 stand-in: GET /authorize refused (302 access_denied)',
       'Auth0 stand-in: POST /oauth/revoke refused (401 invalid_client)',
       'Auth0 stand-in: GET /v2/logout refused (400)',
+      'Auth0 stand-in: GET /authorize refused (200 invalid_request)',
     ])
     assert.ok(!lab.log.join().includes('s3cret-value'))
   })
@@ -556,6 +672,13 @@ test('accounts of two organizations sign in, each to its own', async t => {
       assert.deepEqual(refusal(lab.signIn({ organization }, BOB)), [error, words], organization)
     assert.equal(lab.issued().length, issued, 'no code was given out')
     assert.ok(lab.log.includes('Auth0 stand-in: POST /kovo/sign-in refused (302 access_denied)'))
+    const inForm = { response_mode: 'form_post', response_type: 'id_token', nonce: 'n-1' }
+    const page = locationOf(lab.authorize({ ...inForm, organization: ofAda }))
+    assert.equal(selfPostedForm(lab.answerPage(page, BOB)).fields['error'], error)
+    assert.ok(lab.log.includes('Auth0 stand-in: POST /kovo/sign-in refused (200 access_denied)'))
+    assert.equal(lab.issued().length, issued, 'and no ID token')
+    const { id_token = '' } = selfPostedForm(lab.answerPage(page)).fields
+    assert.equal(lab.read(id_token)['org_id'], ofAda, 'a member gets it')
   })
 
   await t.test('without the parameter the client decides', () => {

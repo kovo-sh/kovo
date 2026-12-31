@@ -89,7 +89,7 @@ export async function onboardingCommand(ctx, flags, command, run) {
     const { message: said, ...key } = withModelKey(ctx, home, message, flags.json ? 'agent' : 'person')
     const text = withShowFirst(said)
     // What the user reads in their own terminal, the agent has not heard.
-    if (flags.json && key.modelKey.kind !== 'unknown') nameKeyTurn(ctx, home, text)
+    if (flags.json) nameKeyTurn(ctx, home, text)
     const all = { ...data, ...key }
     // `kovo status --url` is about a server, and an answer with a run about a scan; setup has its own display for a person, and a
     // person's wait says one sentence.

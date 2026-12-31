@@ -390,7 +390,8 @@ export async function runDagDispatch(opts, host) {
       typeof row.resumeJobDone === 'function'
         ? async () => (abort.aborted ? aborted : promoteOwn(await row.resumeJobDone()))
         : null
-    // `remerge` lands on main: a --target-branch job only ever lands through its resumed chain (target fast-merge).
+    // `remerge` lands on main, so it is only for a job that lands there. A held job (`--hold`) and a --target-branch job
+    // get the resumed chain instead: it re-runs what the fault skipped and lands only where the job itself lands.
     const remergeLand = remerge
       ? () =>
           landWithLeaseGate(row, planJob, plan, gate, async ({ widened }) => {
@@ -401,7 +402,7 @@ export async function runDagDispatch(opts, host) {
             return { exit: m.exit, detail: m.exit === 0 ? null : mergeFailureDetail(m) }
           })
       : null
-    const land = plan?.targetBranch ? resumeJobDone : remergeLand
+    const land = planJob?.autoMerge && !plan.targetBranch ? remergeLand : resumeJobDone
     return { branch, baseSha, verdict, land, resumeJobDone }
   }
   const dagStartedAt = new Date().toISOString()

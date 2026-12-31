@@ -78,11 +78,17 @@ const keyEnd = (kind, at) => ({ thing: MODEL_KEY, mark: `${kind} ${at}` })
 
 /**
  * An answer to the agent, with `text`, says where the key stands. That none is there yet is told as well: only an agent that has heard of
- * the key hears that it is saved.
+ * the key hears that it is saved. Nothing is noted while the setup state cannot be read: the answer is the error about that file.
  * @param {{ now: () => number } & import('./told.mjs').Names} ctx @param {string} home @param {string} text
  */
 export function nameKeyTurn(ctx, home, text) {
-  const turn = keyTurn(ctx, home, false)
+  let turn
+  try {
+    turn = keyTurn(ctx, home, false)
+  } catch (error) {
+    if (error instanceof CliError) return
+    throw error
+  }
   if (turn.kind === 'waiting' || turn.kind === 'nothing') {
     // Before setup has begun nobody asks for one, and a look at it leaves no file behind.
     if (existsSync(setupStatePath(home)) && toldMark(home, MODEL_KEY) === null) nameEnd(ctx, home, { thing: MODEL_KEY, mark: 'open' })

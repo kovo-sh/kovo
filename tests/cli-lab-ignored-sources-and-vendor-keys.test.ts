@@ -1,7 +1,7 @@
 /**
  * `kovo lab boot` repo hygiene (hermetic, real `git` on temp repos, fake engine): a `.kovo/` mount or build source
  * holding a git-ignored file is refused (Kovo copies only what git would commit) unless a negation un-ignores it, and a
- * committable env file holding a live-vendor-shaped key becomes a `data.warnings` entry naming file:line and the
+ * committable env file holding a live-vendor-shaped key becomes one of the envelope's `warnings`, naming file:line and the
  * variable, never the value.
  */
 import assert from 'node:assert/strict'
@@ -190,7 +190,7 @@ test('labModelSources lists repo-relative bind, build, Dockerfile, additional-co
   ])
 })
 
-test('a committed live-vendor-shaped key becomes a data.warnings entry with file:line and the variable, never the value', async t => {
+test('a committed live-vendor-shaped key becomes a warning with file:line and the variable, never the value', async t => {
   const clerk = (host: string) => `pk_${'test'}_${Buffer.from(`${host}$`).toString('base64')}`
   const stripeLive = `sk_${'live'}_${'A1b2C3d4'.repeat(4)}`
   const githubToken = `ghp_${'Z9y8X7w6'.repeat(5)}`
@@ -226,8 +226,8 @@ test('a committed live-vendor-shaped key becomes a data.warnings entry with file
   )
 
   const data = jobs.labData({ ...result, hostPorts: { kind: 'ports', ports: [] } })
-  assert.deepEqual(data.warnings, result.warnings)
-  const wire = JSON.stringify(data)
+  assert.ok(!('warnings' in data), 'the envelope has a place for them')
+  const wire = JSON.stringify([data, result.warnings])
   for (const value of [realClerk, stripeLive, githubToken])
     assert.ok(!wire.includes(value), 'no key value in the envelope')
 })

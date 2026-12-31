@@ -474,7 +474,7 @@ test('a typed boot stops another lab without a start record that Docker started 
   const booted = await pc.kovo('lab', 'boot', '--repo', pc.shop, '--same-app')
   assert.equal(booted.envelope.status, 'ok', booted.stdout)
   assert.match(
-    booted.data.warnings.map(({ message }) => message).join('\n'),
+    booted.envelope.warnings.map(({ message }) => message).join('\n'),
     /Docker started the lab of \S+desk together with itself.*may have run on this lab's data/,
   )
   assert.deepEqual([pc.runs(project), isMarked(pc, pc.desk)], [false, true])

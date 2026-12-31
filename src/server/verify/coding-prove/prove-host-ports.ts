@@ -23,6 +23,7 @@ import type {
   ForkCheckoutOutcome,
   ForkNeed,
 } from '../../core/ports/fork-entropy.ts'
+import type { ForkOobPeers } from '../../core/ports/fork-oob-peers.ts'
 import type {
   ForkabilityResolver,
   ForkServedFrom,
@@ -442,6 +443,8 @@ export interface ProveForkUniverse {
    * round's DB brackets read it (`roundDbUniverseOf`); `unavailable` when the fork's DBs cannot be read.
    */
   readonly dbSnapshots: ProveDbSnapshotPort
+  /** Whose out-of-band callbacks are THIS fork's own (an explore round's sensors read it). */
+  readonly oobPeers: ForkOobPeers
   /** Proof that no round dialed THIS fork: no fork ever serves a second one. */
   readonly heap: AttestedCleanS0Heap
   /** Tears the fork down (idempotent; rejects with every teardown failure). */

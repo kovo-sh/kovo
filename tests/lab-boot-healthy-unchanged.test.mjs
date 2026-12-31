@@ -155,9 +155,9 @@ function appLab(t) {
     return labRestore(clock, { ...both, onProgress: () => {} })
   }
   const boot = async (...flags) => {
-    const { status, data, started } = await run(...flags)
+    const { status, data, started, warnings } = await run(...flags)
     assert.equal(status, 'ok', JSON.stringify(data))
-    return { data, started }
+    return { data, started, warnings }
   }
   return { ...h, lab, write, run, boot, restore, project, rpcAnswers: answers, setupDeps: setup }
 }
@@ -204,13 +204,18 @@ test('the users that new data lacks are named again by later answers of boot and
     projectData: { assets: [], personas },
     registerLabSignInProvider: { id: 'p', origin: 'https://own-keys-34.clerk.accounts.dev' },
   })
-  const said = data => data.warnings.filter(w => w.code === 'clerk_users_not_in_app')
-  const first = await boot(...ENTRY)
-  assert.match(first.data.message, / The lab's data is new, .*no user for ada, bob, /)
-  const later = await boot()
-  assert.equal(later.started, false)
-  assert.equal(said(later.data).length, 1)
-  assert.match(later.data.message, / made anew at an earlier boot, .*no user for ada, bob, /)
+  const said = ({ warnings }) => warnings.filter(w => w.code === 'clerk_users_not_in_app')
+  for (const [starts, says] of [
+    [true, /^The lab's data is new, .*no user for ada, bob, /],
+    [false, / made anew at an earlier boot, .*no user for ada, bob, /],
+  ]) {
+    const { data, started, warnings } = await boot(...ENTRY)
+    assert.equal(started, starts)
+    const [{ message }, ...more] = said({ warnings })
+    assert.deepEqual(more, [])
+    assert.match(message, says)
+    assert.doesNotMatch(data.message, /no user for/, 'once')
+  }
 
   const setup = async (...flags) => {
     const { envelope } = await cli(['setup', '--json', ...flags], { setup: setupDeps })
@@ -228,12 +233,38 @@ test('the users that new data lacks are named again by later answers of boot and
   }
   const { projectData } = rpcAnswers
   recordToldUser(home, project, projectData, 'id-ada', taken)
-  assert.match(said((await boot()).data)[0].message, /no user for bob, /)
+  assert.match(said(await boot())[0].message, /no user for bob, /)
   assert.match((await setup())[0], /no user for bob, /)
   recordToldUser(home, project, projectData, 'id-bob', taken)
-  assert.deepEqual(said((await boot()).data), [])
+  assert.deepEqual(said(await boot()), [])
   assert.deepEqual(await setup(), [])
   assert.equal(lab.ups, starts)
+})
+
+/** Every code that the types in `lab-boot-result.mjs` have for the warnings of a boot, but the one with a test of its own above. */
+const CODES = [
+  ...['committed_vendor_key', 'egress_log_unread', 'build_redirect_followed', 'old_better_auth'],
+  ...['google_sends_no_roles', 'auth0_sends_no_roles', 'lab_data_refilled', 'short_shutdown'],
+  ...['lab_stand_in_data_lost', 'lab_firestore_empty', 'lab_firestore_older', 'other_folder'],
+  ...['lab_firestore_not_saved', 'lab_copies_not_ready', 'lab_address_added', 'lab_stopped'],
+  ...['lab_address_not_added', 'clerk_origin_not_set', 'kovo_variable_not_used'],
+]
+
+test('each warning of a boot is said once, to an agent and to a person', async t => {
+  const { run, cli, setupDeps, lab } = appLab(t)
+  const { labBoot: real } = setupDeps
+  const told = CODES.map(code => ({ code, message: `What ${code} says.` }))
+  setupDeps.labBoot = async (...args) => ({ ...(await real(...args)), warnings: told })
+  const times = (text, message) => text.split(message).length - 1
+  const answers = [await run(...ENTRY), await run()]
+  const { stdout } = await cli(['lab', 'boot'], { setup: setupDeps })
+  assert.equal(lab.ups, 1, 'the later answers are about the lab that stands')
+  for (const envelope of answers) {
+    assert.deepEqual(envelope.warnings, told)
+    const all = JSON.stringify(envelope)
+    for (const { message } of told) assert.equal(times(all, message), 1, `${message}\n${all}`)
+  }
+  for (const { message } of told) assert.equal(times(stdout, message), 1, stdout)
 })
 
 test('a change of anything the lab is made of starts it again, once', async t => {

@@ -190,6 +190,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-36 [ref:databases] Which databases keep data only in memory, need a memory setting, or cannot make the app's database. «DynamoDB Local and the Firestore emulator keep all data in memory by default» «SQL Server cannot make the app's database by itself»
 - S4-37 [ref:databases] SQL Server's licence terms are the user's decision: ask before writing the line. «only the user can decide that, so ask before you write that line»
 - S4-38 [ref:databases] The Firestore emulator is empty after a restart: boot with `--force`, which runs the seed again. «`kovo lab boot --force --json`»
+- S4-60 [ref:databases] Kovo runs Firestore itself; an emulator of the app's own is only for what that lacks. «**Kovo runs Firestore itself: turn it on as "Firestore" in `kovo guide firebase` says» «asks without a token»
 - S4-39 [ref:lab-file] Fresh, made-up data; which page has the database. «never a copy of a real one» «For any other database that runs in a container, read `kovo guide databases`.»
 - S4-40 [core] Read the databases page for any database but Postgres and SQLite. «When the app's database is neither Postgres nor SQLite»
 - S4-10 [ref:lab-file] Seed with a one-shot service the app waits for; make it re-runnable. «`condition: service_completed_successfully`» «Make the seed safe to run again»
@@ -263,6 +264,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-41 [ref:external-services] Google, Microsoft and OIDC sign-in: `signIn` in the lab file with callback paths and test accounts. «turn on `signIn` in the lab file» «"google": { "redirectUris": ["/auth/google/callback"] }» «set the app's issuer to `http://mock-idp:8080`» «needs its own setting that allows one»
 - EX-66 [ref:external-services] The access token names the API's audience, never the client id by itself; rights must be listed; what to do when the API answers 401 after an update. «The API answers 401 since an update of Kovo: set `signIn.oidc.audience` to the audience the API checks.» «The word `"client"` stands for the app's client id» «Any other is left out»
 - EX-42 [ref:external-services] The made-up client id and secret come from `.kovo/.env`. «`GOOGLE_CLIENT_ID: ${KOVO_GOOGLE_CLIENT_ID}`»
+- EX-67 [ref:external-services] Microsoft's answer as a form, and the apps that lose their cookie with it. «**a `SameSite=None` cookie of the app does not come with that form**» «Do not change the app for it; tell the user.»
 - EX-43 [ref:external-services] What the sign-in fake does not cover. «It does not cover Google One Tap»
 - EX-48 [ref:external-services] What a Google account carries; where an app error after the sign-in shows. «Google accounts carry `email_verified`, `name`, `given_name`, `family_name`, `picture`» «read the app's own error with `kovo lab logs --json`»
 - EX-44 [ref:external-services] S3 object storage uses the `aws` fake: seeded buckets, one minted key, endpoint setting or real hosts. «Object storage is not one of them: use the `aws` fake.» «KOVO_S3_ACCESS_KEY_ID: ${KOVO_S3_ACCESS_KEY_ID}»
@@ -334,6 +336,10 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-20 [ref:external-services] The vendor page leads there for pages and the calls of the app's server, and to Google's emulator for the rest. «"Firestore" in `kovo guide firebase`»
 - FB-21 [ref:firebase] The emulator's file is loaded once for all labs and goes with a purge; an access token for Firestore alone. «once for all labs» «opens Firestore and no accounts, as in production»
 - FB-22 [ref:firebase] Firestore keeps its data over a stop, what a crash loses, and what starts it empty. «Kovo saves it when a boot is done and when the lab stops» «Another `projectId` starts empty» «A changed rules file keeps the data.» «when saving takes longer than the lab has to stop»
+- FB-23 [ref:firebase] Rules that the user pastes go into a file of their own, and how the lab file names it. «as `.kovo/firestore.rules`» «`"firestore": { "rules": ".kovo/firestore.rules" }`»
+- FB-24 [ref:firebase] A crash is told at the next start, and the server comes back by itself. «After each of these the next start warns since when changes are lost: tell the user.» «it starts again within seconds and has its data»
+- FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
+- FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
 
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
@@ -346,9 +352,10 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - AU-03 [ref:auth0] The app stays as it is; never the real tenant or its secret. «it goes on calling its tenant's host» «never use the user's real tenant, client secret or accounts»
 - AU-04 [ref:auth0] The block: domain, clients, APIs, and who says whether role-based access is on. «`domain` is the bare host the app calls» «**every account gets every right of that API it asks for**» «ask the user»
 - AU-05 [ref:auth0] Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
-- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `data.origin`»
+- AU-06 [ref:auth0] The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `${KOVO_APP_URL}`»
 - AU-07 [ref:auth0] What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
 - AU-12 [ref:auth0] Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
+- AU-13 [ref:auth0] An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The lab is plain HTTP, so the app's `SameSite=None` cookie does not come with the form.**» «Leave `legacySameSiteCookie` on.»
 - AU-08 [ref:auth0] What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused»
 - AU-09 [ref:auth0] The checks at every boot. «Anything else fails the boot.»
 - AU-10 [ref:test-accounts] Its accounts, their provider name and the warning. «`oidc` or `auth0`» «for Auth0 `kovo guide auth0`»
@@ -363,7 +370,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - BA-05 [ref:better-auth] Mail goes to the catcher, Google through `signIn.google`. «Point the mailer they use at Kovo's mail catcher» «`/api/auth/callback/google`»
 - BA-06 [ref:better-auth] Three sign-ins in 10 seconds in production; a seed has to wait. «then answers 429 with `X-Retry-After`» «wait 10 seconds after every third one»
 - BA-07 [ref:better-auth] What a request without `Origin` says about a guard. «**A request without `Origin` that is refused proves no guard.**» «**One that passes is no flaw of the app.**»
-- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `data.warnings`»
+- BA-08 [ref:better-auth] The warning about an old version stops nothing. «`old_better_auth` in `warnings`»
 - BA-09 [ref:external-services] Better Auth needs no fake. «Better Auth is no service but a library in the app»
 - BA-10 [ref:test-accounts] Its accounts come from the seed. «An app that runs Better Auth itself keeps its accounts in its own database»
 
@@ -438,7 +445,7 @@ Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supaba
 - PA-47 [ref:test-accounts] The end of a Clerk sign-in needs no change in the app. «a `ClerkProvider` on the page that `--login-url` names is enough» «change nothing in the app for this» «does not warn of that POST»
 - PA-48 [cli:persona-sign-in-check.mjs] A session the app refused, of an account in no Clerk organization while Clerk has them on: the likely cause, and how it joins one. «a new Clerk app treats such a user as signed out» «while `uses` of `vendors.clerk` in .kovo/lab.json does not list `organizations`»
 - PA-51 [ref:test-accounts] When the app's code compares the Clerk role with a word of its own: `--clerk-role`, and what it does in whose Clerk app; permissions are not guessed. «When one is neither `org:admin` nor `org:member`» «--clerk-role org:manager» «Kovo adds no role and leaves members the role they have» «a role that Kovo made has none»
-- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `data.warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
+- PA-49 [ref:test-accounts] An app with a users table of its own hears of each account; after new lab data the answers of boot and setup name the command that tells it again, until the app took the event. «`data.webhooks.deliveries`» «`clerk_users_not_in_app` in `warnings`» «until the app took `user.created` for it» «run the same `kovo persona add ... --create-in-clerk` command again for each account, without removing it first»
 - PA-50 [ref:test-accounts] The first sentence of a test of several accounts counts what Kovo knows; "cannot tell yet" is no failed sign-in. «is no failed sign-in»
 - PA-41 [ref:test-accounts] A role refusal on a page named for one test keeps the last good one. «that good test stays and the account still counts»
 - PA-42 [ref:test-accounts] A form behind a button needs no `--login-url`; several forms, or a window over the control. «Kovo presses the page's controls and uses the one that opens the form» «Kovo names them and types nothing» «turn that window off for the lab»

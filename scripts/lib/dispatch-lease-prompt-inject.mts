@@ -15,10 +15,12 @@
  * so workers start from exports / imports / callers / tests instead of a repo-wide `rg` sweep. It is fail-open: a map
  * error never blocks dispatch, it is reported as a structured `unavailable` outcome next to the unchanged injection.
  * The dispatcher's `buildDispatchPlan` runs it for every DAG job that declares a `lease` and logs the outcome with `formatLeaseBriefTelemetry`. Both sections are byte-budgeted: whatever would
- * push the brief past `maxBytes` is omitted and reported (`max_prompt_bytes`), never truncated.
+ * push the brief past `maxBytes` is omitted and reported (`max_prompt_bytes`), never truncated. A kernel job that loses
+ * its lease section to that budget still gets the section's kernel lines (`KERNEL_LINES_HEADING`).
  */
 
 import { KERNEL_FENCE_GLOBS } from './dispatch-lease-overrun.mts'
+import { kernelSessionLines } from './kovo-dispatch-kernel-launch.mts'
 import {
   formatTurn0SymbolNeighborhood,
   TURN0_NEIGHBORHOOD_HEADING,
@@ -30,6 +32,8 @@ import type { SymbolMapLoad } from './symbol-map.mts'
 export const HOST_LEASE_HEADING = '## Strictly Scoped File Lease (Host-Injected from DAG)'
 /** Heading of every other stream: the lease is a soft area hint; only the hard fence binds (FIX-NO-COMMITS: a). */
 const SOFT_LEASE_HEADING = '## File Area Hint (Soft Lease; Hard Fence Below)'
+/** The kernel lines alone, for a brief too long for the lease section. */
+const KERNEL_LINES_HEADING = '## Kernel Job (Host-Injected)'
 /** Hard fence of the brief: never auto-widened (kovo-dispatch-lease-widen.mts `isHardFencedPath`). */
 const HARD_FENCE_GLOBS = [...KERNEL_FENCE_GLOBS, '.agents/**', 'AGENTS.md', 'CLAUDE.md']
 
@@ -44,12 +48,15 @@ const CODE_SPAN = /`([^`]+)`/
 export type LeasePromptInjectInput = {
   promptText: string
   lease: readonly string[]
+  /** The job is on the kernel lane: `allowKernel` or `kernelReview` (`isKernelJob`). */
   allowKernel: boolean
 }
 
 export type LeasePromptInjection =
   | { kind: 'unchanged'; reason: 'empty_lease' | 'max_prompt_bytes'; promptText: string }
   | { kind: 'injected'; promptText: string }
+  /** The lease section did not fit: only the kernel lines were appended. */
+  | { kind: 'kernel_lines'; promptText: string }
   | { kind: 'deduplicated'; replacedSections: number; promptText: string }
   | {
       kind: 'unioned'
@@ -73,8 +80,12 @@ function normalizeLease(lease: readonly string[]): string[] {
   return [...new Set(paths)].sort()
 }
 
-/** Render the canonical host lease section for a non-empty, normalized lease. */
-function renderLeaseSection(lease: readonly string[], allowKernel: boolean): string {
+/** Render the canonical host lease section for a non-empty, normalized lease (`granted`: its DAG part). */
+function renderLeaseSection(
+  lease: readonly string[],
+  granted: readonly string[],
+  allowKernel: boolean,
+): string {
   const paths = normalizeLease(lease)
   const fence = HARD_FENCE_GLOBS.map(g => `\`${g}\``).join(', ')
   const lines = [
@@ -98,6 +109,8 @@ function renderLeaseSection(lease: readonly string[], allowKernel: boolean): str
       '',
       'Kernel files are leased: behavioral kernel diffs follow the R3-05 independent kernel review lane ' +
         '(`.agents/rules/r3-05-kernel-review.md`); `ACTION MERGE NOW` does not apply.',
+      '',
+      ...kernelSessionLines(granted),
     )
   }
   return lines.join('\n')
@@ -172,7 +185,7 @@ export function injectLeaseSectionIntoPrompt({
   const lines = promptText.split(/\r?\n/)
   const sections = findManualSections(lines)
   if (sections.length === 0) {
-    const canonical = renderLeaseSection(paths, allowKernel)
+    const canonical = renderLeaseSection(paths, paths, allowKernel)
     const body = promptText.trimEnd()
     return { kind: 'injected', promptText: body ? `${body}\n\n${canonical}\n` : `${canonical}\n` }
   }
@@ -182,7 +195,8 @@ export function injectLeaseSectionIntoPrompt({
   const dagOnly = paths.filter(path => !briefPaths.has(path))
   const briefOnly = [...briefPaths].filter(path => !leased.has(path)).sort()
   const union = normalizeLease([...paths, ...briefOnly])
-  const spliced = `${spliceSections(lines, sections, renderLeaseSection(union, allowKernel))}\n`
+  const canonical = renderLeaseSection(union, paths, allowKernel)
+  const spliced = `${spliceSections(lines, sections, canonical)}\n`
   const replacedSections = sections.length
   if (dagOnly.length === 0 && briefOnly.length === 0)
     return { kind: 'deduplicated', replacedSections, promptText: spliced }
@@ -201,6 +215,8 @@ export type Turn0NeighborhoodInjectInput = LeasePromptInjectInput & {
   symbols: Turn0Symbols
   /** UTF-8 byte budget for the resulting brief; a section that would exceed it is omitted, never truncated. */
   maxBytes: number
+  /** Budget of the kernel lines alone: they may also take the room `maxBytes` leaves to the seam preamble. */
+  kernelMaxBytes: number
 }
 
 export type Turn0NeighborhoodOutcome =
@@ -229,16 +245,36 @@ function stripNeighborhoodSection(promptText: string): string {
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, 'utf8')
 
+const kernelLinesSection = (lease: readonly string[]): string =>
+  `\n\n${[KERNEL_LINES_HEADING, '', ...kernelSessionLines(lease)].join('\n')}\n`
+
+/** Room the dispatcher keeps free of rule text and path notes, so a kernel job's lines always have a place. */
+export const kernelLinesBytes = (lease: readonly string[]): number =>
+  utf8Bytes(kernelLinesSection(lease))
+
+/** The brief when its lease section is over budget: a kernel job keeps its kernel lines while they fit. */
+function withoutLeaseSection(
+  { promptText, lease, allowKernel }: LeasePromptInjectInput,
+  maxBytes: number,
+): LeasePromptInjection {
+  if (allowKernel) {
+    const withLines = `${promptText.trimEnd()}${kernelLinesSection(lease)}`
+    if (utf8Bytes(withLines) <= maxBytes) return { kind: 'kernel_lines', promptText: withLines }
+  }
+  return { kind: 'unchanged', reason: 'max_prompt_bytes', promptText }
+}
+
 /**
  * Inject the DAG lease section, then append the Turn-0 symbol/caller neighborhood of the concrete leased source
  * files (the unioned area when the brief listed extra paths). Empty leases pass through untouched; a symbol-map failure keeps the lease injection and
  * surfaces `{ kind: 'unavailable', code: 'symbol_map_error' }` (fail open — dispatch never blocks on the map). A
- * lease section that would exceed `maxBytes` leaves the brief unchanged (`max_prompt_bytes`); a neighborhood that
- * would exceed it is `omitted` with the byte counts.
+ * lease section that would exceed `maxBytes` is left out (`max_prompt_bytes`; a kernel job keeps its kernel lines); a
+ * neighborhood that would exceed it is `omitted` with the byte counts.
  */
 export function injectLeaseWithTurn0Neighborhood({
   symbols,
   maxBytes,
+  kernelMaxBytes,
   ...leaseInput
 }: Turn0NeighborhoodInjectInput): LeasePromptWithNeighborhood {
   const injected = injectLeaseSectionIntoPrompt(leaseInput)
@@ -246,9 +282,8 @@ export function injectLeaseWithTurn0Neighborhood({
     return { injection: injected, neighborhood: { kind: 'skipped', reason: 'lease_not_injected' } }
   const leasedBytes = utf8Bytes(injected.promptText)
   if (leasedBytes > maxBytes) {
-    const { promptText } = leaseInput
     return {
-      injection: { kind: 'unchanged', reason: 'max_prompt_bytes', promptText },
+      injection: withoutLeaseSection(leaseInput, kernelMaxBytes),
       neighborhood: {
         kind: 'omitted',
         reason: 'max_prompt_bytes',
@@ -295,7 +330,9 @@ export function formatLeaseBriefTelemetry(
         : injection.kind === 'unioned'
           ? `lease=unioned replaced_sections=${injection.replacedSections} dag_only=${injection.dagOnly.length} ` +
             `brief_only=${injection.briefOnly.length}`
-          : 'lease=injected'
+          : injection.kind === 'kernel_lines'
+            ? 'lease=kernel_lines lease_reason=max_prompt_bytes'
+            : 'lease=injected'
   const turn0 = (() => {
     switch (neighborhood.kind) {
       case 'appended': {

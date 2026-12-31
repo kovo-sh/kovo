@@ -11,7 +11,9 @@
 //   { "project": "app-a", "keysDir": "/keys", "rulesFile": "/etc/app.rules", "rulesName": "firestore.rules",
 //     "emulator": { "host": "127.0.0.1", "port": 8080 },
 //     "listen": { "host": "0.0.0.0", "port": 9443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" } }
-// The port opens only when the rules are in force. The log names calls and answers, never a token, a document or an account.
+// The port opens only when the rules are in force. A server that crashes starts again by itself ({@link keepRunning}). The log names calls
+// and answers, never a token, a document or an account.
+import { fork } from 'node:child_process'
 import { readFileSync, realpathSync } from 'node:fs'
 import http2 from 'node:http2'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +27,7 @@ import { grpcRequest, isGrpc, sendGrpc } from './grpc.mjs'
 import { createGrpcStreams } from './grpc-streams.mjs'
 import { FIRESTORE_HOST, RULES_REFUSED } from './names.mjs'
 import { createReader } from './messages.mjs'
-import { fault, notAllowed, Refusal } from './refusals.mjs'
+import { fault, notAllowed, Refusal, REQUEST_END } from './refusals.mjs'
 import { createStreams } from './streams.mjs'
 import { authorizationsOf, whoAsks } from './who.mjs'
 import { writeInParts } from './write-in-parts.mjs'
@@ -59,6 +61,20 @@ function forPage({ method, headers }) {
     ...(wanted === undefined ? {} : { 'access-control-allow-methods': wanted }),
     ...(named === undefined ? {} : { 'access-control-allow-headers': named }),
   }
+}
+
+/**
+ * Once the answer is out, ends what still comes of a message that was refused in its middle. One that was refused by its headers is
+ * thrown away by Node. @param {Req} req @param {Res} res
+ */
+function cutOff(req, res) {
+  const isCut = () => req.readableDidRead && !req.readableEnded
+  if ('stream' in res) {
+    const { stream } = res
+    // The last word of every answer over HTTP/2 is its trailers, and they leave in the turn that asks for them. `NO_ERROR`: the answer
+    // counts (RFC 9113 8.1).
+    stream.once('wantTrailers', () => setImmediate(() => isCut() && stream.close(http2.constants.NGHTTP2_NO_ERROR)))
+  } else res.once('finish', () => void (isCut() && req.socket.destroySoon()))
 }
 
 /**
@@ -97,7 +113,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
       inAddress,
       async asked() {
         checkNames(address, project)
-        return readAsked(address, call.body === null ? '' : (await readMessageBody(req)).toString('utf8'), reader)
+        return readAsked(address, call.body === null ? '' : (await readMessageBody(req, REQUEST_END)).toString('utf8'), reader)
       },
       write: said => Buffer.from(JSON.stringify(said)),
     }
@@ -161,6 +177,7 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   const server = http2.createSecureServer({ ...tls, allowHTTP1: true }, async (req, res) => {
     let isHere = true
     res.once('close', () => (isHere = false))
+    cutOff(req, res)
     try {
       const headers = { ...NOT_KEPT, ...forPage(req) }
       if (req.method === 'OPTIONS') return void res.writeHead(200, headers).end()
@@ -207,13 +224,57 @@ export async function startLabFirestore({ settings, now = Date.now, log = consol
   }
 }
 
-if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 3) throw new Error('usage: node server.mjs <settings.json>')
+/** How the server says that it must not come back: the emulator is gone, and so is what it held. */
+const EMULATOR_GONE = 3
+
+/** The server itself, in the process that {@link keepRunning} starts. @param {string} settingsFile */
+async function run(settingsFile) {
   const onLost = () => {
     console.log("lab-firestore: Google's emulator ended, and its data with it, so this server ends too")
-    process.exit(1)
+    process.exit(EMULATOR_GONE)
   }
-  const started = await startLabFirestore({ settings: readJsonFile(process.argv[2]), onLost })
-  if (started.kind === 'rules_refused') process.exitCode = 1
-  else for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void started.close())
+  const started = await startLabFirestore({ settings: readJsonFile(settingsFile), onLost })
+  if (started.kind === 'rules_refused') {
+    process.exitCode = 1
+    return
+  }
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => void started.close())
+  process.send?.('listening')
+}
+
+/**
+ * Starts the server, and again whenever it crashed after it had opened its port. The emulator goes on meanwhile and keeps the data, and
+ * the new server puts the rules in force before it opens the port. Docker could not do this: a container that starts again has a new
+ * network space, and the emulator stays in the old one, where nobody reaches it (`src/lab-firestore.mjs`).
+ * @param {string} settingsFile
+ */
+function keepRunning(settingsFile) {
+  let isStopping = false
+  /** @type {import('node:child_process').ChildProcess} */
+  let server
+  const start = () => {
+    let hasListened = false
+    server = fork(fileURLToPath(import.meta.url), [settingsFile])
+    server.once('message', () => (hasListened = true))
+    server.once('exit', (code, signal) => {
+      if (isStopping) return
+      if (!hasListened || code === EMULATOR_GONE) process.exitCode = 1
+      else {
+        console.log(`lab-firestore: the server crashed (${signal ?? `exit code ${code}`}), so it starts again`)
+        start()
+      }
+    })
+  }
+  for (const signal of /** @type {const} */ (['SIGINT', 'SIGTERM']))
+    process.on(signal, () => {
+      isStopping = true
+      server.kill(signal)
+    })
+  start()
+}
+
+if (process.argv[1] !== undefined && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv.length !== 3) throw new Error('usage: node server.mjs <settings.json>')
+  if (process.send === undefined) keepRunning(process.argv[2])
+  else await run(process.argv[2])
 }

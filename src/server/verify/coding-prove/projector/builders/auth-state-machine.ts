@@ -52,7 +52,7 @@ export const settle: ProjectorSettle<AuthRoundEvidence> = ctx => {
         ? settleIdentityBindingCall(core, state, input)
         : settleStateMachine(ctx)
     case 'single_hop':
-      return settleAuthBypassRound(core, envelope, prepared.armed)
+      return settleAuthBypassRound(core, state, envelope, prepared.armed)
     default:
       return assertNever(prepared, 'AuthRoundEvidence')
   }

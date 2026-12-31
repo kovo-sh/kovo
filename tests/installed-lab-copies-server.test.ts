@@ -72,12 +72,20 @@ test('the name of a lab is read off the address kovo gives its app, however odd 
       const project = labProjectName(folder)
       assert.equal(installedLabOf(`http://${labAlias(project, service)}:3000`), project)
       assert.equal(installedLabOf(`http://${labAlias(project, service)}`), project)
+      const secure = `web.${project.slice('kovo-lab-'.length)}.localhost`
+      assert.equal(installedLabOf(`http://${secure}:3000`), project)
     }
   for (const none of [
     ...['http://web:3000', 'http://127.0.0.1:3000', 'https://shop-0123abcd-web:3000'],
     ...['http://shop-0123abcd-web.example.com', 'http://shop-0123abcd', 'http://0123abcd-web'],
     // Two readings: `shop-0123abcd` with service `89abcdef-web`, or `shop-0123abcd-89abcdef` with `web`.
     ...['http://shop-0123abcd-89abcdef-web:3000', 'not a url'],
+    ...[
+      'https://web.shop-0123abcd.localhost:3000',
+      'http://web.shop.localhost',
+      'http://web.0123abcd.localhost',
+    ],
+    ...['http://a.web.shop-0123abcd.localhost', 'http://shop-0123abcd.localhost'],
   ])
     assert.equal(installedLabOf(none), null, none)
 })
@@ -133,7 +141,10 @@ test('a sign-in and a hop reach the copy under the name of the lab', async t => 
     heard.push(`${req.headers.host} ${req.url}`)
     res.end('ok')
   })
-  for (const canonicalOrigin of [LAB_ORIGIN, 'http://shop-0123abcd-web']) {
+  for (const canonicalOrigin of [
+    ...[LAB_ORIGIN, 'http://shop-0123abcd-web'],
+    'http://web.shop-0123abcd.localhost:3000',
+  ]) {
     const forkDial = {
       ...{ forkId: `kovo-copy-${COPY}`, loopbackOrigin: `http://127.0.0.1:${app.port}` },
       ...{ canonicalOrigin, s0Epoch: null, templateId: null },

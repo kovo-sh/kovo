@@ -11,11 +11,15 @@ import type { TestContext } from 'node:test'
 import { labEgressPreambleHeaderLine } from '../../src/server/boundary/transport/canary-broker-egress-capture.ts'
 import type { ProtocolRequestInput } from '../../src/server/protocol/operation-types.ts'
 import { listenDisposable } from './disposable.ts'
-import { LOOPBACK_RUN_ID, type LoopbackPersona } from './universal-prove-loopback.ts'
+import {
+  FIXTURE_SESSION_COOKIE,
+  LOOPBACK_RUN_ID,
+  type LoopbackPersona,
+} from './universal-prove-loopback.ts'
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
-/** alice owns / writes / fetches; bob is the foreign tenant; carol a same-tenant viewer; admin the privileged role. */
+/** alice owns / writes / fetches; bob is the foreign tenant; carol a same-tenant page viewer; admin the privileged role. */
 export const MATRIX_PERSONAS: readonly LoopbackPersona[] = [
   {
     handle: 'alice',
@@ -37,6 +41,7 @@ export const MATRIX_PERSONAS: readonly LoopbackPersona[] = [
     role: 'member',
     privilege: 'member',
     token: 'sess-carol-27d9b4f018',
+    signIn: 'cookie',
   },
   {
     handle: 'admin',
@@ -558,7 +563,11 @@ function takeClientFrames(state: { buf: Buffer }): Array<{ opcode: number; text:
 }
 
 const actorOf = (headers: IncomingMessage['headers']): string | null =>
-  MATRIX_PERSONAS.find(p => p.token === headers['x-fixture-session'])?.handle ?? null
+  MATRIX_PERSONAS.find(p =>
+    p.signIn === 'cookie'
+      ? headers.cookie === `${FIXTURE_SESSION_COOKIE}=${p.token}`
+      : p.token === headers['x-fixture-session'],
+  )?.handle ?? null
 
 /** Serve `twin` of the app over `protocol` on a disposable 127.0.0.1 listener; returns its origin. */
 export async function serveTarget(

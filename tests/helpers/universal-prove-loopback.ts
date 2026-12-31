@@ -44,7 +44,10 @@ type T = Pick<TestContext, 'after'>
 /** The run id of every loopback prove host and its KIS sink (a target's lab egress preamble binds callbacks to it). */
 export const LOOPBACK_RUN_ID = 'run-universal-prove-loopback'
 
-/** One configured persona of a loopback run (its session token rides `X-Fixture-Session`). */
+/** The cookie a `signIn: 'cookie'` persona's session token rides. */
+export const FIXTURE_SESSION_COOKIE = 'fixture_session'
+
+/** One configured persona of a loopback run (its session token rides `X-Fixture-Session` unless it signs in by cookie). */
 export interface LoopbackPersona {
   readonly handle: string
   readonly tenant: string
@@ -52,6 +55,8 @@ export interface LoopbackPersona {
   readonly token: string
   /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
   readonly privilege?: ResolvedPersona['privilege']
+  /** `cookie`: a page viewer, since a browser attaches only cookies to a document it loads. */
+  readonly signIn?: 'cookie'
   /** The rows a lab DB plant seeded for the persona (absent: none). */
   readonly seedRows?: readonly PersonaPlantedRow[]
   /** The planted markers the grant attests for the persona (absent: none). */
@@ -114,11 +119,19 @@ function resolvedPersona(
     tenantRef: p.tenant,
     privilege: p.privilege ?? null,
     originAllowlist: [origin, ...also],
-    authKind: 'header',
-    headerName: 'X-Fixture-Session',
-    secret: p.token,
     canaryMarkers: [],
-    session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+    ...(p.signIn === 'cookie'
+      ? {
+          authKind: 'cookie',
+          headerName: 'Cookie',
+          secret: `${FIXTURE_SESSION_COOKIE}=${p.token}`,
+        }
+      : {
+          authKind: 'header',
+          headerName: 'X-Fixture-Session',
+          secret: p.token,
+          session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+        }),
   } as ResolvedPersona
 }
 

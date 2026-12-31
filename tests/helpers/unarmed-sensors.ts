@@ -9,5 +9,6 @@ export const UNARMED_SENSORS: ExploreSensorFacts = {
     dbDiff: { kind: 'unavailable' },
   },
   universe: 'canonical',
+  oobCredit: { kind: 'credited' },
   unadmittedOobCallbacks: 0,
 }

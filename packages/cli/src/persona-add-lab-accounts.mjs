@@ -1,11 +1,11 @@
 // `kovo persona add --all-lab-accounts`: every test account `.kovo/lab.json` lists, added in one command. The lab file already
 // holds each one's address and made-up password, so nobody types or passes one, and no answer shows one.
 import { joinAsExistingUser } from './lab-clerk-organizations.mjs'
-import { labFirebaseAccounts } from './lab-firebase-config.mjs'
 import { labSupabaseAccounts } from './lab-supabase-config.mjs'
 import { readLabSignIn } from './lab-idp.mjs'
 import { HANDLE_RE, parsePersonaLabels } from './lab-persona-labels.mjs'
 import { readManifestObject } from './lab-repo-config.mjs'
+import { SIGN_IN_SERVICES } from './lab-sign-in-services.mjs'
 import { mailAccountSecret } from './persona-add-input.mjs'
 import { labClerk, loginConfigOf, newPersona, scrub, storedClerkRole, viaSignInProvider } from './persona-add-provider.mjs'
 import { personaLab, usage } from './persona-context.mjs'
@@ -29,7 +29,8 @@ import { CliError } from './util.mjs'
 const HINT = 'kovo persona add --help'
 
 /**
- * The lab file's accounts, each address once: one that `signIn` and another block both list signs in as `signIn` says.
+ * The lab file's accounts, each address once: one that two blocks list signs in as the first of them says, so those that sign in on a
+ * page of the lab come first, as in `viaSignInProvider`.
  * @param {string} repo @returns {LabAccount[]}
  */
 function readLabAccounts(repo) {
@@ -39,13 +40,18 @@ function readLabAccounts(repo) {
   if (file.kind === 'invalid') throw new CliError(file.reason, { hint: HINT })
   if (signIn.kind === 'invalid') throw new CliError(signIn.reason, { hint: HINT })
   if (supabase.kind === 'invalid') throw new CliError(supabase.reason, { hint: HINT })
-  const firebase = labFirebaseAccounts(repo)
-  if (firebase.kind === 'invalid') throw new CliError(firebase.reason, { hint: HINT })
+  const viaService = SIGN_IN_SERVICES.flatMap(({ accounts, signInVia }) => {
+    const read = accounts(repo)
+    if (read.kind === 'invalid') throw new CliError(read.reason, { hint: HINT })
+    return read.accounts.map(account => ({ signInVia, account }))
+  })
+  const ofServices = (/** @type {'form' | 'sso'} */ via) => viaService.flatMap(({ signInVia, account }) => signInVia === via ? [account] : [])
   /** @type {Map<string, LabAccount>} */
   const accounts = new Map()
   const { signIn: { accounts: viaProvider = [], mail = [] } = {}, supabase: { accounts: viaSupabase = [] } = {} } = file.value
   // The readers above checked every entry.
-  for (const { email, password = null, persona } of [...viaProvider, ...mail, ...viaSupabase, ...firebase.accounts]) {
+  const listed = [...viaProvider, ...mail, ...ofServices('sso'), ...viaSupabase, ...ofServices('form')]
+  for (const { email, password = null, persona } of listed) {
     const parsed = parsePersonaLabels(persona)
     if (parsed.kind === 'wrong') throw new CliError(`.kovo/lab.json ${email}${parsed.why}.`, { hint: HINT })
     const key = email.trim().toLowerCase()
@@ -93,8 +99,10 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   }
   const accounts = readLabAccounts(lab.repo)
   if (accounts.length === 0) {
-    throw usage('.kovo/lab.json lists no accounts: --all-lab-accounts adds those of `signIn.accounts`, `signIn.mail`, '
-      + '`supabase.accounts` and `firebase.accounts`. Add any other account by itself.', HINT)
+    const lists = ['signIn.accounts', 'signIn.mail', 'supabase.accounts', ...SIGN_IN_SERVICES.map(({ name }) => `${name}.accounts`)]
+      .map(name => `\`${name}\``)
+    throw usage(`.kovo/lab.json lists no accounts: --all-lab-accounts adds those of ${lists.slice(0, -1).join(', ')} and ${lists.at(-1)}. `
+      + 'Add any other account by itself.', HINT)
   }
   const before = personaViews(detail)
   const clerk = await labClerk(ctx, home, project)

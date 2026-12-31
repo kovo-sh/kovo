@@ -6,6 +6,7 @@ import type { spawnSync as nodeSpawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_EXPECTED_MODEL } from '../dispatch-worker.mjs'
+import { capInvocation } from './child-mem-cap.mts'
 import { type KernelReviewer, neonNodes } from './kernel-review-spillover-fallback.mts'
 import { buildReviewerArgv } from './kovo-dispatch-kernel-review-brief.mts'
 import { tail } from './kovo-dispatch-kernel-review-gates.mts'
@@ -27,6 +28,8 @@ import {
   runSessionOnNodes,
   type SessionKind,
 } from './post-job-placement.mts'
+import type { SpawnResult } from './post-job-remote-session.mts'
+import { OOM_EXIT_CODE } from './worker-memcap.mjs'
 
 /** The finished job's fields the chain's sessions and guards read. */
 export interface KernelReviewJob extends PostJobRef {
@@ -63,6 +66,31 @@ type AuthorRevision =
 /** The `buildReviewerArgv` pin of a session that writes the fix instead of reviewing it. */
 export const AUTHOR_SESSION_PIN = Object.freeze({ expectedModel: DEFAULT_EXPECTED_MODEL })
 
+/**
+ * A session on this host under this checkout's memory cap, whatever launcher it starts. A cap kill is named on stderr
+ * and turns a failure into exit 137; a session that lost only a child to the cap and still exited 0 keeps its 0, so a
+ * rejection it printed stands. An invalid cap setting fails the session.
+ */
+function runLocalCapped(
+  argv: readonly string[],
+  { spawnSync, opts }: Pick<SessionDeps, 'spawnSync' | 'opts'>,
+): SpawnResult {
+  let capped: ReturnType<typeof capInvocation>
+  try {
+    capped = capInvocation(
+      { command: process.execPath, args: argv, env: opts.env },
+      { role: 'post-job', cwd: opts.cwd, hostEnv: opts.env },
+    )
+  } catch (err) {
+    return { status: 1, stdout: '', stderr: `memory cap: ${(err as Error).message}` }
+  }
+  const r = spawnSync(capped.command, capped.args, { ...opts, env: capped.env })
+  const memKill = capped.finish({ exitCode: r.status, signal: r.signal })
+  if (memKill === null) return r
+  const status = r.status === 0 ? 0 : OOM_EXIT_CODE
+  return { ...r, status, stderr: `${r.stderr}\n[child-mem-cap] post-job ${memKill}` }
+}
+
 /** `run` one dispatch-worker session on the branch worktree; its prompt file lives as long as the call. */
 function withSessionSpec<T>(
   job: KernelReviewJob,
@@ -87,7 +115,7 @@ function withSessionSpec<T>(
     const session: PostJobSessionSpec = {
       prompt,
       argv: at => buildReviewerArgv({ ...at, ...pin }),
-      runLocal: () => spawnSync(process.execPath, buildReviewerArgv({ ...local, ...pin }), opts),
+      runLocal: () => runLocalCapped(buildReviewerArgv({ ...local, ...pin }), { spawnSync, opts }),
     }
     return run(session, { repoRoot, env: opts.env, say, spawnSync, onPlaced })
   } finally {

@@ -9,6 +9,7 @@ import type { IncomingHttpHeaders, IncomingMessage, Server } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
+import { setImmediate as turn } from 'node:timers/promises'
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import {
   announcePinnedDial,
@@ -75,6 +76,44 @@ describe('egress dial floors', () => {
       },
     ])
   })
+})
+
+test('an abort ends a request whose lookup does not answer', async () => {
+  const policy = { resolveHost: () => new Promise<string[]>(() => {}) }
+  for (const send of [egressFetch, egressFetchStream]) {
+    const over = new AbortController()
+    const sent = send('https://a.example/', { signal: over.signal }, policy)
+    over.abort(new Error('the run is over'))
+    await assert.rejects(sent, /the run is over/, send.name)
+  }
+})
+
+test('a limit for the connection covers the lookup, and only for the caller that sets one', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const policy = { resolveHost: () => new Promise<string[]>(() => {}) }
+  for (const send of [egressFetch, egressFetchStream]) {
+    const over = new AbortController()
+    const outcomes: string[] = []
+    const start = (name: string, own: { connectTimeoutMs?: number }) =>
+      send('https://a.example/', { signal: over.signal }, { ...policy, ...own }).catch(
+        (err: Error) => void outcomes.push(`${name}: ${err.message}`),
+      )
+    const sent = [start('limited', { connectTimeoutMs: 10_000 }), start('other', {})]
+    // The clock of a request starts once its body was read.
+    await turn()
+    t.mock.timers.tick(9_999)
+    await turn()
+    assert.deepEqual(outcomes, [])
+    t.mock.timers.tick(1)
+    await sent[0]
+    t.mock.timers.tick(1_000_000)
+    await turn()
+    const limited = 'limited: Egress connection timed out after 10000ms.'
+    assert.deepEqual(outcomes, [limited], send.name)
+    over.abort(new Error('the run is over'))
+    await sent[1]
+    assert.deepEqual(outcomes, [limited, 'other: the run is over'])
+  }
 })
 
 describe('requestPinnedHttp1 loopback', () => {
