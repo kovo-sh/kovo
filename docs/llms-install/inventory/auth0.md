@@ -1,0 +1,17 @@
+# What `docs/llms-install/auth0.md` must say
+
+- The app stays as it is; never the real tenant or its secret. «it goes on calling its tenant's host» «never use the user's real tenant, client secret or accounts»
+- The block: domain, clients, APIs, and who says whether role-based access is on. «`domain` is the bare host the app calls» «**every account gets every right of that API it asks for**» «ask the user»
+- Roles arrive only in a claim that an Action of the tenant sets. «**Do not invent a name** the app does not read.» «`auth0_sends_no_roles`»
+- The made-up client values, and the app's variables. «`KOVO_AUTH0_<NAME>_CLIENT_ID` and `KOVO_AUTH0_<NAME>_CLIENT_SECRET`» «`APP_BASE_URL` is `${KOVO_APP_URL}`»
+- What the tokens say, and a 401 of the API. «Do not change the API's check.» «so it is no flaw of the app»
+- Signing out: which addresses to list, what counts in them, and that nothing else has to end. «`logoutUris` is Auth0's "Allowed Logout URLs"» «here **the query counts too**» «**The lab's tenant keeps no session of its own**»
+- An app that takes the ID token as a form: its settings, and the cookie that has to come with it. «its entry in `clients` is» «**The app's `SameSite=None` cookie comes with the form only when `secureAddress` is set**» «leave `legacySameSiteCookie` on»
+- The Management API: a client's rights and where they come from, what its calls do, and that accounts are then made at the first start only. «**ask the user when neither says, and do not add rights to make a call work**» «Without `management` a client gets no token for the Management API.» «**With `management`, `accounts` are made at the lab's first start only.**» «403 `insufficient_scope` names the right that is missing.»
+- The page that shows who is signed in, for each library. «`/auth/profile` for `@auth0/nextjs-auth0` 4» «`/api/auth/session` for Auth.js»
+- Organizations and invitations through the Management API: roles of a member, where the link leads, and who can take it. «**The `roles` of an account that is in an organization are its roles there, as a member**» «`loginUri` is Auth0's "Application Login URI"» «**The lab has no sign-up, so the invited address needs an account in `accounts`**» «**Company sign-in (connections, SCIM) and second factors.**» «every other call about them, such as creating, switching on or enrolling, answers 404» «`con_KovoLabUserStore`»
+- An app that signs in from the browser alone needs `secureAddress`; what a person's own browser cannot do yet. «**An app with `@auth0/auth0-react` or `@auth0/auth0-spa-js` needs `secureAddress`**» «in their own browser cannot sign in there yet»
+- Whose pages may read the tenant's answers, how a refused one shows, and that a reload may ask again. «Auth0's "Allowed Origins (CORS)" and "Allowed Web Origins"» «**The address of a callback counts by itself, as at Auth0, and needs no line.**» «`refused (204 origin_not_listed)`» «a page that is loaded anew may ask for the sign-in again»
+- What the lab does not have, and where refused requests show. «Every other address of the tenant answers 404.» «`kovo lab logs kovo-ext --json` shows each request that was refused» «`data.missingTenantCalls`»
+- The checks at every boot. «Anything else fails the boot.»
+- Organizations: one for each tenant, or the list with the ids of the app's seed; who is a member, and what a client without one does. «**When the app's seed has ids already, give the list**» «each account is a member of its own» «ask the user what production has»

@@ -4,9 +4,9 @@ import { join } from 'node:path'
 
 export const GUIDE_SOURCE = join(import.meta.dirname, '..', '..', 'docs', 'llms-install')
 
-/** Every page, `guide.md` included. `INVENTORY.md` is for the people who write the guide. */
+/** Every page, `guide.md` included: the `.md` files directly in the folder. */
 export const guideFiles = (): string[] =>
-  readdirSync(GUIDE_SOURCE).filter(name => name.endsWith('.md') && name !== 'INVENTORY.md')
+  readdirSync(GUIDE_SOURCE).filter(name => name.endsWith('.md'))
 
 /** Put the pages into a copy of `packages/cli`, as the release does before `npm pack`. */
 export function addGuide(cliDir: string): void {
