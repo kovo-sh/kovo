@@ -48,6 +48,7 @@ import {
   type Tier2JudgedPlan,
   type Tier2JudgedSession,
 } from './run-session-judged.ts'
+import { annotateTier1PolicyDisclaimers } from './tier1-policy-disclaimer-pass.ts'
 import { planTier2JudgedPass } from './tier2-judged-plan.ts'
 import { openReviewWall, reviewEvent, type ReviewWall } from './pinned-repo-reviewer.ts'
 import { RunAbortError } from '../run-context.ts'
@@ -261,6 +262,7 @@ export function startPostLoopReview(
       } finally {
         wall.end()
       }
+      await annotateTier1PolicyDisclaimers(session, reviewed.evidence, parent, intake)
     } finally {
       releaseRepoIntake(intake)
     }
@@ -576,7 +578,7 @@ export function closeRunSession(
               mandate.signal,
               targetsReleased,
             ),
-          ) ?? null)
+          ) ?? annotateTier1PolicyDisclaimers(session, evidence, mandate.signal, null))
     const releaseReview = (): void => {
       evidence.release()
       if (mandate?.kind === 'deadline_stop') {
