@@ -240,6 +240,27 @@ test('a tenant that has the name of the account in it still tells two accounts a
   assert.doesNotMatch(message, SAME)
 })
 
+test('a profile page whose fields hold the address names the account, but no hidden or password field does', async t => {
+  const page = (fields: string) => `<title>App A</title><form><label>Email</label>${fields}</form>`
+  const holding = (as: string) => (name: string) =>
+    page(`<input ${as} name="email" value="${name}&#64;app-a.test">`)
+  const test = (answer: (name: string) => string) =>
+    personaTest(t, {
+      ada: { tenant: 'org-a', privilege: 'member', answer: answer('ada') },
+      bob: { tenant: 'org-a', privilege: 'member', answer: answer('bob') },
+    })
+  for (const as of ['type="email"', 'type="TEXT" disabled', '']) {
+    const { lines, message } = await test(holding(as))
+    assert.match(lines[0]!, /^ada \(.*"Email", "ada@app-a\.test"/)
+    assert.doesNotMatch(message, /does not show who is signed in/)
+  }
+  for (const as of ['type="hidden"', 'type="password"', 'type="email" hidden']) {
+    const { stdout, message } = await test(holding(as))
+    assert.match(message, /does not show who is signed in/, as)
+    assert.doesNotMatch(stdout, /ada@|ada&/)
+  }
+})
+
 test('a page that says nothing about the user is said to, with how to name one that does', async t => {
   for (const answer of [
     { ok: true },

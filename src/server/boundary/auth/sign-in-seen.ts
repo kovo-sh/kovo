@@ -104,6 +104,18 @@ export interface HeldBackRequest {
   readonly reason: string
   /** It called a function of the app's server without any argument and before the page held its session: the app lacks nothing by it. */
   readonly makesNothing: boolean
+  /**
+   * A script of the page sent it to the page's own address, and that page was open all the same. A page reads from its own server
+   * that way too, such as who is signed in; Kovo does not know which of the two it was.
+   */
+  readonly toOwnPage: boolean
+}
+
+/** The last page of a sign-in that worked, when it did not open: the account holds its session all the same. */
+export interface UnopenedPage {
+  /** Host, port and path. */
+  readonly address: string
+  readonly reason: string
 }
 
 export interface SignInBlockedRequest {
@@ -193,8 +205,11 @@ export type SignInCause =
   | { readonly kind: 'request_unanswered'; readonly request: SignInUnansweredRequest }
   /** The lab's sign-in provider answered the app's own request with an error page, so it asked nobody for an account. */
   | ({ readonly kind: 'provider_refused_app' } & ProviderRefusal)
-  /** The lab's sign-in provider accepted the account, and the app then showed no session. */
-  | { readonly kind: 'no_session_after_provider' }
+  /**
+   * The lab's sign-in provider accepted the account, and the app then showed no session. `returned`: the server error the app
+   * answered at the address it was sent back to; null when that is not what happened.
+   */
+  | { readonly kind: 'no_session_after_provider'; readonly returned: SignInResponderError | null }
   /**
    * An identity provider answered what Kovo typed without an error and no longer asks for it, but the browser did not come
    * back to the app. `address`: where it stopped, `null` when the page was at no web address.
