@@ -5,10 +5,20 @@
  * overlaps it is not confirmed on it. The sign-in itself waits for nobody, since a proof may be waiting for its session.
  *
  * Which run a sign-in names plays no part: a check of an account names none, and another run's sign-in writes to the same
- * app. A scan that starts while a sign-in is under way gets its mark then. One list serves the whole server process, which
+ * app. Who asked for it does ({@link SignInAsker}), and each mark says so. A scan that starts while a sign-in is under way gets its mark then. One list serves the whole server process, which
  * holds this module twice (`module-copy-brand.ts`).
  */
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
+
+/**
+ * Who asked for a sign-in. `round`: the script of one proof round (`user.loginAs`), named by the place that ran it.
+ * `host`: everybody else, a check of an account and the renewal of a session included, whichever run they name.
+ */
+export type SignInAsker =
+  | { readonly kind: 'round'; readonly runId: string; readonly session: string }
+  | { readonly kind: 'host' }
+
+export const ASKED_BY_HOST: SignInAsker = Object.freeze({ kind: 'host' })
 
 /** What stands on a scan's ordered list for one write (`OriginDispatch`). */
 interface ListedWrite {
@@ -21,17 +31,19 @@ export interface MarkedScan {
   readonly runId: string
   /** Whether a proof of this scan may read `origin`. */
   readonly covers: (origin: string) => boolean
-  readonly dispatch: (origin: string, method: string, universe: EgressUniverse) => ListedWrite
+  readonly listSignIn: (
+    origin: string,
+    universe: EgressUniverse,
+    askedBy: SignInAsker,
+  ) => ListedWrite
 }
 
 interface WritingSignIn {
   readonly origins: readonly string[]
   readonly universe: EgressUniverse
+  readonly askedBy: SignInAsker
   readonly marks: Map<MarkedScan, readonly ListedWrite[]>
 }
-
-/** A sign-in is a series of writes that nobody lists one by one: its mark stands for all of them. */
-const SIGN_IN_METHOD = 'POST'
 
 export class SignInMarks {
   readonly #scans = new Set<MarkedScan>()
@@ -48,8 +60,9 @@ export class SignInMarks {
   }
 
   /** A sign-in may write to `origins` of `universe` from now until the returned (idempotent) call. */
-  begin(origins: Iterable<string>, universe: EgressUniverse): () => void {
-    const signIn: WritingSignIn = { origins: [...new Set(origins)], universe, marks: new Map() }
+  begin(origins: Iterable<string>, universe: EgressUniverse, askedBy: SignInAsker): () => void {
+    const once = [...new Set(origins)]
+    const signIn: WritingSignIn = { origins: once, universe, askedBy, marks: new Map() }
     this.#writing.add(signIn)
     for (const scan of this.#scans) mark(signIn, scan)
     return () => {
@@ -66,7 +79,7 @@ export class SignInMarks {
 
 function mark(signIn: WritingSignIn, scan: MarkedScan): void {
   const writes = signIn.origins.filter(scan.covers).map(origin => {
-    const write = scan.dispatch(origin, SIGN_IN_METHOD, signIn.universe)
+    const write = scan.listSignIn(origin, signIn.universe, signIn.askedBy)
     write.admitted()
     return write
   })

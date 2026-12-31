@@ -20,6 +20,8 @@ import {
 } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { browserSessionPorts, openAuthBrowserSession } from './auth-browser-session.ts'
+import { ASKED_BY_HOST, serverSignInMarks } from './sign-in-marks.ts'
+import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import type { StartInteractiveCaptureOptions } from './browser-session-auth.ts'
 import {
@@ -383,6 +385,9 @@ async function runInteractiveLoginCapture(
       launchBrowser: options.launchBrowser,
       resolveHost: options.resolveHost,
       timeoutMs: undefined,
+      // No lab fork confines this browser: it reaches the live target.
+      beginWrites: origins =>
+        serverSignInMarks().begin(origins, egressUniverseOf(null), ASKED_BY_HOST),
     }),
     ...{ policy: cell.current, extraHosts: [], contextOptions: { viewport }, observer },
     // The operator ends a capture (`dispose`), and a person needs no quiet window.

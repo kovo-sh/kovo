@@ -569,7 +569,7 @@ export function originQuiesceOf(
       universes: dbDispatchUniversesOf(roundDbUniverseOf(state.fork)),
       opening: { kind: 'cursor', heldTokens: cursor.heldTokens },
     },
-    roundQuiesceScopeOf(core, state.session),
+    roundQuiesceScopeOf(core, state.session, 'none'),
   )
   if (q.kind !== 'run_window') return { originQuiesce: UNQUIESCED, raced: false }
   if (q.proof.kind !== 'broker_origin_quiesced') {

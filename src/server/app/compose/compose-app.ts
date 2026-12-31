@@ -91,9 +91,12 @@ function wireOwnedBroker(
     const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
     return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
   })
-  broker.setMintIsolatedSession(({ personaHandle, runId, origin, universe }) =>
-    personaAuth.mintIsolatedPersonaSession(personaHandle, runId, { storage, origin, universe }),
-  )
+  broker.setMintIsolatedSession(({ personaHandle, runId, origin, universe, askedBy }) => {
+    const options = { storage, origin, universe }
+    return askedBy.kind === 'round'
+      ? personaAuth.mintRoundPersonaSession(askedBy, personaHandle, runId, options)
+      : personaAuth.mintIsolatedPersonaSession(personaHandle, runId, options)
+  })
   return broker
 }
 

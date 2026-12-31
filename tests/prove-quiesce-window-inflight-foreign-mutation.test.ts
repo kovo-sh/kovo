@@ -32,8 +32,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceWindow,
-} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { primedEventStore } from './helpers/primed-event-store.ts'
@@ -179,7 +178,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
 
     const inFlight = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(),
+        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -196,7 +195,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     assert.ok(fact.seq > end.seq, 'completion-ordered seq puts the sibling after the readback')
     const afterLanding = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(),
+        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -220,7 +219,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     ]
     const clean = proofOf(
       proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(),
+        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: HOP_LEASE,
       }),
     )
@@ -232,7 +231,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     assert.deepEqual(
       proofOf(
         proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
-          inScopeOrigins: new Set(),
+          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: HOP_LEASE,
         }),
       ),
@@ -243,7 +242,7 @@ describe('origin-quiesce window: in-flight foreign mutation (live egress)', () =
     assert.deepEqual(
       proofOf(
         proveOriginQuiesceWindow(recorded(factLog), round, judgedQuiesceSpan(round), {
-          inScopeOrigins: new Set(),
+          inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
           leaseWindowOf: HOP_LEASE,
         }),
       ),
@@ -279,7 +278,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(),
+        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )
@@ -296,7 +295,7 @@ describe('origin-quiesce window: unrecorded dispatches (unit)', () => {
     hop(log, 'a2', 'GET', '/api/items/it-1')
     const proof = proofOf(
       proveOriginQuiesceWindow(recorded(log), round, judgedQuiesceSpan(round), {
-        inScopeOrigins: new Set(),
+        inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
         leaseWindowOf: () => ({ kind: 'hop_lease' }),
       }),
     )

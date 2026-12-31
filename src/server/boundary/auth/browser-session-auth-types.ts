@@ -95,6 +95,8 @@ export interface RefreshBrowserSessionOptions {
   containment: AuthContainment
   /** Timer source of the settle's quiet window. */
   timers: SignInTimers
+  /** The mark of this sign-in on the scans it may disturb, naming who asked for it (`sign-in-marks.ts`). */
+  beginWrites: (origins: Iterable<string>) => () => void
   storageState: PlaywrightStorageState
   /** Allowlisted origins for scoping extracted cookies/headers/storage (defaults to [targetOrigin]). */
   originAllowlist?: readonly string[]

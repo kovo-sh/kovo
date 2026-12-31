@@ -54,6 +54,7 @@ import {
   type DispatchUniverses,
   includesUniverse,
   originDispatchLedgerOf,
+  type UnrecordedDispatch,
 } from './prove-origin-dispatch-ledger.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { factHostPersonaOf } from './prove-host-persona-attribution.ts'
@@ -573,7 +574,8 @@ const isSeq = (n: number): boolean => Number.isSafeInteger(n) && n >= 0
  * `startSeq + 1`), the one mint {@link proveOriginQuiesceWindow} delegates to. Over the anchor origin's plane domain,
  * a mutating hop landed before `startSeq` advances `epochStart`; a round hop in the span is the round's own; any other
  * mutating hop landed at or after `startSeq` and dispatched before `endSeq` (or unrecorded and overlapping the span)
- * is a foreign mutation in the window. A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
+ * is a foreign mutation in the window, except a finished sign-in that `scope` credits to the round
+ * ({@link RoundSignInCredit}). A malformed span (`startSeq > endSeq`, a non-integer) or a cursor hold yielded
  * inside the span is `unquiesced`; an abandoned-span overflow or an uncertain lease epoch mints `uncertainEpoch`.
  */
 export function proveOriginQuiesceBySeqSpan(
@@ -610,8 +612,11 @@ export function proveOriginQuiesceBySeqSpan(
     else if (own.has(f.exchangeId)) ownMutatingExchanges += f.seq <= endSeq ? 1 : 0
     else if (dispatches.dispatchedAfterSeq(f) < endSeq) foreignMutationsInWindow += 1
   }
-  for (const d of unrecorded.spans)
-    if (!isReplaySafeReadMethod(d.method) && inDomain(d.origin)) foreignMutationsInWindow += 1
+  for (const d of unrecorded.spans) {
+    if (isReplaySafeReadMethod(d.method) || !inDomain(d.origin)) continue
+    if (isCreditedSignIn(d, scope)) ownMutatingExchanges += 1
+    else foreignMutationsInWindow += 1
+  }
   return {
     kind: 'run_window',
     proof: {
@@ -645,10 +650,33 @@ export type RoundLeaseWindowOf = (
   universes: DispatchUniverses,
 ) => RoundLeaseWindow
 
-/** What the window mint reads of the round: the approved (in-scope) origins and its leases over a plane domain. */
+/**
+ * Whether a sign-in that the round's own script asked for counts as the round's own write in the window. `own`: yes, of
+ * the round `session`. `none`: the proof concludes from the round's transcript that nothing else wrote, and no transcript
+ * holds what a sign-in did to the app, so the round's own counts as foreign too.
+ */
+export type RoundSignInCredit =
+  | { readonly kind: 'own'; readonly session: string }
+  | { readonly kind: 'none' }
+
+export const NO_SIGN_IN_CREDIT: RoundSignInCredit = Object.freeze({ kind: 'none' })
+
+/** What the window mint reads of the round: the approved (in-scope) origins, its leases over a plane domain, its sign-ins. */
 export interface RoundQuiesceScope {
   readonly inScopeOrigins: ReadonlySet<string>
   readonly leaseWindowOf: RoundLeaseWindowOf
+  readonly signInCredit: RoundSignInCredit
+}
+
+/** One still under way is credited to nobody: like an unanswered request, it may write after the readback. */
+function isCreditedSignIn(d: UnrecordedDispatch, { signInCredit }: RoundQuiesceScope): boolean {
+  if (d.sentBy.kind !== 'sign_in' || d.settledAfterSeq === null) return false
+  const { owner } = d.sentBy
+  return (
+    signInCredit.kind === 'own' &&
+    owner.kind === 'round' &&
+    owner.session === signInCredit.session
+  )
 }
 
 function leaseEpochUncertain(w: RoundLeaseWindow): boolean {
@@ -672,6 +700,7 @@ const HOP_LEASE_WINDOW: RoundLeaseWindow = Object.freeze({ kind: 'hop_lease' })
 export function roundQuiesceScopeOf(
   core: Pick<ProveHostCore, 'originQuiesce' | 'roundLeases' | 'onCounter' | 'allowedOrigins'>,
   session: string,
+  credit: RoundSignInCredit['kind'],
 ): RoundQuiesceScope {
   const leaseWindowOf: RoundLeaseWindowOf = (domainOrigins, universes) => {
     const port = core.originQuiesce
@@ -697,7 +726,8 @@ export function roundQuiesceScopeOf(
       return { kind: 'round_lease', uncertainEpoch: true, heldTokens: tokens }
     }
   }
-  return { inScopeOrigins: core.allowedOrigins, leaseWindowOf }
+  const signInCredit = credit === 'own' ? { kind: credit, session } : NO_SIGN_IN_CREDIT
+  return { inScopeOrigins: core.allowedOrigins, leaseWindowOf, signInCredit }
 }
 
 /** The kernel's own window-soundness verdict on a minted proof (`null` = holds); a single-worker transcript has none. */

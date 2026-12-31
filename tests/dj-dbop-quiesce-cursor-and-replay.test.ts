@@ -25,8 +25,7 @@ import {
   roundQuiesceScopeOf,
   type ProveQuiesceSeqSpan,
   type ProveQuiesceWindow,
-  type RoundQuiesceScope,
-} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type RoundQuiesceScope, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import {
   dbRowQuiesceRacesOf,
   openSettlementTap,
@@ -37,7 +36,7 @@ import {
 const ORIGIN = 'http://127.0.0.1:4100'
 const SESSION = 'round-1'
 const HOP_SCOPE: RoundQuiesceScope = {
-  inScopeOrigins: new Set(),
+  inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
   leaseWindowOf: () => ({ kind: 'hop_lease' }),
 }
 
@@ -183,7 +182,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
     const startSeq = cursorOf(log) + 1
     const end = hop(log, 'probe', 'GET', '/api/notes/7')
     const scope: RoundQuiesceScope = {
-      inScopeOrigins: new Set(),
+      inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT,
       leaseWindowOf: () => ({ kind: 'round_lease', uncertainEpoch: true, heldTokens: ['tok-1'] }),
     }
     const proof = proofOf(
@@ -207,7 +206,7 @@ describe('DBOP M2: inclusive seq-span quiescence cursor', () => {
       onCounter: (c: string) => counters.push(c),
       allowedOrigins: new Set<string>(),
     } as unknown as Parameters<typeof roundQuiesceScopeOf>[0]
-    const scope = roundQuiesceScopeOf(core, SESSION)
+    const scope = roundQuiesceScopeOf(core, SESSION, 'none')
     const startSeq = cursorOf(log) + 1
     const end = hop(log, 'probe', 'GET', '/api/notes/7')
     const held = proofOf(

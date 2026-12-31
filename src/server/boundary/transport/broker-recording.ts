@@ -233,6 +233,7 @@ export abstract class BrokerRecordingBase {
    * C92 `persona_login`: one fresh upstream login of `personaHandle` for the isolated session a hop of `assignmentId`
    * carrying broker handle `session` to `origin` resolves (`resolveIsolatedSessionKey`), so those hops ride exactly it.
    * On a `forkDial` it signs in to that fork, under the fork's own session key and table: never a live login.
+   * `round` is the session of the proof round whose script asked for it.
    */
   mintRoundPersonaLogin(input: {
     runId: string
@@ -241,13 +242,15 @@ export abstract class BrokerRecordingBase {
     assignmentId: string
     origin: string
     forkDial: RuntimeForkDial | null
+    round: string
   }): Promise<RoundPersonaLoginOutcome> {
     const { personaHandle, session, assignmentId, origin, forkDial } = input
     const ownKey = resolveIsolatedSessionKey({ session, assignmentId }, { personaHandle })
     if (ownKey === null) return Promise.resolve({ kind: 'unisolatable' })
     const runId = this.resolveScopeRunKey({ runId: input.runId })
     const mint = this.mintIsolatedSessionHandler
-    const key = { runId, personaHandle, origin }
+    const askedBy = { kind: 'round', runId: input.runId, session: input.round } as const
+    const key = { runId, personaHandle, origin, askedBy }
     if (forkDial === null)
       return mintRoundPersonaLogin(this.isolatedSessions, mint, CANONICAL_LOGIN, {
         ...key,

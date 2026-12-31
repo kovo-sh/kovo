@@ -51,7 +51,7 @@ import { CredentialTransport } from './credential-transport.ts'
 import type { SignInFactorRun } from './factor-custody.ts'
 import { runSignInPair } from './sign-in-pair.ts'
 import { serverSignInTurns, type SignInTurns } from './sign-in-turns.ts'
-import { serverSignInMarks } from './sign-in-marks.ts'
+import { ASKED_BY_HOST, serverSignInMarks, type SignInAsker } from './sign-in-marks.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 import type { SignInTimers } from './sign-in-page-activity.ts'
 import { browserSessionLoginStrategy, launchDefaultChromium } from './persona-auth-browser.ts'
@@ -224,6 +224,32 @@ function sayWhenUnlisted(storage: Store, runId: string, handle: string): void {
 /** Arguments of an extracted login strategy after its injected `PersonaAuthStrategyDeps`. */
 type StrategyArgs<F> = F extends (deps: PersonaAuthStrategyDeps, ...args: infer A) => unknown ? A : never
 
+interface SignInOptions {
+  persist?: boolean
+  afterSignIn?: AfterSignIn
+  requestLog?: LoginRequestLog
+  /** Unless told, the sign-in is outside a scan. */
+  changeTurns?: ChangeTurns
+}
+
+type SignInArgs = [
+  storage: Store,
+  projectId: string,
+  personaId: string,
+  signal?: AbortSignal,
+  runId?: string,
+  options?: SignInOptions,
+]
+
+interface IsolatedMintOptions {
+  storage?: Store
+  projectId?: string
+  personaId?: string
+  origin?: string
+  signal?: AbortSignal
+  universe: LoginUniverse
+}
+
 export class PersonaAuthManager {
   private readonly options: PersonaAuthManagerOptions
   private readonly runTimers = new Map<string, NodeJS.Timeout[]>()
@@ -235,7 +261,8 @@ export class PersonaAuthManager {
   private readonly custody: CustodyVault
   private readonly refresherHost: PersonaRunRefresherHost
   protected readonly transport: CredentialTransport
-  protected readonly strategyDeps: PersonaAuthStrategyDeps
+  /** What every sign-in shares ({@link strategyDepsFor}). */
+  readonly #sharedDeps: Omit<PersonaAuthStrategyDeps, 'beginWrites' | 'credentialFetch'>
 
   constructor(options: PersonaAuthManagerOptions = {}) {
     this.options = options
@@ -254,9 +281,7 @@ export class PersonaAuthManager {
       timeoutMs,
     })
     this.transport = transport
-    const beginWrites = (origins: Iterable<string>) => serverSignInMarks().begin(origins, this.universe())
-    this.strategyDeps = Object.freeze<PersonaAuthStrategyDeps>({
-      beginWrites,
+    this.#sharedDeps = Object.freeze({
       killSwitch: this.killSwitch,
       timeoutMs,
       signInTimers: { schedule: (...args) => this.signInTimers().schedule(...args) },
@@ -265,15 +290,6 @@ export class PersonaAuthManager {
       launchBrowserSession: options.launchBrowserSession,
       mfaAbortMessage,
       assertCredentialTarget: (...args) => transport.assertCredentialTarget(...args),
-      credentialFetch: async (url, init, target, _purpose, ...rest) => {
-        const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
-        const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
-        try {
-          return await transport.credentialFetch(url, init, target, ...rest)
-        } finally {
-          endWrites()
-        }
-      },
       finishSession,
       browserHostSafety: (...args) => transport.browserHostSafety(...args),
       createFormLoopbackProxy: params => transport.createFormLoopbackProxy(params),
@@ -288,6 +304,25 @@ export class PersonaAuthManager {
       registerSession: (...args) => this.registerSession(...args),
       stopRunRefreshers: (runId, scope) => this.stopRunRefreshers(runId, scope),
       changeTurnsOf: (runId, requestAsks) => this.changeTurnsOf(runId, requestAsks),
+    })
+  }
+
+  /** The strategy's primitives for one sign-in: every mark it leaves on a scan's list says who asked for it. */
+  protected strategyDepsFor(askedBy: SignInAsker): PersonaAuthStrategyDeps {
+    const beginWrites = (origins: Iterable<string>) =>
+      serverSignInMarks().begin(origins, this.universe(), askedBy)
+    return Object.freeze<PersonaAuthStrategyDeps>({
+      ...this.#sharedDeps,
+      beginWrites,
+      credentialFetch: async (url, init, target, _purpose, ...rest) => {
+        const mayWrite = !isReplaySafeReadMethod(init.method ?? 'GET')
+        const endWrites = beginWrites(mayWrite ? [target.url.origin] : [])
+        try {
+          return await this.transport.credentialFetch(url, init, target, ...rest)
+        } finally {
+          endWrites()
+        }
+      },
     })
   }
 
@@ -312,7 +347,7 @@ export class PersonaAuthManager {
   }
 
   /** The manager whose egress reaches `universe`: this one for the live target, a fork-confined one for a fork. */
-  protected loginHostIn(universe: LoginUniverse): Pick<PersonaAuthManager, 'authenticatePersona'> {
+  protected loginHostIn(universe: LoginUniverse): PersonaAuthManager {
     switch (universe.kind) {
       case 'canonical':
         return this
@@ -335,24 +370,25 @@ export class PersonaAuthManager {
     return custodyTelemetrySnapshot()
   }
 
-  async authenticatePersona(
+  /** One sign-in that the host starts on its own: no round asked for it, also when it names a run. */
+  async authenticatePersona(...args: SignInArgs): Promise<AuthenticateResult> {
+    return await this.signIn(ASKED_BY_HOST, ...args)
+  }
+
+  private async signIn(
+    askedBy: SignInAsker,
     storage: Store,
     projectId: string,
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: {
-      persist?: boolean
-      afterSignIn?: AfterSignIn
-      requestLog?: LoginRequestLog
-      /** Unless told, the sign-in is outside a scan. */
-      changeTurns?: ChangeTurns
-    },
+    options?: SignInOptions,
   ): Promise<AuthenticateResult> {
     const persist = options?.persist !== false
     const afterSignIn = options?.afterSignIn ?? CLOSE_AFTER_SIGN_IN
     const changeTurns = options?.changeTurns ?? OUTSIDE_SCAN
-    const deps = options?.requestLog?.observing(this.strategyDeps) ?? this.strategyDeps
+    const ownDeps = this.strategyDepsFor(askedBy)
+    const deps = options?.requestLog?.observing(ownDeps) ?? ownDeps
     const project = storage.project(projectId)
     const tenantId = project.tenantId ?? null
     this.killSwitch.assertAllowed(tenantId)
@@ -503,6 +539,16 @@ export class PersonaAuthManager {
     return { kind: 'skipped', reason: 'no_handler' }
   }
 
+  /** {@link mintIsolatedPersonaSession} for the proof round whose script asked for it (`user.loginAs`). */
+  async mintRoundPersonaSession(
+    askedBy: SignInAsker & { readonly kind: 'round' },
+    personaHandle: string,
+    runId: string | undefined,
+    options: IsolatedMintOptions,
+  ): Promise<IsolatedMintResult> {
+    return await this.mintIsolated(askedBy, personaHandle, runId, options)
+  }
+
   /**
    * Mint a fresh, isolated persona session without persisting or rotating `sessionPool`: `unisolatable` for a static
    * or imported credential, `fault` when the store or config names no login to run. THROWS when the login itself aborts or yields no
@@ -511,14 +557,16 @@ export class PersonaAuthManager {
   async mintIsolatedPersonaSession(
     personaHandle: string,
     runId: string | undefined,
-    options: {
-      storage?: Store
-      projectId?: string
-      personaId?: string
-      origin?: string
-      signal?: AbortSignal
-      universe: LoginUniverse
-    },
+    options: IsolatedMintOptions,
+  ): Promise<IsolatedMintResult> {
+    return await this.mintIsolated(ASKED_BY_HOST, personaHandle, runId, options)
+  }
+
+  private async mintIsolated(
+    askedBy: SignInAsker,
+    personaHandle: string,
+    runId: string | undefined,
+    options: IsolatedMintOptions,
   ): Promise<IsolatedMintResult> {
     const runKey = normalizePoolRunId(runId)
     const entry = runKey ? this.runControllers.get(runKey) : undefined
@@ -534,7 +582,8 @@ export class PersonaAuthManager {
     // A scripted login that fails is `mint_failed` (throws), never `unisolatable` (rides shared).
     if (effectiveSignal?.aborted)
       throw new Error(`Isolated login of persona "${personaHandle}" aborted before it ran.`)
-    const authRes = await this.loginHostIn(options.universe).authenticatePersona(
+    const authRes = await this.loginHostIn(options.universe).signIn(
+      askedBy,
       target.storage,
       target.projectId,
       target.personaId,

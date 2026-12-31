@@ -38,8 +38,7 @@ import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-
 import {
   judgedQuiesceSpan,
   proveOriginQuiesceWindow,
-  type ProveQuiesceWindow,
-} from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
+  type ProveQuiesceWindow, NO_SIGN_IN_CREDIT } from '../src/server/verify/coding-prove/prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 import { recordedWsHeaders } from './helpers/recorded-ws-headers.ts'
@@ -203,7 +202,7 @@ function windowOf(
     { kind: 'recorded', factLog: log, recordedIds: new Set() },
     round,
     judgedQuiesceSpan(round),
-    { inScopeOrigins: new Set(), leaseWindowOf: () => ({ kind: 'hop_lease' }) },
+    { inScopeOrigins: new Set(), signInCredit: NO_SIGN_IN_CREDIT, leaseWindowOf: () => ({ kind: 'hop_lease' }) },
   )
 }
 

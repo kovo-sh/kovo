@@ -33,8 +33,6 @@ import {
 import { isCredentialAddressAdmitted, isLabCredentialOrigin } from './auth-origin-policy.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
-import { egressUniverseOf } from '../../core/ids/exchange-universe.ts'
-import { serverSignInMarks } from './sign-in-marks.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
 import { createOrderedRefreshTeardown, throwIfRefreshAborted } from './refresh-abort.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
@@ -255,6 +253,7 @@ export function browserSessionPorts(p: {
     | undefined
   readonly resolveHost: ResolveHost | undefined
   readonly timeoutMs: number | undefined
+  readonly beginWrites: AuthBrowserPorts['beginWrites']
 }): AuthBrowserPorts & { readonly resolveHost: ResolveHost } {
   const { cell } = p
   const resolveHost = p.resolveHost ?? defaultResolveHost
@@ -265,8 +264,7 @@ export function browserSessionPorts(p: {
   return {
     resolveHost,
     listening: LISTENS_NOWHERE,
-    // No lab fork confines this browser: it reaches the live target.
-    beginWrites: origins => serverSignInMarks().begin(origins, egressUniverseOf(null)),
+    beginWrites: p.beginWrites,
     openProxy: pins =>
       createAuthLoopbackProxy(cell, {
         ...p.containment,

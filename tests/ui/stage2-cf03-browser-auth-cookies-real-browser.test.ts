@@ -6,6 +6,7 @@
  * The browser-free attestation rules are in `tests/stage2-cf03-browser-auth-cookies.test.ts`.
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
+import { ASKED_BY_HOST } from '../../src/server/boundary/auth/sign-in-marks.ts'
 import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
 import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
@@ -86,7 +87,7 @@ after(async () => {
 
 class LabManager extends PersonaAuthManager {
   deps() {
-    return this.strategyDeps
+    return this.strategyDepsFor(ASKED_BY_HOST)
   }
 }
 

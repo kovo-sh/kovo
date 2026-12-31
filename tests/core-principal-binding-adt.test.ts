@@ -5,6 +5,7 @@
  * parity (round jars and the baseline never mint an isolated upstream login; a minted isolated session that reuses
  * another persona's credential fails closed).
  */
+import { ASKED_BY_HOST } from '../src/server/boundary/auth/sign-in-marks.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { describe, it } from 'node:test'
@@ -165,12 +166,12 @@ describe('IsolatedSessionCache principal binding', () => {
       mintedLogin({ headers: { Authorization: 'Bearer shared_iso_token_123' } })
     const alice = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'alice', origin },
-      loginIn(mint, CANONICAL_LOGIN),
+      loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST),
     )
     assert.equal(alice.kind, 'session')
     const bob = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'bob', origin },
-      loginIn(mint, CANONICAL_LOGIN),
+      loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST),
     )
     assert.equal(bob.kind, 'mint_failed')
     assert.ok(bob.kind === 'mint_failed')
@@ -178,7 +179,7 @@ describe('IsolatedSessionCache principal binding', () => {
     assert.equal(cache.countForRun('r'), 1)
     const again = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:b', personaHandle: 'alice', origin },
-      loginIn(mint, CANONICAL_LOGIN),
+      loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST),
     )
     assert.equal(again.kind, 'session')
   })
@@ -189,7 +190,7 @@ describe('IsolatedSessionCache principal binding', () => {
       mintedLogin({ headers: { Authorization: 'Bearer anon_iso_token_456' } })
     const out = await cache.getOrMint(
       { runId: 'r', sessionKey: 'control:a', personaHandle: 'anonymous', origin },
-      loginIn(mint, CANONICAL_LOGIN),
+      loginIn(mint, CANONICAL_LOGIN, ASKED_BY_HOST),
     )
     assert.ok(out.kind === 'mint_failed')
     assert.match(out.error, /^PrincipalBindingError: .*no authenticated principal/)

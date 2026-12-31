@@ -415,8 +415,8 @@ export const ORIGIN_QUIESCE_WAIT_MAX_MS = ORIGIN_QUIESCE_HOLD_MAX_MS
 /** Bounded per-worker barrier telemetry map; workers past it fold into one overflow bucket (truncation counted). */
 export const WORKER_TELEMETRY_MAX_BUCKETS = 256 // kovo-cap: physical: per-run worker telemetry map OOM bound
 /**
- * c111 W0-A: abandoned (admitted, never recorded) dispatches one run's `OriginDispatchLedger` retains. Past it the
- * oldest span is evicted into a conservative overflow span and every quiesce window that span may overlap reports
+ * c111 W0-A: abandoned (admitted, never recorded) dispatches one run's `OriginDispatchLedger` retains of each kind
+ * (requests, and sign-ins of the host, which are never recorded). Past it the oldest span of that kind is evicted into a conservative overflow span and every quiesce window that span may overlap reports
  * `abandonedOverflowed` (fail closed: `unquiesced`), never a silently dropped in-flight mutation.
  */
 export const ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES = 1024 // kovo-cap: physical: per-run abandoned-dispatch ledger OOM bound

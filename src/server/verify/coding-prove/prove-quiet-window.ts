@@ -309,7 +309,8 @@ export function roundQuiesceWindowOf(
     core.evidence,
     state.exchanges,
     { judged, verdictControls },
-    roundQuiesceScopeOf(core, state.session),
+    // Only a read asks nothing of the round's transcript about what else changed the app.
+    roundQuiesceScopeOf(core, state.session, mode === 'read' ? 'own' : 'none'),
   )
   const reject = quiesceWindowReject(quiesce, mode)
   const race = family === 'rbac' ? 'host_window' : 'kernel_input'

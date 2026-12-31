@@ -158,6 +158,7 @@ describe('R3-08 entry guard: browser-session-refresher', () => {
         () => refreshBrowserSession({
           target,
           timers: liveHostRuntime,
+          beginWrites: () => () => undefined,
           storageState: { cookies: [], origins: [] },
           launchBrowser: makeStubBrowser(capture),
         } as unknown as RefreshBrowserSessionOptions),

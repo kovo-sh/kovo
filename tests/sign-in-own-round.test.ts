@@ -15,8 +15,11 @@ import { after, before, describe, test, type TestContext } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { composeExecutionServices } from '../src/server/app/compose/compose-app.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { ASKED_BY_HOST, serverSignInMarks } from '../src/server/boundary/auth/sign-in-marks.ts'
 import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
+import type { PersonaLoginConfig } from '../'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
 import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
@@ -64,15 +67,15 @@ interface AppHabits {
   readonly signInDropsNote?: boolean
 }
 
-/** An app whose sessions hold the role their account had when they began. A login can be held back until the test lets it go. */
+/**
+ * An app that bakes the role into the session a login begins. The stored sessions of the accounts are long-lived tokens,
+ * whose role it looks up: the kernel wants the control account served without a sign-in of its own (`chainError`). A login
+ * can be held back until the test lets it go.
+ */
 async function teamApp(t: TestContext, habits: AppHabits) {
   const roles: Record<Account, string> = { ...ROLES }
-  const sessions = new Map<string, { readonly who: Account; readonly role: string }>()
-  const start = (who: Account, token: string): string => {
-    sessions.set(token, { who, role: roles[who] })
-    return token
-  }
-  for (const who of ACCOUNTS) start(who, `${who}-session-4f8e2a91c7`)
+  const sessions = new Map<string, { readonly who: Account; readonly baked: string | null }>()
+  for (const who of ACCOUNTS) sessions.set(`${who}-session-4f8e2a91c7`, { who, baked: null })
   const account = { name: 'first-name', plan: 'free' }
   const notes: { readonly id: string; readonly title: string }[] = []
   const held: (() => void)[] = []
@@ -84,7 +87,9 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     if (!isAccount(who) || body['password'] !== PASSWORD) return [401, { error: 'bad credentials' }]
     logins += 1
     if (habits.signInDropsNote) notes.pop()
-    return [200, { access_token: start(who, `${who}-login-${randomUUID()}`) }]
+    const token = `${who}-login-${randomUUID()}`
+    sessions.set(token, { who, baked: roles[who] })
+    return [200, { access_token: token }]
   }
 
   const route = (at: string, token: string, body: Json): Answer => {
@@ -92,7 +97,8 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     if (at === 'POST /api/login') return signIn(body)
     const session = sessions.get(token)
     if (session === undefined) return [401, { error: 'unauthenticated' }]
-    const { who, role } = session
+    const { who } = session
+    const role = session.baked ?? roles[who]
     const me = () => ({ id: `usr_${who}`, role: roles[who] })
     if (at === 'GET /api/me') return [200, me()]
     if (at === 'PATCH /api/me') {
@@ -106,7 +112,7 @@ async function teamApp(t: TestContext, habits: AppHabits) {
       roles[member] = String(body['role'])
       // Whoever loses a role loses the sessions that hold it.
       for (const [key, s] of sessions)
-        if (s.who === member && s.role !== roles[member]) sessions.delete(key)
+        if (s.who === member && s.baked !== null && s.baked !== roles[member]) sessions.delete(key)
       return [200, { id: `usr_${member}`, role: roles[member] }]
     }
     if (at === 'GET /api/account') return [200, account]
@@ -185,9 +191,9 @@ class LoginsOf extends PersonaAuthManager {
   }
 
   override mintRoundPersonaSession(
-    ...[askedBy, handle, options]: Parameters<PersonaAuthManager['mintRoundPersonaSession']>
+    ...[askedBy, handle, runId, options]: Parameters<PersonaAuthManager['mintRoundPersonaSession']>
   ) {
-    return super.mintRoundPersonaSession(askedBy, handle, { ...options, ...this.ids.get(handle) })
+    return super.mintRoundPersonaSession(askedBy, handle, runId, { ...options, ...this.ids.get(handle) })
   }
 }
 
@@ -207,17 +213,21 @@ async function scanOf(t: TestContext, { origin }: TeamApp) {
   t.after(() => rt.dispose())
   const { projectId, id: runId } = rt.cell.run
   const personaAuth = new LoginsOf()
+  const vault = rt.cell.seam.swarmRuntime?.personas
   for (const who of ACCOUNTS) {
+    const loginConfig: PersonaLoginConfig = {
+      ...{ adapter: 'json', email: `${who}@lab.test`, loginUrl: `${origin}/api/login` },
+      ...{ tokenJsonPath: 'access_token', verifyPath: '/api/me' },
+    }
     const { id: personaId } = createProjectPersona(host.storage, {
       ...{ requestId: randomUUID(), projectId, handle: `${who}_login`, roleLabel: ROLES[who] },
       ...{ originAllowlist: [origin], authKind: 'login', canaryMarkers: [], tenantRef: 'org-a' },
-      loginConfig: {
-        ...{ adapter: 'json', email: `${who}@lab.test`, loginUrl: `${origin}/api/login` },
-        tokenJsonPath: 'access_token',
-      },
+      loginConfig,
       secret: PASSWORD,
     })
     personaAuth.ids.set(who, { projectId, personaId })
+    // The host reads `verifyPath` once as nobody and once with a new session, as for every account that signs in.
+    Object.assign(vault?.get(who) ?? assert.fail(`the scan knows ${who}`), { loginConfig })
   }
   const broker = rt.cell.seam.v9ProveRoundBroker?.broker
   assert.ok(broker instanceof RequestBroker)
@@ -413,10 +423,12 @@ describe('a schema that is read first after a sign-in has ended', () => {
   test('more sign-ins than the list keeps of one kind: a later proof is still confirmed', async t => {
     const app = await teamApp(t, { overbinds: true })
     const { rt, ledger, signsIn } = await scanOf(t, app)
-    const many = ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES + 8
-    for (let done = 0; done < many; done += 32)
-      await Promise.all(Array.from({ length: Math.min(32, many - done) }, () => signsIn('no run')))
-    assert.equal(app.logins(), many)
+    await signsIn('no run')
+    assert.equal(ledger.unrecorded().length, 1)
+    // What one sign-in leaves on the list, as often as a long run has it.
+    for (let n = 0; n < ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES + 8; n++)
+      serverSignInMarks().begin([app.origin], egressUniverseOf(null), ASKED_BY_HOST)()
+    await signsIn('the run')
     assert.equal(ledger.unrecorded().length, ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES)
     for (const outcome of [await writesRestrictedField(rt), await raisesOwnRole(rt)])
       assert.equal(outcome.confirmed, true, told(outcome))
