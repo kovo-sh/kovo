@@ -16,6 +16,7 @@ import { sanitizedOriginPath } from './session-liveness-refusal.ts'
 import type { SignInBrowser } from './sign-in-browser.ts'
 import { pressControl } from './sign-in-cover.ts'
 import { seeing } from './sign-in-fields.ts'
+import type { PageJudge } from './sign-in-on-page.ts'
 import { broughtSession, type Held } from './sign-in-holdings.ts'
 import { linkTokens } from './sign-in-mail.ts'
 import { navigationStatus } from './sign-in-observation.ts'
@@ -39,6 +40,8 @@ export interface MailedLink {
   readonly onAnswered: (status: number | null) => void
   /** A text of the page as Kovo may show it. */
   readonly shown: (text: string) => string
+  /** Lets the page that is open by then have the press. */
+  readonly takes: PageJudge
   /** What is left when Kovo cannot sign in (`signInByHand`). */
   readonly byHand: string
 }
@@ -241,7 +244,7 @@ export async function openMailedLink(
   console.info(JSON.stringify({ type: 'auth.mailed_link.button', control: shown(button.words) }))
   const control = page.locator(`${CONTROLS} >> nth=${button.at}`)
   await link.step({ kind: 'mailed_link_button', tokens }, submitting =>
-    pressControl(page, control, { could: 'submit', shown }, submitting),
+    pressControl(page, control, { could: 'submit', shown, takes: link.takes }, submitting),
   )
   await link.settled()
   const left = await onItsPage()

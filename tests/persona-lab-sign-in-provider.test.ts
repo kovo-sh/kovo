@@ -528,6 +528,7 @@ function clerkSignInBrowser(
       if (value !== '') filled.push({ selector, value })
     },
     evaluateAll: inFormField.evaluateAll,
+    elementHandle: inFormField.elementHandle,
     pressSequentially: async (value: string) => {
       filled.push({ selector, value })
     },

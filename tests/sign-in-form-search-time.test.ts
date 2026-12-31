@@ -4,6 +4,7 @@
  * when the scripted browser does something, so the order of events is the same on every machine.
  */
 import assert from 'node:assert/strict'
+import { elementOf } from './helpers/auth-browser-driver-fake.ts'
 import { test, type TestContext } from 'node:test'
 import type {
   AuthBrowserLocator,
@@ -79,15 +80,18 @@ function searchOn(t: TestContext, { limitMs = LIMIT_MS, openMs, showsForm, windo
         waitFor: async () => (isButtons ? undefined : await form.promise),
         // Nothing lies over a control: the page finds no other element there.
         evaluateAll: async fn => fn((nth === undefined ? elements : over) as unknown as Element[]),
-        click: async ({ timeout = limitMs } = {}) => {
-          await pass(Math.min(timeout, CLICK_MS))
-          if (timeout < CLICK_MS) throw new Error('the click did not land in time')
-          const name = controls[Number(nth)] ?? assert.fail(selector)
-          pressed.push(name)
-          if (name !== 'Sign in' || ++shown > showsForm) return
-          formShown = true
-          form.resolve()
-        },
+        elementHandle: async () =>
+          elementOf({
+            click: async ({ timeout }) => {
+              await pass(Math.min(timeout, CLICK_MS))
+              if (timeout < CLICK_MS) throw new Error('the click did not land in time')
+              const name = controls[Number(nth)] ?? assert.fail(selector)
+              pressed.push(name)
+              if (name !== 'Sign in' || ++shown > showsForm) return
+              formShown = true
+              form.resolve()
+            },
+          }),
       }
       return self as AuthBrowserLocator
     }

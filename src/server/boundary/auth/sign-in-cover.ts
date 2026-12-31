@@ -8,6 +8,7 @@ import { SIGN_IN_STEP_BUDGET } from '../../core/budgets/run-safety-budgets-auth.
 import type { SignInStepHandle } from './form-login-write-guard.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import { seeing } from './sign-in-fields.ts'
+import { onPage, typeOnPage, type PageJudge } from './sign-in-on-page.ts'
 import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 
 const POLL_MS = 50
@@ -192,28 +193,33 @@ export async function actOn(
 export async function pressControl(
   page: AuthBrowserPage,
   control: AuthBrowserLocator,
-  on: { readonly could: 'open' | 'submit'; readonly shown: (text: string) => string },
+  on: {
+    readonly could: 'open' | 'submit'
+    readonly shown: (text: string) => string
+    readonly takes: PageJudge
+  },
   { press }: Pick<SignInStepHandle, 'press'>,
 ): Promise<void> {
   await actOn(page, control, { ...on, form: 'none' }, async () => {
     await control.hover?.({ timeout: 5_000 })
   })
-  press()
-  await control.click({ timeout: 5_000 })
-}
-
-/** Runs in the page: whether the first element is empty and the focus is elsewhere. */
-function leftEmpty([field]: Element[]): boolean {
-  if ((field as HTMLInputElement | undefined)?.value !== '') return false
-  return (field?.getRootNode() as Document | ShadowRoot).activeElement !== field
+  await onPage(page, control, on.takes, async (element, leftMs) => {
+    press()
+    await element.click({ timeout: leftMs() })
+  })
 }
 
 /**
- * Fill `field` with `value`. A modal window over it keeps the focus and so takes the text, and the browser reports no error:
+ * Fill `field` with `value`, on a page that `takes` lets have it. A modal window over it keeps the focus and so takes the text, and the browser reports no error:
  * here that is one.
  */
-export async function fillField(field: AuthBrowserLocator, value: string): Promise<void> {
-  await field.fill(value, { timeout: 5_000 })
-  if ((await field.evaluateAll(leftEmpty)) && (await coverOf(field)) !== null)
+export async function fillField(
+  page: AuthBrowserPage,
+  field: AuthBrowserLocator,
+  value: string,
+  takes: PageJudge,
+): Promise<void> {
+  const went = await typeOnPage(page, field, value, takes)
+  if (went === 'stayed_empty' && (await coverOf(field)) !== null)
     throw new Error('The field stayed empty: a window over it kept the focus.')
 }

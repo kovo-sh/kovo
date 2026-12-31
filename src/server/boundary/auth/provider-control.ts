@@ -18,6 +18,7 @@ import { LOGIN_AFFORDANCES } from './login-affordances.ts'
 import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
+import { onPage } from './sign-in-on-page.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
 
 /** A control followed to a provider has done all it does once the page asked for nothing more for this long. */
@@ -47,7 +48,13 @@ export interface ProviderSearch<Tab extends SignInTab = SignInTab> {
 
 type ProviderControl<Tab extends SignInTab> =
   | { readonly kind: 'followed'; readonly origin: string; readonly tab: Tab }
-  | { readonly kind: 'none'; readonly followed: number; readonly tab: Tab }
+  | {
+      readonly kind: 'none'
+      readonly followed: number
+      readonly tab: Tab
+      /** Nothing was followed on its page, so it may still lead on by itself. */
+      readonly isUntouched: boolean
+    }
 
 const PASSWORD_FORM = `form:has(${LOGIN_AFFORDANCES.password})`
 const OWN_SUBMIT = ['button[type="submit"]', 'input[type="submit"]', 'input[type="image"]']
@@ -179,7 +186,8 @@ interface FollowLimits {
 
 /**
  * Click one control of `tab`'s page, outside every sign-in step: what the page sends then is judged as its own, and
- * commits nothing. Waits until `reached`, or until the page has done all it does.
+ * commits nothing. Waits until `reached`, or until the page has done all it does. When the page has led on to a provider by itself
+ * meanwhile, nothing is clicked: the control would be one of the provider's page.
  */
 export async function followControl(
   tab: SignInTab,
@@ -194,21 +202,31 @@ export async function followControl(
   const watch = watchPage(page, signIn)
   activity.begin(null)
   let clicked = true
-  await page
-    .locator(control)
-    .click({ timeout: clickMs })
-    .catch((error: unknown) => {
-      clicked = false
-      const reason = error instanceof Error ? error.name : typeof error
-      console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', control, reason }))
-    })
+  let ledOn: string | null = null
+  const isOwn = (url: string): void => {
+    ledOn = signInProviderOrigin(signIn, url)
+    if (ledOn !== null) throw new Error('The page led on to a sign-in provider by itself.')
+  }
+  const click = onPage(
+    page,
+    page.locator(control),
+    isOwn,
+    (element, leftMs) => element.click({ timeout: leftMs() }),
+    clickMs,
+  )
+  await click.catch((error: unknown) => {
+    clicked = false
+    const reason = error instanceof Error ? error.name : typeof error
+    console.info(JSON.stringify({ type: 'auth.provider_control.click_failed', control, reason }))
+  })
+  const provider = (): string | null => ledOn ?? watch.provider()
   const over = new AbortController()
   const silent = activity.quiet(over.signal, timeoutMs, quietMs).then(() => over.abort())
-  await until(page, () => reached(watch.provider()) || over.signal.aborted, timeoutMs)
+  await until(page, () => reached(provider()) || over.signal.aborted, timeoutMs)
   over.abort()
   await silent
   return {
-    provider: watch.provider(),
+    provider: provider(),
     /** The control took the click. */
     clicked,
     /** The sign-in did not go through this control: what was refused since cost it nothing. */
@@ -230,11 +248,14 @@ async function followProviderControl<Tab extends SignInTab>(
   const selectors = controlSelectors(loginUrl, signIn)
   let tab = first
   await settled(tab, selectors, timeoutMs)
+  const ledOn = () => signInProviderOrigin(signIn, tab.page.url())
   let followed = 0
   for (const selector of selectors) {
     for (let i = 0; ; i++) {
       assertLive()
       const { page } = tab
+      const origin = ledOn()
+      if (origin !== null) return { kind: 'followed', origin, tab }
       if (i >= (await page.locator(selector).count())) break
       followed++
       const limits = { clickMs: 5_000, quietMs: CONTROL_QUIET_MS, timeoutMs }
@@ -247,12 +268,12 @@ async function followProviderControl<Tab extends SignInTab>(
         await settled(tab, selectors, timeoutMs)
       })
       went.forgetRefusals()
-      if (stop) return { kind: 'none', followed, tab }
+      if (stop) return { kind: 'none', followed, tab, isUntouched: false }
       tab = await openSignInPage()
       await settled(tab, selectors, timeoutMs)
     }
   }
-  return { kind: 'none', followed, tab }
+  return { kind: 'none', followed, tab, isUntouched: true }
 }
 
 /**
@@ -279,6 +300,8 @@ export async function reachSignInProvider<Tab extends SignInTab>(
   if (!there(tab)) {
     const control = await followProviderControl(first, search)
     tab = control.tab
+    if (control.kind === 'none' && control.isUntouched)
+      await until(tab.page, () => there(tab), timeoutMs)
     if (control.kind === 'none' && !there(tab))
       throw new PersonaAuthError(
         'AUTH_FAILED',
