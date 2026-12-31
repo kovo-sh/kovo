@@ -503,13 +503,20 @@ function soleHandle(p: FactEvidenceProjection, arm: CustodyArm): string | null {
 }
 /**
  * The twin and the view rode one persona session, at least one of them on a cookie the server renewed: the same persona,
- * vault values and slots, and no other credential on either. The wire values moved, so `same` principal cannot bind them.
+ * vault values, slots, jar and cookie scopes (when both are renewed), and no other credential on either. The wire values
+ * moved, so `same` principal cannot bind them.
  */
 function sameRenewedSession(p: FactEvidenceProjection, twin: CustodyArm, probe: CustodyArm) {
   const [a, b] = [twin, probe].map(x =>
     soleHandle(p, x) === null ? null : sealedPersonaSession(x.fact.wireAuthCustody),
   )
-  return !!a && !!b && a.session === b.session && (a.renewedIn ?? b.renewedIn) !== null
+  return (
+    !!a &&
+    !!b &&
+    a.session === b.session &&
+    (a.renewedIn ?? b.renewedIn) !== null &&
+    (a.renewedIn === null || b.renewedIn === null || a.renewedIn === b.renewedIn)
+  )
 }
 /**
  * No plane names a principal: the broker attests zero credential atoms, no persona, no auth header and none withheld,
@@ -549,10 +556,16 @@ function storedViewerOf(
 
 /**
  * K1d: `arm` is the cited writer's own request, sealed strictly before the view. Both hops are broker-attested personas
- * and one persona (one handle, only that persona's atoms on the wire). An anonymous, unbound or jar-mixed hop, any
- * other persona (a privileged author, the viewer) and an unordered or later request never qualify. Nor does a request that
- * only may carry the nonce (`requestMayCarry`: an HTML reference, a CSS escape, an unreadable body): it must be proven.
+ * and one persona (one handle, only that persona's atoms on the wire, sharing no wire atom or vault lineage with the
+ * viewer). An anonymous, unbound or jar-mixed hop, any other persona (a privileged author, the viewer) and an unordered
+ * or later request never qualify. Nor does a request that only may carry the nonce (`requestMayCarry`: an HTML
+ * reference, a CSS escape, an unreadable body): it must be proven.
  */
+const sharesWireAtom = (a: CustodyArm['fact'], b: CustodyArm['fact']): boolean => {
+  const hb = new Set(b.wireAuthCustody?.wireCredentialAtoms.map(t => t.valueHmac) ?? [])
+  return a.wireAuthCustody?.wireCredentialAtoms.some(t => hb.has(t.valueHmac)) === true
+}
+
 function writerPriorRequest(
   p: FactEvidenceProjection,
   probe: CustodyArm,
@@ -565,7 +578,9 @@ function writerPriorRequest(
     requestCarries(p, arm, nonce) === true &&
     p.view.order(arm.ref, probe.ref) === 'before' &&
     handle !== null &&
-    handle === soleHandle(p, write)
+    handle === soleHandle(p, write) &&
+    !sharesWireAtom(arm.fact, probe.fact) &&
+    !sharesSealedLineage(arm.fact.wireAuthCustody, probe.fact.wireAuthCustody)
   )
 }
 
@@ -604,9 +619,12 @@ function storedViewGate(
   // different handles, and no vault value behind both (a renewed cookie hides its root), prove writer != viewer. An
   // unbound, unattested or jar-mixed persona on either hop is indistinguishable from a self-render and fails closed.
   const writerHandle = soleHandle(p, write)
-  if (writerHandle === null || viewer === null || !personaAtomsOnly(probe.fact))
+  const viewerHandle = soleHandle(p, probe)
+  if (writerHandle === null || viewerHandle === null)
     return miss('causal_boundary_uncontrolled', 'writer_viewer_persona_unattested')
-  return writerHandle === viewer.handle ||
+  if (!orderOnly && soleHandle(p, twin) !== viewerHandle)
+    return miss('causal_boundary_uncontrolled', 'clean_twin_not_viewer')
+  return writerHandle === viewerHandle ||
     sharesSealedLineage(write.fact.wireAuthCustody, probe.fact.wireAuthCustody)
     ? miss('causal_boundary_uncontrolled', 'frame_is_writer_self_render')
     : null
