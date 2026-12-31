@@ -114,7 +114,11 @@ function rootOver(provider: SwarmWorkspaceProvider, slots: number) {
     board,
     host,
     rootId: 'root',
-    hostMemory: { memAvailableBytes: slots * SLOT, standbyReserveBytes: 0 },
+    // As the kernel reports it: every container in use has left `MemAvailable`.
+    hostMemory: () => {
+      const containerized = 1 + running.length - host.workerLeases().containerless
+      return { memAvailableBytes: (slots - containerized) * SLOT, standbyReserveBytes: 0 }
+    },
     leadPacket: () => null,
     now: () => NOW,
   })
@@ -162,8 +166,9 @@ describe('containerized workers stay charged', () => {
     }
     assert.equal(pool.stats().dedicated, 2)
     assert.equal(workspaces.leaseModeOf('w1'), 'sticky_workspace')
-    // The Root and both workers hold all 3 slots: one more is admitted only because it opens on the shared pool.
-    assert.match(r.root.hostFacts(), / idle_worker_slots=1 max_children=3 /)
+    // The Root and both workers hold all 3 slots: no memory is left for one more, wherever it opens.
+    assert.match(r.root.hostFacts(), / idle_worker_slots=0 max_children=2 /)
+    assert.match(await r.spawn(), /refused: active_children=2 max_children=2$/)
     r.running.shift()
     await opened[0]!.release()
     assert.equal(workspaces.leaseModeOf('w1'), 'lazy_shared_pool')
@@ -184,18 +189,15 @@ describe('containerized workers stay charged', () => {
 })
 
 describe('the host agent ceiling', () => {
-  it('the ceiling never refuses a containerless agent, also past an overcommitted headroom', () => {
-    const memory = { memAvailableBytes: 4 * SLOT, standbyReserveBytes: SLOT }
-    const at = (
-      containerized: number,
-      containerless: number,
-      nextAgent: 'containerized' | 'containerless',
-    ) => resolveSwarmAgentHostCeiling(memory, { containerized, containerless, nextAgent })
-    assert.equal(at(1, 0, 'containerized'), 3)
-    assert.equal(at(1, 40, 'containerized'), 43)
-    assert.equal(at(3, 40, 'containerized'), 43, 'full: the next container is refused')
-    assert.equal(at(3, 40, 'containerless'), 44)
-    assert.equal(at(9, 40, 'containerized'), 49, 'promotions past the headroom admit no container')
-    assert.equal(at(9, 40, 'containerless'), 50)
+  it('is every running agent plus the slots free right now, containerless agents included', () => {
+    const at = (freeSlots: number, containerized: number, containerless: number) =>
+      resolveSwarmAgentHostCeiling(
+        { memAvailableBytes: (freeSlots + 1) * SLOT, standbyReserveBytes: SLOT },
+        { containerized, containerless },
+      )
+    assert.equal(at(3, 1, 0), 4)
+    assert.equal(at(3, 1, 40), 44)
+    assert.equal(at(0, 3, 40), 43, 'no free slot: nobody else is admitted')
+    assert.equal(at(-1, 9, 40), 49, 'an overcommitted host admits nobody and stops nobody')
   })
 })

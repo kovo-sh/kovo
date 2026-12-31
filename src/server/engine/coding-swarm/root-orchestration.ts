@@ -12,8 +12,8 @@
  *     rows (each one's board-bounded text, route and oracle) of a `[worker events]` push.
  *     `max_children` is live (Harness Law #2): the opening topology, re-sized at every turn and spawn by the run's
  *     realized USD per agent-second once the burn meter is warm (`resolveBurnBoundMaxSubWorkers`), so an expensive
- *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling. Only agents with a
- *     container of their own take host memory: full slots never hold back a worker that opens on the shared pool.
+ *     model funds fewer, deeper workers and a cheap one widens up to the host-memory agent ceiling, read from the
+ *     host's free memory at that moment: with no container slot free, no worker starts.
  *   - `message_worker({ workerId, message })`: a targeted board note the
  *     recipient reads through `SwarmBoard.readScopedDeltaFor` (O(N) delivery, never a full-board fan-out).
  *   - `stop_worker({ workerId, reason })`: aborts that ONE child's own signal (`SwarmWorkerPool.stop`); siblings and
@@ -169,8 +169,8 @@ export interface RootOrchestratorOptions {
   readonly host: RootOrchestrationHost
   /** Board id the Root posts under. */
   readonly rootId: string
-  /** Memory the swarm may still take at boot: sizes the host agent ceiling. */
-  readonly hostMemory: HostMemoryHeadroom
+  /** Memory the swarm may still take, read live at every topology check: sizes the host agent ceiling. */
+  readonly hostMemory: () => HostMemoryHeadroom
   /** The cached source lines of an anchored board lead, attached to the worker spawned on it. */
   readonly leadPacket: LeadPacketReader
   readonly now: () => number
@@ -253,14 +253,14 @@ export class RootOrchestrator {
 
   /**
    * Resolved sub-worker topology at boot (`maxChildren === 0` = solo Root; `spawn_worker` stays offered and refuses).
-   * Every spawn re-resolves it (`topologyNow`): containerless workers free the host-memory slots it assumed.
+   * Every spawn re-resolves it (`topologyNow`) from the money and host memory left by then.
    */
   get topology(): ResolvedMaxSubWorkers {
     return this.bootTopology
   }
 
-  /** One agent (the Root or a sub-worker) starts a `$0` provider-outage wait; the returned call ends it. */
-  beginProviderStall(): () => void {
+  /** One agent (the Root or a sub-worker) starts a `$0` provider-outage or fork-checkout wait; the returned call ends it. */
+  beginStall(): () => void {
     return this.burnMeter.beginStall()
   }
 
@@ -637,17 +637,16 @@ export class RootOrchestrator {
 
   /**
    * The topology a spawn is sized by right now: the lanes the main part's money left affords under the host-memory agent
-   * ceiling (never a per-second window clause). A worker is charged a container only while its workspace owns one.
+   * ceiling (never a per-second window clause).
    */
   private topologyNow(): ResolvedMaxSubWorkers {
     const { cfg, host, hostMemory } = this.o
-    const { containerless, opensIn } = host.workerLeases()
+    const { containerless } = host.workerLeases()
     const money = host.mainPartMoney()
     const leftUsd = money.kind === 'limited' ? money.leftUsd : undefined
-    const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory, {
+    const hostCeiling = resolveSwarmAgentHostCeiling(hostMemory(), {
       containerized: 1 + host.activeChildren() - containerless,
       containerless,
-      nextAgent: opensIn === 'lazy_shared_pool' ? 'containerless' : 'containerized',
     })
     return resolveMaxSubWorkers(cfg.concurrencyTopology, leftUsd, hostCeiling, {
       RUN_WORKER_CONCURRENCY_DEFAULTS,

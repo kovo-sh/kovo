@@ -58,6 +58,7 @@ import {
   COUNTERS_CHECKPOINT_INTERVAL_MS,
   createCountersCheckpoint,
 } from './seam-counters-checkpoint.ts'
+import { ForkWaitStalls, type ForkWaitPort } from './fork-wait-stalls.ts'
 import { createRouteHopTap, type RouteHopTap } from './swarm-hop-tap.ts'
 import { seamHostFactsOf, type SwarmHostFacts } from './swarm-host-facts.ts'
 import { createSeamRepoPort } from './seam-repo-port.ts'
@@ -113,6 +114,8 @@ export interface SeamCodingSwarmRuntime extends KovoScanRuntime, SwarmHostFacts 
   readonly personas: readonly SeamSwarmPersona[]
   /** Every agent hop of the seam send, scrubbed, as it lands (`swarm-hop-tap.ts`). */
   readonly hopTap: RouteHopTap
+  /** Where the engine binds the credit of an agent's fork-checkout waits (`fork-wait-stalls.ts`). */
+  readonly forkWaits: ForkWaitPort
   readonly transcript: RuntimeTranscriptPort
   /** The run's live turn driver as the swarm LLM port (`null`: the engine fails the run closed). */
   readonly llm: SwarmLlmPort | null
@@ -382,6 +385,17 @@ function saveSurfaceCheckpoint(st: SeamBridgeState, ledger: RunSurfaceLedger): S
   }
 }
 
+/** The bridge state as the kernel port reads it: a bound fork universe credits its checkout waits to `waits`. */
+function withForkWaits(st: SeamBridgeState, waits: ForkWaitStalls): SeamBridgeState {
+  const universe = st.seam.v9ForkUniverse
+  if (universe?.kind !== 'bound') return st // `?.`: an untyped (cast) seam may omit it
+  // Delegates to the live seam, so its getters (a moving deadline) stay live.
+  const seam: V9Option7ExecutionSeam = Object.create(st.seam, {
+    v9ForkUniverse: { value: waits.metered(universe), enumerable: true },
+  })
+  return { ...st, seam }
+}
+
 /** Build the production `KovoScanRuntime` (+ engine config) for one run over its live execution seam. */
 export function buildCodingSwarmRuntimeFromSeam(
   seam: V9Option7ExecutionSeam,
@@ -502,6 +516,7 @@ export function buildCodingSwarmRuntimeFromSeam(
     },
     responseBodyOf: id => factLog.getExchange(id)?.rawResponseBody ?? null,
   })
+  const forkWaits = new ForkWaitStalls(st.bump)
   const runtime: SeamCodingSwarmRuntime = {
     hostRuntime: seam.hostRuntime,
     runId: run.id,
@@ -509,34 +524,37 @@ export function buildCodingSwarmRuntimeFromSeam(
     personas: personas.summaries,
     broker: { send, factLogCount: () => factLog.size },
     hopTap,
+    forkWaits,
     timeline,
     loopTimeline,
-    kernel: escalation.observeKernel(
-      duplicates.observeKernel(
-        createSeamKernelPort(
-          st,
-          proveSend,
-          allowedOrigins,
-          personas.prove,
-          (outcome, probeExchangeId) =>
-            recordProveVerdict(
-              { ledger: surfaceLedger, factLog, servedIdParamsOf, bump: st.bump },
-              outcome,
-              probeExchangeId,
-            ),
-          repoRoot === null
-            ? NO_FINDING_PLACES
-            : createFindingPlaceReader({
-                ledger: surfaceLedger,
-                repoRoot,
-                mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
-                planeDir: () => planeDir,
-                bump: st.bump,
-              }),
-          {
-            kind: 'bound',
-            held: () => seam.routes ?? [],
-          },
+    kernel: forkWaits.observeKernel(
+      escalation.observeKernel(
+        duplicates.observeKernel(
+          createSeamKernelPort(
+            withForkWaits(st, forkWaits),
+            proveSend,
+            allowedOrigins,
+            personas.prove,
+            (outcome, probeExchangeId) =>
+              recordProveVerdict(
+                { ledger: surfaceLedger, factLog, servedIdParamsOf, bump: st.bump },
+                outcome,
+                probeExchangeId,
+              ),
+            repoRoot === null
+              ? NO_FINDING_PLACES
+              : createFindingPlaceReader({
+                  ledger: surfaceLedger,
+                  repoRoot,
+                  mountedRepos: seam.swarmRuntime?.mountedRepos ?? [],
+                  planeDir: () => planeDir,
+                  bump: st.bump,
+                }),
+            {
+              kind: 'bound',
+              held: () => seam.routes ?? [],
+            },
+          ),
         ),
       ),
     ),

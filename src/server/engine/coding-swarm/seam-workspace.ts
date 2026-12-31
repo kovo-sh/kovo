@@ -113,8 +113,6 @@ export interface SeamSandboxDeps {
 export interface SeamSandbox {
   readonly port: RuntimeSandboxPort
   openWorkspace(workerId: string, signal: AbortSignal): Promise<SwarmWorkspace>
-  /** The mode every workspace opens in. */
-  readonly opensIn: WorkspaceLeaseMode
   /** The mode `workerId`'s workspace is in now: what the swarm's memory accounting charges a container for. */
   leaseModeOf(workerId: string): WorkspaceLeaseMode
   dispose(): Promise<void>
@@ -632,7 +630,6 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
   return {
     port,
     openWorkspace,
-    opensIn: deps.leaseMode,
     leaseModeOf: workerId => (promoted.has(workerId) ? 'sticky_workspace' : deps.leaseMode),
     async dispose() {
       controller.abort(new Error('coding-swarm seam sandbox closed.'))
