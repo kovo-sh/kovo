@@ -14,11 +14,18 @@
  *    (tsc, static ratchets, the fast suites) run in the lane, inside the lane's transient `systemd-run --user --scope`.
  *    The lane is `advisory`, or `speculative` for a critical job (pool-scheduler-priority `preEnqueueCpuLane`).
  */
-export type GatePriorityLane = 'landing' | 'speculative' | 'advisory'
+export type GateCpuLane = 'landing' | 'speculative' | 'advisory'
+/**
+ * A gate's lane as the merge train names it: a CPU lane, or `speculative_critical`, the speculative gate of a batch that
+ * carries a `critical` ticket. It runs in the speculative CPU lane, but its picks yield to nobody (pool-scheduler-priority
+ * `gatePickPriority`), so an emergency ticket never waits behind the running batch's Docker suite to start gating.
+ */
+export type GatePriorityLane = GateCpuLane | 'speculative_critical'
 
 const LANES: Readonly<Record<GatePriorityLane, true>> = {
   landing: true,
   speculative: true,
+  speculative_critical: true,
   advisory: true,
 }
 
@@ -32,10 +39,11 @@ const GATE_PRIORITY_HELPER = 'scripts/lib/gate-priority-lane.sh'
 
 /** A merge gate shell command (simple or compound) in `lane` (see the module doc: landing stays bare). */
 export function mergeGateLaneCmd(lane: GatePriorityLane, cmd: string): string {
-  return lane === 'landing' ? cmd : `export KOVO_GATE_PRIORITY_LANE=${lane}; ${cmd}`
+  const cpu: GateCpuLane = lane === 'speculative_critical' ? 'speculative' : lane
+  return cpu === 'landing' ? cmd : `export KOVO_GATE_PRIORITY_LANE=${cpu}; ${cmd}`
 }
 
 /** `cmd` (a simple command: program + args) exec'd under `lane` by the helper. */
-export function laneExecCmd(lane: GatePriorityLane, cmd: string): string {
+export function laneExecCmd(lane: GateCpuLane, cmd: string): string {
   return `bash ${GATE_PRIORITY_HELPER} ${lane} ${cmd}`
 }

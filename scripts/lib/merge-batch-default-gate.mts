@@ -540,7 +540,7 @@ export function makeDefaultGate(
     return withTipPlan(tipPlans, tipAt(req), async (): Promise<GateResult> => {
       if (!isGatePriorityLane(req.priorityLane))
         throw new TypeError(
-          `merge-batch gate ${req.label}: priorityLane must be landing|speculative|advisory`,
+          `merge-batch gate ${req.label}: priorityLane must be landing|speculative|speculative_critical|advisory`,
         )
       if (!isShardRequest(req.shardRequest))
         throw new TypeError(`merge-batch gate ${req.label}: shardRequest is off-contract`)

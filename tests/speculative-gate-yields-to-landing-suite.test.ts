@@ -1,7 +1,8 @@
 /**
  * A landing's Docker suite that waits for a worker (`critical` `merge-train-check` on the admission board) gets it before
  * the next batch's speculative gate, by every way a gate takes a node: the single-node pick, the headless rescue, a
- * sharded gate's start and late join, and the gate's plan run. The landing gate takes the same nodes past that waiter.
+ * sharded gate's start and late join, and the gate's plan run. The landing gate and the
+ * speculative gate of a critical ticket take the same nodes past that waiter.
  * Real processes over a fixed pool, a temp lease ledger and a temp board; no ssh.
  */
 import assert from 'node:assert/strict'
@@ -11,6 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
+import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
 import { fileBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -41,7 +43,9 @@ async function taken(t: TestContext, lane: GatePriorityLane, waitsOn: readonly s
   mkdirSync(state)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ...{ HOME: dir, KOVO_STATE_DIR: state, KOVO_TMPDIR: join(dir, 'tmp'), KOVO_POOL_OFF: '' },
+    // Every state location, the worker-health ledger included: each case's fake ssh failures count for that case alone.
+    ...suiteStateEnv(state),
+    ...{ HOME: dir, KOVO_TMPDIR: join(dir, 'tmp'), KOVO_POOL_OFF: '' },
     KOVO_POOL_LEASES_PATH: join(state, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: join(state, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local', disabled: true }, ...NODES] }),
@@ -105,12 +109,16 @@ test('it takes the workers the suite cannot use, and keeps one it already holds'
   assert.deepEqual([got.start, got.late, got.again], [[B, C], null, true])
 })
 
-test('a landing gate takes every worker past the same waiter', async t => {
-  const got = await taken(t, 'landing', NODES)
-  assert.ok(NODES.includes(got.single), got.single)
-  assert.ok(NODES.includes(got.rescue), got.rescue)
-  assert.deepEqual([got.plan, got.start], ['ran', NODES])
-})
+for (const [who, lane] of [
+  ['a landing gate', 'landing'],
+  ["a critical ticket's speculative gate", 'speculative_critical'],
+] as const)
+  test(`${who} takes every worker past the same waiter`, async t => {
+    const got = await taken(t, lane, NODES)
+    assert.ok(NODES.includes(got.single), got.single)
+    assert.ok(NODES.includes(got.rescue), got.rescue)
+    assert.deepEqual([got.plan, got.start], ['ran', NODES])
+  })
 
 test('a speculative gate takes every worker while no suite waits', async t => {
   const got = await taken(t, 'speculative', [])
