@@ -42,7 +42,8 @@ const DAY = 86_400
 const NOW = 1_800_000_000
 const stranger = generateKeyPairSync('ed25519')
 const publicKeys = licensePublicKeys
-const mint = (claims: Record<string, unknown> = {}, key?: KeyObject) => mintLicense(NOW, claims, key)
+const mint = (claims: Record<string, unknown> = {}, key?: KeyObject) =>
+  mintLicense(NOW, claims, key)
 
 function tempStore(t: TestContext): Store {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-pro-'))
