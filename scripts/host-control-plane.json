@@ -224,6 +224,34 @@
         "[Install]",
         "WantedBy=timers.target"
       ]
+    },
+    {
+      "name": "kovo-lab-neon-pin-drift",
+      "script": "scripts/lab-neon-pin-drift.mts",
+      "service": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly look at the versions a lab's Neon pins (scripts/host-control-plane.json)",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Slice=kovo-ops.slice",
+        "Nice=15",
+        "OOMPolicy=kill",
+        "WorkingDirectory=@REPO_DIR@",
+        "Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin",
+        "ExecStart=/usr/bin/env node @REPO_DIR@/scripts/lab-neon-pin-drift.mts"
+      ],
+      "timer": [
+        "[Unit]",
+        "Description=Kovo Guardian weekly timer for the versions a lab's Neon pins",
+        "",
+        "[Timer]",
+        "OnCalendar=weekly",
+        "Persistent=true",
+        "",
+        "[Install]",
+        "WantedBy=timers.target"
+      ]
     }
   ]
 }
