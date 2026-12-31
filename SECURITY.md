@@ -39,7 +39,7 @@ Kovo's guardrails are enforced by the host, not by prompts. In-scope security bo
 - **Air-gapped workers:** agent workers run in hardened `--read-only --network=none --cap-drop=ALL` containers as UID `10001`, with no secrets and no raw sockets.
 - **Host Request Broker scope wall:** every outbound request is mediated by the host broker, which enforces the approved scope allowlist, execution tiers (Tiers 0–3), and RPS rate limits. Requests to out-of-scope or third-party hosts are blocked.
 - **Opaque persona vault:** test-account credentials and sessions stay sealed on the host. The broker injects them into approved requests; the model and workers only see opaque placeholders.
-- **Fail-closed bootstrap auth:** the web UI requires a one-time bootstrap secret that sets an `HttpOnly`, `SameSite=Lax` session cookie. A link on another site can open a Kovo page; every other cross-site request is rejected with `403`. Unauthenticated requests fail closed with `401`.
+- **Fail-closed bootstrap auth:** the web UI requires a one-time bootstrap secret that sets an `HttpOnly`, `SameSite=Lax` session cookie. A link on another site can open a Kovo page, but another site cannot call the API or change anything with that session. Unauthenticated requests fail closed with `401`.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) and [docs/DOCKER.md](docs/DOCKER.md) for details.
 
