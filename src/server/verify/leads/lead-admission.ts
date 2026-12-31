@@ -393,13 +393,15 @@ const isWireRefused = (f: KisFact): boolean =>
 
 /**
  * A credential-free export download the kernel judged on the wire and refused only because the wire cannot say whether
- * the file was meant to be public: its URL may be a secret link, or no other tenant was there to be refused.
+ * the file was meant to be public: its URL may be a secret link, no other tenant was there to be refused, or another
+ * tenant may read the source record once signed in.
  */
 const isExportLeftToSource = (s: KernelInputSnapshotV1): boolean =>
   isKernelJudged(s) &&
   s.causal?.family === 'exported_artifact_read' &&
   (s.failedStage === 'artifact_capability_url_unproven' ||
-    s.failedStage === 'single_tenant_scope_unattested')
+    s.failedStage === 'single_tenant_scope_unattested' ||
+    s.failedStage === 'authenticated_shared_scope')
 
 /** An exact request target: the canonical operation, its dispatch query kept, plus the concrete probed pathname. */
 const exactTargetKey = (op: string, path: string): string => JSON.stringify([op, path])

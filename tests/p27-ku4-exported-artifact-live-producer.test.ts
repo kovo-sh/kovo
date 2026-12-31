@@ -253,11 +253,11 @@ describe('P27-KU4 live exported_artifact_read producer (real host -> live egress
       )
     })
 
-  it('clean twin: another tenant is served the source read -> outsider_not_refused', async t => {
+  it('another tenant is served the source read -> authenticated_shared_scope, never confirmed', async t => {
     const { out, counters } = await prove(t, 'outsider_served', BASE)
     assert.equal(out.confirmed, false)
     assert.ok(evaluated(counters) >= 1, 'the request reaches the kernel')
-    assert.match(out.hint ?? '', /outsider_not_refused/)
+    assert.match(out.hint ?? '', /authenticated_shared_scope/)
   })
 
   for (const [mode, reason] of [
