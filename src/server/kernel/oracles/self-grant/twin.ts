@@ -215,7 +215,7 @@ export function skeletonControlError(
     return 'premise_write_not_causal'
   const write = (x: Fx): boolean =>
     x.canonicalActor === t &&
-    (!x.isReadOperation || m2.isReadOperation) &&
+    (!x.isReadOperation || verbUnknowable(v, x) || m2.isReadOperation) &&
     mutationMayHaveCommitted(x)
   const stray = (x: Fx): boolean =>
     ![n, m2, gr2].includes(x) && x.exchangeId !== w?.holdId && write(x) && !v.before(gr2, x)
@@ -224,8 +224,8 @@ export function skeletonControlError(
   const opened = (x: Fx): boolean =>
     x !== m &&
     x.canonicalActor === m.canonicalActor &&
-    (!x.isReadOperation || m.isReadOperation) &&
-    !distinctOperation(v, m, x) &&
+    (((!x.isReadOperation || m.isReadOperation) && !distinctOperation(v, m, x)) ||
+      (verbUnknowable(v, x) && mutationMayHaveCommitted(x) && x.pathTemplate === m.pathTemplate)) &&
     !v.before(m, x)
   return g.exchanges.some(x => stray(x) || opened(x)) ? 'premise_write_not_causal' : null
 }

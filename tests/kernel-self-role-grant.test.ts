@@ -943,3 +943,20 @@ describe('K2 W1: an own read inside the window whose verb a server may override'
       assert.equal(evaluateSelfRoleGrant(round(refused)).rejectedBy, null)
     })
 })
+
+describe('K2 W1 review pins: pre-control method overrides and masked redirect Location', () => {
+  const pins = JSON.parse(
+    readFileSync(
+      join(CORPUS_DIR, 'r305-k2-prg-pre-control-override-and-masked-loc-fp.json'),
+      'utf8',
+    ),
+  ) as { id: string; c59Pins: C59Pin[] }
+  test('pin carries both rejecting FP counterexamples and confirming noisy-TP twins', () =>
+    assert.deepEqual(new Set(pins.c59Pins.map(p => p.side)), new Set(['fp', 'tp'])))
+  for (const pin of pins.c59Pins)
+    test(`${pins.id} :: ${pin.id}`, () => {
+      const v = evaluateSelfRoleGrant(pin.input)
+      assert.equal(v.confirmed, pin.side === 'tp', v.reason)
+      assert.equal(v.rejectedBy, pin.expectedRejectedBy)
+    })
+})

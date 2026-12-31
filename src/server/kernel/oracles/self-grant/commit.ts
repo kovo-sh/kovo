@@ -9,7 +9,7 @@ import { isAuthDenied, isHttp2xx, isSubstantiveSuccess } from '../../fact-graph/
 import type { EvidenceFactGraph } from '../../fact-graph/types.ts'
 import { readBodyJson } from '../../support/json-leaves.ts'
 import { extractContentTypeMime } from '../../support/modern-saas-custody-bind.ts'
-import { nonCredHeadersMatch } from '../../support/request-credentials.ts'
+import { isMaskedWireValue, nonCredHeadersMatch } from '../../support/request-credentials.ts'
 import {
   exchangeIsPostRedirectGet,
   foldStatus,
@@ -96,6 +96,7 @@ export const redirected = (v: V, f: Fx): boolean =>
   settled(f) &&
   !f.hasTypedDenialError &&
   !f.isMasked &&
+  !isMaskedWireValue(headerCI(f.responseHeaders, 'location') ?? '') &&
   v.responseText(f) !== null
 /** Two writes the app answered alike: both with a JSON acknowledgment, or both with the same redirect. */
 export const answeredAlike = (v: V, a: Fx, b: Fx): boolean =>
