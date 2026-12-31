@@ -44,6 +44,13 @@ const SPINNING_BRIDGES = {
     'tenancy_canary',
     null,
   ],
+  // The callback's own `await` reads `then` once in the realm; every later read hands the result back to the script.
+  setupResultThenGetter: [
+    `let reads = 0
+    await kovo.setup(() => ({ get then() { if (reads++ > 0) for (;;) {} } }))`,
+    'tenancy_canary',
+    null,
+  ],
   pageOptionGetter: [
     `await kovo.user('alice').newPage({ get viewport() { for (;;) {} } })`,
     'tenancy_canary',

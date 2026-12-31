@@ -32,6 +32,7 @@ import type {
 } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { forkPageGuard } from '../src/server/verify/coding-prove/prove-round-browser.ts'
+import { consoleTextOf } from './helpers/console-notes.ts'
 import { FORK_IDLE, FRESH_FORK_POD } from './helpers/fork-db-ports.ts'
 import { forkableAtS0, refusedAtS0 } from './helpers/forkable-at-s0.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -326,6 +327,49 @@ describe('a hop or page no fork serves keeps the live target', () => {
     assert.ok(replays() >= 1)
     assert.equal(lab.live.hops[0], 'bob POST /notes')
     assert.equal(lab.disposed.length, lab.forks.length)
+  })
+})
+
+describe('kovo.fork hands its callback result back inside the realm', () => {
+  const forkScript = (body: string) => `
+    await kovo.fork(async () => { await kovo.user('bob').fetch('/notes/1'); ${body} })`
+
+  it('a plain object result reaches the script as the same object', async t => {
+    const lab = await labOf(t)
+    const { host } = loopbackProveHost(t, lab.live.origin, PERSONAS, {
+      forkUniverse: lab.forkUniverse,
+    })
+    const out = await host.runProofScript({
+      ...READ,
+      script: `const made = { id: 7 }
+        const got = ${forkScript('return made').trim()}
+        console.log('same', got === made)`,
+    })
+    assert.match(consoleTextOf(out), /^same true$/m, JSON.stringify(out))
+  })
+
+  it('a slow `then` getter on the result is cut by the round watchdog, never run on the host', async t => {
+    const lab = await labOf(t)
+    const { host } = loopbackProveHost(t, lab.live.origin, PERSONAS, {
+      forkUniverse: lab.forkUniverse,
+    })
+    // The callback's own await reads `then` once in the realm. Each later read outlasts the round: only a read outside
+    // the watchdog can finish it and print.
+    const out = await host.runProofScript({
+      ...READ,
+      timeoutMs: 500,
+      script: `let reads = 0
+        ${forkScript(`return { get then() {
+          if (reads++ === 0) return undefined
+          console.log('late read')
+          const end = Date.now() + 1500
+          while (Date.now() < end) {}
+          console.log('outlived the watchdog')
+        } }`)}`,
+    })
+    assert.equal(out.reasonCode, 'sandbox_timeout', JSON.stringify(out))
+    assert.match(consoleTextOf(out), /^late read$/m)
+    assert.doesNotMatch(consoleTextOf(out), /outlived the watchdog/)
   })
 })
 
