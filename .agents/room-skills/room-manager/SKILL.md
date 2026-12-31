@@ -30,6 +30,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 > Release Manager room (`@release-manager`) only: [`release-kovo/SKILL.md`](../release-kovo/SKILL.md).
 > Perf Velocity Ops room (`@perf-velocity-ops`) only: [`perf-velocity-ops/SKILL.md`](../perf-velocity-ops/SKILL.md).
 > Foundry Warm-Farm Ops room (`@foundry-warm-farm-ops`) only: [`foundry-warm-farm-ops/SKILL.md`](../foundry-warm-farm-ops/SKILL.md).
+> OSS Reporter room (`@oss-reporter`) only: [`oss-reporter/SKILL.md`](../oss-reporter/SKILL.md).
 
 ## 1. Room identity & thin-orchestrator role
 
