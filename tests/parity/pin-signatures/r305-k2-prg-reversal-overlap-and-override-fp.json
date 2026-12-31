@@ -1,0 +1,4 @@
+{
+  "id": "r305-k2-prg-reversal-overlap-and-override-fp",
+  "signature": "surviving_evaluator/rbac_core:mutation_not_committed+origin_not_quiesced+premise_write_not_causal+premise_write_not_read_back+twin_value_reversal_unproven"
+}

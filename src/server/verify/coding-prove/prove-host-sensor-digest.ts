@@ -203,9 +203,13 @@ function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorRea
   }
 }
 
+/** The digest of a round about to settle: its sealed facts carry it to every candidate. */
+export const roundSensorDigestOf = (core: ProveHostCore, state: RoundState): HostSensorDigest =>
+  buildHostSensorDigest(sensorReadingsOf(core, state), LIVE_SCOPE)
+
 /** Count what each sensor of a settled round saw (`coding_prove.sensors.<sensor>.<outcome>`). Never reads the verdict. */
 export function countHostSensors(core: ProveHostCore, state: RoundState): void {
-  const digest = buildHostSensorDigest(sensorReadingsOf(core, state), LIVE_SCOPE)
+  const digest = roundSensorDigestOf(core, state)
   core.onCounter?.('coding_prove.sensors.digest_sealed')
   core.onCounter?.(`coding_prove.sensors.oob.${digest.oob.kind}`)
   core.onCounter?.(`coding_prove.sensors.browser_exec.${digest.browserExec.kind}`)

@@ -1,4 +1,4 @@
 {
   "id": "abn-factor-removal-jar-twins-fp",
-  "signature": "proof_receipt/auth_bypass:oracle_disagreement"
+  "signature": "protocol_state/step_up_bypass_intervening_mutation+step_up_bypass_missing_arm+step_up_bypass_probe_rejected+step_up_bypass_session_custody+step_up_bypass_state_not_persisted+step_up_bypass_wrong_factor_accepted+step_up_bypass_wrong_factor_not_denied"
 }

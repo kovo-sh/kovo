@@ -28,6 +28,7 @@ import type { AuthCustodyRoute } from '../../core/http/auth-custody-facts.ts'
 import { sessionEndRouteOf, sessionEndWireOf } from '../../core/http/session-end-wire.ts'
 import type { SessionExpirySignal } from '../auth/session-liveness.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-auth-custody.ts'
+import { withheldPersonaHeaders } from './broker-document-navigation.ts'
 import { vaultCarried } from './persona-caller-carrier.ts'
 import type { EgressPlane } from '../../core/ports/egress-judge.ts'
 import { brokerDialOf } from './live-egress-judge.ts'
@@ -392,6 +393,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         jarAdopts: s.jar !== undefined,
       },
       callerAuthHeaders: s.wireCredentialProvenance.callerAuthHeaderNames,
+      withheldAuthHeaders: withheldPersonaHeaders(req, s.effectivePersona.personaHeaders),
     }
     // Session-end tripwire: a dead / superseded jar is never evidence. A dead one re-auths when a re-login exists; the
     // killing hop itself re-auths + retries only when its answer is an expiry too (never replays a 200 session end).

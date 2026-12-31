@@ -4,7 +4,6 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   singleProbe,
   soleArm,
-  unwitnessed,
   wasServed,
   type SealedRoundFacts,
 } from '../prove-sealed-round-facts.ts'
@@ -41,11 +40,5 @@ const hasHandlerParam = (f: SealedRoundFacts): boolean => f.paramNames.has('hand
 /** Universal `kovo-run --prove` candidate: a served mint probe whose round names its `handler`. */
 export const canSettle: RouteCanSettle = f => {
   const probe = soleArm(f, 'probe')
-  return (
-    unwitnessed(f) &&
-    singleProbe(f) !== null &&
-    probe !== null &&
-    wasServed(probe) &&
-    hasHandlerParam(f)
-  )
+  return singleProbe(f) !== null && probe !== null && wasServed(probe) && hasHandlerParam(f)
 }

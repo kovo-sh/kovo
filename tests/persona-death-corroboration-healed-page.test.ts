@@ -21,7 +21,7 @@ const exchange = (template: string, status: number, startedAt: number): CustodyE
   ...{ runKey: 'run', personaKey: 'run\0m', handle: 'm' },
   ...{ persona: labPersona('m', 'bearer', 'tok_mmmmmmmmmmmm'), origin: LAB_ORIGIN },
   ...{ method: 'GET', mutating: false, template, pathAndQuery: template, status, startedAt },
-  ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [] },
+  ...{ servedGeneration: credentialGeneration(0), callerAuthHeaders: [], withheldAuthHeaders: [] },
   wireCookies: { sent: new Map(), jarAdopts: false },
 })
 

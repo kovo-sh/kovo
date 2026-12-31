@@ -84,7 +84,7 @@ export const OPENROUTER_PLACE = Object.freeze({ provider: 'openrouter', region: 
 const OTHER_NAMES = new Intl.ListFormat('en-GB', { type: 'disjunction' })
   .format(MODEL_PROVIDERS.filter(({ id }) => id !== 'openrouter').map(({ name }) => name))
 /** Said once, where setup asks for the OpenRouter key. */
-export const OTHER_PROVIDERS = `Kovo also works with ${OTHER_NAMES}: tell your agent if you prefer one.`
+export const OTHER_PROVIDERS = `Kovo also works with ${OTHER_NAMES}: say so if you prefer one.`
 
 /** @param {ModelPlace} place @returns {Provider} */
 export function providerAt({ provider }) {
@@ -102,8 +102,10 @@ export const samePlace = (a, b) => a.provider === b.provider && a.region === b.r
 export const keyName = place => `${providerAt(place).name} key`
 /** `an OpenRouter key`, `a DeepInfra key`. @param {ModelPlace} place */
 export const aKey = place => `${isOpenRouter(place) ? 'an' : 'a'} ${keyName(place)}`
-/** The title of the key step. @param {ModelPlace} place */
-export const keyStepTitle = place => (isOpenRouter(place) ? 'Connecting OpenRouter' : 'Connecting the AI model')
+/** The title of the key step, as long as nobody has chosen the provider. */
+export const KEY_STEP = 'Connecting the AI model'
+/** @param {ModelPlace} place */
+export const keyStepTitle = place => (isOpenRouter(place) ? 'Connecting OpenRouter' : KEY_STEP)
 
 /** What the Kovo server saves for a new key, without the key. The server knows the address and the model of a region itself. */
 export function modelProfile(/** @type {ModelPlace} */ place) {
@@ -151,6 +153,12 @@ export function placeInUse({ steps: { model_key: step }, keptKey, declinedKeyPla
  */
 export const wantedPlace = state => state.modelProvider ?? placeInUse(state) ?? OPENROUTER_PLACE
 
+/** The title of the key step as setup stands now. @param {KeyState} state */
+export function keyTitleNow(state) {
+  const isOpen = state.modelProvider === undefined && placeInUse(state) === null
+  return isOpen ? KEY_STEP : keyStepTitle(wantedPlace(state))
+}
+
 /** The user wants another provider, or another region, than the one in use. @param {KeyState} state */
 export function changesPlace(state) {
   const now = placeInUse(state)
@@ -192,10 +200,13 @@ export function withAskedPlace(state, place) {
 export const placeArgs = ({ provider, region }) =>
   provider === 'openrouter' ? [] : ['--model-provider', provider, ...(region === 'us' ? ['--model-region', 'us'] : [])]
 
-/** For a provider nobody has tried with a real account, else null. @param {ModelPlace} place */
-export function untestedNote(place) {
+/**
+ * For a provider nobody has tried with a real account, when Kovo did not use it before; else null.
+ * @param {ModelPlace} place @param {ModelPlace | null} before
+ */
+export function untestedNote(place, before) {
   const { name, tested } = providerAt(place)
-  if (tested) return null
+  if (tested || before?.provider === place.provider) return null
   return `Nobody has tested Kovo with a real ${name} account yet: if something does not work, please report it at ` +
     'https://github.com/kovo-sh/kovo/issues.'
 }

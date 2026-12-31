@@ -40,6 +40,7 @@ import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-r
 import { GENERATED_ROUTE_CAN_SETTLE } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   type CrossSiteSurfaceFact,
   type SealedRoundFacts,
@@ -417,6 +418,7 @@ describe('the cross-site candidate a round seals', () => {
     over: Partial<SealedRoundFacts> = {},
   ): SealedRoundFacts => ({
     ...NO_CLAIM_FACTS,
+    sensors: SILENT_HOST_SENSORS,
     exchanges: [],
     mintKinds: new Set(),
     exclusiveNonAuthzMint: false,

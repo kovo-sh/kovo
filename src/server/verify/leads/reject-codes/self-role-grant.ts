@@ -67,6 +67,8 @@ const KERNEL = {
   twin_origin_not_quiesced: 'flash_suppliable',
   twin_prior_gate_access: 'flash_suppliable',
   twin_target_scope_drift: 'flash_suppliable',
+  // The write of the old value did not close `G` again, or a read around it is missing.
+  twin_value_reversal_unproven: 'flash_suppliable',
   // `P'` could not repeat the grant: a sanctioned grant only principal_a may take, or a defective replay.
   twin_granted_after_not_substantive: 'inconclusive',
   twin_granted_object_not_superior: 'inconclusive',

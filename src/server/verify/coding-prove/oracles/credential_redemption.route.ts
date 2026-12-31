@@ -1,7 +1,7 @@
 /** The `credential_redemption` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { singleProbe, soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
+import { singleProbe, soleArm } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'any',
@@ -63,7 +63,6 @@ Object.defineProperty(spec, 'credentialMintRoles' satisfies keyof RouteRow, { en
 
 /** Universal `kovo-run --prove` candidate: the secret-serving write and both redemptions are bound around the probe. */
 export const canSettle: RouteCanSettle = f =>
-  unwitnessed(f) &&
   singleProbe(f) !== null &&
   ['leakWrite', 'redeem', 'ownRedeem'].every(slot => soleArm(f, slot) !== null) &&
   soleArm(f, 'ownProbe', 'control') !== null

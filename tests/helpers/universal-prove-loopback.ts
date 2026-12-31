@@ -53,6 +53,8 @@ export interface LoopbackPersona {
   readonly tenant: string
   readonly role: string
   readonly token: string
+  /** The operator's typed privilege the grant attests on every hop (absent: a role label only, unattested). */
+  readonly privilege?: ResolvedPersona['privilege']
   /** `cookie`: a page viewer, since a browser attaches only cookies to a document it loads. */
   readonly signIn?: 'cookie'
   /** The rows a lab DB plant seeded for the persona (absent: none). */
@@ -115,6 +117,7 @@ function resolvedPersona(
     handle: p.handle,
     roleLabel: `${p.role}:${p.tenant}`,
     tenantRef: p.tenant,
+    privilege: p.privilege ?? null,
     originAllowlist: [origin, ...also],
     canaryMarkers: [],
     ...(p.signIn === 'cookie'
@@ -355,6 +358,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const rows: LoopbackKisRow[] = []
   const bodies = new Map<string, string>()
   const failures: string[] = []
+  const counters = new Map<string, number>()
   const storage = withKisReadBack({
     insertKernelInputSnapshot: (row: KernelInputSnapshotInsert) => {
       for (const blob of row.exchanges) bodies.set(blob.sha256, blob.body)
@@ -380,7 +384,7 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
   const { port, captureHostGap, saved, close } = seamKernelSnapshotPort(
     createTestExecutionSeam({ storage, swarmRuntime }),
     LOOPBACK_RUN_ID,
-    () => undefined,
+    name => void counters.set(name, (counters.get(name) ?? 0) + 1),
     Number.MAX_SAFE_INTEGER,
   )
   // Each open capture holds a save thread of its own, which costs over a CPU second to start.
@@ -407,6 +411,8 @@ export function loopbackKisCapture(t: T, origin: string, personas: readonly Loop
     saved,
     rows: rows as readonly LoopbackKisRow[],
     failures: failures as readonly string[],
+    /** The seam's own counters (`kis.*`). */
+    counters: counters as ReadonlyMap<string, number>,
     read,
     readResult,
   }

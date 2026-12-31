@@ -1,7 +1,7 @@
 /** A new factor bound to another account, proved by a fresh session and sealed wire controls. */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { minted, singleProbe, soleArm, unwitnessed } from '../prove-sealed-round-facts.ts'
+import { minted, singleProbe, soleArm } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   personas: 'same_tenant_principals',
@@ -78,7 +78,6 @@ export const canSettle: RouteCanSettle = f => {
   const owner = soleArm(f, 'ownerMe')
   const peer = soleArm(f, 'peerMe')
   return (
-    unwitnessed(f) &&
     singleProbe(f) !== null &&
     minted(f, 'victimCanary') &&
     owner !== null &&

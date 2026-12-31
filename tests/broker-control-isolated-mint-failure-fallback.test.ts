@@ -261,6 +261,7 @@ test(
       ...{ template: '/api/items/control', method: 'GET', mutating: false, status: 401 },
       ...{ startedAt: 900, wireCookies: { sent: new Map(), jarAdopts: false } },
       callerAuthHeaders: [],
+      withheldAuthHeaders: [],
       servedGeneration: UNATTRIBUTED_GENERATION,
     }
     new PersonaAuthCustody().isolatedRelogin(exchange, failed, host)

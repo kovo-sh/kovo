@@ -190,9 +190,9 @@ test('after a restore in the background, status leads to setup, which finishes w
   await finish()
 
   const status = await pc.run(4, ['status', '--json'])
-  assert.equal(status.data.next.step, 'lab_boot', status.stdout)
+  assert.equal(status.data.next.step, 'ready', status.stdout)
   assert.deepEqual(new Set(commands(status)), new Set([SETUP, `${SETUP} --model-key`]))
-  assert.match(status.data.message, /kept the lab of this app/)
+  assert.match(status.data.overview, /✓ Starting the app in the lab/)
   await complete(pc.runSetup(5))
   assert.deepEqual([pc.world.seeds, pc.world.restores], [['app-a'], ['app-a']])
 })

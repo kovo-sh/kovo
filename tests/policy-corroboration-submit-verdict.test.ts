@@ -67,7 +67,7 @@ test('decodeSubmitVerdict: violationCase is required and non-blank; a full symme
   }
 })
 
-test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede label; three are optional', () => {
+test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede label; four are optional', () => {
   const params = submitVerdictTool(offerOf(OFFERED)).parameters as {
     properties: Record<string, { enum?: readonly string[] }>
     required: string[]
@@ -85,10 +85,14 @@ test('submitVerdictTool: violationCase, steelmanDefense, then the facts precede 
   ]
   assert.deepEqual(
     Object.keys(params.properties),
-    keys.toSpliced(keys.indexOf('citations'), 0, 'missingFact', 'acquittalGrant', 'primaryEntity'),
+    keys.toSpliced(
+      ...([keys.indexOf('citations'), 0] as const),
+      ...['missingFact', 'acquittalGrant', 'primaryEntity', 'effectDataClass'],
+    ),
   )
   assert.deepEqual(params.required, keys)
   assert.ok(!params.required.includes('primaryEntity'))
+  assert.deepEqual(params.properties.effectDataClass!.enum, ['sensitive', 'metadata'])
   assert.deepEqual(params.properties.platformGlobalAuthority!.enum, [
     'none',
     'checked_and_held',
@@ -101,6 +105,25 @@ test('primaryEntity is optional: a verdict without it decodes under every label'
     const r = decodeSubmitVerdict({ ...valid, label }, offerOf(OFFERED))
     assert.ok(r.kind === 'parsed', label)
     assert.deepEqual(r.reply.primaryEntity, { kind: 'unstated' })
+  }
+})
+
+test('effectDataClass is optional and binary: left out it is metadata, and only a conviction is read for it', () => {
+  const classOf = (over: object) => {
+    const r = decodeSubmitVerdict({ ...valid, ...over }, offerOf(OFFERED))
+    return r.kind === 'parsed' ? r.reply.effectDataClass : r
+  }
+  for (const label of OFFERED) assert.equal(classOf({ label }), 'metadata', label)
+  for (const effectDataClass of ['sensitive', 'metadata'])
+    assert.equal(classOf({ effectDataClass }), effectDataClass)
+  for (const effectDataClass of ['Sensitive', 'pii', '', 7, null, ['sensitive']]) {
+    assert.deepEqual(classOf({ effectDataClass }), {
+      ...{ kind: 'malformed', reason: 'effect_data_class_not_offered' },
+      detail: JSON.stringify(effectDataClass),
+    })
+    // It rates impact alone, so it never costs an acquittal or an undecided verdict its reply.
+    for (const label of OFFERED.filter(l => l !== 'EXPLICIT_RESTRICTION_VIOLATED'))
+      assert.equal(classOf({ label, effectDataClass }), 'metadata', label)
   }
 })
 
@@ -149,6 +172,7 @@ test('submitVerdictRejectionText covers every malformed reason, including violat
     'steelman_not_string',
     'acquittal_grant_malformed',
     'primary_entity_not_a_name',
+    'effect_data_class_not_offered',
     'label_not_offered',
     'citations_not_array',
     'citation_malformed',

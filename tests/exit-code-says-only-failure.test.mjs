@@ -63,8 +63,10 @@ const RUNS = [
   ...['list', 'inspect', 'export', 'approvals', 'approve', 'deny'].map(sub => `runs ${sub}`),
   ...['stop', 'pause', 'resume', 'budget'].map(sub => `runs ${sub}`),
 ]
-const expected = (command, status) =>
-  status === 'needs_human' && RUNS.includes(command) ? 3 : CODES[status]
+const expected = (command, status) => {
+  if (status === 'needs_human' && RUNS.includes(command)) return 3
+  return status === 'findings_or_reproduced' && command === 'wait' ? 0 : CODES[status]
+}
 
 test('every status has chosen its code, and the CLI and the contract of the envelope agree', () => {
   assert.deepEqual({ ...AGENT_EXIT_CODES }, CODES)
@@ -277,6 +279,17 @@ test('a scan stops a build as before: findings 2, a run or a live app that waits
   assert.deepEqual(await cli(['target', 'confirm', app, ...confirm]), [null, 0])
   assert.deepEqual(await scan(found, app, ['--json']), ['findings_or_reproduced', 2])
   assert.deepEqual(await scan(found, app, []), [null, 2])
+  // The same scan, told by a wait: it has gone well.
+  const wait = [
+    'wait',
+    '22222222-2222-4222-8222-222222222222',
+    '--url',
+    found,
+    '--token',
+    'a'.repeat(64),
+  ]
+  assert.deepEqual(await cli([...wait, '--json']), ['findings_or_reproduced', 0])
+  assert.deepEqual(await cli(wait), [null, 0])
   assert.deepEqual(await scan(paused, app, ['--json']), ['needs_human', 3])
   assert.deepEqual(await scan(paused, app, []), [null, 3])
 })

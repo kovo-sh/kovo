@@ -48,7 +48,8 @@ interface JudgedAssessmentRecordFacts {
 /** The judged assessment the Tier 2 host gate minted: only its brand (`tier: 'judged'`, CI exit `0`) is accepted. */
 export type JudgedAssessmentRecord = PolicyCorroboratedVerdict<JudgedAssessmentRecordFacts>
 
-/** The host's CVSS v3.1 grade of a judged row (`verify/cvss-v31.ts#deriveTier2VerifiedCvss31`), never the reviewer's. */
+/** The host's CVSS v3.1 grade of a judged row (`verify/cvss-v31.ts#deriveTier2VerifiedCvss31`), never the reviewer's.
+ * Its data class is the one the host attested against the cited spans. */
 export interface AssessmentGrade {
   readonly score: number
   readonly vector: string

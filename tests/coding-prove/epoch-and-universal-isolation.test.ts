@@ -482,7 +482,7 @@ describe('M4b: a universal round through the real prove host', () => {
     assert.equal(out.reasonCode, 'effect_policy_open', JSON.stringify(out))
     assert.equal(out.oracle, 'cross_tenant_read')
     assert.ok(count(CANDIDATE_TAGS_ISOLATED) > 0)
-    assert.equal(count('coding_prove.universal.ambiguous_multi_oracle'), 0)
+    assert.equal(count('coding_prove.universal.premise_conflict'), 0)
   })
 
   for (const [twin, reason] of [

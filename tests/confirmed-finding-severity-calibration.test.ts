@@ -347,6 +347,7 @@ describe('Tier 2 Live Verified row -> CVSS (advisory)', () => {
   ) =>
     tier2CvssOf({
       ...{ vulnClass: 'tenancy_canary', method: 'GET', effect: DISCLOSED, snapshot },
+      effectDataClass: 'metadata',
       ...over,
     })!.components
 

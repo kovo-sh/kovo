@@ -19,6 +19,7 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import {
   hasExclusiveNonAuthzMint,
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type SealedRoundFacts,
@@ -94,6 +95,7 @@ function roundOf(kinds: readonly string[], method: string) {
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
   const intent = recordedProbeIntentOf(
     state as unknown as Parameters<typeof recordedProbeIntentOf>[0],
@@ -149,8 +151,12 @@ describe('1. an exclusive non-AuthZ mint never routes a universal round to AuthZ
     settleUniversalSet(
       facts,
       [
-        { oracle: 'missing_authentication', settle: async () => reject(authzCode) },
-        { oracle: 'compute_expr', settle: async () => reject('causal_effect_unwitnessed') },
+        { oracle: 'missing_authentication', mode: null, settle: async () => reject(authzCode) },
+        {
+          oracle: 'compute_expr',
+          mode: null,
+          settle: async () => reject('causal_effect_unwitnessed'),
+        },
       ],
       () => undefined,
     )
@@ -220,7 +226,7 @@ describe('2. compute_expr settles kovo.control and kovo.probe({ observe })', () 
       assert.equal(out.confirmed, true, JSON.stringify(out))
       assert.equal(out.oracle, 'compute_expr')
       assert.equal(counters.get('coding_prove.universal.settled.compute_expr'), 2)
-      assert.equal(counters.get('coding_prove.universal.ambiguous_multi_oracle') ?? 0, 0)
+      assert.equal(counters.get('coding_prove.universal.premise_conflict') ?? 0, 0)
       assert.deepEqual(anonymous, [], 'no anonymous tenancy control reached the target')
     })
 
