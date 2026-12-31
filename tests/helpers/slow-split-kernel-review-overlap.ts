@@ -150,7 +150,7 @@ export async function jobDone(
   const preHeads: (string | null)[] = []
   let reviews = 0
   let pres = 0
-  const startPreEnqueue = async (job: { branch: string; localWorktree: string }, d: PreDeps) => {
+  const check = async (job: { branch: string; localWorktree: string }, d: PreDeps) => {
     const n = ++pres
     events.push(`pre:start:${n}`)
     const startedAt = Date.now()
@@ -161,6 +161,10 @@ export async function jobDone(
     events.push(`pre:end:${n}`)
     return { pre, headStart, headEnd, startedAt, finishedAt: Date.now() }
   }
+  const startPreEnqueue = (job: { branch: string; localWorktree: string }, d: PreDeps) => ({
+    done: check(job, d),
+    cancel: async () => {},
+  })
   const code = await rs.runJobDone(['--ctx', ctxFile], {
     env: caseEnv(t, {
       KOVO_STATE_DIR: dir,

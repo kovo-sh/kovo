@@ -1,3 +1,4 @@
+// @linux-only: the last case needs Docker
 // A lab never moves an image tag of the user's: what Kovo builds for a lab gets the lab's own name, whatever the lab file
 // says, `kovo lab restore` and the purge find it there, and an image Kovo did not build is used or pulled, never replaced.
 // The engine is an in-memory fake that keeps names as Docker and Compose do, except in the last test, which uses throwaway

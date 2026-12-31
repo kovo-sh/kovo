@@ -15,6 +15,7 @@ import {
 import type { ExtHttpReply } from '../src/server/runtime/lab/ext-mock-http.ts'
 import { MockOidcProvider } from '../src/server/runtime/lab/ext-mock-oidc.ts'
 import { labIdpConfigSchema } from '../src/server/runtime/lab/lab-idp-config.ts'
+import type { LabIdpConfig } from '../src/server/runtime/lab/lab-idp-config.ts'
 import { LabIdp } from '../src/server/runtime/lab/lab-idp.ts'
 import { labIdpCli, labRepo, verifiedClaims } from './helpers/lab-idp-lab.ts'
 
@@ -37,7 +38,7 @@ const BOB = {
 const TENANT = {
   domain: DOMAIN,
   clients: [
-    { name: 'web', redirectUris: ['/auth/callback'] },
+    { name: 'web', redirectUris: ['/auth/callback'], logoutUris: ['/', '/Bye', '/bye?from=app'] },
     { name: 'spa', redirectUris: ['/auth/callback'], public: true, clientId: SPA_ID },
   ],
   apis: [
@@ -131,12 +132,12 @@ function auth0Lab(t: TestContext, signIn: Record<string, unknown> = SIGN_IN) {
     advance: (sec: number) => void (now += sec * 1000),
     nowSec: () => Math.floor(now / 1000),
     issued: () => primary.snapshotIssuanceLedger().records,
-    /** The service starts again: from its saved state, and with the settings of the boot. */
-    restart: () => {
+    /** The service starts again: from its saved state, and with the settings of the boot, or of another one. */
+    restart: (settings: LabIdpConfig = config) => {
       const saved = JSON.parse(JSON.stringify([primary.snapshot(), idp.snapshot()]))
       primary = MockOidcProvider.restore(saved[0], () => now)
       const loaded = LabIdp.restore(saved[1], options(primary))
-      idp = LabIdp.configure(config, loaded.snapshot(), options(primary))
+      idp = LabIdp.configure(settings, loaded.snapshot(), options(primary))
     },
   }
 }
@@ -153,6 +154,8 @@ test('an app of an Auth0 tenant signs in', async t => {
       token_endpoint: `${ORIGIN}/oauth/token`,
       userinfo_endpoint: `${ORIGIN}/userinfo`,
       jwks_uri: `${ORIGIN}/.well-known/jwks.json`,
+      revocation_endpoint: `${ORIGIN}/oauth/revoke`,
+      end_session_endpoint: `${ORIGIN}/oidc/logout`,
     })
     assert.deepEqual(document['code_challenge_methods_supported'], ['S256'])
     assert.deepEqual(document['response_modes_supported'], ['query'])
@@ -367,20 +370,113 @@ test('an app of an Auth0 tenant signs in', async t => {
     assert.equal(lab.userinfo(sealed).status, 401, 'good for a day')
   })
 
+  await t.test('after signing out the browser goes only where the client lists it', () => {
+    const id = lab.client.client_id
+    const out = (path: string, query: Query) =>
+      lab.send('GET', `${path}?${new URLSearchParams(query)}`)
+    const leads = (reply: ExtHttpReply, to: string) =>
+      assert.deepEqual([reply.status, locationOf(reply).href], [302, to])
+    const refused = (reply: ExtHttpReply, why: RegExp) => {
+      assert.equal(reply.status, 400, reply.body)
+      assert.ok(!reply.headers.some(([name]) => name === 'location'))
+      assert.match(reply.body, why)
+      assert.doesNotMatch(reply.body, /elsewhere/)
+    }
+    const notListed = /not in logoutUris of this app/
+    const v2 = (query: Query) => out('/v2/logout', query)
+    // Without a path or with one, and with what Auth0 does not compare there.
+    for (const returnTo of [APP, `${APP}/Bye`, `${APP}/Bye?a=1&error=x#top`])
+      leads(v2({ client_id: id, returnTo }), new URL(returnTo).href)
+    leads(v2({ client_id: id, returnTo: 'HTTP://App-A-Web:3000/Bye' }), `${APP}/Bye`)
+    leads(v2({ client_id: id }), `${APP}/`)
+    const foreign = ['https://elsewhere.test/', `${APP}.elsewhere.test/`, `${APP}@elsewhere.test/`]
+    for (const returnTo of [...foreign, `${APP}/BYE`, `${APP}/Bye/`, '/Bye', 'javascript:alert(1)'])
+      refused(v2({ client_id: id, returnTo }), notListed)
+    refused(v2({ returnTo: `${APP}/Bye` }), /list of the whole tenant/)
+    refused(v2({ client_id: SPA_ID, returnTo: `${APP}/Bye` }), notListed)
+    refused(v2({ client_id: 'elsewhere' }), /no app with this client_id/)
+    assert.equal(v2({ client_id: SPA_ID }).status, 200, 'the app lists no address')
+    assert.equal(lab.send('POST', '/v2/logout').status, 405)
+
+    const got = lab.tokens({ audience: REPORTS, scope: 'openid read:reports' })
+    const id_token_hint: string = got['id_token']
+    const oidc = (query: Query) => out('/oidc/logout', query)
+    const post_logout_redirect_uri = `${APP}/Bye`
+    const asks = { post_logout_redirect_uri, state: 's 1' }
+    leads(oidc({ ...asks, client_id: id, id_token_hint }), `${APP}/Bye?state=s+1`)
+    leads(oidc({ ...asks, client_id: id }), `${APP}/Bye?state=s+1`)
+    leads(lab.post('/oidc/logout', { ...asks, id_token_hint }), `${APP}/Bye?state=s+1`)
+    leads(oidc({ client_id: id }), `${APP}/`)
+    const listed = { post_logout_redirect_uri: `${APP}/bye?from=app` }
+    leads(oidc({ ...listed, client_id: id }), `${APP}/bye?from=app`)
+    // Here Auth0 wants the exact address.
+    for (const uri of [...foreign, `${APP}/Bye?a=1`, `${APP}/bye`, `${APP}/bYE`])
+      refused(oidc({ client_id: id, post_logout_redirect_uri: uri }), notListed)
+    refused(oidc({ ...asks, client_id: SPA_ID, id_token_hint }), /another app than client_id/)
+    const made = `${id_token_hint.slice(0, -8)}AAAAAAAA`
+    for (const other of [got['access_token'], lab.tokens()['access_token'], made, 'x'])
+      refused(oidc({ ...asks, client_id: id, id_token_hint: other }), /no ID token of this tenant/)
+    lab.advance(DAY_SEC)
+    leads(oidc({ ...asks, id_token_hint }), `${APP}/Bye?state=s+1`)
+  })
+
+  await t.test('a renewal token ends at once, and the access token lives on', () => {
+    const scope = 'openid offline_access'
+    const { refresh_token: token, access_token: access } = lab.tokens({ scope })
+    const { refresh_token: other } = lab.tokens({ scope })
+    const revoke = (form: Query) => lab.post('/oauth/revoke', form)
+    const answer = (reply: ExtHttpReply) => [reply.status, parse(reply)['error']]
+    assert.deepEqual(answer(revoke({ ...lab.client, client_secret: 'wrong', token })), [
+      ...[401, 'invalid_client'],
+    ])
+    assert.deepEqual(answer(revoke({ client_id: SPA_ID, token })), [400, 'invalid_grant'])
+    assert.deepEqual(answer(revoke(lab.client)), [400, 'invalid_request'])
+    assert.equal(lab.send('GET', '/oauth/revoke').status, 405)
+    assert.equal(lab.renew(token).status, 200, 'nobody ended it yet')
+    for (const text of ['made-up', access, token, token]) {
+      const done = revoke({ ...lab.client, token: text, token_type_hint: 'refresh_token' })
+      assert.deepEqual([done.status, done.body], [200, ''])
+    }
+    lab.restart()
+    assert.deepEqual(answer(lab.renew(token)), [400, 'invalid_grant'])
+    assert.equal(lab.userinfo(access).status, 200)
+    assert.equal(lab.renew(other).status, 200, 'the one of another sign-in')
+    const json = JSON.stringify({ ...lab.client, token: other })
+    const viaJson = lab.send('POST', '/oauth/revoke', [['Content-Type', 'application/json']], json)
+    assert.equal(viaJson.status, 200)
+    assert.deepEqual(answer(lab.renew(other)), [400, 'invalid_grant'])
+  })
+
   await t.test('other addresses answer 404, and the log has no secret', () => {
     lab.log.length = 0
-    for (const path of ['/v2/logout', '/oidc/logout', '/api/v2/users', '/oauth/revoke', '/token'])
+    for (const path of [
+      '/logout',
+      '/samlp/logout',
+      '/api/v2/users',
+      '/oauth/device/code',
+      '/token',
+    ])
       assert.equal(lab.send('GET', `${path}?token=s3cret-value`).status, 404, path)
     assert.equal(lab.log.length, 5)
-    assert.equal(lab.log[0], 'Auth0 stand-in: GET /v2/logout is not in the lab (404)')
+    assert.equal(lab.log[0], 'Auth0 stand-in: GET /logout is not in the lab (404)')
     lab.renew('s3cret-value')
     lab.userinfo('s3cret-value')
     lab.authorize({ audience: 's3cret-value' })
     lab.tokens()
+    lab.post('/oauth/revoke', { ...lab.client, client_secret: 's3cret-value' })
+    const out = (returnTo: string) =>
+      lab.send(
+        'GET',
+        `/v2/logout?${new URLSearchParams({ client_id: lab.client.client_id, returnTo })}`,
+      )
+    assert.equal(out(`${APP}/Bye?error=s3cret-value`).status, 302, 'the query is the app’s own')
+    out('https://s3cret-value.test/')
     assert.deepEqual(lab.log.slice(5), [
       'Auth0 stand-in: POST /oauth/token refused (400 invalid_grant)',
       'Auth0 stand-in: GET /userinfo refused (401 invalid_token)',
       'Auth0 stand-in: GET /authorize refused (302 access_denied)',
+      'Auth0 stand-in: POST /oauth/revoke refused (401 invalid_client)',
+      'Auth0 stand-in: GET /v2/logout refused (400)',
     ])
     assert.ok(!lab.log.join().includes('s3cret-value'))
   })
@@ -396,6 +492,164 @@ test('a tenant with a default audience, and a role without a claim name', t => {
   assert.ok(!JSON.stringify(said).includes('admin'), 'the role is in no token')
 })
 
+/** Ada and Bob are in one organization each, Cleo in none; `spa` needs one, and `kiosk` takes none. */
+const CLEO = { email: 'cleo@app-c.test', password: 'lab-cleo-1' }
+const KIOSK_ID = 'kioskClientIdFromTheCode'
+const [web, spa] = TENANT.clients
+const ORGANIZATIONS = {
+  auth0: {
+    ...TENANT,
+    organizations: true,
+    clients: [
+      web,
+      { ...spa, organizationUsage: 'require' },
+      { ...spa, name: 'kiosk', clientId: KIOSK_ID, organizationUsage: 'deny' },
+    ],
+  },
+  accounts: [
+    { ...ADA, persona: { tenant: 'org-a' } },
+    { ...BOB, persona: { tenant: 'org-b' } },
+    CLEO,
+  ],
+}
+
+test('accounts of two organizations sign in, each to its own', async t => {
+  const lab = auth0Lab(t, ORGANIZATIONS)
+  const [ofAda, ofBob] = lab.tenant.organizations.map(o => o.id)
+  assert.ok(ofAda !== undefined && ofBob !== undefined)
+  const scope = 'openid email offline_access read:reports'
+  /** The organization in both tokens, which have to agree. */
+  const organizationIn = (got: Tokens) => {
+    const [access, id] = [lab.read(got['access_token']), lab.read(got['id_token'])]
+    assert.deepEqual([id['org_id'], id['org_name']], [access['org_id'], access['org_name']])
+    return [access['org_id'], access['org_name']]
+  }
+  const refusal = (to: URL) => {
+    assert.equal(to.origin + to.pathname, CALLBACK, to.href)
+    assert.equal(to.searchParams.has('code'), false)
+    assert.equal(to.searchParams.get('state'), 'st-1')
+    return [to.searchParams.get('error'), to.searchParams.get('error_description')]
+  }
+
+  await t.test('a member gets org_id in both tokens, by number or name, and no org_name', () => {
+    for (const organization of [ofAda, 'org-a', 'Org-A'])
+      assert.deepEqual(
+        organizationIn(lab.tokens({ audience: REPORTS, scope, organization })),
+        [ofAda, undefined],
+        organization,
+      )
+    const bob = lab.tokens({ audience: REPORTS, scope, organization: ofBob }, BOB)
+    assert.deepEqual(organizationIn(bob), [ofBob, undefined])
+  })
+
+  await t.test('a stranger learns nothing: the sign-in page comes first, for everybody', () => {
+    for (const organization of [ofAda, 'org-a', 'org_0000000000000000', 'nobody']) {
+      const page = locationOf(lab.authorize({ organization }))
+      assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH, organization)
+      const silent = locationOf(lab.authorize({ organization, prompt: 'none' }))
+      assert.equal(silent.searchParams.get('error'), 'login_required', organization)
+    }
+    const issued = lab.issued().length
+    const [error, words] = refusal(lab.signIn({ organization: ofAda }, BOB))
+    assert.equal(error, 'access_denied')
+    for (const organization of ['org-a', 'org_0000000000000000', 'nobody'])
+      assert.deepEqual(refusal(lab.signIn({ organization }, BOB)), [error, words], organization)
+    assert.equal(lab.issued().length, issued, 'no code was given out')
+    assert.ok(lab.log.includes('Auth0 stand-in: POST /kovo/sign-in refused (302 access_denied)'))
+  })
+
+  await t.test('without the parameter the client decides', () => {
+    for (const none of [{}, { organization: '' }] as Query[])
+      assert.deepEqual(organizationIn(lab.tokens({ audience: REPORTS, scope, ...none })), [
+        undefined,
+        undefined,
+      ])
+    const viaSpa = lab.codeFor({ client_id: SPA_ID, audience: REPORTS, scope }, BOB)
+    const got = parse(lab.post('/oauth/token', { client_id: SPA_ID, ...lab.exchange(viaSpa) }))
+    assert.deepEqual(organizationIn(got), [ofBob, undefined], 'require: the first of the account')
+    assert.equal(refusal(lab.signIn({ client_id: SPA_ID }, CLEO))[0], 'access_denied')
+    const kiosk = { client_id: KIOSK_ID }
+    assert.equal(
+      refusal(locationOf(lab.authorize({ ...kiosk, organization: ofAda })))[0],
+      'invalid_request',
+    )
+    const plain = lab.post('/oauth/token', { ...kiosk, ...lab.exchange(lab.codeFor(kiosk)) })
+    assert.equal('org_id' in lab.read(parse(plain)['id_token']), false)
+  })
+
+  await t.test('a renewal keeps the organization, and ends with the membership', () => {
+    const inOrganization = lab.tokens({ audience: REPORTS, scope, organization: ofAda })
+    const outside = lab.tokens({ audience: REPORTS, scope })
+    const open = lab.codeFor({ audience: REPORTS, scope, organization: ofAda })
+    lab.restart()
+    const asksAnother = { organization: ofBob }
+    for (const more of [{}, asksAnother]) {
+      const renewed = lab.renew(inOrganization['refresh_token'], more)
+      assert.deepEqual(organizationIn(parse(renewed)), [ofAda, undefined])
+    }
+    assert.deepEqual(organizationIn(parse(lab.renew(outside['refresh_token']))), [
+      undefined,
+      undefined,
+    ])
+    // The next boot has Ada in Bob's organization.
+    const accounts = lab.tenant.accounts.map(a =>
+      a.email === ADA.email ? { ...a, organizations: [ofBob] } : a,
+    )
+    lab.restart({ ...lab.config, providers: [{ ...lab.tenant, accounts }] })
+    const ended = [
+      lab.renew(inOrganization['refresh_token']),
+      lab.post('/oauth/token', { ...lab.client, ...lab.exchange(open) }),
+    ]
+    for (const answer of ended)
+      assert.deepEqual([answer.status, parse(answer)['error']], [400, 'invalid_grant'])
+    assert.equal(lab.renew(outside['refresh_token']).status, 200, 'the account itself goes on')
+  })
+})
+
+test('a tenant with numbers of its own, and names in the tokens', t => {
+  const [acme, second] = ['org_9ybsU1dN2dKfDkBi', 'org_vIK75NKFvaozQsFy']
+  const organizations = [
+    { tenant: 'org-a', id: acme, name: 'acme' },
+    { tenant: 'org-a', id: second, name: 'acme-labs' },
+  ]
+  const auth0 = { ...ORGANIZATIONS.auth0, organizations, organizationNames: true }
+  const lab = auth0Lab(t, { ...ORGANIZATIONS, auth0 })
+  const said = (query: Query, client: Query = lab.client) => {
+    const code = lab.codeFor({ client_id: client['client_id'] ?? '', ...query })
+    const got = parse(lab.post('/oauth/token', { ...client, ...lab.exchange(code) }))
+    const { org_id, org_name } = lab.read(got['id_token'])
+    return [org_id, org_name]
+  }
+  assert.deepEqual(said({ organization: 'acme-labs' }), [second, 'acme-labs'])
+  assert.deepEqual(said({}), [undefined, undefined])
+  assert.deepEqual(said({}, { client_id: SPA_ID }), [acme, 'acme'], 'the first of two')
+  const { searchParams } = lab.signIn({ organization: acme }, BOB)
+  assert.equal(searchParams.get('error'), 'access_denied', 'his tenant is not in the list')
+})
+
+test('the lab file: made-up organizations are the same at every boot, and the message has them', t => {
+  const read = (signIn: object) => {
+    const repo = labRepo(t, { signIn })
+    const file = labIdpCli.readLabSignIn(repo)
+    labIdpCli.mintSignInClients(repo, file)
+    const [provider] = labIdpCli.planLabIdp(repo, file, [APP]).providers
+    return { provider, note: labIdpCli.signInReports(file)[0].note }
+  }
+  const { provider, note } = read(ORGANIZATIONS)
+  const [first, second] = provider.organizations
+  assert.deepEqual([first.name, second.name], ['org-a', 'org-b'])
+  assert.match(first.id, /^org_[0-9a-f]{16}$/)
+  assert.deepEqual(read(ORGANIZATIONS).provider.organizations, provider.organizations)
+  assert.ok(note.includes(`its organizations: org-a is ${first.id}, org-b is ${second.id}.`), note)
+  const listed = [{ tenant: 'org-a', id: 'org_1', name: 'acme' }]
+  const own = read({ ...ORGANIZATIONS, auth0: { ...ORGANIZATIONS.auth0, organizations: listed } })
+  assert.match(own.note, /its organizations: acme is org_1 \(tenant org-a\)\./)
+  // A service from before organizations refuses a setting it does not know.
+  const without = read(SIGN_IN)
+  assert.ok(!JSON.stringify(without.provider).includes('rganization'))
+  assert.doesNotMatch(without.note, /organization/)
+})
+
 test('the lab file: made-up clients, the tenant host, the warning about roles', t => {
   const repo = labRepo(t, { signIn: SIGN_IN })
   const file = labIdpCli.readLabSignIn(repo)
@@ -405,6 +659,7 @@ test('the lab file: made-up clients, the tenant host, the warning about roles', 
   labIdpCli.mintSignInClients(repo, file)
   assert.deepEqual(plan().clients, clients, 'made up once')
   assert.match(clients[0].clientId, /^[0-9a-f]{32}$/)
+  assert.deepEqual(clients[0].logoutUris, [`${APP}/`, `${APP}/Bye`, `${APP}/bye?from=app`])
   assert.deepEqual(clients[1], {
     ...{ clientId: SPA_ID, clientSecret: null, redirectUris: [CALLBACK] },
   })
@@ -448,11 +703,13 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
   ])
     refused(tenant({ domain }), /auth0\.domain must be the bare host/)
   refused(tenant({ domain: 'accounts.google.com' }), /which another provider of signIn has already/)
-  refused(tenant({ organizations: true }), /auth0 has "organizations"/)
+  refused(tenant({ connections: true }), /auth0 has "connections"/)
   refused(tenant({ clients: [] }), /auth0\.clients must list/)
   refused(tenant({ clients: [{ ...clients[0], name: 'My App' }] }), /clients\[0\] needs a `name`/)
   refused(tenant({ clients: [clients[0], clients[0]] }), /two named "web"/)
-  refused(tenant({ clients: [{ ...clients[0], logoutUris: ['/'] }] }), /has "logoutUris"/)
+  refused(tenant({ clients: [{ ...clients[0], logoutUrls: ['/'] }] }), /has "logoutUrls"/)
+  for (const logoutUris of ['/', ['bye'], ['//elsewhere.test'], ['https://*.app-a.test']])
+    refused(tenant({ clients: [{ ...clients[0], logoutUris }] }), /clients\[0\]\.logoutUris must/)
   refused(tenant({ clients: [{ name: 'web' }] }), /clients\[0\]\.redirectUris/)
   refused(tenant({ apis: [{ audience: `${ORIGIN}/api/v2/` }] }), /Management API is not in the lab/)
   refused(tenant({ apis: [...apis, { audience: ORDERS }] }), /one audience twice/)
@@ -464,6 +721,26 @@ test('a malformed signIn.auth0 is refused, naming the field', t => {
   refused({ accounts: [{ ...ADA, id: BOB.id }, BOB] }, /has the id auth0\|bob twice/)
   refused({ accounts: [{ ...ADA, permissions: ['read:all'] }] }, /"read:all", which no API/)
   refused({ accounts: [{ ...ADA, emailVerified: 'no' }] }, /emailVerified must be true or false/)
+  const { accounts, auth0: withOrganizations } = ORGANIZATIONS
+  const organized = (over: object, reason: RegExp, own: object[] = accounts) =>
+    refused({ auth0: { ...withOrganizations, ...over }, accounts: own }, reason)
+  const list = (...organizations: object[]) => ({ organizations })
+  organized({ organizations: 'yes' }, /organizations must be true, or a list/)
+  organized({}, /no account has a `persona\.tenant`/, [ADA, BOB])
+  for (const name of ['Org A', 'org_a'])
+    organized({}, /is no name for an organization/, [{ ...ADA, persona: { tenant: name } }])
+  organized(list({ tenant: 'org-c' }), /organizations\[0\] needs the `tenant`/)
+  organized(list({ tenant: 'org-a', title: 'A' }), /organizations\[0\] has "title"/)
+  organized(list({ tenant: 'org-a', name: 'Acme' }), /organizations\[0\] needs a `name`/)
+  organized(list({ tenant: 'org-a', id: 'acme' }), /organizations\[0\]\.id must be the whole id/)
+  organized(list({ tenant: 'org-a' }, { tenant: 'org-a' }), /organizations\[1\] has the id or/)
+  organized({ organizationNames: 'yes' }, /organizationNames must be true or false/)
+  organized({ clients: [{ ...web, organizationUsage: 'maybe' }] }, /organizationUsage must be one/)
+  refused(tenant({ organizationNames: true }), /organizationNames needs `organizations`/)
+  refused(
+    tenant({ clients: [{ ...web, organizationUsage: 'deny' }] }),
+    /clients\[0\]\.organizationUsage needs `organizations`/,
+  )
   const plain = { auth0: undefined, oidc: { redirectUris: ['/cb'] } }
   refused(plain, /has "permissions"; only signIn\.auth0 takes it/)
   const externalServices = [{ name: 'Auth0', host: DOMAIN, mode: 'test' }]

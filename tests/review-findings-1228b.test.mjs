@@ -1,3 +1,4 @@
+// @linux-only: some cases start Kovo's rootless Docker, which is for Linux
 // What a review found about data that is in use: two starts of Kovo's Docker never set healthy data aside, only the engine Kovo
 // started proves that data is damaged, the disk check measures a data folder behind a link and asks every Docker setup reuses on a
 // Mac, and `kovo status` names the command that setup named after a failure.

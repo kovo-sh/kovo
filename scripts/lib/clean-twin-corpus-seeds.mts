@@ -55,7 +55,9 @@ import {
 } from './clean-twin-corpus-credential-redemption-seeds.mts'
 import { CSWSH_PIN_KEY, cswshSeedsOf } from './clean-twin-corpus-cswsh-seeds.mts'
 import {
+  SQL_CANARY_PIN_KEY,
   SQL_CONTAINMENT_PIN_KEY,
+  sqlCanarySeedsOf,
   sqlContainmentSeedsOf,
 } from './clean-twin-corpus-sql-containment-seeds.mts'
 import {
@@ -306,6 +308,8 @@ export interface CorpusSeeds {
   readonly enrollment: FuzzFixture[]
   /** Every confirming TP `sqlContainmentPins` round (`clean-twin-corpus-sql-containment-seeds.mts`): Family AL's seeds. */
   readonly sqlContainment: FuzzFixture[]
+  /** Every confirming TP `sqlCanaryPins` round (same module): the SQL canary family's seeds. */
+  readonly sqlCanary: FuzzFixture[]
   /** Every confirming TP multipart `r6k2Pins` input (`clean-twin-corpus-multipart-csrf-seeds.mts`): Family AW's seeds. */
   readonly multipartCsrf: FuzzFixture[]
   /** Every confirming TP `wireRbacPins` round (`clean-twin-corpus-wire-rbac-seeds.mts`): Family BI's seeds. */
@@ -361,6 +365,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
   const credentialRedemption: FuzzFixture[] = []
   const enrollment: FuzzFixture[] = []
   const sqlContainment: FuzzFixture[] = []
+  const sqlCanary: FuzzFixture[] = []
   const multipartCsrf: FuzzFixture[] = []
   const wireRbac: FuzzFixture[] = []
   const cryptoScope: FuzzFixture[] = []
@@ -391,6 +396,8 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
       enrollment.push(...enrollmentSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(SQL_CONTAINMENT_PIN_KEY))
       sqlContainment.push(...sqlContainmentSeedsOf(file, JSON.parse(text) as unknown))
+    if (text.includes(SQL_CANARY_PIN_KEY))
+      sqlCanary.push(...sqlCanarySeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(MULTIPART_CSRF_PIN_KEY))
       multipartCsrf.push(...multipartCsrfSeedsOf(file, JSON.parse(text) as unknown))
     if (text.includes(WIRE_RBAC_PIN_KEY))
@@ -445,6 +452,7 @@ export function loadAllCorpusSeeds(): CorpusSeeds {
     credentialRedemption,
     enrollment,
     sqlContainment,
+    sqlCanary,
     multipartCsrf,
     wireRbac,
     cryptoScope,

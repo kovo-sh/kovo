@@ -40,7 +40,7 @@ import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { parseCompactJws } from '../transport/broker-wire-custody.ts'
 import { searchSecrets } from './secret-search.ts'
 
-/** The vendor of its routes (`withFirebaseRoutes` in `packages/cli/src/lab-firebase.mjs`). */
+/** The vendor of its routes (`FIREBASE.routes` in `packages/cli/src/lab-firebase.mjs`). */
 const VENDOR = 'firebase'
 const SHARED_HOST = 'www.googleapis.com'
 /** Led to the service for the app's own server alone (`SHARED_HOSTS` in `packages/cli/assets/lab-firebase/hosts.mjs`). */

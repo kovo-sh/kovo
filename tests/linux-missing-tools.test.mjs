@@ -191,7 +191,9 @@ async function runGentoo(t, { packageList, binaryHost }) {
   const tool = (name, body) =>
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   const record = name => `echo "${name} $*" >> '${log}'`
-  tool('emerge', record('emerge'))
+  // `emerge` also installs: the script then looks for what the package brings, which this computer itself may not have.
+  const installs = `for name in newuidmap newgidmap; do cp '${join(bin, 'portageq')}' "${bin}/$name"; done`
+  tool('emerge', `${record('emerge')}\n${installs}`)
   tool('emerge-webrsync', record('emerge-webrsync'))
   tool('portageq', `[ "$1" = get_repo_path ] && echo '${repo}'`)
   if (packageList) {

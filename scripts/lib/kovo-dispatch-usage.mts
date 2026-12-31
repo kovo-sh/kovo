@@ -273,8 +273,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          Per job: "reviewModel" wins over the CLI default.
   --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it
                          (or --kernel-review), such a job fails KERNEL_MANIFEST_VIOLATION <files> before any merge (branch
-                         kept). Per job: "allowKernel": true|false. A kernel diff that would auto-merge also needs
-                         --kernel-review, else it fails KERNEL_REVIEW_REQUIRED and is never enqueued (or pass --hold).
+                         kept); a lease that names such a file without either flag is refused at launch
+                         (KERNEL_LEASE_NEEDS_FLAG). Per job: "allowKernel": true|false. A kernel diff that would
+                         auto-merge also needs --kernel-review, else it fails KERNEL_REVIEW_REQUIRED and is never enqueued (or pass --hold).
 ${PREFLIGHT_REVIEW_USAGE.trimEnd()}
   --timeout-sec <n>      Kill a job (or --dag cmd job) still running after n seconds (exit ${TIMEOUT_EXIT_CODE}).
   --red-lock-wait-sec <n> --dag: a job whose merge is blocked by main-red.lock waits up to n seconds

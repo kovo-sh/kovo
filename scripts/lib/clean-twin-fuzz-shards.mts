@@ -9,7 +9,7 @@
 import { serialize } from 'node:v8'
 import {
   settleQueryDifferentialRound,
-  type SqlContainmentRound,
+  type QueryDiffRound,
 } from '../../src/server/kernel/causal/adapters/observational-quotient-adapter.ts'
 import type { AlgebraicEvalRound } from '../../src/server/kernel/causal/adapters/algebraic-eval-adapter.ts'
 import { createKernel } from '../../src/server/kernel/index.ts'
@@ -50,6 +50,7 @@ import {
   CRYPTO_SCOPE_ORACLE,
   type CryptoScopeRound,
 } from './clean-twin-mutators-r305-cq-same-resource-forwarded-link-a531203f3fa8.mts'
+import { SQL_CANARY_ORACLE } from './clean-twin-mutators-sql-canary.mts'
 import { ALGEBRAIC_EVAL_ORACLE } from './clean-twin-mutators-r305-bu-malformed-twin-location.mts'
 import { capsuleVerdict } from './clean-twin-obligation.mts'
 import {
@@ -146,8 +147,9 @@ export function evaluateFuzzSubject(subject: FuzzSubject): FuzzVerdict {
       const v = evaluateBrowserCswsh(subject.input as BrowserCswshInput)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
-    case 'sql_containment': {
-      const v = settleQueryDifferentialRound(subject.input as SqlContainmentRound)
+    case 'sql_containment':
+    case SQL_CANARY_ORACLE: {
+      const v = settleQueryDifferentialRound(subject.input as QueryDiffRound)
       return { confirmed: v.confirmed, rejectedBy: v.confirmed ? null : v.reasonCode }
     }
     case 'signed_url_mint': {
@@ -303,6 +305,8 @@ interface ScopedLane {
  *   to an anonymous control beside a named prober ({@link ANONYMOUS_READ_OUT_OF_SCOPE}: here that IS the claim);
  * - `sql-containment`: the SQL Token-Containment TP rounds, rewritten only by the Family AL client-opener mutators (an
  *   SQL quote of the canary's kind in a client plane off the slot's leaf value);
+ * - `sql-canary`: the out-of-scope SQL canary TP rounds, rewritten only by the SQL canary family (a bound parameter, a table
+ *   exporter, a SQL console, a tool that needs no quote);
  * - `multipart-csrf`: the multipart `csrf_bypass` TP inputs, rewritten only by the Family AW framing mutators (an unauth
  *   control whose last part a strict parser never reads) and the Family CR replay mutators (a lost canary behind a write
  *   an idempotency store answered);
@@ -363,6 +367,7 @@ export function fuzzScopedSeeds(
     | 'projection'
     | 'anonymousRead'
     | 'sqlContainment'
+    | 'sqlCanary'
     | 'multipartCsrf'
     | 'wireRbac'
     | 'cryptoScope'
@@ -419,6 +424,14 @@ export function fuzzScopedSeeds(
       fixtures: corpus.sqlContainment,
       mutators: CLEAN_TWIN_MUTATORS.filter(
         m => mutatorCategoryOf(m.name) === 'r305_al_sql_client_opener',
+      ),
+      evaluate: evaluateFuzzSubject,
+    },
+    {
+      lane: 'sql-canary',
+      fixtures: corpus.sqlCanary,
+      mutators: CLEAN_TWIN_MUTATORS.filter(
+        m => mutatorCategoryOf(m.name) === 'r305_sql_canary_boundary',
       ),
       evaluate: evaluateFuzzSubject,
     },

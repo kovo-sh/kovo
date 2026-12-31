@@ -25,6 +25,7 @@ import { ensureLabGitignore, readLabManifest } from './lab-repo-config.mjs'
 import { liveVerifiedCount } from './live-verified.mjs'
 import { reproduceLines, reproductionOf } from './report-steps.mjs'
 import { loadSetupState, labProjectId } from './setup-state.mjs'
+import { kovoCommand } from './user-command.mjs'
 
 /**
  * @typedef {{ kind: 'recorded', found: number, requested: number, proved: number, notRequested: string[] }
@@ -93,6 +94,7 @@ function copyLines(copies, gaps) {
 const RUNS_DIR = ['.kovo', 'runs']
 const RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const REDACTED = '[redacted]'
+const EXPORT_FILES = Object.freeze(/** @type {const} */ (['report.md', 'findings.json', 'findings.sarif', 'run.json']))
 const EXPORT_SCHEMA = 'kovo.run-export/v1'
 
 /**
@@ -113,21 +115,43 @@ const EXPORT_SCHEMA = 'kovo.run-export/v1'
  * @param {RunExportInput} input @returns {Promise<RunExportResult>}
  */
 export async function exportRunToRepo(input) {
+  const target = await folderOf(input)
+  if (target.kind === 'skipped') return target
+  const { repo, dir } = target
+  const files = buildFiles(input, repo)
+  ensureLabGitignore(repo)
+  for (const [name, text] of Object.entries(files)) writeFileDurable(join(dir, name), text, 0o600)
+  return { kind: 'written', dir, report: join(dir, 'report.md'), files: Object.keys(files) }
+}
+
+/** @typedef {Pick<RunExportInput, 'home' | 'cwd' | 'nowMs' | 'runData' | 'repo'>} RunPlace what says where the copy of a run belongs */
+
+/**
+ * The readable copy that an earlier answer has written, as {@link exportRunToRepo} named it.
+ * @param {RunPlace} input @returns {Promise<RunExportResult>}
+ */
+export async function exportedRun(input) {
+  const target = await folderOf(input)
+  if (target.kind === 'skipped') return target
+  const { dir } = target
+  const files = EXPORT_FILES.filter(name => existsSync(join(dir, name)))
+  if (files.includes('report.md')) return { kind: 'written', dir, report: join(dir, 'report.md'), files }
+  const command = kovoCommand(['runs', 'export', input.runData.run.id])
+  return { kind: 'skipped', reason: `This run ended before, and there is no copy of its report. \`${command}\` writes one.` }
+}
+
+/** @param {RunPlace} input @returns {Promise<{ kind: 'folder', repo: string, dir: string } | { kind: 'skipped', reason: string }>} */
+async function folderOf(input) {
   const run = input.runData?.run ?? {}
   if (!RUN_ID_RE.test(String(run.id ?? ''))) return { kind: 'skipped', reason: 'The server returned no valid run id.' }
   const target = await resolveRepo(input, String(run.projectId ?? ''))
-  if (target.kind === 'skipped') return target
-  const files = buildFiles(input, target.repo)
-  ensureLabGitignore(target.repo)
-  const dir = join(target.repo, ...RUNS_DIR, run.id)
-  for (const [name, text] of Object.entries(files)) writeFileDurable(join(dir, name), text, 0o600)
-  return { kind: 'written', dir, report: join(dir, 'report.md'), files: Object.keys(files) }
+  return target.kind === 'skipped' ? target : { kind: 'folder', repo: target.repo, dir: join(target.repo, ...RUNS_DIR, run.id) }
 }
 
 /**
  * The local repo the run's project was booted from: `--repo` wins; otherwise the setup app or the current git repo,
  * when the lab Kovo booted there registered this run's project. URL apps and unmatched projects are skipped.
- * @param {RunExportInput} input @param {string} projectId
+ * @param {RunPlace} input @param {string} projectId
  * @returns {Promise<{ kind: 'repo', repo: string } | { kind: 'skipped', reason: string }>}
  */
 async function resolveRepo(input, projectId) {
@@ -148,7 +172,7 @@ async function resolveRepo(input, projectId) {
   return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo runs export\` to write them into a repo.` }
 }
 
-/** Whether the lab Kovo booted from this repo registered the project. @param {RunExportInput} input @param {string} repo @param {string} projectId */
+/** Whether the lab Kovo booted from this repo registered the project. @param {RunPlace} input @param {string} repo @param {string} projectId */
 const isLabOf = ({ home, nowMs }, repo, projectId) =>
   labProjectId(loadSetupState(home, nowMs), repo) === projectId || readLabRecord(home, labProjectName(repo))?.projectId === projectId
 
@@ -179,7 +203,7 @@ function isDir(path) {
 
 /**
  * The four files, every one redacted. @param {RunExportInput} input @param {string} repo
- * @returns {Record<'report.md' | 'findings.json' | 'findings.sarif' | 'run.json', string>}
+ * @returns {Record<typeof EXPORT_FILES[number], string>}
  */
 function buildFiles(input, repo) {
   const data = input.runData

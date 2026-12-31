@@ -15,7 +15,10 @@ const { startRig }: any = await import('./helpers/lab-firebase-rig.mjs' as strin
 const { SHARED_HOSTS }: any = await import(
   '../packages/cli/assets/lab-firebase/hosts.mjs' as string
 )
-const { withFirebaseRoutes }: any = await import('../packages/cli/src/lab-firebase.mjs' as string)
+const { FIREBASE }: any = await import('../packages/cli/src/lab-firebase.mjs' as string)
+const { withServiceRoutes }: any = await import(
+  '../packages/cli/src/lab-sign-in-services.mjs' as string
+)
 const ADA = { email: 'ada@app-a.test', password: 'lab-ada-1' }
 const APP = 'http://web:3000'
 
@@ -78,7 +81,7 @@ test("Google's sign-in window stays that of the stand-in to Kovo's browsers, and
     kind: 'gate',
     proxy: { host: '10.0.0.2', port: 3128 },
     caPem: null,
-    hosts: withFirebaseRoutes(firebase, labIdpCli.signInRoutes(signIn)),
+    hosts: withServiceRoutes([{ entry: FIREBASE, on: firebase }], labIdpCli.signInRoutes(signIn)),
   })
   const page = new URL(`https://accounts.google.com${LAB_IDP_SIGN_IN_PATH}?request=r`)
   const isFirebases = (routes: LabVendorRoutes) =>

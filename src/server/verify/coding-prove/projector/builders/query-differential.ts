@@ -38,6 +38,7 @@ import {
   captureQueryDifferentialSnapshot,
   queryDiffExchangesOf,
 } from '../../../replay/kis-query-differential-capsule.ts'
+import { sqlCanaryAttacksOf } from '../../../replay/kis-capsule-arms.ts'
 import type { ProveArtifactQueryEvidence } from '../../prove-artifact.ts'
 import type { ProjectorSettle } from '../../oracle-module-contract.ts'
 import { toOutcomeOracleExchange } from '../../prove-exchange-views.ts'
@@ -340,10 +341,13 @@ export function sealContainmentRound(
 /** The receipt's evidence kind: a retest without a statement journal re-settles `wire_windows` only. */
 const queryEvidence = (kind: ProveArtifactQueryEvidence) => ({ queryEvidence: kind })
 
-/** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe). */
+/** Every exchange a round cites, in window order (a stored round: each store, then its trigger; a containment: the probe; a canary: all). */
 function citedIdsOf(round: QueryDiffRound): readonly string[] {
   if ('arms' in round) return ARM_NAMES.map(n => round.arms[n].exchangeId)
-  if ('kind' in round) return [round.probe.exchangeId]
+  if ('kind' in round)
+    return round.kind === 'sql_canary'
+      ? queryDiffExchangesOf(round).map(e => e.exchangeId)
+      : [round.probe.exchangeId]
   if (round.order === 'randomized_pairs')
     return [...round.baselines, ...round.injected.map(x => x.arm)].map(e => e.exchangeId)
   return [...round.baselines, ...round.injected].flatMap(x => [
@@ -357,7 +361,10 @@ function mutatedIdsOf(round: QueryDiffRound): readonly string[] {
     return ARM_NAMES.filter(n => n !== 'base_1' && n !== 'base_2').map(
       n => round.arms[n].exchangeId,
     )
-  if ('kind' in round) return [round.probe.exchangeId]
+  if ('kind' in round)
+    return (round.kind === 'sql_canary' ? sqlCanaryAttacksOf(round) : [round.probe]).map(
+      e => e.exchangeId,
+    )
   return round.order === 'randomized_pairs'
     ? round.injected.map(x => x.arm.exchangeId)
     : round.injected.map(x => x.store.exchangeId)

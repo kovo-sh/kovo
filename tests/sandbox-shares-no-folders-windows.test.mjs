@@ -1,3 +1,4 @@
+// @linux-only: one case finds a real process by its folder in /proc
 // The sandbox shares no folders with the computer, on Windows: its Linux sees no drive and starts no program of Windows. A new one is
 // made that way, the one of an older Kovo is started anew once at the next start of Kovo, but never under something that runs in it,
 // and `kovo doctor` says how it is. What Docker and Compose read there goes in through `wsl` itself.

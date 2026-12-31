@@ -1,3 +1,4 @@
+// @linux-only: the last case needs Docker
 // Kovo never changes the images a user already has: a lab builds on the image the engine has under a Dockerfile's name,
 // Kovo pulls (and records as its own) only what is missing, and an image that cannot be used is reported, not replaced.
 // The engine is an in-memory fake, except in the last test, which uses a throwaway image on this computer's Docker.

@@ -9,6 +9,10 @@ import type {
   QueryDiffExchange,
   QueryDiffRound,
 } from '../../kernel/causal/adapters/observational-quotient-adapter.ts'
+import type {
+  SqlCanaryDraw,
+  SqlCanaryRound,
+} from '../../kernel/causal/adapters/sql-canary-adapter.ts'
 import type { StoredStep } from '../../kernel/causal/effects/observational-quotient-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { EnrollmentArm } from '../../kernel/oracles/cross-account-enrollment.ts'
@@ -153,6 +157,44 @@ function mapScenarioArms(c: KisScenarioCapsule, m: KisArmMap): KisScenarioCapsul
   }
 }
 
+/** A canary round's control, then what it sent to break out (one read, or four writes), then a lower tier's own send. */
+function mapSqlCanaryExchanges(
+  round: SqlCanaryRound<QueryDiffExchange>,
+  f: (e: QueryDiffExchange) => QueryDiffExchange,
+): SqlCanaryRound<QueryDiffExchange> {
+  const control = f(round.control)
+  const draw = (d: SqlCanaryDraw<QueryDiffExchange>) => ({ ...d, exchange: f(d.exchange) })
+  const lowerOf = ({ actor }: typeof round): typeof actor =>
+    actor.actor === 'privileged' && actor.lower.kind === 'observed'
+      ? { ...actor, lower: { ...actor.lower, exchange: f(actor.lower.exchange) } }
+      : actor
+  switch (round.mode) {
+    case 'sql_canary_read':
+      return { ...round, control, probe: f(round.probe), actor: lowerOf(round) }
+    case 'sql_canary_write': {
+      const [d1, d2, d3, d4] = round.draws
+      const draws = [draw(d1), draw(d2), draw(d3), draw(d4)] as const
+      return { ...round, control, draws, actor: lowerOf(round) }
+    }
+    default:
+      return assertNever(round, 'SqlCanaryRound')
+  }
+}
+
+/** The exchanges a canary round sent to break out: its one read, or its four writes. */
+export function sqlCanaryAttacksOf(
+  round: SqlCanaryRound<QueryDiffExchange>,
+): readonly QueryDiffExchange[] {
+  switch (round.mode) {
+    case 'sql_canary_read':
+      return [round.probe]
+    case 'sql_canary_write':
+      return round.draws.map(d => d.exchange)
+    default:
+      return assertNever(round, 'SqlCanaryRound')
+  }
+}
+
 /** `round` with every recorded exchange mapped through `f`, in window order. */
 export function mapQueryDiffExchanges(
   round: QueryDiffRound,
@@ -172,7 +214,10 @@ export function mapQueryDiffExchanges(
       },
     }
   }
-  if ('kind' in round) return { ...round, probe: f(round.probe), others: round.others.map(f) }
+  if ('kind' in round)
+    return round.kind === 'sql_canary'
+      ? mapSqlCanaryExchanges(round, f)
+      : { ...round, probe: f(round.probe), others: round.others.map(f) }
   if (round.order === 'randomized_pairs') {
     const [b1, b2] = round.baselines
     const injected = round.injected.map(s => ({ ...s, arm: f(s.arm) }))
@@ -212,6 +257,10 @@ export function kisArmsOf(s: KisArmHolder): readonly KisArm[] {
   })
   return out
 }
+
+/** The exchange id an arm is recorded under: a wire arm's is the one its host witness signed. */
+export const kisArmIdOf = (a: KisArm): string =>
+  a.kind === 'wire' ? a.arm.hostWitness.signedExchangeId : a.arm.exchangeId
 
 /** A derived fact whose capsule records no sender (an older query-differential arm): neither authenticated nor anonymous. */
 export const isActorlessKisFact = (f: Pick<KisFact, 'anonServeEligibility'>): boolean =>

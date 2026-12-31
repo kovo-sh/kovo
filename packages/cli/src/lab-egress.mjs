@@ -56,10 +56,7 @@ import {
 } from './lab-egress-gate.mjs'
 import { HELPER_HEALTH_TIMING, LAB_EXT_ALIASES, LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { LAB_EXT_VOLUME } from './lab-ext-state.mjs'
-import {
-  FIREBASE_SERVICE, FIREBASE_VOLUME, FIRESTORE_DATA_VOLUME, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_EMULATOR_VOLUME,
-  FIRESTORE_SERVICE,
-} from './lab-firebase-names.mjs'
+import { signInContainers, signInVolumes } from './lab-sign-in-services.mjs'
 import { standInVolumeNames } from './lab-stand-in-data.mjs'
 import { labDnsNames, labNetworkModeAllowed, locateLine } from './lab-compose-policy.mjs'
 import { closeToHost } from './lab-network.mjs'
@@ -224,18 +221,14 @@ export function egressViolations(model, text) {
       line: locateLine(text, ['services', name], [taken.dns]),
     })
   }
-  for (const [taken, what, fix] of [
-    [FIREBASE_SERVICE, 'the Firebase sign-in service it runs', '`firebase` in .kovo/lab.json if the app signs in with Firebase'],
-    [FIRESTORE_SERVICE, 'the Firestore it runs', '`firebase.firestore` in .kovo/lab.json if the app needs Firestore'],
-    [FIRESTORE_EMULATOR_SERVICE, 'the Firestore it runs', '`firebase.firestore` in .kovo/lab.json if the app needs Firestore'],
-  ])
+  for (const { name: taken, what, turnOn } of signInContainers())
     for (const [name, svc] of Object.entries(services(model))) {
       if (!labDnsNames(name, svc ?? {}).some(n => n.dns.toLowerCase() === taken)) continue
       out.push({
         service: name,
         path: `services.${name}`,
         problem: `answers as ${taken}, a name Kovo gives ${what}`,
-        fix: `Remove the service and turn on ${fix}, or rename it.`,
+        fix: `Remove the service and turn on ${turnOn}, or rename it.`,
         line: locateLine(text, ['services', name], [taken]),
       })
     }
@@ -258,11 +251,9 @@ export function egressViolations(model, text) {
       fix: 'Rename the volume.',
       line: locateLine(text, ['volumes'], [key]),
     })
-  for (const [key, what] of [
-    [LAB_EXT_VOLUME, 'the records of its mail catcher and sign-in provider'],
-    [FIREBASE_VOLUME, 'the accounts of its Firebase sign-in service'],
-    [FIRESTORE_EMULATOR_VOLUME, "Google's Firestore emulator"],
-    [FIRESTORE_DATA_VOLUME, 'the saved data of its Firestore'],
+  for (const { name: key, what } of [
+    { name: LAB_EXT_VOLUME, what: 'the records of its mail catcher and sign-in provider' },
+    ...signInVolumes(),
   ]) {
     if (!Object.hasOwn(model?.volumes ?? {}, key)) continue
     out.push({
@@ -325,9 +316,9 @@ const dnsOverride = servers => `${OVERRIDE}${servers}`
  *   (`planLabSubnets`) @param {TransparentPlan} transparent faked vendor hosts, the lab CA and the sidecars' leaves
  *   (`planTransparentMode`) @returns {string}
  *
- * `kovo-ext`, `kovo-firebase` and `kovo-firestore`, which Kovo added to `aliases` (`withLabExt`, `withLabFirebase`), join every lab
- * network under their names and get their certificates when they serve faked hosts; they have no proxy, no name server of Kovo's and no
- * published port. Google's emulator behind `kovo-firestore` joins none.
+ * `kovo-ext` (`withLabExt`) and what else Kovo added to `aliases` to answer for faked hosts (`withSignInServices`) join every lab network
+ * under their names and get their certificates when they serve such hosts; they have no proxy, no name server of Kovo's and no published
+ * port. Google's emulator behind `kovo-firestore` answers for none and joins none.
  * The lab's Supabase services (`withLabSupabase`) are in `model` too, so they get what every app service gets.
  */
 export function egressOverride(aliases, model, externalServices, nets, transparent) {
@@ -371,8 +362,9 @@ export function egressOverride(aliases, model, externalServices, nets, transpare
       ports.push({ target: listen, host_ip: LOOPBACK_BIND, protocol: 'tcp', ...published })
     }
   }
-  const onNetworks = /** @type {const} */ ([[LAB_EXT_SERVICE, LAB_EXT_ALIASES], [FIREBASE_SERVICE, []], [FIRESTORE_SERVICE, []]])
-  for (const [name, aliases] of onNetworks) {
+  const added = leaves.map(l => l.composeService).filter(name => name !== LAB_EXT_SERVICE && !Object.hasOwn(services(model), name))
+  const onNetworks = [{ name: LAB_EXT_SERVICE, aliases: LAB_EXT_ALIASES }, ...added.map(name => ({ name, aliases: [] }))]
+  for (const { name, aliases } of onNetworks) {
     const own = out[name]
     if (own === undefined) continue
     own.networks = Object.fromEntries(labNetworks.map(key => [key, { aliases: [...aliases] }]))

@@ -1,3 +1,4 @@
+// @linux-only: the last case needs Docker
 /**
  * Prices an app writes inline (`price_data`) instead of creating them first, in Kovo's Stripe stand-in: Checkout with
  * one-time and recurring inline prices, through the paid state, the webhook and what the app reads back; the same in

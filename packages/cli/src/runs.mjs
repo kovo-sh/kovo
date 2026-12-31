@@ -1,7 +1,7 @@
 // `kovo runs ...` and `kovo scan ...` — headless scans driven entirely over Kovo's Web-RPC.
 // Never runs an in-process scanner: every step is a server function call on the running server.
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { agentExitCode } from './agent-envelope.mjs'
 import { WAIT_AGAIN } from './agent-wait.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
@@ -17,11 +17,11 @@ import {
 import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveVerified, sourceOnlySummary } from './live-verified.mjs'
 import { personaViews, planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
-import { exportRunToRepo, routeSurface } from './run-export.mjs'
+import { exportedRun, exportRunToRepo, routeSurface } from './run-export.mjs'
 import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
-import { goneScan, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
+import { goneScan, isOldEnd, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import { answersWith, endsWith, keepTold, nameEnd } from './told.mjs'
@@ -157,9 +157,15 @@ function checkFilledIn(ctx, flags) {
 export async function agentCommand(ctx, flags, command, body) {
   if (!flags.json) {
     checkFilledIn(ctx, flags)
-    const code = await body(null)
-    await keepTold(ctx)
-    return code
+    try {
+      return await body(null)
+    } catch (error) {
+      // The CLI prints it next: an error can be the answer about the end of a scan.
+      answersWith(ctx, error)
+      throw error
+    } finally {
+      await keepTold(ctx)
+    }
   }
   return onboardingCommand(ctx, flags, command, async emit => {
     try {
@@ -382,7 +388,7 @@ async function exportReport(ctx, conn, runId, format, data) {
  * @returns {Promise<import('./run-export.mjs').RunExportResult | { kind: 'failed', reason: string }>}
  */
 async function exportToRepo(ctx, flags, conn, data, live, sarifContent, endedAt) {
-  try {
+  return exportOrFailed(async () => {
     const reproductions = await findingReproductions(ctx, conn, { runId: data?.run?.id })
     return await exportRunToRepo({
       home: resolveHome(ctx, flags.dir),
@@ -398,6 +404,13 @@ async function exportToRepo(ctx, flags, conn, data, live, sarifContent, endedAt)
       reproductions,
       live,
     })
+  })
+}
+
+/** @template T @param {() => Promise<T>} work @returns {Promise<T | { kind: 'failed', reason: string }>} */
+async function exportOrFailed(work) {
+  try {
+    return await work()
   } catch (error) {
     return { kind: 'failed', reason: redactText(error?.message ?? error) }
   }
@@ -760,7 +773,7 @@ export const serverGoneText = (runId, error) =>
 
 /**
  * The answer about a run that waits for the user or is over, for `kovo scan` and `kovo wait`: what the scan was asked comes from its
- * record, or is what a scan does without options.
+ * record, or is what a scan does without options. One that only repeats an old end writes no file: it names those that are there.
  * @param {string} command who answers @param {any} data its `runData` @param {string | null} endedAt null: it may have ended before
  * @param {string} [more] what the message says besides, before the link that it ends with
  */
@@ -782,10 +795,13 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
     if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, extra, more, link)
     return scopeOpen(ctx, emit, home, runId, extra, more, link)
   }
+  const repeats = endedAt === null && isOldEnd(home, runId, data)
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
-  if (sarifFile !== null) written.sarif = writeOutput(ctx, sarifFile, sarif.content)
-  if (markdown !== null) {
+  if (repeats) {
+    for (const [kind, path] of Object.entries({ sarif: sarifFile, markdown })) if (path !== null && existsSync(path)) written[kind] = path
+  } else if (sarifFile !== null) written.sarif = writeOutput(ctx, sarifFile, sarif.content)
+  if (markdown !== null && !repeats) {
     try {
       written.markdown = writeOutput(ctx, markdown, (await exportReport(ctx, conn, runId, 'markdown', data)).content)
     } catch (error) {
@@ -796,7 +812,9 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
   const seenLive = await readLiveVerified(ctx, conn, runId, data)
   const summary = summarizeRun(data, seenLive, reportable)
   const exitCode = determineExitCode(reportable, failOn, data.run.status)
-  const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
+  const exported = repeats
+    ? await exportOrFailed(() => exportedRun({ home, cwd: ctx.cwd, nowMs: ctx.now(), runData: data, repo: { kind: 'auto' } }))
+    : await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
   const refused = await refusedCalls(ctx, conn)
   const link = await dashboardLink(ctx, conn, runId)

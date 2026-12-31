@@ -20,6 +20,7 @@ import { runtimeFor } from '../packages/cli/src/runtime/index.mjs'
 import { runJobTask } from '../packages/cli/src/setup-jobs.mjs'
 import { defaultRunner } from '../packages/cli/src/util.mjs'
 import { harness, waitingSignIn } from './helpers/cli-setup-harness.ts'
+import './helpers/linux-system-files.mjs'
 
 const SETUP = 'kovo setup --json'
 const VM_FILES = ['vm/disk.qcow2', 'vm/instance.json', 'vm/provisioned.json']

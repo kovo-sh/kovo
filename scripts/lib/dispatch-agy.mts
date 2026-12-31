@@ -503,12 +503,15 @@ export function agyJobPlanFields(
 function agyExit(r: SpawnResult): { exitCode: number; reason: string | null } {
   if (r.aborted) return { exitCode: results.ABORT_EXIT_CODE, reason: 'aborted' }
   if (r.spawnError) return { exitCode: 1, reason: `agy-spawn-error:${r.spawnError}` }
-  if (r.code !== 0 && r.memKill) return { exitCode: OOM_EXIT_CODE, reason: `agy-${r.memKill}` }
+  // The cap may kill only a child of the session, and agy still exits 0: without a final message that is the kill too.
+  const oom = r.memKill && `agy-${r.memKill}`
+  if (oom && (r.code !== 0 || r.out.error || !r.out.text))
+    return { exitCode: OOM_EXIT_CODE, reason: oom }
   if (r.code !== 0) return { exitCode: r.code || 1, reason: `agy-exit:${r.code}` }
   if (r.out.error)
     return { exitCode: 1, reason: r.out.error.startsWith('agy-') ? r.out.error : 'agy-turn-failed' }
   if (!r.out.text) return { exitCode: 1, reason: 'agy-no-result' }
-  return { exitCode: 0, reason: null }
+  return { exitCode: 0, reason: oom } // on the DONE line: the kernel lane reruns such a review if it gave no verdict
 }
 
 const headOf = (wt: string, git: Git) => {

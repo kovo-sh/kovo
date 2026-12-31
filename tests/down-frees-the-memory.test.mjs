@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 // `kovo down` frees the memory: once Kovo and every lab have stopped, the machine that Kovo's own Docker runs in stops too, on Linux
 // with KVM, on a Mac and on Windows alike. It stays on while something runs in it that is not Kovo's. Afterwards no command calls
 // the stopped machine a fault, and none that only looks starts it; the next start of Kovo does.

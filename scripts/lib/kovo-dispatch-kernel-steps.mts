@@ -45,11 +45,16 @@ import { REMOTE_RESCUE_GRACE_MS } from './kovo-dispatch-timeout-rescue.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { exitStatus } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { readLeaseSnapshot } from './pool-leases.mjs'
 import { wallClock } from './post-job-placement.mts'
 import { spawnPoolScheduler } from './post-job-remote-offload.mts'
 import { ProcessGroupSet, reapGroup } from './process-group-reaper.mts'
 import { besideReviewReceiptLines, preReviewReceiptLines } from './r305-review-receipt.mts'
-import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
+import {
+  dropScratchWorktreesOf,
+  formatWorktreeAddFailure,
+  withScratchWorktree,
+} from './with-scratch-worktree.mts'
 
 type Env = NodeJS.ProcessEnv
 type Say = (line: string) => void
@@ -217,11 +222,12 @@ interface ReviewChildOutput {
   readonly review: ReviewResult
   readonly state: ReviewJobState
 }
-/** A started review: its result, and the way to end it early (resolves once nothing of it runs any more). */
-export interface ReviewRun {
-  readonly done: Promise<ReviewResult>
+/** A started step: its result, and the way to end it early (resolves once nothing of it runs any more). */
+export interface StepRun<T> {
+  readonly done: Promise<T>
   cancel(why: string): Promise<void>
 }
+export type ReviewRun = StepRun<ReviewResult>
 export interface StepDeps {
   readonly repoRoot: string
   readonly env: Env
@@ -288,7 +294,41 @@ async function childEnd(what: string, child: ChildProcess, say: Say): Promise<vo
     throw new Error(`${what} failed (exit=${exitStatus(exit)}: ${last.join(' | ')})`)
 }
 
-/** End every live group when this process does: they are no part of the group its own caller kills. */
+/** The children of one step, each the leader of its own process group. */
+export class StepChildren {
+  // A cancelled remote session is ended over ssh: its scheduler gets as long as the rescue takes.
+  readonly #groups = new ProcessGroupSet(REMOTE_RESCUE_GRACE_MS)
+  readonly #pids: number[] = []
+
+  track(child: ChildProcess): void {
+    this.#groups.track(child)
+    if (child.pid) this.#pids.push(child.pid)
+  }
+
+  /** End every group that still runs. */
+  reapAll(): Promise<void> {
+    return this.#groups.reapAll()
+  }
+
+  /**
+   * Undo what the killed children could not: their scratch checkouts go, and the lease ledger drops the machines of
+   * owners that are gone (it does so on every read). Only after `reapAll`.
+   */
+  clearAfterKill(at: Pick<StepDeps, 'repoRoot' | 'env' | 'say' | 'git'>): void {
+    try {
+      dropScratchWorktreesOf(this.#pids, at)
+      readLeaseSnapshot({ env: at.env })
+    } catch (err) {
+      at.say(`[kovo-dispatch] KERNEL_REVIEW_STEP_CLEANUP_FAILED ${(err as Error).message}`)
+    }
+  }
+
+  /** End every live group when this process does: they are no part of the group its own caller kills. */
+  endWithThisProcess(): () => void {
+    return endWithThisProcess(this.#groups)
+  }
+}
+
 function endWithThisProcess(groups: ProcessGroupSet): () => void {
   const onExit = () => groups.signalAll('SIGTERM')
   const onTerm = () => process.exit(143)
@@ -301,8 +341,7 @@ function endWithThisProcess(groups: ProcessGroupSet): () => void {
 export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
   const { repoRoot, env, say, git, reviewFailureDetail } = deps
   const what = `kernel review of ${job.stream}`
-  // A cancelled remote session is ended over ssh: its scheduler gets as long as the rescue takes.
-  const groups = new ProcessGroupSet(REMOTE_RESCUE_GRACE_MS)
+  const groups = new StepChildren()
   const fuzzers = new Map<string, Promise<FuzzVerdict>>()
   const known: Record<string, FuzzVerdict> = {}
   let session: { head: string; startedAt: number; clean: boolean } | null = null
@@ -318,7 +357,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
     const verdict = runJsonChild<FuzzVerdict>(
       `fuzzers of ${stream}`,
       [SELF, FUZZ_CHILD_FLAG, input],
-      { cwd: repoRoot, env, say: l => cancelled || say(l), onChild: c => void groups.track(c) },
+      { cwd: repoRoot, env, say: l => cancelled || say(l), onChild: c => groups.track(c) },
     ).catch(
       (e: Error): FuzzVerdict => ({ kind: 'failed', detail: e.message, rejection: null }), // no verdict: fail closed
     )
@@ -417,7 +456,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
   }
 
   const run = async (): Promise<ReviewResult> => {
-    const release = endWithThisProcess(groups)
+    const release = groups.endWithThisProcess()
     try {
       for (;;) {
         const review = await attempt()
@@ -442,6 +481,7 @@ export function startKernelReview(job: StepJob, deps: StepDeps): ReviewRun {
       say(`[kovo-dispatch] KERNEL_REVIEW_CANCELLED job=${job.stream} why=${why}`)
       await groups.reapAll()
       await done.catch((e: Error) => say(`[kovo-dispatch] ${what} ended with ${e.message}`))
+      groups.clearAfterKill(deps)
     },
   }
 }

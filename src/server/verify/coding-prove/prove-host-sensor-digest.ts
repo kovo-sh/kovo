@@ -8,6 +8,7 @@
  * arm (`landed_unattributed`, `mutated_unattributed`): it is never reported as silence, nor credited.
  */
 import type {
+  ExploreOobCredit,
   ExploreSensorFacts,
   HostSensorDigest,
   NonEmpty,
@@ -15,9 +16,14 @@ import type {
 } from '../../core/ports/host-sensor-digest.ts'
 import type { HostDbMutationWitness, RowOwnerCustody } from '../../host-db-snapshot-log.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
-import { type OobCustodySnapshot, peerAttestationAdmits } from './oob/custody-snapshot.ts'
+import {
+  type OobCustodySnapshot,
+  type OobTargetScope,
+  peerAttestationAdmits,
+} from './oob/custody-snapshot.ts'
 import { carriedMints } from './oob/trigger-lineage.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
+import type { RoundForkLedger } from './prove-fork-round-ledger.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { type FsSentinelRecord, nonAuthzMintLedgerOf } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveOobCallback, type ProveOobMint } from './prove-host-ports.ts'
@@ -71,21 +77,38 @@ const nonEmpty = <T>([first, ...rest]: readonly T[]): NonEmpty<T> | null =>
 const liveMintsOf = ({ oob }: HostSensorReadings): readonly ProveOobMint[] =>
   oob.mints.filter(m => m.carrier !== 'inert')
 
-const admits = (
-  custody: NonNullable<HostSensorReadings['oob']['custody']>,
-  { peerAttestation }: ProveOobCallback,
-): boolean => peerAttestationAdmits(peerAttestation, custody.runId, custody.targetScope)
+/** Whose callbacks count as the target's on one live mint, given the run's own (live) scope. */
+type MintScopeOf = (live: OobTargetScope, mint: ProveOobMint) => OobTargetScope
 
-function oobOf(readings: HostSensorReadings): HostSensorDigest['oob'] {
+const LIVE_SCOPE: MintScopeOf = live => live
+
+const carriersOf = (mint: ProveOobMint, facts: HostSensorReadings['oob']['facts']) =>
+  facts.filter(f => carriedMints([mint], f).length > 0)
+
+/** The callbacks on `mint`, split by whether their peer is the target the mint's scope names. */
+function callbacksBySender(
+  custody: NonNullable<HostSensorReadings['oob']['custody']>,
+  mint: ProveOobMint,
+  scopeOf: MintScopeOf,
+): { readonly admitted: number; readonly unadmitted: number } {
+  const scope = scopeOf(custody.targetScope, mint)
+  const isTarget = ({ peerAttestation }: ProveOobCallback): boolean =>
+    peerAttestationAdmits(peerAttestation, custody.runId, scope)
+  const callbacks = custody.callbacksOn([mint.token])
+  const admitted = callbacks.filter(isTarget).length
+  return { admitted, unadmitted: callbacks.length - admitted }
+}
+
+function oobOf(readings: HostSensorReadings, scopeOf: MintScopeOf): HostSensorDigest['oob'] {
   const { oob } = readings
   const { custody } = oob
   const live = liveMintsOf(readings)
   if (live.length === 0 || custody === null) return { kind: 'none' }
-  const landed = live.filter(m => custody.callbacksOn([m.token]).some(c => admits(custody, c)))
+  const landed = live.filter(m => callbacksBySender(custody, m, scopeOf).admitted > 0)
   if (landed.length === 0) return { kind: 'minted_silent', liveCount: live.length }
   const hits = nonEmpty(
     landed.flatMap((mint): OobSensorHit[] => {
-      const [carrier, ...others] = oob.facts.filter(f => carriedMints([mint], f).length > 0)
+      const [carrier, ...others] = carriersOf(mint, oob.facts)
       if (carrier === undefined || others.length > 0) return []
       const read = custody.custodyOf(mint.token)
       const receipts =
@@ -145,8 +168,11 @@ function dbDiffOf({ exchanges, dbMutation }: HostSensorReadings): HostSensorDige
 }
 
 /** The digest of one round's sealed sensor records (pure). */
-export const buildHostSensorDigest = (readings: HostSensorReadings): HostSensorDigest => ({
-  oob: oobOf(readings),
+export const buildHostSensorDigest = (
+  readings: HostSensorReadings,
+  scopeOf: MintScopeOf,
+): HostSensorDigest => ({
+  oob: oobOf(readings, scopeOf),
   browserExec: browserExecOf(readings),
   fsSentinel: fsSentinelOf(readings),
   dbDiff: dbDiffOf(readings),
@@ -179,7 +205,7 @@ function sensorReadingsOf(core: ProveHostCore, state: RoundState): HostSensorRea
 
 /** The digest of a round about to settle: its sealed facts carry it to every candidate. */
 export const roundSensorDigestOf = (core: ProveHostCore, state: RoundState): HostSensorDigest =>
-  buildHostSensorDigest(sensorReadingsOf(core, state))
+  buildHostSensorDigest(sensorReadingsOf(core, state), LIVE_SCOPE)
 
 /** Count what each sensor of a settled round saw (`coding_prove.sensors.<sensor>.<outcome>`). Never reads the verdict. */
 export function countHostSensors(core: ProveHostCore, state: RoundState): void {
@@ -191,18 +217,68 @@ export function countHostSensors(core: ProveHostCore, state: RoundState): void {
   core.onCounter?.(`coding_prove.sensors.db_diff.${digest.dbDiff.kind}`)
 }
 
+type ForkDialed = Pick<RoundForkLedger, 'scopes' | 'oobPeers'>
+
+/**
+ * The universes whose containers may answer for `mint`: those its carrier exchanges dialed. A mint no recorded exchange
+ * carried may have left with any hop of the round, so it takes every universe the round dialed.
+ */
+function dialedFor(
+  mint: ProveOobMint,
+  facts: HostSensorReadings['oob']['facts'],
+  { scopes, oobPeers }: ForkDialed,
+): { readonly live: boolean; readonly fork: boolean } {
+  const carriers = carriersOf(mint, facts)
+  const hops = carriers.length > 0 ? carriers : facts
+  if (hops.length === 0) return { live: oobPeers === null, fork: oobPeers !== null }
+  const forked = hops.filter(f => scopes.some(s => s.exchangeId === f.exchangeId))
+  return { live: forked.length < hops.length, fork: forked.length > 0 }
+}
+
+/**
+ * The explore round's scope of each mint: on a lab, the live target's containers for a live carrier and the containers of
+ * the round's OWN fork for a forked one, so neither the live stack nor another fork ever answers for a forked exchange.
+ */
+const exploreScopeOf =
+  (facts: HostSensorReadings['oob']['facts'], fork: ForkDialed): MintScopeOf =>
+  (live, mint) => {
+    if (live.kind === 'direct') return live
+    const dialed = dialedFor(mint, facts, fork)
+    const { oobPeers } = fork
+    const containers = new Set([
+      ...(dialed.live ? live.targetContainers() : []),
+      ...(dialed.fork && oobPeers?.kind === 'attested' ? oobPeers.containerIds : []),
+    ])
+    return { ...live, targetContainers: () => (live.relay === 'bound' ? containers : new Set()) }
+  }
+
+/** Whether a callback on every live mint could have been credited: over a bound relay, from a fork that names its senders. */
+function oobCreditOf(readings: HostSensorReadings, fork: ForkDialed): ExploreOobCredit {
+  const { custody, facts } = readings.oob
+  if (custody?.targetScope.kind === 'lab' && custody.targetScope.relay === 'absent')
+    return { kind: 'uncredited', reason: 'lab_relay_absent' }
+  const isForkUnnamed = fork.oobPeers?.kind !== 'attested'
+  return isForkUnnamed && liveMintsOf(readings).some(m => dialedFor(m, facts, fork).fork)
+    ? { kind: 'uncredited', reason: 'fork_no_egress_sink' }
+    : { kind: 'credited' }
+}
+
 /**
  * What the sensors of an explore round saw so far. An observation for the script's author: an explore round never settles,
  * so nothing reads it as a proof.
  */
 export function exploreSensorsOf(core: ProveHostCore, state: RoundState): ExploreSensorFacts {
   const readings = sensorReadingsOf(core, state)
-  const { custody } = readings.oob
-  const callbacks = custody?.callbacksOn(liveMintsOf(readings).map(m => m.token)) ?? []
+  const { custody, facts } = readings.oob
+  const scopeOf = exploreScopeOf(facts, state.fork)
+  const unadmitted = liveMintsOf(readings).map(m =>
+    custody === null ? 0 : callbacksBySender(custody, m, scopeOf).unadmitted,
+  )
   core.onCounter?.('coding_prove.explore.sensor_digest_emitted')
   return {
-    digest: buildHostSensorDigest(readings),
+    digest: buildHostSensorDigest(readings, scopeOf),
     universe: state.fork.served.length > 0 ? 'fork' : 'canonical',
-    unadmittedOobCallbacks: callbacks.filter(c => custody !== null && !admits(custody, c)).length,
+    oobCredit: oobCreditOf(readings, state.fork),
+    unadmittedOobCallbacks: unadmitted.reduce((sum, n) => sum + n, 0),
   }
 }

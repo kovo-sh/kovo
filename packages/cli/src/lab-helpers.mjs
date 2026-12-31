@@ -6,8 +6,8 @@
 import { EGRESS_SERVICE, readOverride, TRUST_SERVICE } from './lab-egress.mjs'
 import { SEED_HASH_LABEL } from './lab-emulate.mjs'
 import { LAB_EXT_SERVICE } from './lab-ext.mjs'
-import { FIREBASE_SERVICE, FIRESTORE_EMULATOR_SERVICE, FIRESTORE_SERVICE } from './lab-firebase-names.mjs'
 import { lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
+import { signInContainers } from './lab-sign-in-services.mjs'
 import { SERVICES } from './lab-supabase-names.mjs'
 
 /**
@@ -19,11 +19,11 @@ export const isInEveryLab = name =>
   [EGRESS_SERVICE, LAB_EXT_SERVICE, TRUST_SERVICE].includes(name)
 
 /**
- * What Kovo runs in a lab only because `.kovo/lab.json` asks for it, in place of a vendor the app uses: Firebase, Supabase.
+ * What Kovo runs in a lab only because `.kovo/lab.json` asks for it, in place of a vendor the app uses: a sign-in service, Supabase.
  * @param {string} name a service's
  */
 export const isVendorCopy = name =>
-  [FIREBASE_SERVICE, FIRESTORE_SERVICE, FIRESTORE_EMULATOR_SERVICE].includes(name) || SERVICES.some(service => service.name === name)
+  [...signInContainers(), ...SERVICES].some(service => service.name === name)
 
 /**
  * The names of the services that only Kovo adds and that run as long as the lab does, each after those it needs. The rest of what it
@@ -32,9 +32,7 @@ export const isVendorCopy = name =>
 export const helperNames = () => [
   EGRESS_SERVICE,
   LAB_EXT_SERVICE,
-  FIREBASE_SERVICE,
-  FIRESTORE_SERVICE,
-  FIRESTORE_EMULATOR_SERVICE,
+  ...signInContainers().map(({ name }) => name),
   ...SERVICES.filter(({ oneShot }) => !oneShot).map(({ name }) => name),
 ]
 

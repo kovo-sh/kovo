@@ -1,3 +1,4 @@
+// @linux-only: one case needs PowerShell, which no Mac of the gate has
 /**
  * Windows, for a person without a coding agent: the PATH of the user keeps every other entry byte for byte, and `kovo setup` typed
  * in a terminal names commands as people type them and goes on by itself where nobody has to do anything. Fakes and temp dirs only.

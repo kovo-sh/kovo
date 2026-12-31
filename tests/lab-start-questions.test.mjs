@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * What a user hears of a lab without a start record, whichever way Kovo comes to it. The real commands and runtimes run on the stand-in
  * computers of `helpers/lab-computer.mjs` and `helpers/native-computer.mjs`.

@@ -54,7 +54,7 @@ import {
   sealOidcToken,
   verifyOidcToken,
 } from './ext-oidc-tokens.ts'
-import type { OidcRules, OidcVerifiedToken } from './ext-oidc-tokens.ts'
+import type { OidcOrganizationAsk, OidcRules, OidcVerifiedToken } from './ext-oidc-tokens.ts'
 
 /** Prefix of host-minted consent tickets; an unredeemable hint carrying it is refused, never treated as a subject. */
 const CONSENT_TICKET_PREFIX = 'oidc-ct.'
@@ -93,6 +93,8 @@ const grantSchema = z.discriminatedUnion('kind', [
     scope: z.string(),
     /** The API the request named, here and below; absent when it named none, as in every state saved before Auth0's. */
     audience: z.string().optional(),
+    /** The number of the organization the account signed in to, here and below; absent when it is none. */
+    organization: z.string().optional(),
     nonce: z.string().nullable(),
     codeChallenge: z
       .strictObject({ method: z.enum(['S256', 'plain']), value: z.string() })
@@ -108,6 +110,7 @@ const grantSchema = z.discriminatedUnion('kind', [
     sub: z.string(),
     scope: z.string(),
     audience: z.string().optional(),
+    organization: z.string().optional(),
     /** When the account signed in, where a renewal still says so; absent: a renewal counts as a sign-in. */
     authTimeSec: z.number().int().optional(),
     consent: idpConsentSchema,
@@ -474,6 +477,14 @@ export class MockOidcProvider {
       return back({ error: 'invalid_request', error_description: 'bad code_challenge_method' })
     if (challenge === null && client.clientSecret === null)
       return back({ error: 'invalid_request', error_description: 'public clients require PKCE' })
+    // Only now: before the account has proved itself, the answer would tell a stranger who is a member.
+    const admission = this.#rules.admission(sub, asks.organization)
+    if (admission.kind === 'no_member')
+      return back({
+        error: 'access_denied',
+        error_description: 'the account is not a member of the organization',
+      })
+    const { organization } = admission
     const { ticketSha256 } = consent
     if (ticketSha256 !== null)
       this.#state.consentTickets = this.#state.consentTickets.filter(
@@ -488,6 +499,7 @@ export class MockOidcProvider {
       redirectUri,
       scope: asks.scope,
       ...(asks.audience === null ? {} : { audience: asks.audience }),
+      ...(organization === null ? {} : { organization }),
       nonce: params.get('nonce'),
       codeChallenge:
         challenge === null
@@ -652,7 +664,12 @@ export class MockOidcProvider {
       }
       return this.#issue(
         client.clientId,
-        { ...code, audience: code.audience ?? null, hasPkce: code.codeChallenge !== null },
+        {
+          ...code,
+          audience: code.audience ?? null,
+          organization: code.organization ?? null,
+          hasPkce: code.codeChallenge !== null,
+        },
         { kind: 'mint' },
       )
     }
@@ -663,8 +680,9 @@ export class MockOidcProvider {
       if (grant === undefined || grant.clientId !== client.clientId)
         return oauthError(400, 'invalid_grant', 'unknown refresh_token')
       const audience = grant.audience ?? null
+      const organization = grant.organization ?? null
       const scope = this.#rules.renewedScope(
-        { clientId: grant.clientId, sub: grant.sub, audience, scope: grant.scope },
+        { clientId: grant.clientId, sub: grant.sub, audience, organization, scope: grant.scope },
         form,
       )
       if (scope === null)
@@ -675,6 +693,7 @@ export class MockOidcProvider {
           sub: grant.sub,
           scope,
           audience,
+          organization,
           nonce: null,
           authTimeSec: grant.authTimeSec ?? Math.floor(this.#nowMs() / 1000),
           consent: grant.consent,
@@ -697,6 +716,7 @@ export class MockOidcProvider {
       sub: string
       scope: string
       audience: string | null
+      organization: string | null
       nonce: string | null
       authTimeSec: number
       consent: IdpConsent
@@ -705,12 +725,16 @@ export class MockOidcProvider {
     },
     refresh: { kind: 'mint' } | { kind: 'reuse'; token: string },
   ): ExtHttpReply {
-    const { sub, audience, nonce, authTimeSec, consent } = grant
+    const { sub, audience, organization, nonce, authTimeSec, consent } = grant
     const subject = this.#claimsOf(sub)
     if (subject === null) return oauthError(400, 'invalid_grant', 'subject is no longer registered')
+    const asked: OidcOrganizationAsk =
+      organization === null ? { kind: 'none' } : { kind: 'named', named: organization }
+    if (this.#rules.admission(sub, asked).kind === 'no_member')
+      return oauthError(400, 'invalid_grant', 'the account is no longer a member')
     const iat = Math.floor(this.#nowMs() / 1000)
     const plan = this.#rules.plan(
-      { clientId, sub, audience, scope: grant.scope },
+      { clientId, sub, audience, organization, scope: grant.scope },
       {
         iat,
         subject,
@@ -758,6 +782,7 @@ export class MockOidcProvider {
         sub,
         scope,
         ...(audience === null ? {} : { audience }),
+        ...(organization === null ? {} : { organization }),
         ...(plan.refreshToken === 'once' ? { authTimeSec } : {}),
         consent,
       })
@@ -832,6 +857,38 @@ export class MockOidcProvider {
     const verified = this.#verifyToken(token)
     const subject = verified === null ? null : this.#claimsOf(verified.payload.sub)
     return verified === null || subject === null ? null : { ...verified, subject }
+  }
+
+  /** Host-only: the client one of this provider's own ID tokens was given to, an expired one's too; null for any other text. */
+  clientOfIdToken(token: string): string | null {
+    const { issuer } = this.#state
+    // Every token is still live at the start of time.
+    const signer = {
+      issuer,
+      kid: this.#publicJwk.kid,
+      publicKey: this.#publicKey,
+      nowMs: 0,
+    }
+    const read = verifyOidcToken(token, signer)
+    return read?.kind === 'id_token' ? read.clientId : null
+  }
+
+  /**
+   * Host-only: ends a refresh token of the client that asks (RFC 7009). A text that is no refresh token here is answered as
+   * one that has ended; another client's is refused and stays. Access tokens live on until their end.
+   */
+  revoke(req: ExtHttpRequest): ExtHttpReply {
+    if (req.method !== 'POST') return oauthError(405, 'invalid_request', 'revocation requires POST')
+    const form = new URLSearchParams(req.body.toString('utf8'))
+    const client = this.#authenticateClient(req, form)
+    if ('status' in client) return client
+    const token = form.get('token')
+    if (!token) return oauthError(400, 'invalid_request', 'token is missing')
+    const grant = this.#state.grants.find(g => g.kind === 'refresh' && g.token === token)
+    if (grant !== undefined && grant.clientId !== client.clientId)
+      return oauthError(400, 'invalid_grant', 'the token was issued to another client')
+    this.#state.grants = this.#state.grants.filter(g => g !== grant)
+    return { status: 200, headers: [['cache-control', 'no-store']], body: '' }
   }
 
   #signJwt(payload: Record<string, unknown>): string {

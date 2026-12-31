@@ -1,3 +1,4 @@
+// @linux-only: the last case needs Docker
 /**
  * The app's files in the Linux Kovo VM's copy belong to the user, as in a folder that a plain Linux Docker mounts: a lab
  * container that runs as that user can write into them. A copy that an older Kovo gave to root is put right once, without a

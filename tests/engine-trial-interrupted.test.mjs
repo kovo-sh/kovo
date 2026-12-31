@@ -1,3 +1,4 @@
+// @linux-only: Kovo finds its real engine processes in /proc
 // A command that is killed while it tries Kovo's rootless Docker on an empty folder leaves that engine running. What the user then
 // makes in the sandbox must outlive the next check of the damaged data. Real processes and files in a temp home; the engine's
 // programs are small scripts, and no command reaches this computer's own Docker or systemd.

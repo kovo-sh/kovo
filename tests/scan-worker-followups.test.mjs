@@ -1,3 +1,4 @@
+// @linux-only: one case reads the boot id of a real Linux
 // What `kovo setup` and `kovo status` say when scan workers cannot start:
 // - status is complete only while the scan worker check that setup remembers still holds, and starts no worker itself;
 // - a computer restart is asked for once: when it did not help, setup says what is wrong and names the file;

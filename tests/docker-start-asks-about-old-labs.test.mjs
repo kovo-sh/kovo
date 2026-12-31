@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * Docker starts labs together with itself. Every command that starts Kovo's own Docker goes through one place (`runtimeFor`), which asks
  * first while the path of a lab without a start record leads through a link, and looks afterwards at what Docker started. What Kovo

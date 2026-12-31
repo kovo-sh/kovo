@@ -1,3 +1,4 @@
+// @linux-only: two cases need Linux
 /**
  * What a person sees while setup runs: one living line under the running step (what happens, for how long, a bar where the
  * amount is known) and one short line per finished step. A stand-in console shows what the drawing leaves on the screen;

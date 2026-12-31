@@ -53,6 +53,7 @@ function chain(t: TestContext, sessions: Session[] = []) {
     KOVO_TMPDIR: mkdtempSync(join(root, 'tmp-')),
     KOVO_POOL_OFF: '1',
     KOVO_ALLOW_LOCAL_HEAVY: '1',
+    KOVO_WORKER_MEM_CAP: '0', // without NODE_TEST_CONTEXT a session would run in a real scope of this host
   }
   const repo = mkdtempSync(join(root, 'repo-'))
   const git = (...args: string[]): string => {
