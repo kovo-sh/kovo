@@ -10,7 +10,11 @@
  */
 import { isUnauthenticatedPersonaId } from '../../../core/auth/unauthenticated-persona.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
-import type { RouteAdmitModes, RouteCanSettle, UniversalRoleSlots } from '../oracle-module-contract.ts'
+import type {
+  RouteAdmitModes,
+  RouteCanSettle,
+  UniversalRoleSlots,
+} from '../oracle-module-contract.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import {
   sameTarget,
@@ -57,9 +61,7 @@ function reusesOneSurface(f: SealedRoundFacts): boolean {
     !isUnauthenticatedPersonaId(replay.actorPersona) &&
     f.exchanges.some(
       e =>
-        e.seq < revocation.seq &&
-        e.actorPersona === replay.actorPersona &&
-        sameTarget(e, replay),
+        e.seq < revocation.seq && e.actorPersona === replay.actorPersona && sameTarget(e, replay),
     )
   )
 }
