@@ -52,3 +52,26 @@ test('a short failed build, or one with no failing BuildKit step, is the plain t
   const plain = Array.from({ length: 90 }, (_, i) => `line ${i}`).join('\n')
   assert.deepEqual(buildFailureLog(plain), boundedLogTail(plain))
 })
+
+test('the lines npm marks as errors stay when they stand between the first and the last lines', () => {
+  const step = (from, count, text) =>
+    Array.from({ length: count }, (_, i) => `#9 ${from + i}.10 ${text} ${i}`)
+  const log = buildFailureLog(
+    [
+      '#9 [deps 4/4] RUN npm ci',
+      ...step(1, 60, 'npm warn deprecated package'),
+      '#9 70.10 npm error code EUSAGE',
+      '#9 70.10 npm error',
+      '#9 70.10 npm error `npm ci` can only install packages when your package.json and package-lock.json are in sync.',
+      ...step(80, 90, 'npm error Missing: package'),
+      ...step(200, 60, 'npm notice'),
+      '#9 ERROR: process "/bin/sh -c npm ci" did not complete successfully: exit code: 1',
+    ].join('\n'),
+  )
+  assert.equal(log[0], '#9 [deps 4/4] RUN npm ci')
+  const at = log.indexOf('#9 70.10 npm error code EUSAGE')
+  assert.match(log[at - 1], /^\[\.\.\. of the lines after these, the first that the build marks/)
+  assert.match(log[at + 1], /are in sync\.$/, 'a mark without words takes no place')
+  assert.equal(log.length, 2 * LAB_BOOT_LOG_TAIL_LINES + 1, 'no longer than without them')
+  assert.match(log[LAB_BOOT_LOG_TAIL_LINES], /^\[\.\.\. \d+ more build log line/)
+})

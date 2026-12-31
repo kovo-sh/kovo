@@ -57,9 +57,10 @@ export async function pickApp(ctx, flags, deps, interactive) {
   let choice = explicitApp(flags)
   const candidates = await deps.listCandidates(ctx)
   const current = candidates.find(item => item.kind === 'cwd_repo')
+  const currentIs = current?.pick.kind === 'folder' ? 'folder' : 'repository'
   const fixes = [
     ...(current
-      ? [remediation('Use the current repository', 'kovo setup --json --app-current')]
+      ? [remediation(`Use the current ${currentIs}`, 'kovo setup --json --app-current')]
       : []),
     remediation('Use another folder on this computer', 'kovo setup --json --app-folder <path>'),
     remediation('Use a GitHub repository, which Kovo clones', 'kovo setup --json --app-github <url>'),
@@ -70,7 +71,7 @@ export async function pickApp(ctx, flags, deps, interactive) {
     return {
       kind: 'needs_human',
       reason: current
-        ? `Which app should Kovo test? The current repository is ${current.pick.name}.`
+        ? `Which app should Kovo test? The current ${currentIs} is ${current.pick.name}.`
         : 'Which app should Kovo test? Choose a folder, a GitHub repository or a running URL.',
       fixes,
       candidates,

@@ -433,13 +433,9 @@ export function labData(result) {
       return { health: { healthy: false, services: [] }, logs: [], stage: 'start', fixBy: 'kovo' }
     case 'ready':
     case 'failed': {
-      const health = {
-        healthy: result.kind === 'ready',
-        services: result.services.map(({ name, healthy }) => ({ name, healthy })),
-      }
       if (result.kind === 'ready')
         return {
-          health,
+          health: { healthy: true, services: result.services.map(({ name, healthy }) => ({ name, healthy })) },
           logs: [],
           origin: result.origin,
           projectId: result.projectId,
@@ -454,7 +450,10 @@ export function labData(result) {
           buildHosts: result.buildHosts,
         }
       return {
-        health,
+        health: {
+          healthy: false,
+          services: result.services.map(({ name, healthy, check }) => ({ name, healthy, ...(check === undefined ? {} : { check }) })),
+        },
         logs: result.services.map(({ name, logTail }) => ({ name, lines: logTail })),
         stage: result.stage,
         fixBy: result.fixBy,
