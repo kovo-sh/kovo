@@ -483,11 +483,14 @@ export type ReviewActorScope = 'cross_tenant' | 'same_tenant' | 'unscoped'
 /**
  * The one question a review argues on its operation:
  *   - `access_control`: who may run it, about the actors the class names;
+ *   - `credential_check`: whether the one check the route `id` names (a token's signature, a second factor) can be skipped.
+ *     It reads the access-control facts, and still no tenancy or role verdict answers it, nor does another check's;
  *   - `defect`: how the code treats its input or state, under the contract named `id`: its own oracle route or class;
  *   - `unspecified`: no class was stated, or none any registry knows: which fact set answers it is not known.
  */
 export type ReviewQuestion =
   | { readonly kind: 'access_control'; readonly actor: ReviewActorScope }
+  | { readonly kind: 'credential_check'; readonly id: string }
   | { readonly kind: 'defect'; readonly id: string }
   | { readonly kind: 'unspecified' }
 
@@ -516,11 +519,22 @@ function aliasedDefectOf(label: string, route: ProveOracleDescriptor | null): st
     : null
 }
 
+/** The question a route's own row declares, given the access-control one its persona pairing reads as. */
+function routeQuestionOf(
+  route: ProveOracleDescriptor,
+  accessControl: SettledQuestion,
+): SettledQuestion {
+  if (routeSettlesNonAuthz(route)) return classDefect(route.canonical)
+  return route.spec.provesCredentialCheck === true
+    ? { kind: 'credential_check', id: route.canonical }
+    : accessControl
+}
+
 /**
  * The question a class (`null`: none was stated) asks, first match wins:
  *   1. a class {@link splitClassOf} names, by its own name or as the kernel class of its route, or one
  *      {@link aliasedDefectOf} names;
- *   2. the `nonAuthz` declaration of the one oracle route the label names or is sealed by (`routesOfLabel`);
+ *   2. the declarations of the one oracle route the label names or is sealed by ({@link routeQuestionOf});
  *   3. the registered terminal contract of the class;
  *   4. the `reviewScope` its taxonomy entry declares;
  *   5. `access_control` for a label several routes seal under, `unspecified` for one no registry knows.
@@ -538,12 +552,11 @@ export function reviewedQuestionOf(vulnClass: string | null): ReviewQuestion {
   if (split !== null) return classDefect(split)
   const actors = new Set(routesOfLabel(vulnClass).map(routeActorScopeOf))
   const [only = 'unscoped'] = actors
-  const accessControl: ReviewQuestion = {
+  const accessControl: SettledQuestion = {
     kind: 'access_control',
     actor: actors.size === 1 ? only : 'unscoped',
   }
-  if (route !== null)
-    return routeSettlesNonAuthz(route) ? classDefect(route.canonical) : accessControl
+  if (route !== null) return routeQuestionOf(route, accessControl)
   const terminal = terminalScopeOf(label)
   if (terminal === 'not_access_control') return classDefect(label)
   if (terminal === null && entry?.reviewScope === 'not_access_control') return classDefect(entry.id)
@@ -557,13 +570,15 @@ interface ReviewTerms {
 }
 
 /**
- * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one).
+ * Every access-control class is the one contract of who may run the operation (`bola` and `intra_tenant_rbac` are one);
+ * each credential check and each defect is its own.
  * An `unspecified` question is a contract of its own: it never joins an access-control group.
  */
 export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
   switch (question.kind) {
     case 'access_control':
       return { contract: 'access_control', actor: question.actor }
+    case 'credential_check':
     case 'defect':
       return { contract: question.id, actor: 'unscoped' }
     case 'unspecified':
@@ -576,6 +591,7 @@ export function reviewTermsOf(question: ReviewQuestion): ReviewTerms {
 const settledScopeOf = ({ kind }: SettledQuestion): FactScope => {
   switch (kind) {
     case 'access_control':
+    case 'credential_check':
       return 'access_control'
     case 'defect':
       return 'not_access_control'

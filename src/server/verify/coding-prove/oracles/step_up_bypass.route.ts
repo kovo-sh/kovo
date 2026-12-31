@@ -10,6 +10,7 @@ import { protocolClaimOf } from '../protocol-round-claim.ts'
 export const spec: RouteRow = {
   isolation: { kind: 'plant_scoped' },
   nonAuthz: false,
+  provesCredentialCheck: true,
   effectPlane: 'state',
   proofFamily: 'protocol_state',
   anonControlPolicy: 'host_role_legs',
