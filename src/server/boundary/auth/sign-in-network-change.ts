@@ -21,17 +21,24 @@ export const networkChangedMessage = (loginUrl: string): string =>
   `The network of this computer changed during the sign-in on ${loginUrl}, as it does when containers start or stop, and the ` +
   'browser dropped a request of the sign-in. This says nothing about the account. Try again.'
 
+/**
+ * The browser of the sign-in that is open now: a drop is that browser's alone. `secretSent`: its page sent the password, which
+ * holds whether or not something dropped. `pageLost` outlives a browser that lost nothing: who waits for it hears of the next.
+ */
+type OpenBrowser = { readonly pageLost: PromiseWithResolvers<void> } & (
+  | { readonly kind: 'none' }
+  | ({ readonly context: object; readonly secretSent: boolean } & (
+      | { readonly kind: 'holds' }
+      | { readonly kind: 'dropped'; readonly beforeSecret: boolean }
+    ))
+)
+
 export class SignInNetwork {
   readonly #nothingDone: () => boolean
   readonly #secrets: () => readonly string[]
-  /** The browser of the sign-in that is open now: a drop is that browser's alone. */
-  #browser: object | null = null
-  #dropped = false
-  #droppedBeforeSecret = false
-  #secretSent = false
+  #open: OpenBrowser = { kind: 'none', pageLost: Promise.withResolvers<void>() }
   /** The first request with the password, and every one the page made after it. */
   readonly #sinceSecret = new WeakSet<object>()
-  #mustOpenAgain = Promise.withResolvers<void>()
 
   /**
    * `nothingDone`: nothing was typed yet, and no write left that may have changed something in the app. `secrets`: the
@@ -47,22 +54,23 @@ export class SignInNetwork {
    * says nothing here. Call it before a page goes anywhere. `onDrop` runs at each drop.
    */
   attach(context: Pick<AuthBrowserContext, 'on'>, onDrop: () => void): void {
-    this.#browser = context
-    this.#forget()
-    this.#secretSent = false
+    this.#holds(context, false)
     context.on?.('request', request => {
-      if (this.#browser !== context) return
-      this.#secretSent ||= this.#carriesSecret(request)
-      if (this.#secretSent) this.#sinceSecret.add(request)
+      const open = this.#open
+      if (open.kind === 'none' || open.context !== context) return
+      if (!open.secretSent && !this.#carriesSecret(request)) return
+      this.#open = { ...open, secretSent: true }
+      this.#sinceSecret.add(request)
     })
     context.on?.('requestfailed', request => {
-      if (this.#browser !== context) return
+      const open = this.#open
+      if (open.kind === 'none' || open.context !== context) return
       if (request.failure?.()?.errorText !== NETWORK_CHANGED) return
       if (!canStopSignIn(request.resourceType?.() ?? 'document')) return
-      this.#dropped = true
-      if (!this.#sinceSecret.has(request)) this.#droppedBeforeSecret = true
+      const beforeSecret = this.droppedBeforeSecret() || !this.#sinceSecret.has(request)
+      this.#open = { ...open, kind: 'dropped', beforeSecret }
       onDrop()
-      if (this.#nothingDone()) this.#mustOpenAgain.resolve()
+      if (this.#nothingDone()) this.#open.pageLost.resolve()
     })
   }
 
@@ -75,31 +83,31 @@ export class SignInNetwork {
     return slots.some(([, value]) => secrets.includes(value))
   }
 
-  #forget(): void {
-    if (!this.#dropped) return
-    this.#dropped = false
-    this.#droppedBeforeSecret = false
-    this.#mustOpenAgain = Promise.withResolvers<void>()
+  /** From here on nothing was dropped. Only a drop uses up the promise that callers may hold. */
+  #holds(context: object, secretSent: boolean): void {
+    const { kind, pageLost } = this.#open
+    const next = kind === 'dropped' ? Promise.withResolvers<void>() : pageLost
+    this.#open = { kind: 'holds', context, secretSent, pageLost: next }
   }
 
   /** The browser dropped a request the sign-in may have needed, since its page was opened for the last time. */
   dropped(): boolean {
-    return this.#dropped
+    return this.#open.kind === 'dropped'
   }
 
   /** One of them was made before the page sent the password, as far as Kovo saw it sent: the form may lack what it brings. */
   droppedBeforeSecret(): boolean {
-    return this.#droppedBeforeSecret
+    return this.#open.kind === 'dropped' && this.#open.beforeSecret
   }
 
   /** Whether the page has to be opened again, and may be. */
   opensAgain(): boolean {
-    return this.#dropped && this.#nothingDone()
+    return this.dropped() && this.#nothingDone()
   }
 
   /** Resolves once {@link opensAgain} holds: nobody needs to wait for that page any longer. */
   pageLost(): Promise<void> {
-    return this.#mustOpenAgain.promise
+    return this.#open.pageLost.promise
   }
 
   /** What `attempt` comes to, which opens the page itself, on a network that held meanwhile. `startOver` runs before each further one. */
@@ -109,11 +117,12 @@ export class SignInNetwork {
         value => ({ kind: 'done', value }) as const,
         (error: unknown) => ({ kind: 'failed', error }) as const,
       )
-      if (!this.opensAgain()) {
+      const open = this.#open
+      if (open.kind !== 'dropped' || !this.#nothingDone()) {
         if (ended.kind === 'failed') throw ended.error
         return ended.value
       }
-      this.#forget()
+      this.#holds(open.context, open.secretSent)
       startOver()
       console.info(
         JSON.stringify({ type: 'auth.sign_in_page.opened_again', why: 'network_changed' }),
