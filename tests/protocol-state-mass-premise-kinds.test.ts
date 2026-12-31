@@ -318,4 +318,14 @@ describe('mass-assign own primary id (@kernel)', () => {
       assert.equal(v.evidence.premiseKind, 'cross_tenant_reference')
     }
   })
+
+  it('TP twin: tRPC wrapper decoding keeps relation fields named result confirming and rejects bare-wrapper own ids', () => {
+    const pins = pinsOf('r305-mass-assign-own-id-trpc-wrapper-fp')
+    assert.ok(pins.some(p => p.side === 'fp') && pins.some(p => p.side === 'tp'))
+    for (const p of pins) {
+      const v = evaluateProtocolStateOracle(p as never)
+      assert.equal(v.confirmed, p.side === 'tp', `${p.id}: ${v.rejectedBy} ${v.reason}`)
+      if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, p.id)
+    }
+  })
 })

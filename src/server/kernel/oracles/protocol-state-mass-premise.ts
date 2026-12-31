@@ -12,7 +12,11 @@
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type {
   EvidenceView,
@@ -168,7 +172,10 @@ export function templateMatches(template: string, path: string): boolean {
   return ts.every((t, i) => (isParamSeg(t) ? plainSeg(ps[i]!) : t === ps[i]))
 }
 
-type WireArm = H.ProtocolExchange & { readonly requestHeaders?: Readonly<Record<string, string>> }
+type WireArm = H.ProtocolExchange & {
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly responseHeaders?: Readonly<Record<string, string>>
+}
 
 const ARM_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise' })
 const OPERATION: readonly EvidenceBindingDimension[] = ['operation']
@@ -281,20 +288,44 @@ function mintPrecedes(mintedSeq: number, probe: H.ProtocolExchange): boolean {
 const WRAPPER_EPOCH: TimelineEpoch = Object.freeze({ id: 'protocol-state-mass-premise-wrapper' })
 
 /**
- * Every readback body is an object whose sole member `key` holds the record: a wrapper with no id or field of its own.
- * Read from the sealed wire text; a cut, repeated-key or non-JSON body is no wrapper.
+ * The readback's decoded payload root (matching `readView`: REST JSON directly; GraphQL / tRPC unwrapped through
+ * `decodeProtocolResponse`), read from the sealed wire text. A cut, repeated-key, non-JSON or unobserved-operation
+ * body yields `null` (never assumed to be a bare wrapper).
+ */
+function readbackRoot(ex: WireArm): unknown {
+  const d = observedOp(ex)
+  if (!d) return null
+  const view = sealLiveEvidenceView({
+    kind: 'protocol_state_arms',
+    epoch: WRAPPER_EPOCH,
+    custody: 'legacy_host_window',
+    exchanges: [{ ...ex, exchangeId: 'readback', seq: 0, sentOrder: null, doneOrder: null }],
+  })
+  const r = view.ref('readback')
+  if ('kind' in r) return null
+  const text = view.rawBodyText(r, 'response')
+  if ('kind' in text) return null
+  const rawText = view.read(text)
+  const root = creditReading(parseWireJsonText(rawText))?.value
+  if (root === undefined) return null
+  if (d.transport === 'rest') return root
+  if (d.transport !== 'graphql' && d.transport !== 'trpc') return null
+  const decoded = decodeProtocolResponse(d, {
+    status: view.read(view.status(r)),
+    headers: ex.responseHeaders ?? {},
+    body: rawText,
+    json: root,
+  })
+  return decoded.outcome === 'ok' ? decoded.dataPayload : null
+}
+
+/**
+ * Every readback payload is an object whose sole member `key` holds the record: a wrapper with no id or field of its
+ * own. Read from the sealed wire text; a cut, repeated-key or non-JSON body is no wrapper.
  */
 function soleWrapper(key: string, readbacks: readonly WireArm[]): boolean {
   return readbacks.every(ex => {
-    const view = sealLiveEvidenceView({
-      kind: 'protocol_state_arms',
-      epoch: WRAPPER_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: [{ ...ex, exchangeId: 'readback', seq: 0, sentOrder: null, doneOrder: null }],
-    })
-    const r = view.ref('readback')
-    const text = 'kind' in r ? r : view.rawBodyText(r, 'response')
-    const root = 'kind' in text ? null : creditReading(parseWireJsonText(view.read(text)))?.value
+    const root = readbackRoot(ex)
     if (!root || typeof root !== 'object' || Array.isArray(root)) return false
     const keys = Object.keys(root)
     return keys.length === 1 && keys[0] === key
