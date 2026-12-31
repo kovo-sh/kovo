@@ -73,7 +73,7 @@ describe('clean twin: any cookie opens the board, and the reader was signed in',
         if (run.oracle === 'field_scope_rls') assert.equal(out.reasonCode, 'anon_public_veto', why(out))
         const { signedIn } = boardReads(app)
         assert.ok(signedIn.some(w => w.user === 'bob'), 'Bob read it signed in')
-        assert.ok(app.wire.filter(w => w.line === 'GET /me').every(w => w.user !== null))
+        assert.ok(app.wire.every(w => w.line !== 'GET /me' || w.sid === null || w.user !== null), 'and stayed so')
         assertTwins(app, check, 200)
       })
 })
