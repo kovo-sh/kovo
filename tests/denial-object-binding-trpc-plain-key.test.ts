@@ -1,7 +1,7 @@
 /**
  * Rung 1 ($0, pure, SYNTHETIC app): two tRPC procedures of one namespace name one object by a key that is no id (a slug,
- * or a bare scalar input), so the actor's own refusal on one is a sibling fact of a probe on the other. When an id names
- * the object, the plain fields sent beside it may differ between the two.
+ * or a bare scalar input), so the actor's own refusal on one is a sibling fact of a probe on the other. A plain field
+ * sent beside an id may be the object's container (`orgSlug`), so two calls that differ in it never name one object.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -127,20 +127,40 @@ describe('a tRPC sibling refusal of an object named by a plain key', () => {
 
 describe('a tRPC sibling refusal of an object named by an id, with plain fields beside it', () => {
   for (const method of ['GET', 'POST'] as const) {
-    test(`TP: ${method}: another text beside the same id is the same object`, () => {
-      const probed = { id: '5', text: 'A' }
-      assert.deepEqual(shown(method, probed, 'doc.rename', { id: '5', text: 'B' }), SAME)
-      assert.deepEqual(shown(method, probed, 'doc.rename', { docId: '5', text: 'B' }), SAME)
+    test(`CLEAN: ${method}: the same id beside another container slug is another object`, () => {
+      const probed = { id: '5', orgSlug: 'a' }
+      assert.deepEqual(shown(method, probed, 'doc.rename', { id: '5', orgSlug: 'b' }), NONE)
+      assert.deepEqual(shown(method, probed, 'doc.rename', { docId: '5', orgSlug: 'b' }), NONE)
     })
 
-    test(`TP: ${method}: another text beside the id of a parent the probe's answer states`, () => {
+    test(`CLEAN: ${method}: another text beside the same id fails closed, as a container would`, () => {
+      const probed = { id: '5', text: 'A' }
+      assert.deepEqual(shown(method, probed, 'doc.rename', { id: '5', text: 'B' }), NONE)
+      assert.deepEqual(shown(method, probed, 'doc.rename', { docId: '5', text: 'B' }), NONE)
+    })
+
+    test(`TP: ${method}: the same id beside an equal plain key, or one only one call sends, matches`, () => {
+      const probed = { id: '5', orgSlug: 'a' }
+      for (const refused of [
+        { id: '5', orgSlug: 'a' },
+        { docId: '5', orgSlug: 'a' },
+        { id: '5' },
+        { id: '5', text: 'B' },
+      ])
+        assert.deepEqual(shown(method, probed, 'doc.rename', refused), SAME)
+      assert.deepEqual(shown(method, { id: '5' }, 'doc.rename', probed), SAME)
+    })
+
+    test(`TP: ${method}: the id of a parent the probe's answer states, unless a plain key differs`, () => {
       const answer = '{"result":{"data":{"id":"5","projectId":"7"}}}'
-      const refused = { projectId: '7', text: 'B' }
+      const refused = { projectId: '7', text: 'A' }
       const parent = { indexed: 1, scopes: ['parent_object'], denied: false }
       const probed = { id: '5', text: 'A' }
       assert.deepEqual(shown(method, probed, 'doc.list', refused, { answer }), parent)
       const other = { ...refused, projectId: '8' }
       assert.deepEqual(shown(method, probed, 'doc.list', other, { answer }), NONE, 'CLEAN')
+      const differs = { ...refused, text: 'B' }
+      assert.deepEqual(shown(method, probed, 'doc.list', differs, { answer }), NONE, 'CLEAN')
     })
 
     test(`TP: ${method}: a slug still names the object when the sibling sends its id too`, () => {

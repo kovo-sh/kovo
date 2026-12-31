@@ -14,8 +14,9 @@
  *     arguments, whether a `GET` sent it in the query or a `POST` in the body. An argument names the request's own object,
  *     unless the path of the page a Server Action was posted to already does.
  *
- * A plain argument beside the id that names a call's object is a detail of what the call does (`{ id, title }`): two
- * procedures on one id may differ in it. Every other shared key with different values is a conflict (`requestsAgree`).
+ * Any key two requests share with different values is a conflict (`requestsAgree`), a plain one beside an id included:
+ * nothing recorded tells a container (`{ id, orgSlug }`) from a field the call writes (`{ id, title }`), so neither is
+ * read as one object.
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -34,7 +35,6 @@ import {
   type ProtocolArgument,
   type ProtocolCall,
 } from './protocol-call.ts'
-import { leafKeyOf } from './referent-names.ts'
 
 /** The ids one recorded request names. */
 export interface RequestObject {
@@ -46,8 +46,6 @@ export interface RequestObject {
   readonly innermost: string | null
   /** The decoded argument naming a protocol call's object; `null`: REST, no one argument does, or its page's path does. */
   readonly argument: ProtocolArgument | null
-  /** The keys of the plain arguments sent beside `argument`, which name nothing; empty when `argument` is `null`. */
-  readonly details: ReadonlySet<string>
 }
 
 /** JSON number leaves keep their exact recorded source text (a parsed float would merge distinct large ids). */
@@ -143,36 +141,24 @@ export function requestObjectOf(
   }
   const isPageObject = innermost !== null && call !== null && isPostedToItsPage(call)
   const argument = call === null || isPageObject ? null : protocolArgumentOf(call)
-  const details = new Set<string>()
   if (call !== null)
     for (const [key, value] of argumentLeavesOf(call.args ?? {})) {
       const sent = { opId: call.opId, key }
       const isShared = isNamedByPath && referentOfArgument(sent) === null
-      const binding = isShared ? `${scope}?${key}` : argumentBindingKeyOf(sent)
-      put(binding, value)
-      // An `id` inside an input object is no detail: it may be of the container the object is in.
-      if (argument !== null && leafKeyOf(`.${key}`).kind === 'plain') details.add(binding)
+      put(isShared ? `${scope}?${key}` : argumentBindingKeyOf(sent), value)
     }
   const own = argument === null ? innermost : argumentBindingKeyOf(argument)
   const objectKeys = own === null ? [...bindings.keys()] : [own]
-  return { bindings, objectKeys, innermost, argument, details }
+  return { bindings, objectKeys, innermost, argument }
 }
 
 const sameValues = (a: ReadonlySet<string>, b: ReadonlySet<string> | undefined): boolean =>
   b !== undefined && a.size === b.size && [...a].every(v => b.has(v))
 
-/** Two different calls, each naming its object by an id, send `key` as a mere detail beside it. */
-const isDetailOfTwoCalls = (key: string, a: RequestObject, b: RequestObject): boolean =>
-  a.details.has(key) && b.details.has(key) && a.argument?.opId !== b.argument?.opId
-
-/**
- * No key both requests bind carries different values (`/orgs/1/items/7` is not `/orgs/2/items/7`), details of two calls
- * left out. Within one call a detail still counts: the value it sent may be what was refused.
- */
+/** No key both requests bind carries different values (`/orgs/1/items/7` is not `/orgs/2/items/7`). */
 export const requestsAgree = (a: RequestObject, b: RequestObject): boolean =>
   [...a.bindings].every(
-    ([k, values]) =>
-      !b.bindings.has(k) || sameValues(values, b.bindings.get(k)) || isDetailOfTwoCalls(k, a, b),
+    ([k, values]) => !b.bindings.has(k) || sameValues(values, b.bindings.get(k)),
   )
 
 /** `other` names `object`'s own object: every key naming it is bound to the same values, and nothing conflicts. */
