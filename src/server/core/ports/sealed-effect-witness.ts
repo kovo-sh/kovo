@@ -87,10 +87,25 @@ export type MintedReachControl =
   /** Sent without any credential after it: the route stayed closed, so the credential is what opened it. */
   | { readonly kind: 'refused_without_credential'; readonly exchangeId: string }
 
-/** What shows that the read served another principal's data: a value the host planted as that persona. */
-export interface MintedReachCounterpartyBasis {
-  readonly kind: 'planted_value_served'
-  readonly ownerPersona: string
+/** What shows that the read served another principal's data. */
+export type MintedReachCounterparty =
+  /** A value the host planted as that persona. */
+  | { readonly kind: 'planted_value_served'; readonly ownerPersona: string }
+  /** An identity the host attests for that persona, as the persona's own read of the same address shows it. */
+  | {
+      readonly kind: 'attested_account_opened'
+      readonly targetPersona: string
+      readonly ownerMeExchangeId: string
+    }
+
+/** The persona whose data the read served. */
+export function reachedPersonaOf(counterparty: MintedReachCounterparty): string {
+  switch (counterparty.kind) {
+    case 'planted_value_served':
+      return counterparty.ownerPersona
+    case 'attested_account_opened':
+      return counterparty.targetPersona
+  }
 }
 
 /**
@@ -103,7 +118,7 @@ export interface MintedCredentialReachWitness {
   readonly carrier: MintedReachCarrier
   readonly readExchangeId: string
   readonly control: MintedReachControl
-  readonly counterparty: MintedReachCounterpartyBasis
+  readonly counterparty: MintedReachCounterparty
 }
 
 export type SealedEffectWitness =
