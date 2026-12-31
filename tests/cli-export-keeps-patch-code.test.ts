@@ -68,7 +68,11 @@ const insertedText = (log: any): string =>
   log.runs[0].results[0].fixes[0].artifactChanges[0].replacements[0].insertedContent.text
 
 /** The files of an export, read back from the repo. */
-async function exported(t: T, content: string, found: object = finding): Promise<(name: string) => string> {
+async function exported(
+  t: T,
+  content: string,
+  found: object = finding,
+): Promise<(name: string) => string> {
   const root = mkdtempSync(join(tmpdir(), 'kovo-export-code-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -90,7 +94,8 @@ async function exported(t: T, content: string, found: object = finding): Promise
   return name => readFileSync(join(result.dir, name), 'utf8')
 }
 
-const exportedSarif = async (t: T, content: string): Promise<string> => (await exported(t, content))('findings.sarif')
+const exportedSarif = async (t: T, content: string): Promise<string> =>
+  (await exported(t, content))('findings.sarif')
 
 for (const line of [
   '  owner: await getOwner(req),', // control: an ordinary property name
@@ -122,14 +127,25 @@ test('a cited source snippet keeps an expression under a property named `key`', 
 
 // Assembled at run time, so no secret scanner sees a credential in this file.
 const STRIPE = ['sk', 'live', 'kovoTEST0a1b2c3d4e5f6g7h8'].join('_')
-const PEM = [`-----${'BEGIN'} PRIVATE KEY-----`, 'MIIEkovoTEST'.padEnd(64, 'a1B2c3D4'), `-----${'END'} PRIVATE KEY-----`].join('\n')
+const PEM = [
+  `-----${'BEGIN'} PRIVATE KEY-----`,
+  'MIIEkovoTEST'.padEnd(64, 'a1B2c3D4'),
+  `-----${'END'} PRIVATE KEY-----`,
+].join('\n')
 const JWT = ['eyJhbGciOiJIUzI1NiJ9', 'eyJzdWIiOiJrb3ZvLXRlc3QifQ', 'kovoTESTsig0a1b2c3'].join('.')
 
 test('findings.sarif masks a private key and a known token in the code of a patch, and nothing beside them', async t => {
   const log: any = serverSarif('  owner: await getOwner(req),')
-  const code = (pem: string, token: string) => `const pem = \`${pem}\`\nconst stripe = { key: '${token}', session: req.session }\n`
-  log.runs[0].results[0].fixes[0].artifactChanges[0].replacements[0].insertedContent.text = code(PEM, STRIPE)
-  assert.equal(insertedText(JSON.parse(await exportedSarif(t, JSON.stringify(log)))), code('[redacted]', '[redacted]'))
+  const code = (pem: string, token: string) =>
+    `const pem = \`${pem}\`\nconst stripe = { key: '${token}', session: req.session }\n`
+  log.runs[0].results[0].fixes[0].artifactChanges[0].replacements[0].insertedContent.text = code(
+    PEM,
+    STRIPE,
+  )
+  assert.equal(
+    insertedText(JSON.parse(await exportedSarif(t, JSON.stringify(log)))),
+    code('[redacted]', '[redacted]'),
+  )
 })
 
 test('the snippets of findings.sarif are code, and a message beside them is prose', async t => {
@@ -140,23 +156,35 @@ test('the snippets of findings.sarif are code, and a message beside them is pros
     region: { startLine: 2, snippet: { text } },
     contextRegion: { startLine: 1, snippet: { text } },
   }
-  log.runs[0].results[0].locations = [{ physicalLocation, message: { text: `Cookie: sid=${HEADER_SECRET}` } }]
-  const [location] = JSON.parse(await exportedSarif(t, JSON.stringify(log))).runs[0].results[0].locations
+  log.runs[0].results[0].locations = [
+    { physicalLocation, message: { text: `Cookie: sid=${HEADER_SECRET}` } },
+  ]
+  const [location] = JSON.parse(await exportedSarif(t, JSON.stringify(log))).runs[0].results[0]
+    .locations
   assert.deepEqual(location, { physicalLocation, message: { text: 'Cookie: [redacted]' } })
 })
 
 test('findings.json and the fix prompt keep a cited snippet, and mask a header in the prose around it', async t => {
   const snippet = 'const ctx = {\n  session: await getSession(req),\n  key: user.id,\n}'
   const label = `Cookie: sid=${HEADER_SECRET}`
-  const found = { ...finding, codeLocations: [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 4, snippet, label }] }
+  const found = {
+    ...finding,
+    codeLocations: [{ repo: 'app-a', file: 'src/a.ts', startLine: 1, endLine: 4, snippet, label }],
+  }
   const read = await exported(t, JSON.stringify(serverSarif('  owner: 1,')), found)
   assert.equal(JSON.parse(read('findings.json')).findings[0].codeLocations[0].snippet, snippet)
-  const prompt: string = formatFixPrompt(findingDetail({ ...found, projection: PROJECTION }, {}, RUN_ID))
+  const prompt: string = formatFixPrompt(
+    findingDetail({ ...found, projection: PROJECTION }, {}, RUN_ID),
+  )
   assert.ok(prompt.includes(`\n\`\`\`\n${snippet}\n\`\`\``), prompt)
-  for (const text of [read('findings.json'), read('report.md'), prompt]) assert.ok(!text.includes(HEADER_SECRET))
+  for (const text of [read('findings.json'), read('report.md'), prompt])
+    assert.ok(!text.includes(HEADER_SECRET))
   // The prompt masks by itself too: a detail that no one has redacted.
   const [location] = found.codeLocations
-  const raw = formatFixPrompt({ ...finding, codeLocations: [{ ...location, snippet: `key: '${STRIPE}'` }] })
+  const raw = formatFixPrompt({
+    ...finding,
+    codeLocations: [{ ...location, snippet: `key: '${STRIPE}'` }],
+  })
   assert.ok(raw.includes("\n```\nkey: '[redacted]'\n```"), raw)
   assert.ok(!raw.includes(HEADER_SECRET))
 })
@@ -165,7 +193,8 @@ test('in code only the shape of a value makes it a secret', () => {
   for (const [secret, masked] of [
     [`verify('${JWT}')`, "verify('[redacted]')"],
     ["connect('postgres://app:kovoTESTpw9@db/app')", "connect('postgres://app:[redacted]@db/app')"],
-  ]) assert.equal(redactCode(secret), masked)
+  ])
+    assert.equal(redactCode(secret), masked)
   for (const code of [
     'connect(`postgres://${env.DB_USER}:${env.DB_PASSWORD}@db/app`)',
     'DATABASE_URL: postgres://app:$DB_PASSWORD@db/app',
@@ -174,5 +203,6 @@ test('in code only the shape of a value makes it a secret', () => {
     'Token nextToken = lexer.next();',
     `FROM node@sha256:${'0a1b2c3d'.repeat(8)}`,
     '{"password": "string", "token": "string"}',
-  ]) assert.equal(redactCode(code), code)
+  ])
+    assert.equal(redactCode(code), code)
 })
