@@ -165,7 +165,8 @@ function* findingCasesOf(
   findings: readonly ConfirmedFinding[],
 ): Generator<void, readonly FindingCase[]> {
   const proofs = (yield* evidence.readConfirmedInSteps()).map((snapshot): SealedProof => {
-    if (snapshot === null) throw new SealedProofUnreadableError('A sealed proof cannot be read back.')
+    if (snapshot === null)
+      throw new SealedProofUnreadableError('A sealed proof cannot be read back.')
     return { probe: confirmedProbeOfCapsule(snapshot), snapshot }
   })
   if (proofs.length === 0) return []
