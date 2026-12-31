@@ -83,7 +83,8 @@ export interface ModelCompat {
 /**
  * The Chat Completions body DeepInfra, Fireworks and Together document: the instructions are a `system` message (DeepInfra
  * lists no `developer` role), the output ceiling is `max_tokens`, there is no `store`, and
- * `reasoning_effort` sets the thinking level (`pi-ai` would leave it out at Together).
+ * `reasoning_effort` sets the thinking level (`pi-ai` would leave it out at Together). Parasail gets the same: it documents
+ * `system`, `max_tokens` and whatever vLLM takes.
  */
 const DOCUMENTED_CHAT_BODY = {
   maxTokensField: 'max_tokens',

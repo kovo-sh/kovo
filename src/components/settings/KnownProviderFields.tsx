@@ -95,6 +95,22 @@ export function KnownProviderSummary({
           {known.name} on prompt storage ↗
         </a>
       </span>
+      {known.cardCharges && (
+        <span
+          className="text-[11.5px] leading-4 text-fg-subtle"
+          data-testid="known-provider-card-charges"
+        >
+          {known.cardCharges.says}{' '}
+          <a
+            className={LINK_CLASS}
+            href={known.cardCharges.source}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {known.name} on payment ↗
+          </a>
+        </span>
+      )}
       <span
         className="text-[11.5px] leading-4 tabular-nums text-fg-subtle"
         data-testid="known-provider-price"

@@ -47,6 +47,8 @@ export interface KnownProvider {
   readonly keysUrl: string
   /** Whether it stores prompts, by its own documentation (`source`). */
   readonly promptStorage: { readonly says: string; readonly source: string }
+  /** What it charges a card by itself, to know before adding one there; `null`: nothing Kovo has to say. */
+  readonly cardCharges: { readonly says: string; readonly source: string } | null
   readonly serving:
     /** Passes each call to a host, and that host sets the price and the region. */
     | { readonly kind: 'routed'; readonly model: string }
@@ -90,12 +92,17 @@ const DEFAULT_MODEL_AT = {
   fireworksUs: served('accounts/fireworks/routers/deepseek-v4p1-flash-1017-us', 0.45, 0.009, 1.8),
   together: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.3, 0.006, 1.2, 1_000_000),
   togetherUs: served('deepseek-ai/DeepSeek-V4.1-Flash-1017', 0.375, 0.0075, 1.5, 1_000_000),
+  parasail: served('parasail-deepseek-v41-flash-1017', 0.3, 0.006, 1.2),
 }
 /**
- * https://api.deepinfra.com/v1/openai/models, https://docs.fireworks.ai/serverless/pricing and
- * https://docs.together.ai/docs/serverless/models
+ * https://api.deepinfra.com/v1/openai/models, https://docs.fireworks.ai/serverless/pricing,
+ * https://docs.together.ai/docs/serverless/models and https://docs.parasail.io/parasail-docs/billing/pricing
  */
 const PRICES_READ_ON = '2026-12-30'
+
+const PARASAIL_CARD_CHARGES =
+  'Adding a card to a new Parasail account charges 25 dollars at once. When 5 dollars are left, ' +
+  'Parasail charges the card again by itself, up to 25.'
 
 export const knownProviders: readonly KnownProvider[] = [
   {
@@ -110,6 +117,7 @@ export const knownProviders: readonly KnownProvider[] = [
         'and you choose per model whether those may store them.',
       source: 'https://openrouter.ai/docs/guides/privacy/data-collection',
     },
+    cardCharges: null,
     serving: { kind: 'routed', model: DEFAULT_MODEL_AT.openRouter },
     refusals: {},
     // The live check of the default model that commit 65dec2b09a6 records.
@@ -125,6 +133,7 @@ export const knownProviders: readonly KnownProvider[] = [
       says: 'DeepInfra does not store prompts or answers of this model, and does not train on them.',
       source: 'https://docs.deepinfra.com/account/data-privacy',
     },
+    cardCharges: null,
     serving: {
       kind: 'own',
       anywhere: DEFAULT_MODEL_AT.deepInfra,
@@ -159,6 +168,7 @@ export const knownProviders: readonly KnownProvider[] = [
       says: 'Fireworks does not store prompts or answers of open models like this one.',
       source: 'https://docs.fireworks.ai/guides/security_compliance/data_handling',
     },
+    cardCharges: null,
     serving: {
       kind: 'own',
       anywhere: DEFAULT_MODEL_AT.fireworks,
@@ -209,6 +219,7 @@ export const knownProviders: readonly KnownProvider[] = [
         'it is off for new organizations, but look it up if yours is older.',
       source: 'https://docs.together.ai/docs/zero-data-retention',
     },
+    cardCharges: null,
     serving: {
       kind: 'own',
       anywhere: DEFAULT_MODEL_AT.together,
@@ -245,6 +256,51 @@ export const knownProviders: readonly KnownProvider[] = [
       404: {
         means: 'no_model',
         says: "Together has no model with this ID. The model's name may be wrong.",
+      },
+    },
+    testedWithAccount: null,
+  },
+  {
+    id: 'parasail',
+    name: 'Parasail',
+    endpoint: 'https://api.parasail.io/v1',
+    protocol: 'chat-completions',
+    keysUrl: 'https://platform.parasail.io/api-keys',
+    promptStorage: {
+      says:
+        'Parasail says it does not store or log personal data in the input, keeps the input only as long as ' +
+        'the answer takes, and does not train on input or answers.',
+      source:
+        'https://docs.parasail.io/parasail-docs/security-and-account-management/overview#product-specific-retention-summary',
+    },
+    cardCharges: {
+      says: PARASAIL_CARD_CHARGES,
+      source: 'https://docs.parasail.io/parasail-docs/billing/pricing#new-accounts-prepaid-billing',
+    },
+    serving: {
+      kind: 'own',
+      anywhere: DEFAULT_MODEL_AT.parasail,
+      us: null,
+      pricesReadOn: PRICES_READ_ON,
+    },
+    refusals: {
+      // Not documented there, but Kovo also reads a 429 about a used-up quota as 402.
+      402: {
+        means: 'no_money',
+        says: `The Parasail account has no credit left, or a charge of its card failed. ${PARASAIL_CARD_CHARGES}`,
+      },
+      // https://docs.parasail.io/parasail-docs/security-and-account-management/roles-and-permissions: 403 without a payment
+      // method, whatever the key; account-api-keys, same place: also for a call with a "Read-only" key.
+      403: {
+        means: 'no_money',
+        says:
+          'Parasail does not run models for this key. Either its organization has no payment method yet, ' +
+          `or the key is "Read-only" and you need an "Inference-only" one. ${PARASAIL_CARD_CHARGES}`,
+      },
+      // https://docs.parasail.io/parasail-docs/operate-in-production/troubleshooting
+      404: {
+        means: 'no_model',
+        says: 'Parasail has no model with this ID that the organization of your key may use.',
       },
     },
     testedWithAccount: null,
