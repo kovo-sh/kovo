@@ -58,6 +58,8 @@ export interface NodeScript {
   readonly die?: boolean
   /** Its streamed run prints its receipt only after `<node>:<kind>` ended as often as nodes are named here. */
   readonly holdEnd?: readonly string[]
+  /** This machine asks for no further files until the named one was given some. */
+  readonly holdBatchesFor?: string
   /** Its first test run kills this process. */
   readonly kill?: number
   /** Its plan run prints this instead of the plan; '' prints none (it died). */
@@ -177,12 +179,14 @@ if (kind === 'stream') {
   const token = flag('--files-stream')
   const inbox = process.cwd() + '/.kovo/gate-batches/' + token
   mkdirSync(inbox, { recursive: true })
+  if (me.holdBatchesFor) until('a batch of ' + me.holdBatchesFor, () => existsSync(${JSON.stringify(runs)} + '.' + me.holdBatchesFor))
   for (let n = 1; ; n++) {
     console.log('[gate-batch] WANT ' + token + ' ' + n + ' ' + inbox)
     until('batch ' + n, () => existsSync(inbox + '/' + n))
     const batch = readFileSync(inbox + '/' + n, 'utf8').split('\\n').filter(Boolean)
     if (batch[0] === 'END') break
     files.push(...batch)
+    appendFileSync(${JSON.stringify(runs)} + '.' + node, '')
     console.log('[gate-batch] DONE ' + token + ' ' + n)
     if (me.die) process.kill(process.pid, 'SIGKILL')
   }

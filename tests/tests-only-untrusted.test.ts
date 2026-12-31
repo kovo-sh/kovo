@@ -388,7 +388,13 @@ test('a shard runs at the lowest priority, and no secret or agent goes with any 
 
 test('a file it proved runs nowhere else, and one it failed is decided elsewhere', async t => {
   const rig = fanoutRig(t)
-  const { out, runs, stderr } = await rig.fanout({ [MAC]: { fail: 'first' } })
+  // The machine gets more than the file it fails, however fast the others are.
+  const wait = { holdBatchesFor: MAC }
+  const { out, runs, stderr } = await rig.fanout({
+    [MAC]: { fail: 'first' },
+    [PRIMARY]: wait,
+    [LINUX]: wait,
+  })
   assert.ok(out.kind === 'conclusive' && out.value.result.ok, stderr)
   const again = new Set(runs.filter(r => r.kind === 'retry').flatMap(r => r.files))
   assert.ok(again.size > 0)
