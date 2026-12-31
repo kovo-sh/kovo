@@ -260,7 +260,7 @@ const CONTROL = /\p{Cc}+/gu
 const visible = (raw: string): string => raw.replace(CONTROL, ' ').replace(INVISIBLE, '').trim()
 
 /** The same as inert Markdown: no markup, and nothing GitHub turns into a link or a mention by itself. */
-const plain = (raw: string, policy: RedactionPolicy): string =>
+export const plain = (raw: string, policy: RedactionPolicy): string =>
   inline(visible(raw), policy)
     .replaceAll('://', '&#58;//')
     .replaceAll('www.', 'www&#46;')

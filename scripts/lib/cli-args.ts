@@ -70,8 +70,10 @@ export interface CliOptions {
   workerConcurrencyOverride: number | null
   /** `--resume-run <runId>`: start from the surface checkpoint that prior run (same `--output-dir`) saved. */
   resumeRunId?: string
-  /** `--advisory-out <dir>`: Gate-6 auto-certify + local human-review advisory bundle per confirmed CVSS >= 7.0 finding. */
+  /** `--advisory-out <dir>`: one local human-review advisory bundle per root cause of the CVSS >= 7.0 findings. */
   advisoryOut?: string
+  /** `--fix` (needs --advisory-out): also write and verify a patch for each bundle. Off unless asked for. */
+  fix: boolean
   /** `--known-advisories <file>`: offline OSV/GHSA records for the advisory duplicate check (needs --advisory-out). */
   knownAdvisoriesPath?: string
   /** `--report <path>`: external report staged at `/kovo-shared/external-report.*` as unverified hypotheses; the run is
@@ -132,8 +134,9 @@ export function formatCliHelp(): string {
     '                             re-sized live by the realized USD burn up to the host-memory agent ceiling)',
     '  Model: a scan requires an enabled model profile (an empty --output-dir',
     "                             store mirrors the operator store's) and fails fast with V9_MODEL_REQUIRED",
-    '  --advisory-out <dir>       Gate-6 auto-certify + write local GitHub PVR advisory bundles for confirmed',
-    '                             CVSS >= 7.0 findings (human review only; never submitted). See "kovo advisory --help"',
+    '  --advisory-out <dir>       Write local GitHub PVR advisory bundles for the CVSS >= 7.0 findings, one per root',
+    '                             cause (human review only; never submitted). See "kovo advisory --help"',
+    '  --fix                      With --advisory-out: also write a patch for each bundle and retest it (Gate-6)',
     '  --known-advisories <file>  Offline OSV/GHSA JSON records for the advisory duplicate check',
     '  --report <path>            External report (SARIF / JSON / text) copied verbatim to /kovo-shared/external-report.*',
     '                             as unverified hypotheses: every entry still needs live proof + the confirmation kernel.',
@@ -176,6 +179,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       failOn: 'high',
       localLab: false,
       iast: false,
+      fix: false,
       outputDir: resolve('.kovo', 'cli-run'),
       timeoutSec: 900,
       workerConcurrencyOverride: null,
@@ -196,6 +200,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     failOn: 'high',
     localLab: false,
     iast: false,
+    fix: false,
     outputDir: resolve('.kovo', `cli-run-${Date.now()}`),
     timeoutSec: 900,
     workerConcurrencyOverride: null,
@@ -341,6 +346,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         opts.advisoryOut = resolve(nextValue(arg, i))
         i++
         break
+      case '--fix':
+        opts.fix = true
+        break
       case '--known-advisories':
         opts.knownAdvisoriesPath = resolve(nextValue(arg, i))
         i++
@@ -389,6 +397,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)
     throw new Error('--known-advisories requires --advisory-out <dir>.')
+  if (opts.fix && !opts.advisoryOut) throw new Error('--fix requires --advisory-out <dir>.')
   if (opts.focusReport && !opts.reportPath)
     throw new Error('--focus-report requires --report <path> (the leads the micro-run focuses on).')
   if (opts.seedRecipePath && !opts.seedManifestDir)

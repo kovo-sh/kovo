@@ -666,6 +666,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
           storage,
           runId,
           outDir: opts.advisoryOut,
+          fix: opts.fix,
           ...(knownAdvisories ? { knownAdvisories } : {}),
         })
       : null

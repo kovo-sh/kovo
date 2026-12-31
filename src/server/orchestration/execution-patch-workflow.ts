@@ -41,6 +41,13 @@ export function isGate6CertifiedPatch(
 export type Gate6AdvisoryExportResult =
   | { status: 'exported'; bundleId: string; bundleDir: string }
   | { status: 'skipped'; reason: string }
+  /** The leak gate found private run data in the rendered bundle, so nothing was written. */
+  | {
+      status: 'blocked_leak_gate'
+      bundleId: string
+      /** Where and what kind; never the text that leaked. */
+      violations: readonly { file: string; ruleKind: string; lineNumber: number }[]
+    }
 /** Local human-review advisory exporter injected by the app layer (`exportAdvisoryBundle`); never an upstream submission. */
 export type Gate6AdvisoryExporter = (certified: {
   runId: string
@@ -348,6 +355,7 @@ export async function autoCertifyGate6Patch(
       dynamicRetestVerdict: patch.dynamicRetestVerdict,
       certified: isGate6CertifiedPatch(patch),
       bundle: bundle.status === 'exported' ? bundle.bundleId : null,
+      bundleStatus: bundle.status,
       autoSubmitted: false,
     },
   )
