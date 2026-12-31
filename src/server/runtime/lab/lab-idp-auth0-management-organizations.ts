@@ -30,7 +30,7 @@ import {
 } from './lab-idp-auth0-management-answers.ts'
 import type { Ask } from './lab-idp-auth0-management-answers.ts'
 
-function organizationOf({ directory, id }: Ask): Auth0Organization {
+export function organizationOf({ directory, id }: Ask): Auth0Organization {
   const organization = directory.organization(id)
   if (organization === null)
     throw new Auth0ManagementRefusal(404, 'The organization does not exist.', null)
