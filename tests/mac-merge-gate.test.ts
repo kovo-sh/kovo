@@ -19,6 +19,7 @@ import {
   HEADS,
   MAC_HEAD,
   macGateRig,
+  SECONDS,
 } from './helpers/mac-gate-rig.ts'
 import {
   FILES,
@@ -78,12 +79,12 @@ const healthRows = (rig: Rig): string[] => {
 }
 
 describe('a gate with a tests-only machine', { concurrency: 4 }, () => {
-  test('it proves its batches, from the short end: they run nowhere else and the gate passes', async t => {
+  test('it proves its batches, the longest it can take first: they run nowhere else and the gate passes', async t => {
     const rig = macGateRig(t)
     const g = await rig.gate(pool('mac-started'))
     green(g)
     const mac = ranOn(g.runs, MAC)
-    assert.deepEqual(mac.slice(0, 2), MAC_HEAD, 'the last queued batch is its first')
+    assert.deepEqual(mac.slice(0, 2), MAC_HEAD, 'the longest files that pay are its first')
     assert.deepEqual([...provenIn(g)].sort(), [...mac].sort())
     assert.deepEqual(share(g), { node: MAC, handed: mac.length, proven: mac.length, open: 0 })
     assert.equal(g.r.host, `sharded:${PRIMARY}+${LINUX}`, 'it is no shard of the gate')
@@ -319,21 +320,22 @@ describe('who joins', { concurrency: 4 }, () => {
   })
 })
 
-test('the queue: the short end goes out without barred files, and what comes back is next', async () => {
+test('the queue: the longest goes out without barred files, and what comes back is next', async () => {
   const d = createBatchDispatch([], BATCHES, async () => true)
-  const may = (f: string) => f !== FILES[9] && f !== FILES[7]
+  const may = (f: string) => ![FILES[9], FILES[7], FILES[2], FILES[3]].includes(f)
+  const msOf = (f: string) => SECONDS[f] ?? 0
   assert.equal(
-    d.takeShort(may, () => false),
+    d.takeLongest(may, () => false, msOf),
     null,
   )
   assert.deepEqual(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     [FILES[8]],
   )
   assert.deepEqual(d.pending().at(-1), [FILES[9]], 'the barred file stays queued')
   assert.equal(d.sideBatches(), 0)
   assert.deepEqual(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     [FILES[6]],
   )
   assert.equal(d.sideBatches(), -1)
@@ -342,7 +344,7 @@ test('the queue: the short end goes out without barred files, and what comes bac
   assert.deepEqual(d.pending()[0], [FILES[6]])
   d.stop()
   assert.equal(
-    d.takeShort(may, () => true),
+    d.takeLongest(may, () => true, msOf),
     null,
   )
 })

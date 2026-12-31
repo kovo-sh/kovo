@@ -28,9 +28,9 @@
  * later markers are ignored, so a WANT it printed before it died takes no batch with it, and its caller accounts for
  * every file it was handed, one by one. A shard that runs the files it left opens its ledger with them (`adopt`).
  *
- * Tests-only machines (tests-only-gate.mts) pull from the other end: `takeShort` hands out the shortest batch, without
- * the files they may not run, and `giveBack` puts what one of them left open at the head of the queue. Such a machine
- * has a dispatch of its own (its `source` is `takeShort`), so a slow answer to it never delays a pool shard's.
+ * Tests-only machines (tests-only-gate.mts) take the longest work that pays there (tests-only-work.mts): `takeLongest`
+ * hands it out without the files they may not run, and `giveBack` puts what one of them left open at the head of the
+ * queue. Such a machine has a dispatch of its own (its `source` is `takeLongest`), so a slow answer to it never delays a pool shard's.
  *
  * Delivery telemetry: each answered WANT records `deliveries` {n, ms} = the poll that read the marker -> `deliver`
  * resolved (inbox written; END included). The shard's own clock (`t=` stamps, `GATE_POOL_TIMING waitBatchMs`) adds
@@ -56,6 +56,7 @@ import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 import { type SlowTest, slowTestsField } from './pre-enqueue-slow-tests.mts'
 import { reportSuiteCases, type SuiteCases } from './tests-only-failures.mts'
 import type { SshSession } from './tests-only-trust.mts'
+import { longestThatPays } from './tests-only-work.mts'
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
     files: readonly string[],
@@ -184,16 +185,17 @@ export interface BatchDispatch {
   /** End shard `i`'s ledger: later markers are ignored. */
   retire(i: number): void
   /**
-   * The last queued batch with a file that `may` run, reduced to those files (the others stay queued); null when there
-   * is none, `pays` refuses it, or no batch is handed out any more.
+   * The longest queued file that `may` run and that `pays`, with the files of its batch that pay beside it
+   * (`longestThatPays`; the others stay queued); null when there is none, or no batch is handed out any more.
    */
-  takeShort(
+  takeLongest(
     may: (file: string) => boolean,
     pays: (files: readonly string[]) => boolean,
+    msOf: (file: string) => number,
   ): readonly string[] | null
   /** Queue `batches` again, next first. The caller knows a shard that still pulls. */
   giveBack(batches: readonly (readonly string[])[]): void
-  /** Batches `giveBack` added minus those `takeShort` emptied: the pool shards' share of the plan changed by this. */
+  /** Batches `giveBack` added minus those `takeLongest` emptied: the pool shards' share of the plan changed by this. */
   sideBatches(): number
   readonly ledgers: readonly Readonly<ShardLedger>[]
   /** Batches never handed to any shard, next first (the late-join widening rule weighs them). */
@@ -307,13 +309,11 @@ export function createBatchDispatch(
       open(shard)
       return true
     },
-    takeShort(may, pays) {
-      if (stopped || draining) return null
-      const at = queue.findLastIndex(b => b.some(may))
-      if (at < 0) return null
-      const files = queue[at].filter(may)
-      if (!pays(files)) return null
-      const rest = queue[at].filter(f => !may(f))
+    takeLongest(may, pays, msOf) {
+      const files = stopped || draining ? null : longestThatPays(queue, may, pays, msOf)
+      if (!files) return null
+      const at = queue.findIndex(b => b.includes(files[0]))
+      const rest = queue[at].filter(f => !files.includes(f))
       queue.splice(at, 1, ...(rest.length ? [rest] : []))
       if (!rest.length) side--
       return files

@@ -92,6 +92,13 @@ say('worker-gate: ' + (failed.length ? 'FAIL' : 'PASS') + ' (1s)')
 process.exitCode = failed.length ? 1 : 0
 `
 
+/**
+ * Recorded seconds of each file: `f2` keeps a pool shard busy for longer than any other file could run twice, and is too
+ * long for a tests-only machine itself; the longest files such a machine may get are the last two.
+ */
+export const SECONDS: Readonly<Record<string, number>> = Object.fromEntries(
+  FILES.map((f, i) => [f, i === 2 ? 1000 : Math.min(8, Math.max(1, i))]),
+)
 /** Heads of the two pool shards, then the tail queue: the machine's first batch is the last one here. */
 export const HEADS = [[FILES[0]!], [FILES[1]!]]
 export const BATCHES = [[FILES[2]!, FILES[3]!], ...FILES.slice(4, 8).map(f => [f]), FILES.slice(8)]
@@ -119,12 +126,19 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
   let gates = 0
   const gate = async (
     script: Readonly<Record<string, NodeScript | GateNodeScript>>,
-    at: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local'>> = {},
+    {
+      seconds = SECONDS,
+      ...at
+    }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan'>> & {
+      readonly seconds?: Readonly<Record<string, number>>
+    } = {},
   ) => {
     writeFileSync(join(rig.dir, 'script.json'), JSON.stringify(script))
     writeFileSync(join(rig.dir, 'runs.jsonl'), '')
     const logPath = join(rig.dir, `gate-${++gates}.log`)
-    const plan = { heads: HEADS, batches: BATCHES, local: null, ...at }
+    const ms = Object.fromEntries(Object.entries(seconds).map(([f, s]) => [f, s * 1000]))
+    writeFileSync(`${logPath}.timings.json`, JSON.stringify({ version: 1, files: ms }))
+    const plan = { heads: HEADS, batches: BATCHES, local: null, ownPlan: false, ...at }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }
     const reqPath = join(rig.dir, 'request.json')
     writeFileSync(reqPath, JSON.stringify(req))
@@ -146,7 +160,14 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
     assert.deepEqual(leases, [], 'every lease is released')
     /** `result` null: the single-node gate runs instead. */
     const result = JSON.parse(stdout) as ShardedGateResult | null
-    return { result, r: result ?? NO_RESULT, runs, log, stderr }
+    const planPath = `${logPath}.plan.json`
+    const planned = existsSync(planPath)
+      ? (JSON.parse(readFileSync(planPath, 'utf8')) as {
+          readonly lists: Readonly<Record<string, readonly string[]>>
+          readonly batches: readonly (readonly string[])[]
+        })
+      : null
+    return { result, r: result ?? NO_RESULT, runs, log, stderr, planned }
   }
   return {
     ...rig,

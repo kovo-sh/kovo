@@ -51,8 +51,8 @@
  *      time out there too), and a pass there keeps the gate going (sharded-gate-cross-host-retry.mts); a killed or
  *      lost shard is inconclusive (`unavailable`), never a blamed FAIL; a shard exiting 75 (node unreachable
  *      before its gate ran) falls back to the single-node gate;
- *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take short tail batches beside the shards;
- *      they are leased apart from step 1 and count for none of it;
+ *      Tests-only machines (tests-only-gate.mts, `ShardedGateDeps.testsOnly`) take the longest queued work that pays there beside
+ *      the shards; they are leased apart from step 1 and count for none of it;
  *   5. logs one `GATE_TIMING` line with per-shard walls and their spread (merge-batch harvests the shards'
  *      `GATE_FILE_MS` timings from the gate log);
  *   6. appends the shards' flake-ledger rows (`FLAKE_LEDGER_ROW` lines of the gate-log bytes this gate wrote,
@@ -84,6 +84,7 @@ import {
 } from './merge-infra-verdict.mts'
 import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
 import {
+  type FreeMachines,
   medianExpectedMs,
   planDynamicShards,
   plannedShardCount,
@@ -122,7 +123,12 @@ import {
 import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
 import { signalGroupOrThrow } from './process-group-reaper.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
-import { openTestsOnlySide, type TestsOnlySide } from './tests-only-gate.mts'
+import {
+  freeTestsOnlyMachines,
+  openTestsOnlySide,
+  planFor,
+  type TestsOnlySide,
+} from './tests-only-gate.mts'
 import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
 import { formatGateLogPlacement, writeGateLogPlacement } from './merge-gate-log-placement.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
@@ -370,12 +376,18 @@ export interface ShardedGateDeps {
   heartbeat(node: ShardNode): () => void
   /** Resolve the merged tip's fast-test selection (called at most once per gate, only when it is needed). */
   selectFiles(req: ShardedGateRequest): Promise<TipSelection>
-  /** Plan K = capacities.length shards of `selection`; shard i's predicted ms is weighted by capacities[i]. */
+  /**
+   * Plan K = capacities.length shards of `selection`; shard i's predicted ms is weighted by capacities[i]. `free`: the
+   * tests-only machines whose slow files stay queued (`planDynamicShards`); null: none.
+   */
   planShards(
     req: ShardedGateRequest,
     capacities: readonly number[],
     selection: SelectedFiles,
+    free: FreeMachines | null,
   ): Promise<ShardPlan>
+  /** How many tests-only machines are free now; asked as the gate starts, never rejects. */
+  freeTestsOnly(): Promise<number>
   /** The tests-only machines that may take tail batches of this gate, or null (tests-only-gate.mts). */
   testsOnly(req: ShardedGateRequest, selection: SelectedFiles): Promise<TestsOnlySide | null>
   shardArgv(req: ShardedGateRequest, shard: Shard): readonly string[]
@@ -1020,6 +1032,7 @@ async function planSelection(
   req: ShardedGateRequest,
   capacities: readonly number[],
   selection: SelectedFiles,
+  free: FreeMachines | null,
 ): Promise<ShardPlan> {
   const total = capacities.length
   const files = selection.files
@@ -1039,7 +1052,7 @@ async function planSelection(
     const head1 = files.filter(f => pinned.has(f))
     // Shard 1 also runs static/tsc (worker-gate --shard 1/K) and every build consumer before its share.
     const preloadMs = head1.reduce((ms, f) => ms + msOf(f), readShard1PreloadMs(req.timingsPath))
-    const plan = planDynamicShards(spread, capacities, timings, preloadMs)
+    const plan = planDynamicShards(spread, capacities, timings, preloadMs, free)
     lists = plan.heads.map((s, i) => (i === 0 ? [...head1, ...s.files] : s.files))
     batches = plan.batches
   } catch (err) {
@@ -1222,6 +1235,7 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
     },
     selectFiles: selectInTipWorktree,
     planShards: planSelection,
+    freeTestsOnly: () => freeTestsOnlyMachines(line => say(`merge-batch: ${line}`)),
     testsOnly: (req, selection) =>
       openTestsOnlySide(req, selection, line => say(`merge-batch: ${line} for ${req.label}`)),
     shardArgv: remoteShardArgv,
@@ -1280,6 +1294,7 @@ export async function runShardedRemoteGate(
     return unavailable({ host: 'dropped', rc: INFRA_FAULT_EXIT })
   }
   try {
+    const freeMachines = deps.freeTestsOnly()
     // The lane is decided before any shard-node lease: placement depends on it (full lane floor / solo). A plan the
     // pool refused for capacity runs on shard 1's node instead, placed first where the single-node gate would run.
     const tip = await deps.selectFiles(req)
@@ -1296,6 +1311,9 @@ export async function runShardedRemoteGate(
     if (isDropped()) return droppedGate()
     const selection = requestSelection(resolved, asked)
     if (selection.kind === 'fallback') return fallback(selection.reason)
+    let opened: ReturnType<ShardedGateDeps['testsOnly']> | null = null
+    const testsOnly = () => (opened ??= deps.testsOnly(req, selection))
+    const machines = planFor(freeMachines, testsOnly) // beside the placement: the plan needs both
     // K never exceeds the selection: a plan with fewer files than shards falls back to the single-node gate. A
     // deferred plan's shard 1 is already held: placement never leases its node a second time.
     const first = await deps.placeNodes(
@@ -1344,8 +1362,9 @@ export async function runShardedRemoteGate(
     })
     const lateJoin = nodes.length < total
     const caps = Array.from({ length: total }, (_, i) => (nodes[i] ?? nodes[0]).capacity)
+    const free = await machines
     const planned = await planWithCheckLane(checkLane, caps, selection, (c, s) =>
-      deps.planShards(req, c, s),
+      deps.planShards(req, c, s, free),
     )
     if (planned.kind === 'fallback') return fallback(planned.reason)
     const lib = await poolLibs()
@@ -1474,7 +1493,7 @@ export async function runShardedRemoteGate(
       late,
       spawn,
       testsOnly: {
-        open: () => deps.testsOnly(req, selection),
+        open: testsOnly,
         pollMs: () => deps.attachPollMs(),
         spawn: (argv: readonly string[], logPath: string) =>
           untilDropped(req.dropped, () => deps.spawnShard(argv, logPath)),

@@ -309,6 +309,41 @@ export interface DynamicShardPlan {
   readonly preloadMs: number
 }
 
+/** Tests-only machines that are free when a gate is planned (tests-only-gate.mts), and what they may run. */
+export interface FreeMachines {
+  readonly count: number
+  may(file: string): boolean
+}
+
+/**
+ * The slow files no pool shard is given as its head, so that `free` machines find them at the front of the queue: the
+ * slowest ones these may run, up to the machines' part of the whole work (each counts as an average shard) and never
+ * more than the tail. Only a file that could run twice in the time the tail takes: whoever pulls it first, a pool shard
+ * included, the gate does not wait for it.
+ */
+function leftForMachines(
+  order: readonly string[],
+  capacities: readonly number[],
+  msOf: (file: string) => number,
+  free: FreeMachines,
+): ReadonlySet<string> {
+  const k = capacities.length
+  const all = k + free.count
+  const totalMs = order.reduce((sum, f) => sum + msOf(f), 0)
+  const slots = (capacities.reduce((a, b) => a + b, 0) / k) * all
+  const tailMs = (1 - DYNAMIC_HEAD_SHARE) * totalMs
+  const room = Math.min(tailMs, (free.count / all) * totalMs)
+  const left = new Set<string>()
+  let ms = 0
+  for (const f of [...order].sort((a, b) => msOf(b) - msOf(a))) {
+    if (order.length - left.size <= k) break // every shard needs a head
+    if (!free.may(f) || 2 * msOf(f) > tailMs / slots || ms + msOf(f) > room) continue
+    left.add(f)
+    ms += msOf(f)
+  }
+  return left
+}
+
 /**
  * Dynamic shard plan: the slowest files (placement order) up to DYNAMIC_HEAD_SHARE of the predicted ms (at least
  * one per shard) form the static heads, packed by `balanceShardsByCapacity`'s capacity-weighted LPT; the remaining
@@ -320,7 +355,8 @@ export interface DynamicShardPlan {
  *
  * Pre-load overshoot fix: the learned shard-1 pre-load is charged up to half of shard 1's fair head share only,
  * so a large prediction (tsc ran fast this time) can no longer leave shard 1 with almost no fast-test work; the
- * tail absorbs whatever the static phases really cost. Deterministic; heads + batches are an exact disjoint cover
+ * tail absorbs whatever the static phases really cost. `free` machines (null: none) leave their slow files at the front
+ * of the queue (`leftForMachines`). Deterministic; heads + batches are an exact disjoint cover
  * of `files` (checked again by the caller).
  */
 export function planDynamicShards(
@@ -328,12 +364,15 @@ export function planDynamicShards(
   capacities: readonly number[],
   timings: ReadonlyMap<string, number>,
   shard1PreloadMs = 0,
+  free: FreeMachines | null = null,
 ): DynamicShardPlan {
   assertPlannable(files, capacities, shard1PreloadMs)
   const msOf = medianExpectedMs(timings)
-  const order = packingOrder(files, msOf)
+  const selected = packingOrder(files, msOf)
+  const aside = free ? leftForMachines(selected, capacities, msOf, free) : new Set<string>()
+  const order = selected.filter(f => !aside.has(f))
   const k = capacities.length
-  const totalMs = order.reduce((sum, f) => sum + msOf(f), 0)
+  const totalMs = selected.reduce((sum, f) => sum + msOf(f), 0)
   let headCount = 0
   let headMs = 0
   while (headCount < order.length && (headCount < k || headMs < DYNAMIC_HEAD_SHARE * totalMs))
@@ -354,7 +393,7 @@ export function planDynamicShards(
   let left = totalMs - headMs
   let cur: string[] = []
   let curMs = 0
-  for (const f of order.slice(headCount)) {
+  for (const f of [...aside, ...order.slice(headCount)]) {
     cur.push(f)
     curMs += msOf(f)
     if (curMs >= Math.max(minMs, left / (TAIL_BATCH_DIVISOR * k))) {
