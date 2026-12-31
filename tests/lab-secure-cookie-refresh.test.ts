@@ -138,12 +138,12 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
     assert.deepEqual(site.cookies, [''], 'the Secure attribute was left for the browser to enforce')
   })
 
-  test('a sign-in by hand whose only session cookie is __Host- names the HTTPS requirement', async t => {
+  test('a sign-in by hand whose only session cookie is __Host- names the lab setting for it', async t => {
     if (missing !== null) return t.skip(missing)
     const lab = await app(t, signsIn(`__Host-sid=${FIRST}; Path=/; HttpOnly; Secure; SameSite=Lax`))
     await assert.rejects(
       signInByHand(t, lab.at(LAB_HOST)),
-      /__Secure- or __Host- cookie requires HTTPS even in a local lab/,
+      /__Secure- or __Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/,
     )
   })
 
@@ -173,7 +173,7 @@ describe('a Secure session cookie on a plain-http lab origin', () => {
       assert.equal(err.verdict.status, 'dead')
       assert.match(
         describeSessionLivenessRefusal(err),
-        /__Host- cookie requires HTTPS even in a local lab/,
+        /__Host- cookie requires a secure address even in a local lab: set `"secureAddress": true`/,
       )
       assert.match(
         err.message,

@@ -3,12 +3,17 @@
  * page's writes, what was seen on its wire, and the cookies of the lab's faked vendors. Each one starts empty, so a sign-in
  * that needs a clean page (`provider-control.ts` tries each control from one) opens another browser and carries nothing over.
  */
+import { whenCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { openLabVendorRelay } from '../browser/lab-vendor-relay.ts'
 import { LabVendorSession } from '../egress/lab-vendor-route.ts'
 import type { AuthBrowserSession } from './auth-browser-session.ts'
 import { openAuthBrowserSession } from './auth-browser-session.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
-import { resolveAuthOriginPolicy, validateAndNormalizeOriginEntry } from './auth-origin-policy.ts'
+import {
+  isLabCredentialOrigin,
+  resolveAuthOriginPolicy,
+  validateAndNormalizeOriginEntry,
+} from './auth-origin-policy.ts'
 import type { AuthWireObserver } from './auth-wire-observer.ts'
 import { createAuthWireObserver } from './auth-wire-observer.ts'
 import type { SignInCustodyGate } from './form-login-write-guard.ts'
@@ -19,6 +24,7 @@ import {
 import { allowedHostnames } from './persona-auth-cookies.ts'
 import type { CredentialAuthRequest, PersonaAuthStrategyDeps } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
+import { watchSubtleAsks } from './sign-in-secure-context.ts'
 import type { DeclaredSignInHeaders } from './sign-in-write-surface.ts'
 
 export interface SignInBrowser extends AuthBrowserSession {
@@ -27,6 +33,8 @@ export interface SignInBrowser extends AuthBrowserSession {
   readonly observer: AuthWireObserver
   /** Whether `origin` is one the account's credentials may go to. */
   readonly isApp: (origin: string) => boolean
+  /** The lab origin whose page asked for `crypto.subtle` and got none, or null. */
+  readonly subtleAskedAt: () => string | null
 }
 
 export interface SignInBrowserRequest {
@@ -77,6 +85,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
   const pagePartsOnly = listed.filter(
     origin => !policy.isExactAllowlisted(origin) && !policy.idpOrigins.has(origin),
   )
+  const isLabOrigin = whenCanonicalOrigin(origin => isLabCredentialOrigin(policy, origin))
   const writes = policy.signInWrites
   if (writes === null)
     throw new Error('A form_login policy always guards the writes of its sign-in.')
@@ -99,6 +108,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
     // The sign-in page itself shows a refused hop (`x-kovo-egress-denied`); nothing reaches a vendor host.
     onRefused: () => undefined,
   })
+  let subtleAskedAt = (): string | null => null
   try {
     const session = await openAuthBrowserSession({
       ...{ policy, observer, signal, resolveHost: deps.resolveHost, timers: deps.signInTimers },
@@ -116,6 +126,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       launch: deps.launchBrowser,
       guard: async (context, pinnedHosts) => {
         await installFormContextEgressGuards(deps, context, policy)
+        if (policy.allowLocalLab) subtleAskedAt = await watchSubtleAsks(context, isLabOrigin)
         return await installFormLoginRouteGuard(deps, context, {
           ...{ policy, pinnedHosts, observer, declaredHeaders, hidden },
           vendor: { routes: signIn.vendorRoutes, session: vendorSession, secrets: vendorSecrets },
@@ -135,7 +146,8 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
       await session.close()
       await relay.close()
     }
-    return { ...session, close, policy, writes, observer, isApp: policy.isExactAllowlisted }
+    const isApp = policy.isExactAllowlisted
+    return { ...session, close, policy, writes, observer, isApp, subtleAskedAt }
   } catch (error) {
     await relay.close()
     throw error

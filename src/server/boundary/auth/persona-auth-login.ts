@@ -793,6 +793,7 @@ export async function browserLoginStrategy(
       ...{ typedInto: typing.into, asksWithoutAddress },
       ...{ mailed: mailed !== null, networkChanged: network.dropped() },
       droppedBeforeSecret: network.droppedBeforeSecret(),
+      subtleAskedAt: browser.subtleAskedAt(),
       ...{ page: browser.page, policy: browser.policy, observer: browser.observer },
       atProvider: browser.writes.standsAtProvider(),
       ...{ providerSearch, emailField, passwordField, validatedLoginUrl },
