@@ -219,6 +219,7 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
     if (args[0] === 'compose' && args[1] === 'version') return ok('v2.40.0\n')
     if (args[0] === 'image')
       return args.at(-1) === DEFAULT_KOVO_IMAGE ? ok('sha256:1\n') : no('No such image')
+    if (args[0] === 'ps') return ok()
     if (args.includes('ps')) return ok('kovoid\n')
     if (args[0] === 'inspect')
       return ok(JSON.stringify({ 'org.opencontainers.image.version': DEFAULT_IMAGE_TAG }))
@@ -231,7 +232,7 @@ test('kovo upgrade pulls only the Kovo images that are missing', async t => {
     runner,
     // Nothing of this computer: no Kovo that runs on it, and no AppArmor sysctl (Ubuntu 24.04 restricts user namespaces).
     request: async () => {
-      throw new TypeError('fetch failed')
+      throw Object.assign(new Error('refused'), { code: 'ECONNREFUSED' })
     },
     readTextFile: path => {
       throw Object.assign(new Error(`ENOENT: ${path}`), { code: 'ENOENT' })

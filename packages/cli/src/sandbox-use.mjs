@@ -8,13 +8,13 @@ import { resolveStackConfig } from './stack-engine.mjs'
 
 /**
  * What runs in the sandbox, for a runtime that wants to stop the engine: the Kovo server says whether a scan has not finished.
- * A server that does not answer runs none. @param {object} ctx @param {string} home
+ * One that surely does not run has none. @param {object} ctx @param {string} home
  * @returns {Promise<import('./runtime/linux.mjs').SandboxUse>}
  */
 export async function sandboxUse(ctx, home) {
   const config = resolveStackConfig(ctx, home)
   const found = await detectActiveScans(ctx, config)
-  if (!found.checked) return { project: config.project, scans: { kind: 'unknown', reason: found.reason ?? 'no answer' } }
+  if (!found.checked) return { project: config.project, scans: { kind: 'unknown', reason: found.reason } }
   return { project: config.project, scans: scanUse(found.active) }
 }
 
@@ -25,17 +25,15 @@ const HEALTH_TIMEOUT_MS = 3_000
 
 /**
  * The scans that the restart of a sick sandbox interrupts. It asks the Kovo server only, never the engine: that is what does not
- * work, and the caller holds its start lock. A server that says Docker is down (`degraded`) still knows its scans, and one that
+ * work, and the caller holds its start lock. A server that is slow or says that Docker is down still knows its scans, and one that
  * does not answer proves nothing.
  * @param {object} ctx @param {string} home @returns {Promise<import('./runtime/linux.mjs').ScanUse>}
  */
 export async function interruptedScans(ctx, home) {
   try {
     const { url, origin } = resolveStackConfig(ctx, home)
-    const health = await checkHealth(ctx, { url, origin }, { timeoutMs: HEALTH_TIMEOUT_MS })
-    if (!health.ok && !health.degraded) return { kind: 'unknown', reason: 'the Kovo server did not answer' }
     const found = await listActiveScans(ctx, { url, origin }, resolveConnection(ctx, { url, home }).token)
-    return found.checked ? scanUse(found.active) : { kind: 'unknown', reason: found.reason ?? 'no answer' }
+    return found.checked ? scanUse(found.active) : { kind: 'unknown', reason: found.reason }
   } catch (error) {
     // Settings or a session file that cannot be read: no reason to leave the sandbox as it is.
     return { kind: 'unknown', reason: redactText(error?.message ?? error).replace(/\.$/, '') }
@@ -43,16 +41,18 @@ export async function interruptedScans(ctx, home) {
 }
 
 /**
- * Does the Kovo server, which runs in the sandbox, reach Docker there? True only when it says so: its `/health` asks Docker.
- * @param {object} ctx @param {string} home @returns {Promise<boolean>}
+ * Does the Kovo server, which runs in the sandbox, reach Docker there? Its `/health` asks Docker, and says within this time when that
+ * is dead (`DOCKER_HEALTH_PING_TIMEOUT_MS`).
+ * @param {object} ctx @param {string} home @returns {Promise<boolean | null>} null: it does not say
  */
 export async function serverReachesDocker(ctx, home) {
   try {
     const { url, origin } = resolveStackConfig(ctx, home)
-    return (await checkHealth(ctx, { url, origin }, { timeoutMs: HEALTH_TIMEOUT_MS })).ok
+    const { ok, degraded } = await checkHealth(ctx, { url, origin }, { timeoutMs: HEALTH_TIMEOUT_MS })
+    return ok || (degraded ? false : null)
   } catch {
-    // Settings that cannot be read: nobody says that Docker answers.
-    return false
+    // Settings that cannot be read: nobody says whether Docker answers.
+    return null
   }
 }
 

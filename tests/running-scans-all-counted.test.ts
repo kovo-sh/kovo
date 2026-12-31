@@ -1,8 +1,9 @@
 /**
  * Before a lab starts, and before Kovo or its sandbox restarts, the server says which runs are open and which of them can
  * still send a request: from all runs, however many newer ones there are. The dashboard's two lists (the newest runs, and the
- * newest one of each project) decide nothing. Hermetic: the real store, execution and RPC handler, the CLI's own check over
- * a fake Docker.
+ * newest one of each project) decide nothing. Only a server that surely does not run has no scans: a slow one, one that says it is
+ * not well, and one that is silent while its container runs are asked. Hermetic: the real store, execution and RPC handler, the
+ * CLI's own check over a fake Docker.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -15,7 +16,13 @@ import { mayStartLab } from '../packages/cli/src/lab-shared-names.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
 import { writeSession } from '../packages/cli/src/rpc.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
-import { listActiveScans } from '../packages/cli/src/stack.mjs'
+import { listActiveScans, resolveStackConfig } from '../packages/cli/src/stack.mjs'
+// @ts-expect-error untyped zero-dependency CLI module
+import { refuseWhileScanning } from '../packages/cli/src/active-scans.mjs'
+// @ts-expect-error untyped zero-dependency CLI module
+import { VM_ENGINE } from '../packages/cli/src/runtime/linux-vm-runtime.mjs'
+// @ts-expect-error untyped zero-dependency CLI module
+import { interruptedScans, sandboxUse } from '../packages/cli/src/sandbox-use.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
 import { createContext } from '../packages/cli/src/util.mjs'
 // @ts-expect-error untyped zero-dependency CLI module
@@ -207,3 +214,95 @@ test('before a restart, the CLI counts every open run, however old', async t => 
     new Set([running, paused, retested]),
   )
 })
+
+const NO_ANSWER = (code: string) => () => {
+  throw Object.assign(new Error(code), { code })
+}
+const says = (status: number, text: string) => () => ({ status, headers: {}, text })
+/** `health`: what `/health` does; `lists`: the server still answers other questions; `runs`: Docker lists its container. */
+type Server = { health: () => object; lists: boolean; runs: boolean; isOff?: true; engine?: string }
+const SERVERS: Record<string, Server> = {
+  'answers /health after 10 s': { health: NO_ANSWER('timed out'), lists: true, runs: true },
+  'says that Docker is down': {
+    ...{ health: says(503, '{"status":"degraded"}'), lists: true, runs: true },
+  },
+  'answers 503 without a word': { health: says(503, ''), lists: true, runs: true },
+  'is silent while its container runs': {
+    ...{ health: NO_ANSWER('ECONNREFUSED'), lists: false, runs: true },
+  },
+  'runs without a container that Docker lists': {
+    ...{ health: NO_ANSWER('timed out'), lists: false, runs: false },
+  },
+  'hangs up': { health: NO_ANSWER('ECONNRESET'), lists: false, runs: false },
+  'does not run': { health: NO_ANSWER('ECONNREFUSED'), lists: false, runs: false, isOff: true },
+  // The machine forwards the port all the same.
+  "does not run in Kovo's machine": {
+    ...{
+      health: NO_ANSWER('ECONNRESET'),
+      lists: false,
+      runs: false,
+      isOff: true,
+      engine: VM_ENGINE,
+    },
+  },
+}
+const WORDS = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo' }
+
+for (const [what, { health, lists, runs, isOff, engine = 'docker' }] of Object.entries(SERVERS))
+  test(`a server that ${what}: no command ends a scan of it without a question`, async t => {
+    const home = mkdtempSync(join(tmpdir(), 'kovo-open-runs-cli-'))
+    t.after(() => rmSync(home, { recursive: true, force: true }))
+    const url = 'http://127.0.0.1:8000'
+    writeSession(home, { url, origin: url, token: 'a'.repeat(64) })
+    const openRuns = [{ id: 'run-7', status: 'running' }]
+    const workspace = { projects: [], recentRuns: [], openRuns }
+    const list = says(200, JSON.stringify(encodePayload({ result: workspace }).t))
+    const argv = (args: string[]) => ['docker', ...args]
+    const ctx = createContext({
+      ...{ env: {}, homedir: home, platform: 'linux' },
+      request: async (at: string) => (at.endsWith('/health') || !lists ? health() : list()),
+      runner: async (_command: string, args: string[]) => {
+        const isKovoAsked = args.includes('label=com.docker.compose.service=kovo')
+        // A container that runs beside a server that does not is one of the user's own project, called `kovo` too.
+        const folder = runs ? home : '/home/me/kovo'
+        const labels = {
+          'com.docker.compose.project': 'kovo',
+          'com.docker.compose.project.working_dir': folder,
+        }
+        const stdout = args.includes('inspect')
+          ? JSON.stringify({ Name: '/kovo-kovo-1', Labels: labels })
+          : isKovoAsked && (runs || isOff)
+            ? 'f00d\n'
+            : ''
+        return { code: 0, stdout, stderr: '' }
+      },
+    })
+    const publish = async () => ({ kind: 'ok' })
+    const runtime = { kind: 'ready', engine, dockerHost: null, publish }
+    ctx.stackRuntime = { ...runtime, dockerArgv: argv, composeArgv: argv }
+    const upgrade = (flags = {}) =>
+      refuseWhileScanning(ctx, resolveStackConfig(ctx, home), flags, { ...WORDS, say: () => {} })
+    const kinds = [
+      (await sandboxUse(ctx, home)).scans.kind,
+      (await interruptedScans(ctx, home)).kind,
+    ]
+    if (isOff) {
+      assert.deepEqual(await upgrade(), { checked: true, active: [] })
+      // The second one cannot ask Docker, which is what does not work there.
+      assert.deepEqual(kinds, ['none', 'unknown'])
+      return
+    }
+    assert.deepEqual(kinds, lists ? ['unfinished', 'unfinished'] : ['unknown', 'unknown'])
+    const refusal = lists ? /^Active scan\(s\) in progress/ : /^Could not check for active scans \(/
+    await assert.rejects(upgrade(), (error: Error & { hint: string }) => {
+      assert.match(error.message, refusal)
+      assert.match(
+        error.hint,
+        lists ? /run-7 \(running\)/ : /re-run with --force to upgrade anyway/,
+      )
+      return true
+    })
+    assert.equal((await upgrade({ force: true })).active.length, lists ? 1 : 0)
+    // An address that is none says nothing about scans.
+    await assert.rejects(upgrade({ url: 'nowhere' }), /Could not check for active scans/)
+  })

@@ -22,6 +22,7 @@ const { failedUpAnswer } = await import('./helpers/compose-answer.mjs')
 const { labBootFixes } = await load('setup-jobs.mjs')
 const { scanWorkerReady, scanWorkerRemembered } = await load('scan-worker.mjs')
 const { createContext } = await load('util.mjs')
+const { sandboxUse } = await load('sandbox-use.mjs')
 const { recoverSandbox } = await load('setup-sandbox-gone.mjs')
 const { initialSetupState } = await load('setup-state.mjs')
 const wire = await load('wire.mjs')
@@ -500,7 +501,8 @@ async function outdatedSetup(t, { runs = [] } = {}) {
         ? { kind: 'started' }
         : { kind: 'limits_off', reason: 'the engine cannot limit: CPU' },
   })
-  // The server's answer about scans, through the real `sandboxUse`.
+  // The server's answer about scans.
+  h.setup.sandboxUse = sandboxUse
   const text = JSON.stringify(wire.encodePayload({ result: { projects: [], recentRuns: runs } }).t)
   const request = async url => ({
     status: 200,
