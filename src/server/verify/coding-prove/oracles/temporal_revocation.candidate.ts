@@ -11,7 +11,6 @@
 import { isUnauthenticatedPersonaId } from '../../../core/auth/unauthenticated-persona.ts'
 import { normRedirectPath } from '../../../core/http/canonical-path-redirect.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
-import { splitPathTail } from '../../../core/url/host-marker-path.ts'
 import type {
   RouteAdmitModes,
   RouteCanSettle,
@@ -69,16 +68,11 @@ function reusesOneSurface(f: SealedRoundFacts): boolean {
 }
 
 /** One origin, method, query and path, whatever the letter case or trailing slash of the path. */
-const sameResource = (a: RecordedProveExchange, b: RecordedProveExchange): boolean => {
-  const [pathA, tailA] = splitPathTail(a.pathAndQuery)
-  const [pathB, tailB] = splitPathTail(b.pathAndQuery)
-  return (
-    a.origin === b.origin &&
-    a.method === b.method &&
-    tailA === tailB &&
-    normRedirectPath(pathA) === normRedirectPath(pathB)
-  )
-}
+const sameResource = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+  a.origin === b.origin &&
+  a.method === b.method &&
+  a.pathAndQuery.slice(a.path.length) === b.pathAndQuery.slice(b.path.length) &&
+  normRedirectPath(a.path) === normRedirectPath(b.path)
 
 /**
  * One user served a read, then refused that same read after somebody's write, then served on another surface. A refusal of
