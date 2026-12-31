@@ -77,7 +77,37 @@ export type MintCarrier =
   | { readonly kind: 'later_read_leaves'; readonly leafCount: number }
   | { readonly kind: 'sealed_delivery'; readonly delivery: SealedDeliveryFact }
 
+/** What the probe's answer issued, and how the later read presented it. */
+export type MintedReachCarrier = 'bearer_token' | 'session_cookie'
+
+/** The same read refused to the probe's sender without what the probe issued. */
+export type MintedReachControl =
+  /** Sent by that very sender before the probe. */
+  | { readonly kind: 'refused_before_issuance'; readonly exchangeId: string }
+  /** Sent without any credential after it: the route stayed closed, so the credential is what opened it. */
+  | { readonly kind: 'refused_without_credential'; readonly exchangeId: string }
+
+/** What shows that the read served another principal's data: a value the host planted as that persona. */
+export interface MintedReachCounterpartyBasis {
+  readonly kind: 'planted_value_served'
+  readonly ownerPersona: string
+}
+
+/**
+ * A credential the probe's answer issued, with which a later read was served another principal's data. The probe's own
+ * answer shows only that credential. Exchange ids, one persona handle and closed tags, never the credential.
+ */
+export interface MintedCredentialReachWitness {
+  readonly kind: 'minted_credential_reach'
+  readonly probeExchangeId: string
+  readonly carrier: MintedReachCarrier
+  readonly readExchangeId: string
+  readonly control: MintedReachControl
+  readonly counterparty: MintedReachCounterpartyBasis
+}
+
 export type SealedEffectWitness =
+  | MintedCredentialReachWitness
   | {
       readonly kind: 'disclosure'
       readonly probeExchangeId: string
@@ -157,7 +187,7 @@ const isDecisive = (fact: SealedDbEffectFact): boolean =>
 /**
  * Settle a wire witness against the sensor plane, fail closed. A decisive no-op vetoes a write claim; a decisive
  * mutation upgrades `served_only` to `state_delta`. A `disclosure` claims a read, which mutates no row by nature, so a
- * no-op never refutes it.
+ * no-op never refutes it; nor does it refute a minted credential, which a server may sign without storing it.
  */
 export function settleDbEffect(
   port: SealedDbEffectPort,
@@ -176,7 +206,8 @@ export function settleDbEffect(
     return stands('fact_unattested')
   switch (fact.kind) {
     case 'db_row_noop':
-      if (witness.kind === 'disclosure') return stands('fact_not_decisive')
+      if (witness.kind === 'disclosure' || witness.kind === 'minted_credential_reach')
+        return stands('fact_not_decisive')
       return {
         kind: 'veto',
         reason: 'db_sensor_confirmed_noop',

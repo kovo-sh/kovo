@@ -329,6 +329,32 @@ const mintedCredentialLines = (minted: DefenseCaseDoc['mintedCredential']): read
           : `  token payload (as the token states it, unverified): ${minted.tokenClaims}`,
       ]
 
+type ReachRefusal = NonNullable<DefenseCaseDoc['mintedReach']>['refused']
+
+function reachRefusalText({ when }: ReachRefusal): string {
+  switch (when) {
+    case 'refused_before_issuance':
+      return 'to the same sender before the probe'
+    case 'refused_without_credential':
+      return 'without any credential after the probe'
+    default:
+      return assertNever(when, 'MintedReachControl')
+  }
+}
+
+/** What the issued credential opened: whether this sender may be issued it, and whose data it may read, is the reviewer's question. */
+const mintedReachLines = (reached: DefenseCaseDoc['mintedReach']): readonly string[] =>
+  reached === undefined
+    ? []
+    : [
+        `credential the probe was issued (host-recorded): the answer to ${reached.probe} (probe, sent by persona=${reached.actor.persona}) ` +
+          `issued a ${reached.carrier === 'bearer_token' ? 'bearer token' : 'session cookie'}, withheld here;`,
+        `  a read that carried it answered ${reached.read.status} in ${reached.read.exchangeId} with a value the harness planted as ` +
+          `persona=${reached.counterparty.persona};`,
+        `  the same read was refused ${reachRefusalText(reached.refused)} (${reached.refused.status} in ${reached.refused.exchangeId}), and no ` +
+          'other recorded write may have landed between these requests.',
+      ]
+
 function authorityGainLines(gain: DefenseCaseDoc['authorityGain']): readonly string[] {
   if (gain === 'none') return []
   const { grantee, probe, before, after, otherPrincipal, anonymous } = gain
@@ -386,6 +412,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...vaultMatchLines(doc.vaultMatch),
     ...credentialSignInLines(doc.credentialSignIn),
     ...mintedCredentialLines(doc.mintedCredential),
+    ...mintedReachLines(doc.mintedReach),
     ...authorityGainLines(doc.authorityGain),
     '',
     ...renderProveTimelineLines(doc.timeline),

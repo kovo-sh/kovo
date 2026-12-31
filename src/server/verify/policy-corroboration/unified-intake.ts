@@ -661,6 +661,7 @@ function decideLead(
   const presentedValueSources =
     effect.kind === 'disclosure' ||
     effect.kind === 'state_delta' ||
+    effect.kind === 'minted_credential_reach' ||
     effect.kind === 'authority_gain'
       ? issuancesBehind(snapshot, effect.probeExchangeId, input.authority.declaredRoute).map(
           f => f.exchangeId,
@@ -676,7 +677,9 @@ function decideLead(
     effect.kind === 'disclosure' && effect.carrier.kind === 'sealed_delivery'
       ? effect.carrier.delivery
       : 'none',
-    effect.kind === 'credential_takeover' ? effect : 'none',
+    effect.kind === 'credential_takeover' || effect.kind === 'minted_credential_reach'
+      ? effect
+      : 'none',
     { authorityGain, presentedValueSources },
   )
   return {
