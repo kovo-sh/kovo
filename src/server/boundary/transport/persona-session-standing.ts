@@ -4,9 +4,8 @@
  * the account's sign-in is checked on is its known-good read from the first request of a run on, so it is asked once with
  * the session in use: when it serves the account, the refusal is the address's own and nothing is renewed.
  *
- * An address found to refuse a living session is not asked about again while the session is the same, unless it served that
- * session since, or the persona was served anything since the page last named it. A refusal sent before the page last served
- * the account needs no question of its own.
+ * Nothing is remembered between two refusals: a session may end at any time, and one that lived a moment ago may be over by
+ * the next refusal of the same address. Refusals of one burst share the question of their recovery flight.
  *
  * The page vouches only for the credential it was asked with. A session may hold several (a cookie beside a bearer token,
  * a cookie per origin), and one of them can be over while another still opens the page: {@link ridesWhatThePageProves}.
@@ -19,15 +18,6 @@ import type { CustodyExchange } from './persona-auth-custody-types.ts'
 import type { CustodyHost, LivenessTemplate } from './persona-custody-host.ts'
 import type { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import type { PersonaSessionWindows } from './persona-session-window.ts'
-
-/** What is known of one session (one custody generation) of a persona. */
-interface SessionProof {
-  readonly generation: number
-  /** `host.now()` before the question the check page last served the account on. */
-  askedAt: number
-  /** The addresses that refused this session while it lived. */
-  readonly refusing: Set<string>
-}
 
 type AskedAddress = Pick<CustodyExchange, 'method' | 'origin' | 'pathAndQuery'>
 
@@ -65,12 +55,10 @@ export function ridesWhatThePageProves(x: CustodyExchange, checkOrigin: string):
 }
 
 export class PersonaSessionStanding {
-  /** Shared persona key -> what is known of its session. */
-  private readonly proofs = new Map<string, SessionProof>()
   private readonly gate: Pick<PersonaLivenessGate, 'probe'>
   private readonly windows: Pick<
     PersonaSessionWindows,
-    'tick' | 'hasUnverifiedServe' | 'unverifiedServes' | 'noteAsked' | 'noteCheckDead'
+    'tick' | 'noteCheckDead' | 'noteVerifiedAlive' | 'wasVerifiedAliveAfter'
   >
 
   constructor(
@@ -89,26 +77,11 @@ export class PersonaSessionStanding {
   async lives(x: CustodyExchange, generation: number, host: CustodyHost): Promise<boolean> {
     const read = checkReadOf(x)
     if (read === null) return false
-    const address = addressOf(x)
-    if (address === addressOf({ method: 'GET', ...read })) return false
+    if (addressOf(x) === addressOf({ method: 'GET', ...read })) return false
     if (!ridesWhatThePageProves(x, read.origin)) return false
     const session = x.persona?.session
     if (session && isSessionExpired(session, host.now())) return false
-    const proof = this.proofOf(x.personaKey, generation)
-    const isKnown =
-      proof.refusing.has(address) && !this.windows.hasUnverifiedServe(x.personaKey, x.origin)
-    if (isKnown || x.startedAt < proof.askedAt) return true
-    const askedAt = host.now()
-    const serves = this.windows.unverifiedServes(x.personaKey, x.origin)
-    const sentAt = this.windows.tick()
-    const verdict = await this.gate.probe(x, read, null, host)
-    if ((verdict === 'dead' || verdict === 'as_signed_out') && !x.declared)
-      this.windows.noteCheckDead(x, sentAt)
-    if (verdict !== 'alive') return false
-    // A page that names nobody leaves them unverified: the app was asked all the same.
-    if (serves !== null) this.windows.noteAsked(x.personaKey, x.origin, serves.span)
-    proof.askedAt = askedAt
-    proof.refusing.add(address)
+    if (!(await this.asksAlive(x, read, host))) return false
     host.event(
       'broker.persona_auth.refusal_of_address',
       `${x.template.split('\0')[1]} refuses the living session of "${x.handle}"; nothing is renewed.`,
@@ -123,21 +96,18 @@ export class PersonaSessionStanding {
     return true
   }
 
-  /** The address served the session: its next refusal is news. */
-  noteServed(x: CustodyExchange): void {
-    this.proofs.get(x.personaKey)?.refusing.delete(addressOf(x))
-  }
-
-  private proofOf(personaKey: string, generation: number): SessionProof {
-    const known = this.proofs.get(personaKey)
-    if (known?.generation === generation) return known
-    const proof = { generation, askedAt: Number.NEGATIVE_INFINITY, refusing: new Set<string>() }
-    this.proofs.set(personaKey, proof)
-    return proof
-  }
-
-  disposeRun(runKey: string): void {
-    const prefix = `${runKey}\0`
-    for (const key of [...this.proofs.keys()]) if (key.startsWith(prefix)) this.proofs.delete(key)
+  /** Ask `read` once, now, as the session `x` rode, and record what the answer proves of it. */
+  async asksAlive(x: CustodyExchange, read: LivenessTemplate, host: CustodyHost): Promise<boolean> {
+    const before = this.windows.tick()
+    const sentAt = this.windows.tick()
+    const verdict = await this.gate.probe(x, read, null, host)
+    if (x.declared) return verdict === 'alive'
+    const isRefused = verdict === 'dead' || verdict === 'as_signed_out'
+    // Of two credentials nobody can tell which one the page refused.
+    if (isRefused && ridesWhatThePageProves(x, read.origin)) this.windows.noteCheckDead(x, sentAt)
+    if (verdict !== 'alive') return false
+    this.windows.noteVerifiedAlive(x, sentAt)
+    // The page may have served a visitor: its own answer has ended the session by then.
+    return this.windows.wasVerifiedAliveAfter(x, before)
   }
 }

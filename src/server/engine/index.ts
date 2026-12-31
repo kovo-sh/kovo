@@ -93,6 +93,7 @@ export interface V9ProveRoundBroker {
     | 'bindRedeemedBearer'
     | 'openSessionEndingRound'
     | 'addressesSharedPrincipal'
+    | 'verifyRoundSessions'
   >
 }
 

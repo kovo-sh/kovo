@@ -69,7 +69,7 @@ import {
 import { PersonaIdentityReads } from './persona-identity-reads.ts'
 import { PersonaSelfPrincipalLedger } from './persona-self-principal.ts'
 import { PersonaSessionStanding } from './persona-session-standing.ts'
-import { noteUncheckedEnd, PersonaSessionWindows } from './persona-session-window.ts'
+import { PersonaSessionWindows } from './persona-session-window.ts'
 import {
   credentialDependentResponse,
   PersonaDeathAttribution,
@@ -168,7 +168,7 @@ export class PersonaAuthCustody {
   readonly gate = new PersonaLivenessGate()
   /** When each session was last named by its check page, and whether that page found it over. */
   readonly sessionWindows = new PersonaSessionWindows()
-  private readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
+  readonly standing = new PersonaSessionStanding(this.gate, this.sessionWindows)
   /** `host.now()` a degraded persona's death was confirmed or it was last actively re-probed. */
   private readonly lastDegradedProbeAt = new Map<string, number>()
   private witnessesOmitted = 0
@@ -259,10 +259,10 @@ export class PersonaAuthCustody {
   /**
    * An isolated session's re-login settled. Success lifts the account's fence and heals a degrade a failed isolated
    * re-login minted; failure degrades a previously authenticated account (ONE event per generation) or re-arms it. A
-   * throttled one judged nothing: it changes no state.
+   * throttled one, or one the living session made needless, judged nothing: it changes no state.
    */
   isolatedRelogin(x: CustodyExchange, result: PersonaRecoveryOutcome, host: CustodyHost): void {
-    if (result.kind === 'throttled') return
+    if (result.kind === 'throttled' || result.kind === 'session_lives') return
     const shared = { ...x, personaKey: personaSessionKeeperKey(x.runKey, x.handle, null) }
     const error = result.kind === 'failed' ? result.errorClass : null
     if (error !== null)
@@ -305,7 +305,6 @@ export class PersonaAuthCustody {
     if (evidence) this.lastOkSentAt.set(pk, Math.max(this.lastOkSentAt.get(pk) ?? 0, x.startedAt))
     if (evidence) this.lifecycle.noteAuthenticated(x)
     if (evidence) this.witnesses.clearWalk(pk)
-    if (ok) this.standing.noteServed(x)
     this.principalTargets.noteObserved(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
@@ -384,9 +383,9 @@ export class PersonaAuthCustody {
       promoteLiveness(this.liveness, x, host)
     const template = await this.gatedLiveness(x, host)
     if (!template) {
-      if (ownVerdict !== 'dead') return NOT_RECOVERED
-      noteUncheckedEnd(this.sessionWindows, x)
-      return this.pacedRemint(x, personaHeaders, reauth, host)
+      return ownVerdict === 'dead'
+        ? this.pacedRemint(x, personaHeaders, reauth, host)
+        : NOT_RECOVERED
     }
     let verdict: LivenessProbeOutcome
     if (isGet && sameLivenessRequest(template, x)) verdict = ownVerdict
@@ -418,8 +417,6 @@ export class PersonaAuthCustody {
     }
     const decision = await this.decideDeath(x, { liveness: template, verdict }, reauth, host)
     if (decision.kind === 'kept') return NOT_RECOVERED
-    // Before a new login: what the old one was served stays unverified.
-    if (ownVerdict === 'dead') noteUncheckedEnd(this.sessionWindows, x)
     // No page can tell: the exchange's own refusal decides, as for a persona without a liveness template.
     if (decision.kind === 'no_say') return this.pacedRemint(x, personaHeaders, reauth, host)
     const { liveness } = decision
@@ -428,6 +425,8 @@ export class PersonaAuthCustody {
       clearJar(personaHeaders)
       if ((await this.gate.probe(x, liveness, null, host)) === 'alive') {
         this.healed(x, 'liveness_success', null, host)
+        // Another login than the one the jar held: what that one was served stays unverified.
+        this.sessionWindows.renewed(pk)
         return recoveredWith({ ...personaHeaders })
       }
     }
@@ -766,7 +765,6 @@ export class PersonaAuthCustody {
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)
     this.gate.disposeRun(runKey)
-    this.standing.disposeRun(runKey)
     this.sessionWindows.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
     const prefix = `${runKey}\0`

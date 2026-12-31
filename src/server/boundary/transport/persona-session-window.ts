@@ -1,15 +1,11 @@
 /**
  * When a shared persona session was last known to live. An app may end a session at any time and say nothing, and a page
- * that answers anybody who sends a cookie still answers `200` to the dead one. Only the page the account's sign-in is
- * checked on tells the two apart, so only its answers count here: one that names the persona proves the session lived when
- * it was asked, and one that refuses the whole login proves it is over. What the persona was served in between is nobody's
- * known read ({@link SessionGap}), and until the session is renewed or named again, no hop speaks for the persona.
+ * that answers anybody who sends a cookie still answers `200` to the dead one. So what a persona was served is unverified
+ * until the app shows, on a request sent after it, that the session still lives. One rule covers every other outcome: what
+ * is unverified when the session is replaced, refused or cannot be checked is nobody's read ({@link SessionGap}).
  *
- * What was served since that page last named the persona is unverified. Where the account names no check page, the broker
- * asks such a served page as an account nobody has (`broker-refused-session.ts`): one that serves it all the same says
- * nothing of the session, so that stretch is a gap as well, and the session stays open.
- *
- * Nothing is asked here. A session the round itself set out to end (`isDeclaredHop`) is not judged, and neither is a fork.
+ * The app is asked by the broker (`broker-refused-session.ts`); this file only keeps what the answers prove. A session the
+ * round itself set out to end (`isDeclaredHop`) is not judged, and neither is a fork.
  * Order is the broker's own counter, never a wall clock: two hops of one millisecond stay ordered.
  */
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
@@ -89,6 +85,10 @@ function checkAnswerOf({ s, x, isExpired, reads }: CheckHop): CheckAnswer {
  */
 export interface ServedGet {
   readonly pathAndQuery: string
+  /** The headers the round itself sent. */
+  readonly headers: BrokerHttpRequest['headers']
+  /** Broker counter when it was answered. */
+  readonly answeredAt: number
   readonly body: CapturedResponseBody
   /** The round's own minted values the whole body carried. */
   readonly canaries: readonly string[]
@@ -97,25 +97,34 @@ export interface ServedGet {
 /** What a persona was served since its session was last verified. */
 export interface UnverifiedServes {
   readonly span: SessionGap
-  readonly get: (ServedGet & { readonly at: number }) | null
+  readonly get: ServedGet | null
 }
 
+/** Whose session, and where: one login of one persona has one record per origin. */
+export type SessionRef = Pick<CustodyExchange, 'personaKey' | 'origin'>
+
 interface SessionRecord {
-  /** Counter when the last read that named the persona was sent, its login was renewed, or its last gap ended. */
-  aliveAfter: number
-  /** `sessionSentAt` of the newest read that named the persona. */
-  namedAt: number
-  renewedAt: number
+  /** Counter when the current login began (`0`: the first one). */
+  epoch: number
+  /** What was answered up to here is settled: the session was shown alive, or the serves were given up. */
+  verifiedAt: number
+  /** Counter when the newest read that showed the current login alive was sent. */
+  aliveAt: number
   /** Counter when the newest unverified serve was answered. */
   lastServedAt: number
-  lastServedGet: (ServedGet & { readonly at: number }) | null
-  /** `lastServedAt` when the app was last asked about the serves up to it, and its answer settled nothing. */
-  askedUpTo: number
-  gap: SessionGap | null
+  lastServedGet: ServedGet | null
+  /** The open proof rounds those serves went to. */
+  servedRounds: ReadonlySet<string>
+  /** Every stretch whose serves count for nobody, oldest first; replaced on a change, never edited. */
+  gaps: readonly SessionGap[]
   isOver: boolean
   /** `sessionSentAt` of the read that was served and cleared the session cookie (`null`: none). */
   endedByRead: number | null
 }
+
+/** The name a stamp gives the login of `x` on its origin. */
+export const sessionLoginOf = ({ personaKey, origin }: SessionRef): string =>
+  JSON.stringify([personaKey, origin])
 
 /** The state of one exchange the windows fill in. */
 type StandingSlots = Pick<
@@ -127,8 +136,17 @@ type StandingSlots = Pick<
   | 'wireCredentialProvenance'
 >
 
+/** `gaps` with `gap`; stretches that touch become one. */
+function withGap(gaps: readonly SessionGap[], gap: SessionGap): readonly SessionGap[] {
+  const apart = gaps.filter(g => g.until < gap.after || g.after > gap.until)
+  const touching = gaps.filter(g => !apart.includes(g))
+  const after = Math.min(gap.after, ...touching.map(g => g.after))
+  const until = Math.max(gap.until, ...touching.map(g => g.until))
+  return [...apart, { after, until }].toSorted((a, b) => a.after - b.after)
+}
+
 export class PersonaSessionWindows {
-  /** Persona key (`runKey\0` prefix) -> origin -> what its check page there showed. */
+  /** Persona key (`runKey\0` prefix) -> origin -> what is known of its session there. */
   readonly #records = new Map<string, Map<string, SessionRecord>>()
   #clock = 0
 
@@ -141,16 +159,22 @@ export class PersonaSessionWindows {
     if (isDeclaredHop(hop.req) || hop.req.forkDial !== undefined) return
     const answer = checkAnswerOf(hop)
     if (answer === 'silent') return
+    if (answer === 'over') return this.noteCheckDead(hop.x, sentAt)
     const record = this.#recordOf(hop.x)
-    // The page named the persona on a later request: this answer is out of date.
-    if (sentAt < record.aliveAfter) return
-    if (answer === 'alive') {
-      record.aliveAfter = sentAt
-      record.namedAt = sentAt
-      record.isOver = false
-      return
-    }
-    this.#close(record)
+    if (sentAt < record.verifiedAt) return
+    record.isOver = false
+    this.noteVerifiedAlive(hop.x, sentAt)
+  }
+
+  /**
+   * The app served the persona's own session on a request sent at `sentAt`: every serve answered before it was the
+   * persona's. An answer to an earlier login, or about a session found over, shows nothing.
+   */
+  noteVerifiedAlive(x: SessionRef, sentAt: number): void {
+    const record = this.#recordOf(x)
+    if (record.isOver || sentAt < record.verifiedAt) return
+    record.verifiedAt = sentAt
+    record.aliveAt = sentAt
   }
 
   /**
@@ -165,13 +189,13 @@ export class PersonaSessionWindows {
     if (!ridesWholeLogin(s) || !ridesWhatThePageProves(x, s.initialOrigin)) return
     const record = this.#recordOf(x)
     if (isExpired) return this.#close(record)
-    record.aliveAfter = this.tick()
+    record.verifiedAt = this.tick()
     record.isOver = true
     if (!x.mutating) record.endedByRead = s.sessionSentAt
   }
 
   #close(record: SessionRecord): void {
-    record.gap = { after: record.aliveAfter, until: this.tick() }
+    record.gaps = withGap(record.gaps, { after: record.verifiedAt, until: this.tick() })
     record.isOver = true
     record.lastServedGet = null
   }
@@ -185,79 +209,74 @@ export class PersonaSessionWindows {
     if (req.egress.roundId === null) return
     const record = this.#recordOf(x)
     // The answer named the persona itself.
-    if (record.namedAt === s.sessionSentAt) return
+    if (record.aliveAt === s.sessionSentAt) return
+    // It was sent on a login that was replaced before the answer came: no later question is about that one.
+    if (s.sessionSentAt < record.epoch) {
+      record.gaps = withGap(record.gaps, { after: answeredAt - 1, until: answeredAt })
+      return
+    }
+    const isFirst = record.lastServedAt <= record.verifiedAt
+    if (isFirst) record.lastServedGet = null
+    record.servedRounds = new Set([...(isFirst ? [] : record.servedRounds), req.egress.roundId])
     record.lastServedAt = Math.max(record.lastServedAt, answeredAt)
     // Only an account without a check page is asked about the served page itself.
-    const { roundMints } = req
-    if (x.method.toUpperCase() !== 'GET' || roundMints === undefined) return
+    const { roundMints: mints } = req
+    if (x.method.toUpperCase() !== 'GET' || mints === undefined) return
     if (personaVerifyPathOn(x.persona, x.origin as CanonicalOrigin) !== null) return
     const body = readCompleteBrokerBody(s.response)
     const canaries =
-      body.kind === 'complete' ? roundMints.filter(m => m !== '' && body.text.includes(m)) : []
-    const held = record.lastServedGet
-    const isHeldOpen = held !== null && held.at > Math.max(record.aliveAfter, record.askedUpTo)
-    if (isHeldOpen && held.canaries.length > 0 && canaries.length === 0) return
-    record.lastServedGet = { at: answeredAt, pathAndQuery: x.pathAndQuery, body, canaries }
+      body.kind === 'complete' ? mints.filter(m => m !== '' && body.text.includes(m)) : []
+    if ((record.lastServedGet?.canaries.length ?? 0) > 0 && canaries.length === 0) return
+    const { pathAndQuery } = x
+    record.lastServedGet = { pathAndQuery, headers: req.headers, answeredAt, body, canaries }
   }
 
   /** What the persona was served since its session was last verified; `null`: nothing, or its session is over. */
-  unverifiedServes(personaKey: string, origin: string): UnverifiedServes | null {
+  unverifiedServes({ personaKey, origin }: SessionRef): UnverifiedServes | null {
     const record = this.#records.get(personaKey)?.get(origin)
-    if (record === undefined || record.isOver || record.lastServedAt <= record.aliveAfter)
+    if (record === undefined || record.isOver || record.lastServedAt <= record.verifiedAt)
       return null
-    const { aliveAfter: after, lastServedAt: until, lastServedGet: get } = record
-    return { span: { after, until }, get: get !== null && get.at > after ? get : null }
+    const { verifiedAt: after, lastServedAt: until, lastServedGet: get } = record
+    return { span: { after, until }, get }
   }
 
-  /** Whether the persona was served anything since the app was last asked about its session. */
-  hasUnverifiedServe(personaKey: string, origin: string): boolean {
-    const span = this.unverifiedServes(personaKey, origin)?.span
-    const asked = this.#records.get(personaKey)?.get(origin)?.askedUpTo ?? 0
-    return span !== undefined && span.until > asked
-  }
-
-  /** The app answered about the serves of `span` and nothing followed from it: it is not asked about them again. */
-  noteAsked(personaKey: string, origin: string, { until }: SessionGap): void {
-    const record = this.#records.get(personaKey)?.get(origin)
-    if (record !== undefined) record.askedUpTo = Math.max(record.askedUpTo, until)
-  }
-
-  /** The check page served the persona on a request sent after `sentAt`, on the very login that hop rode. */
-  wasVerifiedAliveAfter(personaKey: string, origin: string, sentAt: number): boolean {
+  /** The app showed the session alive on a request sent after `sentAt`, on the very login that hop rode. */
+  wasVerifiedAliveAfter({ personaKey, origin }: SessionRef, sentAt: number): boolean {
     const record = this.#records.get(personaKey)?.get(origin)
     if (record === undefined || record.isOver) return false
-    return record.namedAt > sentAt && record.renewedAt <= sentAt
+    return record.aliveAt > sentAt && record.epoch <= sentAt
   }
 
   /** The check page, asked at `sentAt`, answered the persona as it answers somebody signed out. */
-  noteCheckDead(x: Pick<CustodyExchange, 'personaKey' | 'origin'>, sentAt: number): void {
+  noteCheckDead(x: SessionRef, sentAt: number): void {
     const record = this.#recordOf(x)
-    if (sentAt >= record.aliveAfter) this.#close(record)
+    if (sentAt >= record.verifiedAt) this.#close(record)
   }
 
   /**
-   * Nobody can say whether the session lived while `span` was served, and no check page can be asked. Those serves count
-   * for nobody. The session itself stays open: a page open to everybody proves no end, and nothing could reopen it.
+   * The app was asked about the serves up to `until`, and what it did not show alive counts for nobody. The session itself
+   * stays open: no answer proves no end.
    */
-  noteUnverifiedEnd(x: Pick<CustodyExchange, 'personaKey' | 'origin'>, span: SessionGap): void {
+  voidUnverified(x: SessionRef, until: number): void {
     const record = this.#recordOf(x)
-    if (record.isOver) return
-    record.gap = span
-    record.aliveAfter = Math.max(record.aliveAfter, span.until)
+    if (record.isOver || until <= record.verifiedAt) return
+    record.gaps = withGap(record.gaps, { after: record.verifiedAt, until })
+    record.verifiedAt = until
   }
 
-  /**
-   * An account nobody has is served `get` just as well. One that carries a value of the round is public with it, so nothing
-   * served up to it shows a session. Any other page (a sign-up form) counts for nobody itself, and says nothing of the rest.
-   */
-  notePublicServe(
-    x: Pick<CustodyExchange, 'personaKey' | 'origin'>,
-    { span, get }: UnverifiedServes,
-  ): void {
-    if (get === null) return
-    const after = get.canaries.length > 0 ? span.after : get.at - 1
-    this.noteUnverifiedEnd(x, { after, until: get.at })
-    this.noteAsked(x.personaKey, x.origin, span)
+  /** `round` was judged and is over: what it was served is no evidence any more, so nobody asks about it. */
+  roundEnded(runKey: string, round: string): void {
+    for (const [personaKey, byOrigin] of this.#records)
+      for (const record of personaKey.startsWith(`${runKey}\0`) ? byOrigin.values() : []) {
+        if (!record.servedRounds.has(round)) continue
+        record.servedRounds = new Set([...record.servedRounds].filter(r => r !== round))
+        if (record.servedRounds.size === 0)
+          record.verifiedAt = Math.max(record.verifiedAt, record.lastServedAt)
+      }
+  }
+
+  gapsOf({ personaKey, origin }: SessionRef): readonly SessionGap[] {
+    return this.#records.get(personaKey)?.get(origin)?.gaps ?? []
   }
 
   /** The persona's login was replaced on every origin: the new one is not the one that ended. */
@@ -266,23 +285,23 @@ export class PersonaSessionWindows {
       this.renewedOn(personaKey, origin)
   }
 
-  /** The login of `origin` alone was replaced (an isolated login is per origin): what ended elsewhere stays over. */
+  /**
+   * The login of `origin` alone was replaced (an isolated login is per origin): what ended elsewhere stays over. Nobody can
+   * ask about the replaced login any more, so what it was served and nothing verified counts for nobody.
+   */
   renewedOn(personaKey: string, origin: string): void {
     const record = this.#records.get(personaKey)?.get(origin)
     if (record === undefined) return
-    record.aliveAfter = this.tick()
-    record.renewedAt = record.aliveAfter
+    if (record.lastServedAt > record.verifiedAt)
+      record.gaps = withGap(record.gaps, { after: record.verifiedAt, until: record.lastServedAt })
+    record.epoch = this.tick()
+    record.verifiedAt = record.epoch
     record.isOver = false
     record.lastServedGet = null
   }
 
   /** Stamp one persona hop answered at `answeredAt`, once every question its answer raised was asked. */
-  settle(
-    s: StandingSlots,
-    req: BrokerHttpRequest,
-    x: Pick<CustodyExchange, 'personaKey' | 'origin'>,
-    answeredAt: number,
-  ): void {
+  settle(s: StandingSlots, req: BrokerHttpRequest, x: SessionRef, answeredAt: number): void {
     if (req.forkDial !== undefined) return
     if (isDeclaredHop(req)) {
       s.sessionStanding = 'declared'
@@ -291,21 +310,23 @@ export class PersonaSessionWindows {
     const record = this.#records.get(x.personaKey)?.get(x.origin)
     const isOver =
       record?.isOver === true &&
-      answeredAt > record.aliveAfter &&
+      answeredAt > record.verifiedAt &&
       s.wireCredentialProvenance.callerAuthHeaderNames.length === 0
     const isLastRead = record !== undefined && record.endedByRead === s.sessionSentAt
-    s.personaSession = { answeredAt, gap: record?.gap ?? null, isOver: isOver || isLastRead }
+    const login = sessionLoginOf(x)
+    s.personaSession = { login, answeredAt, gaps: record?.gaps ?? [], isOver: isOver || isLastRead }
     if (!isOver) return
     s.sessionStanding = 'ended'
     if (req.probeClass !== PERSONA_LIVENESS_PROBE_CLASS) s.evidenceInvalid = 'stale_generation'
   }
 
-  #recordOf({ personaKey, origin }: Pick<CustodyExchange, 'personaKey' | 'origin'>): SessionRecord {
+  #recordOf({ personaKey, origin }: SessionRef): SessionRecord {
     const byOrigin = this.#records.get(personaKey) ?? new Map<string, SessionRecord>()
     this.#records.set(personaKey, byOrigin)
     const record = byOrigin.get(origin) ?? {
-      ...{ aliveAfter: 0, gap: null, isOver: false, endedByRead: null },
-      ...{ namedAt: -1, renewedAt: 0, lastServedAt: 0, lastServedGet: null, askedUpTo: 0 },
+      ...{ epoch: 0, verifiedAt: 0, aliveAt: -1, lastServedAt: 0, lastServedGet: null },
+      servedRounds: new Set(),
+      ...{ gaps: [], isOver: false, endedByRead: null },
     }
     byOrigin.set(origin, record)
     return record
@@ -316,12 +337,4 @@ export class PersonaSessionWindows {
     for (const key of [...this.#records.keys()])
       if (key.startsWith(prefix)) this.#records.delete(key)
   }
-}
-
-/** A `401` nobody can check (the account names no page there): what `x`'s persona was served since counts for nobody. */
-export function noteUncheckedEnd(windows: PersonaSessionWindows, x: CustodyExchange): void {
-  const serves = x.declared ? null : windows.unverifiedServes(x.personaKey, x.origin)
-  if (serves === null) return
-  if (personaVerifyPathOn(x.persona, x.origin as CanonicalOrigin) === null)
-    windows.noteUnverifiedEnd(x, serves.span)
 }

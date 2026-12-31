@@ -66,7 +66,7 @@ import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import type { WireBindingHmac } from './wire-auth-atoms.ts'
 import type { RedeemedTokenRegistration, RedeemedTokenScope } from './broker-redeemed-tokens.ts'
 import { isRedeemedTokenAdmitted, vaultSecretValues } from './broker-redeemed-admission.ts'
-import type { CompanionProofHop } from './broker-renewal-proof.ts'
+import { type CompanionProofHop, probeOnOwnSession } from './broker-renewal-proof.ts'
 import type { ExchangeHopState } from './broker-exchange-stages.ts'
 
 // Public surface re-exported from the split broker modules (every symbol `broker.ts` exported before the split).
@@ -775,20 +775,22 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     this.personaAuthTally.disposeRun(normalizeRunKey(runId))
   }
 
-  /** Persona custody host: probes ride the full broker pipeline (never re-auth); events feed storage + the tally. */
+  /** Persona custody host: probes ride the full broker pipeline (never re-auth) on `rides`; events feed storage + the tally. */
   protected brokerCustodyHost(
     req: BrokerHttpRequest,
     grant: Grant,
     personaHandle: string,
     callerSignal: AbortSignal | undefined,
     fallbackSignal: AbortSignal,
+    rides: 'run_session' | 'own_session' = 'run_session',
   ): CustodyHost {
     const runKey = this.resolveScopeRunKey(req, grant)
     const storage = this.options.storage ?? grant.storage
     return createCustodyHost({
       ...{ personaHandle, persona: grant.personas?.get(personaHandle), request: req, callerSignal, now: () => this.now() },
       send: async (probe, headers) => {
-        const res = await this.executePreparedHttp(null, probe, grant, callerSignal ?? fallbackSignal, {
+        const ask = rides === 'own_session' ? probeOnOwnSession(probe, req) : probe
+        const res = await this.executePreparedHttp(null, ask, grant, callerSignal ?? fallbackSignal, {
           ...{ bypassConcurrency: true, reauthAttempted: true },
           ...(headers ? { refreshedPersonaHeaders: headers } : {}),
         })

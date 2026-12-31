@@ -20,6 +20,7 @@ import {
   type InProcessExecutionSeamOptions,
   type InProcessPersonaConfig,
 } from '../../src/server/app/in-process-execution-seam.ts'
+import { poolReauthOf } from '../../src/server/app/compose/compose-app.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
 import { type BrokerOptions, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
@@ -258,12 +259,15 @@ async function bindSeamScanRuntime(
       resolve: opts.resolve ?? (async () => [{ address: '127.0.0.1', family: 4 }]),
       ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     })
+    const personaAuth = new PersonaAuthManager()
+    // As `Execution` wires its own broker: every re-login goes through the pool.
+    broker.setReauth(poolReauthOf(personaAuth))
     cell = await createInProcessExecutionSeam({
       storage,
       repo: opts.repoDir ? { kind: 'whitebox', repoDir: opts.repoDir } : { kind: 'blackbox' },
       services: {
         broker,
-        personaAuth: new PersonaAuthManager(),
+        personaAuth,
         canaryBroker,
         ...(opts.browser ? { browser: (browser = new ScopedBrowser(broker, { storage })) } : {}),
       },

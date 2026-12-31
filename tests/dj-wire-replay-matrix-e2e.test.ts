@@ -255,6 +255,7 @@ const BOUND_SESSION_CUSTODY: ProveSessionEndingRoundPort = {
   kind: 'bound',
   open: () => () => undefined,
   addressesSharedPrincipal: () => false,
+  verifySessions: async () => [],
 }
 
 async function rig(t: Pick<TestContext, 'after'>, twin: Twin) {

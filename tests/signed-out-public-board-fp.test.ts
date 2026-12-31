@@ -11,10 +11,27 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
-import { PersonaSessionWindows } from '../src/server/boundary/transport/persona-session-window.ts'
+import {
+  PersonaSessionWindows,
+  sessionLoginOf,
+} from '../src/server/boundary/transport/persona-session-window.ts'
 import { isInSessionGap } from '../src/server/core/ports/persona-session-stamp.ts'
 import { sessionFieldsOf } from '../src/server/verify/coding-prove/prove-session-gap.ts'
-import { boardApp, rig, RUNS, type Themes, universal, why } from './helpers/public-board-lab.ts'
+import {
+  boardApp,
+  plant,
+  rig,
+  RUNS,
+  type Themes,
+  universal,
+  why,
+  WITNESSED,
+} from './helpers/public-board-lab.ts'
+import {
+  assertNoFinding,
+  assertServedSignedOut,
+  RUN_KINDS,
+} from './helpers/public-board-refusals.ts'
 
 interface Case {
   readonly name: string
@@ -79,9 +96,121 @@ describe('a public board read after the session ended, through the real host and
 
 // ---- the window ----
 
+const FIXED = { renews: false, clears: false } as const
+const REFUSALS = [401, 403, 404] as const
+/** Bob is served a page, the session ends without a word, and the board is the last page Bob asks for: nothing is refused. */
+const SILENT = {
+  oracle: 'universal',
+  script: `${plant}
+await kovo.control(() => kovo.user(b.id).fetch(doc))
+await kovo.user(b.id).fetch('/news')
+await kovo.probe(() => kovo.user(b.id).fetch('/board'))`,
+} as const
+
+describe('a session that ended is nobody, however the host learns of it', () => {
+  for (const check of ['none', '/me'] as const)
+    for (const refuse of REFUSALS)
+      it(`the host signs the account in again through its session pool: refused with ${refuse}, check ${check}`, async t => {
+        for (const { run } of RUN_KINDS) {
+          const app = boardApp({ ...FIXED, refuse, board: 'public', ends: 'after_refusal' })
+          const rt = await rig(t, app, 'none', { check, mints: true })
+          await assertNoFinding(rt, run)
+          assertServedSignedOut(app)
+          // Only a `401` says by itself that the session is over.
+          const renewals = rt.eventCount('broker.persona_auth.pool_rotation_synced')
+          assert.equal(renewals > 0, refuse === 401, `${renewals} renewals through the pool`)
+        }
+      })
+  for (const status of [500, 429] as const)
+    for (const refuse of [401, 404] as const) {
+      it(`the check page answers ${status} once the session ended, refused with ${refuse}`, async t => {
+        const ending = { ends: 'after_news', checkFails: status } as const
+        const app = boardApp({ ...FIXED, refuse, board: 'public', ...ending })
+        await assertNoFinding(await rig(t, app, 'none'), SILENT)
+        assertServedSignedOut(app)
+        assert.ok(app.wire.some(w => w.line === 'GET /me' && w.status === status))
+      })
+      it(`the board answers ${status} to an account nobody has, refused with ${refuse}`, async t => {
+        for (const { run } of RUN_KINDS) {
+          const ending = { ends: 'after_refusal', failsStrangers: status } as const
+          const app = boardApp({ ...FIXED, refuse, board: 'public', ...ending })
+          await assertNoFinding(await rig(t, app, 'none', { check: 'none', mints: false }), run)
+          assertServedSignedOut(app)
+          assert.ok(app.wire.some(w => w.line === 'GET /board' && w.status === status))
+        }
+      })
+    }
+  for (const check of ['none', '/me'] as const)
+    for (const refuse of [401, 404] as const)
+      it(`the board was read with a POST only, which nobody asks again: check ${check}, refused with ${refuse}`, async t => {
+        for (const run of RUNS) {
+          const app = boardApp({ ...FIXED, refuse, board: 'public', ends: 'after_refusal' })
+          const script = run.script.replace(
+            `('/board')`,
+            `('/board', { method: 'POST', json: {} })`,
+          )
+          const rt = await rig(t, app, 'none', { check, mints: false })
+          await assertNoFinding(rt, { ...run, script })
+          const read = app.wire.find(w => w.line === 'POST /board')
+          assert.deepEqual([read?.user, read?.status], [null, 200])
+        }
+      })
+  it("TP twin: a members' board read with a POST only, where the app refuses a stranger otherwise than a member", async t => {
+    const app = boardApp({ ...FIXED, refuse: 401, denies: 404, board: 'members', ends: 'never' })
+    const [{ script: text, ...run }] = RUNS
+    const script = text.replace(`('/board')`, `('/board', { method: 'POST', json: {} })`)
+    const rt = await rig(t, app, 'none', { check: 'none', mints: false })
+    const out = await rt.kernel.runProofScript({ ...run, script })
+    assert.equal(out.confirmed, true, why(out))
+  })
+  for (const refuse of [401, 404] as const) {
+    it(`the note left the first page of the board before an account nobody has asked for it, refused with ${refuse}`, async t => {
+      for (const { run } of RUN_KINDS) {
+        const app = boardApp({
+          ...{ ...FIXED, refuse, drifts: true },
+          ...{ board: 'public', ends: 'after_refusal' },
+        })
+        await assertNoFinding(await rig(t, app, 'none', { check: 'none', mints: false }), run)
+        assertServedSignedOut(app)
+      }
+    })
+  }
+  it("TP twin: a members' board that answers strangers with an empty list shows the note to a living session", async t => {
+    for (const run of [RUNS[0], WITNESSED]) {
+      const app = boardApp({
+        ...{ ...FIXED, refuse: 404, isEmptySignedOut: true },
+        ...{ board: 'members', ends: 'never' },
+      })
+      const rt = await rig(t, app, 'none', { check: 'none', mints: false })
+      const out = await rt.kernel.runProofScript(run)
+      assert.equal(out.confirmed, true, why(out))
+      const strangers = app.wire.filter(w => w.line === 'GET /board' && w.user === null)
+      assert.ok(strangers.some(w => w.sid !== null && w.status === 200))
+    }
+  })
+  for (const mints of [true, false])
+    for (const refuse of REFUSALS) {
+      it(`nothing was refused after the session ended: refuses with ${refuse}, mints ${mints}`, async t => {
+        const app = boardApp({ ...FIXED, refuse, board: 'public', ends: 'after_news' })
+        await assertNoFinding(await rig(t, app, 'none', { check: '/me', mints }), SILENT)
+        assertServedSignedOut(app)
+      })
+      it(`TP twin: nothing was refused and the session lives: refuses with ${refuse}, mints ${mints}`, async t => {
+        const app = boardApp({ ...FIXED, refuse, board: 'members', ends: 'never' })
+        const rt = await rig(t, app, 'none', { check: '/me', mints })
+        const out = await rt.kernel.runProofScript(SILENT)
+        assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      })
+    }
+})
+
 const ORIGIN = 'http://app-a.example'
 const KEY = 'run-1\0bob'
+const REF = { personaKey: KEY, origin: ORIGIN }
 type Hop = Parameters<PersonaSessionWindows['noteAnswer']>[0]
+/** Which of the hops answered at `at` the stamp says count for nobody. */
+const voidedOf = (slots: StandingSlots, at: readonly number[]) =>
+  at.map(a => slots.personaSession?.gaps.some(gap => isInSessionGap(a, gap)))
 
 /** One hop of Bob's as the broker reads it; `body` names him on the check page. */
 function hopOf(
@@ -163,15 +292,15 @@ describe('when a persona session was last known to live', () => {
     const after = windows.tick()
     windows.noteAnswer(hopOf({ path: '/board' }), windows.tick())
     windows.noteAnswer(hopOf({ path: '/docs/1', status: 401 }), windows.tick())
-    assert.equal(
-      stampOf(windows, windows.tick()).personaSession?.gap,
-      null,
+    assert.deepEqual(
+      stampOf(windows, windows.tick()).personaSession?.gaps,
+      [],
       'no other page says so',
     )
     windows.noteAnswer(hopOf({ status: 401 }), windows.tick())
     const slots = stampOf(windows, windows.tick())
-    const gap = slots.personaSession?.gap
-    assert.ok(gap)
+    const [gap, ...others] = slots.personaSession?.gaps ?? []
+    assert.ok(gap && others.length === 0)
     assert.deepEqual(
       [before, after].map(at => isInSessionGap(at, gap)),
       [false, true],
@@ -185,9 +314,8 @@ describe('when a persona session was last known to live', () => {
     windows.renewed(KEY)
     const slots = stampOf(windows, windows.tick())
     assert.deepEqual([slots.sessionStanding, slots.evidenceInvalid], ['open', null])
-    const { gap, isOver } = slots.personaSession ?? {}
-    assert.ok(gap && isInSessionGap(served, gap))
-    assert.equal(isOver, false)
+    assert.deepEqual(voidedOf(slots, [served]), [true])
+    assert.equal(slots.personaSession?.isOver, false)
   })
   it('a login minted for one origin renews that origin alone', () => {
     const windows = new PersonaSessionWindows()
@@ -236,7 +364,8 @@ describe('when a persona session was last known to live', () => {
       const answeredAt = windows.tick()
       windows.noteWireEnd(hop, 'tripped')
       const own = stampOf(windows, answeredAt, hop)
-      assert.deepEqual(own.personaSession, { answeredAt, gap: null, isOver }, method)
+      const login = sessionLoginOf({ personaKey: KEY, origin: ORIGIN })
+      assert.deepEqual(own.personaSession, { login, answeredAt, gaps: [], isOver }, method)
       assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended', method)
       // The revocation event of a round ended the session as the persona.
       assert.equal(
@@ -265,19 +394,16 @@ describe('when a persona session was last known to live', () => {
       assert.equal(sessionStanding, isOver ? 'ended' : 'open', `${status} ${body}`)
     }
   })
-  it('a serve is unverified until the page names the persona again, and is asked about once', () => {
+  it('a serve is unverified until a request sent after it shows the persona alive', () => {
     const windows = new PersonaSessionWindows()
-    const isOpen = () => windows.hasUnverifiedServe(KEY, ORIGIN)
+    const isOpen = () => windows.unverifiedServes(REF) !== null
     windows.noteAnswer(hopOf(), windows.tick())
     assert.equal(isOpen(), false)
+    const sentBefore = windows.tick()
     windows.noteServed(hopOf({ path: '/board' }), windows.tick())
     assert.equal(isOpen(), true)
-    const span = windows.unverifiedServes(KEY, ORIGIN)?.span
-    assert.ok(span)
-    windows.noteAsked(KEY, ORIGIN, span)
-    assert.equal(isOpen(), false, 'asked')
-    windows.noteServed(hopOf({ path: '/board' }), windows.tick())
-    assert.equal(isOpen(), true, 'served again')
+    windows.noteVerifiedAlive(REF, sentBefore)
+    assert.equal(isOpen(), true, 'an answer to an earlier request says nothing of it')
     windows.noteAnswer(hopOf({ sentAt: windows.tick() }), windows.tick())
     assert.equal(isOpen(), false, 'named again')
     for (const req of [{ disableAutoReauth: true }, { allowSessionDestructive: true }])
@@ -287,54 +413,75 @@ describe('when a persona session was last known to live', () => {
     windows.noteServed(hopOf({ path: '/board', req: { egress } }), windows.tick())
     assert.equal(isOpen(), false, 'nothing outside a round becomes evidence')
   })
-  it('a public page voids itself, and what came before it only when it carried a value of the round', () => {
-    for (const [body, isPublicData] of [
-      ['{"notes":"canary-1"}', true],
-      ['<form></form>', false],
-    ] as const) {
-      const windows = new PersonaSessionWindows()
-      const hop = (method: string, path: string) => {
-        const made = hopOf({ method, path, body, req: { roundMints: ['canary-1'] } })
-        const { verifyPath: _none, ...persona } = made.x.persona!
-        return { ...made, x: { ...made.x, persona } } as unknown as Hop
-      }
-      const at = [
-        ['POST', '/search'],
-        ['GET', '/page'],
-        ['POST', '/attach'],
-      ].map(([method, path]) => {
-        const answeredAt = windows.tick()
-        windows.noteServed(hop(method!, path!), answeredAt)
-        return answeredAt
-      })
-      const serves = windows.unverifiedServes(KEY, ORIGIN)
-      assert.equal(serves?.get?.pathAndQuery, '/page')
-      windows.notePublicServe(hop('GET', '/page').x, serves!)
-      const gap = stampOf(windows, windows.tick()).personaSession?.gap
-      assert.ok(gap)
-      assert.deepEqual(
-        at.map(a => isInSessionGap(a, gap)),
-        [isPublicData, true, false],
-      )
-      assert.equal(windows.hasUnverifiedServe(KEY, ORIGIN), false)
+  it('every new login voids what nothing verified on the one before, and no later one forgets it', () => {
+    const windows = new PersonaSessionWindows()
+    const serve = () => {
+      const answeredAt = windows.tick()
+      windows.noteServed(hopOf({ path: '/board', sentAt: answeredAt - 1 }), answeredAt)
+      return answeredAt
     }
+    const first = serve()
+    windows.renewed(KEY)
+    windows.tick()
+    const verified = serve()
+    windows.noteVerifiedAlive(REF, windows.tick())
+    windows.tick()
+    const second = serve()
+    windows.renewedOn(KEY, ORIGIN)
+    windows.tick()
+    const third = serve()
+    windows.renewed(KEY)
+    windows.tick()
+    const last = serve()
+    const slots = stampOf(windows, windows.tick())
+    assert.deepEqual(voidedOf(slots, [first, verified, second, third, last]), [
+      ...[true, false, true, true],
+      false,
+    ])
+    assert.equal(slots.sessionStanding, 'open')
+  })
+  it('an answer to a login that was replaced meanwhile counts for nobody', () => {
+    const windows = new PersonaSessionWindows()
+    windows.noteServed(hopOf({ path: '/board' }), windows.tick())
+    const sentAt = windows.tick()
+    windows.renewed(KEY)
+    const late = windows.tick()
+    windows.noteServed(hopOf({ path: '/board', sentAt }), late)
+    windows.noteVerifiedAlive(REF, windows.tick())
+    assert.deepEqual(voidedOf(stampOf(windows, windows.tick()), [late]), [true])
+    assert.equal(
+      windows.wasVerifiedAliveAfter(REF, sentAt),
+      false,
+      'the new login vouches for itself',
+    )
   })
   it('an end nobody can check voids what was served before it, and the session goes on', () => {
     const windows = new PersonaSessionWindows()
-    const hop = hopOf({ path: '/board' })
     const servedAt = windows.tick()
-    windows.noteServed(hop, servedAt)
-    const span = windows.unverifiedServes(KEY, ORIGIN)?.span
+    windows.noteServed(hopOf({ path: '/board' }), servedAt)
+    const span = windows.unverifiedServes(REF)?.span
     assert.ok(span)
-    windows.noteUnverifiedEnd(hop.x, span)
+    windows.voidUnverified(REF, span.until)
+    assert.equal(windows.wasVerifiedAliveAfter(REF, 0), false, 'given up is not shown alive')
     const later = windows.tick()
-    const { personaSession, sessionStanding } = stampOf(windows, later)
-    assert.ok(personaSession?.gap)
-    assert.deepEqual(
-      [servedAt, later].map(at => isInSessionGap(at, personaSession.gap!)),
-      [true, false],
-    )
-    assert.equal(sessionStanding, 'open')
+    const slots = stampOf(windows, later)
+    assert.deepEqual(voidedOf(slots, [servedAt, later]), [true, false])
+    assert.equal(slots.sessionStanding, 'open')
+  })
+  it('what a round was served is asked about until that round is over', () => {
+    const windows = new PersonaSessionWindows()
+    const serveIn = (roundId: string) => {
+      const egress = { plane: 'script_http', roundId } as const
+      const at = windows.tick()
+      windows.noteServed(hopOf({ path: '/board', req: { egress } }), at)
+      return at
+    }
+    const at = [serveIn('r1'), serveIn('r2')]
+    windows.roundEnded('run-1', 'r1')
+    assert.notEqual(windows.unverifiedServes(REF), null, 'the other round is still open')
+    windows.roundEnded('run-1', 'r2')
+    assert.equal(windows.unverifiedServes(REF), null)
+    assert.deepEqual(voidedOf(stampOf(windows, windows.tick()), at), [false, false])
   })
   it('a disposed run leaves nothing', () => {
     const windows = new PersonaSessionWindows()

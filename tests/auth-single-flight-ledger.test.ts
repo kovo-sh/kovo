@@ -143,9 +143,14 @@ test('16 concurrent expiries: one renewal and one heal; a dead second generation
   assert.equal(lab.count(DEGRADED), 1, 'the confirmed death is reported at once')
 })
 
+/** Requests to the gateway page that a test sends at once; it answers them together. */
+const BURST = 4
+
 /** An app that checks sessions at `/api/me` and `/api/notes`; its image service and its gateway page turn everybody away. */
 function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
   const live = new Set(['sid=g1'])
+  const all = gate()
+  let waiting = 0
   let renewals = 0
   const lab = pooledLab(t, {
     checkedOn: '/api/me',
@@ -153,10 +158,14 @@ function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
       live.add(`sid=g${(renewals += 1) + 1}`)
       return cookie(`g${renewals + 1}`)
     },
-    route: ({ pathname, cookie: sent }) =>
-      pathname === '/_next/image' || pathname === '/rest/v1/' || !live.has(sent)
-        ? DENIED
-        : { status: 200 },
+    route: async ({ pathname, cookie: sent }) => {
+      if (pathname === '/rest/v1/') {
+        if ((waiting += 1) === BURST) all.open() // the rejections of one burst overlap
+        await all.opened
+        return DENIED
+      }
+      return pathname === '/_next/image' || !live.has(sent) ? DENIED : { status: 200 }
+    },
   })
   if (expiresAt !== undefined) lab.pool.rotate('alice', { ...cookie('g1'), expiresAt }, lab.runId)
   return {
@@ -172,25 +181,24 @@ function appWithClosedAddresses(t: TestContext, expiresAt?: number) {
 }
 const IMAGE = '/_next/image?url=%2Fapi%2Fme&w=64&q=75'
 
-test('an address that turns everybody away renews nothing and is asked about once, from the first request on', async t => {
+test('an address that turns everybody away renews nothing, and every refusal of it is a question of its own', async t => {
   const { status, asked, renewals, lab, live } = appWithClosedAddresses(t)
   for (let i = 0; i < 20; i += 1) assert.equal(await status(IMAGE), 401)
-  assert.deepEqual([renewals(), asked()], [0, { asAccount: 1, signedOut: 1 }])
-  // Another address is another question; many at once share one.
-  const burst = await Promise.all(Array.from({ length: 5 }, () => status('/rest/v1/')))
-  assert.deepEqual(burst, Array(5).fill(401))
-  assert.deepEqual([renewals(), asked()], [0, { asAccount: 2, signedOut: 1 }])
-  assert.equal(lab.count('broker.persona_auth.refusal_of_address'), 2)
+  assert.deepEqual([renewals(), asked()], [0, { asAccount: 20, signedOut: 1 }])
+  // Refusals of one moment share one question.
+  const burst = await Promise.all(Array.from({ length: BURST }, () => status('/rest/v1/')))
+  assert.deepEqual(burst, Array(BURST).fill(401))
+  assert.deepEqual([renewals(), asked()], [0, { asAccount: 21, signedOut: 1 }])
+  assert.equal(lab.count('broker.persona_auth.refusal_of_address'), 21)
   assert.equal(lab.count(DEGRADED), 0)
 
   // The session is switched off: the next request that needs it renews it.
   live.clear()
   assert.equal(await status('/api/notes'), 200)
   assert.equal(renewals(), 1)
-  // Of the new session nothing is known yet.
   const before = asked().asAccount
   for (let i = 0; i < 3; i += 1) assert.equal(await status(IMAGE), 401)
-  assert.deepEqual([renewals(), asked().asAccount - before], [1, 1])
+  assert.deepEqual([renewals(), asked().asAccount - before], [1, 3])
 })
 
 test('an address that served the session is asked about again, and a refusal by the check page itself is an answer', async t => {

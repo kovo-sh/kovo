@@ -212,11 +212,9 @@ describe('a handle squat whose prober was signed out, through the real host and 
 
 const APP = 'http://127.0.0.1:9'
 const STALE = 'stale_generation'
-const LIVING = (answeredAt: number): PersonaSessionStamp => ({
-  answeredAt,
-  gap: null,
-  isOver: false,
-})
+/** A stamp without the login it is of: `commit` names that by persona and origin, as the broker does. */
+type Standing = Omit<PersonaSessionStamp, 'login'>
+const LIVING = (answeredAt: number): Standing => ({ answeredAt, gaps: [], isOver: false })
 const hex = (c: string): string => c.repeat(64)
 const ATOM = hex('2') as WireBindingHmac
 const armOf = (persona: string): Readonly<HostArmIdentity> =>
@@ -254,10 +252,11 @@ function pageRound() {
   const tap = openPlaywrightRoundRecorder(core, state, CANONICAL_DIAL)
   const commit = (
     persona: User,
-    personaSession: PersonaSessionStamp,
+    standing: Standing,
     tags: Pick<Partial<BrokerExchangeResult>, 'evidenceInvalid' | 'sessionDoubt'> = {},
     origin = APP,
   ): string => {
+    const personaSession: PersonaSessionStamp = { ...standing, login: `${persona} ${origin}` }
     const exchangeRef = `hop-${state.exchanges.length + 1}`
     const line = { method: 'GET', origin, pathAndQuery: '/board', status: 200 } as const
     factLog.recordExchange({
@@ -323,7 +322,7 @@ describe('a page hop as the round fact view and the tenancy kernel view read it'
     const other = commit('alice', LIVING(5))
     const elsewhere = commit('bob', LIVING(5), {}, 'http://127.0.0.1:10')
     assert.deepEqual(viewsOf(inGap), both(KEPT), 'nothing is known yet')
-    const over = { answeredAt: 8, gap: { after: 3, until: 7 }, isOver: true }
+    const over = { answeredAt: 8, gaps: [{ after: 3, until: 7 }], isOver: true }
     const refused = commit('bob', over, { evidenceInvalid: STALE })
     for (const id of [inGap, refused]) assert.deepEqual(viewsOf(id), both(VOID), id)
     for (const id of [before, other, elsewhere]) assert.deepEqual(viewsOf(id), both(KEPT), id)
