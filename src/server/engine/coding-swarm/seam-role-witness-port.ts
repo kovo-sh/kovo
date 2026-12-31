@@ -44,6 +44,7 @@ import {
   captureHostGapSnapshot,
   captureKernelCapsuleLostSnapshot,
   captureKernelDirectSnapshot,
+  claimHeldBy,
   type HostGapRound,
   type RejectedRoundGap,
 } from '../../verify/replay/kis-host-gap-capsule.ts'
@@ -192,8 +193,8 @@ export function seamKernelSnapshotPort(
     evaluations
       .evaluationsOn(probe)
       .reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
-  // Capsules whose own verdict is an open policy, by the oracle they are sealed under: the source review already has that
-  // claim of the round.
+  // Capsules whose own verdict is an open policy, by the claim they hold: the source review already has that claim of the
+  // round.
   const openPolicyCapsules = new Map<SnapshotId, string>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
@@ -257,7 +258,7 @@ export function seamKernelSnapshotPort(
           const { probe, parity } = result.readBack
           const { snapshotId } = result
           if (saved?.reasonCode === EFFECT_POLICY_OPEN)
-            openPolicyCapsules.set(snapshotId, saved.oracle)
+            openPolicyCapsules.set(snapshotId, claimHeldBy(saved.oracle))
           if (probe === null) bump('kis.snapshot_probe_unreadable')
           else if (evaluationId !== null) {
             const confirmed = saved?.confirmed === true
@@ -356,10 +357,11 @@ export function seamKernelSnapshotPort(
     }
     if (kind !== 'capsule') await seal(kind, rejected)
     // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
+    // Every evaluation counts, not the strongest alone: two cores may each leave a claim of one probe open.
     const heldOpen = new Set(
-      custodies.flatMap(c => {
-        const oracle = c.kind === 'capsule' ? openPolicyCapsules.get(c.snapshotId) : undefined
-        return oracle === undefined ? [] : [oracle]
+      (round.claims.transcript ?? []).flatMap(evaluations.evaluationsOn).flatMap(c => {
+        const claim = c.kind === 'capsule' ? openPolicyCapsules.get(c.snapshotId) : undefined
+        return claim === undefined ? [] : [claim]
       }),
     )
     for (const oracle of openClaims) {

@@ -2,6 +2,7 @@
  * Which claims a rejected round hands to policy review when several of its candidates left one open:
  *   1. a wire fact drops the claims of its own effect plane and no other (pure);
  *   2. on the real wire every open claim is sealed for review, and a page both tenants write is sealed for none.
+ *   3. a claim a kernel capsule already holds open is one lead, never a second one under the route's name.
  * The scenes pair each veto with the adjacent real bug it must keep.
  */
 import assert from 'node:assert/strict'
@@ -18,7 +19,12 @@ import {
   type ScopedCrossCandidateVeto,
   scopedVetoesOf,
 } from '../../src/server/verify/coding-prove/scoped-candidate-veto.ts'
-import { createWireLeadAccumulator } from '../../src/server/verify/leads/lead-admission.ts'
+import {
+  createWireLeadAccumulator,
+  selectWireLeads,
+} from '../../src/server/verify/leads/lead-admission.ts'
+import { claimHeldBy } from '../../src/server/verify/replay/kis-host-gap-capsule.ts'
+import { proveOnForks, TWO_WORKSPACES, useAuthzLoopbackHost } from '../helpers/authz-core-loopback.ts'
 import {
   type FixtureReply,
   type FixtureRequest,
@@ -29,6 +35,7 @@ import {
 } from '../helpers/universal-prove-loopback.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
+useAuthzLoopbackHost()
 
 // --- 1. One fact, one effect plane ------------------------------------------------------------------------------------
 
@@ -205,4 +212,33 @@ describe('2. what a rejected round hands to the review', () => {
     assert.equal(r.vetoes, 2)
     assert.equal(r.multiOpen, 0)
   })
+})
+
+const FOREIGN_READ = `
+  const make = async (who: string, note: string) =>
+    (await (await kovo.user(who).fetch('/api/reports', { method: 'POST', json: { note } })).json()).id
+  const own = await make('mia', 'mine')
+  await kovo.user('mia').fetch('/api/reports/' + own)
+  const id = await make('olga', String(kovo.mint('victimCanary')))
+  await kovo.user('olga').fetch('/api/reports/' + id)
+  await kovo.probe(() => kovo.user('mia').fetch('/api/reports/' + id))
+`
+
+describe('3. a claim a kernel capsule already holds open is never sealed again', () => {
+  for (const [oracle, claims] of [
+    ['cross_tenant_read', 1],
+    [UNIVERSAL_PROVE_ORACLE, 2],
+  ] as const)
+    it(`${oracle}: one lead per open claim on an attested fork`, async () => {
+      const round = { oracle, tenants: TWO_WORKSPACES, script: FOREIGN_READ, guard: 'none' } as const
+      const r = await proveOnForks(round)
+      assert.equal(r.out.confirmed, false, r.why)
+      const sealed = r.rows
+        .filter(({ snapshot: s }) => s.reasonCode === EFFECT_POLICY_OPEN)
+        .map(({ snapshot: s }) => claimHeldBy(s.oracle))
+      assert.ok(sealed.includes('tenancy_canary'), r.why)
+      assert.equal(new Set(sealed).size, claims, sealed.join())
+      const { leads } = selectWireLeads({ rows: r.rows, confirmed: [] })
+      assert.equal(leads.length, claims, leads.map(l => l.oracle).join())
+    })
 })
