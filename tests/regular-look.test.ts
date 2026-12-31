@@ -9,14 +9,21 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { doneItems, mutateBacklog, readBacklog } from '../scripts/lib/coord-backlog.mts'
 import { hermeticHostEnv } from './helpers/hermetic-host-env.ts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO = resolve(import.meta.dirname, '..')
 const CLI = join(REPO, 'scripts/regular-look.mts')
+const BACKLOG_CLI = join(REPO, 'scripts/coord-backlog.mts')
 const SCRIPT = 'scripts/stand-in.mts'
+interface Row {
+  readonly id: string
+  readonly ref: string
+  readonly summary: string
+  readonly status: string
+  readonly claimedBy: string
+}
 const MON_1 = '2027-01-04T12:00:05.000Z'
 /** A second earlier in its minute than the week before. */
 const MON_2 = '2027-01-11T12:00:04.000Z'
@@ -50,7 +57,11 @@ function host(t: TestContext, extraEnv: (root: string) => Record<string, string>
     repo,
     env,
     backlog,
-    rows: () => readBacklog(backlog),
+    rows: () =>
+      (existsSync(backlog) ? readFileSync(backlog, 'utf8') : '')
+        .split('\n')
+        .filter(Boolean)
+        .map(line => JSON.parse(line) as Row),
     /** One look at `now` with this stand-in for the script. */
     look: async (now: string, script: string, ...flags: string[]) => {
       put(join(repo, SCRIPT), script)
@@ -103,10 +114,10 @@ describe('regular-look', { concurrency: true }, () => {
     assert.match(second.stdout, new RegExp(`known already \\(${id}\\)`))
     assert.equal(readFileSync(h.backlog, 'utf8'), before)
 
-    mutateBacklog(h.backlog, items => ({
-      items: doneItems(items, [id], null, MON_2).items,
-      result: null,
-    }))
+    // The owner closes it the usual way.
+    const options = { cwd: h.repo, env: h.env, signal: t.signal }
+    const done = await spawnAsync(t, process.execPath, [BACKLOG_CLI, 'done', id], options)
+    assert.equal(done.status, 0, done.stderr)
     const third = await h.look(MON_3, finds(A))
     assert.match(third.stdout, /known already/)
     assert.deepEqual(
@@ -146,7 +157,10 @@ describe('regular-look', { concurrency: true }, () => {
     assert.deepEqual([row!.status, row!.claimedBy], ['claimed', 'room-a'])
 
     for (const now of [MON_3, MON_4])
-      assert.match((await h.look(now, UNREADABLE)).stdout, new RegExp(`known already \\(${row!.id}`))
+      assert.match(
+        (await h.look(now, UNREADABLE)).stdout,
+        new RegExp(`known already \\(${row!.id}`),
+      )
     assert.equal(h.rows().length, 1)
   })
 
@@ -233,7 +247,9 @@ function poolHost(t: TestContext, landed: string, node: 'up' | 'gone') {
   mkdirSync(join(home, 'guardian-lab'), { recursive: true })
   git(h.root, 'clone', '-q', h.repo, join(home, 'guardian-lab/repo'))
   const ssh =
-    node === 'up' ? `${STRIP}\nshift\nHOME='${home}' exec /bin/sh -c "$*"` : 'echo lost >&2; exit 255'
+    node === 'up'
+      ? `${STRIP}\nshift\nHOME='${home}' exec /bin/sh -c "$*"`
+      : 'echo lost >&2; exit 255'
   put(join(h.root, 'bin/ssh'), `#!/bin/sh\n${ssh}\n`, 0o755)
   const scp = `#!/usr/bin/env bash\nset -eu\n${STRIP}\ncp "\${1#*:}" "\${2#*:}"\n`
   put(join(h.root, 'bin/scp'), scp, 0o755)
@@ -247,7 +263,9 @@ describe('regular-look --on-pool', { concurrency: true }, () => {
     assert.equal(run.status, 0, run.stderr)
     assert.match(run.stderr, /a summary/)
     assert.equal(h.rows().length, 1, `${run.stdout}${run.stderr}`)
-    assert.ok(h.rows()[0]!.summary.endsWith(JSON.stringify({ ok: false, findings: [A], notChecked: [] })))
+    assert.ok(
+      h.rows()[0]!.summary.endsWith(JSON.stringify({ ok: false, findings: [A], notChecked: [] })),
+    )
   })
 
   test('exit 0 and exit 2 come back as they are', async t => {
