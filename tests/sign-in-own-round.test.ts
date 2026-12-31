@@ -5,6 +5,7 @@
  *     script sends. Every other one stays the write of somebody else;
  *  2. what it is: it carries nothing the script wrote, so it never makes a document read after it a suspect.
  * A proof that says "nothing else wrote" still refuses its own sign-in inside its window: no record of it says what it did.
+ * For a race that window is the time between the two readbacks of a twin; a finished sign-in outside both costs nothing.
  *
  * The real path: the scan's broker with the production wiring of its sign-ins, a JSON login over loopback, the ordered list,
  * the prove host and the kernel. Defensive QA verification only: loopback apps, no model, no outside service.
@@ -22,7 +23,10 @@ import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
-import { originDispatchLedgerOf } from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
+import {
+  OriginDispatchLedger,
+  originDispatchLedgerOf,
+} from '../src/server/verify/coding-prove/prove-origin-dispatch-ledger.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { remoteForkUniverse } from './helpers/forkable-at-s0.ts'
 import {
@@ -65,7 +69,17 @@ interface AppHabits {
   readonly deletesAnyway?: boolean
   /** A sign-in takes the newest note with it, as an app that drops the drafts of the session before does. */
   readonly signInDropsNote?: boolean
+  /**
+   * How a one-use coupon takes two redeems at the same moment. `both_count`: the real race. `one_counts` (the default): the
+   * correct app, which gives a repeat of a redeem that is still under way the answer of that one.
+   */
+  readonly coupons?: 'both_count' | 'one_counts'
+  /** A sign-in uses the newest coupon once more, as an app that redeems what the session before had left open does. */
+  readonly signInUsesCoupon?: boolean
 }
+
+/** A redeem of a coupon, or a read of it before or after it was used. */
+type CouponMoment = 'first_read' | 'redeem' | 'last_read'
 
 /**
  * An app that bakes the role into the session a login begins. The stored sessions of the accounts are long-lived tokens,
@@ -78,6 +92,7 @@ async function teamApp(t: TestContext, habits: AppHabits) {
   for (const who of ACCOUNTS) sessions.set(`${who}-session-4f8e2a91c7`, { who, baked: null })
   const account = { name: 'first-name', plan: 'free' }
   const notes: { readonly id: string; readonly title: string }[] = []
+  const coupons = new Map<string, number>()
   const held: (() => void)[] = []
   let holds: Account | null = null
   let logins = 0
@@ -87,6 +102,9 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     if (!isAccount(who) || body['password'] !== PASSWORD) return [401, { error: 'bad credentials' }]
     logins += 1
     if (habits.signInDropsNote) notes.pop()
+    const newest = [...coupons.keys()].at(-1)
+    if (habits.signInUsesCoupon && newest !== undefined)
+      coupons.set(newest, (coupons.get(newest) ?? 0) + 1)
     const token = `${who}-login-${randomUUID()}`
     sessions.set(token, { who, baked: roles[who] })
     return [200, { access_token: token }]
@@ -125,6 +143,11 @@ async function teamApp(t: TestContext, habits: AppHabits) {
       Object.assign(account, { name: 'first-name', plan: 'free' })
       return [200, { ok: true }]
     }
+    if (at === 'POST /api/coupons') {
+      const id = randomUUID()
+      coupons.set(id, 0)
+      return [201, { id }]
+    }
     if (at === 'POST /api/notes') {
       const note = { id: randomUUID(), title: String(body['title']) }
       notes.push(note)
@@ -139,6 +162,38 @@ async function teamApp(t: TestContext, habits: AppHabits) {
     return index < 0 ? [404, { error: 'not_found' }] : [200, notes[index]]
   }
 
+  const redeemsUnderWay = new Map<string, Promise<Answer>>()
+  const redeem = async (id: string): Promise<Answer> => {
+    if ((coupons.get(id) ?? 1) > 0) return redeemsUnderWay.get(id) ?? [409, { error: 'used' }]
+    const use = () => void coupons.set(id, (coupons.get(id) ?? 0) + 1)
+    const isRacy = habits.coupons === 'both_count'
+    // The gap between the look and the mark is the fault: a second redeem looks in the meantime.
+    if (!isRacy) use()
+    const answer = delay(25).then((): Answer => [200, { id }])
+    if (!isRacy) redeemsUnderWay.set(id, answer)
+    await answer
+    if (isRacy) use()
+    redeemsUnderWay.delete(id)
+    return answer
+  }
+
+  /** What the app does once it has done the work for a request about its `nth` coupon, just before the answer leaves. */
+  let beforeCouponAnswer = async (_nth: number, _at: CouponMoment): Promise<void> => {}
+
+  /** The answer to a redeem or a read of one coupon; `null` for every other request. */
+  const couponAnswer = async (at: string, token: string): Promise<Answer | null> => {
+    const [, method, id] = /^(GET|POST) \/api\/coupons\/([^/]+)$/.exec(at) ?? []
+    if (id === undefined || !sessions.has(token)) return null
+    const uses = coupons.get(id)
+    const answer: Answer = method === 'POST' ? await redeem(id) : [200, { id, uses }]
+    const read = uses === 0 ? 'first_read' : 'last_read'
+    await beforeCouponAnswer(
+      [...coupons.keys()].indexOf(id) + 1,
+      method === 'POST' ? 'redeem' : read,
+    )
+    return answer
+  }
+
   const { origin } = await listenDisposable(t, (req, res) => {
     let raw = ''
     req.setEncoding('utf8').on('data', (chunk: string) => (raw += chunk))
@@ -147,18 +202,24 @@ async function teamApp(t: TestContext, habits: AppHabits) {
       // The connection breaks after the app has read the request: whoever sent it never learns what became of it.
       if (at === 'POST /api/lost') return void req.socket.destroy()
       const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''
-      const answer = (): void => {
-        const [status, body] = route(at, token, raw === '' ? {} : (JSON.parse(raw) as Json))
+      const answer = async (): Promise<void> => {
+        const [status, body] =
+          (await couponAnswer(at, token)) ??
+          route(at, token, raw === '' ? {} : (JSON.parse(raw) as Json))
         res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
       }
       if (at === 'POST /api/login' && holds !== null && raw.includes(`"${holds}@`))
-        held.push(answer)
-      else answer()
+        held.push(() => void answer())
+      else void answer()
     })
   })
   return {
     origin,
     logins: () => logins,
+    /** From now on the app does `work` before each answer about a coupon. */
+    beforeCouponAnswer: (work: (nth: number, at: CouponMoment) => Promise<void>) => {
+      beforeCouponAnswer = work
+    },
     /** From now on a login of `who` waits. The returned call answers those that wait, and holds no other. */
     holdLogins: (who: Account) => {
       holds = who
@@ -441,4 +502,172 @@ describe('a schema that is read first after a sign-in has ended', () => {
     for (const outcome of [await writesRestrictedField(rt), await raisesOwnRole(rt)])
       assert.equal(outcome.confirmed, true, told(outcome))
   })
+})
+
+const SIGNS_IN = 'await alice.loginAs(alice)'
+const CREATES =
+  "return (await (await alice.fetch('/api/coupons', { method: 'POST', json: {} })).json()).id"
+
+/** Alice redeems a one-use coupon twice at once; the host runs the serial twin first, then the burst, on the live target. */
+const racesCoupon = (
+  rt: SeamScanRuntime,
+  { setup = CREATES, between = '' }: { readonly setup?: string; readonly between?: string } = {},
+): Promise<ProofScriptOutcome> =>
+  rt.kernel.runProofScript({
+    oracle: 'serial_twin_race',
+    script: `
+      const alice = kovo.user('alice')
+      const redeem = id => () => alice.fetch('/api/coupons/' + id, { method: 'POST', json: {} })
+      await kovo.setup(async () => { ${setup} })
+      ${between}
+      await kovo.probe(id => kovo.sync([redeem(id), redeem(id)]), {
+        observe: id => alice.fetch('/api/coupons/' + id),
+        params: { statePath: '/uses' },
+      })`,
+  })
+
+const SAYS_SIGN_IN = /a sign-in ran between .* call user\.loginAs before kovo\.setup or inside it/
+const SAYS_UNANSWERED = /a state-changing request of this run was still in flight/
+/** Which coupon of a round is whose: the script's own setup creates one, then that of each twin. */
+const NTH = { script: 1, serial: 2, burst: 3 } as const
+const COUPONS_PER_ROUND = 3
+
+describe('a race whose twins no sign-in overlaps', () => {
+  for (const [when, script] of [
+    ['between the setup and the burst', { between: SIGNS_IN }],
+    ['in the setup', { setup: `${SIGNS_IN}; ${CREATES}` }],
+  ] as const) {
+    test(`the real race with a sign-in ${when}: confirmed`, async t => {
+      const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+      const { rt } = await scanOf(t, app)
+      const outcome = await racesCoupon(rt, script)
+      assert.ok(app.logins() > 0, 'the round signed in')
+      assert.equal(outcome.confirmed, true, told(outcome))
+    })
+
+    test(`the correct app with a sign-in ${when}: not confirmed`, async t => {
+      const app = await teamApp(t, { overbinds: false, signInUsesCoupon: true })
+      const { rt } = await scanOf(t, app)
+      const outcome = await racesCoupon(rt, script)
+      assert.ok(app.logins() > 0, 'the round signed in')
+      assert.equal(outcome.confirmed, false, told(outcome))
+      assert.equal(outcome.reasonCode, 'serial_twin_race_parallel_delta_not_exceeding')
+    })
+  }
+
+  test('the real race after a finished renewal by the host: confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+    const { rt, ledger, signsIn } = await scanOf(t, app)
+    app.beforeCouponAnswer(async nth => {
+      if (nth === NTH.script && app.logins() === 0) await signsIn('the run')
+    })
+    const outcome = await racesCoupon(rt)
+    const [mark, ...others] = ledger.unrecorded()
+    assert.ok(mark !== undefined && others.length === 0 && mark.settledAfterSeq !== null)
+    assert.ok(mark.dispatchedAfterSeq > 0, 'it began after the first exchange of the round')
+    assert.equal(outcome.confirmed, true, told(outcome))
+  })
+})
+
+describe('a race that a sign-in or an unanswered request may have disturbed', () => {
+  for (const [moment, when] of [
+    ['first_read', 'while the first readback is under way'],
+    ['redeem', 'between the readbacks'],
+    ['last_read', 'while the last readback is under way'],
+  ] as const)
+    for (const [name, coupons, twin] of [
+      ['the real race', 'both_count', 'serial'],
+      ['the real race', 'both_count', 'burst'],
+      ['the correct app', 'one_counts', 'burst'],
+    ] as const)
+      test(`${name}, a sign-in of the ${twin} twin's time ${when}: not confirmed`, async t => {
+        const app = await teamApp(t, { overbinds: false, coupons, signInUsesCoupon: true })
+        const { rt, ledger, signsIn } = await scanOf(t, app)
+        // The host repeats a round that it would confirm: somebody signs in once at the same place of each.
+        const disturbed = new Set<number>()
+        app.beforeCouponAnswer(async (nth, at) => {
+          const isTwins = nth % COUPONS_PER_ROUND === NTH[twin] % COUPONS_PER_ROUND
+          if (!isTwins || at !== moment || disturbed.has(nth)) return
+          disturbed.add(nth)
+          await signsIn('no run')
+        })
+        const outcome = await racesCoupon(rt)
+        assert.ok(app.logins() > 0, 'somebody signed in')
+        assert.ok(
+          ledger.unrecorded().every(d => d.settledAfterSeq !== null),
+          'it has ended',
+        )
+        assert.equal(outcome.confirmed, false, told(outcome))
+        assert.match(told(outcome), SAYS_SIGN_IN)
+      })
+
+  test('the real race beside a sign-in that is still running: not confirmed', async t => {
+    const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+    const { rt, signsIn } = await scanOf(t, app)
+    const answerLogins = app.holdLogins('pat')
+    const foreign = signsIn('the run')
+    await app.loginArrived()
+    const outcome = await racesCoupon(rt)
+    answerLogins()
+    await foreign
+    assert.equal(outcome.confirmed, false, told(outcome))
+    assert.match(told(outcome), SAYS_SIGN_IN)
+  })
+
+  for (const [beside, before] of [
+    ['', ''],
+    [' and a sign-in', `${SIGNS_IN}; `],
+  ] as const)
+    test(`an unanswered POST${beside} between the setup and the burst: not confirmed`, async t => {
+      const app = await teamApp(t, { overbinds: false, coupons: 'both_count' })
+      const { rt } = await scanOf(t, app)
+      const lost = "await alice.fetch('/api/lost', { method: 'POST', json: {} }).catch(() => {})"
+      const outcome = await racesCoupon(rt, { between: before + lost })
+      assert.equal(outcome.confirmed, false, told(outcome))
+      assert.match(told(outcome), SAYS_UNANSWERED)
+    })
+})
+
+test('the list tells a sign-in that ended before a read was sent from one that ended while it was under way', () => {
+  const ledger = new OriginDispatchLedger()
+  const live = egressUniverseOf(null)
+  const read = () => {
+    const sent = ledger.dispatch('http://127.0.0.1:9', 'GET', live)
+    sent.admitted()
+    return sent
+  }
+  const signIn = () => {
+    const mark = ledger.signIn('http://127.0.0.1:9', live, { kind: 'somebody_else' })
+    mark.admitted()
+    return mark
+  }
+  signIn().settle()
+  const [first, straddles] = [read(), signIn()]
+  straddles.settle()
+  first.recorded({ exchangeId: 'first', seq: 1 })
+  read().recorded({ exchangeId: 'last', seq: 2 })
+  signIn().settle()
+  const running = signIn()
+  const window = {
+    first: { exchangeId: 'first', seq: 1 },
+    last: { exchangeId: 'last', seq: 2 },
+  }
+  const spans = ledger.unrecorded()
+  // No answer landed around the first two: their marks on the axis of the answers are the same.
+  assert.deepEqual(
+    spans.map(d => [d.dispatchedAfterSeq, d.settledAfterSeq]),
+    [
+      [0, 0],
+      [0, 0],
+      [2, 2],
+      [2, null],
+    ],
+  )
+  assert.deepEqual(
+    spans.map(d => ledger.ranDuring(d, window)),
+    [false, true, false, false],
+  )
+  const unlisted = { ...window, first: { exchangeId: 'nobody-listed-it', seq: 1 } }
+  assert.equal(ledger.ranDuring(spans[0]!, unlisted), true, 'its send is unknown')
+  running.settle()
 })
