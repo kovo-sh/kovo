@@ -131,6 +131,7 @@ async function post(
   await interceptBrowserRequest(route, context, wireTapDeps, {
     ...{ broker: new SealedRunBroker(), grant, tier: 3, allowLocalLab: true },
     ...{ assetScope: undefined, pageOrigin: origin, persona: persona.handle, secrets: [] },
+    beforeWireSend: async () => undefined,
     ...{ brokerScope: { runId: 'run-shared-graphql' }, quiesceOf: HOP_LEASE_ONLY },
     ...{ requestGuard: UNGUARDED_REQUESTS, timeoutMs: 2_000, signal: AbortSignal.timeout(2_000) },
     xhrBodyBudget: { chars: 0 },

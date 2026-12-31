@@ -99,6 +99,7 @@ function harness() {
     await interceptBrowserRequest(route, context, wireTapDeps, {
       ...{ broker, grant, tier: 3, allowLocalLab: false, assetScope: undefined },
       ...{ pageOrigin: ORIGIN, persona: undefined, brokerScope: scopeOf(session), secrets: [] },
+      beforeWireSend: async () => undefined,
       ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, timeoutMs: 2_000 },
       ...{ signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
       onDenied: d => void denied.push(d.reason),

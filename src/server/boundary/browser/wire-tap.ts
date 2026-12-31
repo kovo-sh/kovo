@@ -32,9 +32,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operation-ledger.ts'
 import { isGrantedLabOrigin, loadLabPagesOverHttp } from '../auth/lab-secure-cookie.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
-import { classifyHostLiteral } from '../egress/gateway-address.ts'
 import { responseBodyCeilingCut, type CapturedResponseBody } from '../transport/broker-response-custody.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
 } from './scoped-browser.ts'
@@ -50,6 +48,8 @@ import {
   admitCutResponse, admitVisitSecrets, pageResponseOf, safeFulfillHeaders, type PageResponse, type RawUpstreamResponse,
 } from './wire-tap-page-response.ts'
 import { hopFailureOf } from './wire-tap-hop-failure.ts'
+import { hopScopeOf } from './wire-tap-hop-scope.ts'
+import { undeliveredOf, type WireTapDelivery } from './wire-tap-delivery.ts'
 import { admitCrossOriginSend, corsFulfillHeaders, jarlessScope, tokenPersonaOf } from './cors-fulfill-parity.ts'
 import { attachedCookiesOf, brokerCookieFieldsOf, shownHeadersOf, withoutMarkers } from './browser-credentials-mode.ts'
 import { sendPageHop } from './wire-tap-hop-recovery.ts'
@@ -155,17 +155,11 @@ export interface WireTapJsChunk {
 }
 
 export interface WireTapEvent {
-  /** Present when the site installed a capture sink and the request was operation-bearing. */
-  readonly frame?: WireTapCapturedFrame
   readonly url: URL
-  /** Broker exchange; `null` when the broker failed / denied the request. */
-  readonly exchange: BrokerExchangeResult | null
+  readonly delivery: WireTapDelivery
   readonly assetHydration: boolean
-  readonly error?: unknown
   /** What the hop handed the broker: method, forwarded headers, exact body and its admission. */
   readonly hop: WireTapHopFacts
-  /** The raw 3xx target Chromium is handed with this document's response (`null`: it follows none). */
-  readonly redirect: URL | null
 }
 
 /** The request one hop forwarded (unredacted host custody) and the origin admission it entered the broker on. */
@@ -176,6 +170,8 @@ export interface WireTapHopFacts {
   readonly body: TappedBody
   /** The very object `site.quiesceOf` resolved (`null`: refused before it, or an answer that came after the page ended). */
   readonly admission: BrowserHopQuiesce | null
+  /** Host clock just before the hop's CORS preflight showed the app its URL (`null`: none was sent). */
+  readonly preflightSentAtMs: number | null
 }
 
 /** Call sites forward step fields verbatim; `undefined` means "absent" and is stripped before the broker call. */
@@ -241,6 +237,8 @@ export interface WireTapSite {
   readonly brokerScope: WireTapBrokerScope
   /** Every subrequest's origin quiesce admission: a proof round's held lease ({@link HOP_LEASE_ONLY} outside a round). */
   readonly quiesceOf: BrowserQuiesceOf
+  /** Awaited once per hop, after its CORS preflight was permitted and right before it is sent; a throw withholds it. */
+  readonly beforeWireSend: (admitted: BrowserHopQuiesce) => Promise<void>
   /** Pre-send per-request guard: a render sweep's fence, a proof round's live-write admission, or `unguarded`. */
   readonly requestGuard: BrowserRequestGuard
   /**
@@ -266,7 +264,7 @@ export interface WireTapSite {
   /** Passive sink: a round hop to `url` waits out an origin outage (`wire-tap-hop-recovery.ts`). */
   readonly onHopWait?: (url: string, err: unknown) => void
   /**
-   * `raw`: the broker's pre-redaction capture of `event.exchange`, for host custody only (`null`: none was delivered, or
+   * `raw`: the broker's pre-redaction capture of the answered exchange, for host custody only (`null`: none was delivered, or
    * the hop is asset hydration). It never rides the event or the record, which LLM-facing surfaces read.
    */
   readonly onRecord: (record: WireTapRecord, event: WireTapEvent, raw: RawUpstreamResponse | null) => void
@@ -501,40 +499,6 @@ function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null 
   }
 }
 
-/**
- * The broker scope of one hop. A `guarded` visit (the render sweep's fence) binds NO broker session jar, so a response's
- * `Set-Cookie` never rotates the persona's run-scoped jar and the sweep renders on. `jarIsolation: 'isolated'` with no session label
- * and no CSRF bind resolves to the broker's `unbound` jar policy (`resolveJarPolicy`): the hop carries the persona's
- * vault custody only. Fields are picked explicitly so a
- * future jar-binding scope field never silently rides a guarded hop.
- */
-function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
-  const defined = Object.fromEntries(Object.entries(site.brokerScope).filter(([, v]) => v !== undefined)) as DefinedBrokerScope
-  const guard = site.requestGuard
-  switch (guard.kind) {
-    case 'unguarded':
-    case 'admitted':
-      return defined
-    case 'guarded':
-      return jarlessScope(defined)
-    default:
-      return assertNever(guard, 'BrowserRequestGuard')
-  }
-}
-
-/**
- * The broker scope of one hop. A fork's page loads a public passive asset (a CDN script or font) from the host that
- * serves it: no fork has a copy, and the hop carries no jar. A loopback or private host may be the live lab under
- * another name, so its hop keeps the fork dial and the broker refuses it.
- */
-function hopScopeOf(site: WireTapSite, url: URL, assetHydration: boolean): DefinedBrokerScope {
-  const scope = brokerScopeOf(site)
-  const { forkDial, ...live } = scope
-  const elsewhere = forkDial !== undefined && url.origin !== forkDial.canonicalOrigin
-  const publicHost = url.protocol === 'https:' && (classifyHostLiteral(url.hostname) ?? 'public') === 'public'
-  return assetHydration && elsewhere && publicHost ? live : scope
-}
-
 async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined, tap: LedgerTap | null): Promise<void> {
   const { url, method, resourceType } = req
   // B5: an anonymous page's or a host control hop forwards no page-set credential value (a `kovo.diff` control page's
@@ -545,6 +509,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
   let admission: BrowserHopQuiesce | null = null
+  const wire: { preflightSentAtMs: number | null; dispatched: boolean } = { preflightSentAtMs: null, dispatched: false }
   let speaker = persona // whom the hop speaks for, once its preflight is answered
   const scope = hopScopeOf(site, url, assetHydration)
   const base = { method, url: '', origin: url.origin, resourceType }
@@ -558,7 +523,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     recordLate: exchange => { // for the run's recorder alone: of no resource type or admission, so of no page and no round
       hop.bind(exchange)
       site.onRecord({ ...base, resourceType: 'other', url: redact(url.href, site.secrets), status: exchange.status }, {
-        url, exchange, assetHydration, redirect: null, hop: { ...facts, admission: null },
+        url, delivery: { kind: 'answered', exchange, redirect: null }, assetHydration,
+        hop: { ...facts, admission: null, preflightSentAtMs: wire.preflightSentAtMs },
       }, capture.raw)
     },
   })
@@ -576,17 +542,20 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       },
     } as const
     // The app's own CORS preflight answer, asked for as Chromium does: no persona, no jar, no redirect.
-    const sendPreflight = (headers: Record<string, string>) => site.broker.executeHttp({
-      origin: url.origin, method: 'OPTIONS', pathAndQuery: url.pathname + url.search, headers,
-      ...jarlessScope(scope), ...lease, hopCustody: admitted.hopCustody, followRedirects: false, egress,
-      discardResponseCookies: true, disableAutoReauth: true, secrets: site.secrets, timeoutMs: site.timeoutMs,
-    }, hopGrant, site.signal)
+    const sendPreflight = (headers: Record<string, string>) => {
+      wire.preflightSentAtMs ??= Date.now()
+      return site.broker.executeHttp({
+        origin: url.origin, method: 'OPTIONS', pathAndQuery: url.pathname + url.search, headers,
+        ...jarlessScope(scope), ...lease, hopCustody: admitted.hopCustody, followRedirects: false, egress,
+        discardResponseCookies: true, disableAutoReauth: true, secrets: site.secrets, timeoutMs: site.timeoutMs,
+      }, hopGrant, site.signal)
+    }
     const attached = attachedCookiesOf(route.request(), url, site.pageOrigin)
     const tokenAlone = attached === 'none'
     const send = async (): Promise<BrokerExchangeResult> => {
-      await admitCrossOriginSend(route.request(), url, !tokenAlone, sendPreflight)
       const asked = tokenAlone ? tokenPersonaOf(route.request(), persona, hopGrant.personas) : persona
       speaker = attached === 'every' ? persona : undefined // the broker says whether any of the login is sent
+      wire.dispatched = true
       return site.broker.executeHttp({
         origin: url.origin,
         method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -618,11 +587,17 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
         ...lifetime.asked,
       }, hopGrant, lifetime.signal)
     }
-    const exchange = await lifetime.answer(sendPageHop({
+    const recovery = {
       runtime: () => site.broker.runtime, runId: scope.runId, origin: url.origin, method,
-      pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: o => site.broker.hasOriginAnswered(o),
-      admission: admitted, signal: site.signal, onWait: err => site.onHopWait?.(url.href, err),
-    }, send))
+      pageOrigin: site.pageOrigin, navigation: req.navigation, hasOriginAnswered: (o: string) => site.broker.hasOriginAnswered(o),
+      admission: admitted, signal: site.signal, onWait: (err: unknown) => site.onHopWait?.(url.href, err),
+    }
+    const exchange = await lifetime.answer((async () => {
+      await sendPageHop(recovery, () => admitCrossOriginSend(route.request(), url, !tokenAlone, sendPreflight))
+      await site.beforeWireSend(admitted)
+      site.signal.throwIfAborted() // told as never sent once the page ended, so it never is
+      return sendPageHop(recovery, send)
+    })())
     // Only responses that rotate the jar (`Set-Cookie`) need a Playwright cookie mirror; a guarded
     // visit's hop bound no jar (`brokerScopeOf`), so there is none to mirror (never the persona's live jar).
     if (!assetHydration && site.requestGuard.kind !== 'guarded' && rotatesJar(exchange)) {
@@ -657,8 +632,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
     }, {
-      url, exchange, assetHydration, redirect: redirectTarget ?? null,
-      hop: { ...facts, admission }, ...(frame ? { frame } : {}),
+      url, assetHydration, hop: { ...facts, admission, preflightSentAtMs: wire.preflightSentAtMs },
+      delivery: { kind: 'answered', exchange, redirect: redirectTarget ?? null, ...(frame ? { frame } : {}) },
     }, assetHydration ? null : capture.raw)
     if (redirect.kind === 'refused') {
       site.onDenied(deniedRequestOf(url.href, req.navigation, {
@@ -684,7 +659,8 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     tap?.(failure.outcome, speaker)
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.code, detail: failure.detail }))
     site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
-      url, exchange: null, assetHydration, redirect: null, error: err, hop: { ...facts, admission },
+      url, delivery: undeliveredOf(err, wire.dispatched), assetHydration,
+      hop: { ...facts, admission, preflightSentAtMs: wire.preflightSentAtMs },
     }, null)
     await route.abort('blockedbyclient').catch(onAbortFailed)
   } finally { lifetime.end() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span

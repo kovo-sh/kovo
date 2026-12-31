@@ -62,6 +62,7 @@ function site(runId: string, broker: RequestBroker): WireTapSite {
     pageOrigin: APP,
     persona: undefined,
     brokerScope: { runId },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [],

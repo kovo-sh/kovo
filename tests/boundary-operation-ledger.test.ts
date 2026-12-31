@@ -93,6 +93,7 @@ function makeSite(opts: {
     pageOrigin: APP,
     persona: opts.persona,
     brokerScope: { runId: opts.runId },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: { kind: 'unguarded' },
     secrets: [{ value: SECRET, placeholder: '[redacted:secret]' }],

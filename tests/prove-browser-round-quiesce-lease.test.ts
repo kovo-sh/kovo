@@ -100,6 +100,7 @@ function pageWithMutatingDataFetch(broker: RequestBroker, grant: Grant, origin: 
       persona: undefined,
       brokerScope: { runId: RUN },
       requestGuard: { kind: 'unguarded' },
+      beforeWireSend: async () => undefined,
       quiesceOf: req.quiesceOf ?? HOP_LEASE_ONLY,
       secrets: [],
       timeoutMs: 4_000,

@@ -296,7 +296,7 @@ export interface HostScopedLivePage extends ScopedLivePage {
 export interface LiveRoundHop {
   readonly url: URL
   /** The request the WireTap forwarded (unredacted host custody: method, headers, exact body). */
-  readonly request: Omit<WireTapHopFacts, 'admission'>
+  readonly request: Omit<WireTapHopFacts, 'admission' | 'preflightSentAtMs'>
   readonly exchange: BrokerExchangeResult
   /**
    * The response's own wire bytes, only Kovo's persona secrets scrubbed (`pageHopWireView`), so the body still matches
@@ -338,6 +338,17 @@ export interface LiveUnansweredHop extends LiveRoundPendingHop {
   readonly sentAtMs: number
 }
 
+/**
+ * A hop that never left the host, though its CORS preflight may have shown the app its URL (`preflightSentAtMs`: host
+ * clock just before that; `null`: none was sent). `preflight_refused`: the app does not permit it, so no browser sends it;
+ * `before_send_refused`: the round's own `beforeSend` refused it; `host_refused`: the host withheld it for another reason.
+ */
+export interface LiveUnsentHop extends LiveRoundPendingHop {
+  readonly resourceType: string
+  readonly cause: 'preflight_refused' | 'before_send_refused' | 'host_refused'
+  readonly preflightSentAtMs: number | null
+}
+
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
 export type LiveRoundJarAssignment =
   | { readonly kind: 'bound'; readonly assignmentId: string }
@@ -372,12 +383,14 @@ export interface LiveRoundTap {
   /** Commit one hop into the round ledger: its round exchange id, `null` when the tap keeps no ledger. */
   readonly commit: (hop: LiveRoundHop) => string | null
   /**
-   * Hook 1, awaited before the hop's send tick: the round's host-brokered pre-probe arms for the hop. Runs in the async
+   * Hook 1, awaited before the hop's send tick and after its CORS preflight: the round's host-brokered pre-probe arms for the hop. Runs in the async
    * context that opened the lease, like `commit`.
    */
   readonly beforeSend: (hop: LiveRoundPendingHop) => Promise<void>
   /** An admitted operation-bearing hop the broker never answered (it may have reached the wire); like `commit`. */
   readonly onUnrecorded: (hop: LiveUnansweredHop) => void
+  /** An operation-bearing hop that never left the host; like `commit`. */
+  readonly onUnsent: (hop: LiveUnsentHop) => void
   /** A passive static-resource hop, told just before it is sent: never committed, only read for a sink nonce. */
   readonly onStaticHop: (hop: LiveUncommittedHop) => void
   /** A page socket sent a client frame after the script had handed the lease `nonces` (frame bytes are never read). */

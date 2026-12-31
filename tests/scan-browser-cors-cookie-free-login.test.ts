@@ -18,6 +18,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import { operationLedgerForRun } from '../src/server/boundary/ledger/operation-ledger.ts'
 import type { ProveHopRequest } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
@@ -121,11 +122,12 @@ function pageOf(
     const site: WireTapSite = {
       ...{ broker, tier: 3, allowLocalLab: true, assetScope: undefined, grant },
       ...{ persona: as, pageOrigin: origin === PAGE ? PAGE : target },
+      beforeWireSend: async () => undefined,
       ...{ brokerScope: { runId, ...scope }, quiesceOf: HOP_LEASE_ONLY },
       ...{ requestGuard: UNGUARDED_REQUESTS, secrets: [], timeoutMs: 4_000 },
       ...{ signal: AbortSignal.timeout(8_000), xhrBodyBudget: { chars: 0 } },
       onDenied: () => undefined,
-      onRecord: (_record, event) => void (speaker = event.exchange?.personaHandle),
+      onRecord: (_record, event) => void (speaker = answeredExchangeOf(event)?.personaHandle),
     }
     await interceptBrowserRequest(
       route,

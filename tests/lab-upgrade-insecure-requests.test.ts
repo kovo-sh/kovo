@@ -31,6 +31,7 @@ import {
   type WireTapRoute,
   type WireTapSite,
 } from '../src/server/boundary/browser/wire-tap.ts'
+import { answeredExchangeOf } from '../src/server/boundary/browser/wire-tap-delivery.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
 import { CANONICAL_LOGIN } from '../src/server/broker-session-isolation.ts'
@@ -207,12 +208,13 @@ async function scannedPolicy(origin: string, allowLocalLab: boolean) {
     ...{ broker, tier: 1, allowLocalLab, assetScope: undefined },
     grant: makeLabGrant(origin, { tier: 1, allowLocalLab }) as unknown as Grant,
     ...{ persona: undefined, pageOrigin: origin, brokerScope: { runId: 'policy-handed' } },
+    beforeWireSend: async () => undefined,
     ...{ quiesceOf: HOP_LEASE_ONLY, requestGuard: UNGUARDED_REQUESTS, secrets: [] },
     ...{ timeoutMs: 2_000, signal: AbortSignal.timeout(2_000), xhrBodyBudget: { chars: 0 } },
     onDenied: () => undefined,
     onRecord: (_record, event) => {
-      seen.recorded = event.exchange?.respHeaders[CSP]
-      seen.error = event.error
+      seen.recorded = answeredExchangeOf(event)?.respHeaders[CSP]
+      seen.error = event.delivery.kind === 'answered' ? undefined : event.delivery.error
     },
   }
   const deps = {

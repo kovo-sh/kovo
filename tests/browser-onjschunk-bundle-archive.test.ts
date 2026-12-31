@@ -147,6 +147,7 @@ function wireTapPort(
       pageOrigin: APP,
       persona,
       brokerScope: {},
+      beforeWireSend: async () => undefined,
       quiesceOf: HOP_LEASE_ONLY,
       requestGuard: { kind: 'unguarded' },
       secrets: [],

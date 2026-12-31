@@ -29,6 +29,7 @@ import {
   withDeniedInitiators,
 } from './scoped-browser-hydration-csp.ts'
 import { HOP_LEASE_ONLY, installWireTap, isXhrRecord } from './wire-tap.ts'
+import { answeredExchangeOf } from './wire-tap-delivery.ts'
 import { deniesOrigin } from './wire-tap-nav-ledger.ts'
 import { pageResponseOf } from './wire-tap-page-response.ts'
 import type { WireTapContext } from './wire-tap.ts'
@@ -500,6 +501,8 @@ export async function runIsolatedVisit(
           await popups?.instrumented()
           return await admitHop(origin)
         },
+        // A visit takes part in no round: nothing is to be done between a hop's preflight and its send.
+        beforeWireSend: () => Promise.resolve(),
         requestGuard: req.requestGuard,
         secrets,
         timeoutMs: Math.max(2_000, timeoutMs - (Date.now() - started)),
@@ -516,34 +519,34 @@ export async function runIsolatedVisit(
         },
         onRecord: (rec, ev, raw) => {
           // The answer to a write that outlived the visit: a fact of the run, not of the visit's result.
-          if (ev.exchange && ev.hop.admission === null) {
-            req.onExchange?.(ev.exchange, raw)
+          const exchange = answeredExchangeOf(ev)
+          if (exchange && ev.hop.admission === null) {
+            req.onExchange?.(exchange, raw)
             return
           }
           // Recorded before the document is fulfilled: its references are known before Chromium requests them. They
           // are parsed from the bytes Chromium executes (the redacted projection rewrites `<script src>` URLs).
-          const doc = ev.exchange
           if (
             rec.resourceType === 'document' &&
-            doc &&
+            exchange &&
             !ev.assetHydration &&
-            doc.status >= 200 &&
-            doc.status < 300
+            exchange.status >= 200 &&
+            exchange.status < 300
           ) {
-            const executed = pageResponseOf(doc, raw).body
+            const executed = pageResponseOf(exchange, raw).body
             subresources.observeDocument(ev.url.href, String(executed))
           }
-          if (ev.exchange && !ev.assetHydration) {
-            exchanges.push(ev.exchange)
-            const recordedId = req.onExchange?.(ev.exchange, raw)
+          if (exchange && !ev.assetHydration) {
+            exchanges.push(exchange)
+            const recordedId = req.onExchange?.(exchange, raw)
             if (typeof recordedId === 'string' && recordedId) {
               exchangeIds.push(recordedId)
               // The visit's `documentLoad` hops cite the sealed id of the exchange that served them.
-              bindRecordedExchangeId(ev.exchange, recordedId)
+              bindRecordedExchangeId(exchange, recordedId)
             }
           }
           if (allRequests.length < 150) allRequests.push(rec)
-          if ((!ev.exchange || !ev.assetHydration) && isXhrRecord(rec)) {
+          if ((!exchange || !ev.assetHydration) && isXhrRecord(rec)) {
             xhrRequests.push(rec)
             for (const notify of xhrWaiters) notify(rec)
           }

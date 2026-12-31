@@ -184,6 +184,7 @@ async function tapHop(
     pageOrigin: APP,
     persona: undefined,
     brokerScope: { runId: `run-${randomUUID()}` },
+    beforeWireSend: async () => undefined,
     quiesceOf: async () => ({ kind: 'hop_lease', hopCustody: 'isolated_prove', round }),
     requestGuard: UNGUARDED_REQUESTS,
     secrets: [],

@@ -14,7 +14,6 @@
  */
 import { requireCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -47,11 +46,11 @@ import {
   runScriptRoute,
   type LivePageGuards,
 } from './scoped-browser-live-locator.ts'
+import { openLiveRoundHops } from './scoped-browser-live-page-hops.ts'
 import { livePageStandard } from './scoped-browser-live-page-standard.ts'
 import type {
   LivePageRequest,
   LivePageSession,
-  LiveRoundPendingHop,
   ScopedLivePage,
   ScopedLiveResponse,
 } from './scoped-browser-live-page-types.ts'
@@ -80,11 +79,7 @@ import {
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
-import {
-  browserForwardedHeaders,
-  isStaticResourceType,
-  tappedBodyOf,
-} from './wire-tap-resource-types.ts'
+import { isStaticResourceType } from './wire-tap-resource-types.ts'
 import { admitVisitSecrets, pageResponseOf } from './wire-tap-page-response.ts'
 import { bindLabVendorSession, scanFirebaseBrowser } from './wire-tap-lab-vendor.ts'
 import type { LabVendorCustody } from './lab-vendor-relay.ts'
@@ -152,28 +147,6 @@ const LIVE_RESPONSE_ROUND_EXCHANGE = new WeakMap<ScopedLiveResponse, string>()
 /** The round exchange id of the request `response` answered; `null` when it has no round ledger row. */
 export function liveResponseRoundExchange(response: ScopedLiveResponse): string | null {
   return LIVE_RESPONSE_ROUND_EXCHANGE.get(response) ?? null
-}
-
-/**
- * The pre-send view of a hop (`null`: a body Chromium does not expose losslessly, which the WireTap refuses before the
- * broker). Headers are credential-less, except on a static resource: it is only read for what it may carry.
- */
-function pendingRoundHopOf(
-  request: PlaywrightRequest,
-  persona: string | null,
-  isStatic: boolean,
-): LiveRoundPendingHop | null {
-  const url = URL.parse(request.url())
-  if (url === null) return null
-  const method = request.method().toUpperCase()
-  const raw = asRawCallerHeaders(request.headers())
-  const body = tappedBodyOf(method, raw, request)
-  if (body.kind === 'unavailable') return null
-  const headers = browserForwardedHeaders(raw, {
-    assetHydration: false,
-    principal: isStatic ? 'credentialed' : 'credentialless',
-  })
-  return { url, persona, method, headers, body }
 }
 
 /** The last script-requested, scope-checked navigation: the WireTap's page origin and read-only primary href. */
@@ -355,8 +328,10 @@ export async function openIsolatedLivePage(
       ),
     url => navRequests.requestedOf(url),
   )
-  // A round-bound hop's send tick and clock, keyed by the hop's own admission object (one fresh object per hop).
-  const sends = new WeakMap<BrowserHopQuiesce, { readonly order: number; readonly atMs: number }>()
+  const roundHops = openLiveRoundHops({
+    ...{ round, persona: req.persona, inOpener },
+    intercepted: () => hopRequestStore.getStore(),
+  })
   // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
   const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
@@ -364,15 +339,6 @@ export async function openIsolatedLivePage(
     await witness.popupsInstrumented()
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
     hopOrigins.add(origin)
-    if (round !== null) {
-      // Hook 1: the round's pre-probe arms land strictly before this hop's send tick.
-      const request = hopRequestStore.getStore()
-      const isStatic = request !== undefined && isStaticResourceType(request.resourceType())
-      const pending = request && pendingRoundHopOf(request, req.persona, isStatic)
-      if (pending && isStatic) inOpener(() => round.onStaticHop(pending))
-      else if (pending) await inOpener(() => round.beforeSend(pending))
-      sends.set(admitted, { order: round.tick(), atMs: Date.now() })
-    }
     return admitted
   }
   const entry = openLiveEntryCustody(
@@ -524,6 +490,7 @@ export async function openIsolatedLivePage(
         validatedFetch: null,
         brokerScope: jarScope,
         quiesceOf,
+        beforeWireSend: roundHops.beforeWireSend,
         requestGuard: tapGuard,
         secrets,
         timeoutMs: resolveVisitTimeoutMs({}),
@@ -534,21 +501,13 @@ export async function openIsolatedLivePage(
         onDenied,
         onHopWait: (url, err) => navFailure.noteWait(url, err),
         onRecord: (record, event, raw) => {
-          const exchange = event.exchange
-          const isStatic = isStaticResourceType(record.resourceType)
-          const { headers, body, admission } = event.hop
-          const sent = admission === null ? undefined : sends.get(admission)
+          const { delivery } = event
           if (event.assetHydration) return
-          if (exchange === null) {
-            // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
-            if (round !== null && sent !== undefined && !isStatic) {
-              const { method, resourceType } = event.hop
-              const request = { url: event.url, method, headers, body, resourceType }
-              const hop = { ...request, persona: req.persona, sentAtMs: sent.atMs }
-              inOpener(() => round.onUnrecorded(hop))
-            }
-            return
-          }
+          if (delivery.kind !== 'answered')
+            return roundHops.noteUndelivered(event.url, event.hop, delivery)
+          const { exchange, redirect } = delivery
+          const isStatic = isStaticResourceType(record.resourceType)
+          const sentOrder = roundHops.sentOrderOf(event.hop)
           const chromium = hopRequestStore.getStore()
           withheld.assertAnswerable(chromium)
           // Known before Chromium requests them, and read from the bytes it executes.
@@ -557,8 +516,8 @@ export async function openIsolatedLivePage(
             subresources.observeDocument(event.url.href, String(pageResponseOf(exchange, raw).body))
           const exchangeRef = req.onExchange?.(exchange, raw) ?? null
           // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
-          if (round !== null && !isStatic && sent !== undefined) {
-            const { method, resourceType } = event.hop
+          if (round !== null && !isStatic && sentOrder !== null) {
+            const { method, resourceType, headers, body } = event.hop
             const request = { method, resourceType, headers, body }
             const from = chromium === undefined ? null : redirectSourceOf(chromium)
             const hop = {
@@ -567,7 +526,7 @@ export async function openIsolatedLivePage(
               exchange,
               wireView: pageHopWireView(raw, exchange, grant),
               exchangeRef,
-              sentOrder: sent.order,
+              sentOrder,
               doneOrder: round.tick(),
               redirectedFrom: from === null ? null : (committedHops.get(from) ?? null),
             }
@@ -578,7 +537,7 @@ export async function openIsolatedLivePage(
           const { status } = exchange
           const document = {
             ...{ url: event.url.href, status, exchangeRef, respondedAtMs: Date.now() },
-            redirect: event.redirect,
+            redirect,
           }
           if (chromium !== undefined && isPopupDocumentRequest(chromium))
             witness.notePopupDocument(document)

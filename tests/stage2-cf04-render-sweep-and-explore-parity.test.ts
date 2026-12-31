@@ -149,6 +149,7 @@ async function tapped(
     pageOrigin: origin,
     persona,
     brokerScope: { runId: RUN_ID },
+    beforeWireSend: async () => undefined,
     quiesceOf: HOP_LEASE_ONLY,
     requestGuard: opts.requestGuard,
     secrets: [],
