@@ -64,11 +64,16 @@ export interface FirestoreLab {
   readonly started: any
 }
 
+/** `beside`: the sign-in service whose tokens it takes; one of its own unless named. */
 export async function startFirestoreLab(
   t: TestContext,
-  { emulator, rules }: { emulator: { host: string; port: number }; rules: string },
+  {
+    emulator,
+    rules,
+    beside,
+  }: { emulator: { host: string; port: number }; rules: string; beside?: any },
 ): Promise<FirestoreLab> {
-  const rig = await startRig(t)
+  const rig = beside ?? (await startRig(t))
   const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-firestore-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const rulesFile = join(dir, 'app.rules')

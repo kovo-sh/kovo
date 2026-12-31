@@ -12,6 +12,7 @@ export {
   recordBrokerExchange,
   recordReportedFindingCoverage,
   type ExecActiveJob,
+  type ExecAdmittedJob,
   type ExecCapture,
   type ExecCoreServices,
   type ExecReviewInput,

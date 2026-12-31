@@ -358,6 +358,7 @@ const DURATION_UNIT_MS: Readonly<Record<string, number>> = {
   h: 3_600_000,
 }
 
+/** Go `time.ParseDuration` style: one or more `<decimal><unit>` segments, summed (`1m30s` is 90 000 ms). */
 function parseDurationMs(value: unknown, label: string): number {
   if (typeof value === 'number') {
     if (!Number.isFinite(value) || value <= 0) fail(label, 'must be positive')
@@ -365,14 +366,20 @@ function parseDurationMs(value: unknown, label: string): number {
   }
   if (typeof value !== 'string') fail(label, 'must be a duration string')
   const text = value.trim()
-  const numberLength = leadingDecimalLength(text)
-  const unit = text.slice(numberLength)
-  if (numberLength === 0 || !Object.hasOwn(DURATION_UNIT_MS, unit))
-    fail(label, 'must be a duration like "10s" or "500ms"')
-  const amount = Number(text.slice(0, numberLength))
-  const multiplier = DURATION_UNIT_MS[unit]!
-  const ms = Math.round(amount * multiplier)
-  if (!Number.isFinite(ms) || ms <= 0 || ms > 3_600_000) fail(label, 'is out of range')
+  let total = 0
+  let pos = 0
+  do {
+    const unitStart = pos + leadingDecimalLength(text.slice(pos))
+    let end = unitStart
+    while (end < text.length && isLetter(text[end]!)) end += 1
+    const unit = text.slice(unitStart, end)
+    if (unitStart === pos || !Object.hasOwn(DURATION_UNIT_MS, unit))
+      fail(label, 'must be a duration like "10s", "500ms" or "1m30s"')
+    total += Number(text.slice(pos, unitStart)) * DURATION_UNIT_MS[unit]!
+    pos = end
+  } while (pos < text.length)
+  const ms = Math.round(total)
+  if (!Number.isSafeInteger(ms) || ms <= 0) fail(label, 'is out of range')
   return ms
 }
 

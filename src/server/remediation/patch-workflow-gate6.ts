@@ -256,8 +256,17 @@ async function applyPatchToLab(trial: Gate6Trial): Promise<void> {
     )
   }
 
-  await lr.labRunner.rebuildWithPatch(lr.runId, authorOutput.diff, params.signal)
+  await lr.labRunner.rebuildWithPatch(
+    lr.runId,
+    authorOutput.diff,
+    retestSignal(trial, params.signal),
+  )
   ws.rebuildSucceeded = true
+}
+
+/** The retest job's own signal, joined with the caller's signal or the stage's time limit. */
+function retestSignal({ lr }: Gate6Trial, other: AbortSignal | undefined): AbortSignal {
+  return other ? AbortSignal.any([lr.signal, other]) : lr.signal
 }
 
 /** Resolve the safe read-only / idempotent benign baseline caller for this trial (`null` when none exists). */
@@ -284,7 +293,7 @@ async function probeBaseline(
     const res = await lr.broker.executeHttp(
       baseline.caller,
       lr.grant,
-      params.signal ?? AbortSignal.timeout(30_000),
+      retestSignal(trial, params.signal ?? AbortSignal.timeout(30_000)),
     )
     return {
       status: res.status,
@@ -419,7 +428,7 @@ async function runReplayGate6Trial(
     spec: lr.replaySpec,
     broker: lr.broker,
     grant: lr.grant,
-    signal: params.signal ?? AbortSignal.timeout(60_000),
+    signal: retestSignal(trial, params.signal ?? AbortSignal.timeout(60_000)),
     storage: lr.storage,
     runId: lr.runId,
     assignmentId: lr.assignmentId,

@@ -355,6 +355,7 @@ const reply = (over: Partial<DefenseAttorneyReply> = {}): DefenseAttorneyReply =
   restrictionBasis: 'same_entity_read_restricted',
   requirementBasis: 'executable_production_code',
   effectDataClass: 'metadata',
+  policyDisclaimerCitations: [],
   addressedDenials: [],
   acquittalGrant: { kind: 'unstated' },
   primaryEntity: { kind: 'unstated' },

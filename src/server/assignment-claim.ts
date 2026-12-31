@@ -127,30 +127,3 @@ export function reapOrphanedRunningAssignments(
 
   return { reapedIds, skippedLiveHandle, skippedParkedOrNonRunning }
 }
-
-/**
- * Purge all in-memory active jobs and claim handles belonging to `runId` during
- * `Execution.cleanupRunState(runId)` so a leaked entry never keeps `isRunTrackedActive`
- * true or triggers spurious `RunDeleteBusyError` (`R3-07`).
- */
-export function purgeActiveJobsForRun<
-  T extends { assignment: { runId: string }; controller: AbortController },
->(
-  active: Map<string, T>,
-  runId: string,
-  claimRegistry?: AssignmentClaimRegistry,
-): number {
-  let removed = 0
-  for (const [id, job] of [...active.entries()]) {
-    if (job.assignment.runId !== runId) continue
-    try {
-      job.controller.abort(new Error('run state cleaned up'))
-    } catch (abortErr) {
-      void abortErr
-    }
-    active.delete(id)
-    removed += 1
-  }
-  claimRegistry?.disposeRun(runId)
-  return removed
-}

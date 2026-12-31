@@ -31,7 +31,7 @@ import {
   SPAN_CLAIM_TOOLS,
   spanClaimPromptOf,
   spanClaimToolsOf,
-  type SpanClaimCheckInput,
+  type ConvictionClaims,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { livePhase2Signal } from './helpers/branded-seams.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -152,9 +152,7 @@ describe('1. a review closed for real', () => {
 })
 
 describe('2. what the check is asked', () => {
-  const inputOf = (
-    effectDataClass: SpanClaimCheckInput['effectDataClass'],
-  ): SpanClaimCheckInput => ({
+  const inputOf = (effectDataClass: ConvictionClaims['effectDataClass']): ConvictionClaims => ({
     review: { kind: 'sealed_effect', probe: BARE_PROBE },
     violationCase: 'v',
     steelmanDefense: 's',
@@ -166,7 +164,7 @@ describe('2. what the check is asked', () => {
     effectDataClass,
     citedSpans: [],
   })
-  const askedOf = (input: SpanClaimCheckInput) => spanClaimPromptOf(input, 'standard').user
+  const askedOf = (input: ConvictionClaims) => spanClaimPromptOf(input, 'standard').user
 
   test('only a sensitive claim adds the question and lets a consistent report add its quote', () => {
     assert.ok(askedOf(inputOf('sensitive')).includes(SENSITIVE_CLAIM_QUESTION))

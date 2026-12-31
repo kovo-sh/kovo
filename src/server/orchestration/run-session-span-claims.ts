@@ -9,6 +9,8 @@
  * the pass, or when the same read is asked twice: the check is then told to report, and a reply that does not is
  * `decode_failed`. A `consistent` filed beside a read did not see its result, so it is not taken.
  *
+ * An acquittal that claims a policy disclaimer is asked its own question the same way (`policy-disclaimer-check.ts`).
+ *
  * A reply no single report can be read from, or whose contradiction quotes neither the cited lines nor the probe
  * (`decode_failed`), settled nothing, so the same claims are asked again in a
  * fresh context, with `REPORT_FORMAT_REMINDER` after them, until `SWARM_EMPTY_RESPONSE_RETRIES` re-asks are spent. Every
@@ -41,6 +43,12 @@ import {
   isFactCheckRead,
   type FactCheckToolContext,
 } from '../verify/policy-corroboration/fact-check-tools.ts'
+import {
+  decodePolicyDisclaimerReport,
+  POLICY_DISCLAIMER_SYSTEM_PROMPT,
+  POLICY_DISCLAIMER_TOOLS,
+  policyDisclaimerPromptOf,
+} from '../verify/policy-corroboration/policy-disclaimer-check.ts'
 import {
   decodeSpanClaimReport,
   SPAN_CLAIM_SYSTEM_PROMPT,
@@ -79,6 +87,8 @@ export interface SpanClaimMessages {
   readonly tools: SpanClaimTools
   /** The evidence texts a reported contradiction must quote (`quotableTextsOf`): read by the host, never sent. */
   readonly quotable: () => readonly string[]
+  /** How one report's raw arguments are read against the evidence texts it may quote. */
+  readonly decode: typeof decodeSpanClaimReport
 }
 
 /** States the claims of `input`, with as much of each recorded body as `projection` shows. */
@@ -87,17 +97,38 @@ export type SpanClaimMessagesOf<Input> = (
   projection: ProbeProjection,
 ) => SpanClaimMessages
 
-/** The check's messages over the attorney's argued facts. */
+/** The check's messages over the attorney's argued facts, or over the policy text its acquittal rests on. */
 export const judgedSpanClaimMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (
   input,
   projection,
 ) => {
-  const { user, probeJson } = spanClaimPromptOf(input, projection)
-  return {
-    system: SPAN_CLAIM_SYSTEM_PROMPT,
-    user,
-    tools: spanClaimToolsOf(input.effectDataClass),
-    quotable: () => quotableTextsOf(input.citedSpans, probeJson),
+  switch (input.kind) {
+    case 'conviction': {
+      const { user, probeJson } = spanClaimPromptOf(input, projection)
+      return {
+        system: SPAN_CLAIM_SYSTEM_PROMPT,
+        user,
+        tools: spanClaimToolsOf(input.effectDataClass),
+        quotable: () => quotableTextsOf(input.citedSpans, probeJson),
+        decode: decodeSpanClaimReport,
+      }
+    }
+    case 'policy_disclaimer_acquittal': {
+      const { citedSpans, policySpans } = input
+      const { user, probeJson } = policyDisclaimerPromptOf(input, projection)
+      return {
+        system: POLICY_DISCLAIMER_SYSTEM_PROMPT,
+        user,
+        tools: POLICY_DISCLAIMER_TOOLS,
+        quotable: () => [
+          ...policySpans.map(s => s.text),
+          ...quotableTextsOf(citedSpans, probeJson),
+        ],
+        decode: (raw, quotable) => decodePolicyDisclaimerReport(raw, quotable, policySpans),
+      }
+    }
+    default:
+      return assertNever(input, 'SpanClaimCheckInput')
   }
 }
 
@@ -155,8 +186,9 @@ function findingOf(
   reports: FiledReports,
   finishReason: string | null,
   quotable: () => readonly string[],
+  decode: SpanClaimMessages['decode'],
 ): SpanClaimFinding {
-  const findings = reports.map(r => decodeSpanClaimReport(r.function.arguments, quotable))
+  const findings = reports.map(r => decode(r.function.arguments, quotable))
   const [only] = findings
   if (only !== undefined && findings.length === 1) return only
   return (
@@ -301,7 +333,7 @@ export function liveSpanClaimCheckOf<Input>(
           }),
       )
       const reports = res.toolCalls.filter(c => c.function.name === SPAN_CLAIM_TOOL_NAME)
-      const finding = findingOf(reports, res.finishReason, quotable)
+      const finding = findingOf(reports, res.finishReason, quotable, opening.decode)
       if (res.finishReason === 'length') return cutReplyOf(finding)
       const isReading = res.toolCalls.some(c => isFactCheckRead(c.function.name))
       if (!isReading || withholds(finding)) return finding

@@ -72,7 +72,10 @@ function enumFreeToolOf(tool: SubmitVerdictToolSchema): SubmitVerdictToolSchema 
 }
 
 const enumFreeSpanMessagesOf: SpanClaimMessagesOf<SpanClaimCheckInput> = (input, projection) => {
-  const { system, user, ...rest } = judgedSpanClaimMessagesOf(input, projection)
+  const messages = judgedSpanClaimMessagesOf(input, projection)
+  // Policy text is judged without the basis enum, so there is nothing to take out.
+  if (input.kind !== 'conviction') return messages
+  const { system, user, ...rest } = messages
   let s = swap(system, 'five closed facts', 'four closed facts')
   s = swap(s, `, ${BASIS} (what the restriction relied on restricts) and`, ' and')
   s = cut(s, ` when ${BASIS} is same_entity_read_restricted`, ' when requirementBasis is')

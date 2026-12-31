@@ -58,6 +58,7 @@ import {
 import { percentOf, withAmount } from './terminal-progress.mjs'
 import { recordStartedStack, startedStackUnchanged, stackFingerprint } from './stack-fingerprint.mjs'
 import { errorFixes, serverOutdated } from './server-pin.mjs'
+import { repairState } from './state-repair.mjs'
 import { assertNever, createContext, isQuestion } from './util.mjs'
 
 export { JOB_WAIT_MS } from './background-job.mjs'
@@ -529,6 +530,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       const runtime = await deps.runtime({ ...ctx, onRuntimeNotice }, false).ensureRunning()
       if (runtime.kind !== 'ready') return { kind: 'runtime_issue', result: runtime }
       const local = { ...ctx, stackRuntime: runtime }
+      const repaired = await repairState(local, home)
       // Before anything else of Kovo starts, also when Docker was on.
       await holdAndTell(local, () => deps.labEngine(local, home), home)
       const where = { engine: runtime.engine, host: runtime.dockerHost }
@@ -563,7 +565,7 @@ async function executeTask(ctx, home, task, deps, onProgress, onSource) {
       writeSession(home, { url: config.url, origin: config.origin, token })
       // Read again: the first start may have given the stack its name.
       recordStartedStack(home, { fingerprint: stackFingerprint(local, home), ...where })
-      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), closedNote, note]) ?? null }
+      return { kind: 'ready', origin: config.origin, note: joinNotices([restartNotice(runtime), repaired, closedNote, note]) ?? null }
     }
     default:
       return assertNever(task, 'job task')

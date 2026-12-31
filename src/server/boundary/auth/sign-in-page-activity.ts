@@ -11,6 +11,7 @@ import { headerCI } from '../../core/http/header-read.ts'
 import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { PlaywrightCdpSession } from '../browser/launch.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import type { AskedTarget, FirestoreListening } from '../egress/lab-firestore-listening.ts'
 import {
   carriesTypedSecret,
   readSignInRequest,
@@ -142,8 +143,33 @@ async function mayCarryPassword(
   return carriesTypedSecret(asked, account)
 }
 
+/** `startsWhen`: whether a silence counts yet. `endsWhen`: whether nobody needs one any longer. */
+interface SilenceRule {
+  readonly startsWhen: () => boolean
+  readonly endsWhen: () => boolean
+}
+const ANY_SILENCE: SilenceRule = { startsWhen: () => true, endsWhen: () => false }
+
+/** Who tells that something changed: the page, or only the requests in which it waits for news of Firestore. */
+type Changed = 'page' | 'waits'
+
 export class SignInPageActivity {
   readonly #timers: SignInTimers
+  readonly #listening: FirestoreListening
+  /**
+   * The requests in which a page waits for news of the lab's Firestore, by request and by loader id. A page that listens always has
+   * one open, and neither its start nor its end says that the page does something. Such a request is under way like any other only
+   * while the page still waits for the first answer to what it asked there ({@link FirestoreListening.awaitedBy}).
+   */
+  readonly #waits = new Map<
+    RoutedSignInRequest | string,
+    { readonly method: string; readonly url: string }
+  >()
+  /**
+   * What the page had asked there before the step started, which as with any other request is not the step's own, and what the step
+   * has waited for in vain for all its time: nobody waits for that twice.
+   */
+  readonly #askedBefore = new WeakSet<AskedTarget>()
   readonly #inFlight = new Set<RoutedSignInRequest>()
   /**
    * By loader id, what the page's own session told and Playwright did not yet: it waits until the browser's network process
@@ -165,17 +191,22 @@ export class SignInPageActivity {
   #wrote = false
   /** The password typed last, and of each request since then whether it may have carried it; null before that. */
   #password: { readonly of: TypedAccount; readonly carried: Promise<boolean>[] } | null = null
+  /** Resolves once the page waits for news. */
+  readonly #listens = Promise.withResolvers<void>()
   /** Everyone who waits for the page to fall silent: a wait that is given up must not end another one. */
-  readonly #waiting = new Set<() => void>()
+  readonly #waiting = new Set<(by: Changed) => void>()
 
-  constructor(timers: SignInTimers) {
+  /** `listening`: what the pages of this very browser listen to. */
+  constructor(timers: SignInTimers, listening: FirestoreListening) {
     this.#timers = timers
+    this.#listening = listening
   }
 
   attach(context: AuthBrowserContext): void {
     context.on?.('request', request => this.#started(request))
     for (const event of ['requestfinished', 'requestfailed'] as const)
       context.on?.(event, request => {
+        if (this.#isWait(request.method?.() ?? '', request.url())) return this.#waitEnded(request)
         this.#inFlight.delete(request)
         this.#awaited.delete(request)
         if (event === 'requestfailed' && this.#loading === request) this.#loading = null
@@ -186,8 +217,25 @@ export class SignInPageActivity {
     })
   }
 
-  #changed(): void {
-    for (const wake of this.#waiting) wake()
+  #changed(by: Changed = 'page'): void {
+    for (const wake of this.#waiting) wake(by)
+  }
+
+  #isWait(method: string, url: string): boolean {
+    return this.#listening.awaitedBy(method, url) !== null
+  }
+
+  #waitEnded(request: RoutedSignInRequest | string): void {
+    if (this.#waits.delete(request)) this.#changed('waits')
+  }
+
+  /** Whether one of the open waits is to bring the first answer to something the page asked for, in this step or before it. */
+  #awaitsAnswer(asked: 'in_step' | 'before'): boolean {
+    return [...this.#waits.values()].some(({ method, url }) =>
+      this.#listening
+        .awaitedBy(method, url)
+        ?.some(target => this.#askedBefore.has(target) === (asked === 'before')),
+    )
   }
 
   /** Whether `request` is the page's navigation, or a later hop of it. */
@@ -213,6 +261,10 @@ export class SignInPageActivity {
     session.on('Network.requestWillBeSent', ({ requestId, request, type }) => {
       if (!isReplaySafeReadMethod(request.method)) this.#noteWrite()
       if (type === 'EventSource') return
+      if (this.#isWait(request.method, request.url)) {
+        this.#waits.set(requestId, request)
+        return this.#changed('waits')
+      }
       const key = requestKey(request.method, request.url)
       // Either of the two sessions may be the first to tell.
       if ([...this.#inFlight].some(told => keyOf(told) === key)) return
@@ -222,6 +274,7 @@ export class SignInPageActivity {
     const ended = ({ requestId }: { requestId: string }): void => {
       const told = [this.#announced.delete(requestId), this.#awaited.delete(requestId)]
       if (told.includes(true)) this.#changed()
+      this.#waitEnded(requestId)
     }
     session.on('Network.loadingFinished', ended)
     session.on('Network.loadingFailed', ended)
@@ -234,7 +287,8 @@ export class SignInPageActivity {
     for (const request of this.#inFlight)
       if (mayRun(request.resourceType?.())) this.#awaited.add(request)
     for (const [id, told] of this.#announced) if (told.mayRun) this.#awaited.add(id)
-    this.#awaitedAny = this.#awaited.size > 0
+    this.#leaveAwaited()
+    this.#awaitedAny = this.#awaited.size > 0 || this.#awaitsAnswer('before')
     this.#inFlight.clear()
     this.#announced.clear()
     this.#loading = null
@@ -242,6 +296,10 @@ export class SignInPageActivity {
     this.#submitted = false
     this.#sent = false
     this.#wrote = false
+  }
+
+  #leaveAwaited(): void {
+    for (const target of this.#listening.awaited()) this.#askedBefore.add(target)
   }
 
   #noteWrite(): void {
@@ -302,6 +360,12 @@ export class SignInPageActivity {
   }
 
   #started(request: RoutedSignInRequest): void {
+    const [method, url] = [request.method?.() ?? '', request.url()]
+    if (this.#isWait(method, url)) {
+      this.#waits.set(request, { method, url })
+      this.#listens.resolve()
+      return this.#changed('waits')
+    }
     this.#sent = true
     if (this.#password !== null)
       this.#password.carried.push(
@@ -320,6 +384,7 @@ export class SignInPageActivity {
       this.#inFlight.clear()
       this.#announced.clear()
       this.#awaited.clear()
+      this.#waits.clear()
       this.#submitted = true
       this.#loading = request
     }
@@ -339,10 +404,31 @@ export class SignInPageActivity {
     timeoutMs: number,
     silenceMs: number = SIGN_IN_STEP_BUDGET.quietSettleMs,
   ): Promise<void> {
-    await this.#silence(over, timeoutMs, silenceMs, {
-      startsWhen: () => true,
-      endsWhen: () => false,
-    })
+    if ((await this.#silence(over, timeoutMs, silenceMs, ANY_SILENCE)) === 'time_is_up')
+      this.#leaveAwaited()
+  }
+
+  /**
+   * Resolves when the network of the page is idle as Playwright counts it, or at `timeoutMs`. Playwright counts the request in which
+   * a page waits for news too, so for a page that listens it never is: that one has fallen silent instead ({@link quiet}).
+   */
+  async networkIdle(over: AbortSignal, timeoutMs: number): Promise<void> {
+    const done = new AbortController()
+    const idle = this.#page
+      ?.waitForLoadState?.('networkidle', { timeout: timeoutMs })
+      .catch((error: unknown) => {
+        if (!done.signal.aborted) reportCustodyFailure('page_settle')(error)
+      })
+    const silent = this.#listens.promise.then(() =>
+      this.#silence(
+        AbortSignal.any([over, done.signal]),
+        timeoutMs,
+        SIGN_IN_STEP_BUDGET.quietSettleMs,
+        ANY_SILENCE,
+      ),
+    )
+    await Promise.race([idle, silent])
+    done.abort()
   }
 
   /**
@@ -352,7 +438,8 @@ export class SignInPageActivity {
    */
   async caughtUp(over: AbortSignal, timeoutMs: number): Promise<void> {
     await this.#silence(over, timeoutMs, SIGN_IN_STEP_BUDGET.formSettleMs, {
-      startsWhen: () => this.#awaitedAny && this.#awaited.size === 0,
+      startsWhen: () =>
+        this.#awaitedAny && this.#awaited.size === 0 && !this.#awaitsAnswer('before'),
       endsWhen: () => this.sentStep(),
     })
   }
@@ -361,13 +448,13 @@ export class SignInPageActivity {
     over: AbortSignal,
     timeoutMs: number,
     silenceMs: number,
-    { startsWhen, endsWhen }: { startsWhen: () => boolean; endsWhen: () => boolean },
-  ): Promise<void> {
-    if (over.aborted) return
-    const done = Promise.withResolvers<void>()
-    const stop = (): void => done.resolve()
+    { startsWhen, endsWhen }: SilenceRule,
+  ): Promise<'ended' | 'time_is_up'> {
+    if (over.aborted) return 'ended'
+    const done = Promise.withResolvers<'ended' | 'time_is_up'>()
+    const stop = (): void => done.resolve('ended')
     over.addEventListener('abort', stop, { once: true })
-    const deadline = this.#timers.schedule(timeoutMs, stop, 'ref')
+    const deadline = this.#timers.schedule(timeoutMs, () => done.resolve('time_is_up'), 'ref')
     let still: HostTimer | undefined
     /** Counts what changed, so that a silence is over when something came while the page was asked. */
     let changes = 0
@@ -376,18 +463,23 @@ export class SignInPageActivity {
       if (this.#session !== null) await pageTurn(this.#session)
       if (changes === before) stop()
     }
-    const wake = (): void => {
+    let isSilent = false
+    const wake = (by: Changed): void => {
+      const nothingSent = this.#inFlight.size === 0 && this.#announced.size === 0
+      const loaded = this.#loading === null
+      const silent = nothingSent && loaded && !this.#awaitsAnswer('in_step') && startsWhen()
+      // One wait that follows another breaks no silence.
+      if (by === 'waits' && silent === isSilent) return
+      isSilent = silent
       changes++
       still?.dispose()
       if (endsWhen()) return stop()
-      const silent = this.#inFlight.size === 0 && this.#announced.size === 0
-      if (silent && this.#loading === null && startsWhen())
-        still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
+      if (silent) still = this.#timers.schedule(silenceMs, () => void askPage(), 'ref')
     }
     this.#waiting.add(wake)
-    wake()
+    wake('page')
     try {
-      await done.promise
+      return await done.promise
     } finally {
       over.removeEventListener('abort', stop)
       this.#waiting.delete(wake)

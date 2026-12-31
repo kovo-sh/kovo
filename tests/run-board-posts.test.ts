@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { newRun, runCommand } from '../src/domain.ts'
 import { StateChangeApprovalLedger } from '../src/server/boundary/transport/approval-judge.ts'
-import type { ExecActiveJob } from '../src/server/orchestration/exec-exchange.ts'
+import { ActiveJobs } from '../src/server/orchestration/active-jobs.ts'
 import { RunBoardPoster } from '../src/server/orchestration/run-board-posts.ts'
 import {
   RunTier3ApprovalCoordinator,
@@ -148,10 +148,12 @@ async function settleApproval(
     { sourceOrigins: [ORIGIN] },
   )
   const controller = new AbortController()
-  const job = { assignment, controller } as unknown as ExecActiveJob
+  using scope = new DisposableStack()
+  const active = new ActiveJobs()
+  const job = active.admit(scope, { assignment }, [ORIGIN], { controller, holdsWorkerSlot: true })
   const host = {
     storage: store,
-    active: new Map([[assignment.id, job]]),
+    active,
     pendingTier3ApprovalKeys: new Set<string>(),
     stateChangeApprovals: new StateChangeApprovalLedger(),
     burstApprovalInstances: new Map(),

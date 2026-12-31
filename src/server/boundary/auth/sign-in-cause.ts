@@ -81,6 +81,8 @@ export interface SignInFacts {
   readonly whereabouts: SignInWhereabouts
   /** The origin of the lab's sign-in provider that another control leads to; null also when nobody looked. */
   readonly otherWayIn: string | null
+  /** The lab origin whose page asked for `crypto.subtle`, which its address does not give; else null. */
+  readonly subtleAskedAt: string | null
 }
 
 const listable = ({ resourceType, refusedBy, url }: SignInBlockedRequest): string[] => {
@@ -261,4 +263,55 @@ export function signInCause(facts: SignInFacts): SignInCause {
     return { kind: facts.passwordAskedAlone ? 'password_asked_again' : 'credentials_refused' }
   }
   return missingAtStep(facts)
+}
+
+/**
+ * The lab origin whose page asked for `crypto.subtle` in vain, when that may be why the sign-in for `cause` got nowhere; else
+ * null. A page may also ask and do without, so it counts only where the page itself did not go on and nothing seen says why:
+ * no error answer, no script it lacks, no refusal, no window over the form.
+ */
+export function subtleMissedAt(cause: SignInCause, facts: SignInFacts): string | null {
+  const { subtleAskedAt, errorResponses, opening, stop } = facts
+  if (errorResponses.length > 0 || (pageLoadOf(opening).httpStatus ?? 0) >= 400) return null
+  switch (cause.kind) {
+    case 'no_form':
+    case 'no_provider_control':
+    case 'no_secret_step':
+    case 'mail_not_requested':
+    case 'button_off':
+    case 'form_not_sent':
+      return cause.scriptHosts.length === 0 ? subtleAskedAt : null
+    case 'secret_not_judged':
+      return cause.answer.kind === 'nothing_sent' ? subtleAskedAt : null
+    case 'app_did_not_finish':
+      return cause.answer === null && cause.missingHosts.length === 0 ? subtleAskedAt : null
+    // The browser's own error and a window over the form are reasons of their own.
+    case 'unexplained':
+      return stop.kind === 'told' ? subtleAskedAt : null
+    case 'app_not_running':
+    case 'page_unanswered':
+    case 'network_changed':
+    case 'page_unreadable':
+    case 'address_refused':
+    case 'rate_limited':
+    case 'origin_not_allowed':
+    case 'redirect_not_allowed':
+    case 'write_refused':
+    case 'refused_by_kovo':
+    case 'code_step':
+    case 'headers_unproven':
+    case 'request_unanswered':
+    case 'no_session_after_provider':
+    case 'no_way_back_from_provider':
+    case 'no_account_at_provider':
+    case 'other_way_in':
+    case 'sdk_outdated':
+    case 'error_answer':
+    case 'credentials_refused':
+    case 'password_asked_again':
+    case 'mail_not_used':
+      return null
+    default:
+      return assertNever(cause)
+  }
 }

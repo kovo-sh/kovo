@@ -154,10 +154,14 @@ export function droppedSecureCookieOrigins(exchanges: readonly CapturedExchange[
   return [...origins]
 }
 
+/** What gives a lab app the address a browser takes for a secure one. */
+export const SET_SECURE_ADDRESS =
+  'set `"secureAddress": true` in .kovo/lab.json and boot the lab again'
+
 /**
  * Why `attempt` (e.g. `Browser login on <url>`) kept no session: its dropped `Secure` cookies, or `null` when none was
  * dropped. A lab origin only drops a
- * `__Secure-` / `__Host-` cookie (those require HTTPS); any other origin is outside the plaintext lab grant.
+ * `__Secure-` / `__Host-` cookie (those require a secure address); any other origin is outside the plaintext lab grant.
  */
 export function droppedSecureCookieReason(
   attempt: string,
@@ -167,8 +171,8 @@ export function droppedSecureCookieReason(
   const origins = droppedSecureCookieOrigins(exchanges)
   if (!origins.length) return null
   const remedy = origins.every(isLabOrigin)
-    ? 'A __Secure- or __Host- cookie requires HTTPS even in a local lab: serve the lab app over HTTPS or let it use ' +
-      'unprefixed cookie names over plain HTTP.'
+    ? 'A __Secure- or __Host- cookie requires a secure address even in a local lab: ' +
+      `${SET_SECURE_ADDRESS}, or let the app use cookie names without that prefix.`
     : 'Serve the app over HTTPS, or use a local-lab project with a lab origin (localhost, a private IP, or a lab ' +
       "service name such as http://app:3000), where Kovo keeps the lab app's Secure cookies."
   return (

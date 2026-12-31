@@ -1,8 +1,10 @@
-// Neon Auth for a Kovo lab: Better Auth, which is what Neon runs, with Neon's settings (`auth.mjs`), on the lab's own Postgres. An
-// app with `@neon/auth` runs against it without an account at Neon.
-// Start: `KOVO_NEON_AUTH_SECRET=... node server.mjs <settings.json>` (`settings.mjs`). It listens once the tables and the accounts of
-// the settings are there, so an answer of `/health` says that the lab can use it. The log has one line for each answer, by the
-// number that is also in its `x-neon-ret-request-id`: method, path and status, never a query, a key, a password, a cookie or a code.
+// Neon for a Kovo lab, on the lab's own Postgres, so that an app runs without an account at Neon:
+//   Neon Auth   for an app with `@neon/auth`: Better Auth, which is what Neon runs, with Neon's settings (`auth.mjs`). Only with an
+//               `origin` in the settings, and only then does it need its key in `KOVO_NEON_AUTH_SECRET`
+//   the driver  for an app with `@neondatabase/serverless`: queries over HTTPS (`sql-over-http.mjs`) and a WebSocket (`socket.mjs`)
+// Start: `node server.mjs <settings.json>` (`settings.mjs`). It listens once the database takes its login and the tables and the
+// accounts of the settings are there, so an answer of `/health` says that the lab can use it. The log has one line for each answer, by
+// the number that is also in its `x-neon-ret-request-id`: method, path and status, never a query, a key, a password, a cookie or a code.
 import { readFileSync } from 'node:fs'
 import https from 'node:https'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -12,7 +14,9 @@ import pg from 'pg'
 import { deliver } from '../emulate-compat/resend/smtp.mjs'
 import { makeAccounts } from './accounts.mjs'
 import { BASE_PATH, createLabAuth } from './auth.mjs'
-import { readSettings } from './settings.mjs'
+import { DATABASE_HOST, readSettings, SQL_HOST } from './settings.mjs'
+import { databaseSockets } from './socket.mjs'
+import { answerSql } from './sql-over-http.mjs'
 
 const SECRET_VARIABLE = 'KOVO_NEON_AUTH_SECRET'
 /** D production-checklist: the address Neon's own mails come from. */
@@ -47,6 +51,9 @@ function mailWith({ email, otp, type }) {
 /** The path as the log has it. What follows `/reset-password/` in a link of Better Auth is a token. @param {string} url */
 const pathOf = url => url.split('?')[0].replace(/(\/reset-password\/).+/, '$1...')
 
+/** The name the request asks, without a port. @param {import('node:http').IncomingMessage} req */
+const hostOf = req => String(req.headers.host).split(':')[0].toLowerCase()
+
 /** What a Postgres says that is not ready yet, though its health check may have passed: nobody listens, or it is starting up. */
 const NOT_YET = ['ECONNREFUSED', '57P03']
 
@@ -63,16 +70,8 @@ async function waitForDatabase(pool, { host, port }) {
   }
 }
 
-async function start() {
-  if (process.argv.length !== 3) throw new Error('usage: node server.mjs <settings.json>')
-  const secret = process.env[SECRET_VARIABLE]
-  if (!secret) throw new Error(`${SECRET_VARIABLE} is not set`)
-  const settings = readSettings(process.argv[2])
-
-  const pool = new pg.Pool(settings.database)
-  // Without a listener a connection that breaks while nobody uses it would end the process.
-  pool.on('error', error => log(`lost a database connection: ${kindOf(error)}`))
-  await waitForDatabase(pool, settings.database)
+/** @param {import('./settings.mjs').AuthSettings} settings @param {string} secret @param {pg.Pool} pool */
+async function startAuth(settings, secret, pool) {
   const auth = createLabAuth({
     settings,
     secret,
@@ -84,8 +83,23 @@ async function start() {
   const { runMigrations } = await getMigrations(auth.options)
   await runMigrations()
   await makeAccounts(auth, settings)
+  return toNodeHandler(auth)
+}
 
-  const answerOfAuth = toNodeHandler(auth)
+async function start() {
+  if (process.argv.length !== 3) throw new Error('usage: node server.mjs <settings.json>')
+  const settings = readSettings(process.argv[2])
+  const secret = process.env[SECRET_VARIABLE] ?? ''
+  if (settings.origin !== null && secret === '') throw new Error(`${SECRET_VARIABLE} is not set`)
+
+  const { database } = settings
+  const pool = new pg.Pool(database)
+  // Without a listener a connection that breaks while nobody uses it would end the process.
+  pool.on('error', error => log(`lost a database connection: ${kindOf(error)}`))
+  await waitForDatabase(pool, database)
+  const answerOfAuth = settings.origin === null ? null : await startAuth(settings, secret, pool)
+  const sockets = databaseSockets(database, log)
+
   let count = 0
   const { host, port, certFile, keyFile } = settings.listen
   const server = https.createServer({ cert: readFileSync(certFile), key: readFileSync(keyFile) }, (req, res) => {
@@ -97,19 +111,32 @@ async function start() {
       log(`request=${id} method=${req.method} path=${JSON.stringify(path)} status=${status}`)
     })
     if (path === '/health') return void res.setHeader('content-type', 'application/json').end('{"status":"ok"}')
-    if (!path.startsWith(`${BASE_PATH}/`)) return void res.writeHead(404).end('Not Found')
-    answerOfAuth(req, res).catch(error => {
+    const isQuery = hostOf(req) === SQL_HOST && req.method === 'POST' && path === '/sql'
+    if (!isQuery && (answerOfAuth === null || !path.startsWith(`${BASE_PATH}/`))) return void res.writeHead(404).end('Not Found')
+    const answered = isQuery ? answerSql(req, res, { database, log }) : answerOfAuth(req, res)
+    answered.catch(error => {
       log(`failed: ${kindOf(error)}`)
       if (res.headersSent) res.destroy()
       else res.writeHead(500).end()
     })
   })
+  server.on('upgrade', (req, connection, head) => {
+    const path = pathOf(String(req.url))
+    const isDatabase = hostOf(req) === DATABASE_HOST && path === '/v2'
+    log(`request=kovo-lab-${++count} method=${req.method} path=${JSON.stringify(path)} status=${isDatabase ? 101 : 404}`)
+    // Without a listener a connection that breaks here would end the process.
+    connection.on('error', () => {})
+    if (isDatabase) sockets.take(req, connection, head)
+    else connection.end('HTTP/1.1 404 Not Found\r\nconnection: close\r\ncontent-length: 0\r\n\r\n')
+  })
   server.once('error', stop)
-  server.listen(port, host, () => log(`ready at ${settings.origin}${BASE_PATH}`))
+  const address = settings.origin === null ? `https://${SQL_HOST}/sql` : `${settings.origin}${BASE_PATH}`
+  server.listen(port, host, () => log(`ready at ${address}`))
   for (const signal of ['SIGINT', 'SIGTERM'])
     process.once(signal, () => {
       server.close(() => void pool.end())
       server.closeAllConnections()
+      sockets.stop()
     })
 }
 

@@ -4,7 +4,8 @@
  * Extracted from `StoreSession` (ledger `split` of `src/server/store-session.ts`). It owns:
  *  - inserting `events` rows (single lifecycle/audit events and broker-exchange batches);
  *  - publishing each inserted row as a typed `RunEventDto` (`v: 1`, `toRunEventDtoV1`) to `run:<id>`
- *    subscribers, plus the global `wake` signal;
+ *    subscribers, plus the global `wake` signal (except for the scheduler's own `run.wake_step_failed`
+ *    reports: waking on those would retry a persistent fault on the microtask queue forever);
  *  - message-thread notifications (`id: 0`, `kind: 'message'`, not persisted as an event row).
  *
  * Timing contract: every notification is queued with `DbContext.afterCommit`, so subscribers fire
@@ -16,7 +17,7 @@
 import type { EventEmitter } from 'node:events'
 import { sql } from 'drizzle-orm'
 import type { drizzle } from 'drizzle-orm/node-sqlite'
-import { toRunEventDtoV1, type RunEventDto } from '../../shared/run-events.ts'
+import { toRunEventDtoV1, WAKE_STEP_FAILED_EVENT_KIND, type RunEventDto } from '../../shared/run-events.ts'
 import { redact, redactJsonValue } from '../redact.ts'
 import { withBusyRetry, type DbContext } from './db-context.ts'
 import * as tables from './schema.ts'
@@ -115,7 +116,7 @@ export class RunEventSink {
       for (const row of rows) {
         if (row.runId) this.emitter.emit('run:' + row.runId, toRunEventDtoV1(row, row.runId))
       }
-      this.emitter.emit('wake')
+      if (rows.some(row => row.kind !== WAKE_STEP_FAILED_EVENT_KIND)) this.emitter.emit('wake')
     })
   }
 

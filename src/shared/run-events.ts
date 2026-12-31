@@ -50,6 +50,9 @@ export interface RunEventDtoV1 extends RunEventV1 {
 /** Discriminated union of every supported run-event DTO revision. */
 export type RunEventDto = RunEventDtoV1
 
+/** The scheduler's own report of a failed wake step: persisted and streamed, but never a reason to wake again. */
+export const WAKE_STEP_FAILED_EVENT_KIND = 'run.wake_step_failed'
+
 /** Parsed SSE frame variants emitted by the run-event stream. */
 export type RunEventStreamFrame =
   | { type: 'retry'; retryMs: 700 }

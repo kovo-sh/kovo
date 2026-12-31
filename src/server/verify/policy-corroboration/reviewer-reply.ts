@@ -7,7 +7,7 @@
 import type { EffectDataClass } from '../../../shared/cvss-v31.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { entityGapOf, entityGapText, type PrimaryEntity } from './primary-entity.ts'
-import type { CitedSpan, SpanVerification } from './span-attestor.ts'
+import type { CitedSpan, SpanCitation, SpanVerification } from './span-attestor.ts'
 import type { SpanClaimFinding } from './span-claim-check.ts'
 import {
   nonConvictingKeyOf,
@@ -70,6 +70,11 @@ export interface DefenseAttorneyReply extends SourceReviewFacts {
   /** The concrete wire or source fact an `INSUFFICIENT_EVIDENCE` reviewer says it lacks (`null`: it named none). */
   readonly missingFact: string | null
   readonly citations: readonly RoledCitation[]
+  /**
+   * Committed document lines an acquittal says excuse this access (`[]`: it claims none). Never evidence of a restriction,
+   * and none of `citations`, which stay executable code alone.
+   */
+  readonly policyDisclaimerCitations: readonly SpanCitation[]
 }
 
 export type MalformedReplyReason =
@@ -85,6 +90,7 @@ export type MalformedReplyReason =
   | 'missing_fact_not_string'
   | 'citations_not_array'
   | 'citation_malformed'
+  | 'policy_disclaimer_citations_malformed'
 
 export type ParsedDefenseAttorneyReply =
   | { readonly kind: 'parsed'; readonly reply: DefenseAttorneyReply }
@@ -111,7 +117,7 @@ export type AttorneyOutcome =
 export type AdjudicatedOutcome =
   | Exclude<AttorneyOutcome, { kind: 'replied' }>
   | (Extract<AttorneyOutcome, { kind: 'replied' }> & {
-      /** `consistent` is the only finding that keeps a conviction. */
+      /** `consistent` is the only finding that keeps a conviction, or an acquittal that claims a policy disclaimer. */
       readonly spanClaim: SpanClaimFinding
     })
 
@@ -126,6 +132,8 @@ export type ReplyGapReason =
   | 'acquittal_grant_unstated'
   /** An acquittal whose cited check decides another kind of question than the violation case claims. */
   | 'acquittal_grant_off_claim'
+  /** An acquittal that claimed the repository's own policy text excuses the access, which the host could not verify. */
+  | 'acquittal_policy_disclaimer_unverified'
   | 'label_insufficient_evidence'
   | 'empty_steelman'
   | 'no_citation'
@@ -324,13 +332,38 @@ export function convictionBeforeSpanClaimOf(input: ConvictionInput): ConvictionS
     : { kind: 'convicted', spans: [first, ...rest] }
 }
 
+/**
+ * An acquittal that owes nothing else. One that claims a policy disclaimer stands only on the check's report that quotes the
+ * boundary the text disclaims: untrusted repository text never acquits on the reviewer's word.
+ */
+function settleAcquittal(
+  open: Extract<ConvictionSettlement, { kind: 'gap' }>,
+  { policyDisclaimerCitations }: Pick<DefenseAttorneyReply, 'policyDisclaimerCitations'>,
+  spanClaim: SpanClaimFinding,
+): ConvictionSettlement {
+  if (policyDisclaimerCitations.length === 0) return open
+  if (spanClaim.kind === 'consistent' && spanClaim.disclaimedBoundaryQuote !== undefined) {
+    const at = policyDisclaimerCitations.map(c => `${c.path}:${c.startLine}-${c.endLine}`)
+    const quote = JSON.stringify(spanClaim.disclaimedBoundaryQuote)
+    return { ...open, detail: `${open.detail}: ${at.join(', ')} disclaims ${quote}` }
+  }
+  return {
+    kind: 'gap',
+    reason: 'acquittal_policy_disclaimer_unverified',
+    detail: spanClaim.kind === 'consistent' ? 'the check quoted no boundary' : spanClaim.detail,
+  }
+}
+
 /** The ONE conviction gate (pure) the Tier 2 mint settles behind: `convicted` only on every condition above it. */
 export function settleAdjudicatedConviction(
   input: ConvictionInput & { readonly spanClaim: SpanClaimFinding },
 ): ConvictionSettlement {
   const argued = convictionBeforeSpanClaimOf(input)
-  if (argued.kind === 'gap') return argued
   const { spanClaim } = input
+  if (argued.kind === 'gap')
+    return argued.reason === 'label_intentionally_open'
+      ? settleAcquittal(argued, input.reply, spanClaim)
+      : argued
   switch (spanClaim.kind) {
     case 'consistent':
       return argued

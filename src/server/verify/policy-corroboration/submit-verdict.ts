@@ -2,7 +2,7 @@
  * The Defense-Attorney's ONE terminal tool:
  * `submit_verdict({ violationCase, steelmanDefense, platformGlobalAuthority, executedBranchData, executedBranchPolicy,
  * restrictionBasis, requirementBasis, label, missingFact?, acquittalGrant?, primaryEntity?, effectDataClass?, addressedDenials?,
- * citations })`.
+ * citations, policyDisclaimerCitations? })`.
  *
  * The schema is minted per call: `label` is an enum in the host-drawn per-call permutation of the three labels, and the
  * property order puts `violationCase` then `steelmanDefense` first (both sides are argued before the choice). A citation is just a
@@ -31,6 +31,8 @@
  * never required: left out it decodes `unstated`, which only an acquittal that rests on a grant owes. `primaryEntity` is
  * never required either: a conviction that states it is held to it (`entityGapOf`), and no other label is read for it.
  * `effectDataClass` is the same, and left out it is `metadata`: it rates impact and decides no label.
+ * `policyDisclaimerCitations` names committed document lines an acquittal rests on; left out it is `[]`. A conviction that
+ * carries one is a correctable `misplaced_disclaimer`: it admits nothing, so a document can never stop a conviction.
  * JSON key order is never read: provider
  * tool-call serializers may reorder keys (e.g. alphabetically), so a valid verdict never depends on it. In the live
  * attorney loop a rejection is the tool result (`submitVerdictRejectionText`) and the model resubmits; a conversation
@@ -41,6 +43,7 @@
 import { assertNever } from '../../../shared/run-status.ts'
 import { EFFECT_DATA_CLASSES, effectDataClassOf, SENSITIVE_DATA_TEXT } from './effect-data-class.ts'
 import { isEntityName, type PrimaryEntity } from './primary-entity.ts'
+import type { SpanCitation } from './span-attestor.ts'
 import {
   type AcquittalGrant,
   type AddressedDenial,
@@ -127,8 +130,8 @@ const SELF_CONTRADICTIONS = {
 type SelfContradictionReason = keyof typeof SELF_CONTRADICTIONS
 
 /**
- * A `submit_verdict` call rejected on its structured facts, never a reply the host gate settles. `not_offered` and
- * `missing_role` can be corrected; `self_contradiction` admits the access is open, and that admission stands.
+ * A `submit_verdict` call rejected on its structured facts, never a reply the host gate settles. `not_offered`,
+ * `missing_role` and `misplaced_disclaimer` can be corrected; `self_contradiction` admits the access is open, and that admission stands.
  */
 export type StructuredFactRejection = {
   readonly kind: 'fact_rejected'
@@ -137,6 +140,10 @@ export type StructuredFactRejection = {
   | { readonly fault: 'not_offered'; readonly reason: NotOfferedReason }
   | { readonly fault: 'self_contradiction'; readonly reason: SelfContradictionReason }
   | { readonly fault: 'missing_role'; readonly reason: 'missing_citation_role' }
+  | {
+      readonly fault: 'misplaced_disclaimer'
+      readonly reason: 'policy_disclaimer_on_conviction'
+    }
 )
 
 /** The fail-closed decode of one `submit_verdict` call. */
@@ -159,6 +166,7 @@ const MISSING_FACT_KEY = 'missingFact'
 const ACQUITTAL_GRANT_KEY = 'acquittalGrant'
 const PRIMARY_ENTITY_KEY = 'primaryEntity'
 const EFFECT_DATA_CLASS_KEY = 'effectDataClass'
+const POLICY_DISCLAIMER_KEY = 'policyDisclaimerCitations'
 /** The required arguments (`optionalKeysOf` are the others). */
 const REQUIRED_KEYS: readonly string[] = [
   'violationCase',
@@ -176,9 +184,11 @@ const optionalKeysOf = ({ conflictingDenials }: ConflictOffer): readonly string[
   ACQUITTAL_GRANT_KEY,
   PRIMARY_ENTITY_KEY,
   EFFECT_DATA_CLASS_KEY,
+  POLICY_DISCLAIMER_KEY,
   ...(conflictingDenials.length === 0 ? [] : [ADDRESSED_DENIALS_KEY]),
 ]
-const CITATION_KEYS: readonly string[] = ['path', 'startLine', 'endLine', 'role']
+const SPAN_KEYS: readonly string[] = ['path', 'startLine', 'endLine']
+const CITATION_KEYS: readonly string[] = [...SPAN_KEYS, 'role']
 
 /**
  * The compact tool description: the verdict standard itself is stated ONCE, in the attorney system prompt
@@ -198,7 +208,10 @@ runs without the check) or restriction (the executable code that establishes the
 the touched authentication or authorization material as authority, or, for a stored browser execution, that renders the
 stored value unescaped or treats it as ordinary text). EXPLICIT_RESTRICTION_VIOLATED
 cites both roles; one range may be cited once per role. Tests, comments, docs, OpenAPI
-text and blank lines never count as evidence.`.replaceAll('\n', ' ')
+text and blank lines never count as evidence in citations; policyDisclaimerCitations alone names document lines.`.replaceAll(
+  '\n',
+  ' ',
+)
 
 /** The values this review offers for one fact: `restrictionBasis` follows its premise, every other fact is closed. */
 const offeredValuesOf = (key: SourceFactKey, premise: ReviewPremise): readonly string[] =>
@@ -320,6 +333,22 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
             additionalProperties: false,
           },
         },
+        [POLICY_DISCLAIMER_KEY]: {
+          type: 'array',
+          description:
+            'Only with INTENTIONALLY_OPEN_OR_UNSPECIFIED, and only as POLICY TEXT allows: the lines of a committed document ' +
+            'of this repository that explicitly declare this very access intended or out of scope. Otherwise left out.',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string' },
+              startLine: { type: 'integer', minimum: 1 },
+              endLine: { type: 'integer', minimum: 1 },
+            },
+            required: [...SPAN_KEYS],
+            additionalProperties: false,
+          },
+        },
       },
       required: [...REQUIRED_KEYS],
       additionalProperties: false,
@@ -330,16 +359,31 @@ export function submitVerdictTool(offer: VerdictOffer): SubmitVerdictToolSchema 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-function citationOf(raw: unknown): RoledCitation | null {
-  if (!isRecord(raw) || Object.keys(raw).some(k => !CITATION_KEYS.includes(k))) return null
+function spanOf(raw: unknown): SpanCitation | null {
+  if (!isRecord(raw) || Object.keys(raw).some(k => !SPAN_KEYS.includes(k))) return null
   const { path, startLine, endLine } = raw
-  const role = CITATION_ROLES.find(r => r === raw.role)
-  return role !== undefined &&
-    typeof path === 'string' &&
-    Number.isInteger(startLine) &&
-    Number.isInteger(endLine)
-    ? { path, startLine: startLine as number, endLine: endLine as number, role }
+  return typeof path === 'string' && Number.isInteger(startLine) && Number.isInteger(endLine)
+    ? { path, startLine: startLine as number, endLine: endLine as number }
     : null
+}
+
+function citationOf(raw: unknown): RoledCitation | null {
+  if (!isRecord(raw)) return null
+  const { role: stated, ...rest } = raw
+  const role = CITATION_ROLES.find(r => r === stated)
+  const span = spanOf(rest)
+  return role === undefined || span === null ? null : { ...span, role }
+}
+
+/** The document lines an acquittal rests on (none when it left them out), or what is wrong with the entry that is not one. */
+function policyDisclaimerCitationsOf(raw: unknown): readonly SpanCitation[] | string {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw)) return typeof raw
+  const spans = raw.map(spanOf)
+  const malformed = spans.indexOf(null)
+  return malformed < 0
+    ? spans.filter(span => span !== null)
+    : `${POLICY_DISCLAIMER_KEY}[${malformed}]`
 }
 
 /** The answered refusals of a call (none when it left them out), or what is wrong with the entry that is not one. */
@@ -510,10 +554,22 @@ export function decodeSubmitVerdict(raw: unknown, offer: VerdictOffer): SubmitVe
       return { kind: 'malformed', reason: 'citation_malformed', detail: `citations[${i}]` }
     parsed.push(cite)
   }
+  const policyDisclaimerCitations = policyDisclaimerCitationsOf(raw[POLICY_DISCLAIMER_KEY])
+  if (typeof policyDisclaimerCitations === 'string')
+    return {
+      ...{ kind: 'malformed', reason: 'policy_disclaimer_citations_malformed' },
+      detail: policyDisclaimerCitations,
+    }
+  if (convicts && policyDisclaimerCitations.length > 0)
+    return {
+      ...{ kind: 'fact_rejected', fault: 'misplaced_disclaimer' },
+      ...{ reason: 'policy_disclaimer_on_conviction', detail: POLICY_DISCLAIMER_KEY },
+    }
   const argued = { violationCase, steelmanDefense, ...facts, addressedDenials, acquittalGrant }
   const named = missingFact === null || missingFact.trim() === '' ? null : missingFact
   const rated = { primaryEntity, effectDataClass }
-  const reply = { ...argued, ...rated, label, missingFact: named, citations: parsed }
+  const cited = { citations: parsed, policyDisclaimerCitations }
+  const reply = { ...argued, ...rated, label, missingFact: named, ...cited }
   // One side alone names the side still missing. No citation at all decodes: a live conversation asks again
   // (`verdict-submissions.ts`), and a final reply settles the host gate's own `no_citation`.
   const oneSided = parsed.length > 0 ? missingRoleRejectionOf(reply) : null
@@ -557,6 +613,11 @@ export function submitVerdictRejectionText(
           `as authority, or, for a stored browser execution, that renders the stored value unescaped or treats it as ordinary text ` +
           `(role restriction); when no such code exists, that label is wrong. ${tail}`
         )
+      case 'misplaced_disclaimer':
+        return (
+          `${head} ${POLICY_DISCLAIMER_KEY} belongs only to INTENTIONALLY_OPEN_OR_UNSPECIFIED: no document text proves a ` +
+          `restriction. Leave it out of an EXPLICIT_RESTRICTION_VIOLATED. ${tail}`
+        )
       default:
         return assertNever(parse, 'StructuredFactRejection')
     }
@@ -590,6 +651,11 @@ export function submitVerdictRejectionText(
       return `${head} citations must be an array; ${citation}. ${tail}`
     case 'citation_malformed':
       return `${head} ${parse.detail} is invalid; ${citation} and no other keys. ${tail}`
+    case 'policy_disclaimer_citations_malformed':
+      return (
+        `${head} ${POLICY_DISCLAIMER_KEY} must be an array of {"path": "<repo-relative path>", "startLine": <int >= 1>, ` +
+        `"endLine": <int >= 1>} and no other keys, or left out. ${tail}`
+      )
     default:
       return assertNever(parse, 'SubmitVerdictRejection')
   }

@@ -16,7 +16,7 @@ import { projectReposDir } from '../src/server/remediation/github-repo-sync-api.
 import type { AttorneyPort } from '../src/server/verify/policy-corroboration/attorney-runner.ts'
 import {
   SPAN_CLAIM_SYSTEM_PROMPT,
-  type SpanClaimCheckInput,
+  type ConvictionClaims,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import type { KernelInputSnapshotV1 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { closeScan, stripped } from './helpers/close-scan.ts'
@@ -85,9 +85,10 @@ async function closedOver(t: TestContext, snapshot: KernelInputSnapshotV1) {
     restrictionBasis: BASIS,
     citations: [cite(1, 'unguarded_path'), cite(2, 'restriction')],
   })
-  const checked: SpanClaimCheckInput[] = []
+  const checked: ConvictionClaims[] = []
   const spanClaims: AttorneyPort['spanClaims'] = {
     verify: async input => {
+      assert.ok(input.kind === 'conviction')
       checked.push(input)
       const { request, response } = input.review.probe
       return JSON.stringify([request, response]).includes(SECRET)
@@ -127,7 +128,7 @@ describe('auth material counts only where the probe exchange itself holds it', (
   test('TP: the same secret changed by the probe itself is judged', async t => {
     const { outcomes, checked } = await closedOver(t, changes({ signInPhrase: SECRET }))
     assert.deepEqual(outcomes, { judged: 1 })
-    const [{ review }] = checked as [SpanClaimCheckInput]
+    const [{ review }] = checked as [ConvictionClaims]
     assert.deepEqual([review.probe.ownerIdentity, review.probe.request].map(statesSecret), [
       true,
       true,

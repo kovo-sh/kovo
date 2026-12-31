@@ -3,6 +3,7 @@
  * reconciles tracked runs, dispatches pending retests and drives every runnable run into its current phase.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
+import { WAKE_STEP_FAILED_EVENT_KIND } from '../../shared/run-events.ts'
 import { redact } from '../redact.ts'
 import { deriveRunActorState, type TerminalRunActorState } from '../run-actor.ts'
 import type { RunAbortError } from '../run-context.ts'
@@ -71,8 +72,10 @@ export function wakeExecution(ctx: ExecutionContext): void {
   // `wake()` runs from a microtask and the safety interval, so a throw escaping it is an uncaught process fault:
   // every per-run step goes through `wakeStep` and every run-agnostic phase through `wakePassStep`.
   // 1. Revoke/abort any active job that lost authorization
-  for (const [id, job] of [...ctx.active.entries()]) {
-    wakeStep(ctx, job.assignment.runId, 'job_revoke', () => revokeIfUnauthorized(ctx, id, job))
+  for (const job of [...ctx.active.values()]) {
+    wakeStep(ctx, job.assignment.runId, 'job_revoke', () =>
+      revokeIfUnauthorized(ctx, job.assignment.id, job),
+    )
   }
 
   for (const [runId, task] of ctx.coordinator) {
@@ -124,12 +127,9 @@ export function wakeExecution(ctx: ExecutionContext): void {
       current.phase === 'complete'
     ) {
       const settled = wakeStep(ctx, runId, 'terminal_disposal', () => {
-        if (
-          (current.status === 'complete' || current.phase === 'complete') &&
-          hasActiveRetest(ctx, runId)
-        ) {
-          return 'retest_active'
-        }
+        // Stopping or failing a run cancels its retests, and step 1 above dropped those jobs: one that is still
+        // listed was started on the ended run and owns the run's lab until it settles.
+        if (hasActiveRetest(ctx, runId)) return 'retest_active'
         const terminalState: TerminalRunActorState =
           current.status === 'failed'
             ? 'failed'
@@ -216,7 +216,7 @@ function revokeIfUnauthorized(ctx: ExecutionContext, id: string, job: ExecActive
     { assignmentId: id },
   )
   ctx.claimRegistry.unregister(id, job.assignment.lease ?? undefined)
-  ctx.active.delete(id)
+  ctx.active.remove(id)
   disposeWorkerSessionClones(ctx, id)
 }
 
@@ -472,6 +472,7 @@ function wakePassStep<T>(step: WakePassStep, fn: () => T): T | undefined {
   }
 }
 
+/** Record one failed step. The event does not wake the scheduler: the next real event or safety tick retries it. */
 function reportWakeStepFailure(
   ctx: ExecutionContext,
   runId: string,
@@ -481,7 +482,7 @@ function reportWakeStepFailure(
   const { errorClass, message } = describeWakeError(error)
   ctx.safeEvent(
     runId,
-    'run.wake_step_failed',
+    WAKE_STEP_FAILED_EVENT_KIND,
     `Wake step ${step} failed (${errorClass}); run left untouched.`,
     {
       runId,

@@ -11,16 +11,10 @@
  * `tests/ui/firebase-sign-in-misbehaving-page.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { execFile } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { before, test, type TestContext } from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { promisify } from 'node:util'
+import { before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { PersonaAuthError } from '../../src/server/boundary/auth/persona-auth-types.ts'
+import { firebaseLibraries, type FirebaseLibraries } from '../helpers/firebase-libraries.ts'
 import { renewalMisusesOf } from '../helpers/firebase-sign-in-misuse.ts'
 import { PERIODIC } from '../helpers/refresh-trigger.ts'
 import {
@@ -44,37 +38,10 @@ before(async () => {
   const browser = await chromium.launch({ headless: true })
   await browser.close()
 })
-const { GATE_IMAGE }: any = await import(
-  pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src/lab-egress.mjs')).href
-)
 const NEW = '13.5.1'
 const OLD = '8.10.1'
 type Version = typeof NEW | typeof OLD
-type Library = Readonly<Record<Version, Readonly<Record<'app' | 'auth' | 'firestore', string>>>>
-
-const docker = async (args: string[]) =>
-  (await promisify(execFile)('docker', args, { maxBuffer: Infinity })).stdout
-
-/** The browser files of both versions, as npm has them. */
-async function libraries(t: TestContext): Promise<Library> {
-  const dir = mkdtempSync(join(tmpdir(), 'kovo-firebase-library-'))
-  const image = `kovo-test-firebase-library-${randomBytes(4).toString('hex')}`
-  t.after(async () => {
-    rmSync(dir, { recursive: true, force: true })
-    await docker(['image', 'rm', '--force', image])
-  })
-  const packages = `new@npm:firebase@${NEW} old@npm:firebase@${OLD}`
-  writeFileSync(
-    join(dir, 'Dockerfile'),
-    `FROM ${GATE_IMAGE}\nWORKDIR /app\nRUN npm install --ignore-scripts --no-audit --no-fund ${packages}\nUSER node\n`,
-  )
-  await docker(['build', '--tag', image, dir])
-  const print = `const read = (dir, name) => require('fs').readFileSync(dir + '/firebase-' + name + '.js', 'utf8')
-    const of = dir => ({ app: read(dir, 'app'), auth: read(dir, 'auth'), firestore: read(dir, 'firestore') })
-    process.stdout.write(JSON.stringify({ '${NEW}': of('node_modules/new'), '${OLD}': of('node_modules/old') }))`
-  const run = ['run', '--rm', '--network', 'none', '--cap-drop', 'ALL', image, 'node', '-e', print]
-  return JSON.parse(await docker(run))
-}
+type Library = FirebaseLibraries<Version>
 
 const CONFIG = JSON.stringify({
   ...{ apiKey: WEB_KEY, authDomain: 'app-a.firebaseapp.com', projectId: 'app-a-lab' },
@@ -207,7 +174,7 @@ test(
   'accounts of an app with the unchanged library sign in, and their saved sessions work',
   { skip: SKIP },
   async t => {
-    const library = await libraries(t)
+    const library = await firebaseLibraries(t, [NEW, OLD])
     for (const version of [NEW, OLD] as const)
       await t.test(`firebase ${version}`, async t => {
         const calls =

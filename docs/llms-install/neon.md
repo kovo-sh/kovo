@@ -7,13 +7,41 @@ Read this before you write the lab file when the app keeps its data at Neon or s
 
 ## The database
 
-Neon is Postgres: run a plain `postgres` container with a `healthcheck` in the lab file and set the app's `DATABASE_URL` to it, without
-`sslmode=require`. How the app connects decides whether that is enough:
+Neon is Postgres: run a plain `postgres` container with a `healthcheck` in the lab file. Which address the app gets for it depends on
+what the app connects with. Look at its imports:
 
-- **An ordinary client** (`pg`, `postgres`, Prisma or Drizzle on one of them) works, and needs no `neon` block for it.
-- **Neon's own driver** (`@neondatabase/serverless`) does not reach the container: it sends queries over HTTPS or a WebSocket, which
-  Postgres does not answer. Look for a switch the app already has for local development that picks an ordinary client. If there is none,
-  tell the user that Kovo cannot run this app yet. Never patch app code for it, and do not use Neon Local: it needs the user's API key.
+- **An ordinary client**: `pg`, `postgres`, `drizzle-orm/node-postgres`, `drizzle-orm/postgres-js`, Prisma without an adapter or with
+  `@prisma/adapter-pg`, and every client that is not JavaScript. It gets the address of the container, `postgres://app:lab@db:5432/app`,
+  without `sslmode=require`, and needs no `neon` block.
+- **Neon's own driver**: `@neondatabase/serverless`, `drizzle-orm/neon-http`, `drizzle-orm/neon-serverless`, `@prisma/adapter-neon`. It
+  sends queries over HTTPS or a WebSocket to Neon's addresses. Kovo answers there and passes them on to the container. The app's code
+  stays as it is.
+
+For Neon's own driver, name the container in `.kovo/lab.json`:
+
+```json
+{ "neon": { "database": "postgres://app:lab@db:5432/app" } }
+```
+
+and give the app this address in the lab file, with the same user, password and database, and always with this host:
+
+```yaml
+services:
+  web:
+    environment:
+      DATABASE_URL: postgresql://app:lab@ep-kovo-lab.us-east-1.aws.neon.tech/app
+```
+
+- **An app can have both.** Then each one needs its own address, so look at which variable each reads. `drizzle-kit` takes `pg` when it is
+  installed, then `postgres`, and Neon's driver only without them; it prints which. `prisma migrate` and `prisma db push` are ordinary
+  clients.
+- Leave off a switch the app has for local development that sets `neonConfig.fetchEndpoint` or `neonConfig.wsProxy`: the lab needs none.
+- An error that starts with `Kovo refused` comes from the lab and says what to correct. Every other database error is Postgres' own.
+- Each query over HTTPS takes a connection of Postgres for itself. When `kovo lab logs kovo-neon --json` says that a query waits for a free
+  one, start Postgres with more: `command: postgres -c max_connections=300`.
+
+Kovo refuses to boot a `neon` lab whose Postgres has `POSTGRES_HOST_AUTH_METHOD: trust`, since that takes every password and Neon does
+not. Never use Neon Local instead: it needs the user's API key.
 
 ## Neon Auth
 
@@ -25,7 +53,7 @@ Kovo runs it in the lab: Better Auth, which is what Neon runs, with Neon's setti
 HTTPS, which a lab does not have. Do not change the app for it. Tell the user: "Kovo cannot sign in to this app yet. The scan covers only
 what a visitor without an account reaches. Whether one user can reach the data of another stays untested."
 
-Turn it on in `.kovo/lab.json`:
+Turn it on with `auth` in `.kovo/lab.json`:
 
 ```json
 {
@@ -56,7 +84,8 @@ services:
       NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}
 ```
 
-- `database` is the lab's Postgres: the name of its service as the host, with the user, password and database of the lab file.
+- `database` is the lab's Postgres: the name of its service as the host, with the user, password and database of the lab file. With this
+  block, Neon's own driver works too (above).
 - Kovo makes `KOVO_NEON_COOKIE_SECRET` once, in `.kovo/.env`. `next build` wants a `NEON_AUTH_COOKIE_SECRET` too: give the image build any
   made-up text of 32 characters.
 - `organizations`: set `true` when the app uses Neon's organizations. Each `tenant` is then one, with the tenant as its name and, in small
@@ -86,13 +115,17 @@ session for that long (`sessionDataTtl`). Do not call it a mistake of the app.
 
 ## What the lab does not have
 
-Name what the app uses of this to the user as untested: pages that talk to Neon Auth directly (Vite, TanStack), the Data API, Realtime,
-Functions and Object Storage, sign-in with Google, GitHub and others, mailed links, phone numbers, webhooks, Neon Auth as the provider for
-other apps, limits on tries, the older Neon Auth (Stack Auth), and Neon's console and API.
+Name what the app uses of this to the user as untested: `authToken` of the driver (it calls a host that starts with `apiauth.`), the Data
+API, a second database or project at Neon, queries that a page in the browser sends itself, pages that talk to Neon Auth directly (Vite,
+TanStack), Realtime, Functions and Object Storage, sign-in with Google, GitHub and others, mailed links, phone numbers, webhooks, Neon
+Auth as the provider for other apps, limits on tries, the older Neon Auth (Stack Auth), and Neon's console and API.
 
 ## What Kovo checks at every boot
 
-Two accounts of Kovo's own sign in, read their session, get a token that fits the published key, and one makes an organization. Then the
-service has to refuse a wrong password, a made-up and an altered cookie, a session after its sign-out, a sign-in from a foreign address or
-from none, an administrator's call by an ordinary account, and the reading of a foreign organization. One that is accepted, or one unclear
-answer, fails the boot. Kovo then removes both accounts and the organization. `data.credentialChecks` lists the checks.
+The driver's two ways each answer a query, and each has to refuse a wrong database password.
+
+With `auth`, two accounts of Kovo's own sign in, read their session, get a token that fits the published key, and one makes an
+organization. Then the service has to refuse a wrong password, a made-up and an altered cookie, a session after its sign-out, a sign-in
+from a foreign address or from none, an administrator's call by an ordinary account, and the reading of a foreign organization. One that
+is accepted, or one unclear answer, fails the boot. Kovo then removes both accounts and the organization. `data.credentialChecks` lists
+the checks.

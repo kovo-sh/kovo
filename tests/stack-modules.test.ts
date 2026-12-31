@@ -209,6 +209,8 @@ test('stack-engine: one published port and one socket per config, on the module 
   const { ctx, calls, published } = context(VM_ENGINE)
   const config = engine.resolveStackConfig(ctx, tempHome(t))
   const viaEntry = entry as unknown as EngineModule
+  await engine.stackRuntime(ctx, { ...config, port: undefined } as unknown as Config)
+  assert.deepEqual(published, [], 'a look before the port is known publishes none')
   await engine.stackRuntime(ctx, config)
   await viaEntry.stackRuntime(ctx, config)
   assert.equal(engine.stackDockerSocket(ctx, config), viaEntry.stackDockerSocket(ctx, config))

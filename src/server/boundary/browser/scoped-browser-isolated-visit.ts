@@ -544,6 +544,7 @@ export async function runIsolatedVisit(
       context,
       page,
       req.attestationNonce ?? null,
+      labVendor.session.listening,
     )
     // C-8: Register host-minted isolated callback binding on the page before navigation.
     const receipt = await attestor.attachToPage(page)

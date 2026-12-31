@@ -118,6 +118,7 @@ export interface AuthBrowserContext {
       listener: (request: ReturnType<AuthBrowserRoute['request']>) => void,
     ): void
     (event: 'response', listener: (response: SignInResponse) => void): void
+    (event: 'console', listener: (message: { text(): string }) => void): void
   }
   cookies(urls?: string | string[]): Promise<AuthBrowserCookie[]>
   storageState(options?: { indexedDB: boolean }): Promise<PlaywrightStorageState>

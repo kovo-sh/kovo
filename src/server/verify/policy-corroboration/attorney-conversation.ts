@@ -15,10 +15,19 @@ import {
   type ReviewLimitEnd,
 } from './host-review-fault.ts'
 import { isWellCitedInsufficient, MISSING_FACT_QUESTION } from './insufficient-evidence-followup.ts'
+import {
+  disclaimerAfterCheck,
+  disclaimerClaimOf,
+  disclaimerCorrectionOf,
+  NO_DISCLAIMER,
+  type DisclaimerClaim,
+  type HeldDisclaimer,
+} from './policy-disclaimer-claim.ts'
 import { convictionBeforeSpanClaimOf, type AdjudicatedOutcome } from './reviewer-reply.ts'
-import { verifyCitedSpans } from './span-attestor.ts'
+import { verifyCitedSpans, verifyPolicyDisclaimerSpans } from './span-attestor.ts'
 import type { SpanClaimOutcome } from './span-claim-check.ts'
 import {
+  checkPolicyDisclaimer,
   checkSpanClaims,
   contradictedCorrectionOf,
   unestablishedCorrectionOf,
@@ -44,15 +53,21 @@ export interface ReviewTally {
 
 export type Adjudication = AdjudicatedOutcome | ReviewLimitEnd | HostReviewFault
 
+/** What one review keeps across its conversations: the policy text its acquittals answer for. */
+interface ReviewMemory {
+  disclaimer: HeldDisclaimer
+}
+
 /**
  * One submission, decoded fail closed, every citation resolved at the pinned intake commit, with the check its mint
- * requires; the check is asked only about a conviction nothing else refuses.
+ * requires; the check is asked only about a conviction nothing else refuses, or an acquittal that rests on policy text.
  */
 async function assess(
   pass: ConversationPass,
   { brief, review, packetSha256, leadId }: BriefedCase,
   args: unknown,
   count: CountSpanClaim,
+  memory: ReviewMemory,
 ): Promise<Adjudication> {
   const packet = { packetSha256, leadId }
   const parse = decodeSubmitVerdict(args, brief)
@@ -70,14 +85,41 @@ async function assess(
   const { reply } = parse
   const checks = verifyCitedSpans(pass.liveness, pass.repo, reply.citations)
   const outcome = { kind: 'replied', reply, checks } as const
-  pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks))
+  const { liveness, repo } = pass
+  const policyChecks = verifyPolicyDisclaimerSpans(liveness, repo, reply.policyDisclaimerCitations)
+  pass.timeline.verdictGiven(packet, () => verdictCardOf(reply, checks, policyChecks))
   const intakeCommitSha = pass.repo.intakeHeadSha
   const argued = convictionBeforeSpanClaimOf({ reply, checks, premise: brief, intakeCommitSha })
-  // The mint reports this same gap first, so no check ran and there is no report to read.
-  if (argued.kind === 'gap')
-    return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
-  const claim = { packet, review, reply, verified: argued.spans }
-  const spanClaim = await checkSpanClaims(pass, claim)
+  let spanClaim: SpanClaimOutcome
+  if (argued.kind === 'convicted') {
+    spanClaim = await checkSpanClaims(pass, { packet, review, reply, verified: argued.spans })
+  } else {
+    const disclaimed: DisclaimerClaim =
+      argued.reason === 'label_intentionally_open'
+        ? disclaimerClaimOf(reply, policyChecks, memory.disclaimer)
+        : { kind: 'none' }
+    switch (disclaimed.kind) {
+      case 'none':
+        // The mint reports this same gap first, so no check ran and there is no report to read.
+        return { ...outcome, spanClaim: { kind: 'decode_failed', detail: argued.reason } }
+      case 'held': {
+        memory.disclaimer = disclaimed.held
+        const { finding, policyDisclaimerCitations } = disclaimed.held
+        return {
+          ...outcome,
+          reply: { ...reply, policyDisclaimerCitations },
+          spanClaim: finding,
+        }
+      }
+      case 'to_check': {
+        const claim = { packet, review, reply, checks, policySpans: disclaimed.spans }
+        spanClaim = await checkPolicyDisclaimer(pass, claim)
+        break
+      }
+      default:
+        return assertNever(disclaimed, 'DisclaimerClaim')
+    }
+  }
   switch (spanClaim.kind) {
     case 'host_fault':
     case 'wall_exhausted':
@@ -88,6 +130,7 @@ async function assess(
     case 'not_established':
     case 'decode_failed':
       count(spanClaim)
+      if (argued.kind === 'gap') memory.disclaimer = disclaimerAfterCheck(reply, spanClaim)
       return { ...outcome, spanClaim }
     default:
       return assertNever(spanClaim, 'SpanClaimOutcome')
@@ -126,16 +169,22 @@ const endOf = (assessed: readonly Assessed[], args: unknown): Adjudication | und
  * assessed whole, from scratch. A second such finding settles the conversation whatever follows. A reviewer that
  * repeats an assessed call, or ends without another, keeps what that call settled: the same claims are never checked
  * twice, so no second draw can pass them. A well-cited `INSUFFICIENT_EVIDENCE` is asked once which fact is missing, also
- * after a conviction was sent back, whatever the finding.
+ * after a conviction was sent back, whatever the finding. An acquittal whose policy text does not hold goes back too
+ * (`policy-disclaimer-claim.ts`).
  */
 async function converse(
   pass: ConversationPass,
   sealed: BriefedCase,
   tally: ReviewTally,
+  memory: ReviewMemory,
 ): Promise<Adjudication> {
   let state: Conversation = { kind: 'open', assessed: [], sentBack: false, clarified: false }
   /** Moves the conversation on by one assessed submission; it reads the state only after the check has ended. */
-  const correctionAfter = (args: unknown, end: Adjudication): string | null => {
+  const correctionAfter = (
+    args: unknown,
+    before: HeldDisclaimer,
+    end: Adjudication,
+  ): string | null => {
     switch (state.kind) {
       case 'refuted':
         return null
@@ -148,6 +197,8 @@ async function converse(
     state = open
     if (end.kind !== 'replied') return null
     const { spanClaim } = end
+    if (end.reply.label === 'INTENTIONALLY_OPEN_OR_UNSPECIFIED')
+      return disclaimerCorrectionOf(before, memory.disclaimer)
     switch (spanClaim.kind) {
       case 'contradicted':
       case 'not_established':
@@ -171,10 +222,11 @@ async function converse(
     tally.clarified()
     return MISSING_FACT_QUESTION
   }
-  const correctionOf: VerdictCorrection = async args =>
-    state.kind === 'refuted' || endOf(state.assessed, args) !== undefined
-      ? null
-      : correctionAfter(args, await assess(pass, sealed, args, tally.checked))
+  const correctionOf: VerdictCorrection = async args => {
+    if (state.kind === 'refuted' || endOf(state.assessed, args) !== undefined) return null
+    const before = memory.disclaimer
+    return correctionAfter(args, before, await assess(pass, sealed, args, tally.checked, memory))
+  }
   /** What a conversation that reached no limit settles with. */
   const settledBy = async (
     last: Extract<AttorneyInvocation, { kind: 'submitted' | 'no_verdict' }>,
@@ -186,7 +238,7 @@ async function converse(
         return last.kind === 'no_verdict'
           ? (state.assessed.at(-1)?.end ?? { kind: 'failed', detail: last.detail })
           : (endOf(state.assessed, last.args) ??
-              (await assess(pass, sealed, last.args, tally.checked)))
+              (await assess(pass, sealed, last.args, tally.checked, memory)))
       default:
         return assertNever(state, 'Conversation')
     }
@@ -216,20 +268,24 @@ export const adjudicateReopened = (
   pass: ConversationPass,
   reopened: BriefedCase,
   tally: ReviewTally,
-): Promise<Adjudication> => converse(pass, reopened, tally)
+): Promise<Adjudication> => converse(pass, reopened, tally, { disclaimer: NO_DISCLAIMER })
 
-/** The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. */
+/**
+ * The review of one case: its conversation, and the one fresh retry a well-cited `INSUFFICIENT_EVIDENCE` earns. Policy text
+ * the first one could not verify stays with the retry: a new conversation is no way to drop it.
+ */
 export async function adjudicate(
   pass: ConversationPass,
   sealed: BriefedCase,
   tally: ReviewTally,
 ): Promise<Adjudication> {
-  const end = await converse(pass, sealed, tally)
+  const memory: ReviewMemory = { disclaimer: NO_DISCLAIMER }
+  const end = await converse(pass, sealed, tally, memory)
   const undecided = end.kind === 'replied' && isWellCitedInsufficient(end.reply, end.checks)
   // A conviction withheld for good is no `INSUFFICIENT_EVIDENCE`, so it never earns the retry.
   if (!undecided || pass.signal.aborted) return end
   tally.retried()
-  const retry = await converse(pass, sealed, tally)
+  const retry = await converse(pass, sealed, tally, memory)
   switch (retry.kind) {
     case 'replied':
     case 'wall_exhausted':

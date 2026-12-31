@@ -109,7 +109,7 @@ test('a wrong block is refused with words that say what is possible, and without
     [{ database: `${DATABASE}?sslmode=require` }, /and nothing after them/],
     [{ database: 'postgres://db/app' }, /with user, password and database/],
     [{ database: 'mysql://app:lab-db-pw@db/app' }, /such as postgres:\/\/app:lab@db:5432\/app/],
-    [{ auth: undefined }, /needs `auth`.*driver is not there yet.*needs no `neon` block/],
+    [{ auth: null }, /auth must be an object/],
     [
       auth({ google: true }),
       /auth has "google"; it takes accounts, organizations, signUp, confirm/,
@@ -317,8 +317,8 @@ test("the names are Kovo's, and the ready message says whose answers the request
   assert.deepEqual(
     egressViolations(model, '').map(({ problem }) => problem),
     [
-      'answers as kovo-neon, a name Kovo gives the Neon Auth service it runs',
-      "uses the volume name kovo-neon-packages, which Kovo gives the packages of the lab's Neon Auth",
+      'answers as kovo-neon, a name Kovo gives the Neon service it runs',
+      "uses the volume name kovo-neon-packages, which Kovo gives the packages of the lab's Neon",
     ],
   )
   const [{ note, routes, untested }] = serviceReports(servicesOf(t), [])
@@ -327,7 +327,11 @@ test("the names are Kovo's, and the ready message says whose answers the request
     /Answers with `x-neon-ret-request-id: kovo-lab-\.\.\.` come from it and not from the app/,
   )
   assert.ok(note.includes(BASE_URL) && note.includes('${KOVO_NEON_COOKIE_SECRET}'))
-  assert.deepEqual(routes, [`${HOST} -> Kovo's Neon Auth`])
+  assert.deepEqual(routes, [
+    `${HOST} -> Kovo's Neon Auth`,
+    "api.us-east-1.aws.neon.tech -> Kovo's Neon",
+    "ep-kovo-lab.us-east-1.aws.neon.tech -> Kovo's Neon",
+  ])
   assert.ok(untested.includes("sign-in in Kovo's own browser"))
 })
 
@@ -393,7 +397,7 @@ test('the packages appear under their name only whole, and a failure says only w
 test('a start gets the packages in a container without rights, and a lab of other packages needs a boot', async t => {
   const { text, services } = started(t, servicesOf(t))
   const [{ what, get }] = serviceDownloads(servicesOf(t))
-  assert.equal(what, "the packages of the lab's Neon Auth")
+  assert.equal(what, "the packages of the lab's Neon")
   const calls = []
   const said = []
   const docker = async (args, options) => {
@@ -406,7 +410,7 @@ test('a start gets the packages in a container without rights, and a lab of othe
   const engine = { docker, sandbox: { sleep: async () => {} } }
   const onDownload = (label, amount) => said.push([label, amount])
   assert.deepEqual(await get(engine, text, onDownload), { kind: 'ready' })
-  assert.deepEqual(said, [["downloading the packages of the lab's Neon Auth (22 MB)", null]])
+  assert.deepEqual(said, [["downloading the packages of the lab's Neon (22 MB)", null]])
   assert.deepEqual(calls[0], [
     'volume',
     'create',

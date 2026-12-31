@@ -691,6 +691,11 @@ test('7. the two-pillar standard names its clean-twin acquittals in the attorney
     assert.match(surface, /violationCase[^]*steelmanDefense/)
   }
   assert.match(defenseAttorneySystemPromptOf(), /never\s+tests, comments, docs, or OpenAPI text/)
+  assert.match(
+    defenseAttorneySystemPromptOf(),
+    /POLICY TEXT below is the one exception, and it never supports a violation/,
+    'document text can only ever back an acquittal',
+  )
 })
 
 test('8. the pass wall is monotonic in the lead count and stays within the registered ceiling', () => {

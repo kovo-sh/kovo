@@ -49,6 +49,7 @@ declare const statePlaneIdTag: unique symbol
 declare const identityLaneIdTag: unique symbol
 declare const forkIdTag: unique symbol
 declare const s0EpochIdTag: unique symbol
+declare const admittedJobTag: unique symbol
 
 /** Custody identifiers that become filesystem segments: pairwise non-assignable string brands. */
 export type RunId = string & { readonly [runIdTag]: true }
@@ -244,3 +245,9 @@ export type SourceEvidencedVerdict<T extends object, W extends object> = Readonl
 export type HostVerifiedPremise<K extends string> = {
   readonly [hostVerifiedPremiseTag]: (kind: K) => K
 }
+
+/**
+ * A job registered in its engine's list of active jobs. Only `src/server/orchestration/active-jobs.ts#ActiveJobs.admit`
+ * mints it; a broker grant is built only for an admitted job.
+ */
+export type AdmittedJob<J extends object> = J & { readonly [admittedJobTag]: true }

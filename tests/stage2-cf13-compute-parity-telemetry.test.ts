@@ -35,6 +35,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-byte-parity.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
+  decodeSpanClaimReport,
   SPAN_CLAIM_TOOL_NAME,
   SPAN_CLAIM_TOOLS,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
@@ -238,6 +239,7 @@ describe('span-claim check: retry after an unsettled claim, one live claim at a 
         user,
         tools: SPAN_CLAIM_TOOLS,
         quotable: () => ['line 3 has no guard'],
+        decode: decodeSpanClaimReport,
       }),
       NOTHING_READ,
     )

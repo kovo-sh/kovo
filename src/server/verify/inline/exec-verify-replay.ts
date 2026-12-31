@@ -17,10 +17,10 @@ import {
   createExchangeRecorder,
   findFindingRow,
   recordReportedFindingCoverage,
-  type ExecActiveJob,
+  type ExecAdmittedJob,
 } from './exec-verify-exchange.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 
 /** Carry the prior finding's immutable identity onto `updated`; a field absent on the prior stays absent. */
 function withPriorIdentity(updated: Finding, prior: Finding): Finding {

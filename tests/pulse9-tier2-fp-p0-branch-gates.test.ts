@@ -54,7 +54,7 @@ import {
   SPAN_CLAIM_SYSTEM_PROMPT,
   spanClaimPromptOf,
   type SpanClaimCheck,
-  type SpanClaimCheckInput,
+  type ConvictionClaims,
 } from '../src/server/verify/policy-corroboration/span-claim-check.ts'
 import { verdictFailuresOf } from './helpers/review-decision.ts'
 import { withPeerRefusal } from './helpers/witnessed-read.ts'
@@ -276,9 +276,10 @@ test('FP pin 2 + TP pin: executedBranchPolicy reaches the span-claim check; a co
   assert.equal(tp.expected, 'violation')
   const concede =
     'The override is deliberate, read-open code resetting the inherited scope; at most under-specified.'
-  const seen: SpanClaimCheckInput[] = []
-  const checkOf = (finding: (i: SpanClaimCheckInput) => boolean): SpanClaimCheck => ({
+  const seen: ConvictionClaims[] = []
+  const checkOf = (finding: (i: ConvictionClaims) => boolean): SpanClaimCheck => ({
     verify: async input => {
+      assert.ok(input.kind === 'conviction')
       seen.push(input)
       return finding(input)
         ? { kind: 'contradicted', detail: 'restricted_or_bypassed vs a conceded open override' }
