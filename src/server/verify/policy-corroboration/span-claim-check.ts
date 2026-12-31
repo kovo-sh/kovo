@@ -14,6 +14,8 @@
  * All of them end in an abstain, and a check that threw settles the case `faulted` (`HostReviewFault`): fail closed, the check
  * can only withhold a verdict, never mint one.
  *
+ * An acquittal that claims a policy disclaimer takes the same seam with its own question (`policy-disclaimer-check.ts`).
+ *
  * `SpanClaimCheck` is the injected seam: the live attorney binder asks the run's configured scan model, and an offline
  * replay injects its own explicit check (`scripts/lib/scripted-span-claims.mts`). The mint requires the finding.
  */
@@ -37,6 +39,7 @@ import {
   STRING_LITERAL_LEGEND,
 } from './fact-check-tools.ts'
 import type { HostReviewFault, ReviewLimitEnd } from './host-review-fault.ts'
+import type { PolicyDisclaimerClaims } from './policy-disclaimer-check.ts'
 import {
   fitProbe,
   requestBytesOf,
@@ -139,7 +142,7 @@ export interface SpanClaimReview {
 }
 
 /** The reply's prose and its five structured facts, each checked against the cited bytes, the probe and the steelman. */
-export interface SpanClaimCheckInput extends SourceReviewFacts {
+export interface ConvictionClaims extends SourceReviewFacts {
   readonly review: SpanClaimReview
   readonly violationCase: string
   readonly steelmanDefense: string
@@ -148,10 +151,20 @@ export interface SpanClaimCheckInput extends SourceReviewFacts {
   readonly citedSpans: readonly SpanClaimSpan[]
 }
 
+/** What one check is asked: whether a conviction's claims hold, or whether policy text excuses what an acquittal says. */
+export type SpanClaimCheckInput =
+  | ({ readonly kind: 'conviction' } & ConvictionClaims)
+  | ({ readonly kind: 'policy_disclaimer_acquittal' } & PolicyDisclaimerClaims)
+
 /** The check's settled report: only `consistent` lets a verdict be minted. */
 export type SpanClaimFinding =
-  /** `sensitiveQuote`: the line it copied out for a `sensitive` claim, unchecked until `attestedDataClassOf`. */
-  | { readonly kind: 'consistent'; readonly sensitiveQuote?: string }
+  | {
+      readonly kind: 'consistent'
+      /** The line it copied out for a `sensitive` claim, unchecked until `attestedDataClassOf`. */
+      readonly sensitiveQuote?: string
+      /** The policy text that disclaims the boundary, held verbatim by a cited span. An acquittal's check alone states it. */
+      readonly disclaimedBoundaryQuote?: string
+    }
   /**
    * The cited lines or the probe refute a claim: any report whose contradictions all quote them.
    * The reviewer may correct it once, then all is checked again; the check itself is never asked again.
@@ -168,7 +181,7 @@ export type SpanClaimCheckEnd = SpanClaimFinding | ReviewLimitEnd
 /** How one check ended for its review: also the host error that kept it from reporting. */
 export type SpanClaimOutcome = SpanClaimCheckEnd | HostReviewFault
 
-/** The injected check every would-be conviction passes. Each model call it makes runs through `watch`, which only observes. */
+/** The injected check every would-be conviction, and every acquittal that claims a policy disclaimer, passes. Each model call it makes runs through `watch`, which only observes. */
 export interface SpanClaimCheck {
   readonly verify: (
     input: SpanClaimCheckInput,
@@ -245,11 +258,16 @@ const listOf = (description: string, fields: Readonly<Record<string, string>>) =
   },
 })
 
-/** One variant of the report: its `verdict` tag and the one list that verdict carries, if any. */
+interface QuoteProperty {
+  readonly type: 'string'
+  readonly description: string
+}
+
+/** One variant of the report: its `verdict` tag and what that verdict carries, if anything. */
 const variantOf = (
   verdict: SpanClaimVerdict,
-  carries: Readonly<Record<string, ReturnType<typeof listOf>>>,
-  mayAdd: Readonly<Record<string, { readonly type: 'string'; readonly description: string }>> = {},
+  carries: Readonly<Record<string, ReturnType<typeof listOf> | QuoteProperty>>,
+  mayAdd: Readonly<Record<string, QuoteProperty>> = {},
 ) => ({
   type: 'object',
   properties: { verdict: { type: 'string', enum: [verdict] }, ...carries, ...mayAdd },
@@ -261,19 +279,27 @@ const variantOf = (
  * Provider-neutral tool schema (the `{ name, description, parameters }` shape the attorney's tools use). The arguments are
  * one union tagged by `verdict`: only `contradicted` can list contradictions, and it lists at least one.
  */
-const spanClaimToolOf = (consistentMayAdd: Parameters<typeof variantOf>[2]) =>
+export const spanClaimToolOf = ({
+  must = {},
+  may = {},
+  description = 'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
+    'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
+}: {
+  /** What a consistent report carries, and what it may add. */
+  readonly must?: Readonly<Record<string, QuoteProperty>>
+  readonly may?: Readonly<Record<string, QuoteProperty>>
+  readonly description?: string
+}) =>
   Object.freeze({
     name: SPAN_CLAIM_TOOL_NAME,
-    description:
-      'Report whether the CLAIMS contradict the CITED SPANS, or the PROBE when one is given. The verdict decides what the ' +
-      'report carries: consistent carries nothing else, contradicted its contradictions, not_established the claims left open.',
+    description,
     parameters: {
       type: 'object',
       // The root names the tag as well: without it the live model sometimes filed an empty object.
       properties: { verdict: { type: 'string', enum: [...VERDICTS] } },
       required: ['verdict'],
       anyOf: [
-        variantOf('consistent', {}, consistentMayAdd),
+        variantOf('consistent', must, may),
         variantOf('contradicted', {
           contradictions: listOf('Every factual contradiction, one entry each.', {
             claim: 'The claim, quoted.',
@@ -302,10 +328,12 @@ export type SpanClaimTools = typeof SPAN_CLAIM_TOOLS
 
 const SENSITIVE_CLAIM_TOOLS: SpanClaimTools = [
   spanClaimToolOf({
-    [SENSITIVE_QUOTE_KEY]: {
-      type: 'string',
-      description:
-        'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
+    may: {
+      [SENSITIVE_QUOTE_KEY]: {
+        type: 'string',
+        description:
+          'Only as DATA CLASS asks: the exact bytes of one CITED SPANS line that names a sensitive field.',
+      },
     },
   }),
   ...FACT_CHECK_READ_TOOLS,
@@ -316,7 +344,7 @@ export const spanClaimToolsOf = (claimed: EffectDataClass): SpanClaimTools =>
   claimed === 'sensitive' ? SENSITIVE_CLAIM_TOOLS : SPAN_CLAIM_TOOLS
 
 /** The PROBE paragraph of the prompt: how the recorded exchange JSON reads. */
-const PROBE_GUIDE = `\
+export const PROBE_GUIDE = `\
   PROBE: the recorded HTTP exchange under review as JSON, with every host-recorded exchange of the case (timeline:
   each step's exchangeId, slot, party, method, path, status, request and response body; the probe's own step says
   same_as_top_level_probe, and its request and response are the PROBE's top-level ones), refusals
@@ -496,20 +524,6 @@ a claim about code outside the cited lines as contradicted merely because those 
 incidental context alone (uncited routing, middleware or helpers), never a restriction violationCase itself relies on.
 ${REPORT_RULE}`
 
-/**
- * The probe beside `rest`, the message's other text: its long bodies by their cited parts, and the message then says so (the
- * run timeline records it with the prompt).
- */
-function fittedProbeOf(
-  { review, violationCase, steelmanDefense, effectDataClass }: SpanClaimCheckInput,
-  rest: string,
-  projection: ProbeProjection,
-): FittedProbe {
-  const others = [SPAN_CLAIM_SYSTEM_PROMPT, JSON.stringify(spanClaimToolsOf(effectDataClass)), rest]
-  const otherBytes = others.reduce((bytes, text) => bytes + requestBytesOf(text), 0)
-  return fitProbe(review.probe, otherBytes, [violationCase, steelmanDefense], projection)
-}
-
 function probeLinesOf(fitted: FittedProbe): readonly string[] {
   switch (fitted.kind) {
     case 'whole':
@@ -527,17 +541,43 @@ export interface SpanClaimPrompt {
   readonly probeJson: string
 }
 
-/** The check's one user message: its inputs, and the legend of a mark they carry. */
-export function spanClaimPromptOf(
-  input: SpanClaimCheckInput,
+/**
+ * `rest`, the message's other text, then the probe: its long bodies by their cited parts, and the message then says so (the
+ * run timeline records it with the prompt).
+ */
+export function withProbe(
+  { system, tools, rest }: Record<'system' | 'rest', string> & { readonly tools: SpanClaimTools },
+  {
+    review,
+    violationCase,
+    steelmanDefense,
+  }: Pick<ConvictionClaims, 'review' | 'violationCase' | 'steelmanDefense'>,
   projection: ProbeProjection,
 ): SpanClaimPrompt {
-  const spans = input.citedSpans.map(s =>
+  const others = [system, JSON.stringify(tools), rest]
+  const otherBytes = others.reduce((bytes, text) => bytes + requestBytesOf(text), 0)
+  const fitted = fitProbe(review.probe, otherBytes, [violationCase, steelmanDefense], projection)
+  return { user: [rest, ...probeLinesOf(fitted)].join('\n'), probeJson: fitted.json }
+}
+
+/** The cited code as every check reads it, with the legend of a mark it carries. */
+export const citedSpanLinesOf = (spans: readonly SpanClaimSpan[]): readonly string[] => [
+  'CITED SPANS',
+  ...(spans.some(s => s.text.includes(STRING_LITERAL_MARK)) ? [STRING_LITERAL_LEGEND] : []),
+  ...(spans.length === 0 ? ['(none)'] : []),
+  ...spans.map(s =>
     [
       `=== role=${s.role} ${s.path}:${s.startLine}-${s.endLine}`,
       ...numberedLinesOf(s.text, s.startLine),
     ].join('\n'),
-  )
+  ),
+]
+
+/** The one user message of a conviction's check. */
+export function spanClaimPromptOf(
+  input: ConvictionClaims,
+  projection: ProbeProjection,
+): SpanClaimPrompt {
   const rest = [
     'CLAIMS',
     `violationCase: ${JSON.stringify(input.violationCase)}`,
@@ -551,14 +591,10 @@ export function spanClaimPromptOf(
       ? ['effectDataClass: sensitive', '', SENSITIVE_CLAIM_QUESTION]
       : []),
     '',
-    'CITED SPANS',
-    ...(input.citedSpans.some(s => s.text.includes(STRING_LITERAL_MARK))
-      ? [STRING_LITERAL_LEGEND]
-      : []),
-    ...(spans.length === 0 ? ['(none)'] : spans),
+    ...citedSpanLinesOf(input.citedSpans),
   ].join('\n')
-  const fitted = fittedProbeOf(input, rest, projection)
-  return { user: [rest, ...probeLinesOf(fitted)].join('\n'), probeJson: fitted.json }
+  const tools = spanClaimToolsOf(input.effectDataClass)
+  return withProbe({ system: SPAN_CLAIM_SYSTEM_PROMPT, tools, rest }, input, projection)
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>

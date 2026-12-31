@@ -150,6 +150,7 @@ async function runTrial(
   if (argued.kind === 'gap') return end('acquitted', argued.reason, reply)
   const finding = await reviewer.spanClaimsOf(arm.spanMessagesOf).verify(
     {
+      kind: 'conviction',
       review: { kind: 'sealed_effect', probe: c.probe },
       violationCase: reply.violationCase,
       steelmanDefense: reply.steelmanDefense,
@@ -244,7 +245,12 @@ export function dryRun(cases: readonly ScreenCase[]): DryRunReport {
         call.kind === 'decode' ? decodeSubmitVerdict(JSON.parse(call.raw), c.offer) : null
       if (parse?.kind !== 'parsed') throw new Error(`${brief.leadId}: its verdict does not decode`)
       ARMS[arm].spanMessagesOf(
-        { review: { kind: 'sealed_effect', probe: c.probe }, ...parse.reply, citedSpans: [] },
+        {
+          kind: 'conviction',
+          review: { kind: 'sealed_effect', probe: c.probe },
+          ...parse.reply,
+          citedSpans: [],
+        },
         'standard',
       )
     }

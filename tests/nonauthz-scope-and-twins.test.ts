@@ -185,13 +185,14 @@ describe('reviewer contract', () => {
   // that is no grant over live authority, and, in `system` and the tool, the entity a conviction under (a) to (c)
   // states), not
   // re-measured on held-out decoys. The data class a conviction may state, in `system` and the tool, had one live run over
-  // 14 held-out decoys: no false positive, but too few to settle the rate. The inherited and unfiltered-option checks are now
+  // 14 held-out decoys: no false positive, but too few to settle the rate. The policy text an acquittal may rest on, in
+  // `system` and the tool alone, has had no live run yet: it is held for one before it merges. The inherited and unfiltered-option checks are now
   // only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      '5fc94e28c183c8bb447febe81e2fbbd9b24b29c766b685c64d0c25a538ba433c',
-      '970d2831f22255ec6db36aa152fe0eca7df203eb4bb41dac7d42b6eeaa4992d6',
+      'abd08c7c07fe2cb0f32aceafc8da0036ffc5a96cf4c33bef60f0243a9fc65c2f',
+      'fffba784d7a4cd6842e64722f8e355c6c89ad09c04e7d2e3cfb574caa9770419',
       '5b63594a0c6c80bdc88d67354c33cf348d2a79930db56e820e7dec1c80922919',
     ])
   })
