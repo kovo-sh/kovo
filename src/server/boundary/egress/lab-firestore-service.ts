@@ -54,14 +54,27 @@ const notRead = (what: string): Refusal =>
   )
 const UNKNOWN = notRead('no call that Kovo knows')
 
-/** The calls of a `POST` by the word after the colon. A word that is not here is not told: it is the page's own text. */
-const BY_WORD: ReadonlyMap<string, PlainRead | Refusal> = new Map<string, PlainRead | Refusal>([
-  ...(['runQuery', 'batchGet', 'runAggregationQuery'] as const).map(name => [name, name] as const),
-  ...['commit', 'batchWrite', 'write'].map(name => [name, change(name)] as const),
-  ...['beginTransaction', 'rollback', 'listCollectionIds', 'partitionQuery', 'listen'].map(
-    name => [name, notRead(name)] as const,
-  ),
-])
+/** What a `POST` with `word` after the colon asks. A word that Kovo does not know is not told: it is the page's own text. */
+function callOf(word: string): PlainRead | Refusal {
+  switch (word) {
+    case 'runQuery':
+    case 'batchGet':
+    case 'runAggregationQuery':
+      return word
+    case 'commit':
+    case 'batchWrite':
+    case 'write':
+      return change(word)
+    case 'beginTransaction':
+    case 'rollback':
+    case 'listCollectionIds':
+    case 'partitionQuery':
+    case 'listen':
+      return notRead(word)
+    default:
+      return UNKNOWN
+  }
+}
 
 function channelRead(method: string, query: URLSearchParams): FirestoreRead | Refusal {
   const [id, second] = query.getAll('SID')
@@ -94,8 +107,8 @@ function readOf(method: string, { pathname, searchParams }: URL): FirestoreRead 
       if (ids.length === 0) return UNKNOWN
       return plain(ids.length % 2 === 0 ? 'get' : 'list')
     case 'POST': {
-      const known = colon < 0 ? change('createDocument') : BY_WORD.get(last.slice(colon + 1))
-      return typeof known === 'string' ? plain(known) : (known ?? UNKNOWN)
+      const known = colon < 0 ? change('createDocument') : callOf(last.slice(colon + 1))
+      return typeof known === 'string' ? plain(known) : known
     }
     case 'PATCH':
       return change('patch')
@@ -122,10 +135,10 @@ export function waitsForNews(method: string, address: string): boolean {
 }
 
 /** Words of an address that Google reads as a token (`SYSTEM_WORDS` in `calls.mjs`). */
-// @syntactic-regex: wire-grammar Google API system parameters — the two that carry an access token
+// @syntactic-regex: wire-grammar RFC 6750 §2.3 — the query parameter of an access token, and Google's older name for it
 const TOKEN_WORDS: ReadonlySet<string> = new Set(['access_token', 'oauth_token'])
 /** What belongs to a transaction in a read, in both spellings. */
-// @syntactic-regex: wire-grammar google.firestore.v1 — the two fields of a read that name a transaction
+// @syntactic-regex: wire-grammar `BatchGetDocumentsRequest` — the two fields of a read that name a transaction
 const TRANSACTION_WORDS: ReadonlySet<string> = new Set([
   'transaction',
   'newTransaction',
@@ -258,7 +271,7 @@ export class LabFirestoreCustody {
       leaving: {
         path: `${url.pathname}?${search}`,
         body: body === null ? null : Buffer.from(String(written)),
-        headers: new Map([...originOf(lines), ...(body === null ? [] : FORM_TYPE)]),
+        headers: { ...originOf(lines), ...(body === null ? {} : FORM_TYPE) },
         withPageHeaders: true,
         searched: {
           address: `?${withBlock(query, '$httpHeaders', null)}`,
@@ -302,8 +315,10 @@ export class LabFirestoreCustody {
 }
 
 /** Chromium wrote it, and the server answers no page without it. */
-const originOf = (lines: readonly (readonly [string, string])[]): [string, string][] =>
-  lines.flatMap(([name, value]) => (name.toLowerCase() === 'origin' ? [['origin', value]] : []))
+const originOf = (lines: readonly (readonly [string, string])[]): Record<string, string> => {
+  const origin = lines.find(([name]) => name.toLowerCase() === 'origin')?.[1]
+  return origin === undefined ? {} : { origin }
+}
 
 function plainRead(
   call: Extract<FirestoreRead, { kind: 'plain' }>,
@@ -326,11 +341,11 @@ function plainRead(
     leaving: {
       path: url.pathname + address,
       body: body === null ? null : Buffer.from(text),
-      headers: new Map([
+      headers: {
         ...originOf(lines),
-        ...(body === null ? [] : JSON_TYPE),
-        ...(token === null ? [] : [['authorization', `Bearer ${token}`] as const]),
-      ]),
+        ...(body === null ? {} : JSON_TYPE),
+        ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+      },
       withPageHeaders: true,
       searched: { address: call.below.join('/') + address, texts: [text] },
     },

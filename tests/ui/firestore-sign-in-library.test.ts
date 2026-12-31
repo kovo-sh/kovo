@@ -9,7 +9,8 @@
  * Runs only under `KOVO_REQUIRE_DOCKER_TESTS=1`: the library comes from a small image with pinned npm packages.
  */
 import assert from 'node:assert/strict'
-import { test, type TestContext } from 'node:test'
+import { before, test, type TestContext } from 'node:test'
+import { chromium } from 'playwright-core'
 import { firebaseLibraries, type FirebaseLibraries } from '../helpers/firebase-libraries.ts'
 import {
   ADA,
@@ -25,6 +26,12 @@ const SKIP =
   process.env['KOVO_REQUIRE_DOCKER_TESTS'] === '1'
     ? false
     : 'live Docker contract: set KOVO_REQUIRE_DOCKER_TESTS=1 to run'
+// A missing browser fails here, by name, and not as a sign-in that did not work.
+before(async () => {
+  if (SKIP !== false) return
+  const browser = await chromium.launch({ headless: true })
+  await browser.close()
+})
 const VERSIONS = ['13.5.1', '10.7.1', '9.9.0', '8.10.1'] as const
 type Version = (typeof VERSIONS)[number]
 

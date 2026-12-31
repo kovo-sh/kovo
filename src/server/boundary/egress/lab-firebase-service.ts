@@ -208,7 +208,7 @@ export interface Leaving {
   readonly path: string
   readonly body: Buffer | null
   /** Headers that Kovo writes itself, once everything was searched. */
-  readonly headers: ReadonlyMap<string, string>
+  readonly headers: Readonly<Record<string, string>>
   /** Whether the page's other headers leave too. They are searched either way. */
   readonly withPageHeaders: boolean
   /** Every text of the page in it but the known credential in its one place: of the address, and of the body. */
@@ -240,8 +240,8 @@ const NOT_GIVEN =
   "the ID token in it was not one that the lab's Firebase sign-in service had given this browser"
 
 /** The body of a call was written anew: a renewal is a form, every other one JSON. */
-export const JSON_TYPE = new Map([['content-type', 'application/json']])
-export const FORM_TYPE = new Map([['content-type', 'application/x-www-form-urlencoded']])
+export const JSON_TYPE = { 'content-type': 'application/json' } as const
+export const FORM_TYPE = { 'content-type': 'application/x-www-form-urlencoded' } as const
 
 export const refuse = (reason: string) => ({ kind: 'refused', reason }) as const
 
@@ -289,7 +289,7 @@ export class LabFirebaseCustody {
       const searched = { address: search, texts: [] }
       return {
         ...{ kind: 'admitted', call },
-        leaving: { ...plain, body: null, headers: new Map(), searched },
+        leaving: { ...plain, body: null, headers: {}, searched },
       }
     }
     if (call === 'renewal') {
