@@ -272,6 +272,7 @@ export async function runAutoRepair(
       return { ...current, detail: REPAIR_DEFERRED_RED_MAIN, repaired }
     const salvage = await planAttemptSalvage(row.stream, current.merge, {
       holders: leaseHolders,
+      classify: merge => classifyMergeResult(merge), // kernel scope unknown: every hard stop stays armed
       say,
     })
     if (stopped()) break

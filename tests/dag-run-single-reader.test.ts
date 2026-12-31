@@ -13,6 +13,7 @@ import { test, type TestContext } from 'node:test'
 import { bootIdentity, ownerAlive } from '../scripts/lib/boot-safe-lock.mts'
 import { readLiveDag } from '../scripts/lib/coord-backlog-drainer-live-dag.mts'
 import { readDagRunDir, readDagRuns } from '../scripts/lib/dag-run-dir-reap.mts'
+import { classifyMergeResult } from '../scripts/lib/kovo-dispatch-merge-failure.mts'
 import { autoSalvageLogLine } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { liveLeaseHolders, planAttemptSalvage } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
 
@@ -150,7 +151,11 @@ async function salvage(state: string): Promise<string[]> {
   const merge = { exit: 1, status: 'GATE_FAILED', line: 'GATE_FAILED agents/s', logPath }
   const said: string[] = []
   const holders = liveLeaseHolders({ KOVO_STATE_DIR: state }, { stream: 's', branch: 'agents/s' })
-  const planned = await planAttemptSalvage('s', merge, { holders, say: l => void said.push(l) })
+  const planned = await planAttemptSalvage('s', merge, {
+    holders,
+    classify: m => classifyMergeResult(m),
+    say: l => void said.push(l),
+  })
   assert.ok(planned)
   return [...said, autoSalvageLogLine('s', planned.plan)]
 }

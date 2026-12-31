@@ -27,7 +27,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { classifyMergeResult } from './kovo-dispatch-merge-failure.mts'
+import type { classifyMergeResult } from './kovo-dispatch-merge-failure.mts'
 import {
   type AutoSalvagePlan,
   type LeaseHolders,
@@ -516,6 +516,11 @@ export function liveLeaseHolders(
 type SalvageMerge = NonNullable<Parameters<typeof classifyMergeResult>[0]> & {
   readonly logPath?: string | null
 }
+/** `classifyMergeResult`, passed in: a runtime import from here closes an import cycle through this module's awaits. */
+type ClassifyMerge = (merge: SalvageMerge) => {
+  readonly repairable: boolean
+  readonly reason: string
+}
 /** Verdicts a salvage may follow: `unknown` (would AUTO_REPAIR_STOP) and `fast-test` (repaired, lease widened). */
 const SALVAGE_VERDICTS: ReadonlySet<string> = new Set(['unknown', 'fast-test'])
 
@@ -537,8 +542,9 @@ function readGateLog(stream: string, logPath: string | null | undefined, say: Sa
 function restoreSalvageEvidence<M extends SalvageMerge>(
   merge: M,
   plan: AutoSalvagePlan,
+  classify: ClassifyMerge,
 ): { readonly plan: AutoSalvagePlan; readonly merge: M } {
-  if (plan.kind !== 'salvage' || classifyMergeResult(merge).repairable) return { plan, merge }
+  if (plan.kind !== 'salvage' || classify(merge).repairable) return { plan, merge }
   const { files } = plan.lease
   // merge-stream.sh's failure_digest shape (`first-failing-test: <file>`) plus every salvaged file.
   const evidence = [
@@ -547,7 +553,7 @@ function restoreSalvageEvidence<M extends SalvageMerge>(
   ]
   const base = merge.summary || merge.line || ''
   const salvaged = { ...merge, summary: [base, ...evidence].filter(Boolean).join('\n') }
-  if (classifyMergeResult(salvaged).repairable) return { plan, merge: salvaged }
+  if (classify(salvaged).repairable) return { plan, merge: salvaged }
   return { plan: { kind: 'refused', reason: AUTO_SALVAGE_REFUSAL.notReclassified, files }, merge }
 }
 
@@ -559,9 +565,9 @@ function restoreSalvageEvidence<M extends SalvageMerge>(
 export async function planAttemptSalvage<M extends SalvageMerge>(
   stream: string,
   merge: M | null | undefined,
-  deps: { readonly say: Say; readonly holders: LeaseHolders },
+  deps: { readonly say: Say; readonly holders: LeaseHolders; readonly classify: ClassifyMerge },
 ): Promise<{ readonly plan: AutoSalvagePlan; readonly merge: M } | null> {
-  if (!merge || !SALVAGE_VERDICTS.has(classifyMergeResult(merge).reason)) return null
+  if (!merge || !SALVAGE_VERDICTS.has(deps.classify(merge).reason)) return null
   const failure: SalvageFailure =
     merge.preEnqueueReason === 'fast-test'
       ? {
@@ -570,7 +576,7 @@ export async function planAttemptSalvage<M extends SalvageMerge>(
           report: merge.summary ?? '',
         }
       : { kind: 'merge_gate', log: readGateLog(stream, merge.logPath, deps.say) }
-  return restoreSalvageEvidence(merge, await planAutoSalvage(failure, deps.holders))
+  return restoreSalvageEvidence(merge, await planAutoSalvage(failure, deps.holders), deps.classify)
 }
 
 /**
