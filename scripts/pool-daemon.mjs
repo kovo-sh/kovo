@@ -519,7 +519,10 @@ export async function acquireLease({
     if (ensured.ok) {
       const res = await fetchJson(`${ensured.baseUrl}/lease`, {
         method: 'POST',
-        body: { caller, jobKind, cores, ramGb, ttlSec, node, fresh, pid, ...(wait ? { wait: { id: wait.id, since: wait.since } } : {}) },
+        body: {
+          caller, jobKind, cores, ramGb, ttlSec, node, fresh, pid,
+          ...(wait ? { wait: { id: wait.id, since: wait.since, asks: wait.asks } } : {}),
+        },
         timeoutMs,
         fetchImpl,
       })

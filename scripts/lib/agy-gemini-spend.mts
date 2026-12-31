@@ -14,6 +14,7 @@ import { accountQuota, agyAccountGroups } from './agy-account-groups.mts'
 import type { AgyNodeRecord } from './agy-node-registry.mts'
 import { isGeminiGroup } from './pool-capabilities.mts'
 import {
+  SPEND_NEAR_RESET_H,
   accountSpend,
   compareSpend,
   rankBySpend,
@@ -51,11 +52,21 @@ function pinoReadingsByNode(doc: unknown): Map<string, SpendReading[]> {
   return out
 }
 
-export type SpendRanked = { record: AgyNodeRecord; spend: SpendSummary }
+/** `rank`: the node's place in the spend order (0 first); nodes `compareSpend` cannot separate share one. */
+export type SpendRanked = { record: AgyNodeRecord; spend: SpendSummary; rank: number }
+
+/** The account keeps its buffer: not running dry, and not below the buffer while its pace is unknown. */
+const keepsBuffer = ({ status, sparePct, bufferPct }: SpendSummary): boolean =>
+  status !== 'dry' && (sparePct === null || bufferPct === null || sparePct >= bufferPct)
+
+/** Quota lost unless used now. The 5-hour limit is always close to its reset, so it never counts. */
+const expiresUnused = ({ window, hoursToReset }: SpendSummary): boolean =>
+  window !== 'five_hour' && hoursToReset !== null && hoursToReset <= SPEND_NEAR_RESET_H
 
 /**
- * The GEMINI-SPEND leaders of `ready` (already coordinator- and eligibility-filtered): every node `compareSpend` cannot
- * separate from the first in `rankBySpend` order (live headroom decides among them at job start), by node name.
+ * The nodes of `ready` (already coordinator- and eligibility-filtered) a new session may take, in `rankBySpend` order
+ * (ties by node name): every node whose account keeps its buffer. While the first one's quota is about to reset unused,
+ * only nodes with such quota. When no account keeps its buffer: the least bad ones alone.
  */
 export function rankAgyNodesBySpend(
   ready: readonly AgyNodeRecord[],
@@ -77,7 +88,17 @@ export function rankAgyNodesBySpend(
       : spendFromLeft(quota.get(r.account) ?? null)
   }
   const byName = [...ready].sort((a, b) => a.node.localeCompare(b.node))
-  const ranked = rankBySpend(byName.map(record => ({ record, spend: spendOf(record) })))
-  const first = ranked[0]
-  return first ? ranked.filter(c => compareSpend(c, first) === 0) : []
+  const all = rankBySpend(byName.map(record => ({ record, spend: spendOf(record) })))
+  const buffered = all.filter(c => keepsBuffer(c.spend))
+  const [first] = buffered
+  const open = !first
+    ? all.filter(c => compareSpend(c, all[0]!) === 0)
+    : expiresUnused(first.spend)
+      ? buffered.filter(c => expiresUnused(c.spend))
+      : buffered
+  let rank = 0
+  return open.map((c, i) => {
+    if (i > 0 && compareSpend(open[i - 1]!, c) !== 0) rank = i
+    return { ...c, rank }
+  })
 }

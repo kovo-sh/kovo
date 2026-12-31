@@ -190,6 +190,7 @@ async function signIn(page: string) {
       peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
+    () => {},
   )
 }
 

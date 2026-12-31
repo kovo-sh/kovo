@@ -9,6 +9,7 @@
 // working directory and environment travel base64-encoded on its stdin, never on argv.
 import { spawn, spawnSync } from 'node:child_process'
 import { redactText } from './fix-prompt.mjs'
+import { KEY_VARIABLES } from './model-providers.mjs'
 import { CliError } from './util.mjs'
 import { quoteWindowsArg } from './windows-command-line.mjs'
 import { windowsExe } from './windows-exe.mjs'
@@ -43,13 +44,13 @@ const HOST_PORTS = { platform: process.platform, execPath: process.execPath, cwd
 
 /**
  * Start `entry` as a detached, hidden Node process and return its pid (0 when a POSIX spawn produced no process; the
- * pidfile callers then see a dead job). The child never receives the OpenRouter key: only the server stores it.
+ * pidfile callers then see a dead job). The child never receives a model key: only the server stores it.
  * @param {DetachedLaunch} launch @param {DetachedPorts} [ports]
  * @returns {number}
  */
 export function startDetachedNode({ entry, payload, env }, ports = HOST_PORTS) {
   const childEnv = { ...env }
-  delete childEnv.OPENROUTER_API_KEY
+  for (const variable of KEY_VARIABLES) delete childEnv[variable]
   const args = [entry, JSON.stringify(payload)]
   if (ports.platform === 'win32') return startWithoutInheritedHandles(ports, args, childEnv)
   const child = ports.spawn(ports.execPath, args, { detached: true, stdio: 'ignore', windowsHide: true, env: childEnv })

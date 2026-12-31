@@ -1,35 +1,11 @@
 // Which `@clerk/nextjs` the app has installed, as its lockfiles say, else its `package.json` files. A new Clerk app, such as the one
 // Kovo creates, refuses the sign-in widgets of the versions before 7 (`clerk_js_outdated`), so Kovo says it before it creates or
 // boots anything, and already when it asks how the lab should reach Clerk.
-import { readFileSync } from 'node:fs'
-import { join, posix } from 'node:path'
-import { listCommittable } from './lab-repo-copy.mjs'
+import { installedVersions, readVersions } from './lab-installed-library.mjs'
 
 const LIBRARY = '@clerk/nextjs'
 /** The first major version whose sign-in widgets a new Clerk app accepts. */
 const FIRST_ACCEPTED = 7
-
-/** @param {string} text `package-lock.json`: `packages` by install path, or (lockfile version 1) `dependencies` by name */
-function npmVersions(text) {
-  const { packages = {}, dependencies = {} } = JSON.parse(text)
-  const installed = Object.entries(packages).flatMap(([path, entry]) => (path.endsWith(`node_modules/${LIBRARY}`) ? [entry?.version] : []))
-  return [...installed, dependencies[LIBRARY]?.version].filter(version => typeof version === 'string')
-}
-
-/** The first group of every match. @param {RegExp} shape @returns {(text: string) => string[]} */
-const matches = shape => text => [...text.matchAll(shape)].map(match => match[1])
-
-/** How each package manager's lockfile names an installed version. @type {Record<string, (text: string) => string[]>} */
-const READERS = {
-  'package-lock.json': npmVersions,
-  'npm-shrinkwrap.json': npmVersions,
-  // A key of `packages`: `'@clerk/nextjs@6.1.0':`, in older files `/@clerk/nextjs@6.1.0(next@15.0.0):` or `/@clerk/nextjs/4.1.0_abc:`.
-  'pnpm-lock.yaml': matches(/^ +['"]?\/?@clerk\/nextjs[@/](\d[^:('"_]*)/gm),
-  // `"@clerk/nextjs@^6.0.0":`, then `version "6.1.0"` (classic) or `version: 6.1.0`.
-  'yarn.lock': matches(/^"?@clerk\/nextjs@[^\n]*:\r?\n +version:? "?(\d[^"\s]*)/gm),
-  // `"@clerk/nextjs": ["@clerk/nextjs@6.1.0", …]`.
-  'bun.lock': matches(/\["@clerk\/nextjs@(\d[^"]*)"/g),
-}
 
 /** One comparator of an npm version range: its operator, major, minor and patch. */
 const COMPARATOR = /^(\^|~|<=|>=|<|>|=)?v?(\d+|[xX*])(?:\.(\d+|[xX*]))?(?:\.(\d+|[xX*]))?(?:-[\w.-]+)?(?:\+[\w.-]+)?$/
@@ -67,21 +43,8 @@ function wantedVersions(text) {
  * @returns {Promise<string | null>} such as `@clerk/nextjs 6.1.0 in yarn.lock`
  */
 export async function oldClerkLibrary(repo, git) {
-  const listed = await listCommittable(repo, git, '')
-  if (listed.kind === 'failed') return null
-  /** @param {(name: string) => ((text: string) => string[]) | undefined} readerOf */
-  const versionsIn = readerOf => listed.files.flatMap(file => {
-    const read = readerOf(posix.basename(file))
-    if (read === undefined) return []
-    try {
-      return read(readFileSync(join(repo, ...file.split('/')), 'utf8')).map(version => ({ file, version }))
-    } catch {
-      // A file nobody can read says no version, and the package manager reports it when the image builds.
-      return []
-    }
-  })
-  const installed = versionsIn(name => READERS[name])
-  const found = installed.length > 0 ? installed : versionsIn(name => (name === 'package.json' ? wantedVersions : undefined))
+  const installed = await installedVersions(repo, git, LIBRARY)
+  const found = installed.length > 0 ? installed : await readVersions(repo, git, { 'package.json': wantedVersions })
   const isOld = installed.length > 0 ? version => Number.parseInt(version, 10) < FIRST_ACCEPTED : allowsOnlyOld
   if (found.length === 0 || !found.every(({ version }) => isOld(version))) return null
   return `${LIBRARY} ${[...new Set(found.map(({ file, version }) => `${version} in ${file}`))].join(', ')}`

@@ -105,6 +105,8 @@ export interface OffloadedPostJobCommand {
   readonly requiredCap: NodeCapability | null
   /** The wait this pick belongs to (`offloadWithCapacityWait`); null: one pick, nobody asks again. */
   readonly wait: JobWait | null
+  /** Shared by all picks of the job this command is part of (`newPoolJobId`); absent: the caller knows no such job. */
+  readonly jobId?: string
   readonly timeoutMs: number
   readonly env: Env
   readonly runLocal: LocalRunner
@@ -225,6 +227,7 @@ function pickOnce(o: PoolCommandAtRef): PoolPlacement {
     '--lease-pid',
     String(process.pid),
     ...(o.wait ? waitArgs(o.wait) : []),
+    ...(o.jobId === undefined ? [] : ['--job-id', o.jobId]),
     '--json',
   ]
   const r = o.scheduler(args, { cwd: o.cwd, env: o.env, timeoutMs: o.timeoutMs })

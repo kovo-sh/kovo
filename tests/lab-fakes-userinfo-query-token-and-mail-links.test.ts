@@ -1,9 +1,11 @@
 /**
- * Two things a real app does with the lab's fakes (in-process, no listener):
+ * Three things a real app does with the lab's fakes (in-process, no listener):
+ *   - its API takes an access token made for it and refuses an ID token, at every provider;
  *   - Google's userinfo takes the access token as `?access_token=` too, through the same check as the bearer header;
  *   - the links of a captured email are the ones its reader could open, not every URI in its markup.
  */
 import assert from 'node:assert/strict'
+import { createPrivateKey, createPublicKey, sign, verify } from 'node:crypto'
 import { test } from 'node:test'
 import {
   LAB_IDP_FIELDS,
@@ -32,23 +34,51 @@ const GOOGLE_USERINFO = [
   'https://openidconnect.googleapis.com/v1/userinfo',
 ]
 
-function signInLab() {
+const ISSUER = 'http://mock-idp:8080'
+const OWN_USERINFO = `${ISSUER}/userinfo`
+const CLIENT_ID = 'app-a'
+type Provider = 'google' | 'microsoft' | 'oidc'
+type Tokens = Record<'access_token' | 'id_token' | 'refresh_token' | 'scope', string>
+/** Where an app signs in, exchanges its code, reads its keys and the account's profile. */
+const AT: Record<Provider, Record<'authorize' | 'token' | 'keys' | 'userinfo', string>> = {
+  google: {
+    authorize: 'https://accounts.google.com/o/oauth2/v2/auth',
+    token: 'https://oauth2.googleapis.com/token',
+    keys: 'https://www.googleapis.com/oauth2/v3/certs',
+    userinfo: 'https://openidconnect.googleapis.com/v1/userinfo',
+  },
+  microsoft: {
+    authorize: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/authorize`,
+    token: `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/token`,
+    keys: `https://login.microsoftonline.com/${TENANT}/discovery/v2.0/keys`,
+    userinfo: 'https://graph.microsoft.com/oidc/userinfo',
+  },
+  oidc: {
+    authorize: `${ISSUER}/authorize`,
+    token: `${ISSUER}/token`,
+    keys: `${ISSUER}/jwks.json`,
+    userinfo: OWN_USERINFO,
+  },
+}
+
+function signInLab(api: { audience?: string[]; scopes?: string[] } = {}) {
   let now = 1_800_000_000_000
   const nowMs = () => now
-  const client = { clientId: 'app-a', clientSecret: 's3cret', redirectUris: [CALLBACK] }
+  const client = { clientId: CLIENT_ID, clientSecret: 's3cret', redirectUris: [CALLBACK] }
   const config = labIdpConfigSchema.parse({
     providers: [
       { kind: 'google', client },
       { kind: 'microsoft', client, tenantId: TENANT },
+      { kind: 'oidc', client, ...api },
     ],
     accounts: [{ ...ADA, name: 'Ada A', roles: [], groups: [], hd: null }],
     claimNames: { roles: 'roles', groups: 'groups' },
   })
-  const primary = MockOidcProvider.create(
-    { issuer: 'http://mock-idp:8080', tokenLifetimeSec: 3600, grantBudgetBytes: BUDGET },
+  let primary = MockOidcProvider.create(
+    { issuer: ISSUER, tokenLifetimeSec: 3600, grantBudgetBytes: BUDGET },
     nowMs,
   )
-  const idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: BUDGET, nowMs })
+  let idp = LabIdp.configure(config, null, { primary, grantBudgetBytes: BUDGET, nowMs })
   const ask = (
     href: string,
     headers: Array<[string, string]> = [],
@@ -67,12 +97,20 @@ function signInLab() {
     assert.ok(location !== undefined, `${reply.status} ${reply.body}`)
     return new URL(location, base)
   }
-  const accessToken = (authorize: string, token: string): string => {
+  /** The provider's answer to a grant. */
+  const redeem = (provider: Provider, grant: Record<string, string>): Tokens => {
+    const secret = { client_id: client.clientId, client_secret: client.clientSecret }
+    const answer = ask(AT[provider].token, [], { ...grant, ...secret })
+    assert.equal(answer.status, 200, answer.body)
+    return JSON.parse(answer.body)
+  }
+  const signIn = (provider: Provider, scope = 'openid email'): Tokens => {
+    const { authorize } = AT[provider]
     const query = new URLSearchParams({
       client_id: client.clientId,
       redirect_uri: CALLBACK,
       response_type: 'code',
-      scope: 'openid email',
+      scope,
     })
     const page = locationOf(ask(`${authorize}?${query}`), authorize)
     assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH)
@@ -81,26 +119,27 @@ function signInLab() {
       [LAB_IDP_FIELDS.account]: ADA.email,
       [LAB_IDP_FIELDS.proof]: labIdpProof(ADA.password, request, ADA.email),
     })
-    const answer = ask(token, [], {
+    return redeem(provider, {
       grant_type: 'authorization_code',
       code: locationOf(back, authorize).searchParams.get('code') ?? '',
       redirect_uri: CALLBACK,
-      client_id: client.clientId,
-      client_secret: client.clientSecret,
     })
-    assert.equal(answer.status, 200, answer.body)
-    return String(JSON.parse(answer.body)['access_token'])
   }
-  const login = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0`
   return {
     ask,
     advance: (ms: number) => (now += ms),
-    google: () =>
-      accessToken(
-        'https://accounts.google.com/o/oauth2/v2/auth',
-        'https://oauth2.googleapis.com/token',
-      ),
-    microsoft: () => accessToken(`${login}/authorize`, `${login}/token`),
+    signIn,
+    renew: (provider: Provider, refresh_token: string) =>
+      redeem(provider, { grant_type: 'refresh_token', refresh_token }),
+    google: () => signIn('google').access_token,
+    microsoft: () => signIn('microsoft').access_token,
+    /** Start again from the saved state, as an update of Kovo does; `edit` puts it in an older form first. */
+    restart: (edit: (saved: string) => string) => {
+      const saved = JSON.parse(edit(JSON.stringify([primary.snapshot(), idp.snapshot()])))
+      primary = MockOidcProvider.restore(saved[0], nowMs)
+      idp = LabIdp.restore(saved[1], { primary, grantBudgetBytes: BUDGET, nowMs })
+    },
+    signingKey: () => createPrivateKey({ key: primary.snapshot().signingJwk, format: 'jwk' }),
   }
 }
 
@@ -115,6 +154,119 @@ function altered(token: string, change: Record<string, unknown>): string {
   const other = Buffer.from(JSON.stringify({ ...claims, ...change })).toString('base64url')
   return `${head}.${other}.${signature}`
 }
+
+const claimsOf = (token: string): Record<string, unknown> =>
+  JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'))
+
+/** An app's own API: it takes a bearer that `provider` signed for `audience`, as a JWT library checks one. */
+function api(lab: ReturnType<typeof signInLab>, provider: Provider, audience: string) {
+  const [jwk] = JSON.parse(lab.ask(AT[provider].keys).body)['keys']
+  const key = createPublicKey({ key: jwk, format: 'jwk' })
+  return (token: string): number => {
+    const [head, body, signature = ''] = token.split('.')
+    const signed = Buffer.from(`${head}.${body}`)
+    const { iss, aud } = claimsOf(token)
+    const isMeant = iss === ISSUER && [aud].flat().includes(audience)
+    return isMeant && verify('sha256', signed, key, Buffer.from(signature, 'base64url')) ? 200 : 401
+  }
+}
+
+test('the access token names what signIn.oidc.audience says, the ID token always the client', () => {
+  const API = 'https://api.app-a.test'
+  for (const [audience, expected] of [
+    [undefined, OWN_USERINFO],
+    [[API], [API, OWN_USERINFO]],
+    [
+      [API, 'orders'],
+      [API, 'orders', OWN_USERINFO],
+    ],
+    [['client'], [CLIENT_ID, OWN_USERINFO]],
+    [[OWN_USERINFO], OWN_USERINFO],
+  ] as const) {
+    const lab = signInLab(audience === undefined ? {} : { audience: [...audience] })
+    const tokens = lab.signIn('oidc')
+    assert.deepEqual(claimsOf(tokens.access_token)['aud'], expected)
+    assert.equal(claimsOf(tokens.access_token)['client_id'], CLIENT_ID)
+    assert.equal(claimsOf(tokens.id_token)['aud'], CLIENT_ID)
+    assert.equal(lab.ask(OWN_USERINFO, bearer(tokens.access_token)).status, 200)
+  }
+  const lab = signInLab({ audience: [API] })
+  const { access_token: access, id_token: id } = lab.signIn('oidc')
+  const orders = api(lab, 'oidc', API)
+  assert.equal(orders(access), 200)
+  assert.equal(orders(id), 401, 'an ID token is not for the API')
+  assert.equal(orders(altered(access, { sub: 'someone-else' })), 401, 'nor is an altered token')
+  assert.equal(api(lab, 'oidc', 'another-api')(access), 401)
+})
+
+test('at Google and Microsoft the access token is for their own profile address', () => {
+  const lab = signInLab({ audience: ['client'] })
+  for (const provider of ['google', 'microsoft'] as const) {
+    const tokens = lab.signIn(provider)
+    assert.equal(claimsOf(tokens.access_token)['aud'], AT[provider].userinfo)
+    assert.equal(claimsOf(tokens.id_token)['aud'], CLIENT_ID)
+  }
+  const { access_token: token } = lab.signIn('google')
+  const info = (version: string) => {
+    const url = `https://www.googleapis.com/oauth2/${version}/tokeninfo?access_token=${token}`
+    return JSON.parse(lab.ask(url).body)
+  }
+  assert.deepEqual([info('v3').aud, info('v3').azp], [CLIENT_ID, CLIENT_ID])
+  for (const version of ['v1', 'v2'])
+    assert.deepEqual([info(version).audience, info(version).issued_to], [CLIENT_ID, CLIENT_ID])
+})
+
+test('userinfo refuses an ID token at every provider', () => {
+  const lab = signInLab({ audience: ['client'] })
+  const graphMe = 'https://graph.microsoft.com/v1.0/me'
+  for (const [provider, endpoints] of [
+    ['google', GOOGLE_USERINFO],
+    ['microsoft', [AT.microsoft.userinfo, graphMe]],
+    ['oidc', [OWN_USERINFO]],
+  ] as const) {
+    const tokens = lab.signIn(provider)
+    for (const endpoint of endpoints) {
+      const refused = lab.ask(endpoint, bearer(tokens.id_token))
+      assert.equal(refused.status, 401, endpoint)
+      assert.deepEqual(JSON.parse(refused.body), { error: 'invalid_token' })
+      assert.equal(lab.ask(endpoint, bearer(tokens.access_token)).status, 200, endpoint)
+    }
+  }
+})
+
+test('a right nobody listed is left out, and the answer says which were given', () => {
+  const lab = signInLab({ scopes: ['orders:read'] })
+  const asked = 'openid profile email offline_access orders:read orders:admin'
+  const given = 'openid profile email offline_access orders:read'
+  const tokens = lab.signIn('oidc', asked)
+  assert.equal(tokens.scope, given)
+  assert.equal(claimsOf(tokens.access_token)['scope'], given)
+  assert.equal(lab.renew('oidc', tokens.refresh_token).scope, given)
+  // The setting is for the plain issuer only. Google's full names are its own spelling of `email` and `profile`.
+  const fullName = 'https://www.googleapis.com/auth/userinfo.email'
+  assert.equal(lab.signIn('google', `openid ${fullName} orders:read`).scope, `openid ${fullName}`)
+  assert.equal(lab.signIn('microsoft', 'openid orders:read').scope, 'openid')
+})
+
+test('what was issued before an update goes on, and a renewal follows the new rules', () => {
+  const lab = signInLab()
+  const providers = ['google', 'microsoft', 'oidc'] as const
+  const before = providers.map(provider => [provider, lab.signIn(provider)] as const)
+  // Before the update a grant kept every right that was asked for.
+  lab.restart(saved => saved.replaceAll('"scope":"openid email"', '"scope":"openid email admin"'))
+  for (const [provider, tokens] of before) {
+    const renewed = lab.renew(provider, tokens.refresh_token)
+    assert.equal(renewed.refresh_token, tokens.refresh_token)
+    assert.equal(renewed.scope, 'openid email')
+    assert.equal(claimsOf(renewed.access_token)['aud'], AT[provider].userinfo)
+    assert.equal(claimsOf(renewed.id_token)['aud'], CLIENT_ID)
+  }
+  // An access token of then named the client; it stays good for the profile until it runs out.
+  const [head, body] = altered(before[2]![1].access_token, { aud: CLIENT_ID }).split('.')
+  const signature = sign('sha256', Buffer.from(`${head}.${body}`), lab.signingKey())
+  const old = `${head}.${body}.${signature.toString('base64url')}`
+  assert.equal(lab.ask(OWN_USERINFO, bearer(old)).status, 200)
+})
 
 test("Google's userinfo gives a query token the same answer as a bearer header", () => {
   const lab = signInLab()

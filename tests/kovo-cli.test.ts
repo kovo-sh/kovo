@@ -363,7 +363,8 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
     'downloadReportMarkdown', 'exportSarifAction', 'findingReproductionsAction',
-    'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'checkScanWorker',
+    'triageFindingAction', 'listVerificationLeadsAction', 'saveModel', 'testModel', 'listModels', 'listProviders', 'toggleModelProfile',
+    'checkScanWorker',
     'registerPersona', 'removePersona', 'testPersonaAuthAction', 'personaCheckProgressAction', 'registerLabSignInProvider',
     'registerLabVendorRoutes', 'registerLabGateway', 'readLabMail', 'recordPersonaEntitlement', 'payPersonaCheckout', 'registerBrowserSessionPersona',
   ])
@@ -1065,7 +1066,7 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const link = { url: `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`, expiresAt: '2026-12-02T00:05:00Z' }
   assert.deepEqual(out.dashboardLink, link)
   assert.deepEqual([...new Set(r.stdout.match(new RegExp(`${fake.url}[^\\s"]*`, 'g')))], [link.url], 'one address, and it signs in')
-  assert.match(out.message, / Open the full results: \S+ \(this link works once, until \d\d:\d\d [^)]+\)\.$/)
+  assert.match(out.message, / Open the full results: \S+ \(this link works once, for 5 minutes, until \d+ \w+, \d\d:\d\d [^)]+\)\.$/)
   assert.equal(readFileSync(sarif, 'utf8'), fakeSarif([HIGH_CONFIRMED, HIGH_CANDIDATE]))
   assert.equal(readFileSync(markdown, 'utf8'), '# r\n')
   const names = fake.calls.map(c => c.name)
@@ -1139,7 +1140,7 @@ test('kovo scan --budget deep sends $50 on createRun + scope and reports the pre
   assert.deepEqual(started.budget, { kind: 'preset', preset: 'deep', usd: 50 })
   assert.equal(started.dashboardLink.url, `${fake.url}/runs/${RUN_ID}?pair=${'c'.repeat(64)}`)
   assert.equal(started.url, undefined)
-  assert.match(started.message, / Open this scan in the dashboard: \S+ \(this link works once, until [^)]+\)\.$/)
+  assert.match(started.message, / Open this scan in the dashboard: \S+ \(this link works once, for 5 minutes, until [^)]+\)\.$/)
   assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.budgetUsd, 50)
   assert.equal(fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data.budgetUsd, 50)
 })
@@ -1157,6 +1158,7 @@ test('kovo login: mints a pairing link from the local stack session and saves se
   const out = envelope.data
   assert.match(out.pairingUrl, /\?pair=c{64}$/)
   assert.ok(out.message.includes(out.pairingUrl), 'the link is in relayable text')
+  assert.match(out.message, /\(it works once, for 5 minutes, until /)
   assert.equal(out.sessionFile, join(home, 'session.json'))
   assert.equal(statSync(out.sessionFile).mode & 0o777, 0o600)
   assert.ok(calls.some(c => c.args.slice(-5).join(' ') === 'exec -T kovo cat /data/local-session'), 'reads the container session')

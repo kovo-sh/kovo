@@ -76,7 +76,7 @@ export async function foreignMachineNote(ctx, paths) {
   if (left.length === 0) return null
   return `Still on this computer: a Colima VM named "${COLIMA_PROFILE}" (${left.join(', ')}). Kovo's own VM has that name too, but ` +
     'nothing shows that Kovo made this one, so Kovo did not delete it. If Kovo ever ran in it, it holds Kovo\'s database, the saved ' +
-    'OpenRouter key and the sign-ins of your test accounts. If you do not need it, delete it with ' +
+    'key for the AI model and the sign-ins of your test accounts. If you do not need it, delete it with ' +
     `\`colima delete --profile ${COLIMA_PROFILE} --data\`; without Colima, restart this computer, which ends the VM, then run ` +
     `\`rm -rf ${left.map(shQuote).join(' ')}\`.`
 }
@@ -137,5 +137,5 @@ export async function removeMachineFiles(ctx, paths, { colimaDeletedIt }) {
 
 /** @param {string} why @param {string[]} left @param {string} first */
 const leftText = (why, left, first) =>
-  `${why}. Still on this computer: ${left.join(', ')}. That is the VM with Kovo's database, the saved OpenRouter key and the ` +
+  `${why}. Still on this computer: ${left.join(', ')}. That is the VM with Kovo's database, the saved key for the AI model and the ` +
   `sign-ins of your test accounts. ${first} run \`kovo uninstall --purge\` again, or \`rm -rf ${left.map(shQuote).join(' ')}\`.`

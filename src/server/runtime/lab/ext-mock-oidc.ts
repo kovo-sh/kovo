@@ -28,7 +28,6 @@ import {
   randomBytes,
   sign,
   timingSafeEqual,
-  verify,
 } from 'node:crypto'
 import type { KeyObject } from 'node:crypto'
 import { z } from 'zod'
@@ -47,6 +46,8 @@ import type {
   IdpIssuanceLedger,
   IdpIssuanceRecord,
 } from './ext-oidc-issuance-ledger.ts'
+import { grantedScope, OPENID_SCOPES, verifyOidcToken } from './ext-oidc-tokens.ts'
+import type { OidcAccess, OidcVerifiedToken } from './ext-oidc-tokens.ts'
 
 /** Prefix of host-minted consent tickets; an unredeemable hint carrying it is refused, never treated as a subject. */
 const CONSENT_TICKET_PREFIX = 'oidc-ct.'
@@ -126,11 +127,8 @@ const oidcStateSchema = z.object({
 })
 export type OidcProviderState = z.infer<typeof oidcStateSchema>
 
-/** One of a provider's own live tokens: its signed header and payload, and its subject's registered claims. */
-export interface OidcCheckedToken {
-  readonly kind: 'id_token' | 'access_token'
-  readonly header: Readonly<Record<string, unknown>>
-  readonly payload: Readonly<{ sub: string; aud: string; exp: number } & Record<string, unknown>>
+/** One of a provider's own live tokens, with its subject's registered claims. */
+export interface OidcCheckedToken extends OidcVerifiedToken {
   readonly subject: OidcClaims
 }
 
@@ -186,6 +184,8 @@ export class MockOidcProvider {
   readonly #nowMs: () => number
   /** The provider whose state holds the issuance ledger: this one, or the lab's own provider it was created beside. */
   readonly #ledgerOwner: MockOidcProvider
+  /** Never saved: the host derives it from its settings on every start ({@link serveAccess}). */
+  #access: OidcAccess
 
   constructor(state: OidcProviderState, nowMs: () => number, beside: MockOidcProvider | null) {
     this.#ledgerOwner = beside ?? this
@@ -205,6 +205,7 @@ export class MockOidcProvider {
     }
     this.#basePath = new URL(this.#state.issuer).pathname.replace(/\/+$/, '')
     this.#nowMs = nowMs
+    this.#access = { audience: [this.userinfoEndpoint], scopes: OPENID_SCOPES }
   }
 
   /** Fresh provider with a newly generated RSA-2048 signing key (no subjects, no clients). */
@@ -252,6 +253,15 @@ export class MockOidcProvider {
 
   get issuer(): string {
     return this.#state.issuer
+  }
+
+  get userinfoEndpoint(): string {
+    return this.#endpoint('/userinfo')
+  }
+
+  /** Host-only: whom access tokens are for and what they may allow, from now on; open grants follow it too. */
+  serveAccess(access: OidcAccess): void {
+    this.#access = access
   }
 
   /** Public signing key as served on `/jwks.json`. */
@@ -369,7 +379,7 @@ export class MockOidcProvider {
       issuer: this.#state.issuer,
       authorization_endpoint: this.#endpoint('/authorize'),
       token_endpoint: this.#endpoint('/token'),
-      userinfo_endpoint: this.#endpoint('/userinfo'),
+      userinfo_endpoint: this.userinfoEndpoint,
       jwks_uri: this.#endpoint('/jwks.json'),
       response_types_supported: ['code'],
       response_modes_supported: ['query'],
@@ -378,7 +388,7 @@ export class MockOidcProvider {
       id_token_signing_alg_values_supported: ['RS256'],
       token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
       code_challenge_methods_supported: ['S256', 'plain'],
-      scopes_supported: ['openid', 'profile', 'email', 'offline_access'],
+      scopes_supported: this.#access.scopes,
       claims_supported: [
         'sub',
         'iss',
@@ -650,12 +660,13 @@ export class MockOidcProvider {
     },
     refresh: { kind: 'mint' } | { kind: 'reuse'; token: string },
   ): ExtHttpReply {
-    const { sub, scope, nonce, authTimeSec, consent } = grant
+    const { sub, nonce, authTimeSec, consent } = grant
+    const scope = grantedScope(grant.scope, this.#access)
     const claims = this.#claimsOf(sub)
     if (claims === null) return oauthError(400, 'invalid_grant', 'subject is no longer registered')
     const iat = Math.floor(this.#nowMs() / 1000)
     const exp = iat + this.#state.tokenLifetimeSec
-    const base = { iss: this.#state.issuer, sub, aud: clientId, iat, exp }
+    const base = { iss: this.#state.issuer, sub, iat, exp }
     const provenance = {
       sub,
       clientId,
@@ -671,6 +682,8 @@ export class MockOidcProvider {
     }
     const accessToken = signAndRecord('access_token', {
       ...base,
+      // One audience as text, as providers send it (RFC 7519 section 4.1.3 allows both forms).
+      aud: this.#access.audience.length === 1 ? this.#access.audience[0] : this.#access.audience,
       scope,
       client_id: clientId,
       jti: b64url(randomBytes(16)),
@@ -689,6 +702,7 @@ export class MockOidcProvider {
       body['id_token'] = signAndRecord('id_token', {
         ...claims,
         ...base,
+        aud: clientId,
         auth_time: authTimeSec,
         ...(nonce === null ? {} : { nonce }),
       })
@@ -703,8 +717,11 @@ export class MockOidcProvider {
     const auth = headerOf(req, 'authorization')
     const token =
       auth !== null && auth.toLowerCase().startsWith('bearer ') ? auth.substring(7).trim() : null
-    const payload = token === null ? null : (this.#verifyJwt(token)?.payload ?? null)
-    if (token === null || payload === null) return json(401, { error: 'invalid_token' }, challenge)
+    const verified = token === null ? null : this.#verifyJwt(token)
+    // OpenID Connect Core 5.3.1: this endpoint takes access tokens, so an ID token is refused like any other text.
+    if (token === null || verified?.kind !== 'access_token')
+      return json(401, { error: 'invalid_token' }, challenge)
+    const { payload, clientId } = verified
     const claims = this.#claimsOf(payload.sub)
     if (claims === null)
       return json(
@@ -722,7 +739,7 @@ export class MockOidcProvider {
     this.#record({
       kind: 'userinfo',
       sub: payload.sub,
-      clientId: payload.aud,
+      clientId,
       claims: response,
       redirectUri: null,
       hasPkce: null,
@@ -740,10 +757,7 @@ export class MockOidcProvider {
   checkToken(token: string): OidcCheckedToken | null {
     const verified = this.#verifyJwt(token)
     const subject = verified === null ? null : this.#claimsOf(verified.payload.sub)
-    if (verified === null || subject === null) return null
-    // `#issue` puts `auth_time` in every ID token and in no access token.
-    const kind = 'auth_time' in verified.payload ? 'id_token' : 'access_token'
-    return { kind, ...verified, subject }
+    return verified === null || subject === null ? null : { ...verified, subject }
   }
 
   #signJwt(payload: Record<string, unknown>): string {
@@ -752,37 +766,9 @@ export class MockOidcProvider {
     return `${input}.${b64url(sign('sha256', Buffer.from(input), this.#privateKey))}`
   }
 
-  /** Verifies one of this provider's own tokens (signature, kid, issuer, expiry); null when invalid. */
-  #verifyJwt(token: string): Pick<OidcCheckedToken, 'header' | 'payload'> | null {
-    const parts = token.split('.')
-    if (parts.length !== 3) return null
-    const [head, body, signature] = parts as [string, string, string]
-    if (
-      !verify(
-        'sha256',
-        Buffer.from(`${head}.${body}`),
-        this.#publicKey,
-        Buffer.from(signature, 'base64url'),
-      )
-    )
-      return null
-    const header = z
-      .looseObject({ alg: z.literal('RS256'), kid: z.literal(this.#publicJwk.kid) })
-      .safeParse(decodeSegment(head))
-    const claims = z
-      .looseObject({
-        iss: z.literal(this.#state.issuer),
-        sub: z.string(),
-        aud: z.string(),
-        exp: z.number(),
-      })
-      .safeParse(decodeSegment(body))
-    if (!header.success || !claims.success || claims.data.exp * 1000 <= this.#nowMs()) return null
-    return { header: header.data, payload: claims.data }
+  #verifyJwt(token: string): OidcVerifiedToken | null {
+    const { issuer } = this.#state
+    const { kid } = this.#publicJwk
+    return verifyOidcToken(token, { issuer, kid, publicKey: this.#publicKey, nowMs: this.#nowMs() })
   }
-}
-
-/** Decodes a signature-verified JWT segment (the provider produced it, so it is well-formed JSON). */
-function decodeSegment(segment: string): unknown {
-  return JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')) as unknown
 }

@@ -81,7 +81,13 @@ type CheckLease = Parameters<typeof countChecks>[0][number]
 type PreEnqueuePoolLibs = GateLibs & {
   pickWithLeases(
     nodes: PoolRow[],
-    o: { job: string; minHeadroom: number; leasePid: number; wait: JobWait },
+    o: {
+      job: string
+      minHeadroom: number
+      leasePid: number
+      wait: JobWait | null
+      dryRun?: boolean
+    },
   ): { decision: Decision; lease: { id: string } | null }
   /** pool-headroom: the check floor pick (fewest running checks that fits, else a `checks_over_capacity` wait). */
   selectCheckFloorNode(
@@ -167,6 +173,18 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[], wait: Jo
   })
 }
 
+/** `headroomPick` would lease `node` now; nothing is leased, recorded or waited for. */
+export function wouldPick(lib: PreEnqueuePoolLibs, node: PoolRow): boolean {
+  const { decision } = lib.pickWithLeases([node], {
+    job: JOB,
+    minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
+    leasePid: process.pid,
+    wait: null,
+    dryRun: true,
+  })
+  return (decision as { readonly action?: unknown }).action === 'place'
+}
+
 /**
  * One critical-pick scope of this process: its headroom picks (re)post a `pre-enqueue-check` board waiter while they
  * wait; however the scope ends (placed, fell through to a floor pick, timed out or threw) the waiter is dropped, so
@@ -222,7 +240,8 @@ export const pickRetryNode = (
   signal: AbortSignal,
   leased: (id: string) => void,
 ): Promise<RetryPick> => {
-  const wait = newJobWait(JOB, true)
+  // The check has run already: it asks for a machine beside those it holds.
+  const wait = newJobWait(JOB, true, 'more')
   return withCriticalWaitScope(lib, () =>
     lib.pickWithBoundedWait(
       async (): Promise<RetryPick> => {

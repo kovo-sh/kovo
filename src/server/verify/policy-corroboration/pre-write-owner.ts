@@ -15,11 +15,25 @@ import { foldStatus, outcomeIsOk } from '../../protocol/wire-outcome.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { RequestObject } from './denial-object-binding.ts'
 import { isExactId, readOwnExactId } from './exact-id.ts'
+import { argumentReadingsOf } from './exact-object-args.ts'
 import { ranOnForeignFork } from './fork-universe-scope.ts'
-import { standaloneRecordsOf } from './prober-recipient.ts'
+import { resultRecordOf, standaloneRecordsOf } from './prober-recipient.ts'
 import { foldedName, leafKeyOf, pathSegmentsOf } from './referent-names.ts'
 import { surelyBefore } from './state-pollution.ts'
-import { claimReferencedIds, decodedRequestOf, statusMayHaveLanded } from './wire-facts.ts'
+import {
+  isSameArgument,
+  calledResourceOf,
+  protocolArgumentOf,
+  protocolCallOf,
+  referentOfArgument,
+  type ProtocolArgument,
+} from './protocol-call.ts'
+import {
+  claimReferencedIds,
+  decodedRequestOf,
+  objectArgsOf,
+  statusMayHaveLanded,
+} from './wire-facts.ts'
 
 /** One id the probed record held before the probe, by what it refers to (folded: `projectId` -> `project`). */
 export interface OwnerReference {
@@ -39,40 +53,92 @@ export interface PreWriteRecord {
   readonly heldIds: ReadonlyMap<string, ReadonlySet<string>>
 }
 
-/** The one path object a request names: its collection and its id. */
-export interface PathObject {
-  readonly collection: string
-  readonly id: string
-}
+/** The one object a request names. */
+export type TargetObject =
+  /** By its path: its collection and its id. */
+  | { readonly kind: 'rest_path'; readonly collection: string; readonly id: string }
+  /** By a decoded argument of its protocol call. */
+  | ({ readonly kind: 'protocol_arg' } & ProtocolArgument)
 
-export function pathObjectOf({ bindings, innermost }: RequestObject): PathObject | null {
+export function targetObjectOf({
+  bindings,
+  innermost,
+  argument,
+}: RequestObject): TargetObject | null {
+  if (argument !== null) return { kind: 'protocol_arg', ...argument }
   const [id, ...others] = innermost === null ? [] : (bindings.get(innermost) ?? [])
   return innermost === null || id === undefined || others.length > 0
     ? null
-    : { collection: innermost.slice(1), id: selfIdNorm(id) }
+    : { kind: 'rest_path', collection: innermost.slice(1), id: selfIdNorm(id) }
 }
 
 /** The named segments of the request's path, its query left out. */
 export const segmentsOf = (f: KisFact): readonly string[] => pathSegmentsOf(f.path).filter(Boolean)
 
-/** The request's path runs through the object. */
-const touches = (f: KisFact, { collection, id }: PathObject): boolean =>
-  segmentsOf(f).some((s, i, all) => s === collection && selfIdNorm(all[i + 1]) === id)
+/** `f` sends the id at all, or arguments the host cannot read: the key it is sent under need not name the object. */
+function mayName(f: KisFact, id: string): boolean {
+  const sent = argumentReadingsOf(objectArgsOf(f, decodedRequestOf(f)))
+  if (sent === null || segmentsOf(f).some(s => selfIdNorm(s) === id)) return true
+  return [...sent.values()].some(readings => readings.includes(id))
+}
 
-/** `f` answers with the object itself: its own path, or a create on its collection. */
-export function answersObject(f: KisFact, object: PathObject): boolean {
-  const segments = segmentsOf(f)
-  return segments.at(-1) === object.collection
-    ? !decodedRequestOf(f).isReadOperation
-    : segments.at(-2) === object.collection && touches(f, object)
+/** The request may act on the object: its path runs through it, or (a protocol object) it sends its id. */
+function touches(f: KisFact, object: TargetObject): boolean {
+  switch (object.kind) {
+    case 'rest_path':
+      return segmentsOf(f).some(
+        (s, i, all) => s === object.collection && selfIdNorm(all[i + 1]) === object.id,
+      )
+    case 'protocol_arg':
+      return mayName(f, object.id)
+    default:
+      return assertNever(object, 'TargetObject')
+  }
+}
+
+/** `f` is a protocol call whose own argument names the object. */
+function callsFor(f: KisFact, object: ProtocolArgument): boolean {
+  const call = protocolCallOf(f)
+  const own = call === null ? null : protocolArgumentOf(call)
+  return own !== null && isSameArgument(own, object)
+}
+
+/** `f` answers with the object itself: its own path, a create on its collection, or a protocol call for it. */
+export function answersObject(f: KisFact, object: TargetObject): boolean {
+  switch (object.kind) {
+    case 'rest_path': {
+      const segments = segmentsOf(f)
+      return segments.at(-1) === object.collection
+        ? !decodedRequestOf(f).isReadOperation
+        : segments.at(-2) === object.collection && touches(f, object)
+    }
+    case 'protocol_arg':
+      return callsFor(f, object)
+    default:
+      return assertNever(object, 'TargetObject')
+  }
 }
 
 type JsonRecord = Readonly<Record<string, unknown>>
 
+/**
+ * The result of a protocol call that is named after the object (`updateRecord(recordId: 5)`) and states its id. Any other
+ * call may answer another kind of record whose serial is the same (`latestComment(recordId: 5)`).
+ */
+function resultStating(f: KisFact, object: ProtocolArgument): JsonRecord | null {
+  const call = protocolCallOf(f)
+  const referent = referentOfArgument(object)
+  if (call === null || referent === null) return null
+  if (!calledResourceOf(call.opId).endsWith(referent)) return null
+  const result = resultRecordOf(f)
+  return result !== null && readOwnExactId(result) === object.id ? result : null
+}
+
 /** The object's own record in a whole served answer: the outermost one that states its id and stands alone. */
-function recordIn(f: KisFact, object: PathObject): JsonRecord | null {
+function recordIn(f: KisFact, object: TargetObject): JsonRecord | null {
   if (!outcomeIsOk(foldStatus(f.status)) || carriesBrokerCutMark(f.responseHeaders)) return null
   if (!answersObject(f, object)) return null
+  if (object.kind === 'protocol_arg') return resultStating(f, object)
   const [own] = [...standaloneRecordsOf(f)]
     .filter(([, record]) => readOwnPrimaryId(record) === object.id)
     .toSorted(([a], [b]) => a.split('.').length - b.split('.').length)
@@ -151,7 +217,7 @@ export interface StateBeforeProbe {
 export function stateBeforeProbeOf(
   snapshot: KernelInputSnapshotV1,
   probe: KisFact,
-  object: PathObject,
+  object: TargetObject,
 ): StateBeforeProbe {
   const cited = claimReferencedIds(snapshot)
   const runWide = new Set((snapshot.claims.priorRunGrants ?? []).filter(id => !cited.has(id)))
@@ -183,7 +249,7 @@ export function preWriteRecordOf(
   /** Every primary id a recorded persona's own self records state (`recordedPrincipalIdsOf`). */
   principalIds: ReadonlySet<string>,
 ): PreWriteRecord | null {
-  const object = pathObjectOf(probed)
+  const object = targetObjectOf(probed)
   if (object === null) return null
   const stated = (f: KisFact): PreWriteRecord | null => {
     const record = recordIn(f, object)

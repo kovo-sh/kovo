@@ -1,22 +1,25 @@
 // @ts-check
-// Which OpenRouter key is there already, and from where: the one place that answers it (`findModelKey`). Read only, and quiet: a key
+// Which model key is there already, and from where: the one place that answers it (`findModelKey`). Read only, and quiet: a key
 // leaves this module only as `key`, and what Kovo says about it has at most its last four characters.
 //
 // Not looked at, on purpose:
 //   - `.env` files of the app or of any repository: such a key belongs to the app.
 //   - The login shell of the user. Starting it runs their profile, which can wait for ever, so it needs a time limit of its own.
 import { join } from 'node:path'
+import { isOpenRouter, MODEL_PROVIDERS, OPENROUTER_PLACE, providerAt } from './model-providers.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
-
-const VARIABLE = 'OPENROUTER_API_KEY'
 
 /**
  * @typedef {'env' | 'user_env' | 'opencode'} FoundSource `user_env`: the variables Windows keeps for the user, which a program that
  *   was started before the key was set does not have
- * @typedef {{ key: string, source: FoundSource, from: string }} KeyThere `from`: the place, as it stands after "the OpenRouter key "
- * @typedef {({ kind: 'environment' } & KeyThere) | { kind: 'kept' } | ({ kind: 'tool', tool: string } & KeyThere) | { kind: 'none' }}
- *   FoundKey `environment`: the user set it for programs like Kovo; `kept`: Kovo's own data of an earlier install should have one, which
- *   only its server can tell; `tool`: another program saved it for itself, so the user has to agree first
+ * @typedef {import('./model-providers.mjs').ModelPlace} ModelPlace
+ * @typedef {{ key: string, source: FoundSource, from: string, place: ModelPlace }} KeyThere `from`: where it is, as it stands after
+ *   "the OpenRouter key "; `place`: whose key it is
+ * @typedef {({ kind: 'environment' } & KeyThere) | { kind: 'kept' } | ({ kind: 'tool' | 'other_provider', yes: string } & KeyThere)
+ *   | { kind: 'none' }} FoundKey `environment`: the user set it for programs like Kovo; `kept`: Kovo's own data of an earlier install
+ *   should have one, which only its server can tell; `tool`: another program saved it for itself, so the user has to agree first;
+ *   `other_provider`: a key of a provider the user has not chosen, so they are asked too; `yes`: what a yes means
+ * @typedef {(ctx: any, variable: string) => Promise<string>} UserKey `windowsUserKey`
  * @typedef {{ env: Record<string, string | undefined>, homedir: string, platform: string, readTextFile: (path: string) => string }} KeyCtx
  */
 
@@ -43,7 +46,7 @@ export const keyEnding = key => key.slice(-4)
 const text = value => (typeof value === 'string' ? value.trim() : '')
 
 /** The key a tool saved, or ''. No file, one Kovo may not read, and one of another shape are all the same: there is no key. */
-function savedKey(/** @type {KeyCtx} */ ctx, /** @type {typeof TOOLS[number]} */ { file, keyIn }) {
+function savedKey(/** @type {KeyCtx} */ ctx, /** @type {Pick<typeof TOOLS[number], 'file' | 'keyIn'>} */ { file, keyIn }) {
   try {
     return text(keyIn(JSON.parse(ctx.readTextFile(file(ctx)))))
   } catch {
@@ -52,32 +55,56 @@ function savedKey(/** @type {KeyCtx} */ ctx, /** @type {typeof TOOLS[number]} */
   }
 }
 
-/** The variable as Windows keeps it for the user, or ''. @param {Parameters<typeof runWindowsPowerShell>[0]} ctx */
-export async function windowsUserKey(ctx) {
-  const read = await runWindowsPowerShell(ctx, `[Environment]::GetEnvironmentVariable('${VARIABLE}', 'User')`)
+/**
+ * The variable as Windows keeps it for the user, or ''.
+ * @param {Parameters<typeof runWindowsPowerShell>[0]} ctx @param {string} variable of `model-providers.mjs`
+ */
+export async function windowsUserKey(ctx, variable) {
+  const read = await runWindowsPowerShell(ctx, `[Environment]::GetEnvironmentVariable('${variable}', 'User')`)
   return read.code === 0 ? text(read.stdout) : ''
 }
 
+/** @param {ModelPlace} place @param {FoundSource} source @param {string[]} values of the provider's variables @returns {KeyThere[]} */
+const keysThere = (place, source, values) =>
+  values.flatMap((key, n) => (key === '' ? [] : [{ key, source, from: `from ${providerAt(place).variables[n]}`, place }]))
+
+/** The keys of one provider in the environment of this program. @param {KeyCtx} ctx @param {ModelPlace} place */
+const ownKeys = (ctx, place) => keysThere(place, 'env', providerAt(place).variables.map(variable => text(ctx.env[variable])))
+
+/** Those that Windows keeps for the user. @param {KeyCtx} ctx @param {ModelPlace} place @param {UserKey} userKey */
+const userKeys = async (ctx, place, userKey) =>
+  ctx.platform === 'win32'
+    ? keysThere(place, 'user_env', await Promise.all(providerAt(place).variables.map(variable => userKey(ctx, variable))))
+    : []
+
 /**
- * The first key that is there: the environment, then the kept one, then another tool's.
+ * The first key that is there: the environment, then the kept one, then another tool's. Last, when the user has not chosen a provider,
+ * the key of another one, if only one other provider has a key: between two, Kovo would have to guess.
  * @param {KeyCtx} ctx
- * @param {{ passed: readonly string[], kept: boolean, tools: boolean, windowsUserKey: (ctx: any) => Promise<string> }} look `passed`: the
- *   endings of the keys that do not count, because OpenRouter refused them or the user wants another one; `kept`: an earlier install
- *   recorded a key; `tools`: somebody is there to answer whether Kovo may use another tool's key
+ * @param {{ passed: readonly string[], kept: boolean, asks: boolean, place: ModelPlace, chosen: boolean,
+ *   windowsUserKey: UserKey }} look `passed`: the endings of the keys that do not count, because
+ *   the provider refused them or the user wants another one; `kept`: an earlier install recorded a key; `asks`: somebody is there to
+ *   answer whether Kovo may use a key; `place`: whose key setup wants; `chosen`: the user named that provider
  * @returns {Promise<FoundKey>}
  */
-export async function findModelKey(ctx, { passed, kept, tools, windowsUserKey: userKey }) {
+export async function findModelKey(ctx, { passed, kept, asks, place, chosen, windowsUserKey: userKey }) {
   const counts = (/** @type {string} */ key) => key !== '' && !passed.includes(keyEnding(key))
-  const own = text(ctx.env[VARIABLE])
-  if (counts(own)) return { kind: 'environment', key: own, source: 'env', from: `from ${VARIABLE}` }
-  if (ctx.platform === 'win32') {
-    const key = await userKey(ctx)
-    if (counts(key)) return { kind: 'environment', key, source: 'user_env', from: `from ${VARIABLE}` }
-  }
+  const first = (/** @type {KeyThere[]} */ keys) => keys.find(({ key }) => counts(key))
+  // Windows is only asked when it has to be: that starts a program.
+  const own = first(ownKeys(ctx, place)) ?? first(await userKeys(ctx, place, userKey))
+  if (own !== undefined) return { kind: 'environment', ...own }
   if (kept) return { kind: 'kept' }
-  for (const entry of tools ? TOOLS : []) {
+  if (!asks || !isOpenRouter(place)) return { kind: 'none' }
+  for (const { tool, source, ...entry } of TOOLS) {
     const key = savedKey(ctx, entry)
-    if (counts(key)) return { kind: 'tool', tool: entry.tool, key, source: entry.source, from: `that ${entry.tool} saved` }
+    const from = `that ${tool} saved`
+    if (counts(key)) return { kind: 'tool', yes: `use the key ${from}`, key, source, from, place: OPENROUTER_PLACE }
   }
-  return { kind: 'none' }
+  if (chosen) return { kind: 'none' }
+  const region = /** @type {const} */ ('any')
+  const others = MODEL_PROVIDERS.filter(({ id }) => id !== place.provider).map(({ id }) => ({ provider: id, region }))
+  const keys = await Promise.all(others.map(async at => [...ownKeys(ctx, at), ...(await userKeys(ctx, at, userKey))]))
+  const [only = [], ...more] = keys.filter(there => there.length > 0)
+  const other = more.length === 0 ? first(only) : undefined
+  return other === undefined ? { kind: 'none' } : { kind: 'other_provider', yes: `use that ${providerAt(other.place).name} key`, ...other }
 }

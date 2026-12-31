@@ -61,7 +61,7 @@ const EXAMPLES: readonly SdkExample[] = [
     oracle: 'intra_tenant_rbac',
     mode: 'bfla',
     body: `// Confirms when the wire shows a role boundary crossed: principal_b was refused this very operation (403) and got past
-// the refusal, or raised its own role. A 2xx nobody ever refused stays an open lead (effect_policy_open) for the source review.
+// the refusal. A 2xx nobody ever refused, a self-raised role included, stays an open lead (effect_policy_open) for the source review.
 // principal_a outranks principal_b in ONE tenant by declared rank (p.rank), never by kovo.personas order.
 const ranked = kovo.personas
   .filter(p => p.authenticated && p.rank !== null)

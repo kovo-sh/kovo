@@ -45,7 +45,7 @@ export function personaVaultSlotValue(persona: ResolvedPersona, rawSlot: string)
 }
 
 /** A full email address: an `@` with a non-empty local part and domain. Any other login name is a bare identifier. */
-function isFullEmailAddress(value: string): boolean {
+export function isFullEmailAddress(value: string): boolean {
   const text = value.trim()
   const at = text.lastIndexOf('@')
   return at > 0 && at < text.length - 1

@@ -59,12 +59,7 @@ import {
   type PinCaseVerdict,
   type SelfDescribingPinCase,
 } from './parity-universal-impact-pin.ts'
-import {
-  WIRE_RBAC_MEMBER_ID,
-  wireRbacInputOf,
-  wireRbacOutcomeOf,
-  type WireRbacPin,
-} from './parity-wire-rbac-round.ts'
+import { wireRbacInputOf, wireRbacOutcomeOf, type WireRbacPin } from './parity-wire-rbac-round.ts'
 import { settleQueryDiffFixture, withHostCanaries } from './query-diff-canaries.ts'
 import { settleLegacyTemporalPin } from './temporal-legacy-causal.ts'
 
@@ -192,7 +187,7 @@ const rbacCoreOf = (pin: RawPin): Settled =>
 
 function wireRbac(pin: RawPin): Settled {
   const { claim, hops } = pin as unknown as WireRbacPin
-  const { input } = wireRbacInputOf({ claim, memberId: WIRE_RBAC_MEMBER_ID, hops })
+  const { input } = wireRbacInputOf({ claim, hops })
   const outcome = wireRbacOutcomeOf(evaluateWireRbac(input))
   return outcome === 'confirmed'
     ? { confirmed: true, code: null }

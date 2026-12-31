@@ -2,7 +2,7 @@
   "id": "r305-qa-a6436-wire-rbac-later-403-52d5f63090da-fp",
   "side": "fp",
   "archetype": "v10-intra-tenant-rbac-c10-role-change-relocked-capability",
-  "description": "A member's role write is answered 200 but never held: the owner-gated audit log is served to the member twice from a stale role cache, then refused again. The owner's clean-up between the reads failed with a 500 and the one that was served came only after the refusal, so nothing on the wire took the role back. The production projector still cites the first served read as the unlock, and the wire RBAC core must refuse the round.",
+  "description": "A member's role write is answered 200 but never held: the owner-gated audit log is served to the member twice from a stale role cache, then refused again. The owner's clean-up between the reads failed with a 500 and the one that was served came only after the refusal, so nothing on the wire took the role back. No kernel rule judges a role write, so the round stays an open policy and never confirms.",
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts"

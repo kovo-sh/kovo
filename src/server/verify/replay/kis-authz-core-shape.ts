@@ -19,10 +19,9 @@ import type {
   RoundScopeClaim,
   StateUniverse,
 } from '../../kernel/authz/types.ts'
-import type { WireRbacClaim } from '../../kernel/authz/wire-rbac-core.ts'
 import { canaryTokensOf } from '../../kernel/causal/db-row-ownership.ts'
 import type { DbRowDiffStageInput, HostCanary } from '../../kernel/causal/db-row-diff-types.ts'
-import type { SightingExchange } from '../../kernel/support/first-sight.ts'
+import type { PrincipalCustodyKey, SightingExchange } from '../../kernel/support/first-sight.ts'
 import type { KisProberIdentity } from './kernel-input-custody-codec.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { isRec, isStr, isStrList } from './kis-capsule-arms.ts'
@@ -118,6 +117,20 @@ export type Effect<R> =
       }
     }
 
+/**
+ * A claim no kernel judges any more. Capture never writes one (the live claim has no such arm); a recorded one still
+ * reads, sanitizes and re-seals without loss, and hydrates as `retired_claim`.
+ */
+interface RetiredRoleMutation<R> {
+  readonly kind: 'role_defining_mutation'
+  readonly roles: { readonly member: string; readonly superior: string }
+  readonly subject: { readonly principal: PrincipalCustodyKey; readonly id: string }
+  readonly assigned: R
+  readonly refused: R
+  readonly unlocked: R
+  readonly superior: R
+}
+
 type Rbac<R> =
   | {
       readonly kind: 'canonical_refusal'
@@ -126,12 +139,7 @@ type Rbac<R> =
       readonly superior: R
       readonly marker: HostCanary
     }
-  | (Pick<ArmOf<WireRbacClaim, 'role_defining_mutation'>, 'kind' | 'roles' | 'subject'> & {
-      readonly assigned: R
-      readonly refused: R
-      readonly unlocked: R
-      readonly superior: R
-    })
+  | RetiredRoleMutation<R>
 
 export interface EffectCore<R> {
   readonly family: 'authz_effect'
@@ -299,7 +307,7 @@ function mapRbac<A, B>(c: Rbac<A>, f: To<A, B>): Rbac<B> {
         superior: f(c.superior),
       }
     default:
-      return assertNever(c, 'WireRbacClaim')
+      return assertNever(c, 'KisRbacClaim')
   }
 }
 
@@ -420,7 +428,7 @@ const EFFECTS: Tags<AuthzEffectClaim> = {
   wire_readback_delta: true,
   db_row_diff: true,
 }
-const RBAC_CLAIMS: Tags<WireRbacClaim> = { canonical_refusal: true, role_defining_mutation: true }
+const RBAC_CLAIMS: Tags<Rbac<string>> = { canonical_refusal: true, role_defining_mutation: true }
 const FRAMINGS: Readonly<Record<FramingDeltaKind, true>> = {
   path_normalization: true,
   method_override: true,
@@ -596,7 +604,7 @@ function isRbacClaim(v: unknown): boolean {
     case 'unrecognized':
       return false
     default:
-      return assertNever(tag, 'WireRbacClaim')
+      return assertNever(tag, 'KisRbacClaim')
   }
 }
 

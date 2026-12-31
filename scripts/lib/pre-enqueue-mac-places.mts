@@ -23,7 +23,8 @@ export const macPlaces = <N extends Rows[number]>(o: {
   readonly say: (line: string) => void
 }): MacPlaces<PeerPick, N> => {
   // It never stands on the admission board: only a check that waits for a Linux worker does (post-job-placement.mts).
-  const wait = newJobWait('pre-enqueue-check', false)
+  // Whether the check has a machine by now is not known here: its plan, checks step and files each wait on their own.
+  const wait = newJobWait('pre-enqueue-check', false, null)
   return {
     pollMs: o.pollMs,
     pick: async nodes => {

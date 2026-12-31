@@ -15,6 +15,7 @@ import type { KernelReviewJob } from './kovo-dispatch-kernel-review-session.mts'
 import { CORPUS_DIR_REL } from './kovo-dispatch-review-commit.mts'
 import { gateVerdict, verdictExits } from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { wallClock } from './post-job-placement.mts'
 import { runOffloadedPostJobCommand, spawnPoolScheduler } from './post-job-remote-offload.mts'
@@ -65,11 +66,13 @@ export function refreshTpBaseline(
     clock: wallClock,
     say,
   }
+  const jobId = newPoolJobId()
   const run = kernelCheckResult(
     offloadWithCapacityWait(placed, wait =>
       runOffloadedPostJobCommand({
         ...placed,
         wait,
+        jobId,
         argv: [process.execPath, ...args],
         writes: [TP_BASELINE_REL],
         requiredCap: null,

@@ -41,6 +41,7 @@ import {
   unframe as unframeOutput,
 } from './heavy-script-offload.mts'
 import { shellQuote } from './shell-quote.mts'
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import type { WaitClock } from './post-job-placement.mts'
 import { underTestRunner } from './pool-leases.mjs'
@@ -202,6 +203,7 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       jobKind: KERNEL_CHECK_JOB_KIND,
       requiredCap: null,
       wait: null,
+      jobId: newPoolJobId(),
       timeoutMs: s.timeoutMs,
       env: s.env,
       runLocal: runHere,

@@ -81,6 +81,7 @@ import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts
 import { markFailed } from './merge-train-settlement.mts'
 import { queuePath, readQueue } from './merge-train-queue-store.mts'
 import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
+import { newPoolJobId } from './pool-critical-waiter.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { shellQuote } from './pool-remote-run.mts'
@@ -438,6 +439,7 @@ export async function runBatchRemote(o: {
   const call = (args: readonly string[]) =>
     o.pool.scheduler(args, { cwd: o.repo, env: o.env, timeoutMs: NO_WALL_CLOCK })
   const pickArgs = ['pick', '--job', RECHECK_JOB_KIND, '--exclude-node', 'local']
+  pickArgs.push('--job-id', newPoolJobId())
   const pick = call([...pickArgs, '--lease-pid', String(process.pid), '--json'])
   const p = schedulerAnswer(pick.stdout)
   if (p.action !== 'place' || typeof p.node !== 'string' || p.node === 'local')

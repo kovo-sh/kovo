@@ -358,22 +358,25 @@ function requireJobKind(kind) {
 
 /**
  * Journal one refusal of a job. `wait` is that job's own wait (pool-critical-waiter `JobWait`; null: a pick nobody
- * retries): its first refusal is kept there, where the job's next pick finds it, in this process or another.
+ * retries): its first refusal is kept there, where the job's next pick finds it, in this process or another. `jobId`: the
+ * id all picks of that job share, when its caller has one.
  */
-export function journalWait({ jobKind, wait = null, now = Date.now(), env = process.env }) {
+export function journalWait({ jobKind, wait = null, jobId, now = Date.now(), env = process.env }) {
   if (wait) wait.since ??= now
-  appendPoolEvent({ type: 'wait', ts: now, jobKind, waitId: wait?.id }, { env })
+  const ev = { type: 'wait', ts: now, jobKind, waitId: wait?.id, asks: wait?.asks, jobId }
+  appendPoolEvent(ev, { env })
 }
 
-function journalPlacement({ decision, rec, jobKind, wait, now, env }) {
+function journalPlacement({ decision, rec, jobKind, wait, jobId, now, env }) {
   const kind = rec?.jobKind ?? jobKind
-  if (decision?.action === 'wait') return journalWait({ jobKind: kind, wait, now, env })
+  if (decision?.action === 'wait') return journalWait({ jobKind: kind, wait, jobId, now, env })
   if (decision?.action !== 'place') return
   requireJobKind(kind)
   const queueWaitMs = Math.max(0, now - (wait?.since ?? now))
   if (wait) wait.since = null // over: a later refusal of the same job starts anew
   const ev = { type: 'place', ts: now, node: decision.node, jobKind: kind, leased: !!rec }
-  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs, waitId: wait?.id }, { env })
+  const asked = { waitId: wait?.id, asks: wait?.asks, jobId }
+  appendPoolEvent({ ...ev, leaseId: rec?.id, queueWaitMs, ...asked }, { env })
 }
 
 /**
@@ -407,7 +410,7 @@ export function renewPlacementLease(id, { ttlMs, pgid, ...opts } = {}) {
  * `trackGateDemand`: this merge-gate pick may record a gate demand (pool-gate-demand `nextGateDemand`); any
  * merge-gate placed on a remote node clears it. The decision is journaled (`place` with `leased`/`queueWaitMs`, or
  * `wait`) unless `journal: false` (a dry run that places nothing); `jobKind` labels `wait` events, which record no lease.
- * `wait`: the job's wait across its picks (`journalWait`); absent, the pick is the job's only one.
+ * `wait`: the job's wait across its picks (`journalWait`); absent, the pick is the job's only one. `jobId`: `journalWait`.
  * `inflightByNode` is always the shared turbo fold (`leaseInflight`); a legacy `weight` option is ignored.
  */
 export function transactPlacement({
@@ -417,6 +420,7 @@ export function transactPlacement({
   journal = true,
   trackGateDemand = false,
   wait = null,
+  jobId,
   ...opts
 }) {
   const o = resolveOpts(opts)
@@ -438,6 +442,7 @@ export function transactPlacement({
       rec: res.lease,
       jobKind: kind,
       wait,
+      jobId,
       now: o.now,
       env: o.env,
     })

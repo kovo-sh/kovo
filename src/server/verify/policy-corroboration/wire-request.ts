@@ -40,7 +40,7 @@ export function isAnonymousKisFact(snapshot: KernelInputSnapshotV1, f: KisFact):
   )
 }
 
-const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
+export const protocolInputOf = (f: KisFact): ProtocolRequestInput => ({
   origin: f.origin,
   method: f.method,
   path: kisLosslessPathOf(f),

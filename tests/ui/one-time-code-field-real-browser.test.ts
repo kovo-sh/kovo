@@ -111,6 +111,7 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
       peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
+    () => {},
   )
   return { result, seen }
 }

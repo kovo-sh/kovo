@@ -951,6 +951,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
       peerCredentials: () => new Set(),
     },
     { kind: 'no_run' },
+    () => {},
   )
   checkPerfBudget({
     file: import.meta.filename,

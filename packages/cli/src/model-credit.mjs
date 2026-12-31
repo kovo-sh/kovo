@@ -6,9 +6,12 @@
 // against the stored profile (the CLI never holds the key again); once a check passes the warning is cleared.
 // A key with some credit, but less than the first scan's default cap, is not low: the same envelopes carry a
 // `model_credit_below_cap` warning instead, from the key step on.
+// Only OpenRouter tells a balance. A key of another provider is recorded with an unknown one, so nothing here speaks of it: when the
+// money is gone, the scan says what that provider answered (`refusedCalls` in `model-in-use.mjs`).
 import { redactText } from './fix-prompt.mjs'
 import { BUDGET_PRESETS, LAB_DEFAULT_BUDGET_PRESET } from './live-target.mjs'
-import { lowCreditNotice, OPENROUTER_CREDITS_URL, OPENROUTER_DEFAULT_PROFILE } from './openrouter-auth.mjs'
+import { modelProfile, OPENROUTER_PLACE, providerAt, wantedPlace } from './model-providers.mjs'
+import { lowCreditNotice, OPENROUTER_CREDITS_URL } from './openrouter-auth.mjs'
 import { rpcCall } from './rpc.mjs'
 import { localConnection } from './setup-recovery.mjs'
 import { isPassed, loadSetupState, saveSetupState } from './setup-state.mjs'
@@ -51,7 +54,7 @@ export async function recheckModelCredit(ctx, home, state, testModel) {
   const profileId = rec.details.profileId
   if (typeof profileId !== 'string') throw new CliError('The saved model_key step has no OpenRouter profile id.')
   try {
-    await testModel(ctx, localConnection(ctx, home), { ...OPENROUTER_DEFAULT_PROFILE, id: profileId, key: '', enabled: true })
+    await testModel(ctx, localConnection(ctx, home), { ...modelProfile(OPENROUTER_PLACE), id: profileId, key: '', enabled: true })
   } catch (error) {
     return { state, check: { kind: 'still_low', reason: redactText(error?.message ?? error, { max: 300 }) } }
   }
@@ -125,6 +128,13 @@ export function creditBelowCap(state, capUsd, lowerCommand) {
     `stops when credit runs out. Add credit at ${OPENROUTER_CREDITS_URL} or lower the cap with \`${lowerCommand(lower)}\`.`
   return { kind: 'below_cap', balanceUsd, capUsd, warning: { code: 'model_credit_below_cap', message } }
 }
+
+/**
+ * Who is paid for a scan, as the question about a live app names it. Which provider another Kovo has, this computer does not know.
+ * @param {object} ctx @param {string} home @param {{url: string}} conn the scan's connection
+ */
+export const paidProvider = (ctx, home, conn) =>
+  localConnection(ctx, home).url === conn.url ? providerAt(wantedPlace(loadSetupState(home, ctx.now()))).name : 'the AI model'
 
 /** The below-cap warning for the first (lab) scan's default cap, if any. @param {SetupState} state */
 function firstScanWarnings(state) {

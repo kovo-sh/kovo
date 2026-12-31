@@ -177,7 +177,8 @@ function missingAtStep({ step, blockedRequests, provider, mailed }: SignInFacts)
  *  4. A request Kovo itself refused, unless the app answered an error, to the one hand-off of a token too: that never reads as
  *     a refusal of the credentials.
  *  5. A code step Kovo has no code for, whatever the app answered on the way there.
- *  6. A rate limit that any request ran into, except at a code step.
+ *  6. A rate limit that any request ran into. At a code step only one that turned away the code Kovo typed: after any other
+ *     one the code itself was refused.
  *  7. A completed sign-in whose headers proved nothing, unless the app answered an error to the token they held.
  *  8. A mail the app was never asked for: an answer to the form Kovo sent instead says nothing of the account. A form that
  *     Kovo could not act on, because a window lay over it or, unless the provider calls the page's library too old, because
@@ -218,7 +219,7 @@ export function signInCause(facts: SignInFacts): SignInCause {
   if (refused !== null) return refused
 
   if (lacksCode) return { kind: 'code_step' }
-  if (limited !== null && code !== 'MFA_REQUIRED')
+  if (limited !== null && (code !== 'MFA_REQUIRED' || limited.stoppedSignIn))
     return { kind: 'rate_limited', retryAfterSec: limited.retryAfterSec }
   const token = facts.accepted?.answer ?? null
   if (stop.kind === 'headers_unproven' && (token === null || token.status < 400))

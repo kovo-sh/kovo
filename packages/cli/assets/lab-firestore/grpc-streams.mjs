@@ -12,45 +12,39 @@ import { beginGrpc, endGrpc, framed, isGrpc, messagesOf } from './grpc.mjs'
 import { messageBytes, readMessage } from './protobuf.mjs'
 import { checkDatabase } from './streams.mjs'
 import { authorizationsOf } from './who.mjs'
+import { writeInParts } from './write-in-parts.mjs'
 
 const PATH = /^\/google\.firestore\.v1\.Firestore\/(Listen|Write)$/
 
 /** @typedef {import('./streams.mjs').StreamKind} StreamKind */
 
 /**
- * The server's side of a stream. A message that the other side has no room for waits in Node's buffer, and {@link whenFree} says when that
- * is written, so nobody writes many of them (RFC 9113 5.2: each stream has a window of its own, whose size the reader names).
+ * The server's side of a stream. One message is written after the other, as the other side takes them, and `whenFree` says when all are.
  * @param {import('node:http2').Http2ServerResponse} res @param {string} answer the message that is told @param {() => void} onOver
  */
 function createGrpcLine(res, answer, onOver) {
   const { stream } = res
   let hasEnded = false
+  let turn = Promise.resolve()
   const isOver = () => hasEnded || stream.closed || stream.destroyed
   /** @param {import('./refusals.mjs').Refusal | null} refusal */
   function finish(refusal) {
     if (isOver()) return
     hasEnded = true
-    endGrpc(res, refusal)
+    turn = turn.then(() => endGrpc(res, refusal))
     onOver()
   }
   res.once('close', onOver)
   return {
     /** @param {object} message */
     tell(message) {
-      if (!isOver()) res.write(framed(messageBytes(answer, message)))
+      if (isOver()) return
+      const bytes = framed(messageBytes(answer, message))
+      turn = turn.then(() => writeInParts(res, bytes))
     },
     end: finish,
     isOver,
-    /** @returns {Promise<void>} */
-    whenFree: () =>
-      new Promise(done => {
-        if (!stream.writableNeedDrain) return done()
-        const go = () => {
-          stream.off('drain', go).off('close', go)
-          done()
-        }
-        stream.on('drain', go).on('close', go)
-      }),
+    whenFree: () => turn,
   }
 }
 

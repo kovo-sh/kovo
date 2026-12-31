@@ -1,4 +1,5 @@
-// Durable record of the last failed OpenRouter browser sign-in (step `model_key`).
+// Durable record of the last key that did not get into Kovo: a failed OpenRouter browser sign-in, or a typed or piped key (step
+// `model_key`).
 //
 // The detached listener (`openrouter-signin.mjs`) only leaves its failure in `<kovoHome>/run/openrouter-signin.json`,
 // which the next sign-in replaces. Whoever sees it first (`kovo status --json` or `kovo setup --json`) records it
@@ -8,6 +9,7 @@
 // `<kovoHome>/logs/setup.log`. Non-secret text only: reasons are already redacted.
 import { redactText } from './fix-prompt.mjs'
 import { forgetKeyLine } from './key-line.mjs'
+import { keyName, OPENROUTER_PLACE } from './model-providers.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { applyOutcome, isPassed, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
@@ -15,7 +17,13 @@ import { applyOutcome, isPassed, loadSetupState, nextStep, saveSetupState } from
  * @typedef {import('./openrouter-auth.mjs').SignInStage} SignInStage
  * @typedef {import('./setup-state.mjs').SignInFailure} SignInFailure
  * @typedef {import('./setup-state.mjs').SetupState} SetupState
+ * @typedef {import('./model-providers.mjs').ModelPlace} ModelPlace
  */
+
+/** How a failure names its provider; without a name it is about OpenRouter. @param {ModelPlace} place */
+export const failedProvider = ({ provider }) => (provider === 'openrouter' ? {} : { provider })
+/** @param {SignInFailure} failure @returns {ModelPlace} */
+const placeOfFailure = ({ provider }) => (provider === undefined ? OPENROUTER_PLACE : { provider, region: 'any' })
 
 /** @type {Record<Exclude<SignInStage, 'link_ended'>, string>} */
 const STAGE_TEXT = {
@@ -33,8 +41,19 @@ const SIGN_IN_RETRY = Object.freeze([
   { text: 'Skip for now and add the OpenRouter key later in the dashboard', command: 'kovo setup --json --skip-model-key' },
 ])
 
+/** @param {SignInFailure} failure */
+const retryOf = failure => {
+  if (failure.provider === undefined) return [...SIGN_IN_RETRY]
+  const key = keyName(placeOfFailure(failure))
+  return [
+    { text: `Ask for the ${key} again`, command: 'kovo setup --json' },
+    { text: `Skip for now and add the ${key} later in the dashboard`, command: 'kovo setup --json --skip-model-key' },
+  ]
+}
+
 /** One plain sentence, reason first. @param {SignInFailure} failure */
 export function signInFailureMessage(failure) {
+  if (failure.provider !== undefined) return `The ${keyName(placeOfFailure(failure))} is not in Kovo: ${failure.reason}`
   // Nothing went wrong: the user read first, or was away.
   if (failure.stage === 'link_ended') return `${failure.reason} The next \`kovo setup --json\` gives a fresh one.`
   return `The OpenRouter sign-in failed while ${STAGE_TEXT[failure.stage]}: ${failure.reason}`
@@ -47,7 +66,7 @@ export function signInFailureMessage(failure) {
  * @param {SetupState} state @param {SignInFailure} safe @param {number} nowMs @returns {SetupState}
  */
 function withFailedKeyStep(state, safe, nowMs) {
-  const outcome = { kind: 'failed', reason: signInFailureMessage(safe), remediation: [...SIGN_IN_RETRY] }
+  const outcome = { kind: 'failed', reason: signInFailureMessage(safe), remediation: retryOf(safe) }
   if (nextStep(state) === 'model_key') return applyOutcome(state, 'model_key', outcome, nowMs)
   if (!state.restartPending || isPassed(state.steps.model_key)) return state
   const record = { status: 'failed', at: new Date(nowMs).toISOString(), reason: outcome.reason, remediation: outcome.remediation }
@@ -63,7 +82,7 @@ function withFailedKeyStep(state, safe, nowMs) {
 export function restartStatusWithSignIn(state, message, fixes) {
   const failure = state.signInFailure
   if (!failure || isPassed(state.steps.model_key)) return { message, fixes: [...fixes] }
-  return { message: `${signInFailureMessage(failure)} ${message}`, fixes: [...SIGN_IN_RETRY, ...fixes] }
+  return { message: `${signInFailureMessage(failure)} ${message}`, fixes: [...retryOf(failure), ...fixes] }
 }
 
 /**
@@ -102,7 +121,10 @@ export function recordSignInFailure(home, failure, nowMs) {
   const state = loadSetupState(home, nowMs)
   const known = state.signInFailure
   if (known && known.at === failure.at && known.reason === failure.reason) return state
-  const safe = { stage: failure.stage, reason: redactText(failure.reason, { max: 500 }), at: failure.at }
+  const { provider } = failure
+  const safe = {
+    stage: failure.stage, reason: redactText(failure.reason, { max: 500 }), at: failure.at, ...(provider === undefined ? {} : { provider }),
+  }
   const next = withFailedKeyStep({ ...state, signInFailure: safe }, safe, nowMs)
   saveSetupState(home, next)
   forgetKeyLine(home)

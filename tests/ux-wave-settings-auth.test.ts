@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer, request as httpRequest } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -13,6 +13,7 @@ import {
   DEFAULT_PROVIDER,
   importProjectSpec,
   maxDnsExportBytes,
+  newRun,
 } from '../src/domain.ts'
 import { parseCurlOrHeaderInput, tokenizeCurlArgs } from '../src/shared/curl-parse.ts'
 import { parseDnsInventory } from '../src/shared/passive-dns.ts'
@@ -28,6 +29,7 @@ import { createProjectPersona } from '../src/server/boundary/custody/vault.ts'
 // Registers the mounted-repo reader port read by resolvePrimaryLabRepoDir (A9d).
 import '../src/server/remediation/github-connector.ts'
 import { Store } from '../src/server/store.ts'
+import { listenOnFreePort } from './helpers/kovo-server.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { resolvePrimaryLabRepoDir, testPersonaAuth } from '../src/server/worker-session-reader.ts'
 
@@ -455,6 +457,116 @@ test('C1: serve.ts deletes bootstrap-url on bootstrap & rotate-session and serve
   const modalSrc = readFileSync(join(process.cwd(), 'src/components/settings/DevicesSessionModal.tsx'), 'utf8')
   assert.match(modalSrc, /\/_kovo\/auth\/status/)
   assert.match(modalSrc, /Loopback-only pairing URL/)
+})
+
+test('the link to a run works once, for 24 hours, also after a restart; every other link keeps 5 minutes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-run-links-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const storage = openPrimedStore(dir)
+  t.after(() => storage.close())
+  const project = storage.createProject({
+    requestId: randomUUID(), name: 'app-a', seeds: ['https://app-a.example.com'], environment: 'public', includeSubdomains: false,
+  })
+  const newRunId = () => storage.createRun(newRun.parse({
+    requestId: randomUUID(), projectId: project.id, goal: 'QA', capabilityTier: 1,
+  })).id
+  const [run, otherRun] = [newRunId(), newRunId()]
+  const logged: string[] = []
+  for (const name of ['log', 'warn', 'error'] as const) t.mock.method(console, name, (...said: unknown[]) => logged.push(said.join(' ')))
+
+  const minute = 60_000
+  const day = 24 * 60 * minute
+  let clock = Date.parse('2026-12-30T09:00:00Z')
+  const start = async () => {
+    const { local, origin } = await listenOnFreePort(port => createKovoLocalServer({
+      app: { fetch: () => new Response('ok') }, directory: dir, port, store: storage, now: () => clock,
+    }))
+    const stop = async () => {
+      local.server.closeAllConnections()
+      await new Promise<void>(done => local.server.close(() => done()))
+    }
+    return { local, origin, stop }
+  }
+  let kovo = await start()
+  t.after(() => kovo.stop())
+  const post = (path: string, body?: string) => fetch(`${kovo.origin}/_kovo/auth/${path}`, {
+    method: 'POST', headers: { Origin: kovo.origin, Cookie: `kovo_local=${kovo.local.token}` }, ...(body === undefined ? {} : { body }),
+  })
+  const tokens: string[] = []
+  const linkFor = async (purpose?: object) => {
+    const res = await post('pairing-link', purpose && JSON.stringify(purpose))
+    assert.equal(res.status, 200)
+    const link = await res.json() as { url: string; expiresAt: string; ttlSeconds: number }
+    const url = new URL(link.url)
+    assert.deepEqual([url.pathname, [...url.searchParams.keys()]], ['/', ['bootstrap']], 'the address holds the token alone')
+    const token = url.searchParams.get('bootstrap')!
+    tokens.push(token)
+    return { token, livesMs: Date.parse(link.expiresAt) - clock, ttlSeconds: link.ttlSeconds }
+  }
+  const forRun = (runId: string) => linkFor({ for: 'run', runId })
+  const opens = async (token: string) =>
+    (await fetch(`${kovo.origin}/runs/${run}?bootstrap=${token}`, { redirect: 'manual' })).status === 303
+  const file = join(dir, 'run-links')
+
+  // Nothing said, or a device: 5 minutes.
+  for (const purpose of [undefined, { for: 'device' }]) {
+    const { token, livesMs, ttlSeconds } = await linkFor(purpose)
+    assert.deepEqual([livesMs, ttlSeconds], [5 * minute, 300])
+    clock += 5 * minute
+    assert.equal(await opens(token), false)
+  }
+  assert.equal(existsSync(file), false, 'only the links of runs are written down')
+
+  // What is asked for wrongly gets no link.
+  assert.equal((await post('pairing-link', JSON.stringify({ for: 'run', runId: randomUUID() }))).status, 404)
+  for (const body of ['{', '{"for":"run"}', '{"for":"week"}', `{"runId":"${run}"}`])
+    assert.equal((await post('pairing-link', body)).status, 400, body)
+
+  // One open link per run, beside more device links than may be open, and after a restart.
+  const first = await forRun(run)
+  assert.deepEqual([first.livesMs, first.ttlSeconds], [day, 86_400])
+  const devices: string[] = []
+  for (let n = 0; n < 11; n++) devices.push((await linkFor()).token)
+  const other = await forRun(otherRun)
+  assert.notEqual(other.token, first.token)
+  assert.equal(await opens(devices[0]!), false, 'the 11th device link ended the oldest')
+  assert.equal(await opens(devices[1]!), true, 'a link to a run ended none')
+  assert.equal(statSync(file).mode & 0o777, 0o600)
+  await kovo.stop()
+  kovo = await start()
+  assert.equal(await opens(devices[2]!), false)
+  clock += day - minute
+  assert.deepEqual(await forRun(run), { ...first, livesMs: minute }, 'asked again: the same link, with what is left of its time')
+  assert.equal(await opens(first.token), true, '23 h 59 min')
+  assert.equal(await opens(first.token), false, 'once')
+  assert.ok(!readFileSync(file, 'utf8').includes(first.token))
+  clock += 2 * minute
+  assert.equal(await opens(other.token), false, '24 h 1 min')
+  assert.equal(existsSync(file), false)
+  const second = await forRun(run)
+  assert.ok(second.token !== first.token && second.livesMs === day, 'after it was used: a new one')
+
+  // Signed out everywhere: neither this server nor the next one takes it.
+  const oldToken = kovo.local.token
+  assert.equal((await post('rotate-session')).status, 200)
+  assert.notEqual(kovo.local.token, oldToken)
+  assert.equal(existsSync(file), false)
+  assert.equal(await opens(second.token), false)
+  await kovo.stop()
+  kovo = await start()
+  assert.equal(await opens(second.token), false)
+
+  // A file that others can read, or that is damaged, gives no link, and Kovo starts all the same.
+  for (const spoil of [() => chmodSync(file, 0o644), () => writeFileSync(file, readFileSync(file, 'utf8').slice(1))]) {
+    const { token } = await forRun(run)
+    await kovo.stop()
+    spoil()
+    kovo = await start()
+    assert.equal(existsSync(file), false)
+    assert.equal(await opens(token), false)
+  }
+  assert.equal(logged.filter(line => line.includes(file)).length, 2)
+  for (const token of tokens) assert.ok(!logged.join('\n').includes(token), 'no link in a log')
 })
 
 test('C2: testPersonaAuth flags identical 200 SPA shells as inconclusive and follows 1 same-origin 302 redirect', async t => {

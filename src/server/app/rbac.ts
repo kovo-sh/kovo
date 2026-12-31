@@ -2,8 +2,8 @@
  * Who may do what in a team workspace (Kovo Pro).
  *
  * The HTTP boundary (`scripts/serve.ts`) classifies every request with `requestOperation` and checks it with
- * `accessDenial` before any handler runs. Anything not listed below falls back to the safe side: a read needs a signed-in
- * member, a mutation needs an admin. A new server function therefore needs no entry here unless members may call it.
+ * `accessDenial` before any handler runs. Every server function is listed below; one that is not needs an admin, whatever
+ * its HTTP method. Any other address falls back to the safe side: a read needs a signed-in member, a mutation an admin.
  */
 import { createHash } from 'node:crypto'
 import type { RunCommand } from '../../domain.ts'
@@ -37,9 +37,34 @@ export interface Operation {
 
 type ModuleOperations = Partial<Record<Permission, readonly string[]>>
 
-/** Server functions by module. `administer` is the default; those are listed so the audit log can name them. */
+/** Every server function by module. */
 export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperations>> = {
   'src/actions.ts': {
+    read: [
+      'workspaceData',
+      'listModels',
+      'listProviders',
+      'openRouterSignInProgress',
+      'openRouterHostChoices',
+      'projectData',
+      'getGithubStatus',
+      'listGithubRepositories',
+      'personaCheckProgressAction',
+      'readWorkerSessionAction',
+      'runData',
+      'readRunEventsPage',
+      'runShellData',
+      'readArtifact',
+      'listRunFilesAction',
+      'readRunFileSliceAction',
+      'readExchange',
+      'searchRunExchanges',
+      'downloadReportMarkdown',
+      'exportReportTextAction',
+      'exportSarifAction',
+      'findingReproductionsAction',
+      'checkRunLabHealthAction',
+    ],
     sign_in: [
       'startGithubDeviceFlowAction',
       'pollGithubDeviceFlowAction',
@@ -61,6 +86,7 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'saveProvider',
       'rotateProviderKey',
       'removeProvider',
+      'startOpenRouterSignIn',
       'toggleModelProfile',
       'removeModelProfile',
       'setModelProfilePriorities',
@@ -95,7 +121,15 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
       'updateProjectSandboxAllowlistAction',
     ],
   },
+  'src/actions-run-controls.ts': {
+    read: [
+      'previewApprovalBlastRadiusAction',
+      'listProjectRunLabelsAction',
+      'getRunRerunPresetAction',
+    ],
+  },
   'src/actions-triage.ts': {
+    read: ['listVerificationLeadsAction'],
     operate: [
       'triageFindingAction',
       'reviewPatchProposalAction',
@@ -108,15 +142,19 @@ export const SERVER_FUNCTION_PERMISSIONS: Readonly<Record<string, ModuleOperatio
     administer: ['registerBrowserSessionPersona', 'updateBrowserSessionPersonaAction'],
   },
   'src/actions-sources.ts': {
+    read: ['listProjectReposAction', 'readProjectSpecContentAction'],
     administer: ['unlinkProjectRepoAction', 'resyncProjectRepoAction', 'updateProjectSpecAction'],
   },
   'src/actions-telemetry.ts': {
+    read: ['getTelemetryStateAction'],
     administer: ['setTelemetryConsentAction', 'resetTelemetryIdAction'],
   },
   'src/actions-schedules.ts': {
+    read: ['getProjectScheduleAction'],
     administer: ['saveProjectScheduleAction', 'runScheduleNowAction', 'sendTestAlertAction'],
   },
   'src/actions-pro.ts': {
+    read: ['getWorkspaceAccessAction', 'listTeamAction'],
     sign_out: ['signOutAction'],
     own: ['activateLicenseAction', 'readAuditLogAction'],
     administer: [
@@ -153,13 +191,16 @@ const OPERATIONS_BY_ID: ReadonlyMap<string, Operation> = new Map(
   ),
 )
 
-const SERVER_FN_PREFIX = '/_serverFn/'
+export const SERVER_FN_PREFIX = '/_serverFn/'
 const AUTH_CAPTURE_PREFIX = '/_kovo/auth-capture'
 
+/** `pathname` is the path the router uses (`readRequestPath`), never the one the browser spelled. */
 export function requestOperation(method: string, pathname: string): Operation {
   if (pathname.startsWith(SERVER_FN_PREFIX)) {
     const known = OPERATIONS_BY_ID.get(pathname.slice(SERVER_FN_PREFIX.length).split('/')[0] ?? '')
-    if (known) return known
+    return (
+      known ?? { name: 'unlisted_server_function', permission: 'administer', audit: 'boundary' }
+    )
   }
   // The capture stream shows a live signed-in browser, so even reading it is persona management.
   if (pathname.startsWith(AUTH_CAPTURE_PREFIX)) {
@@ -171,8 +212,7 @@ export function requestOperation(method: string, pathname: string): Operation {
   }
   if (method === 'GET' || method === 'HEAD')
     return { name: 'read', permission: 'read', audit: 'none' }
-  const name = pathname.startsWith(SERVER_FN_PREFIX) ? 'unlisted_server_function' : pathname
-  return { name, permission: 'administer', audit: 'boundary' }
+  return { name: pathname, permission: 'administer', audit: 'boundary' }
 }
 
 const ALLOWED: Readonly<Record<TeamMember['role'], readonly Permission[]>> = {

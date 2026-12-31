@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { connect } from 'node:tls'
 import { test, type TestContext } from 'node:test'
+import { performance } from 'node:perf_hooks'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
 import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
 import { askFirestore, differences } from './helpers/firestore-questions/index.ts'
@@ -163,6 +164,17 @@ test('a piece is read only when it is whole, wherever it is cut, and two may com
   assert.throws(() => read(Buffer.from('Error: x\n[]')), SyntaxError)
 })
 
+test('a piece of 20 MB that comes in bits of 8 KB is read in a time that grows with its length alone', t => {
+  const text = 'é'.repeat(10 * 2 ** 20)
+  const bytes = Buffer.from(pieceOf([JSON.stringify([1, [text]])]))
+  let got = ''
+  const take = createPieceReader((_: number, [content]: string[]) => (got = content ?? ''))
+  const from = performance.now()
+  for (let at = 0; at < bytes.length; at += 8192) take(bytes.subarray(at, at + 8192))
+  t.diagnostic(`${bytes.length} bytes in ${Math.round(performance.now() - from)} ms`)
+  assert.ok(got === text)
+})
+
 test('the questions of the record that need no list get their recorded answers through a channel, and no token goes on', async t => {
   const { emulator, place, log } = await startLab(t)
   emulator.channels.cutUp()
@@ -181,10 +193,23 @@ test('the questions of the record that need no list get their recorded answers t
     'K05',
     'K08',
   ]
-  const asked = CHANNEL_QUESTIONS.filter(id => !forReal.includes(id))
+  const isOfAnEnd = (id: string) => id.startsWith('X')
+  const asked = CHANNEL_QUESTIONS.filter(id => !forReal.includes(id) && !isOfAnEnd(id))
   assert.equal(asked.length, 13 + 5 + 7 + 2 + 2)
-  const rows = await askFirestore(withLooks(place), asked)
-  assert.deepEqual(differences(rows), [])
+  // How a page ends: these questions wait for what does not come, so they are asked meanwhile, in two labs of their own.
+  const ends = CHANNEL_QUESTIONS.filter(isOfAnEnd)
+  assert.equal(ends.length, 6)
+  const [rows = [], ...ofEnds] = await Promise.all([
+    askFirestore(withLooks(place), asked),
+    ...[0, 1].map(async half => {
+      const { place: other } = await startLab(t)
+      return askFirestore(
+        other,
+        ends.filter((_, i) => i % 2 === half),
+      )
+    }),
+  ])
+  assert.deepEqual(differences([...rows, ...ofEnds.flat()]), [])
   const polled = rows.find(({ id }) => id === 'J23')?.answer.varies
   assert.deepEqual(polled, { severalAnswers: true })
 
@@ -494,4 +519,163 @@ test('a page over HTTP/2, as browsers come, hears of a change, and a change wait
   assert.deepEqual(await page.until(/^(written|error)/), ['ready', 'written'])
   const commits = emulator.received().slice(before)
   assert.equal(commits.filter(({ path }) => path.endsWith(':commit')).length, 3)
+})
+
+test('what a page has handed over is made without it too, until a change is refused or its token runs out', async t => {
+  const { open, user, rig, emulator, ask, log } = await startLab(t)
+  const lines = [`Authorization:${user}`]
+  const set = (path: string) => ({
+    streamToken: 'MA==',
+    writes: [{ update: { name: nameOf(path), fields: {} } }],
+  })
+  /** Hands over these changes in one request, while a transaction holds the first of them `times` times. */
+  const handOver = async (paths: string[], times: number) => {
+    const page = await open('Write', [{ database: DATABASE }], { lines })
+    await page.until(/^ready$/)
+    const before = emulator.received().length
+    emulator.refuseNext(409, 'ABORTED', 'Transaction lock timeout.', times)
+    assert.equal((await page.send(1, ...paths.map(set))).status, 200)
+    /** The changes the emulator was asked for since. */
+    const asked = () =>
+      emulator
+        .received()
+        .slice(before)
+        .map(({ body }) => body.writes[0].update.name.split('/').at(-1))
+    return { page, asked }
+  }
+  const lineOf = (words: string) => () =>
+    log.some(line => line.startsWith(`lab-firestore call="Write" who=user ${words}`))
+
+  const refused = await handOver(['kc_open/a1', 'kc_notes/of-somebody', 'kc_open/a3'], 2)
+  await refused.page.leave()
+  await happens('the second is refused', lineOf('status=403 code=PERMISSION_DENIED'))
+  await sleep(50)
+  assert.deepEqual(refused.asked(), ['a1', 'a1', 'a1', 'of-somebody'])
+
+  // A page that goes without a word, while its first change still waits.
+  const gone = await handOver(['kc_open/b1', 'kc_open/b2'], Infinity)
+  rig.clock.at += SIGN_OF_LIFE_MS
+  const isKnown = async () => {
+    const params = { SID: gone.page.sid, RID: '5', AID: '0' }
+    const answer = await ask(gone.page.address(params), { method: 'POST', body: 'count=0&ofs=0' })
+    return answer.status === 200
+  }
+  await sleep(A_LOOK)
+  assert.equal(await isKnown(), false)
+  emulator.refuseNext(409, 'ABORTED', 'Transaction lock timeout.')
+  await happens('both are made', () => gone.asked().at(-1) === 'b2')
+
+  const late = await handOver(['kc_open/c1', 'kc_open/c2'], Infinity)
+  await late.page.leave()
+  await happens('it is asked again', () => late.asked().length > 1)
+  const { exp } = JSON.parse(Buffer.from(user.split('.')[1] ?? '', 'base64url').toString())
+  rig.clock.at = (exp + 6) * 1000
+  await happens('the token ends it', lineOf('status=401 code=UNAUTHENTICATED'))
+  await sleep(150)
+  const { length } = late.asked()
+  emulator.refuseNext(409, 'ABORTED', 'Transaction lock timeout.')
+  await sleep(150)
+  assert.equal(late.asked().length, length, 'nobody asks for it any more')
+  assert.ok(!late.asked().includes('c2'))
+})
+
+test('a question to the emulator that breaks off ends the channel and refuses no target', async t => {
+  const { open, user, ask, administrator, emulator } = await startLab(t)
+  const lines = [`Authorization:${user}`]
+  const headers = { authorization: administrator }
+  const change = { method: 'PATCH', headers, body: '{"fields":{}}' }
+  for (const breakOff of [
+    () => emulator.breakNext(2),
+    () => emulator.refuseNext(500, 'INTERNAL', 'kc_secret', 2),
+    () => emulator.refuseNext(400, 'INVALID_ARGUMENT', 'kc_secret', 2),
+  ]) {
+    const page = await open('Listen', [target('kc_flagged/one', 2)], { lines })
+    await page.until(/^CURRENT 2$/)
+    // The change itself, after which the server asks whether the target may still be seen, and that question.
+    breakOff()
+    assert.equal((await ask(`/v1/${nameOf('kc_open/a')}`, change)).status, 500)
+    assert.deepEqual(await page.next(/^close$/), [
+      'error INTERNAL Internal error encountered.',
+      'close',
+    ])
+  }
+  const again = await open('Listen', [target('kc_flagged/one', 2)], { lines })
+  await again.until(/^CURRENT 2$/)
+})
+
+test('a page that reads slowly is waited for, also past its time, and the calls beside it go on', async t => {
+  const { place, rig, emulator } = await startLab(t)
+  const session = place.connect()
+  t.after(() => session.destroy())
+  const base = `/google.firestore.v1.Firestore/Listen/channel?${new URLSearchParams({ VER: '8', database: DATABASE })}`
+  const read = async (path: string, more: object = {}, body?: string) => {
+    const stream = session.request({ ':path': path, ...more }).setEncoding('utf8')
+    stream.end(body)
+    let text = ''
+    for await (const chunk of stream) text += chunk
+    return text
+  }
+  const body = String(new URLSearchParams(formOf(0, [target('kc_open/a', 2)]) as any))
+  const opened = await read(`${base}&RID=1`, { ':method': 'POST' }, body)
+  const sid = JSON.parse(opened.slice(opened.indexOf('\n')))[0][1][1]
+  const events: string[] = []
+  const texts: string[] = []
+  let seen = 0
+  const listen = () => {
+    const take = createPieceReader((number: number, content: Json) => {
+      assert.equal(number, ++seen, 'every message once and in order')
+      events.push(...told(content))
+      const text = content[0]?.documentChange?.document.fields.t.stringValue
+      if (text !== undefined) texts.push(text.split(' ', 1)[0])
+    })
+    return session
+      .request({ ':path': `${base}&RID=rpc&AID=${seen}&CI=0&TYPE=xmlhttp&SID=${sid}` })
+      .on('data', take)
+  }
+  const slow = listen()
+  await happens('it listens', () => events.includes('CURRENT 2'))
+  texts.length = 0
+  slow.pause()
+  const times = 40
+  for (let i = 0; i < times; i++) {
+    const fields = { t: { stringValue: `${i} ${'x'.repeat(1_000_000)}` } }
+    const document = { name: nameOf('kc_open/a'), fields }
+    emulator.channels.say([{ documentChange: { document, targetIds: [1] } }])
+  }
+  await sleep(300)
+  const waiting = emulator.channels.unsent()
+  assert.ok(waiting > 30_000_000, `most of it stays at the emulator: ${waiting}`)
+  rig.clock.at += 3 * SIGN_OF_LIFE_MS
+  await sleep(A_LOOK)
+  for (let i = 0; i < 20; i++) assert.match(await read(`/v1/${nameOf('kc_open/a')}`), /é😀/)
+  assert.ok(texts.length < times)
+  slow.resume()
+  // Its time was over long ago, so it ends with what it is writing, and the page comes back for the rest.
+  await new Promise(done => slow.once('end', done))
+  listen()
+  await happens('everything arrives', () => texts.length === times)
+  assert.deepEqual(texts.map(Number), [...Array(times).keys()])
+})
+
+test('whoever names a channel that is not there hears it before the message has come', async t => {
+  const { place } = await startLab(t)
+  const session = place.connect()
+  t.after(() => session.destroy())
+  for (const kind of ['Listen', 'Write'])
+    for (const [more, status] of [
+      ['SID=made-up&AID=0', 400],
+      ['SID=made-up&TYPE=terminate', 200],
+    ] as const) {
+      const stream = session.request({
+        ...{ ':method': 'POST', ':path': `/google.firestore.v1.Firestore/${kind}/channel?${more}` },
+        'content-length': String(100 * 2 ** 20),
+      })
+      stream.on('error', () => {})
+      stream.write('count=1&')
+      const got = await new Promise(done =>
+        stream.on('response', headers => done(headers[':status'])),
+      )
+      stream.close()
+      assert.equal(got, status, `${kind} ${more}`)
+    }
 })

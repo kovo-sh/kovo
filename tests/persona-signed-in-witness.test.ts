@@ -106,11 +106,15 @@ async function spa(
   const broker = new RequestBroker({ rejectUnauthorized: false })
   const persona = () => listProjectPersonas(storage, projectId).find(p => p.id === personaId)
   return {
-    check: (path?: string) =>
+    check: (path?: string, at?: string) =>
       testPersonaAuth(
         storage,
         broker,
-        { projectId, personaId, ...(path === undefined ? {} : { path }) },
+        {
+          ...{ projectId, personaId },
+          ...(path === undefined ? {} : { path }),
+          ...(at === undefined ? {} : { origin: at }),
+        },
         manager,
       ),
     saved: () => persona()?.loginConfig?.verifyPath,
@@ -346,7 +350,7 @@ test('only documents and data the page asked for after the sign-in can be a chec
 
 /** The pages of the app are at one address, all alike; its API is at `api`. `outside` belongs to somebody else. */
 async function twoAddresses(t: TestContext) {
-  const now = { signedOut: 401, session: 200 }
+  const now = { signedOut: 401, session: 200, open: ['/config'] }
   /** What Kovo itself asked: the page marks its own requests. */
   const asked = { api: [] as string[], outside: [] as string[] }
   const serve = (log: string[]) =>
@@ -354,7 +358,7 @@ async function twoAddresses(t: TestContext) {
       for await (const _chunk of req);
       if (req.headers['x-by'] !== 'page') log.push(req.url!)
       const known = req.headers.cookie === COOKIE
-      const status = req.url === '/config' ? 200 : known ? now.session : now.signedOut
+      const status = now.open.includes(req.url!) ? 200 : known ? now.session : now.signedOut
       const body = status === 200 && req.url === '/auth/me' ? { id: 7, email: EMAIL } : {}
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
     })
@@ -369,7 +373,7 @@ async function twoAddresses(t: TestContext) {
     ),
     elsewhere: [api],
   })
-  return { ...app, api, now, askedOf: asked }
+  return { ...app, api, outside, now, askedOf: asked }
 }
 
 test('a page that reads its user at the second address of the app is checked there, now and next time', async t => {
@@ -410,6 +414,33 @@ test('a saved request at an address the project lost counts for nothing', async 
   // With another address to look at, it is no longer the same undecided check.
   app.addAddress(app.api)
   assert.deepEqual([(await app.check()).outcome, app.recorded()?.origin], ['ok', app.api])
+})
+
+test('an address the project does not list counts for a check asked there, and for no other', async t => {
+  const app = await twoAddresses(t)
+  const first = app.persona()!.originAllowlist[0]
+  app.loseAddress(app.api)
+  app.now.open.push('/')
+
+  // While the account read tells nothing, the check is undecided, and remembers each address it looked at.
+  app.now.signedOut = 200
+  assert.equal((await app.check(undefined, app.api)).outcome, 'inconclusive')
+  const key = JSON.parse(app.recorded()!.undecided!)
+  assert.deepEqual(key, [app.api, 'default', 'GET', '/', first, app.api])
+  const named = await app.check('/config', app.api)
+  assert.deepEqual(named.accountRead, { kind: 'page', path: '/auth/me', origin: app.api })
+
+  app.now.signedOut = 401
+  const there = await app.check(undefined, app.api)
+  assert.deepEqual([there.outcome, there.origin, there.path], ['ok', app.api, '/auth/me'])
+
+  // Neither a plain check nor one asked at an address the account may not use goes there.
+  app.askedOf.api.length = 0
+  for (const at of [undefined, app.outside]) {
+    const { outcome, origin, path } = await app.check(undefined, at)
+    assert.deepEqual([outcome, origin, path], ['inconclusive', first, '/'])
+  }
+  assert.deepEqual(app.askedOf, { api: [], outside: [] })
 })
 
 test('an undecided check leaves the good one, and a refusal does not', async t => {
