@@ -48,7 +48,7 @@
  * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
  */
-import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
+import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { causalMissRejection, evaluateCausalProofWithKis } from './causal/producer-kit.ts'
@@ -76,6 +76,7 @@ import {
   type MintFreeWriteMissFacts,
   withRejectFacts,
 } from './prove-reject-facts-types.ts'
+import { isReadOperationRequest } from './prove-request-targets.ts'
 import { sealRoundEnvelope } from './prove-round-envelope.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import type { JudgeBuffer } from './projector/judge-buffer.ts'
@@ -85,6 +86,7 @@ import { selectOwnerReadbacks, type SettlementProbeSelection } from './support/s
 import { isServedOrPrg, isWireOk, isWireRefusedWrite } from './support/wire-reading.ts'
 import { tenantHierarchyOf } from './prove-tenancy-kernel-input.ts'
 import {
+  isSameRead,
   responseShows,
   standingTenancyCode,
   standingTenancyResult,
@@ -118,7 +120,7 @@ export async function settleCanarylessCausalWrite(
       e.roleTag === 'victimSetup' &&
       e.seq < probe.seq &&
       e.actorPersona !== probe.actorPersona &&
-      !isBodilessReadMethod(e.method.toUpperCase()),
+      !isReadOperationRequest(e),
   )
   // 4D-08: only a 4xx or a login bounce is a refusal; a PRG or 5xx attempt may have committed, so it still counts. A round
   // whose every attempt was refused keeps them all, so it stays a named setup miss and never anchors on a seeded entity.
@@ -190,7 +192,7 @@ export async function settleCanarylessCausalWrite(
     e.roleTag === undefined &&
     e.seq < probe.seq &&
     e.actorPersona === create.actorPersona &&
-    isBodilessReadMethod(e.method.toUpperCase()) &&
+    isReadOperationRequest(e) &&
     !isWireOk(e)
   const reads = selectOwnerReadbacks(
     state.exchanges.filter(e => !refusedRead(e)),
@@ -266,8 +268,9 @@ export async function settleCanarylessCausalWrite(
 
 /**
  * A write that carried its `mutationCanary` into an object no setup of the round created and no seed fact names. The other
- * tenant's own reads still witness it: the mint absent before the probe and shown after it, at one address. That is a live
- * effect no wire fact refused, so its policy is open; anything less keeps the caller's missing-canary diagnostic.
+ * tenant's own reads still witness it: the mint absent before the probe and shown after it, by one repeated request (its
+ * body included: every GraphQL query shares one address). That is a live effect no wire fact refused, so its policy is
+ * open; anything less keeps the caller's missing-canary diagnostic.
  */
 function settleSetupFreeWrite(
   core: ProveHostCore,
@@ -284,19 +287,14 @@ function settleSetupFreeWrite(
   const isOwnerRead = (e: RecordedProveExchange): boolean =>
     e.actorPersona !== probe.actorPersona &&
     toAuthenticatedPersona(e.actorPersona) !== null &&
-    isBodilessReadMethod(e.method.toUpperCase()) &&
+    isReadOperationRequest(e) &&
     !e.usedHandles.includes(mint.handle) &&
     isWireOk(e)
   const afterRead = exchanges.find(
     e => e.seq > probe.seq && isOwnerRead(e) && responseShows(e, mint.plaintext),
   )
   const owner = exchanges.findLast(
-    e =>
-      e.seq < probe.seq &&
-      isOwnerRead(e) &&
-      e.actorPersona === afterRead?.actorPersona &&
-      e.origin === afterRead.origin &&
-      e.pathAndQuery === afterRead.pathAndQuery,
+    e => e.seq < probe.seq && afterRead !== undefined && isOwnerRead(e) && isSameRead(e, afterRead),
   )
   if (afterRead === undefined || owner === undefined || responseShows(owner, mint.plaintext))
     return NOT_APPLICABLE
@@ -474,7 +472,7 @@ function seededAnchorOf(
       e.roleTag === 'beforeRead' &&
       e.seq < probe.seq &&
       e.actorPersona !== probe.actorPersona &&
-      isBodilessReadMethod(e.method.toUpperCase()),
+      isReadOperationRequest(e),
   )
   const [read] = reads
   if (read === undefined) return null

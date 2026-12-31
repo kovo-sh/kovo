@@ -18,7 +18,7 @@ const MB = 1024 * 1024
 /**
  * @typedef {import('./linux.mjs').RuntimeCtx & {
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
- *   serverReachesDocker(): Promise<boolean>,
+ *   serverReachesDocker(): Promise<boolean | null>,
  * }} VmHost the runtime host context (`runtime/index.mjs`)
  * @typedef {import('./linux.mjs').ClientReady & {
  *   publish(forward: { hostPort: number, guestPort: number }): Promise<{ kind: 'ok' } | { kind: 'failed', reason: string }>,

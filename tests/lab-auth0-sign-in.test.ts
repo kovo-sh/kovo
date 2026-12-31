@@ -1686,6 +1686,44 @@ test('changes stay over a restart, and a clone has its own', async t => {
   })
 })
 
+test('the boot check passes after the app removed the first user, then every one, also over a restart', async t => {
+  const { lab, api } = b2bLab(t)
+  /** The probe's questions, asked of the tenant itself instead of through the lab's gate. */
+  const docker = async (_args: string[], { input }: { input: Buffer }) => {
+    const send = ({ method, path, headers, body }: any) =>
+      lab.send(method, path, Object.entries<string>(headers), body ?? '')
+    const answers = JSON.parse(String(input)).checks.map((check: any) => {
+      const { token, leadsTo, headers } = check
+      let own = headers
+      if (token !== undefined) {
+        const got: string = parse(send(token))['access_token']
+        const altered = got.replace(/[^.]*$/, s => (s[0] === 'A' ? 'B' : 'A') + s.slice(1))
+        own = { ...headers, authorization: `Bearer ${token.alter ? altered : got}` }
+      }
+      const reply = send({ ...check, headers: own })
+      const location = reply.headers.find(([name]) => name === 'location')?.[1] ?? ''
+      return leadsTo === undefined ? reply.status : [reply.status, location]
+    })
+    return { code: 0, stdout: JSON.stringify(answers), stderr: '' }
+  }
+  const where = { kovoId: 'kovo', gateAddress: '127.0.0.1', caPem: null, timeoutMs: 1_000 }
+  const passes = async () => {
+    const proof = await labIdpCli.probeLabIdp({ docker }, { ...where, config: lab.config })
+    assert.equal(proof.kind, 'refuses_bogus', JSON.stringify(proof))
+    assert.ok(proof.checks.some((c: Tokens) => c['tried'].startsWith('a server token without')))
+  }
+  await passes()
+  // The tenant has no call that removes a client, a role or an organization; the members of one go with the users.
+  const users = (): string[] => api('GET', 'users').said.map((user: Tokens) => user['user_id'])
+  while (users().length > 0) {
+    assert.equal(api('DELETE', `users/${encodeURIComponent(users()[0]!)}`).status, 204)
+    await passes()
+  }
+  lab.restart()
+  await passes()
+  assert.deepEqual(users(), [])
+})
+
 test('the lab file: `management` numbers the roles, and a server needs no return address', t => {
   const read = (signIn: object) => {
     const repo = labRepo(t, { signIn })

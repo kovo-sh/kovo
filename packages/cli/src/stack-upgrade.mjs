@@ -180,7 +180,7 @@ async function upgradeStack(ctx, flags) {
   await assertDockerPreflights(ctx, config)
 
   const words = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', say: log }
-  const { scans, unchecked } = await refuseWhileScanning(ctx, config, flags, words)
+  const scans = await refuseWhileScanning(ctx, config, flags, words)
   // Before anything else of Kovo starts, also when Docker was on. It can stop a lab, and a scan can be at work on that one.
   await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
 
@@ -242,7 +242,7 @@ async function upgradeStack(ctx, flags) {
     server,
     healthy,
     activeScans: { checked: scans.checked, count: scans.active.length },
-    forced: Boolean(flags.force && (scans.active.length || unchecked)),
+    forced: Boolean(flags.force && (scans.active.length || !scans.checked)),
   }
   if (flags.json) return summary
   ctx.out('')

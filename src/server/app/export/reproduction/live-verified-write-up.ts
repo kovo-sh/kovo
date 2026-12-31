@@ -16,6 +16,7 @@ import type { StandingPolicyCorroboratedAssessment } from '../../../storage/repo
 import { judgedCasesOf, type JudgedCase } from '../../../storage/repos/proof-evidence-reads.ts'
 import type { StoredVerificationLead } from '../../../storage/repos/verification-leads.ts'
 import type { Store } from '../../../store.ts'
+import { cweOfJudgedClass } from '../../../verify/judged-lead-class.ts'
 import { probedOperationOf } from '../../../verify/leads/lead-admission.ts'
 import { accountsOf, NO_REQUEST, REQUEST_GONE, scriptOf } from './finding-reproduction.ts'
 import { lastRoundOf, loadRequests, type RecordedRequest } from './recorded-requests.ts'
@@ -113,7 +114,7 @@ export function liveVerifiedWriteUpsOf(
       assessmentId: row.id,
       title: clean.text(`${known?.plainTitle ?? PLAIN_TITLE} (${method} ${pathTemplate})`),
       className: known?.label ?? null,
-      cwe: known?.canonicalCwe ?? null,
+      cwe: cweOfJudgedClass(row.standing.vulnClass),
       reason: argued === undefined ? null : clean.text(argued.violationCase),
       fix: known?.remediation ?? PLAIN_FIX,
       reproduction:

@@ -241,6 +241,8 @@ describe('resolveCausalSlot: pure, single-jar resolution to the one write', () =
   const ex = (actorPersona: string, method: string): CausalSlotExchange => ({
     actorPersona,
     method,
+    ...{ origin: 'http://127.0.0.1', path: '/items/7', query: {}, requestHeaders: {} },
+    ...{ requestBody: undefined, requestJson: undefined },
   })
 
   it('resolves a preparation read then a write to the write, and a lone read to itself', () => {

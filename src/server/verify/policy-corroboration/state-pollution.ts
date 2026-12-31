@@ -74,7 +74,7 @@ export { isGrantOnWire, surelyBefore } from './grant-candidates.ts'
  */
 export type PollutionScope = 'principal_authority' | 'grant_window' | 'round_readback_window'
 
-/** The host's own code: a persona's 403 / 2xx answer to one request flipped across a served write of the run. */
+/** The host's own code: a caller's refused / 2xx answer to one request flipped across a served write of the run. */
 export const PERSONA_AUTHORITY_CHANGED = 'persona_authority_changed'
 
 /** The host's own code: an earlier write of the run cannot be read, so it may hide a grant (fail closed). */

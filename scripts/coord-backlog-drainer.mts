@@ -393,7 +393,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
    * Start a planned wave's dispatch (lock holder only). Its cross-bot subsystem locks are taken before the claim and
    * held until each stream's DAG node finishes (`releaseFinished`) or the dispatch child closes. Null: launched; else why it was not (nothing claimed, nothing locked).
    */
-  const launch = (wave: Wave, ids: string[], event: object) => {
+  const launch = async (wave: Wave, ids: string[], event: object) => {
     const { command, manifestPath, launches } = wave
     const subsystem = lockWave(wave)
     if (!subsystem.ok) {
@@ -408,7 +408,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
     }
     if (!published) return { reason: 'backlog-changed', detail: {} } as const
     const stdoutPath = join(dirname(manifestPath), 'dispatch.stdout.log')
-    const child = startDispatch({
+    const child = await startDispatch({
       command,
       stdoutPath,
       cwd: REPO_DIR,
@@ -419,7 +419,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
       releaseLocks: subsystem.release,
     })
     const closed = new Promise<void>(resolve => {
-      let launchError: string | undefined
+      let launchError: string | undefined // of a child that runs: startDispatch settles one that never did
       child.on('error', err => {
         launchError = err.message
       })
@@ -703,7 +703,7 @@ async function run(opts: ReturnType<typeof options>, io: DrainerIo): Promise<num
           jobs: wave.placements.map(({ stream, files, demand }) => ({ stream, files, demand })),
         })
       } else {
-        const refused = launch(wave, ids, event)
+        const refused = await launch(wave, ids, event)
         if (refused !== null) return void blocked(refused.reason, refused.detail)
       }
       started = true

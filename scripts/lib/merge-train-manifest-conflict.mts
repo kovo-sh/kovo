@@ -43,7 +43,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { identityEnv } from './merge-batch-landing.mts'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
@@ -880,7 +879,7 @@ function main(argv: readonly string[]): number {
   return r.ok ? 0 : r.outcome.kind === 'violation' ? 1 : INFRA_FAULT_EXIT
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (import.meta.main) {
   try {
     process.exit(main(process.argv.slice(2)))
   } catch (err) {

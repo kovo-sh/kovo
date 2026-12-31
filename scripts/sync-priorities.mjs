@@ -32,7 +32,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from './lib/atomic-write.mts'
 import { envLayoutPath, resolveLocalPath } from './lib/kovo-paths.mts'
 import {
@@ -684,4 +684,4 @@ async function main() {
 
 // No top-level await: main() lazily imports plans.mjs, which statically imports this module, so
 // evaluation must finish first. main() never rejects (all errors go to stderr).
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) void main()
+if (import.meta.main) void main()

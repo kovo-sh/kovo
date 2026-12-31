@@ -61,8 +61,11 @@ const RUNAWAY_SCRIPTS = [
 const CHILD = `
 const { createCodingProveHost } = await import(${JSON.stringify(urlOf('../src/server/verify/coding-prove/index.ts'))})
 const { attestedPersonas, proveHostTestPorts } = await import(${JSON.stringify(urlOf('./helpers/prove-host-test-ports.ts'))})
-let beats = 0, maxGap = 0, last = Date.now()
-const hb = setInterval(() => { const now = Date.now(); maxGap = Math.max(maxGap, now - last); last = now; beats++ }, 20)
+// Stalls are read in this thread's CPU time: a runaway loop burns it, waiting for a core does not.
+const cpuMs = () => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000 }
+let beats = 0, maxGapCpuMs = 0, last = cpuMs()
+const readGap = () => { const now = cpuMs(); maxGapCpuMs = Math.max(maxGapCpuMs, now - last); last = now }
+const hb = setInterval(() => { readGap(); beats++ }, 20)
 const counters = {}
 const host = createCodingProveHost({
   ...proveHostTestPorts(),
@@ -78,20 +81,35 @@ for (const script of ${JSON.stringify(RUNAWAY_SCRIPTS)}) {
   out.push(r.reasonCode)
 }
 clearInterval(hb)
-process.stdout.write(JSON.stringify({ out, beats, maxGap, counters }))
+readGap()
+process.stdout.write(JSON.stringify({ out, beats, maxGapCpuMs, counters }))
 `
+
+/**
+ * CPU seconds (all threads, `ulimit -t`) the child may burn before the kernel kills it. Start-up, loading the TypeScript
+ * modules and the three 200ms rounds measured 1.9-2.1s on a quiet 19-core host and at most 2.9s with three busy loops
+ * per core, where the same child took up to 10.3s of wall time. A frozen loop reaches the limit; waiting for a core
+ * costs nothing. A child that hangs without using the processor is ended by the gate's own limit for this file.
+ */
+const CHILD_CPU_LIMIT_S = 10
 
 describe('proof realm microtask custody', () => {
   it('post-await runaway loops end as sandbox_timeout; the host process keeps turning and exits', () => {
     const env = { ...process.env }
     delete env['NODE_TEST_CONTEXT']
-    // A frozen host event loop never exits on its own: the 4s budget SIGKILLs it (status null).
-    const child = spawnSync(process.execPath, ['--input-type=module', '-e', CHILD], {
-      env,
-      encoding: 'utf8',
-      timeout: 4_000,
-      killSignal: 'SIGKILL',
-    })
+    // A frozen host event loop never exits on its own: the kernel kills it at CHILD_CPU_LIMIT_S of CPU (status null).
+    const child = spawnSync(
+      'sh',
+      [
+        '-c',
+        `ulimit -t ${CHILD_CPU_LIMIT_S} && exec "$0" "$@"`,
+        process.execPath,
+        '--input-type=module',
+        '-e',
+        CHILD,
+      ],
+      { env, encoding: 'utf8' },
+    )
     assert.equal(
       child.status,
       0,
@@ -101,12 +119,15 @@ describe('proof realm microtask custody', () => {
     const report = JSON.parse(stdout) as {
       out: string[]
       beats: number
-      maxGap: number
+      maxGapCpuMs: number
       counters: Record<string, number>
     }
     assert.deepEqual(report.out, ['sandbox_timeout', 'sandbox_timeout', 'sandbox_timeout'])
     assert.ok(report.beats > 0, 'host heartbeat never fired')
-    assert.ok(report.maxGap < 1_500, `host event loop stalled ${report.maxGap}ms`)
+    assert.ok(
+      report.maxGapCpuMs < 1_500,
+      `host event loop stalled for ${report.maxGapCpuMs}ms of CPU`,
+    )
     assert.ok((report.counters['coding_prove.realm_microtasks_timeout'] ?? 0) >= 2)
   })
 

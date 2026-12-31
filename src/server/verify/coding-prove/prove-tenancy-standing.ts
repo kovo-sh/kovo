@@ -37,7 +37,9 @@ import {
   isVolatileStateKey,
 } from '../../kernel/support/volatile-state-keys.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import type { KisFact } from '../replay/kernel-input-snapshot.ts'
 import type { probeMovedCells } from './prove-db-peer-deferral.ts'
+import { roundDeletionOf } from './prove-rbac-refusal-class.ts'
 import type {
   MintFreeWriteMissFacts,
   MutationCanaryUnstoredFacts,
@@ -143,7 +145,8 @@ const fieldNameOf = (position: string): string => {
   return steps.findLast((s): s is readonly ['k', string] => s[0] === 'k')?.[1] ?? ''
 }
 
-const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
+/** The same request sent again by the same persona, its body included. */
+export const isSameRead = (a: RecordedProveExchange, b: RecordedProveExchange): boolean =>
   a.actorPersona === b.actorPersona &&
   a.method === b.method &&
   a.origin === b.origin &&
@@ -241,11 +244,29 @@ function ownerObjectGone({ probe, afterRead, exchanges }: TenancyStandingRound):
 }
 
 /** The code a round's own wire facts stand on (`effect_policy_open`: the effect shows, the policy does not). */
-export function standingTenancyCode(round: TenancyStandingRound): TenancyStandingCode {
+export function standingTenancyCode(
+  round: TenancyStandingRound,
+  sealedFacts: () => readonly KisFact[] = () => [],
+): TenancyStandingCode {
   const { mode, probe, owner, victimCanary, mutationCanary, afterRead, exchanges } = round
+  // A secondary FK write or a derived copy claims a different object from the one its readback reads.
+  const claimsObject = mode === 'read' || mode === 'write' || mode === 'delete'
+  const sameTenant = owner !== undefined && owner.actorTenant === probe.actorTenant
   if (owner !== undefined) {
     const claim = { sameTenantPeer: round.isPeerClaim ? 'claimed' : 'not_claimed' } as const
     const relation = assessTenantBoundaryRelation(owner, probe, claim, round.hierarchy)
+    const mayShowPeerEffect =
+      relation.kind === 'same_tenant_peer' ||
+      relation.kind === 'same_tenant_holder_custody' ||
+      (relation.kind === 'rejected' && relation.code === 'same_tenant_not_cross_tenant')
+    if (
+      claimsObject &&
+      mayShowPeerEffect &&
+      afterRead?.actorPersona === owner.actorPersona &&
+      ownerObjectGone(round) &&
+      roundDeletionOf('tenancy_canary', probe, sealedFacts()) !== null
+    )
+      return EFFECT_POLICY_OPEN
     // One tenant at unequal ranks is a role question, never a tenant boundary: the round names the role oracle's pivot.
     // A named holder above the prober owns a private read alone.
     const isUnequal =
@@ -255,9 +276,7 @@ export function standingTenancyCode(round: TenancyStandingRound): TenancyStandin
     if (isUnequal) return 'same_tenant_not_cross_tenant'
     if (relation.kind === 'rejected') return relation.code
   }
-  // A secondary FK write or a derived copy claims another object than the one its readback may no longer find.
-  const claimsObject = mode === 'read' || mode === 'write' || mode === 'delete'
-  if (claimsObject && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
+  if (claimsObject && !sameTenant && ownerObjectGone(round)) return EFFECT_POLICY_OPEN
   // A refused probe is the failure itself: no mint would have changed it, so it is named before a missing one.
   if (!isAccepted(probe)) return 'probe_not_ok_or_empty_data'
   const needsMint = mode === 'write' || mode === 'secondary_fk_write'

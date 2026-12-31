@@ -690,6 +690,23 @@ test('the check passes on right answers, and each question answered wrongly once
     }
 })
 
+test('the check asks about nothing of the lab file: the app may have removed every account and organization', async () => {
+  const member = { email: ADA.email, role: 'owner' }
+  const settings = {
+    ...settingsWith(false),
+    accounts: [{ name: 'Ada', ...ADA }],
+    organizations: [{ id: 'org-of-the-lab', name: 'Org A', slug: 'org-a', members: [member] }],
+  }
+  // The stand-in has none of them.
+  const lab = standIn(settings)
+  const asked = []
+  const ask = question => (asked.push(JSON.stringify(question)), lab.ask(question))
+  const report = await checkService({ ...lab, settings, ask })
+  assert.equal(report.kind, 'asked', JSON.stringify(report))
+  assert.ok(report.checks.every(({ result }) => result === 'refused'))
+  assert.ok(!asked.some(text => [ADA.email, 'org-a', 'org-of-the-lab'].some(o => text.includes(o))))
+})
+
 test('accounts that cannot be removed fail the check', async () => {
   const settings = settingsWith(false)
   const { ask, confirm, remove } = standIn(settings)

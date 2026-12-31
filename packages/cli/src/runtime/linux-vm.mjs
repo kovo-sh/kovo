@@ -59,13 +59,13 @@ import { sayChanges, turnLine } from './stop-wait.mjs'
  *   env: Record<string, string | undefined>,
  *   sleep(ms: number): Promise<void>,
  *   interruptedScans(): Promise<import('./linux.mjs').ScanUse>,
- *   serverReachesDocker(): Promise<boolean>,
+ *   serverReachesDocker(): Promise<boolean | null>,
  *   beforeRestart(): Promise<() => void>,
  *   now(): number,
  *   log(line: string): void,
  *   notice(event: import('./linux.mjs').RuntimeNotice): void,
  * }} VmCtx `now`: the wall clock; `interruptedScans`: the scans that a stop of the VM interrupts, asked without its engine;
- *   `serverReachesDocker`: the Kovo server, which runs in the VM, says that Docker answers it; `beforeRestart`: before
+ *   `serverReachesDocker`: the Kovo server, which runs in the VM, says whether Docker answers it; `beforeRestart`: before
  *   a VM that is on stops and starts again. It throws when the user has to answer something first,
  *   and answers what to call when the VM did not stop
  * @typedef {{ argv: string[], env: Record<string, string> }} Launcher
@@ -219,7 +219,8 @@ async function startInTurn(ctx, p, artifacts, opts) {
 
 /** @param {import('./linux.mjs').ScanUse} scans @returns {Promise<StartResult | null>} null: the VM may stop ({@link holdRestart}) */
 async function heldByScan(ctx, p, why, scans) {
-  const dockerAnswers = (await ctx.serverReachesDocker()) || (await socketAnswers(ctx, p))
+  const said = await ctx.serverReachesDocker()
+  const dockerAnswers = said === true || (await socketAnswers(ctx, p)) || said
   const hold = holdRestart({ why, dockerAnswers, scans })
   return hold === null ? null : failed(hold.reason, [hold.remediation])
 }

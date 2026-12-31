@@ -348,7 +348,8 @@ test("a broken .env of Kovo's own home is named by line in kovo down, status and
 
 const OWN_FILE_COMMANDS = [
   ['up'],
-  ['upgrade'],
+  // The server is silent while its container runs: nobody can say whether a scan does.
+  ['upgrade', '--force'],
   ['down'],
   ['down', '--volumes'],
   ['status', '--url', 'http://127.0.0.1:8000'],

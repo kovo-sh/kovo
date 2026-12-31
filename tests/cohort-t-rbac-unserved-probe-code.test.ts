@@ -17,7 +17,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { settleResourceScopedRbac } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { carriedMarkerForTest } from './helpers/rbac-marker-mint.ts'
-import { stubRoundEnvelope } from './helpers/stub-round-envelope.ts'
+import { stubRoundEnvelope, UNSTAMPED_HOPS } from './helpers/stub-round-envelope.ts'
 import {
   loopbackProveHost,
   startJsonFixture,
@@ -175,4 +175,73 @@ test('a served probe whose restriction premise is unbound still reports the prem
   assert.equal(out.result.reasonCode, GAP)
   assert.equal(out.result.failedStage, 'resource_scoped_rbac.premise_unbound')
   assert.equal(rolePremiseGapKeptOpen(out.result), true)
+})
+
+test('a resource-scoped 404 with an attested deletion stays open for policy review', () => {
+  const view = { id: R2, title: 'Plan' }
+  const share = { method: 'PUT', path: `${PROJECT}/sharing`, body: { mode: 'org' } }
+  const read = { actor: 'bob', method: 'GET', path: PROJECT }
+  const hops: readonly Hop[] = [
+    { id: 'create', actor: 'bob', method: 'POST', path: '/api/projects', status: 201, reply: view },
+    { ...share, id: 'b_share', actor: 'bob', status: 200, reply: { mode: 'org' } },
+    { ...share, id: 'a_share', actor: 'alice', status: 403, reply: { error: 'forbidden' } },
+    {
+      ...read,
+      id: 'alive',
+      actor: 'alice',
+      path: '/api/projects/prj_a7Kd2Ws',
+      status: 200,
+      reply: { id: 'prj_a7Kd2Ws' },
+    },
+    { ...read, id: 'control', status: 200, reply: view, roleTag: 'privilegedControl' },
+    { ...read, id: 'anon', actor: 'anonymous', status: 401, reply: { error: 'unauthenticated' } },
+    { ...read, id: 'before', status: 200, reply: view, roleTag: 'beforeRead' },
+    {
+      ...read,
+      id: 'probe',
+      actor: 'alice',
+      status: 404,
+      reply: { error: 'missing' },
+      roleTag: 'probe',
+    },
+    { ...read, id: 'after', status: 404, reply: { error: 'missing' }, roleTag: 'afterRead' },
+  ]
+  for (const deleted of [true, false]) {
+    const exchanges = hops.map((hop, i) =>
+      recorded(!deleted && hop.id === 'after' ? { ...hop, status: 200, reply: view } : hop, i),
+    )
+    const turns = new Map(exchanges.map(e => [e.exchangeId, e.seq * 10]))
+    const envelope = stubRoundEnvelope(exchanges, {
+      ...UNSTAMPED_HOPS,
+      hostOrder: id => ({ sentOrder: turns.get(id)!, doneOrder: turns.get(id)! + 1 }),
+    })
+    const tagged = (tag: string) => exchanges.find(e => e.roleTag === tag)
+    const counters: string[] = []
+    const out = settleResourceScopedRbac({
+      kernel: createProveHostKernel(),
+      exchanges,
+      probe: tagged('probe')!,
+      privControl: tagged('privilegedControl'),
+      beforeRead: tagged('beforeRead'),
+      afterRead: tagged('afterRead'),
+      mutationMarker: carriedMarkerForTest(MARK),
+      tenantGlobalWitnesses: [],
+      selfTokensOf: p => [p],
+      priorRunGrantEpochs: [],
+      quiesce: () => ({ kind: 'single_worker_transcript', reason: 'fixture has one transcript' }),
+      envelope: {
+        ...envelope,
+        stateUniverses: new Map(exchanges.map(e => [e.exchangeId, { kind: 'canonical' }])),
+      },
+      onCounter: name => void counters.push(name),
+    })
+    assert.ok(out.kind === 'settled', out.kind === 'not_applicable' ? out.reason : '')
+    assert.equal(out.result.confirmed, false)
+    assert.equal(
+      out.result.reasonCode,
+      deleted ? 'effect_policy_open' : 'probe_not_ok_or_empty_data',
+    )
+    assert.equal(counters.includes('coding_prove.resource_rbac.attested_deletion'), deleted)
+    assert.equal(counters.includes('coding_prove.resource_rbac.kernel_evaluated'), false)
+  }
 })

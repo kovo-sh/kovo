@@ -34,8 +34,11 @@ const passed = (out: Fanned, why: string) => {
   assert.deepEqual([...(out.value.result.ran ?? [])].sort(), FILES)
 }
 
-/** The receipt row of a file with one passing case and one skipped `describe` block, from the real suite runner. */
-async function runnerRow(t: TestContext): Promise<SuiteCases> {
+const SKIPPED_BLOCK = `describe('needs docker', { skip: true }, () => { test('boots', () => {}) })\n`
+const KNOWN_GAP = `test('known gap', { todo: 'its ticket' }, () => { throw new Error('not built') })\n`
+
+/** The receipt row of a file with one passing case and `cases` (a skipped `describe` block), from the real suite runner. */
+async function runnerRow(t: TestContext, cases = SKIPPED_BLOCK): Promise<SuiteCases> {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-skip-row-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const [root, tests] = [join(dir, 'root'), join(dir, 'tests')]
@@ -44,8 +47,7 @@ async function runnerRow(t: TestContext): Promise<SuiteCases> {
   for (const sub of ['scripts', 'node_modules']) symlinkSync(join(ROOT, sub), join(root, sub))
   writeFileSync(
     join(tests, 'block.test.ts'),
-    `import { describe, test } from 'node:test'\ntest('ran', () => {})\n` +
-      `describe('needs docker', { skip: true }, () => { test('boots', () => {}) })\n`,
+    `import { describe, test } from 'node:test'\ntest('ran', () => {})\n${cases}`,
   )
   const quarantine = join(dir, 'QUARANTINE.json')
   writeFileSync(quarantine, JSON.stringify({ version: 2, maxQuarantinedCases: 0, entries: [] }))
@@ -219,6 +221,7 @@ test('openFiles: only a file whose every case ran and passed is proven', () => {
     tests: 2,
     pass: 2,
     skipped: 0,
+    todo: 0,
     reason: '',
     ...over,
   })
@@ -240,6 +243,20 @@ test('openFiles: only a file whose every case ran and passed is proven', () => {
   const counted = suiteCasesField([{ file: 'a', ok: true, tests: 2, pass: 2, skipped: 1 }])
   assert.equal(counted.suites?.[0]?.skipped, 1)
   assert.deepEqual(suiteCasesField([{ file: 'a' }]), {}, 'a malformed row voids the field')
+})
+
+test('openFiles: a `todo` case leaves nothing open, a skipped one beside it does', async t => {
+  const [gap, both] = await Promise.all([
+    runnerRow(t, KNOWN_GAP),
+    runnerRow(t, KNOWN_GAP + SKIPPED_BLOCK),
+  ])
+  assert.deepEqual([gap.pass, gap.skipped, gap.todo], [1, 1, 1])
+  // A row is read once from the runner and once more from the receipt.
+  const open = (row: SuiteCases) =>
+    openFiles({ ok: true, ...suiteCasesField([row]) }, [row.file]).map(o => o.reason)
+  assert.deepEqual(open(gap), [])
+  assert.deepEqual(open(both), ['1 of 3 cases skipped'])
+  assert.deepEqual(open({ ...gap, tests: 1, pass: 0 }), ['0 of 1 cases skipped'])
 })
 
 test('filesKeptOff: no record keeps nothing off', t => {

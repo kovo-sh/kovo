@@ -167,7 +167,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       s.quiesceAdmitted = true
       req.onQuiesceAdmitted?.(personaHandle) // before slot admission and the wire write (a conservative, earlier mark)
     }
-    const slotRelease = await this.admitWithinBudget(s.url.origin, lease.signal, s.deadline, () =>
+    const { origin } = s.url
+    const admissionLane = this.forkAdmission.laneOf(scopeRunKey, { origin, forkDial })
+    s.admissionLane = admissionLane
+    const admit = () =>
       this.acquireSlot(
         s.url.origin,
         () => resolveGrantMaxRps(grant, s.maxRps || s.defaultRps),
@@ -182,8 +185,15 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           storage: grant.storage,
           admissionBudgetMs: s.timeoutMs,
           rawRateLimitProbe: req.rawRateLimitProbe === true,
+          lane: admissionLane,
         },
-      ),
+      )
+    const slotRelease = await this.admitWithinBudget(
+      origin,
+      admissionLane,
+      lease.signal,
+      s.deadline,
+      admit,
     ).catch((err: unknown) => {
       quiesce.release()
       throw err
@@ -364,6 +374,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       runId: s.telemetryRunId,
       targetClass: s.hopTargetClass,
       storage: grant.storage,
+      lane: s.admissionLane,
     })
 
     const requestOriginHeader = s.cleanHeaders.origin
@@ -735,6 +746,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
         targetClass: s.hopTargetClass,
         storage: grant.storage,
         err,
+        lane: s.admissionLane,
       })
     }
   }

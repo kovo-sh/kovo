@@ -51,31 +51,16 @@ export const toBrokerDenied = (rejection: BrokerRejection): BrokerDenied =>
  */
 export type CircuitOpenWire = 'unsent' | 'sent'
 
-/** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
-export class BrokerCircuitOpen extends Error {
-  static {
-    brandAcrossModuleCopies(this, 'BrokerCircuitOpen')
-  }
-
+/** What an open circuit and a rate-limit deferral share: the origin, why, and whether the exchange reached the wire. */
+abstract class BrokerAdmissionStop extends Error {
   readonly origin: string
   readonly reason: string
-  readonly scope: 'origin' | 'route'
-  readonly routeTemplate?: string
   #wire: CircuitOpenWire
-  constructor(
-    origin: string,
-    reason: string,
-    wire: CircuitOpenWire,
-    scope: 'origin' | 'route' = 'origin',
-    routeTemplate?: string,
-  ) {
-    super(`Defensive circuit breaker opened for ${origin}: ${reason}`)
-    this.name = 'BrokerCircuitOpen'
+  constructor(message: string, origin: string, reason: string, wire: CircuitOpenWire) {
+    super(message)
     this.origin = origin
     this.reason = reason
     this.#wire = wire
-    this.scope = scope
-    if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
   }
 
   get wire(): CircuitOpenWire {
@@ -88,13 +73,35 @@ export class BrokerCircuitOpen extends Error {
   }
 }
 
+/** `scope: 'route'` = only that (origin, method, route[, Server Action]) is cooling down; siblings stay reachable. */
+export class BrokerCircuitOpen extends BrokerAdmissionStop {
+  static {
+    brandAcrossModuleCopies(this, 'BrokerCircuitOpen')
+  }
+
+  readonly scope: 'origin' | 'route'
+  readonly routeTemplate?: string
+  constructor(
+    origin: string,
+    reason: string,
+    wire: CircuitOpenWire,
+    scope: 'origin' | 'route' = 'origin',
+    routeTemplate?: string,
+  ) {
+    super(`Defensive circuit breaker opened for ${origin}: ${reason}`, origin, reason, wire)
+    this.name = 'BrokerCircuitOpen'
+    this.scope = scope
+    if (routeTemplate !== undefined) this.routeTemplate = routeTemplate
+  }
+}
+
 /**
  * Admission deferred by target rate limiting (Retry-After / queue wait over budget) — never a network timeout, and
- * never a hard circuit: zero wire bytes left, so callers wait out `retryAfterMs` (or surface the typed
- * `BROKER_THROTTLED` fact) instead of failing as circuit-open. It still `instanceof BrokerCircuitOpen` for admission
- * stop/quarantine consumers; seams that must distinguish check `brokerThrottleOf` FIRST.
+ * never a hard circuit: the deferred hop sent nothing, so callers wait out `retryAfterMs` (or surface the typed
+ * `BROKER_THROTTLED` fact) instead of failing as circuit-open. A sibling of `BrokerCircuitOpen`, never an instance of
+ * it: the origin is up, so a consumer that stops on either names both.
  */
-export class BrokerThrottled extends BrokerCircuitOpen {
+export class BrokerThrottled extends BrokerAdmissionStop {
   static {
     brandAcrossModuleCopies(this, 'BrokerThrottled')
   }
@@ -103,8 +110,9 @@ export class BrokerThrottled extends BrokerCircuitOpen {
   readonly retryAfterMs: number
   constructor(origin: string, retryAfterMs: number, detail: string) {
     const waitMs = Number.isFinite(retryAfterMs) ? Math.max(0, Math.ceil(retryAfterMs)) : 0
-    super(origin, `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`, 'unsent')
-    this.message = `Rate-limit admission deferral for ${origin}: ${this.reason}`
+    const reason = `rate-limited, deferred ${Math.ceil(waitMs / 1000)}s (${detail}).`
+    super(`Rate-limit admission deferral for ${origin}: ${reason}`, origin, reason, 'unsent')
+    this.name = 'BrokerThrottled'
     this.retryAfterMs = waitMs
   }
 }

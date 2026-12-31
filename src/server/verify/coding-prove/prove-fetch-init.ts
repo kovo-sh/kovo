@@ -80,6 +80,25 @@ const BENIGN_INIT_FIELDS: Readonly<
   },
 }
 
+/** Options the wire codec reads after normalization. */
+const KOVO_HTTP_OPTIONS = {
+  url: true,
+  method: true,
+  headers: true,
+  query: true,
+  cookies: true,
+  body: true,
+  json: true,
+  form: true,
+  bodyBase64: true,
+  multipart: true,
+  skipOrigin: true,
+  csrf: true,
+  raw429: true,
+  redirect: true,
+}
+export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
+
 /** A request init in the one spelling the wire codec reads (`redirect` validated; pairs joined into a record). */
 export type NormalizedFetchInit = Record<string, unknown> & {
   readonly redirect: FetchRedirectMode
@@ -127,11 +146,14 @@ export function normalizeFetchInit(
     )
   if (!isRedirectMode(redirect))
     throw misuse(`redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`)
-  return {
+  const normalized = {
     ...rest,
     ...(headers === undefined ? {} : { headers: headersInitOf(headers, misuse) }),
     redirect,
   }
+  const unknownKeys = Object.keys(normalized).filter(key => !KOVO_HTTP_OPTION_KEYS.has(key))
+  if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
+  return normalized
 }
 
 /** Fetch redirect statuses (a `redirect: 'error'` fetch rejects on one). */

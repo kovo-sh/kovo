@@ -542,7 +542,9 @@ export async function openIsolatedLivePage(
           if (exchange === null) {
             // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
             if (round !== null && sent !== undefined && !isStatic) {
-              const hop = { url: event.url, headers, body, sentAtMs: sent.atMs }
+              const { method, resourceType } = event.hop
+              const request = { url: event.url, method, headers, body, resourceType }
+              const hop = { ...request, persona: req.persona, sentAtMs: sent.atMs }
               inOpener(() => round.onUnrecorded(hop))
             }
             return

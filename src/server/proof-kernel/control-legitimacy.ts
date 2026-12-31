@@ -1,7 +1,12 @@
 /**
  * Proof Kernel — Control-Legitimacy Stage (`R3-17`): each `OracleSpec`'s control contract gates confirmation.
  */
-import type { OracleControlContract, OracleSpec, V8OracleFamilyId } from '../oracle-spec.ts'
+import type {
+  OracleControlContract,
+  OracleControlDiffDimension,
+  OracleSpec,
+  V8OracleFamilyId,
+} from '../oracle-spec.ts'
 import type { WireCredentialProvenance } from '../core/ports/kernel-host-ports.ts'
 import type { ImpactStep, RoleName } from '../kernel/ir/oracle-invariants-types.ts'
 import type { HydratableEntry, HydratableTranscriptIndex } from '../kernel/ir/transcript-entry.ts'
@@ -16,6 +21,7 @@ import { foldStatus, outcomeIsClientRejection } from '../kernel/support/typed-ou
 import { sealLiveEvidenceView } from '../kernel/evidence-view/seal.ts'
 import type { TimelineEpoch } from '../kernel/evidence-view/types.ts'
 import { repeatsJsonKey } from '../kernel/support/json-leaves.ts'
+import { assertNever } from '../kernel/wire-body-dispatch.ts'
 import {
   collectJsonLeavesBounded,
   type BoundedJsonResult,
@@ -105,7 +111,63 @@ export interface ControlLegitimacyResult {
   readonly contractRole: string | null
   readonly rejectedBy: string | null
   readonly reason: string
+  /** Why the control sabotaged itself (non-null exactly when `rejectedBy` is `self_sabotaged_control`). */
+  readonly selfSabotageCause: SelfSabotageCause | null
 }
+
+/** What the probe adds over the control that re-shapes the operation instead of the principal. */
+export type ProbeShapingAddition =
+  | 'issued-value echo'
+  | 'anti-forgery header'
+  | 'method-override header'
+  | 'method-override parameter'
+  | 'resource-selector (unwalked response)'
+  | 'resource-selector query pair'
+  | 'resource-selector body field'
+
+type ContractAxes = readonly OracleControlDiffDimension[]
+
+/** Every way a denied control explains its own denial. Names, methods and request targets only, never a carried value. */
+export type SelfSabotageCause =
+  | { readonly kind: 'synthetic_invalid_credential' }
+  | { readonly kind: 'malformed_control_request'; readonly malformedReason: string }
+  | {
+      readonly kind: 'method_mismatch'
+      readonly controlMethod: string
+      readonly probeMethod: string
+      readonly differsOnlyIn: ContractAxes
+    }
+  | {
+      readonly kind: 'route_mismatch'
+      readonly controlRoute: string
+      readonly probeRoute: string
+      readonly differsOnlyIn: ContractAxes
+    }
+  | {
+      readonly kind: 'same_principal_sibling_object'
+      readonly controlTarget: string
+      readonly probeTarget: string
+    }
+  | {
+      readonly kind: 'extra_query_parameters'
+      readonly names: readonly string[]
+      readonly differsOnlyIn: ContractAxes
+    }
+  | { readonly kind: 'extra_request_body'; readonly differsOnlyIn: ContractAxes }
+  | {
+      readonly kind: 'extra_body_fields'
+      readonly names: readonly string[]
+      readonly differsOnlyIn: ContractAxes
+    }
+  | { readonly kind: 'omitted_probe_headers'; readonly names: readonly string[] }
+  | { readonly kind: 'extra_cookie' }
+  | { readonly kind: 'extra_header'; readonly name: string }
+  | { readonly kind: 'omitted_probe_shaping'; readonly addition: ProbeShapingAddition }
+  | { readonly kind: 'wire_extra_caller_auth_header' }
+  | { readonly kind: 'wire_extra_vault_auth_header' }
+  | { readonly kind: 'wire_extra_cookie' }
+  | { readonly kind: 'authenticated_persona' }
+  | { readonly kind: 'session_jar' }
 
 const ROUTE_COLLECTION_SEGMENT_RE =
   /^(?:tenants|orgs|organizations|users|accounts|workspaces|projects|teams|buckets|repos|customers|clients|members)$/i
@@ -138,6 +200,74 @@ const sabotage = (detail: string): string =>
   `Auth bypass rejected (R4-H-7): ${detail} (self-sabotaged control is not an authentication bypass).`
 const wireSabotage = (detail: string): string =>
   sabotage(`wire credential provenance shows control carried ${detail} absent from the probe`)
+
+/** The rejection text of a {@link SelfSabotageCause}. */
+export function formatSelfSabotageCause(cause: SelfSabotageCause): string {
+  const axes = (of: ContractAxes): string => of.join(', ')
+  switch (cause.kind) {
+    case 'synthetic_invalid_credential':
+      return sabotage(
+        'synthetic invalid credentials are allowed strictly on the probe arm and never as a negative control',
+      )
+    case 'malformed_control_request':
+      return r317(
+        `control carries malformed request encoding/JSON (${cause.malformedReason}) ` +
+          'absent from the probe (self-sabotaged control).',
+      )
+    case 'method_mismatch':
+      return r317(
+        `denied control method "${cause.controlMethod}" differs from probe method "${cause.probeMethod}", ` +
+          `which is outside contract.differsOnlyIn (${axes(cause.differsOnlyIn)}).`,
+      )
+    case 'route_mismatch':
+      return r317(
+        `denied control route "${cause.controlRoute}" does not match probe route "${cause.probeRoute}" ` +
+          `(outside contract.differsOnlyIn: ${axes(cause.differsOnlyIn)}).`,
+      )
+    case 'same_principal_sibling_object':
+      return r317(
+        `same principal denied on "${cause.controlTarget}" was served sibling object "${cause.probeTarget}" (not crossed)`,
+      )
+    case 'extra_query_parameters':
+      return r317(
+        `denied control adds extraneous query parameter(s) [${cause.names.join(', ')}] ` +
+          `absent from the probe (outside contract.differsOnlyIn: ${axes(cause.differsOnlyIn)}).`,
+      )
+    case 'extra_request_body':
+      return r317(
+        'denied control carries a request body absent from the probe ' +
+          `(outside contract.differsOnlyIn: ${axes(cause.differsOnlyIn)}).`,
+      )
+    case 'extra_body_fields':
+      return r317(
+        `denied control adds extraneous request body field(s) [${cause.names.join(', ')}] ` +
+          `absent from the probe (outside contract.differsOnlyIn: ${axes(cause.differsOnlyIn)}).`,
+      )
+    case 'omitted_probe_headers':
+      return r317(
+        `denied control omits request header(s) [${cause.names.join(', ')}] the same-verb probe carried ` +
+          '(self-sabotaged control).',
+      )
+    case 'extra_cookie':
+      return sabotage('control carried a cookie absent from the probe')
+    case 'extra_header':
+      return sabotage('control carried an extra non-transport header absent from the probe')
+    case 'omitted_probe_shaping':
+      return sabotage(`control omitted the probe's ${cause.addition}`)
+    case 'wire_extra_caller_auth_header':
+      return wireSabotage('an extra caller auth header')
+    case 'wire_extra_vault_auth_header':
+      return wireSabotage('a vault auth header')
+    case 'wire_extra_cookie':
+      return wireSabotage('a cookie')
+    case 'authenticated_persona':
+      return sabotage('control carried an authenticated persona that the anonymous probe lacked')
+    case 'session_jar':
+      return sabotage('control carried a session jar that the probe lacked')
+    default:
+      return assertNever(cause)
+  }
+}
 
 function normalizedAuthHandle(handle: string | null | undefined): string | null {
   const trimmed = (handle ?? '').trim().toLowerCase()
@@ -1224,7 +1354,7 @@ function checkControlContractParity(
   probe: ControlLegitimacyExchange | null | undefined,
   contract: OracleControlContract,
   allEntries: readonly ControlLegitimacyExchange[],
-): string | null {
+): SelfSabotageCause | null {
   const normCarrier = (ex: ControlLegitimacyExchange) =>
     normalizeRequestCarrier(
       {
@@ -1237,10 +1367,10 @@ function checkControlContractParity(
   const ctlCarrier = normCarrier(control)
   const prbCarrier = probe ? normCarrier(probe) : null
   if (ctlCarrier.malformedEscape && !prbCarrier?.malformedEscape) {
-    return r317(
-      `control carries malformed request encoding/JSON (${ctlCarrier.malformedReason ?? 'malformed_carrier'}) ` +
-        'absent from the probe (self-sabotaged control).',
-    )
+    return {
+      kind: 'malformed_control_request',
+      malformedReason: ctlCarrier.malformedReason ?? 'malformed_carrier',
+    }
   }
   const isDeniedStatus =
     controlMayBeDenied(foldStatus(control.status)) ||
@@ -1248,7 +1378,7 @@ function checkControlContractParity(
   if (!probe || !isDeniedStatus) return null
 
   const allowed = new Set<string>(contract.differsOnlyIn)
-  const differsStr = contract.differsOnlyIn.join(', ')
+  const { differsOnlyIn } = contract
   const isCapCrossSurfaceRevocation =
     contract.role === 'denied_revoked' &&
     isHttpAuthDenied(control.status) &&
@@ -1268,9 +1398,12 @@ function checkControlContractParity(
     !isLegitDeniedReadForMutatingProbe &&
     !isCapCrossSurfaceRevocation
   ) {
-    return r317(
-      `denied control method "${ctlMethod}" differs from probe method "${prbMethod}", which is outside contract.differsOnlyIn (${differsStr}).`,
-    )
+    return {
+      kind: 'method_mismatch',
+      controlMethod: ctlMethod,
+      probeMethod: prbMethod,
+      differsOnlyIn,
+    }
   }
 
   const ctlRouteRaw = control.route ?? control.pathAndQuery,
@@ -1307,9 +1440,12 @@ function checkControlContractParity(
         ctlRoute.length > 1 &&
         prbRoute.startsWith(`${ctlRoute}/`))
     if (ctlRoute && prbRoute && !routeMatches) {
-      return r317(
-        `denied control route "${ctlRoute}" does not match probe route "${prbRoute}" (outside contract.differsOnlyIn: ${differsStr}).`,
-      )
+      return {
+        kind: 'route_mismatch',
+        controlRoute: ctlRoute,
+        probeRoute: prbRoute,
+        differsOnlyIn,
+      }
     }
     // RT-authz #3 (+R3-05 review: `?id=A` denied, `?id=B` served): one principal denied on an object, served a sibling: not crossed.
     const ctlPath = normalizeRoutePath(control.pathAndQuery ?? control.route),
@@ -1322,9 +1458,11 @@ function checkControlContractParity(
       ctlRoute === prbRoute &&
       (ctlPath !== prbPath || swap)
     ) {
-      return r317(
-        `same principal denied on "${control.pathAndQuery ?? ctlPath}" was served sibling object "${probe.pathAndQuery ?? prbPath}" (not crossed)`,
-      )
+      return {
+        kind: 'same_principal_sibling_object',
+        controlTarget: control.pathAndQuery ?? ctlPath,
+        probeTarget: probe.pathAndQuery ?? prbPath,
+      }
     }
   }
 
@@ -1348,10 +1486,7 @@ function checkControlContractParity(
     k => k !== '' && !prbQueryKeys.has(k) && !admits(k, ctlQuery),
   )
   if (extraQueryKeys.length > 0) {
-    return r317(
-      `denied control adds extraneous query parameter(s) [${extraQueryKeys.join(', ')}] ` +
-        `absent from the probe (outside contract.differsOnlyIn: ${differsStr}).`,
-    )
+    return { kind: 'extra_query_parameters', names: extraQueryKeys, differsOnlyIn }
   }
 
   if (!allowed.has('request_payload') && !allowed.has('signature_or_scope')) {
@@ -1359,9 +1494,7 @@ function checkControlContractParity(
     const ctlBody = extractTopLevelBodyKeys(ctlBodyVal),
       prbBody = extractTopLevelBodyKeys(sealedBodyValue(probe))
     if (ctlBody.hasBody && !prbBody.hasBody) {
-      return r317(
-        `denied control carries a request body absent from the probe (outside contract.differsOnlyIn: ${differsStr}).`,
-      )
+      return { kind: 'extra_request_body', differsOnlyIn }
     }
     if (ctlBody.keys.size > 0) {
       const extraBodyKeys = [...ctlBody.keys].filter(k => {
@@ -1374,10 +1507,7 @@ function checkControlContractParity(
         )
       })
       if (extraBodyKeys.length > 0) {
-        return r317(
-          `denied control adds extraneous request body field(s) [${extraBodyKeys.join(', ')}] ` +
-            `absent from the probe (outside contract.differsOnlyIn: ${differsStr}).`,
-        )
+        return { kind: 'extra_body_fields', names: extraBodyKeys, differsOnlyIn }
       }
     }
   }
@@ -1475,7 +1605,7 @@ function probeOperationShapingAddition(
   ctlHeaders: Record<string, string>,
   prbHeaders: Record<string, string>,
   allEntries: Entries,
-): string | null {
+): ProbeShapingAddition | null {
   const method = (probe.method ?? '').trim().toUpperCase()
   const principal = custodyAuthHeaderPredicate(probe.wireCredentialProvenance)
   const overrides = (v: string): boolean => {
@@ -1543,7 +1673,7 @@ function probeResourceSelectorAddition(
   probe: ControlLegitimacyExchange,
   addedQuery: readonly Entry[],
   addedBody: readonly Entry[],
-): string | null {
+): ProbeShapingAddition | null {
   if (addedQuery.length + addedBody.length === 0) return null
   const response = probeResponseJson(probe)
   const walked = collectBodyEntries(response)
@@ -1576,7 +1706,7 @@ function checkControlSelfSabotage(
   contract: OracleControlContract,
   boundaryClass: OracleSpec['boundaryClass'],
   allEntries: readonly ControlLegitimacyExchange[],
-): string | null {
+): SelfSabotageCause | null {
   const ctlHeaders = canonicalHeaderMap(control.requestHeaders),
     prbHeaders = canonicalHeaderMap(probe?.requestHeaders)
   const ctlWire = control.wireCredentialProvenance,
@@ -1585,18 +1715,13 @@ function checkControlSelfSabotage(
     Object.values(ctlHeaders).some(v => SYNTH_INVALID_CRED_RE.test(v)) ||
     (Boolean(ctlWire?.authMutated) && contract.role !== 'denied_tampered')
   ) {
-    return sabotage(
-      'synthetic invalid credentials are allowed strictly on the probe arm and never as a negative control',
-    )
+    return { kind: 'synthetic_invalid_credential' }
   }
-  const parityErr = checkControlContractParity(control, probe, contract, allEntries)
-  if (parityErr) return parityErr
+  const parityCause = checkControlContractParity(control, probe, contract, allEntries)
+  if (parityCause) return parityCause
   const omitted = probe ? controlOmittedProbeHeaders(control, probe, contract, allEntries) : []
   if (omitted.length > 0) {
-    return r317(
-      `denied control omits request header(s) [${omitted.join(', ')}] the same-verb probe carried ` +
-        '(self-sabotaged control).',
-    )
+    return { kind: 'omitted_probe_headers', names: omitted }
   }
   if (
     !(
@@ -1619,15 +1744,15 @@ function checkControlSelfSabotage(
           n ? !prbCookieNames.has(n) : !prbCookiePairs.some(([pn, pv]) => pn === '' && pv === cv),
         )
       )
-        return sabotage('control carried a cookie absent from the probe')
+        return { kind: 'extra_cookie' }
       continue
     }
     if (isNonTransportRequestHeader(k) && !(prbHeaders[k] ?? '').trim()) {
-      return sabotage('control carried an extra non-transport header absent from the probe')
+      return { kind: 'extra_header', name: k }
     }
   }
   const shaping = probeOperationShapingAddition(control, probe, ctlHeaders, prbHeaders, allEntries)
-  if (shaping) return sabotage(`control omitted the probe's ${shaping}`)
+  if (shaping) return { kind: 'omitted_probe_shaping', addition: shaping }
   if (ctlWire) {
     const prbCallerHeaders = toLowerSet(prbWire?.callerAuthHeaderNames)
     const prbAllHeaderKeys = new Set(
@@ -1639,10 +1764,10 @@ function checkControlSelfSabotage(
         return lh !== 'cookie' && !prbCallerHeaders.has(lh) && !prbAllHeaderKeys.has(lh)
       })
     )
-      return wireSabotage('an extra caller auth header')
+      return { kind: 'wire_extra_caller_auth_header' }
     const prbVaultHeaders = toLowerSet(prbWire?.vaultHeaderNames)
     if (ctlWire.vaultHeaderNames.some(h => !prbVaultHeaders.has(h.toLowerCase())))
-      return wireSabotage('a vault auth header')
+      return { kind: 'wire_extra_vault_auth_header' }
     const prbWireCookies = toLowerSet([
       ...(prbWire?.cookieNames ?? []),
       ...(prbWire?.vaultCookieNames ?? []),
@@ -1660,7 +1785,7 @@ function checkControlSelfSabotage(
         return !prbWireCookies.has(lc) && !prbHeaderCookies.has(lc)
       })
     ) {
-      return wireSabotage('a cookie')
+      return { kind: 'wire_extra_cookie' }
     }
   }
   // Persona / session-jar presence presumes an anonymous probe: only the unauthenticated contract has one.
@@ -1669,13 +1794,13 @@ function checkControlSelfSabotage(
     normalizedAuthHandle(control.actorHandle) !== null &&
     normalizedAuthHandle(probe.actorHandle) === null
   ) {
-    return sabotage('control carried an authenticated persona that the anonymous probe lacked')
+    return { kind: 'authenticated_persona' }
   }
   if (
     (control.sessionId ?? ctlWire?.session ?? null) &&
     !(probe.sessionId ?? prbWire?.session ?? null)
   ) {
-    return sabotage('control carried a session jar that the probe lacked')
+    return { kind: 'session_jar' }
   }
   return null
 }
@@ -1797,6 +1922,7 @@ export function assertLegitimateControl(input: ControlLegitimacyInput): ControlL
     ok: boolean,
     rejectedBy: string | null,
     reason: string,
+    selfSabotageCause: SelfSabotageCause | null = null,
   ): ControlLegitimacyResult => ({
     ok,
     executed: true,
@@ -1804,6 +1930,7 @@ export function assertLegitimateControl(input: ControlLegitimacyInput): ControlL
     contractRole: contract?.role ?? null,
     rejectedBy,
     reason,
+    selfSabotageCause,
   })
   if (!contract) return make(true, null, 'Spec does not declare a denied-control contract.')
 
@@ -1861,14 +1988,20 @@ export function assertLegitimateControl(input: ControlLegitimacyInput): ControlL
     }
   }
 
-  const sabotageErr = checkControlSelfSabotage(
+  const sabotageCause = checkControlSelfSabotage(
     input.control,
     input.probe,
     contract,
     input.spec.boundaryClass,
     input.allEntries ?? [],
   )
-  if (sabotageErr) return make(false, 'self_sabotaged_control', sabotageErr)
+  if (sabotageCause)
+    return make(
+      false,
+      'self_sabotaged_control',
+      formatSelfSabotageCause(sabotageCause),
+      sabotageCause,
+    )
 
   const controlIsDenied =
     controlMayBeDenied(ctlOutcome) ||

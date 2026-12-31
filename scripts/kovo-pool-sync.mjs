@@ -7,6 +7,7 @@
  *
  * Select headless nodes with `--nodes name[=host],...`, `KOVO_POOL_CONFIG`, or the compute pool registry.
  * A legacy `pool.json` is used only when it is the sole config. SSH and SCP share a ControlMaster per node.
+ * A node that hangs ends as `error: step_timeout` (lib/pool-sync-run.mts); the others finish.
  *
  * Sync fast-forwards guardian and foundry with secret-free bundles via sync-remote-main and repairs root and
  * worker deps on converged checkouts using the lockfile stamps shared with pool-join.sh. `--with-image` also
@@ -24,7 +25,6 @@
  * `--check` reports drift without repairing it. Only structured remote state is reported.
  * Exit: 0 every node converged/synced, 1 drift or node error, 2 usage/config error.
  */
-import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -39,7 +39,6 @@ import * as stateFiles from './lib/pool-sync-state-files.mts'
 import {
   PoolConfigError,
   REMOTE_PATH_PREFIX,
-  SSH_KEEPALIVE_OPTS,
   loadPoolConfig,
   poolConfigPath,
   remotePathExpr,
@@ -50,6 +49,7 @@ import {
 import {
   DEFAULT_CONNECT_TIMEOUT_SEC,
   REMOTE_LOW_PRIORITY_SH,
+  SYNC_STEP_TIMEOUT_MS,
   stateDir,
   syncHost,
   syncHostCoalesced,
@@ -70,6 +70,7 @@ import {
   parseRootDepsResult,
   rootDepsSpec,
 } from './lib/pool-sync-deps.mts'
+import { spawnRun, syncRunners } from './lib/pool-sync-run.mts'
 import {
   createCheckout,
   probeChromium,
@@ -91,7 +92,6 @@ export {
 export const SCHEMA = 'kovo-pool-sync/v1'
 export const USAGE_EXIT_CODE = 2
 export const WORKER_IMAGE_LABEL = 'kovo.worker.source_hash'
-const CONTROL_PERSIST_MS = 60_000
 const HOST_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/
 const IMAGE_RE = /^[a-z0-9][a-z0-9._/-]*(?::[A-Za-z0-9._-]+)?$/
 const SHA_RE = /^[0-9a-f]{40}$/
@@ -213,48 +213,7 @@ export function resolveNodes(
   return { nodes: targets, warnings: opts.nodes.length ? [] : source.warnings }
 }
 
-/** Child-process runner: { code, stdout, stderr }, never rejects; `input` is written to the child's stdin. */
-export function spawnRun(cmd, args, { env = process.env, input, timeout } = {}) {
-  return new Promise(done => {
-    let child
-    try {
-      child = spawn(cmd, args, {
-        env,
-        timeout,
-        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-      })
-    } catch (err) {
-      done({ code: null, stdout: '', stderr: String(err?.code ?? err) })
-      return
-    }
-    let [stdout, stderr, stdinError, exitCode, stdoutEnded] = ['', '', null, undefined, false]
-    // Settle on exit + stdout EOF, not 'close': a freshly daemonized ControlPersist master (older OpenSSH)
-    // keeps the inherited stderr pipe open for its whole persist window.
-    const settle = () =>
-      exitCode !== undefined &&
-      stdoutEnded &&
-      done({ code: exitCode, stdout, stderr, ...(stdinError ? { stdinError } : {}) })
-    child.stdout.on('data', c => (stdout += c))
-    child.stdout.on('end', () => ((stdoutEnded = true), settle()))
-    child.stderr.on('data', c => (stderr = (stderr + c).slice(-4096)))
-    child.on('error', err => done({ code: null, stdout, stderr: String(err?.code ?? err) }))
-    child.on('exit', code => ((exitCode = code), settle()))
-    if (input !== undefined) {
-      child.stdin.on('error', err => (stdinError = String(err?.code ?? err))) // EPIPE: the exit code carries the failure
-      child.stdin.end(input)
-    }
-  })
-}
-
 const sshOptions = list => list.flatMap(o => ['-o', o])
-
-/** Wrap a runner so every ssh/scp invocation reuses one ControlMaster socket per node. */
-export function controlMasterRun(baseRun, { sshBin, scpBin, controlPath }) {
-  const persist = `ControlPersist=${CONTROL_PERSIST_MS / 1000}s`
-  const cm = sshOptions(['ControlMaster=auto', `ControlPath=${controlPath}`, persist])
-  return (cmd, args, o) =>
-    baseRun(cmd, cmd === sshBin || cmd === scpBin ? [...cm, ...args] : args, o)
-}
 
 // --------------------------------------------------------------------------------------------- remote scripts
 
@@ -490,7 +449,7 @@ export async function syncNode(node, poolCtx) {
     if (!ctx.local.rootDeps) return null
     const cmd = { remoteRepoDir: node.repoDir, ...ctx.local.rootDeps, mode }
     const script = buildRootDepsSyncCmd({ ...cmd, lowPrioritySh: REMOTE_LOW_PRIORITY_SH })
-    const r = await ctx.ssh(node, script, { keepalive: mode === 'repair' })
+    const r = await ctx.ssh(node, script, { long: mode === 'repair' })
     return parseRootDepsResult(r.stdout)
   }
   const result = emptyResult(node, ctx.local)
@@ -515,7 +474,7 @@ export async function syncNode(node, poolCtx) {
     if (guardianOk) rootDeps = await rootDepsRun('repair')
     if (guardianOk && WORKER_DEPS_DRIFT.has(mid.repos.guardian.workerDeps)) {
       const d = await ctx.ssh(node, buildWorkerDepsScript({ dir: node.repoDir }), {
-        keepalive: true,
+        long: true,
       })
       depsAttempt = { error: d.code === 0 ? null : `worker_deps_exit_${d.code}` }
     }
@@ -523,7 +482,7 @@ export async function syncNode(node, poolCtx) {
     if (ctx.withImage && (img.state === 'stale' || img.state === 'missing')) {
       if (guardianOk) {
         const script = buildImageBuildScript({ dir: node.repoDir, image: ctx.local.image.name })
-        const b = await ctx.ssh(node, script, { keepalive: true })
+        const b = await ctx.ssh(node, script, { long: true })
         rebuilt = b.code === 0
         imageDetail = rebuilt ? null : `build_exit_${b.code}`
       } else imageDetail = 'guardian_not_converged'
@@ -618,7 +577,9 @@ export async function poolSync(opts, deps = {}) {
   mkdirSync(tmpRoot, { recursive: true, mode: 0o700 })
   const baseRun = deps.run ?? ((cmd, args, o) => spawnRun(cmd, args, { env, ...o }))
   const controlPath = join(cacheDir, 'ssh-cm-%r@%h:%p')
-  const run = controlMasterRun(baseRun, { sshBin, scpBin, controlPath })
+  const stepTimeoutMs = deps.stepTimeoutMs ?? SYNC_STEP_TIMEOUT_MS
+  const bins = { sshBin, scpBin }
+  const { run, nodeRun } = syncRunners(baseRun, { ...bins, controlPath, stepTimeoutMs })
   const { nodes, warnings } = resolveNodes(opts, { env })
   if (!nodes.length) throw new PoolConfigError('no headless pool nodes configured')
   const connectSec = DEFAULT_CONNECT_TIMEOUT_SEC
@@ -671,7 +632,7 @@ export async function poolSync(opts, deps = {}) {
     withImage: opts.withImage,
     branch: opts.branch,
     local,
-    run,
+    run: nodeRun,
     sshBin,
     scpBin,
     tmpRoot,
@@ -679,9 +640,9 @@ export async function poolSync(opts, deps = {}) {
     lockDir: stateDir(env),
     sshEnv: env,
     // `session`: the closed ssh session of a tests-only node (lib/tests-only-trust.mts).
-    ssh: (node, script, { input, keepalive = false, session = { opts: [], env } } = {}) => {
-      const opts = [...sshBase, ...session.opts, ...(keepalive ? SSH_KEEPALIVE_OPTS : [])]
-      return run(sshBin, [...opts, '--', node.host, script], { input, env: session.env })
+    ssh: (node, script, { input, long = false, session = { opts: [], env } } = {}) => {
+      const args = [...sshBase, ...session.opts, '--', node.host, script]
+      return nodeRun(sshBin, args, { input, long, env: session.env })
     },
   }
   let results
