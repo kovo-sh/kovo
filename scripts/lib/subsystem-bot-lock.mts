@@ -425,7 +425,7 @@ function releaseKey(lockDir: string, key: string, holder: Identity, ticketId: st
 
 /**
  * Atomically take every file + subsystem key of `files` for one ticket, or none. Keys are taken in sorted order; on
- * any conflict the keys already taken are handed back and every conflicting key is reported with its first holder.
+ * any conflict or throw the keys already taken are handed back; every conflicting key is reported with its first holder.
  */
 export function acquireSubsystemLock(opts: {
   owner: string
@@ -458,18 +458,26 @@ export function acquireSubsystemLock(opts: {
   }
   const taken: string[] = []
   const conflicts: { key: string; holder: SubsystemLockHolder }[] = []
-  for (const key of keys) {
-    if (conflicts.length) {
-      const current = liveHolder(lockDir, key, now)
-      if (current !== null && !sameHolder(current, holder)) conflicts.push({ key, holder: current })
-      continue
-    }
-    const result = acquireKey(lockDir, key, holder, ticket, now)
-    if (result === 'acquired') taken.push(key)
-    else conflicts.push({ key, holder: result })
-  }
   const release = () => {
     for (const key of taken.splice(0).reverse()) releaseKey(lockDir, key, holder, ticketId)
+  }
+  try {
+    for (const key of keys) {
+      if (conflicts.length) {
+        const current = liveHolder(lockDir, key, now)
+        if (current !== null && !sameHolder(current, holder))
+          conflicts.push({ key, holder: current })
+        continue
+      }
+      // Listed before the attempt: a throw after the publishing rename leaves the key held. Releasing a key that was
+      // never taken is a no-op (`releaseKey` checks the holder).
+      taken.push(key)
+      const result = acquireKey(lockDir, key, holder, ticket, now)
+      if (result !== 'acquired') conflicts.push({ key, holder: result })
+    }
+  } catch (err) {
+    release()
+    throw err
   }
   const [first] = conflicts
   if (first) {
