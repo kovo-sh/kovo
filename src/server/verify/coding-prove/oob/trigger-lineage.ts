@@ -367,7 +367,7 @@ export function lineageCounter(lineage: OobTriggerLineage): string {
  *     base was handed to a probe whose own target origin is NOT loopback (a containerized / remote target cannot route
  *     to it; a target on host loopback alongside the broker is the legitimate local case and gets no such fact).
  *   - `internalSentinelAvailable`: whether this broker can mint the internal carriers.
- *   - The blocks a configure-then-trigger flow puts its second request in.
+ *   - The blocks a configure-then-trigger flow puts its second request in, and the oracle of a target that opens files.
  */
 export function noHitCallbackBaseDiagnostic(
   live: readonly ProveOobMint[],
@@ -386,7 +386,7 @@ export function noHitCallbackBaseDiagnostic(
     `Live callback base(s) the target was given: ${origins.join(', ') || 'none recorded'}` +
     (loopback.length > 0 ? ` (host-loopback: ${loopback.join(', ')}).` : '.') +
     (fallback ? ` loopbackFallback=true, probeTargetOrigin=${probe?.origin}.` : '')
-  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)} ${FOLLOW_UP_TRIGGER_HINT}`
+  return `${probeRejectionFact(live, probe)}${baseFact} ${internalSentinelFact(sentinel)} ${FOLLOW_UP_TRIGGER_HINT} ${FILE_BOUNDARY_PIVOT}`
 }
 
 /** Where the delivery request of a two-step flow goes, for an endpoint that only stores the callback URL. */
@@ -394,6 +394,11 @@ const FOLLOW_UP_TRIGGER_HINT =
   'If this endpoint only saves the URL and a second request triggers delivery, put that trigger in ' +
   "kovo.control('afterRead', () => trigger()) after the control and in " +
   'kovo.probe(() => configure(live), { after: () => trigger() }).'
+
+/** Where a URL the target opens without calling back is proved: a `file:` URL never reaches a listener. */
+const FILE_BOUNDARY_PIVOT =
+  "If the target opens the URL itself and returns what it read, prove file_boundary instead: save 'file://' + s.path of " +
+  "s = kovo.mint('fsSentinel', { webRoot }) and read the result back in kovo.probe."
 
 const internalSentinelFact = (sentinel: InternalSentinelPort): string =>
   `internalSentinelAvailable=${sentinel.kind === 'bound'}.`

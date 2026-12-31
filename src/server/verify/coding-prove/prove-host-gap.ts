@@ -18,6 +18,7 @@ import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-
 import { spelledDeclarableQueryOf, surfaceOperationOf } from '../../core/url/lead-operation-key.ts'
 import { withOperationSuffix } from '../../protocol/operation-key.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
+import { assertNever } from '../../run-status.ts'
 import { sealedDocumentLoadOf } from './prove-causal-browser-exec-producer.ts'
 import { unadjudicated } from './prove-round-probe.ts'
 import {
@@ -35,6 +36,7 @@ import {
   liveIntakeOf,
   namesReviewStanding,
   PLANT_CANARY_MOVE,
+  shownIntakeOf,
   type LiveIntake,
 } from './projector/authz-core-lane.ts'
 import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
@@ -326,10 +328,25 @@ function createdProbedObject({ exchanges }: RoundState, probeId: string): boolea
   })
 }
 
+/** What the review still misses of the round (`null`: it admits the round, or read no capsule of it). */
+function missingWireOf(intake: LiveIntake): string | null {
+  switch (intake.kind) {
+    case 'refused':
+    case 'source_only':
+    case 'takeover_open':
+      return liveIntakeHintOf(intake)
+    case 'live_effect':
+    case 'unread':
+      return null
+    default:
+      return assertNever(intake, 'LiveIntake')
+  }
+}
+
 /**
- * The one place the next move of a refused capsule, or of an open takeover, is worded for a round no AuthZ core worded. A
- * round told to treat its object as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant
- * the canary instead.
+ * The one place what the review misses, an open takeover included, is worded for a round no AuthZ core worded. A round
+ * told to treat its object as read-only seeded, though it created that object (`isOwnCreate`), is told how to plant the
+ * canary instead.
  */
 function withNextMove(
   result: RoundExecutionResult,
@@ -337,15 +354,14 @@ function withNextMove(
   isOwnCreate: boolean,
 ): RoundExecutionResult {
   const { hint = '' } = result
-  const isWorded = namesReviewStanding(hint)
-  const isUnsettled = intake.kind === 'refused' || intake.kind === 'takeover_open'
-  const refusal = isUnsettled && !isWorded ? liveIntakeHintOf(intake) : null
+  const missing = namesReviewStanding(hint) ? null : missingWireOf(intake)
   if (isOwnCreate) {
-    const move = refusal ?? `Next move: ${PLANT_CANARY_MOVE}.`
-    return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move) }
+    const plant = `Next move: ${PLANT_CANARY_MOVE}.`
+    const move = intake.kind === 'source_only' && missing !== null ? `${plant} ${missing}` : missing
+    return { ...result, hint: hint.replace(READ_ONLY_SEEDED_PIVOT, () => move ?? plant) }
   }
-  if (refusal === null) return result
-  return { ...result, hint: hint === '' ? refusal : `${hint}\n${refusal}` }
+  if (missing === null) return result
+  return { ...result, hint: hint === '' ? missing : `${hint}\n${missing}` }
 }
 
 /**
@@ -373,7 +389,7 @@ function withReviewStanding(
   )
   // The review takes each open claim on its own: one it admits is the round's standing, else the first refusal is.
   const intake = intakes.find(i => i.kind === 'live_effect') ?? intakes[0]!
-  const result = withNextMove(settled, intake, isOwnCreate)
+  const result = withNextMove(settled, shownIntakeOf(intake, state), isOwnCreate)
   if (result.reasonCode !== EFFECT_POLICY_OPEN || intake.kind !== 'live_effect') return result
   const { facts } = result
   switch (facts?.kind) {

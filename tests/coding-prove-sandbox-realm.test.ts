@@ -396,12 +396,13 @@ describe('fetch-shaped user.fetch', () => {
     'nested form value': ['alice', '/x', { form: { a: { b: 1 } } }],
     'non-primitive cookie': ['alice', '/x', { cookies: { sid: [1] } }],
   }
+  const UNKNOWN_OPTION = new Set(['unknown option key', 'non-boolean followRedirects'])
   for (const [name, args] of Object.entries(MISUSE)) {
-    it(`rejects ${name} as sandbox_api_misuse`, () => {
+    const code = UNKNOWN_OPTION.has(name) ? 'misuse_unknown_fetch_option' : 'sandbox_api_misuse'
+    it(`rejects ${name} as ${code}`, () => {
       assert.throws(
         () => normalizeProveHttpCall(...args),
-        (err: unknown) =>
-          err instanceof ProveSandboxApiMisuseError && err.reasonCode === 'sandbox_api_misuse',
+        (err: unknown) => err instanceof ProveSandboxApiMisuseError && err.reasonCode === code,
       )
     })
   }
@@ -425,7 +426,7 @@ describe('fetch-shaped user.fetch', () => {
     })
     assert.deepEqual(notesOf(out), {
       conflict: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
-      unknown: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
+      unknown: 'ProveSandboxApiMisuseError:misuse_unknown_fetch_option',
       fetch: 'ProveSandboxApiMisuseError:sandbox_api_misuse',
     })
     assert.equal(sent.length, 0)
