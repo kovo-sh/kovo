@@ -187,6 +187,7 @@ export const FIREBASE = Object.freeze({
   refuses,
   events: () => null,
   report,
+  warnings: () => [],
 })
 
 /**

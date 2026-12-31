@@ -1,7 +1,7 @@
 // `kovo upgrade`: in-place stack upgrade (pull what is missing, recreate, wait for /health).
 import { isDeepStrictEqual } from 'node:util'
 import { AGENT_SCHEMA_VERSION, agentExitCode } from './agent-envelope.mjs'
-import { detectActiveScans } from './active-scans.mjs'
+import { refuseWhileScanning } from './active-scans.mjs'
 import { redactText } from './fix-prompt.mjs'
 import {
   DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, resolveHome,
@@ -13,7 +13,9 @@ import { labEngine } from './lab-engine.mjs'
 import { emitWithNews } from './lab-news.mjs'
 import { holdAndTell } from './lab-without-record.mjs'
 import { hasOlderImages, removeOlderImages } from './older-images.mjs'
+import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
+import { beforeNewServer, cmdBack, newServerWorks, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
   assertChromiumSandbox, assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullProxyImage,
@@ -72,8 +74,10 @@ const sameVersion = ({ healthy, tag }) =>
  * When Kovo could not check for a newer one it is an error; the installer line is given then too.
  * A release install whose server already had the version of this CLI is `ok` with `kind: 'unchanged'`, never "upgraded", and
  * `remediation` has the command that gets a newer Kovo.
+ * `--back` takes an update back instead (`stack-back.mjs`), whatever way this Kovo was installed.
  */
-export async function cmdUpgrade(ctx, flags) {
+export async function cmdUpgrade(ctx, flags, overrides = {}) {
+  if (flags.back) return agentCommand(ctx, flags, 'upgrade', emit => cmdBack(ctx, flags, emit, overrides))
   if (!flags.json) return upgradeStack(ctx, flags)
   const started = ctx.now()
   const envelope = (status, data, remediation) => ({
@@ -98,7 +102,7 @@ export async function cmdUpgrade(ctx, flags) {
     const message = redactText(error.message, { max: Number.POSITIVE_INFINITY })
     if (error.status === 'needs_human') return emitWithNews(ctx, envelope('needs_human', { message }, error.remediation))
     const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
-    return emitWithNews(ctx, envelope(status, { message }, fixes))
+    return emitWithNews(ctx, envelope(status, { message }, [...error.remediation, ...fixes]))
   }
   if (summary.kind === 'current') return emitWithNews(ctx, envelope('ok', { message: summary.message }, []))
   if (summary.kind === 'reinstall') {
@@ -172,24 +176,8 @@ async function upgradeStack(ctx, flags) {
   if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
   await assertDockerPreflights(ctx, config)
 
-  const scans = await detectActiveScans(ctx, config, flags)
-  // Fail closed: an unchecked running server is treated like one with active scans.
-  const unchecked = scans.reachable && !scans.checked
-  if (scans.active.length) {
-    if (!flags.force) {
-      throw new CliError('Active scan(s) in progress — wait until they finish or re-run with --force', {
-        hint: `${scans.active.length} run(s) ${scans.active.map(r => `${r.id} (${r.status})`).join(', ')}. Upgrading restarts Kovo and interrupts them.`,
-      })
-    }
-    log(`[kovo] --force: upgrading with ${scans.active.length} active scan(s); they will be interrupted.`)
-  } else if (unchecked) {
-    if (!flags.force) {
-      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
-        hint: 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to upgrade anyway.',
-      })
-    }
-    log(`[kovo] --force: upgrading without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
-  }
+  const words = { verb: 'upgrade', doing: 'upgrading', does: 'Upgrading restarts Kovo', say: log }
+  const { scans, unchecked } = await refuseWhileScanning(ctx, config, flags, words)
   // Before anything else of Kovo starts, also when Docker was on. It can stop a lab, and a scan can be at work on that one.
   await holdAndTell(ctx, () => labEngine(ctx, home, config), home)
 
@@ -202,6 +190,7 @@ async function upgradeStack(ctx, flags) {
   const files = materializeStack(home, { now: ctx.now })
   for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
   writeAtomic(stackPaths(home).pin, renderPinFile(config))
+  await beforeNewServer(ctx, config, log)
   writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
   await pullProxyImage(ctx, config, flags)
 
@@ -224,11 +213,11 @@ async function upgradeStack(ctx, flags) {
         })
       }
       const failure = `Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last})`
-      throw await stoppedDistroError(ctx, config, failure) ?? new CliError(`${failure}.`, {
-        hint: 'Inspect `kovo logs --service kovo`; to roll back, reinstall the previous Kovo CLI (the CLI and its server move together).',
-      })
+      throw await stoppedDistroError(ctx, config, failure) ??
+        await unhealthyError(ctx, config, flags, failure, 'Inspect `kovo logs --service kovo`.')
     }
     healthy = true
+    newServerWorks(home)
     const sandbox = await assertChromiumSandbox(ctx, config)
     if (sandbox.kind === 'unknown') log(`[kovo] Chromium sandbox: ${sandbox.detail}`)
     await dropOlderImages(ctx, home, log)

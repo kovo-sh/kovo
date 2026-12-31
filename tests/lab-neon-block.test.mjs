@@ -31,6 +31,7 @@ import {
   readSignInServices,
   serviceDownloads,
   serviceReports,
+  serviceWarnings,
   signInContainers,
   withServiceFiles,
   withServiceRoutes,
@@ -321,7 +322,7 @@ test("the names are Kovo's, and the ready message says whose answers the request
       "uses the volume name kovo-neon-packages, which Kovo gives the packages of the lab's Neon",
     ],
   )
-  const [{ note, routes, untested }] = serviceReports(servicesOf(t), [])
+  const [{ note, routes }] = serviceReports(servicesOf(t), [], 'secure')
   assert.match(
     note,
     /Answers with `x-neon-ret-request-id: kovo-lab-\.\.\.` come from it and not from the app/,
@@ -332,7 +333,24 @@ test("the names are Kovo's, and the ready message says whose answers the request
     "api.us-east-1.aws.neon.tech -> Kovo's Neon",
     "ep-kovo-lab.us-east-1.aws.neon.tech -> Kovo's Neon",
   ])
-  assert.ok(untested.includes("sign-in in Kovo's own browser"))
+})
+
+test('without a secure address the ready message and a warning name the line to add, and with one nothing does', t => {
+  const on = servicesOf(t)
+  const [{ message, ...warning }, ...more] = serviceWarnings(on, 'plain')
+  assert.deepEqual([warning, more], [{ code: 'neon_needs_secure_address' }, []])
+  assert.match(message, /^Kovo cannot sign in to this app yet: .*Add `"secureAddress": true` to/)
+  const [plain] = serviceReports(on, [], 'plain')
+  assert.ok(plain.note.startsWith(message), plain.note)
+
+  const driver = servicesOf(t, { neon: { database: DATABASE } })
+  for (const [services, form] of [
+    [on, 'secure'],
+    [driver, 'plain'],
+  ]) {
+    assert.deepEqual(serviceWarnings(services, form), [])
+    assert.ok(!serviceReports(services, [], form)[0].note.includes('secureAddress'))
+  }
 })
 
 test('a start that ends over the address of the database blames `neon.database`, and only that', () => {

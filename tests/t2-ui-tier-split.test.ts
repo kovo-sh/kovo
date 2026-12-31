@@ -54,7 +54,10 @@ const BACKEND_PLAYWRIGHT_ALLOWLIST: Readonly<Record<string, string>> = Object.fr
 })
 
 /** UI suites that launch real Chromium indirectly via Kovo's ScopedBrowser host rather than importing Playwright directly. */
-const UI_INDIRECT_CHROMIUM_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({})
+const UI_INDIRECT_CHROMIUM_ALLOWLIST: Readonly<Record<string, string>> = Object.freeze({
+  'tests/ui/lab-neon-real-browser.test.ts':
+    "signs in with the Chromium of Kovo's own server image, which the server and `held-session-visits.ts` start in its container",
+})
 
 function looksLikePlaywrightSuite(src: string): boolean {
   return (

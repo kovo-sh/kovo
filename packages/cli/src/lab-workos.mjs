@@ -542,4 +542,5 @@ export const WORKOS = Object.freeze({
   refuses,
   events: ({ block }) => block.events ?? null,
   report,
+  warnings: () => [],
 })

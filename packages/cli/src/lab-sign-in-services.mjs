@@ -42,6 +42,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   `what`: "a name Kovo gives ..."; `turnOn`: "turn on ...", in place of a service of the lab file's own; `failing`: "... did not
  *   start"; `endsWith`: the container it waits for and ends with, which is blamed first; `mistake`: what to say when its log shows that
  *   a file of the app is why it did not start, null when it does not
+ * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
+ * @typedef {{ code: 'neon_needs_secure_address', message: string }} ServiceWarning
  * @typedef {{ name: string, what: string }} OwnVolume `what`: "which Kovo gives ..."
  * @typedef {{ kind: 'accounts', accounts: { email: string, password: string, persona?: unknown }[] }
  *   | { kind: 'invalid', reason: string }} ServiceAccounts
@@ -78,7 +80,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   accounts: (repo: string) => ServiceAccounts,
  *   refuses: (on: On, model: any) => LabFit,
  *   events: (on: On) => { url: string, secretEnv: string } | null,
- *   report: (on: On) => { untested: string[], note: string },
+ *   report: (on: On, form: AddressForm) => { untested: string[], note: string },
+ *   warnings: (on: On, form: AddressForm) => ServiceWarning[],
  * }} SignInService
  *   `name`: of the block in `.kovo/lab.json`, and of the vendor in routes and reports;
  *   `label`: what the messages call it, before the word "service";
@@ -97,7 +100,8 @@ import { WORKOS } from './lab-workos.mjs'
  *   `accounts`: those of the block that can sign in, none without the block;
  *   `refuses`: a lab file that turns on what the vendor does not do;
  *   `events`: where the service sends the app its signed events, and the variable of `.kovo/.env` with their secret, null for a service
- *   that sends none. One that does tells what became of them as `lab-workos/events.mjs` does ({@link eventsCommand})
+ *   that sends none. One that does tells what became of them as `lab-workos/events.mjs` does ({@link eventsCommand});
+ *   `report`, `warnings`: what the ready message and its warnings say, for a lab with addresses of that form
  */
 /** @typedef {{ entry: SignInService<any>, on: any }} ServiceOn a service that `.kovo/lab.json` turns on, and its block as read */
 
@@ -302,13 +306,20 @@ export function checkServicesLab(services, model) {
 
 /**
  * The ready message's entries. A host that the lab's own sign-in provider also answers for stands in the entry of that one.
- * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @returns {import('./lab-vendors.mjs').VendorReport[]}
+ * @param {ServiceOn[]} services @param {FakeRoute[]} signInRoutes @param {AddressForm} form of the lab's addresses
+ * @returns {import('./lab-vendors.mjs').VendorReport[]}
  */
-export function serviceReports(services, signInRoutes) {
+export function serviceReports(services, signInRoutes, form) {
   return services.map(({ entry, on }) => {
-    const { untested, note } = entry.report(on)
+    const { untested, note } = entry.report(on, form)
     const own = entry.routes(on, []).filter(({ host }) => !signInRoutes.some(route => route.host === host))
     const routes = own.map(({ host, label }) => `${host} -> Kovo's ${label}`)
     return { vendor: entry.name, use: 'fake', decidedBy: 'kovo', untested, note, routes }
   })
 }
+
+/**
+ * What keeps Kovo from signing in to the app as the lab stands.
+ * @param {ServiceOn[]} services @param {AddressForm} form of the lab's addresses @returns {ServiceWarning[]}
+ */
+export const serviceWarnings = (services, form) => services.flatMap(({ entry, on }) => entry.warnings(on, form))
