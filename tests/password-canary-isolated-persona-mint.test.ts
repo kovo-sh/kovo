@@ -1,15 +1,23 @@
 /**
  * `kovo.mint('passwordCanary', { persona })`: a host `HostSecretMint` draw clearing the 128-bit
  * `TYPED_STATE_DELTA_ENTROPY_BAR_BITS` bar, armed ONLY on a persona this round signed in as its own principal
- * (`external_flow`). Configured scan personas, `persona_login` vault generations (shared vault account), another round's or
+ * (`external_flow`), or on a configured scan persona while the round rides a disposable fork. On the live target configured
+ * scan personas, `persona_login` vault generations (shared vault account), another round's or
  * a still-pending sign-in, unknown ids and anonymous all stay `unarmed` and record nothing (no restore fallback).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { TYPED_STATE_DELTA_ENTROPY_BAR_BITS } from '../src/server/run-safety-budgets.ts'
+import {
+  CANONICAL_DIAL,
+  newRoundForkLedger,
+  newSharedRoundForkLedger,
+  type RoundForkLedger,
+} from '../src/server/verify/coding-prove/prove-fork-round-ledger.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import {
+  assertPasswordCanaryOnFork,
   mintPasswordCanary,
   nonAuthzMintLedgerOf,
 } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
@@ -26,7 +34,7 @@ const SHARED = 'principal_a'
 const SIGNUP = 'auth-handshake:signup'
 const GENERATION = 'principal_a#g1'
 
-const newRound = (): RoundState =>
+const newRound = (fork: RoundForkLedger = newSharedRoundForkLedger()): RoundState =>
   ({
     round: 1,
     explore: true,
@@ -36,6 +44,7 @@ const newRound = (): RoundState =>
     secretCustody: [],
     deferred: [] as (() => void)[],
     seq: 0,
+    fork,
   }) as unknown as RoundState
 
 const CARRIER = 'auth-handshake:carrier'
@@ -79,8 +88,8 @@ function registered(
   }
 }
 
-function fixture() {
-  const state = newRound()
+function fixture(fork?: RoundForkLedger) {
+  const state = newRound(fork)
   const other = newRound()
   const sessions: HostPersonaSessions = new Map([
     [SIGNUP, registered(state, 'anonymous_jar')],
@@ -166,6 +175,35 @@ describe('passwordCanary isolated-persona mint', () => {
       assert.deepEqual(counters, [`coding_prove.mint.password_canary.unarmed.${reason}`])
     })
   }
+
+  it('arms a configured persona on a round that forks, and sends its password to no live target', () => {
+    const forks = newRoundForkLedger({ kind: 'fork_on_first_hop', checkout: null })
+    const { core, state } = fixture(forks)
+    const minted = mintPasswordCanary(core, state, { persona: SHARED })
+    assert.ok(minted.kind === 'armed')
+    assert.equal(nonAuthzMintLedgerOf(state).passwordCanaries[0]?.target, 'fork_persona')
+    assert.throws(
+      () => assertPasswordCanaryOnFork(state, new Set([minted.value]), CANONICAL_DIAL),
+      /fork_unavailable/,
+    )
+    assertPasswordCanaryOnFork(state, new Set(['another']), CANONICAL_DIAL)
+    // The round's own sign-up is its own to change, on the live target too.
+    const own = mintPasswordCanary(core, state, { persona: SIGNUP })
+    assert.ok(own.kind === 'armed')
+    assertPasswordCanaryOnFork(state, new Set([own.value]), CANONICAL_DIAL)
+  })
+
+  for (const [persona, reason] of refusals.filter(([p]) => p !== SHARED))
+    it(`a round that forks still refuses ${reason}`, () => {
+      const { core, state } = fixture(
+        newRoundForkLedger({ kind: 'fork_on_first_hop', checkout: null }),
+      )
+      assert.deepEqual(mintPasswordCanary(core, state, { persona }), {
+        kind: 'unarmed',
+        persona,
+        reason,
+      })
+    })
 
   it('rejects a missing persona as sandbox misuse', () => {
     const { core, state } = fixture()

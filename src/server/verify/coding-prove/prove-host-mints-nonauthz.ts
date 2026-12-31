@@ -25,6 +25,8 @@ import {
   trackPlantedSentinel,
   writeSentinelTree,
 } from './prove-fork-sentinel.ts'
+import type { JarTakeoverOutcome } from './prove-auth-jar-takeover.ts'
+import { activeDialOf, type HopDial } from './prove-fork-round-ledger.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
 import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
@@ -101,13 +103,22 @@ export interface NonAuthzMintLedger {
   readonly timingDoses: TimingDoseMintRecord[]
   /** `archiveEntryCanary` mints: the hex value an uploader's archive entry name carries + the host seq it was minted at. */
   readonly archiveCanaries: { readonly value: string; readonly mintedSeq: number }[]
-  /** Armed `passwordCanary` mints: the host draw and the isolated round persona it binds (never a shared persona). */
+  /** Armed `passwordCanary` mints: the host draw and the persona whose password it is. */
   readonly passwordCanaries: PasswordCanaryMintRecord[]
+  /** What the host made of each probe that set another persona's password, by probe exchange id (sent for once). */
+  readonly jarTakeovers: Map<string, JarTakeoverOutcome>
 }
-/** One armed `passwordCanary`: its `HostSecretMint` draw, the round-owned persona it binds, its host seq. */
+/**
+ * Whose account an armed `passwordCanary` is for: one this round signed up or in itself, or a configured persona's, whose
+ * password only a disposable fork may change ({@link assertPasswordCanaryOnFork}).
+ */
+type PasswordCanaryTarget = 'own_sign_in' | 'fork_persona'
+
+/** One armed `passwordCanary`: its `HostSecretMint` draw, the persona it binds, its host seq. */
 export interface PasswordCanaryMintRecord {
   readonly mint: HostSecretMint
   readonly persona: string
+  readonly target: PasswordCanaryTarget
   readonly mintedSeq: number
 }
 /** One WeakMap slot per round: the ledger plus the planted sentinel trees its round-close cleanup removes. */
@@ -122,6 +133,7 @@ const freshLedger = (): NonAuthzMintLedger => ({
   timingDoses: [],
   archiveCanaries: [],
   passwordCanaries: [],
+  jarTakeovers: new Map(),
 })
 const EMPTY_LEDGER: NonAuthzMintLedger = Object.freeze(freshLedger())
 
@@ -446,7 +458,7 @@ export type PasswordCanaryMint =
     }
 
 const PASSWORD_CANARY_USAGE =
-  "const pw = kovo.mint('passwordCanary', { persona }) // persona = this round's own external_flow sign-in"
+  "const pw = kovo.mint('passwordCanary', { persona }) // own external_flow sign-in, or a configured user on a fork"
 
 /** `floor(log2(|alphabet|^length))`: the honest entropy of one uniform draw (the kernel `secret_mint` formula). */
 const drawBits = (alphabet: string, length: number): number =>
@@ -497,28 +509,43 @@ function signInCarriedVaultValue(
 }
 
 /**
- * Step 4b isolated-persona custody: a credential rotation may bind ONLY to a persona THIS round signed in as its own
+ * Whether every hop of the round to the target dials a disposable fork: one is dialed now, or the round's first hop checks
+ * it out. A checkout that then fails leaves the round live, so {@link assertPasswordCanaryOnFork} still judges each hop.
+ */
+const ridesFork = ({ fork }: Pick<RoundState, 'fork'>): boolean =>
+  activeDialOf(fork).kind === 'fork' ||
+  (fork.universe.kind === 'uncommitted' && fork.explore.kind === 'fork_on_first_hop')
+
+/**
+ * Step 4b isolated-persona custody: a credential rotation may bind to a persona THIS round signed in as its own
  * principal (`external_flow`: an `anonymous_jar` ride, or its `carrier_isolated` projection on a fresh jar) without a
- * vault value. Everything else stays unarmed, with no restore fallback.
+ * vault value, or to a configured persona on a disposable fork, whose changed password dies with it. Everything else
+ * stays unarmed, with no restore fallback.
  */
 function passwordCanaryCustody(
   core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'evidence'>,
   state: RoundState,
   persona: string,
-): PasswordCanaryUnarmedReason | null {
-  if (persona === ANONYMOUS_PERSONA) return 'anonymous_persona'
+): PasswordCanaryTarget | { readonly unarmed: PasswordCanaryUnarmedReason } {
+  const unarmed = (reason: PasswordCanaryUnarmedReason) => ({ unarmed: reason })
+  if (persona === ANONYMOUS_PERSONA) return unarmed('anonymous_persona')
   const slot = core.hostPersonaSessions.get(persona)
-  if (slot === undefined) return core.personaMap.has(persona) ? 'shared_persona' : 'unknown_persona'
+  if (slot === undefined) {
+    if (!core.personaMap.has(persona)) return unarmed('unknown_persona')
+    return ridesFork(state) ? 'fork_persona' : unarmed('shared_persona')
+  }
   // An ended round's tombstone: its session is gone, so nothing may rotate as it.
-  if (slot.kind === 'tombstone') return 'unknown_persona'
-  if (slot.owner !== state) return 'foreign_round_persona'
-  if (slot.kind === 'pending') return 'pending_persona'
+  if (slot.kind === 'tombstone') return unarmed('unknown_persona')
+  if (slot.owner !== state) return unarmed('foreign_round_persona')
+  if (slot.kind === 'pending') return unarmed('pending_persona')
   switch (slot.rides.kind) {
     case 'vault_persona':
-      return 'vault_account_shared'
+      return unarmed('vault_account_shared')
     case 'anonymous_jar':
     case 'carrier_isolated':
-      return signInCarriedVaultValue(core, state, slot) ? 'vault_account_shared' : null
+      return signInCarriedVaultValue(core, state, slot)
+        ? unarmed('vault_account_shared')
+        : 'own_sign_in'
     default:
       return assertNeverRide(slot.rides)
   }
@@ -538,10 +565,39 @@ function drawPasswordCanary(): string {
   }
 }
 
+/** A wrong password of the same shape for the host's own control: no answer of the round ever set or showed it. */
+export function mintDecoyPassword(state: RoundState): string {
+  const plaintext = drawPasswordCanary()
+  const handle = mintHandle(plaintext)
+  state.mints.set(handle, { handle, kind: 'passwordCanary', plaintext })
+  return handle
+}
+
+/**
+ * Refuses, before the wire, a hop that would carry a configured persona's new password to the live target: the round's
+ * fork was never served, and a password changed there would lock that account out of the rest of the run.
+ */
+export function assertPasswordCanaryOnFork(
+  state: RoundState,
+  usedHandles: ReadonlySet<string>,
+  dial: HopDial,
+): void {
+  if (dial.kind === 'fork') return
+  const bound = nonAuthzMintLedgerOf(state).passwordCanaries.find(
+    c => c.target === 'fork_persona' && usedHandles.has(c.mint.mintId),
+  )
+  if (bound === undefined) return
+  throw new ProveSandboxApiMisuseError(
+    `fork_unavailable — the passwordCanary of ${bound.persona} may only be sent to a disposable fork of the target`,
+    PASSWORD_CANARY_USAGE,
+    'fork_unavailable',
+  )
+}
+
 /**
  * `kovo.mint('passwordCanary', { persona })`: a host-drawn >= 128-bit password the script sends as an opaque handle in
- * the rotation and new-credential login of `persona`. Armed only under isolated-persona custody; an unarmed mint
- * records nothing, so no rotation of a shared or vault-backed account can ever be credited.
+ * the rotation and new-credential login of `persona`. Armed only under {@link passwordCanaryCustody}; an unarmed mint
+ * records nothing, so no rotation of a shared account of the live target can ever be credited.
  */
 export function mintPasswordCanary(
   core: ProveHostCore,
@@ -555,8 +611,9 @@ export function mintPasswordCanary(
       PASSWORD_CANARY_USAGE,
     )
   }
-  const reason = passwordCanaryCustody(core, state, persona)
-  if (reason !== null) {
+  const target = passwordCanaryCustody(core, state, persona)
+  if (typeof target !== 'string') {
+    const { unarmed: reason } = target
     core.onCounter?.(`coding_prove.mint.password_canary.unarmed.${reason}`)
     return { kind: 'unarmed', persona, reason }
   }
@@ -567,6 +624,7 @@ export function mintPasswordCanary(
   nonAuthzSlotOf(state).ledger.passwordCanaries.push({
     mint: Object.freeze({ mintId: handle, alphabet, length, value }),
     persona,
+    target,
     mintedSeq: ++state.seq,
   })
   core.onCounter?.('coding_prove.mint.password_canary.armed')
