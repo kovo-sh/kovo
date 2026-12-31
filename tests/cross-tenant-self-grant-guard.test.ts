@@ -9,7 +9,6 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import {
   assertNoCrossTenantSelfGrant,
   buildSelfGrantGuardIndex,
@@ -22,12 +21,10 @@ import {
   type SelfGrantPersona,
 } from '../src/server/verify/cross-tenant-self-grant-guard.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  createV9BrokerTransport,
-  toBrokerRequest,
-  type V9EgressCtx,
-} from '../src/server/engine/live-egress.ts'
+import { createV9BrokerTransport, toBrokerRequest } from '../src/server/engine/live-egress.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -60,6 +57,12 @@ const WHO: Readonly<Record<string, Who>> = {
   },
 }
 
+/** Structural extraction: key names are arbitrary; the shared tenant selector is never an identity. */
+const loginOf = (w: Who) => ({
+  email: w.email,
+  extraBodyFields: { ...(w.login ? { kennung: w.login } : {}), mandant: w.tenant },
+})
+
 function personasFor(origin: string): Map<string, ResolvedPersona> {
   return new Map(
     Object.entries(WHO).map(([tok, w]) => [
@@ -73,30 +76,12 @@ function personasFor(origin: string): Map<string, ResolvedPersona> {
         originAllowlist: [origin],
         authKind: 'header',
         headerName: 'X-Api-Key',
-        loginConfig: {
-          adapter: 'json',
-          email: w.email,
-          // Structural extraction: key names are arbitrary; the shared tenant selector is never an identity.
-          extraBodyFields: { ...(w.login ? { kennung: w.login } : {}), mandant: w.tenant },
-        },
+        loginConfig: { adapter: 'json', ...loginOf(w) },
         secret: tok,
         canaryMarkers: [],
       } as unknown as ResolvedPersona,
     ]),
   )
-}
-
-function grantFor(origin: string, port: number): Grant {
-  return {
-    origin,
-    tier: 3,
-    allowLocalLab: true,
-    allowedPorts: [port],
-    maxRpsPerOrigin: 1000,
-    personas: personasFor(origin),
-    canRead: candidate => candidate === origin,
-    audit: () => {},
-  }
 }
 
 test('a boolean login body field is never an identity; its string siblings still are', () => {
@@ -307,35 +292,21 @@ test('classifier: malformed JSON bodies and percent-escapes never silently drop 
   assert.equal(send('PUT', '/teams/%zz/members/ben%40two.test', null)?.granteeHandle, 'b_own')
 })
 
-test('broker egress: org_a_owner adding org_b_owner is refused before the broker with structured telemetry', async () => {
-  const origin = 'http://127.0.0.1:9'
-  const grant = grantFor(origin, 9)
-  let brokerCalls = 0
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const e = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      storage: {
-        checkBudgetExceeded: () => false,
-        event: (_run: string, kind: string, _msg: string, detail: Record<string, unknown>) =>
-          events.push({ kind, detail }),
-      },
-      broker: {
-        executeHttp: async () => {
-          brokerCalls += 1
-          throw new Error('must not egress')
-        },
-      },
-    },
-    run: { id: 'run-self-grant', scopeRevision: 1 },
-    assignmentId: 'asg-self-grant',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed' },
-    deadlineMs: Date.now() + 60_000,
-    breaker: { requestTimeoutMs: 5_000 },
-  } as unknown as V9EgressCtx
+test('broker egress: org_a_owner adding org_b_owner is refused before the broker with structured telemetry', async t => {
+  let arrived = 0
+  const { origin } = await listenDisposable(t, (_req, res) => {
+    arrived += 1
+    res.end('ok')
+  })
+  const run = realGrant(t, {
+    origins: [origin],
+    personas: Object.entries(WHO).map(([tok, w]) => ({
+      ...{ handle: w.handle, tenantRef: w.tenant, authKind: 'login', jsonLogin: loginOf(w) },
+      signedIn: { cookies: [], headers: { 'X-Api-Key': tok } },
+    })),
+  })
+  const e = realEgressContext(run)
+  const before = run.stored.events().length
   const transport = createV9BrokerTransport(e)
   await assert.rejects(
     transport({
@@ -352,7 +323,8 @@ test('broker egress: org_a_owner adding org_b_owner is refused before the broker
       err instanceof CrossTenantSelfGrantBlocked &&
       err.message.includes(CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED),
   )
-  assert.equal(brokerCalls, 0)
+  assert.equal(arrived, 0)
+  const events = run.stored.events().slice(before)
   assert.equal(events.length, 1)
   assert.equal(events[0]!.kind, CROSS_TENANT_SELF_GRANT_BLOCKED_EVENT)
   assert.equal(events[0]!.detail.code, CROSS_PERSONA_MEMBERSHIP_GRANT_BLOCKED)

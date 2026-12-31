@@ -10,8 +10,9 @@
 import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
-  graphqlRequestByOutline,
+  graphqlDecodeOf,
   graphqlSlotResultsOf,
+  type OutlinedGraphqlRequest,
 } from '../../boundary/browser/wire-frame-operation.ts'
 import { isNonTransportRequestHeader } from '../../core/http/rfc-transport-headers.ts'
 import type { SealedStoredBody } from '../../core/http/sealed-stored-body.ts'
@@ -24,7 +25,7 @@ import {
 } from '../../core/url/lead-operation-key.ts'
 import { isObservedOperation } from '../../kernel/support/observed-operation.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
-import { inspectGraphqlRequestSlots, type GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
+import type { GraphqlSlotInfo } from '../../protocol/operation-ir.ts'
 import { operationCallIds } from '../../protocol/operation-calls.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import { isRecord } from '../../protocol/wire-error.ts'
@@ -196,7 +197,9 @@ const graphqlCallsOf = (slots: readonly GraphqlSlotInfo[]): readonly string[] =>
   )
 
 /** The calls and full document identity used for the ordinary wire reading and the advisory join. */
-function callsOf(f: KisFact) {
+function callsOf(f: KisFact): Pick<WireTarget, 'calls' | 'document'> & {
+  readonly outline: OutlinedGraphqlRequest | null
+} {
   const req = {
     origin: f.origin,
     method: f.method,
@@ -206,21 +209,26 @@ function callsOf(f: KisFact) {
     body: f.requestBody,
   }
   const decoded = decodedRequestOf(f)
-  if (isObservedOperation(decoded) && protocolOpIdOf(decoded.opId) !== '') {
-    const slots = inspectGraphqlRequestSlots(req)
-    if (slots === null) return { calls: operationCallIds(decoded), document: null, outline: null }
-    if (!slots.some(s => s.truncated))
+  const none = { calls: [], document: null, outline: null }
+  const read = graphqlDecodeOf(req, decoded)
+  switch (read.kind) {
+    case 'exact':
       return {
-        calls: graphqlCallsOf(slots),
-        document: JSON.stringify(slots.map(s => s.canonicalSignature)),
-        outline: null,
+        ...none,
+        calls: graphqlCallsOf(read.slots),
+        document: JSON.stringify(read.slots.map(s => s.canonicalSignature)),
       }
+    case 'outlined':
+      return { ...none, outline: read }
+    case 'not_graphql':
+      return isObservedOperation(decoded) && protocolOpIdOf(decoded.opId) !== ''
+        ? { ...none, calls: operationCallIds(decoded) }
+        : none
+    case 'opaque':
+      return none
+    default:
+      return assertNever(read, 'GraphqlDecodeOutcome')
   }
-  const outline =
-    f.requestBody == null || typeof f.requestBody === 'string'
-      ? graphqlRequestByOutline(req, decoded)
-      : null
-  return { calls: [], document: null, outline }
 }
 
 function targetOf(
@@ -240,7 +248,7 @@ function targetOf(
 function outlinedJoinOf(
   f: KisFact,
   target: WireTarget,
-  outline: NonNullable<ReturnType<typeof graphqlRequestByOutline>>,
+  outline: OutlinedGraphqlRequest,
   wireReading: WireReading,
 ): NonNullable<DecodedWire['graphqlJoin']> {
   const { decoded, slots, namesNoObject } = outline

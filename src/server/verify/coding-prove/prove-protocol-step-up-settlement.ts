@@ -26,15 +26,19 @@ import {
   stepUpFactorFields,
   stepUpFactorTwinOf,
   UNTAGGED_STEP_UP_ARM,
+  type FactorAttestation,
   type StepUpFactorTag,
 } from '../inline/step-up-factor-twin.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
 import { wireAtomsFingerprint } from './prove-auth-jar-atom-algebra.ts'
 import {
+  roundAuthJarIdOf,
   sealAuthJarTransition,
   type AuthCredentialTransitionFact,
 } from './prove-auth-jar-transition.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { forkFreshStateOf } from './prove-fork-universe.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { resolveElevatedPrincipal } from './prove-jar-principal-binding.ts'
 import {
@@ -55,6 +59,7 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import type { ResolvedProtocolCustodySubGap } from './prove-reject-facts-types.ts'
 import { armTargetMismatchOf, type ProtocolParamSubGap } from './prove-protocol-state-witness.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { issuedFactorCodes } from './prove-step-up-factor-mint.ts'
 
 /**
  * The `step_up_bypass` arm contract, as this shaper settles it (`oracles/protocol_state.route.ts` holds the mode card).
@@ -410,12 +415,64 @@ function sessionElevationArmOf(
   }
 }
 
+/** The host code contrast of a login round, with the three requests that proved the valid code was accepted. */
+interface LoginCodeContrast {
+  readonly attestation: Extract<FactorAttestation, { readonly kind: 'host_code_contrast' }>
+  readonly hops: readonly RecordedRoundExchange[]
+}
+
+/**
+ * The round's sign-in with the enrolled user's valid code (`null`: none that counts). It is the only request of the round
+ * that carried such a code, so no earlier one opened a grace window or registered the code as some other value. It was
+ * sent once the whole factorless transition had ended, in the same universe, on a new jar holding nothing but a read, the
+ * sign-in and a read. A status alone proves no acceptance (some APIs refuse with `200`), so the jar must seal a fresh
+ * session that serves the enrolled user's identity, exactly as the factorless one does.
+ *
+ * Login stage only: in a signed-in session the user's own recent sign-in may excuse a missing code, which is a correct
+ * design that answers these requests the same way.
+ */
+function loginCodeContrastOf(
+  core: ProveHostCore,
+  state: RoundState,
+  factLog: HostFactLog,
+  identityPath: readonly string[],
+  arms: Readonly<Record<'enroll' | 'wrong' | 'probe' | 'after', RecordedRoundExchange>>,
+): LoginCodeContrast | null {
+  const { enroll, wrong, probe, after } = arms
+  const codes = issuedFactorCodes(state, enroll.actorPersona)
+  const [valid, ...alsoSent] = state.exchanges.filter(ex => {
+    const wire = factLog.getExchange(ex.exchangeId)?.carrierText ?? ''
+    return [...codes.derived].some(code => wire.includes(code))
+  })
+  if (valid === undefined || alsoSent.length > 0) return null
+  const jarId = roundAuthJarIdOf(state, valid.exchangeId)
+  if (jarId === null) return null
+  const hops = state.exchanges
+    .filter(ex => roundAuthJarIdOf(state, ex.exchangeId) === jarId)
+    .sort((a, b) => a.seq - b.seq)
+  const [before, login, read] = hops
+  if (!before || login !== valid || !read || hops.length !== 3) return null
+  const ended = roundHostOrder(state, after.exchangeId).doneOrder
+  const sent = roundHostOrder(state, before.exchangeId).sentOrder
+  if (ended === null || sent === null || ended >= sent) return null
+  if (forkFreshStateOf(state.fork.scopes, [wrong, probe, valid]).kind === 'split') return null
+  const sealed = sealAuthJarTransition(core, state, { before, ceremony: [valid], after: read })
+  if (sealed.kind === 'unattested') return null
+  const signedIn = resolveElevatedPrincipal(core, factLog, identityPath, enroll, before, read)
+  const fact = factLog.getExchange(valid.exchangeId)
+  if (signedIn.kind !== 'bound' || !fact) return null
+  return { attestation: { kind: 'host_code_contrast', valid: fact, codes }, hops }
+}
+
+/** Counter: a login round's wrong-factor twin was attested by the host's own valid and wrong codes. */
+const HOST_CODE_CONTRAST_COUNTER = 'coding_prove.step_up.host_code_contrast_attested'
+
 /**
  * Login-stage `step_up_bypass` (`effect: 'session_elevation'`) over host-attested `AuthCredentialTransitionFact` custody.
  * Fails closed whenever no verified `kovo.jar()` transition seals `beforeRead -> probe -> afterRead`, when
  * any of the 7 arms or `params.identityPath` is missing (each named exactly:
- * `role_arm_missing` / `param_missing`), when `wrongFactor` is not the wire factor
- * twin of `probe`, or when any round hop has no sealed host fact-log row (the transcript is never silently partial). Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
+ * `role_arm_missing` / `param_missing`), when `wrongFactor` is not the wire factor twin of `probe` (by the refusal's
+ * named challenge, or by {@link loginCodeContrastOf}), or when any round hop has no sealed host fact-log row (the transcript is never silently partial). Otherwise shapes the 7-arm `SessionElevationInput` for the untouched confirmation kernel.
  */
 function shapeSessionElevation(
   core: ProveHostCore,
@@ -471,7 +528,13 @@ function shapeSessionElevation(
   const probeFact = factLog.getExchange(probe.exchangeId)
   if (!wrongFact) return unsealedTranscriptGap(wrong.exchangeId)
   if (!probeFact) return unsealedTranscriptGap(probe.exchangeId)
-  const twin = stepUpFactorTwinOf(wrongFact, probeFact)
+  const named = stepUpFactorTwinOf(wrongFact, probeFact)
+  const contrast =
+    named.kind === 'unattested'
+      ? loginCodeContrastOf(core, state, factLog, identityPath, { enroll, wrong, probe, after })
+      : null
+  const twin =
+    contrast === null ? named : stepUpFactorTwinOf(wrongFact, probeFact, contrast.attestation)
   if (twin.kind === 'unattested') {
     const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, 'wrongFactor')
     return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
@@ -487,8 +550,10 @@ function shapeSessionElevation(
   const cited = [enroll, wrong, wrongRb, unauth, before, probe, after]
   const unsealed = cited.find(ex => !factLog.getExchange(ex.exchangeId))
   if (unsealed) return unsealedTranscriptGap(unsealed.exchangeId)
-  const windowGap = runWindowGap(core, state, factLog, cited)
+  // A change by another round between the wrong code and the valid one could explain their different answers.
+  const windowGap = runWindowGap(core, state, factLog, [...cited, ...(contrast?.hops ?? [])])
   if (windowGap) return windowGap
+  if (contrast !== null) core.onCounter?.(HOST_CODE_CONTRAST_COUNTER)
   const identity = resolveElevatedPrincipal(core, factLog, identityPath, enroll, before, after)
   if (identity.kind === 'unattested') {
     return {

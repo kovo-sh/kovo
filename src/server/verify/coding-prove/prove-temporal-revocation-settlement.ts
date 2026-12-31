@@ -62,6 +62,7 @@ import {
 } from './prove-temporal-subject-custody.ts'
 import { revocationEndsOwnLogin } from './prove-session-lifecycle-custody.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
+import { probeSlotOf } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
   inferPathTemplate,
@@ -279,6 +280,21 @@ export function settlesTemporalSameSurface(
   return v8FamilySpecOf(input.oracle)?.canonicalName === FAMILY && input.mode === MODE
 }
 
+/**
+ * A round that names its other arms may mark the revocation or the replay as its `kovo.probe`: the one of the two no tag
+ * names is that probe. With both unnamed the probe is ambiguous and fills neither.
+ */
+function bindMarkedProbe(
+  exchanges: readonly RecordedRoundExchange[],
+  arms: Map<TemporalRole, RecordedRoundExchange>,
+): void {
+  const slot = probeSlotOf(exchanges)
+  const [open, ...more] = (['revocationEvent', 'postRevokeReplay'] as const).filter(
+    r => !arms.has(r),
+  )
+  if (slot.kind === 'one' && open !== undefined && more.length === 0) arms.set(open, slot.probe)
+}
+
 /** The round's named revocation and its arms, or the host refusal of a round that lacks one. */
 export type TemporalRoundArms =
   | {
@@ -318,7 +334,8 @@ export function temporalRoundArmsOf(
     const arm = firstRoleArm(state.exchanges, contracts, role)
     if (arm) arms.set(role, arm)
   }
-  if (!ROLES.some(r => arms.has(r))) {
+  if (ROLES.some(r => arms.has(r))) bindMarkedProbe(state.exchanges, arms)
+  else {
     // The refused read and its replay after the restart are one request, sent twice: only a tag says which is which.
     if (state.fork.coldRestart.kind === 'restarted')
       return reject(

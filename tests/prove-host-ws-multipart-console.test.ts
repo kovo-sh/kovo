@@ -11,33 +11,22 @@
  *      the real `RequestBroker`, records the conversation into `HostFactLog`, and refuses unconfigured personas.
  */
 import { stageOutboundHeaders } from '../src/server/boundary/transport/broker-types.ts'
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
+import { brandPhase1AbortSignal } from '../src/server/core/lifecycle/phase-signals.ts'
 import { RUN_SESSION_CALLER } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo, Socket } from 'node:net'
 import { test, type TestContext } from 'node:test'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
-import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import type {
   RuntimeHttpRequest,
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { stripNamedSecrets } from '../src/server/engine/exchange-custody-helpers.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import {
-  createV9BrokerWebSocketTransport,
-  type V9EgressCtx,
-} from '../src/server/engine/live-egress.ts'
+import { createV9BrokerWebSocketTransport } from '../src/server/engine/live-egress.ts'
 import { ORIGIN_QUIESCE_HOLD_MAX_MS } from '../src/server/run-safety-budgets.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   createCodingProveHost,
   type CodingProveHostOptions,
@@ -49,7 +38,8 @@ import { bodyDigestOf } from '../src/server/verify/coding-prove/prove-http-body.
 import { proveWireBodyTranscript } from '../src/server/verify/coding-prove/prove-recorded-wire-body.ts'
 import { sealedBodyOf } from './helpers/multipart-wire.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 
 const BEARER = 'tok-bearer-run-7f3a9c2e51'
 // Target-returned values the agent MUST be able to read (synthetic fixture strings).
@@ -665,68 +655,25 @@ async function startWsLoopback(t: TestContext): Promise<{
   }
 }
 
-function seamGrant(origin: string): Grant {
-  const personas = new Map<string, ResolvedPersona>([
-    [
-      'alice',
-      {
-        id: 'p-alice',
-        handle: 'alice',
-        roleLabel: 'Alice',
-        authKind: 'bearer',
-        headerName: 'Authorization',
-        originAllowlist: [origin],
-        secret: BEARER,
-        canaryMarkers: [],
-      },
-    ],
-  ])
-  return {
-    origin,
-    tier: 2,
-    maxRpsPerOrigin: 30,
-    allowLocalLab: true,
-    personas,
-    canRead: o => o === origin,
-    audit: () => {},
-  }
-}
-
 test('seam kovo.ws: brokered conversation with persona auth, fact-log record, and persona refusal', async t => {
   using _env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   const lb = await startWsLoopback(t)
-  const factLog = new HostFactLog()
-  const events: string[] = []
-  const run = new AbortController()
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      broker: new SealedRunBroker({ rejectUnauthorized: false }),
-      signal: run.signal,
-      storage: {
-        checkBudgetExceeded: () => false,
-        event: (_runId: string, kind: string) => void events.push(kind),
-      },
-    },
-    run: { id: 'run-seam-ws', scopeRevision: 1 },
-    assignmentId: 'asg-1',
-    grant: seamGrant(lb.origin),
-    secrets: [{ value: BEARER, placeholder: '[redacted]' }],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+  const run = realGrant(t, {
+    origins: [lb.origin],
+    capabilityTier: 2,
+    personas: [{ handle: 'alice', roleLabel: 'Alice', authKind: 'bearer', secret: BEARER }],
+  })
+  const runId = run.run.id
+  const stop = new AbortController()
+  const context = realEgressContext(run)
+  const { factLog } = context
+  const egress = { ...context, host: { ...run.graph, signal: brandPhase1AbortSignal(stop.signal) } }
   const sendWebsocket = createV9BrokerWebSocketTransport(egress)
   assert.ok(sendWebsocket, 'RequestBroker exposes the WebSocket path')
   try {
     const host = createCodingProveHost({
       ...proveHostTestPorts(),
-      runId: 'run-seam-ws',
+      runId,
       targetOrigin: lb.origin,
       send: loopbackSend,
       personas: attestedPersonas([
@@ -778,7 +725,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     assert.equal(fact.method, 'WS', 'a WS conversation is a mutating hop, never a replay-safe GET')
     assert.match(
       fact.exchangeId,
-      /^run-seam-ws:.+:ws1$/,
+      new RegExp(`^${runId}:.+:ws1$`),
       "one fact under the prove host's host-minted id",
     )
     assert.equal(fact.status, 101)
@@ -788,7 +735,7 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
       'the upgrade request headers are recorded',
     )
     assert.ok(
-      !events.includes('coding_prove.quiesce.dispatch_recorded_unadmitted'),
+      !run.stored.events('coding_prove.quiesce.dispatch_recorded_unadmitted').length,
       'the barrier admitted it',
     )
     assert.equal(fact.actor, 'alice')
@@ -799,16 +746,16 @@ test('seam kovo.ws: brokered conversation with persona auth, fact-log record, an
     )
     assert.match(fact.rawRequestBody ?? '', /subscribe/)
     assert.match(fact.rawResponseBody ?? '', /onEvent/)
-    assert.equal((egress.metrics as { probesSent: number }).probesSent, 1)
+    assert.equal(egress.metrics.probesSent, 1)
 
     // Run abort tears the port down before any further dial.
-    run.abort(new Error('run aborted'))
+    stop.abort(new Error('run aborted'))
     await assert.rejects(
       sendWebsocket!(
         null,
         { origin: lb.origin, pathAndQuery: '/graphql' },
         { kind: 'hop_lease' },
-        'run-seam-ws:aborted:ws1',
+        `${runId}:aborted:ws1`,
         'explore:2',
         null,
         RUN_SESSION_CALLER,

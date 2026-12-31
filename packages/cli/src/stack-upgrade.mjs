@@ -15,6 +15,7 @@ import { holdAndTell } from './lab-without-record.mjs'
 import { hasOlderImages, removeOlderImages } from './older-images.mjs'
 import { agentCommand } from './runs.mjs'
 import { scanWorkerReady } from './scan-worker.mjs'
+import { refusedError, watchRefusal } from './server-refusal.mjs'
 import { beforeNewServer, cmdBack, newServerWorks, unhealthyError } from './stack-back.mjs'
 import { maybePrintUpdateHint } from './stack-release.mjs'
 import {
@@ -198,6 +199,7 @@ async function upgradeStack(ctx, flags) {
   await pullProxyImage(ctx, config, flags)
 
   log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
+  const refused = await watchRefusal(ctx, config)
   const up = await compose(ctx, config, ['up', '-d', '--no-build'])
   if (up.code !== 0) {
     throw await stoppedDistroError(ctx, config, `\`docker compose up -d\` failed (exit ${up.code})`) ?? await composeUpFailure(ctx, up)
@@ -207,7 +209,8 @@ async function upgradeStack(ctx, flags) {
   let healthy = null
   if (flags.wait !== false) {
     log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
-    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
+    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec, refused)
+    if (health.refusal) throw await refusedError(ctx, config, health.refusal)
     if (!health.ok) {
       const last = describeHealth(health)
       if (health.degraded) {

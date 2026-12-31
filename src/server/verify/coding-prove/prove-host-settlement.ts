@@ -51,6 +51,7 @@ import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import type { OracleModeClaim } from './oracle-module-contract.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -76,7 +77,7 @@ import {
   sealedRoundFactsOf,
 } from './prove-sealed-round-facts.ts'
 import { roundSensorDigestOf } from './prove-host-sensor-digest.ts'
-import { openPolicyClaimsOf } from './scoped-candidate-veto.ts'
+import { openPolicyClaimsOf, withMadeUpTwinVeto } from './scoped-candidate-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { verifyRoundSessions } from './prove-session-gap.ts'
 import { burstReleasesOf } from './prove-burst.ts'
@@ -160,10 +161,14 @@ function calledModesOf(
   ]
 }
 
-/** Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. */
+/**
+ * Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. A restart of the
+ * round's fork ends sessions and drops state no probe touched, so only the claim that cites it may read such a round.
+ */
 function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
+  coldRestart: RoundState['fork']['coldRestart'],
 ): readonly AdmittedClaim[] {
   const { onlyClaims } = called
   const held = labelHeldOraclesOf(facts)
@@ -194,6 +199,7 @@ function admittedClaimsOf(
         input: { ...called, oracle, ...(mode === undefined ? {} : { mode }) },
       }
     })
+    .filter(claim => coldRestart.kind === 'none' || settlesTemporalSameSurface(claim.input))
 }
 
 /** A claim and the result it settled with. */
@@ -230,7 +236,7 @@ async function settleUniversal(
       claimFactsOf(state),
       roundSensorDigestOf(core, state),
     )
-    return { facts, claims: admittedClaimsOf(facts, called) }
+    return { facts, claims: admittedClaimsOf(facts, called, state.fork.coldRestart) }
   }
   // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
   const consume = (
@@ -299,7 +305,11 @@ async function settleUniversal(
       all.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
     const out: RoundExecutionResult =
       ambiguous === null
-        ? await settleSet(c => results.get(c.key)!)
+        ? withMadeUpTwinVeto(
+            await settleSet(c => results.get(c.key)!),
+            facts.arms,
+            state.choreography.madeUpTwins,
+          )
         : {
             ...ambiguousProbeTagRejection(ambiguous, undefined),
             witness: { kind: 'no_candidate', facts },

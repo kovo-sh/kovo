@@ -450,6 +450,7 @@ function planClusters(
       track: RECALL_TRACK,
       priority: 'p0',
       urgency: 'pull',
+      defect: 'missed_finding',
       ref: `${REF_PREFIX}${c.id}`,
     }
     const mapped = MODULE_BY_REASON[c.reason] ?? null

@@ -7,14 +7,18 @@ import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
+  closeSync,
   cpSync,
   existsSync,
+  ftruncateSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
   statSync,
   utimesSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -225,7 +229,7 @@ test('without room for the copy nothing changes, and one sentence says how much 
   const before = readFileSync(path)
   const client = openSqliteDatabase(path)
   const refusal =
-    /^Kovo left its database as it is, because the copy .* needs (\d+) MB, and \1 MB of that is missing\. The whole update may need up to (\d+) MB, and \2 MB of that is missing on the disk with Kovo's data\.$/
+    /^Kovo left its database as it is, because the copy .* needs (\d+) MB, and \1 MB of that is missing\. The whole update may need about (\d+) MB, and about \2 MB of that is missing on the disk with Kovo's data\.$/
   assert.throws(() => changeStoreForm(client, path, Store.migrations, () => 0), {
     code: 'NO_ROOM_FOR_COPY',
     message: refusal,
@@ -251,6 +255,53 @@ test('without room for the copy nothing changes, and one sentence says how much 
 })
 
 const MIB = 1024 ** 2
+
+/** What a sentence of Kovo says is missing at most, in bytes. */
+function namedMissing(sentence: string | null): number {
+  const [, amount, unit] =
+    /and about ([\d.]+) (MB|GB) of that is missing/.exec(sentence ?? '') ?? []
+  assert.ok(amount !== undefined, `no number in: ${sentence}`)
+  return Number(amount) * (unit === 'GB' ? 1e9 : 1e6)
+}
+
+test('for a database of 742 MB, what Kovo names at first is enough when exactly that is freed', t => {
+  const dir = olderStore(t)
+  const path = join(dir, STORE_DB_FILE)
+  // The header says how many pages there are, and the file has holes for the rest.
+  const pages = Math.ceil(742e6 / 4096)
+  const header = Buffer.alloc(4)
+  header.writeUInt32BE(pages)
+  const grow = (file: string) => {
+    const fd = openSync(file, 'r+')
+    writeSync(fd, header, 0, 4, 28)
+    ftruncateSync(fd, pages * 4096)
+    closeSync(fd)
+  }
+  const saved = readFileSync(path)
+  grow(path)
+  const refusal = (free: number) => {
+    const look = lookAtStore(dir, STORE_SCHEMA_VERSION, () => free)
+    return look.kind === 'database' ? look.refusal : assert.fail('no database')
+  }
+  // Measured on a real Debian: this much more than before the update, 742 MB of it the copy.
+  const [peak, copy] = [2_228e6, 742e6]
+  for (const free of [0, 1e6, 499_999_999, 741e6]) {
+    const said = refusal(free)
+    assert.match(said ?? '', /may need about 2\.4 GB, /)
+    assert.ok(free + namedMissing(said) >= peak, `${free} free: ${said}`)
+  }
+  const at = new Date()
+  writeFileSync(join(dir, oldCopy), saved)
+  grow(join(dir, oldCopy))
+  for (const file of [path, join(dir, oldCopy)]) utimesSync(file, at, at)
+  // 1,088 MB were free, and the copy took its part.
+  for (const free of [1_088e6 - copy, 0, 1_485e6]) {
+    const said = refusal(free)
+    assert.ok(free + namedMissing(said) >= peak - copy, `${free} free: ${said}`)
+    assert.equal(refusal(free + namedMissing(said)), null)
+  }
+  assert.match(refusal(1_088e6 - copy) ?? '', /and about 1\.3 GB of that is missing/)
+})
 
 /** An older store whose rows are nearly all in one table, and a next form whose step rebuilds that table. */
 function heavyStore(t: TestContext) {
@@ -303,7 +354,7 @@ test('a change that meets a full disk names the disk and the room it may need, a
   const little = () => size * 1.5
   assert.equal(store.refusal(little), null)
   const numbers =
-    /may need up to (\d+) MB, and (\d+) MB of that is missing on the disk with Kovo's data\.$/
+    /may need about (\d+) MB, and about (\d+) MB of that is missing on the disk with Kovo's data\.$/
   assert.throws(
     () => store.start(little, true),
     (error: Error & { code?: string }) => {
@@ -479,8 +530,18 @@ const ON_SMALL_DISK = `
     const { refusal } = lookAtStore(dir)
     return { code, form: user_version, integrity_check, names: /disk with Kovo's data/.test(refusal ?? '') }
   }
+  /** The first refusal, then exactly the room that it names. */
+  const asTold = times => {
+    for (const name of ['', '-wal', '-shm', '.form-' + form]) rmSync(path + name, { force: true })
+    copyFileSync(from, path)
+    const before = start(times)
+    const { refusal } = lookAtStore(dir)
+    const named = Number(/and about (\\d+) MB of that is missing/.exec(refusal)[1]) * 1e6
+    return [before.code, start((free() + named) / size).code]
+  }
   // Too little for the copy; for the log; for the database file, with the copy there; and enough.
-  console.log(JSON.stringify([0.9, 1.4, 0.9, 1.4, 2.1].map(start)))
+  const { user_version: form } = new DatabaseSync(from, { readOnly: true }).prepare('PRAGMA user_version').get()
+  console.log(JSON.stringify([...[0.9, 1.4, 0.9, 1.4, 2.1].map(start), asTold(0.9), asTold(1.4)]))
 `
 
 const canMount =
@@ -521,6 +582,9 @@ test(
       { code: 'NO_ROOM_FOR_CHANGE', ...old },
       { code: 'NO_ROOM_FOR_CHANGE', ...old },
       { code: null, form: STORE_SCHEMA_VERSION, integrity_check: 'ok', names: false },
+      // Whatever the first try could do: with the room that it names, the next one is the last.
+      ['NO_ROOM_FOR_COPY', null],
+      ['NO_ROOM_FOR_CHANGE', null],
     ])
   },
 )

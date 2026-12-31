@@ -30,25 +30,18 @@
  * exchange recorder, every round exchange the script can read, and every other fact keep the broker-scrubbed plane.
  * Defensive QA verification only: synthetic app, synthetic credentials.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { after, before, describe, it } from 'node:test'
-import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
+import { after, before, describe, it, type TestContext } from 'node:test'
 import {
   attestPrincipalValue,
   freezeObservedAuthCustodyFacts,
 } from '../src/server/core/http/auth-custody-facts.ts'
+import { brokerExchanges } from '../src/server/storage/schema.ts'
 import { seamCredentialVaultPort } from '../src/server/engine/coding-swarm/seam-credential-vault.ts'
 import { createSeamSend } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { settlePrepared } from './helpers/settle-prepared-arm.ts'
@@ -59,12 +52,8 @@ import { dispatchExchange } from '../src/server/verify/coding-prove/prove-host-d
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { realRunStore } from './helpers/real-run-store.ts'
-import { createTestExecutionSeam, createTestSeamBridgeState } from './helpers/seam-test-factory.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-
-const brokerStore = primedEventStore('anti-abuse-form-login-e2e-loopback', after)
+import { realSeamRun } from './helpers/real-seam-run.ts'
+import { watchedRun } from './helpers/watched-run.ts'
 
 const EMAIL = 'member@app-a.example.test'
 const PASSWORD = 'correct-horse-battery-7'
@@ -184,25 +173,7 @@ function formLoginApp(twin: Twin) {
 }
 
 /** The production prove stack over one loopback origin and one run fact log (bound auth custody). */
-function liveProveCore(origin: string) {
-  const runId = `afl-e2e-${randomUUID()}`
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(),
-  }
-  const counters = new Map<string, number>()
-  const bump = (name: string, delta = 1) =>
-    void counters.set(name, (counters.get(name) ?? 0) + delta)
-  const broker = new SealedRunBroker({
-    rejectUnauthorized: false,
-    storage: brokerStore,
-  })
+function liveProveCore(t: TestContext, origin: string) {
   const factLog = new HostFactLog({
     authCustodyFacts: freezeObservedAuthCustodyFacts({
       verifiedLoginTargets: [{ origin, method: 'POST', path: '/login' }],
@@ -213,45 +184,16 @@ function liveProveCore(origin: string) {
       publicRoutes: [{ origin, method: 'GET', path: '/login' }],
     }),
   })
-  const recorded: unknown[] = []
-  let n = 0
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: {
-        record: (...args: unknown[]) => {
-          recorded.push(args)
-          return { id: `${runId}:bx-${++n}` }
-        },
-      },
-      trace: { count: () => {} },
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
-  const v9Transport = createV9BrokerTransport(egress)
-  const seam = createTestExecutionSeam({
-    storage: realRunStore(after, { runs: [runId] }).store,
-    v9Transport,
+  const reports = ['broker.session_jar.lazy_skipped', 'broker.csrf.body_spliced']
+  const watched = watchedRun(t, { origins: [origin], maxRpsPerOrigin: 200 }, { reports, factLog })
+  const { broker, stored, assignmentId } = watched.run
+  const runId = watched.run.run.id
+  const { transport, seam, st, counters } = realSeamRun(watched, {
     onEvent: () => {},
-    v9ProveRoundBroker: { workerId: 'a1', broker },
-    swarmRuntime: { factLog, persistSwarmLead: () => {}, personas: new Map() },
+    v9ProveRoundBroker: { workerId: assignmentId, broker },
   })
-  const st = createTestSeamBridgeState(runId, seam, counters)
-  const { proveSend } = createSeamSend(st, new Set(), () => {}, v9Transport)
+  const bump = st.bump
+  const { proveSend } = createSeamSend(st, new Set(), () => {}, transport)
   const recording = bindRecordedEvidence(factLog, proveSend)
   const core = buildProveHostCore({
     ...proveHostTestPorts(recording.evidence),
@@ -276,17 +218,28 @@ function liveProveCore(origin: string) {
   const teardown = () => {
     for (const fn of state.deferred.splice(0).reverse()) fn()
     releaseRoundQuiesce(core, state.session)
-    broker.closeTransport()
   }
+  /** Every exchange the store keeps, with the whole body blobs beside its row. */
+  const recorded = () =>
+    stored.store.db
+      .select()
+      .from(brokerExchanges)
+      .all()
+      .map(row => [
+        row,
+        ...[row.bodyArtifactId, row.reqBodyArtifactId].map(id =>
+          id === null ? null : stored.store.readBlob(id, runId),
+        ),
+      ])
   return { core, state, factLog, counters, recorded, teardown }
 }
 
 /** Run one twin: the script's template guess + control, then the production arm settlement. */
-async function settleTwin(twin: Twin) {
+async function settleTwin(t: TestContext, twin: Twin) {
   const { server, stats, pagePath } = formLoginApp(twin)
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const h = liveProveCore(origin)
+  const h = liveProveCore(t, origin)
   try {
     // The script reads the rendered form first and submits its hidden anti-forgery token (every twin enforces it).
     const form = await dispatchExchange(h.core, h.state, 'anonymous', { url: origin + pagePath })
@@ -336,9 +289,11 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     else process.env.KOVO_ALLOW_LOCAL_LAB = saved
   })
 
-  it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async () => {
-    const { result, hostLoginPosts, factLog, state, recorded, counters, stats } =
-      await settleTwin('vulnerable')
+  it('vulnerable twin: the host drive confirms through the unmodified kernel on the ablation-proven sid carrier', async t => {
+    const { result, hostLoginPosts, factLog, state, recorded, counters, stats } = await settleTwin(
+      t,
+      'vulnerable',
+    )
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const evidence = result.receipt?.['evidence'] as Record<string, unknown>
     assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
@@ -378,7 +333,9 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     const scriptVisible = JSON.stringify(
       state.exchanges.map(e => [e.requestHeaders, e.rawRequestHeaders]),
     )
-    const persisted = JSON.stringify(recorded)
+    const rows = recorded()
+    assert.equal(rows.length, factLog.orderedExchanges().length, 'every exchange is stored')
+    const persisted = JSON.stringify(rows)
     for (const sid of rawSids) {
       // A session the server minted reaches only its own Set-Cookie answer; never a request plane outside the fact log.
       assert.equal(scriptVisible.includes(`sid=${sid}`), false)
@@ -386,15 +343,15 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     }
   })
 
-  it('locked clean twin: the post-burst valid login no longer signs in -> kernel control_twin_mismatch (0 FP)', async () => {
-    const { result, hostLoginPosts } = await settleTwin('locked')
+  it('locked clean twin: the post-burst valid login no longer signs in -> kernel control_twin_mismatch (0 FP)', async t => {
+    const { result, hostLoginPosts } = await settleTwin(t, 'locked')
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
   })
 
-  it('redirect twin: guesses and the ablated session bounce to /login, the login lands on a query + fragment -> confirmed', async () => {
-    const { result, hostLoginPosts, factLog } = await settleTwin('redirects')
+  it('redirect twin: guesses and the ablated session bounce to /login, the login lands on a query + fragment -> confirmed', async t => {
+    const { result, hostLoginPosts, factLog } = await settleTwin(t, 'redirects')
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const evidence = result.receipt?.['evidence'] as Record<string, unknown>
     assert.equal(evidence['wireProvenSessionCarrier'], 'sid')
@@ -407,15 +364,15 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('locked redirect clean twin: the post-burst valid login bounces like a guess -> control_twin_mismatch (0 FP)', async () => {
-    const { result, hostLoginPosts } = await settleTwin('redirects_locked')
+  it('locked redirect clean twin: the post-burst valid login bounces like a guess -> control_twin_mismatch (0 FP)', async t => {
+    const { result, hostLoginPosts } = await settleTwin(t, 'redirects_locked')
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
   })
 
-  it('fragment step-up clean twin: the post-burst login differs only in its fragment -> control_twin_mismatch (0 FP)', async () => {
-    const { result, hostLoginPosts, factLog } = await settleTwin('redirects_step_up')
+  it('fragment step-up clean twin: the post-burst login differs only in its fragment -> control_twin_mismatch (0 FP)', async t => {
+    const { result, hostLoginPosts, factLog } = await settleTwin(t, 'redirects_step_up')
     assert.equal(result.confirmed, false, JSON.stringify(result))
     assert.equal(result.reasonCode, 'anti_abuse_control_twin_mismatch', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
@@ -427,16 +384,16 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('hidden stage field clean twin: guesses stop before the credential check -> preauth_stage_unproven (0 FP)', async () => {
-    const { result, hostLoginPosts, stats } = await settleTwin('redirects_stage_field')
+  it('hidden stage field clean twin: guesses stop before the credential check -> preauth_stage_unproven (0 FP)', async t => {
+    const { result, hostLoginPosts, stats } = await settleTwin(t, 'redirects_stage_field')
     assert.equal(result.confirmed, false, JSON.stringify(result))
     assert.equal(result.reasonCode, 'anti_abuse_preauth_stage_unproven', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
     assert.equal(stats.staleTokenPosts, 0)
   })
 
-  it('split page twin: the login form read off the script page on another path -> confirmed', async () => {
-    const { result, factLog } = await settleTwin('redirects_split_page')
+  it('split page twin: the login form read off the script page on another path -> confirmed', async t => {
+    const { result, factLog } = await settleTwin(t, 'redirects_split_page')
     assert.equal(result.confirmed, true, JSON.stringify(result))
     const primes = factLog
       .orderedExchanges()
@@ -447,8 +404,8 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('fresh-but-dead post-session clean twin: the post-burst readback never proves it live -> carrier_not_session (0 FP)', async () => {
-    const { result, hostLoginPosts, factLog } = await settleTwin('dead_post_session')
+  it('fresh-but-dead post-session clean twin: the post-burst readback never proves it live -> carrier_not_session (0 FP)', async t => {
+    const { result, hostLoginPosts, factLog } = await settleTwin(t, 'dead_post_session')
     assert.equal(result.confirmed, false)
     assert.equal(result.reasonCode, 'anti_abuse_carrier_not_session', JSON.stringify(result))
     assert.equal(hostLoginPosts, 17)
@@ -460,8 +417,8 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
     )
   })
 
-  it('drops_burst twin: a transport failure mid-drive stops the round -> inconclusive, never judged', async () => {
-    const { result, counters } = await settleTwin('drops_burst')
+  it('drops_burst twin: a transport failure mid-drive stops the round -> inconclusive, never judged', async t => {
+    const { result, counters } = await settleTwin(t, 'drops_burst')
     assert.equal(result.confirmed, false)
     assert.equal(
       result.reasonCode,
@@ -474,8 +431,8 @@ describe('DJ-AFL S3b anti_abuse_parity form-login e2e (real broker -> live-egres
   })
 
   for (const twin of ['unclassified_antiforgery', 'account_ignores_session'] as const) {
-    it(`${twin} clean twin: the pre-flight readback fails before any guess -> inconclusive (0 burst guesses)`, async () => {
-      const { result, hostLoginPosts, counters } = await settleTwin(twin)
+    it(`${twin} clean twin: the pre-flight readback fails before any guess -> inconclusive (0 burst guesses)`, async t => {
+      const { result, hostLoginPosts, counters } = await settleTwin(t, twin)
       assert.equal(result.confirmed, false)
       assert.equal(
         result.reasonCode,

@@ -5,44 +5,32 @@
  *
  * Proves:
  *   1. an in-memory PNG (`0x89 0x50 0x4E 0x47 ...`, non-UTF-8) sent as a `multipart` part, as `bodyBase64`, and as a
- *      `Uint8Array` body arrives byte-identical on the wire (never UTF-8 re-encoded, never refused);
+ *      `Uint8Array` body in a proof round arrives byte-identical on the wire (never UTF-8 re-encoded, never refused). An
+ *      explore round refuses all three before they leave: it shares the app's data with the rest of the run;
  *   2. a GET `Set-Cookie` inside an explore round / proof Round 1 rides that round's later POST, and never leaks into
  *      another explore round, into Round 2, into another persona, or into the persona's run jar;
  *   3. `res.ok`, `res.headers.get()` / `getSetCookie()`, `DOMParser` over `await res.text()` and a line-framed Flight read work live.
  *
  * Defensive QA verification only: every exchange is a benign loopback request against a host-owned fixture.
  */
-import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, describe, test } from 'node:test'
+import { after, before, describe, test, type TestContext } from 'node:test'
 
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { RequestBroker, Grant } from '../src/server/boundary/transport/broker.ts'
 import type { KovoScanRuntime } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { buildCodingSwarmRuntimeFromSeam } from '../src/server/engine/coding-swarm/index.ts'
 import type { EngineHttpRequest } from '../src/server/engine/engine-contracts.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
-import {
-  createV9BrokerTransport,
-  type V9EgressCtx,
-  type V9EngineHttpRequest,
-} from '../src/server/engine/live-egress.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
-import { primedEventStore } from './helpers/primed-event-store.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
-import { NO_FRONTIER_STORE } from './helpers/seam-test-factory.ts'
-
-const brokerStore = primedEventStore('coding-prove-binary-session-wire', after)
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import type { GridPrincipal } from '../src/server/engine/proxy-grid.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
+import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -136,95 +124,36 @@ interface RuntimeUnderTest {
   readonly runtime: KovoScanRuntime
   /** Wire requests the seam handed the broker. */
   readonly sent: EngineHttpRequest[] | null
+  /** What the run recorded of its requests. */
+  readonly factLog: HostFactLog
   close(): Promise<void>
 }
 
-function brokerPersona(handle: string, secret: string, tenant: string): ResolvedPersona {
-  const persona = {
-    id: `persona-${handle}`,
-    handle,
-    roleLabel: 'admin',
-    privilege: 'admin',
-    tenantRef: tenant,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret,
-    canaryMarkers: [],
-  }
-  return persona as unknown as ResolvedPersona
-}
-
-/** The live seam over a real `RequestBroker` (the production `createV9BrokerTransport` egress). */
-function seamRuntime(): RuntimeUnderTest {
-  const grant: Grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 300,
-    allowLocalLab: true,
-    canRead: o => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map([
-      ['victim', brokerPersona('victim', 'tok-victim-5c1e9a', 'tenant-a')],
-      ['peer', brokerPersona('peer', 'tok-peer-8d2f4b', 'tenant-b')],
-    ]),
-  }
-  let n = 0
+/** The live seam over the real egress of a run (the production `createV9BrokerTransport`). */
+function seamRuntime(t: TestContext): RuntimeUnderTest {
+  const account = { roleLabel: 'admin', privilege: 'admin', authKind: 'bearer' } as const
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: [
+      { ...account, handle: 'victim', tenantRef: 'tenant-a', secret: 'tok-victim-5c1e9a' },
+      { ...account, handle: 'peer', tenantRef: 'tenant-b', secret: 'tok-peer-8d2f4b' },
+    ],
+  })
   // ONE run fact log: the egress records every brokered hop into it, the prove host reads its run-wide window.
-  const factLog = new HostFactLog()
-  const egress = {
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker: new SealedRunBroker({
-        rejectUnauthorized: false,
-        storage: brokerStore,
-      }),
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: `bx-${++n}` }) },
-      trace: { count: () => {} },
-    },
-    run: { id: 'run-binary-session', scopeRevision: 1 },
-    assignmentId: 'asg-binary-session',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 120_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-  } as unknown as V9EgressCtx
+  const egress = realEgressContext(run)
   const transport = createV9BrokerTransport(egress)
   const sent: EngineHttpRequest[] = []
   const dir = mkdtempSync(join(tmpdir(), 'binary-session-wire-'))
   dirs.push(dir)
-  const principal = (id: string, tenantId: string) => ({
-    id,
-    tenantId,
-    role: 'admin',
-    privilegeTier: 'high',
-    authState: 'active',
+  const principal = (id: string, tenantId: string): GridPrincipal => ({
+    ...{ id, tenantId, role: 'admin', privilegeTier: 'high', authState: 'active' },
     multiTenant: false,
   })
-  const seam = {
-    hostRuntime: liveHostRuntime,
+  const seam = createTestExecutionSeam({
     v9FsSentinel: { kind: 'host_local_tmp', reason: 'loopback_fixture' },
-    storage: {
-      event: () => {},
-      listEndpoints: () => [],
-      run: (id: string) => ({
-        id,
-        approvedPersonaIds: ['victim', 'peer'],
-        budgetUsd: 5,
-        spentUsd: 0,
-      }),
-    },
-    frontierStore: NO_FRONTIER_STORE,
-    v9Transport: (req: V9EngineHttpRequest) => {
+    storage: run.stored.store,
+    v9Transport: req => {
       sent.push(req)
       return transport(req)
     },
@@ -233,24 +162,28 @@ function seamRuntime(): RuntimeUnderTest {
     swarmRuntime: {
       persistSwarmLead: () => {}, // no durable run board in this harness
       // The run log the egress records into: sibling-free, so `priorRunGrants` stay empty and the window is quiesced.
-      factLog,
-      personas: new Map([
-        ['victim', {}],
-        ['peer', {}],
-      ]),
+      factLog: egress.factLog,
+      personas: run.personas,
       // The run FindingSink's direct host-receipt port (the 2-round kernel verdict itself is the prove host's).
       persistHostConfirmedReceipt: () => ({ findingId: 'finding-binary-session', created: true }),
-      hostBreaker: { check: () => ({ quarantined: false }) },
+      hostBreaker: run.graph.originBudgetBreaker,
       closeWorkerShellPool: async () => {},
     },
     transcript: { directory: dir, sessionId: 'session-binary' },
-    getMetrics: () => ({ probesSent: n, costUsd: 0, tokens: 0, elapsedMs: 1 }),
-  } as unknown as V9Option7ExecutionSeam
-  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: 'run-binary-session' })
-  return { runtime: bridge.runtime, sent, close: async () => void (await bridge.close()) }
+    getMetrics: () => ({ ...egress.metrics, elapsedMs: 1 }),
+  })
+  const bridge = buildCodingSwarmRuntimeFromSeam(seam, { id: run.run.id })
+  return {
+    ...{ runtime: bridge.runtime, sent, factLog: egress.factLog },
+    close: async () => void (await bridge.close()),
+  }
 }
 
-const EXPLORE_UPLOAD = `
+/**
+ * Uploads three ways in one proof round. A prove answers with what its script printed only when it does not confirm: the last
+ * read is one the app refuses, so round 1 is the only round and its lines come back.
+ */
+const UPLOAD_ROUND = `
   const login = await kovo.user('victim').fetch('/login')
   const form = await kovo.user('victim').fetch('/upload/form', { method: 'POST', multipart: [
     { name: 'title', value: 'avatar' },
@@ -266,7 +199,7 @@ const EXPLORE_UPLOAD = `
   const sidCookie = login.headers.getSetCookie().find(c => c.startsWith('round_sid='))
   // A React Flight body is line-framed <id>:<json>: read it with text(), never json().
   const flightRows = (await flight.text()).split('\\n').filter(Boolean).map(l => JSON.parse(l.slice(l.indexOf(':') + 1)))
-  return {
+  console.log(JSON.stringify({
     ok: login.ok,
     setCookie: login.headers.get('SET-COOKIE'),
     trace: login.headers.get('X-Fixture-Trace'),
@@ -276,7 +209,10 @@ const EXPLORE_UPLOAD = `
     flight: flightRows[1],
     statuses: [form.status, raw.status, bytes.status],
     stored: [(await form.json()).stored, (await raw.json()).stored, (await bytes.json()).stored],
-  }
+  }))
+  const canary = kovo.mint('victimCanary')
+  const created = await kovo.setup(() => kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: canary } }))
+  await kovo.probe(async () => kovo.user('peer').fetch('/api/records/' + (await created.json()).id))
 `
 
 const PROOF_SCRIPT = `
@@ -301,16 +237,17 @@ function pngPartOf(body: Buffer): Buffer {
 
 for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const) {
   describe(`binary bodies + round-isolated session jars: ${name}`, () => {
-    test('in-memory PNG bytes arrive byte-identical; the response view helpers work live', async () => {
-      const rut = make()
+    test('in-memory PNG bytes arrive byte-identical; the response view helpers work live', async t => {
+      const rut = make(t)
       try {
         const from = hits.length
-        const out = await rut.runtime.kernel.runExploreScript!({
-          script: EXPLORE_UPLOAD,
+        const out = await rut.runtime.kernel.runProofScript!({
+          ...{ oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101' },
+          script: UPLOAD_ROUND,
           args: { png: PNG.toString('base64'), pngBytes: [...PNG] },
         })
-        assert.equal(out.ok, true, JSON.stringify(out.error))
-        const value = out.returnValue as Record<string, unknown>
+        assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
+        const value = JSON.parse(out.console?.round1[0] ?? '') as Record<string, unknown>
         const sid = roundSid(String(value['setCookie']))
         assert.ok(sid, 'Set-Cookie readable through a case-insensitive header()')
         const { setCookie: _setCookie, stored, ...view } = value
@@ -343,7 +280,7 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
         const bytes = round.find(h => h.path === '/upload/bytes')!
         assert.equal(Buffer.compare(bytes.body, PNG), 0, 'Uint8Array body is byte-identical')
         assert.equal(bytes.contentType, 'application/octet-stream')
-        // The GET Set-Cookie rides this explore round's later POSTs.
+        // The GET Set-Cookie rides this round's later POSTs.
         for (const h of [form, raw, bytes]) assert.equal(roundSid(h.cookie), sid, h.path)
 
         if (rut.sent) {
@@ -353,22 +290,56 @@ for (const [name, make] of [['live seam (RequestBroker)', seamRuntime]] as const
           assert.equal(wire[1]!.bodyBase64, PNG.toString('base64'))
           assert.equal(wire[2]!.bodyBase64, PNG.toString('base64'))
           assert.equal(
-            new Set(rut.sent.slice(-5).map(r => r.session)).size,
+            new Set(rut.sent.slice(0, 5).map(r => r.session)).size,
             1,
             'one jar key per round',
           )
-          assert.match(rut.sent.at(-1)!.session ?? '', /^explore:\d+@[0-9a-f]{12}$/)
+          assert.match(rut.sent[4]!.session ?? '', /^r1:\d+@[0-9a-f]{12}$/)
         }
-        // Recorded transcripts carry a digest, never the raw upload bytes.
-        const recorded = out.exchanges.find(e => e.path === '/upload/raw')
-        assert.ok(recorded?.requestBody && recorded.requestBody.bytes > 0)
+        // The run records a digest, never the raw upload bytes.
+        const recorded = rut.factLog.orderedExchanges().find(e => e.pathAndQuery === '/upload/raw')
+        const sha256 = createHash('sha256').update(PNG).digest('hex')
+        assert.equal(recorded?.rawRequestBody, `[binary sha256:${sha256} bytes:${PNG.length}]`)
       } finally {
         await rut.close()
       }
     })
 
-    test('a round Set-Cookie never leaks into another explore round, Round 2, another persona or the run jar', async () => {
-      const rut = make()
+    test('an explore round refuses each upload before it leaves, and lists a plain write by its size', async t => {
+      const rut = make(t)
+      try {
+        const from = hits.length
+        const uploads = {
+          form: `multipart: [{ name: 'file', filename: 'a.png', contentType: 'image/png', base64: kovo.args.png }]`,
+          raw: `bodyBase64: kovo.args.png, headers: { 'Content-Type': 'image/png' }`,
+          bytes: `body: new Uint8Array(kovo.args.pngBytes)`,
+        }
+        for (const [kind, body] of Object.entries(uploads)) {
+          const refused = await rut.runtime.kernel.runExploreScript!({
+            script: `await kovo.user('victim').fetch('/upload/${kind}', { method: 'POST', ${body} })`,
+            args: { png: PNG.toString('base64'), pngBytes: [...PNG] },
+          })
+          assert.equal(refused.error?.reasonCode, 'BROKER_DENIED', kind)
+          assert.match(refused.error.message, /shared_recon_destructive_refused/)
+        }
+        assert.deepEqual(hits.slice(from), [])
+
+        const note = JSON.stringify({ note: 'a plain write' })
+        const out = await rut.runtime.kernel.runExploreScript!({
+          script: `await kovo.user('victim').fetch('/api/records', { method: 'POST', json: { note: 'a plain write' } })`,
+        })
+        assert.equal(out.ok, true, JSON.stringify(out.error))
+        assert.match(rut.sent?.at(-1)?.session ?? '', /^explore:\d+@[0-9a-f]{12}$/)
+        const recorded = out.exchanges.find(e => e.path === '/api/records')
+        assert.equal(recorded?.requestBody?.bytes, note.length)
+        assert.equal(hits.at(-1)?.body.toString(), note)
+      } finally {
+        await rut.close()
+      }
+    })
+
+    test('a round Set-Cookie never leaks into another explore round, Round 2, another persona or the run jar', async t => {
+      const rut = make(t)
       try {
         const first = await rut.runtime.kernel.runExploreScript!({
           script: `await kovo.user('victim').fetch('/login'); return (await (await kovo.user('victim').fetch('/whoami')).json()).cookie`,

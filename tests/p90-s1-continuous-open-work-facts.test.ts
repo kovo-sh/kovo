@@ -1,6 +1,6 @@
 /**
  * The Root reads its open work on every turn, before any `finish_scan` (< 5s, $0):
- *   - each served write and each read served across personas whose access claim is open is named with its open claim
+ *   - each served write and each read served across personas with an open claim is named with its open claim
  *     classes under the `[host progress]` line, by changed row afterwards, and none of them holds a `finish_scan`;
  *   - each file with a registered route shows how many operations are registered there beside the line ranges `bash`
  *     results really served a session, so one registered route never reads as a covered file.
@@ -32,6 +32,7 @@ import {
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+import { declareClosedSchema } from './helpers/closed-schema.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { inlineSandboxExecResult } from './helpers/sandbox-exec-result.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
@@ -99,9 +100,14 @@ function harness(t: TestContext) {
     })
     assert.equal(sent.kind, 'recorded')
   }
-  const judge = (method: string, path: string, persona: string): void => {
+  const judge = (
+    method: string,
+    path: string,
+    persona: string,
+    oracle = 'intra_tenant_rbac',
+  ): void => {
     const out = surface.recordProve({
-      ...{ origin: ORIGIN, method, path, persona, oracle: 'intra_tenant_rbac' },
+      ...{ origin: ORIGIN, method, path, persona, oracle },
       ...{
         reasonCode: 'public_operation_veto',
         attestedOwners: [],
@@ -125,7 +131,13 @@ function harness(t: TestContext) {
     assert.ok(lines.length <= 1, text)
     return lines[0]?.slice(head.length) ?? null
   }
-  return { dir, repoRoot, plane, run, root, counters, answer, judge, turn }
+  /** Settle every family of an operation whose inputs a spec bounds. */
+  const settle = (method: string, path: string, persona: string): void => {
+    declareClosedSchema(surface, ORIGIN, `${method} ${path}`)
+    for (const oracle of ['intra_tenant_rbac', 'xss_stored', 'header_contract'])
+      judge(method, path, persona, oracle)
+  }
+  return { dir, repoRoot, plane, run, root, counters, answer, judge, settle, turn }
 }
 
 const finish = (root: RootOrchestrator) =>
@@ -164,8 +176,11 @@ describe('open claims on served operations', () => {
     assert.equal(next(), null)
     h.judge('POST', '/notes', 'alice')
     h.answer('DELETE', '/orders/7', 'alice', 204)
-    assert.equal(next(), `2 +[DELETE /orders/:id ${ALL}] -[POST /notes]`)
-    for (const method of ['PATCH', 'DELETE']) h.judge(method, '/orders/7', 'alice')
+    const LEFT = '(input_execution,header_contract)'
+    assert.equal(next(), `3 +[POST /notes ${LEFT}; DELETE /orders/:id ${ALL}]`)
+    h.settle('POST', '/notes', 'alice')
+    assert.equal(next(), '2 -[POST /notes]')
+    for (const method of ['PATCH', 'DELETE']) h.settle(method, '/orders/7', 'alice')
     assert.equal(next(), 'none')
     assert.equal(next(), null)
   })

@@ -4,11 +4,12 @@
  * registry, never `RoundState.mints`: its code is drawn as the hop carrying it is sent, resolves only at the persona's
  * own login origins, and the round records its label (`[redacted:kovo.factor:<persona>:<validity>]`).
  *
- * Deferred to Wave 2 (`W2-STEPUP`): the valid-vs-decoy contrast. The label is a record form, not a sealed fact, and no
- * oracle reads it; the SDK docs say that the host records no contrast.
+ * The label is a record form a script could type, so no oracle reads it. The valid-vs-decoy contrast of a login-stage
+ * `step_up_bypass` (`stepUpFactorTwinOf`) compares the wire with the codes the host drew ({@link issuedFactorCodes}).
  */
 import { OWNER_SENDER, type FactorValidity } from '../../boundary/auth/factor-custody.ts'
 import { FactorStepSpentError } from './prove-hop-vault-secrets.ts'
+import type { HostFactorCodes } from '../inline/step-up-factor-twin.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -52,6 +53,19 @@ export function mintStepUpFactor(
   custody.placeholders.set(handle, { kind: 'factor', persona, validity, issued: new Set() })
   core.onCounter?.(`coding_prove.mint.step_up_factor.${validity}`)
   return handle
+}
+
+/** Every code of `persona`'s factor this round's handles put on the wire. */
+export function issuedFactorCodes(
+  state: Pick<RoundState, 'secretCustody'>,
+  persona: string,
+): HostFactorCodes {
+  const codes = { decoy: new Set<string>(), derived: new Set<string>() }
+  for (const { placeholders } of roundSecretCustodyOf(state))
+    for (const entry of placeholders.values())
+      if (entry.kind === 'factor' && entry.persona === persona)
+        for (const code of entry.issued) codes[entry.validity].add(code)
+  return codes
 }
 
 /**

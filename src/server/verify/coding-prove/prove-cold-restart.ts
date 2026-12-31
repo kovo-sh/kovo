@@ -1,6 +1,6 @@
 /**
  * `kovo.coldRestart()` (`layer: verify`): the host stops and starts the app of the proof round's own fork, database kept,
- * so a `temporal_revocation` proof can show that a revocation held only in the app's memory is forgotten.
+ * so a revocation proof (`oracles/temporal_revocation.candidate.ts`) can show that one held only in the app's memory is forgotten.
  *
  *  - {@link coldRestartRound}: the script's call. It restarts only a fork this round owns, once, and records the host's own
  *    attestation on the round's fork ledger, stamped on the clock that stamps the round's requests. A template clone has no
@@ -26,8 +26,8 @@ import { temporalSurfaceOf } from './prove-temporal-diff-synthesis.ts'
 
 const COUNTER = 'coding_prove.cold_restart'
 const USAGE =
-  'await kovo.coldRestart() in a temporal_revocation same_surface_reuse proof on a lab fork, once, after the revoked ' +
-  'credential was refused'
+  'await kovo.coldRestart() on a lab fork, once, after the revoked credential was refused, in a proof that names no ' +
+  'oracle or names temporal_revocation --mode same_surface_reuse'
 
 const refusal = (problem: string) =>
   forkMisuse('kovo.coldRestart', `fork_unavailable — ${problem}`, USAGE, 'fork_unavailable')
@@ -46,7 +46,7 @@ function unfinishedText(out: Exclude<ForkColdRestartOutcome, { kind: 'restarted'
   }
 }
 
-/** Restart the app of the round's fork (module doc). `settles`: the round's oracle and mode cite a restart. */
+/** Restart the app of the round's fork (module doc). `settles`: the round names no oracle, or one whose mode cites a restart. */
 export async function coldRestartRound(
   core: Pick<ProveHostCore, 'onCounter'>,
   state: RoundState,
@@ -54,7 +54,11 @@ export async function coldRestartRound(
 ): Promise<void> {
   const ledger = state.fork
   if (state.explore || !settles)
-    throw forkMisuse('kovo.coldRestart', 'no other round cites a restart', USAGE)
+    throw forkMisuse(
+      'kovo.coldRestart',
+      'an explore round, or a proof of another oracle, cites no restart',
+      USAGE,
+    )
   if (ledger.coldRestart.kind !== 'none')
     throw forkMisuse('kovo.coldRestart', 'the round already restarted its fork', USAGE)
   const { universe } = ledger
