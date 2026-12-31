@@ -68,10 +68,12 @@ function snapshotOf({ body, secrets = BEARERS, probed = {}, plane }: Round): Ker
   const json = { 'content-type': 'application/json' }
   const raw = { headers: json, body: JSON.stringify(body) }
   const served = plane === 'raw' ? raw : exactScrubbedWireView(raw, secrets)
-  const fact = (exchangeId: string, who: string, status: number, over: Partial<KisFact>) =>
+  // Each persona signs in with its own token: its owner sending a credential never hides the match.
+  const fact = (exchangeId: string, who: keyof typeof TOKEN, status: number, over: Partial<KisFact>) =>
     ({
       ...{ exchangeId, seq: null, origin: ORIGIN, method: 'GET', path: '/api/docs/7', status },
       ...{ actorPersona: who, actorTenant: 'team-a', actorRole: 'member' },
+      requestHeaders: { authorization: `Bearer ${TOKEN[who]}` },
       ...over,
     }) as KisFact
   const probe = fact('p', ACTOR, 200, {
@@ -138,7 +140,8 @@ function assertNamesPeer(round: Round): void {
   assert.match(owner.persona, /^P\d+$/)
   for (const handle of [ACTOR, PEER]) assert.ok(!line.includes(handle), 'a neutral slot alone')
   // The peer refused beside the probe is the party the fact names.
-  const refused = doc.exchanges.find(x => x.status === 403 && x.slot !== 'probe')
+  const at = doc.timeline.find(t => t.status === 403 && t.path === '/api/docs/7')
+  const refused = doc.exchanges.find(x => x.step === at?.step)
   assert.ok(refused)
   assert.equal(owner.persona, refused.party.persona)
 }
