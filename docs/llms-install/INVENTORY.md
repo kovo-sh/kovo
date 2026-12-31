@@ -218,7 +218,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - S4-45 [ref:lab-file] With it, calls between containers take the plain service name. «**Between containers, use the plain service name.**» «`extra_hosts` does not help» «cannot use `secureAddress`»
 - S4-46 [ref:lab-file] Switching it gives the lab another project. «**Decide before the first boot.**» «`lab_project_changed` in `warnings`»
 - S4-47 [ref:test-accounts] After a switch, add the accounts again. «with `--login-url` at the new `data.origin`»
-- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «publish the port that the report names»
+- S4-48 [ref:troubleshooting] An app that needs HTTPS, a server that cannot reach another, and the commands of a report. «`crypto.subtle` is undefined» «Give that setting the plain service name» «name the address to write when a log has such a name beside an error» «publish the port that the report names» «take another one in the lab file and in the command»
 - S4-42 [ref:lab-file] `--plan` in another repository than the chosen app gives no address, only the command for this folder. «`--plan` gave no address: run the command in `remediation`»
 - S4-41 [ref:troubleshooting] A service that is still starting when the start has waited long enough. «run `kovo lab boot --json` again, which goes on with them»
 - S4-24 [core] Read the app's own log when it fails at boot, at a sign-in or on a page. «read its log with `kovo lab logs --json`»

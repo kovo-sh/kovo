@@ -24,7 +24,7 @@ import { findings, type ReplayProofReceiptRow } from '../../../storage/schema.ts
 import type { Store } from '../../../store.ts'
 import { resolveOracleRoute } from '../../../verify/coding-prove/prove-oracle-routing.ts'
 import { lastRoundOf, loadRequests } from './recorded-requests.ts'
-import { ownComputerNote, sendsKovoCheck } from './redacted-command.ts'
+import { browserWayNote, ownComputerNote, sendsKovoCheck } from './redacted-command.ts'
 import { accountName, requestStepsOf } from './request-steps.ts'
 import { code, holdsKovoCheck, joined, type Redactor, redactorOf, say } from './shown-text.ts'
 
@@ -136,9 +136,9 @@ function stepsOf(
   if (page !== null) {
     const address = clean.knowing(round).address(`${page.origin}${page.pathAndQuery}`)
     const isKnown = round.some(r => r.origin === page.origin)
-    steps.push(
-      openPageStep(opened, address, isKnown ? say`` : ownComputerNote(page.origin, clean), clean),
-    )
+    const publish = isKnown ? say`` : ownComputerNote(page.origin, clean)
+    const note = joined([publish, browserWayNote(page.origin, clean)], ' ')
+    steps.push(openPageStep(opened, address, note, clean))
   }
   const final = steps.at(-1)
   if (final !== undefined && receipt?.receipt.oobEventIds.length)

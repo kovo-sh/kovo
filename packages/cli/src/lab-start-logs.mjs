@@ -49,7 +49,7 @@ export async function logsOfStart(engine, { project, since }, lab) {
 /** The states of a container that ran and ended (`restarting`: its restart policy starts it over and over). */
 const ENDED = new Set(['exited', 'restarting', 'dead'])
 /** How programs name the error of a connection that nothing listens for: POSIX's name, its text, or its number on Linux. */
-const REFUSED = /\bECONNREFUSED\b|\bconnection\b.*\brefused\b|\(111\)/i
+export const REFUSED = /\bECONNREFUSED\b|\bconnection\b.*\brefused\b|\(111\)/i
 const IPV4 = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)/g
 const LOOPBACK_NAME = /\blocalhost\b|(?<![\w:])::1(?![\w:])/i
 /** What `docker compose logs` puts before each line. */
