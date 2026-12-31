@@ -190,12 +190,12 @@ export function observeShardedGate<
   R,
 >(
   run: (req: ShardedGateRequest, deps: D) => Promise<R>,
-  makeDeps: () => D,
+  makeDeps: (req: ShardedGateRequest) => D,
 ): (req: ShardedGateRequest) => Promise<R> {
   return async req => {
     const load: ShardLoad = { resolving: true, placing: false }
     shardLoads.add(load)
-    const deps = makeDeps()
+    const deps = makeDeps(req)
     const selectFiles = async (r: ShardedGateRequest) => {
       const selection = await deps.selectFiles(r)
       load.resolving = false
