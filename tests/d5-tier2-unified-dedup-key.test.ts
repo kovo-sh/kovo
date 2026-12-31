@@ -197,7 +197,13 @@ describe('TP twins: another effect keeps its own review', () => {
       run.seal(other)
       await until('the second review, before any close', () => run.argued.length === 2)
       assert.deepEqual(await run.close(), [])
-      assert.deepEqual(run.argued.toSorted(), run.leads().map(l => l.id).toSorted())
+      assert.deepEqual(
+        run.argued.toSorted(),
+        run
+          .leads()
+          .map(l => l.id)
+          .toSorted(),
+      )
     })
   }
 })
