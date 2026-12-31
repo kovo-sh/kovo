@@ -63,6 +63,7 @@ import {
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { canonicalPersonaId } from './persona-aliases.ts'
+import { isUniversalProveOracle } from './kovo-run-grammar.ts'
 import { bindCsrfRequest, type CsrfProofMode } from './prove-csrf-binding.ts'
 import { noteMaskedCsrfBinding } from './prove-csrf-binding-note.ts'
 import { refuseRedirectResponse } from './prove-fetch-init.ts'
@@ -713,7 +714,9 @@ export function openRoundSandbox(
     fork: (fn: unknown) => callGate(() => runInFork(core, state, fn, f => callScript(f, []))),
     coldRestart: () => {
       const { oracle } = input
-      const settles = oracle !== undefined && settlesTemporalSameSurface({ ...input, oracle })
+      const settles =
+        oracle !== undefined &&
+        (isUniversalProveOracle(oracle) || settlesTemporalSameSurface({ ...input, oracle }))
       return callGate(() => coldRestartRound(core, state, settles))
     },
     settle: roundSettleApi({

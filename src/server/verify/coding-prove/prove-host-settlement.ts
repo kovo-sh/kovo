@@ -51,6 +51,7 @@ import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
 import type { OracleModeClaim } from './oracle-module-contract.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
+import { settlesTemporalSameSurface } from './prove-temporal-revocation-settlement.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
@@ -160,10 +161,14 @@ function calledModesOf(
   ]
 }
 
-/** Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. */
+/**
+ * Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. A restart of the
+ * round's fork ends sessions and drops state no probe touched, so only the claim that cites it may read such a round.
+ */
 function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
+  coldRestart: RoundState['fork']['coldRestart'],
 ): readonly AdmittedClaim[] {
   const { onlyClaims } = called
   const held = labelHeldOraclesOf(facts)
@@ -194,6 +199,7 @@ function admittedClaimsOf(
         input: { ...called, oracle, ...(mode === undefined ? {} : { mode }) },
       }
     })
+    .filter(claim => coldRestart.kind === 'none' || settlesTemporalSameSurface(claim.input))
 }
 
 /** A claim and the result it settled with. */
@@ -230,7 +236,7 @@ async function settleUniversal(
       claimFactsOf(state),
       roundSensorDigestOf(core, state),
     )
-    return { facts, claims: admittedClaimsOf(facts, called) }
+    return { facts, claims: admittedClaimsOf(facts, called, state.fork.coldRestart) }
   }
   // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
   const consume = (
