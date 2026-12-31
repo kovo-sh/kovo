@@ -12,7 +12,8 @@
  * the JSON nesting walked to canonicalize a request body (`maxCanonicalBodyDepth`; deeper bodies key verbatim), and the
  * run's same-origin soft-denial veto transcript (`maxTranscriptExchanges`, `live-role-denial-transcript.ts`; a dropped
  * hop reads its origin `truncated`: no soft-200 verdict rests on it).
- * Hitting any drops the new record and emits `rbac.live_denial_ledger.truncated` — never a silent clip.
+ * Hitting any drops the new record and emits `rbac.live_denial_ledger.truncated` — never a silent clip. At `maxPairs` the
+ * oldest superseded re-witness window is dropped instead while there is one, so repeats never keep a new pair out.
  */
 export const LIVE_ROLE_DENIAL_LEDGER_BUDGETS = Object.freeze({
   maxPairs: 512,
