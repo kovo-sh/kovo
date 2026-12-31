@@ -178,6 +178,7 @@ test('only a plain local volume is read as root, in the one shape the sandbox ru
   for (const described of [
     { ...PLAIN, Options: bound },
     { ...PLAIN, Options: { type: 'nfs', device: ':/export' } },
+    { ...PLAIN, Options: { type: 'tmpfs', device: 'tmpfs' } },
     { ...PLAIN, Driver: 'some-plugin' },
   ])
     await assert.rejects(readerOf('1000:1000', [null], described), /never read as root/)

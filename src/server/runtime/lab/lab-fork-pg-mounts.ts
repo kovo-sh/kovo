@@ -8,8 +8,9 @@
  *     run on this host (`lab-fork-host-paths.ts`); an engine attested elsewhere has no comparable host path
  *     (`unattestable`, a standing fact), and one that did not answer settles nothing (`unattested`);
  *   - a named volume is `docker volume inspect`ed: its `Mountpoint`, and the host `device` of a bind-backed local
- *     volume (`type=none` + `o=bind`), join the comparison; a volume on any other driver or device is `unattestable`, and
- *     one the engine failed to inspect is `unattested`;
+ *     volume (`type=none` + `o=bind`), join the comparison. One of another container that is only in memory
+ *     ({@link isInMemory}) lies at its `Mountpoint` alone. A volume on any other driver or device is `unattestable`, and one
+ *     the engine failed to inspect is `unattested`;
  *   - a mount targeting (inside, at or above) a packaged or attested socket dir refuses whatever its source, and so
  *     does one whose host source is (inside, at or above) a packaged socket dir (a host server's socket bound in);
  *   - a primary/live pair mounted `readOnly` in both containers never shares (neither side can write there).
@@ -53,18 +54,70 @@ export const covers = (outer: string, inner: string): boolean =>
 /** Whether one of two absolute paths is the other or holds it. */
 export const overlaps = (a: string, b: string): boolean => covers(a, b) || covers(b, a)
 
-/** Where a mount's data lives on the host: canonical host paths, or none this engine or driver will ever name. */
+/**
+ * Where a mount's data lives on the host: canonical host paths (`in_memory`: those of a mountpoint that holds a tmpfs),
+ * or none this engine or driver will ever name.
+ */
 type MountSource =
-  | { readonly kind: 'host_paths'; readonly paths: readonly string[] }
+  | { readonly kind: 'host_paths' | 'in_memory'; readonly paths: readonly string[] }
   | { readonly kind: 'unattestable' }
 
 /** One named volume as the engine inspects it: a local volume's mountpoint and any `Options`, or another driver's. */
 type InspectedVolume =
   | { readonly kind: 'local'; readonly mountpoint: string; readonly device: 'none' | HostDevice }
+  /** A tmpfs the local driver mounts at `mountpoint`, and nowhere else on the host. */
+  | { readonly kind: 'in_memory'; readonly mountpoint: string }
   | { readonly kind: 'unattestable' }
 /** The host path a bind-backed local volume (`type=none` + `o=bind`) mounts. */
 interface HostDevice {
   readonly path: string
+}
+
+/** One volume's inspect document, undecoded. */
+interface VolumeDoc {
+  readonly Name?: unknown
+  readonly Driver?: unknown
+  readonly Mountpoint?: unknown
+  readonly Options?: Readonly<Record<string, unknown>> | null
+}
+
+/** The documents of `names`, one to a line, in one engine call. It rejects when the engine lacks any of them. */
+async function askVolumes(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  names: readonly string[],
+  signal: AbortSignal,
+): Promise<readonly VolumeDoc[]> {
+  const argv = ['volume', 'inspect', '--format', '{{json .}}', '--', ...names]
+  assertSandboxRuleArgv(argv, 'lab')
+  const lines = (await exec.run(argv, signal)).trim().split('\n')
+  return lines.map(line => JSON.parse(line) as VolumeDoc)
+}
+
+/**
+ * Every volume `mounts` name, asked for at once, by the name the engine answers. The engine refuses the whole call for
+ * the ones that are gone and names each: the others are asked for again without them. A name left out here is asked for
+ * alone where it is needed ({@link inspectVolume}), which is what says that it is gone.
+ */
+async function volumesOf(
+  exec: Pick<DbPlantExecutor, 'run'>,
+  mounts: readonly AttachMount[],
+  signal: AbortSignal,
+): Promise<ReadonlyMap<string, VolumeDoc>> {
+  let names = [...new Set(mounts.flatMap(m => (m.kind === 'volume' ? [m.name] : [])))]
+  while (names.length > 1) {
+    try {
+      const docs = await askVolumes(exec, names, signal)
+      return new Map(docs.flatMap(d => (typeof d.Name === 'string' ? [[d.Name, d] as const] : [])))
+    } catch (err) {
+      signal.throwIfAborted()
+      if (!volumeGone(err)) throw err
+      const said = errDetail(err)
+      const left = names.filter(name => !said.includes(name))
+      if (left.length === names.length) break
+      names = left
+    }
+  }
+  return new Map()
 }
 
 /** Inspect volume `name`; an answer that names no driver, or no mountpoint of a local volume, throws. */
@@ -73,13 +126,35 @@ export async function inspectVolume(
   name: string,
   signal: AbortSignal,
 ): Promise<InspectedVolume> {
-  const argv = ['volume', 'inspect', '--format', '{{json .}}', '--', name]
-  assertSandboxRuleArgv(argv, 'lab')
-  const doc = JSON.parse((await exec.run(argv, signal)).trim()) as {
-    readonly Driver?: unknown
-    readonly Mountpoint?: unknown
-    readonly Options?: Readonly<Record<string, unknown>> | null
-  }
+  const [doc = {}] = await askVolumes(exec, [name], signal)
+  return readVolume(doc, name)
+}
+
+/** What `mount(8)` takes for a tmpfs without giving it a source: its own sizes and owner, and access flags. */
+const TMPFS_OPTIONS: ReadonlySet<string> = new Set([
+  ...['size', 'nr_blocks', 'nr_inodes', 'mode', 'uid', 'gid', 'defaults', 'rw', 'ro'],
+  ...['suid', 'nosuid', 'dev', 'nodev', 'exec', 'noexec', 'sync', 'async', 'dirsync'],
+  ...['atime', 'noatime', 'diratime', 'nodiratime', 'relatime', 'norelatime', 'strictatime'],
+])
+
+/** What Podman lists beside `o`: the size and the owner it read out of it. */
+const TMPFS_ECHOES: ReadonlySet<string> = new Set(['SIZE', 'UID', 'GID'])
+
+/**
+ * Whether a local volume of these `Options` is a tmpfs and nothing else. The kernel ignores its `device` then, but only
+ * then: `bind` and `rbind` mount that device whatever the type is, so an option not known here says no.
+ */
+const isInMemory = (opts: Readonly<Record<string, unknown>>): boolean => {
+  const { type, device, o = '', ...others } = opts
+  if (type !== 'tmpfs' || typeof device !== 'string' || typeof o !== 'string') return false
+  const given = o === '' ? [] : o.split(',')
+  return (
+    Object.keys(others).every(key => TMPFS_ECHOES.has(key)) &&
+    given.every(option => TMPFS_OPTIONS.has(option.split('=')[0] ?? ''))
+  )
+}
+
+function readVolume(doc: VolumeDoc, name: string): InspectedVolume {
   if (typeof doc.Driver !== 'string' || doc.Driver === '')
     throw new Error(`volume inspect ${name} named no driver`)
   if (doc.Driver !== 'local') return { kind: 'unattestable' }
@@ -88,6 +163,7 @@ export async function inspectVolume(
   const mountpoint = doc.Mountpoint
   const opts = doc.Options ?? {}
   if (opts.device === undefined) return { kind: 'local', mountpoint, device: 'none' }
+  if (isInMemory(opts)) return { kind: 'in_memory', mountpoint }
   const bind = typeof opts.o === 'string' && opts.o.split(',').includes('bind')
   return bind && typeof opts.device === 'string'
     ? { kind: 'local', mountpoint, device: { path: opts.device } }
@@ -96,6 +172,12 @@ export async function inspectVolume(
 
 type SettledLocality = Exclude<EngineLocality, { readonly kind: 'unsettled' }>
 
+/** What one comparison knows of the engine: where it runs, and the volumes it answered for at once. */
+interface MountReading {
+  readonly locality: SettledLocality
+  readonly volumes: ReadonlyMap<string, VolumeDoc>
+}
+
 /**
  * A mount's host data. On an engine attested to run elsewhere a bind source (or a volume's bind device) is
  * unattestable, while a volume's own mountpoint compares as the engine spells it.
@@ -103,7 +185,7 @@ type SettledLocality = Exclude<EngineLocality, { readonly kind: 'unsettled' }>
 async function mountSource(
   exec: DbPlantExecutor,
   mount: AttachMount,
-  locality: SettledLocality,
+  { locality, volumes }: MountReading,
   signal: AbortSignal,
 ): Promise<MountSource> {
   const local = locality.kind === 'local'
@@ -111,8 +193,14 @@ async function mountSource(
     return local
       ? { kind: 'host_paths', paths: [canonicalHostPath(mount.source)] }
       : { kind: 'unattestable' }
-  const volume = await inspectVolume(exec, mount.name, signal)
+  const doc = volumes.get(mount.name)
+  const volume =
+    doc === undefined ? await inspectVolume(exec, mount.name, signal) : readVolume(doc, mount.name)
   if (volume.kind === 'unattestable') return volume
+  if (volume.kind === 'in_memory') {
+    const { kind, mountpoint } = volume
+    return { kind, paths: [local ? canonicalHostPath(mountpoint) : posix.normalize(mountpoint)] }
+  }
   if (!local)
     return volume.device === 'none'
       ? { kind: 'host_paths', paths: [posix.normalize(volume.mountpoint)] }
@@ -130,11 +218,11 @@ async function mountSource(
 async function otherMountSource(
   exec: DbPlantExecutor,
   other: OtherContainerMount,
-  locality: SettledLocality,
+  reading: MountReading,
   signal: AbortSignal,
 ): Promise<MountSource | 'vanished'> {
   try {
-    return await mountSource(exec, other.mount, locality, signal)
+    return await mountSource(exec, other.mount, reading, signal)
   } catch (err) {
     signal.throwIfAborted()
     if (other.owner === 'protected' || !volumeGone(err)) throw err
@@ -242,20 +330,23 @@ export async function hasSharedPgMount(
   const sharers = new Set(byName)
   const unattestable = new Set<LiveMount>()
   try {
+    const mounts = [...primaryMounts, ...liveMounts.map(({ mount }) => mount)]
+    const reading = { locality, volumes: await volumesOf(exec, mounts, signal) }
     const live: { readonly at: LiveMount; readonly source: MountSource }[] = []
     for (const at of liveMounts) {
       const source =
         at.kind === 'container'
-          ? await otherMountSource(exec, at.from, locality, signal)
-          : await mountSource(exec, at.mount, locality, signal)
+          ? await otherMountSource(exec, at.from, reading, signal)
+          : await mountSource(exec, at.mount, reading, signal)
       if (source !== 'vanished') live.push({ at, source })
     }
     const canonicalDirs = locality.kind === 'local' ? packagedSocketDirs.map(canonicalHostPath) : []
     const hostSocketDirs = [...new Set([...packagedSocketDirs, ...canonicalDirs])]
     for (const mount of primaryMounts) {
-      const source = await mountSource(exec, mount, locality, signal)
+      const source = await mountSource(exec, mount, reading, signal)
       const pairs = live.filter(l => writablePair(mount, l.at))
-      if (source.kind === 'unattestable') {
+      // No fork gets a copy of the lab's own volume in memory: it stays as refused as one without a host path.
+      if (source.kind !== 'host_paths') {
         if (hostSocketDirs.length === 0 && pairs.length === 0) continue
         const why = locality.kind === 'remote' ? locality.detail : 'its volume driver names none'
         const detail = `its mount at ${mount.target} has no attestable host source: ${why}`
@@ -272,7 +363,7 @@ export async function hasSharedPgMount(
   }
   if (sharers.size > 0) return sharedBy([...sharers], [...unattestable])
   if (unattestable.size === 0) return { kind: 'unshared' }
-  const detail = 'another container holds a mount with no attestable host source'
+  const detail = unattestableDetail([...unattestable])
   const holders = containersOf([...unattestable])
   return { kind: 'unattestable', via: 'other_mount', holders, detail }
 }
@@ -282,6 +373,18 @@ const isServiceMount = (live: LiveMount): boolean =>
 
 const containersOf = (mounts: readonly LiveMount[]): SurveyedContainer[] =>
   mounts.flatMap(l => (l.kind === 'container' ? [l.from] : []))
+
+/** Who holds the first of `mounts` that a container is known for, which mount it is, and how many more there are. */
+function unattestableDetail(mounts: readonly LiveMount[]): string {
+  const at = mounts.find(({ kind }) => kind === 'container') ?? mounts[0]
+  if (at === undefined) throw new Error('no mount without an attestable host source')
+  const { mount } = at
+  const holder =
+    at.kind === 'container' ? `container ${at.from.containerName}` : 'a live database server'
+  const what = mount.kind === 'volume' ? `volume ${mount.name}` : `host path ${mount.source}`
+  const more = mounts.length > 1 ? ` (and ${mounts.length - 1} more like it)` : ''
+  return `${holder} holds ${what} at ${mount.target}, which has no attestable host source${more}`
+}
 
 const sharedBy = (
   sharers: readonly LiveMount[],
@@ -295,6 +398,8 @@ const sharedBy = (
 
 /** One mount of another container, and whether that container may vanish (`protected`: a live server or the primary). */
 export interface OtherContainerMount extends SurveyedContainer {
+  /** For a diagnostic only: its name, or its short id when it has none. */
+  readonly containerName: string
   readonly owner: 'protected' | 'unprotected'
   readonly mount: AttachMount
 }
@@ -419,10 +524,11 @@ function containerMounts(
     labels[LAB_LABELS.run] === input.runId &&
     input.ownForkRoles.has(role)
   if (ownFork) return 'skip'
-  const mounts = inspectedMounts(rawMounts, name === '' ? shortId(id) : name)
+  const containerName = name === '' ? shortId(id) : name
+  const mounts = inspectedMounts(rawMounts, containerName)
   if ('unattested' in mounts) return mounts
   const owner = isProtected(id, input.protectedIds) ? 'protected' : 'unprotected'
-  return mounts.map(mount => ({ containerId: id, service, owner, mount }))
+  return mounts.map(mount => ({ containerId: id, containerName, service, owner, mount }))
 }
 
 /** The mounts of `ids` in listing order: each one `cached`, else in `inspected`, else gone from the engine (none). */

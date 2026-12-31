@@ -321,7 +321,7 @@ export async function planForkSiblings(
     case 'unsettled':
       return survey
     case 'refused':
-      return settleRefusal(io, input, survey.refusal)
+      return settleRefusal(io, input, survey)
     default:
       return assertNever(survey)
   }
@@ -478,8 +478,7 @@ async function admission(
   const survey = await pastOtherFreezes(io, input, () => nextForkSurvey(io, input, ask))
   if (survey.kind === 'admitted') return { kind: 'admitted', peers: survey.peers }
   console.warn(`[lab] fork of ${input.primary.name} refused: ${survey.detail}`)
-  const finding =
-    survey.kind === 'refused' ? await settleRefusal(io, input, survey.refusal) : survey
+  const finding = survey.kind === 'refused' ? await settleRefusal(io, input, survey) : survey
   return finding.kind === 'standing'
     ? { kind: 'unavailable', reason: finding.reason, detail: survey.detail }
     : { kind: 'unavailable', reason: finding.fault, detail: finding.detail }
@@ -497,17 +496,23 @@ export async function findForkIsolation(
     case 'unsettled':
       return survey
     case 'refused':
-      return settleRefusal(io, input, survey.refusal)
+      return settleRefusal(io, input, survey)
     default:
       return assertNever(survey)
   }
 }
 
-const settleRefusal = (
+/** A survey's refusal as a finding. One that no standing container proves still says what the survey found. */
+async function settleRefusal(
   io: Pick<ForkIo, 'live'>,
   { runId, primary, signal }: IsolatedForkInput,
-  refusal: StandingRefusal,
-): Promise<RefusedFinding> => standingOnPrimary(io.live.exec, { runId, primary, refusal, signal })
+  { refusal, detail }: Extract<ForkIsolationRefusal, { readonly kind: 'refused' }>,
+): Promise<RefusedFinding> {
+  const finding = await standingOnPrimary(io.live.exec, { runId, primary, refusal, signal })
+  return finding.kind === 'unsettled' && finding.fault === 'fork_mounts_unattested'
+    ? { ...finding, detail: `${detail}; ${finding.detail}` }
+    : finding
+}
 
 /** Whether an admitted fork still holds: the same admission, with exactly the peers its bridge already carries. */
 export type ForkReadmission =
@@ -661,7 +666,9 @@ async function otherMountRefusal(
     [],
   )
   if (aliased.kind === 'unshared') return { refusal: null, services: 'attested' }
-  const detail = 'a volume its siblings only read may be written through a host path'
+  const written = 'a volume its siblings only read may be written through a host path'
+  const isNamed = aliased.kind === 'unattestable' && aliased.via === 'other_mount'
+  const detail = isNamed ? `${written}: ${aliased.detail}` : written
   return { refusal: unsettled('fork_mounts_unattested', detail), services: 'attested' }
 }
 
