@@ -61,7 +61,11 @@ function servedOf(
     .filter(([name]) => !isTransportResponseHeaderKey(name) && !isVolatileTransportHeader(name))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   const body = wire.responseBinary?.bodyBase64 ?? wire.responseBody
-  return withoutRandomUuids(JSON.stringify([wire.status, headers, ex.responseTrailers ?? {}, body]))
+  const trailers = Object.entries(ex.responseTrailers ?? {})
+  // Each string is folded before it is escaped: the `n` of an escaped newline would read as part of the UUID after it.
+  return JSON.stringify([wire.status, headers, trailers, body], (_key, value: unknown) =>
+    typeof value === 'string' ? withoutRandomUuids(value) : value,
+  )
 }
 
 /**
