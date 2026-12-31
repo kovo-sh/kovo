@@ -9,11 +9,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
-import { fileURLToPath } from 'node:url'
 import {
   createRepoContext,
   loadInvariants,
-  runInvariants,
   type FixtureFiles,
 } from '../scripts/check-repo-invariants.mts'
 import { invariant, scanInternalMockHits } from '../scripts/static-invariants/no-internal-mocks.mts'
@@ -338,13 +336,8 @@ describe('the base (real CLI, real git)', () => {
   })
 })
 
-test('the repo invariants runner discovers no-internal-mocks and it holds on this checkout', async () => {
+test('the repo invariants runner discovers no-internal-mocks', async () => {
+  // Whether this checkout holds is the gate's to say: only the gate knows the base, and a pool worker's `main` may be old.
   const rule = (await loadInvariants()).find(r => r.id === 'no-internal-mocks')
   assert.ok(rule, 'scripts/static-invariants/no-internal-mocks.mts must be auto-discovered')
-  const repo = fileURLToPath(new URL('..', import.meta.url))
-  const report = runInvariants([rule], createRepoContext(repo))
-  assert.deepEqual(
-    report.rules.map(r => [r.id, r.violations]),
-    [['no-internal-mocks', []]],
-  )
 })
