@@ -141,6 +141,8 @@ test('run timeline page: the chat', async t => {
     focused,
     colorOf,
     tokenColor,
+    backgroundOf,
+    tokenBackground,
     assertOnlyLabelWarns,
     checkLayout,
     chat,
@@ -387,6 +389,48 @@ test('run timeline page: the chat', async t => {
         assert.equal(await lines.count(), count)
         assert.equal(new URL(page.url()).searchParams.get('open'), open)
       }
+  })
+
+  await t.test('the green bar has a yellow mark at each failed turn, which names it', async () => {
+    await page.goto(`${origin}/runs/${loopRunId}?open=continuous_loop.root`)
+    const root = row('Root (30 turns)')
+    const marksIn = (line: typeof root) => line.locator('[data-failed-turn-mark]')
+    const marks = marksIn(root)
+    await marks.nth(1).waitFor()
+    const titles = ['Turn 3: Error', 'Turn 5: HUNG_UP']
+    const titlesOf = () =>
+      marks.evaluateAll(all => all.map(mark => mark.getAttribute('title')))
+    assert.deepEqual(await titlesOf(), titles)
+    assert.equal(await marksIn(row('Continuous loop')).count(), 0)
+    const bar = (await root.locator('[data-bar]').boundingBox())!
+    for (const [index, turnId] of ['root.turn-3', 'root.turn-5'].entries()) {
+      const mark = (await marks.nth(index).boundingBox())!
+      assert.ok(mark.width >= 2.9, 'wide enough to see')
+      assert.ok(mark.x >= bar.x - 0.1 && mark.x + mark.width <= bar.x + bar.width + 0.1)
+      const line = marksIn(page.locator(`[data-row="${turnId}"]`))
+      const own = (await line.boundingBox())!
+      assert.ok(Math.abs(own.x - mark.x) < 0.1, 'its line has it in the same place')
+      assert.equal(await backgroundOf(line), await tokenBackground('bg-warn'))
+    }
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await settleUi(page)
+      const [warn, ok] = [await tokenBackground('bg-warn'), await tokenBackground('bg-ok')]
+      const waiting = await tokenBackground('bg-fg-subtle/35')
+      assert.equal(new Set([warn, ok, waiting]).size, 3, colorScheme)
+      assert.equal(await backgroundOf(marks.first()), warn)
+      assert.equal(await backgroundOf(root.locator('[data-bar]')), ok)
+      assert.notEqual(await marks.first().evaluate(el => getComputedStyle(el).boxShadow), 'none')
+    }
+    await checkLayout('failed-turn-marks')
+    await marks.first().click()
+    await chat.waitFor()
+    await turn(30).waitFor()
+    assert.equal(inUrl()[0], 'root', 'a mark is part of its row')
+    await page.getByRole('button', { name: 'Close chat' }).click()
+    await chat.waitFor({ state: 'detached' })
+    await root.locator('[data-bar]').click({ position: { x: bar.width - 2, y: 5 } })
+    await chat.waitFor()
   })
 
   await t.test('by keyboard, Tab goes to the status, and Enter and Space press it', async () => {
