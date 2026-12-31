@@ -460,6 +460,7 @@ function jwtRound(t: JwtTwin = {}) {
     { baseline: at(4), invalidControl: at(2), unauthControl: at(3), probe: at(5) },
     {
       probeJwsSha256: t.attested === undefined ? sha(FORGED) : t.attested,
+      probeJwsHeader: null,
       servedJwsDigests: t.served ?? [sha(GENUINE)],
     },
   )
@@ -585,7 +586,11 @@ function readRound(t: ReadTwin = {}): JwtCausalArming {
   return buildJwtOauthBypassCausalRequest(
     { exchanges: xs, ledger: factLedger(xs), deltaMints: [] },
     { baseline: at(1), invalidControl: at(2), unauthControl: at(3), probe: at(4) },
-    { probeJwsSha256: sha(FORGED), servedJwsDigests: t.served ?? [sha(GENUINE)] },
+    {
+      probeJwsSha256: sha(FORGED),
+      probeJwsHeader: null,
+      servedJwsDigests: t.served ?? [sha(GENUINE)],
+    },
   )
 }
 type ArmedJwt = Extract<JwtCausalArming, { kind: 'armed' }>['request']

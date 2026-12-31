@@ -27,6 +27,7 @@ import {
 } from '../../support/typed-outcome.ts'
 import {
   isRequestSlot,
+  jwsIn,
   readJws,
   readRequestSlot,
   requestSlotJws,
@@ -156,8 +157,9 @@ export function adaptJwtOauthBypass(
 /**
  * Why the forged token is not the probe's one credential, alone in its declared carrier (`null`: it is). A header
  * carrier is the sole credential header atom; a query / body slot (C-44) rides beside no credential header at all, reads
- * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier the query
- * and body carry no second distinct JWS the server may have verified instead (the one header atom is compared whole).
+ * losslessly (a repeated key is ambiguous) and holds the request's only copy of the token. On every carrier no header
+ * (S3-D: of any name, credential or not), query or body part carries a second distinct JWS the server may have verified
+ * instead.
  */
 function carriedTokenGap(
   p: FactEvidenceProjection,
@@ -180,7 +182,13 @@ function carriedTokenGap(
     if (name.trim().toLowerCase() !== wantName || value.trim() !== wantValue)
       return 'carrier_atom_mismatch'
   }
-  return requestSlotJws(request).every(j => j.token === token) ? null : 'carrier_plane_ambiguous'
+  // The one credential header was compared whole above; every other header is read for a JWS of its own.
+  const besides = Object.entries(probe.fact.requestHeaders).filter(([n]) => n !== entries[0]?.[0])
+  const carried = [
+    ...requestSlotJws(request).map(j => j.token),
+    ...besides.flatMap(([, value]) => jwsIn(value)),
+  ]
+  return carried.every(t => t === token) ? null : 'carrier_plane_ambiguous'
 }
 
 // ---- mixed_op_race ----
