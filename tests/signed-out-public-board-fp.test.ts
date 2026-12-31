@@ -11,6 +11,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { BrokerHttpRequest } from '../src/server/boundary/transport/broker-types.ts'
+import { PersonaIdentityReads } from '../src/server/boundary/transport/persona-identity-reads.ts'
 import {
   PersonaSessionWindows,
   sessionLoginOf,
@@ -357,6 +358,25 @@ type Hop = Parameters<PersonaSessionWindows['noteAnswer']>[0]
 const voidedOf = (slots: StandingSlots, at: readonly number[]) =>
   at.map(a => slots.personaSession?.gaps.some(gap => isInSessionGap(a, gap)))
 
+/** What the check page answered Alice, Bob and a visitor in turns before the round. */
+function readsOf(bob: object, alice: object): PersonaIdentityReads {
+  const reads = new PersonaIdentityReads()
+  const at = { runKey: 'run-1', origin: ORIGIN, pathAndQuery: '/me' }
+  for (let turn = 0; turn < 2; turn += 1) {
+    for (const [handle, me] of [
+      ['alice', alice],
+      ['bob', bob],
+    ] as const) {
+      const answer = { status: 200, body: JSON.stringify(me) }
+      reads.note(at, { kind: 'persona', handle }, answer, { event: () => undefined })
+    }
+    const refusal = { status: 401, body: '{"error":"unauthorized"}' }
+    reads.note(at, { kind: 'visitor' }, refusal, { event: () => undefined })
+  }
+  return reads
+}
+const BOB_READS = readsOf({ userId: 'user-bob' }, { userId: 'user-alice' })
+
 /** One hop of Bob's as the broker reads it; `body` names him on the check page. */
 function hopOf(
   over: {
@@ -367,6 +387,7 @@ function hopOf(
     readonly bearer?: boolean
     readonly sentAt?: number
     readonly body?: string
+    readonly reads?: PersonaIdentityReads
   } = {},
 ): Hop & { readonly s: StandingSlots } {
   const { status = 200, path = '/me', method = 'GET', sentAt = 0 } = over
@@ -404,8 +425,6 @@ function hopOf(
     },
     wireCookies: { sent: new Map([['sid', 'vault-bob']]), jarAdopts: true },
   }
-  const names = (a: { status: number; body: string | null }) =>
-    a.status === 200 && a.body?.includes('user-bob') === true
   return {
     s: slots,
     req: {
@@ -415,7 +434,7 @@ function hopOf(
     },
     x,
     isExpired: status === 401,
-    reads: { readOf: () => ({ pathAndQuery: '/me', names, mayName: names }) },
+    reads: over.reads ?? BOB_READS,
   } as unknown as Hop & { readonly s: StandingSlots }
 }
 type StandingSlots = Parameters<PersonaSessionWindows['settle']>[0]
@@ -538,6 +557,42 @@ describe('when a persona session was last known to live', () => {
       const { sessionStanding } = stampOf(windows, windows.tick())
       assert.equal(sessionStanding, isOver ? 'ended' : 'open', `${status} ${body}`)
     }
+  })
+  it('a changed balance beside the user id shows the session alive, and no answer of an ended one does', () => {
+    const reads = readsOf(
+      { userId: 'user-bob', credits: 100, active: true },
+      { userId: 'user-alice', credits: 250, active: true },
+    )
+    const me = (over: object) =>
+      JSON.stringify({ userId: 'user-bob', credits: 99, active: true, ...over })
+    const answers = [
+      ['alive', 200, me({})],
+      ['over', 401, me({})],
+      ['over', 200, '{}'],
+      ['over', 200, me({ userId: null, credits: 100 })],
+      ['over', 200, '{"credits":100,"active":true}'],
+      ['over', 200, me({ userId: 'user-alice', credits: 100 })],
+      ['over', 200, me({ active: false })],
+      // Cut off, or a key twice: nobody can tell, so nothing it was served is verified.
+      ['silent', 200, me({}).slice(0, -4)],
+      ['silent', 200, '{"userId":"user-bob","userId":"user-bob","credits":100,"active":true}'],
+    ] as const
+    for (const [says, status, body] of answers) {
+      const windows = new PersonaSessionWindows()
+      const servedAt = windows.tick()
+      windows.noteServed(hopOf({ path: '/board' }), servedAt)
+      windows.noteAnswer(hopOf({ status, body, reads }), windows.tick())
+      const open = windows.unverifiedServes(REF)
+      assert.equal(open !== null, says === 'silent', body)
+      if (open !== null) windows.voidUnverified(REF, open.span.until)
+      const slots = stampOf(windows, windows.tick())
+      assert.equal(slots.sessionStanding, says === 'over' ? 'ended' : 'open', body)
+      assert.deepEqual(voidedOf(slots, [servedAt]), [says !== 'alive'], body)
+    }
+    // The host reads the same answer as signed out: a value that changed is no longer let pass.
+    const windows = new PersonaSessionWindows()
+    windows.noteAnswer({ ...hopOf({ body: me({}), reads }), isExpired: true }, windows.tick())
+    assert.equal(stampOf(windows, windows.tick()).sessionStanding, 'ended')
   })
   it('a serve is unverified until a request sent after it shows the persona alive', () => {
     const windows = new PersonaSessionWindows()
