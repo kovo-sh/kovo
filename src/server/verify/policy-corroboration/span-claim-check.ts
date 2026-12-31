@@ -502,7 +502,9 @@ restrictionBasis is self_privilege_elevation (no guarded sibling is needed: cite
 written role or privilege binding as higher authorization authority establish the check) yet the PROBE is a read, no
 cited restriction line enforces that binding above the actor's current tier, or the CITED SPANS or PROBE show only
 own-account credential maintenance, intentional self-service enrollment or feature opt-in, downgrading or revoking a
-privilege, re-sending a tier the actor already holds, or ordinary profile fields; when restrictionBasis is
+privilege, re-sending a tier the actor already holds, or ordinary profile fields (minting a key, token, invite or other
+credential whose scopes or permissions production code honors above the actor's own tier is such a binding, not credential
+maintenance, unless cited lines show a ceiling check, at the mint or at use, that caps them at that tier); when restrictionBasis is
 unescaped_stored_sink (no guarded access-control sibling is needed: cited lines that render the stored value unescaped, or
 that treat it as an ordinary text field or escape it elsewhere, establish the check, and a script the PROBE's storedExecution
 witnessed is tenant_private_or_state_change, never public_lookup_or_form_defaults, whatever the recorded body holds) yet
@@ -545,6 +547,8 @@ privilege tier that a cited restriction line withholds from or enforces above th
 or tier is.
 Nor is a shared tenant, or a role in it, when violationCase rests on live authentication or authorization authority, unless
 that role both authorizes managing that target in scope and holds or dominates the target principal and any granted tier.
+Nor is a token or secret the probe presented, when the timeline shows that an unguarded read by the probe's own party
+returned it, unless cited lines intentionally disclose it to that actor class.
 Report contradicted too when violationCase rests on a read scope and cited lines show another read that production code
 declares open to anonymous callers and that returns the same record with every field violationCase says is withheld: quote
 those lines. A public read that returns fewer of those fields or leaves this record out contradicts nothing, nor does an

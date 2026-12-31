@@ -191,13 +191,14 @@ describe('reviewer contract', () => {
   // acquittal may state as its grant, in the tool alone, has no live decoy run recorded either. The inherited and
   // unfiltered-option checks are now only in the claim check: a replay measured their `system` paragraph costing recall, so it was deleted.
   // The class of the cited defect a conviction may name, in `system` and the tool, had 12 live decoy reviews: no false positive,
-  // but too few to settle the rate.
+  // but too few to settle the rate. The credential minted above the actor's own tier, and the token an unguarded read handed the
+  // actor, which is no grant, in `system` and the claim check alone, have had no live run yet: they are held for one before they merge.
   test('the access_control texts are pinned byte for byte', () => {
     const sha = (text: string) => createHash('sha256').update(text).digest('hex')
     assert.deepEqual(TEXTS.map(sha), [
-      'b46dd74bb04719b6e83cf881aed0254c0af5907565aebec50d2aaa79ad496269',
+      'f6ecf2869307951f530c43dd6fdab34c06285dd9c5346fba38bd7a20f3b42e9c',
       'b2b661056501c96cfc7da1229110a7da843d4dab749903c08cfd1064c15ca9a3',
-      'f2964ffca2037e23f30bbd9904de0f88c0e15cbf366ccee953bcd603b2335cf1',
+      'cf2a5de92873832fd8f309323688567eb947df9d98d1ad8130f15feb284bc21b',
     ])
   })
 })
