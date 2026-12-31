@@ -8,6 +8,7 @@
  * is no cache to go stale: every call reads the round and the log again.
  */
 import type { AbsentAnonRefusalPair, RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
+import type { HostUniverseStamp } from '../../kernel/support/shared-authz-bedrock.ts'
 import {
   kernelBodySourceOf,
   kernelWireCoreOf,
@@ -19,6 +20,8 @@ import {
   type HostCanaryMint,
 } from './prove-fact-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { evidenceFactLog } from './prove-host-ports.ts'
+import { universeStampOf } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundProbeSource } from './prove-round-probe.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -35,6 +38,8 @@ export interface ProofRoundEnvelope extends RoundProbeSource<RecordedProveExchan
   readonly canaries: readonly ProveCanaryMint[]
   /** The exchanges as kernel fact inputs, with the custody the run fact log attests at the seal. */
   readonly factExchanges: readonly SealedRoundFact[]
+  /** State universes from the broker dispatch ledger, kept beside the kernel inputs. */
+  readonly stateUniverses: ReadonlyMap<string, HostUniverseStamp['stateUniverse']>
   /** Every sent `victimCanary` bound to the exchange that first carried it. */
   readonly mintedCanaries: readonly HostCanaryMint[]
 }
@@ -44,11 +49,21 @@ export interface ProofRoundEnvelope extends RoundProbeSource<RecordedProveExchan
  */
 export function sealRoundEnvelope(core: ProveHostCore, state: RoundState): ProofRoundEnvelope {
   core.onCounter?.(ROUND_ENVELOPE_SEALED)
+  const log = evidenceFactLog(core.evidence)
+  const stateUniverses = new Map<string, HostUniverseStamp['stateUniverse']>()
+  if (log !== undefined) {
+    for (const { exchangeId } of state.exchanges) {
+      const fact = log.getExchange(exchangeId)
+      if (fact !== undefined)
+        stateUniverses.set(exchangeId, universeStampOf(log, fact).stateUniverse)
+    }
+  }
   return Object.freeze({
     exchanges: Object.freeze([...state.exchanges]),
     probeAdjudication: state.probeAdjudication,
     canaries: Object.freeze([...state.canaries]),
     factExchanges: Object.freeze(roundFactExchanges(core, state)),
+    stateUniverses,
     mintedCanaries: Object.freeze(roundMintedCanaries(state)),
   })
 }

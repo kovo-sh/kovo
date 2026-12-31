@@ -18,6 +18,7 @@ import { counterpartyWitnessOf } from '../policy-corroboration/counterparty-witn
 import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { opaqueMintCarrierOf } from '../policy-corroboration/opaque-mint-carrier.ts'
+import { attestedDeletionOf } from '../policy-corroboration/probe-reachability.ts'
 import { anchorAddressingOf } from '../policy-corroboration/prober-recipient.ts'
 import { carriesCounterpartyMint, readbackDeltaOf } from '../policy-corroboration/readback-delta.ts'
 import { isAttemptDefect } from './reject-lattice.ts'
@@ -90,6 +91,7 @@ function disclosureOf(
 }
 
 export function controlGapEffectOf(s: KernelInputSnapshotV1, probe: KisFact): ControlGapEffect {
+  if (attestedDeletionOf(s, probe) !== null) return { kind: 'state_delta' }
   if (mayHaveLandedWrite(outcomeExchangeOf(probe))) {
     // The bracket shows a changed row itself, whatever the verb; a readback speaks of a write alone.
     if (dbRowEffectOf(s)?.probeExchangeId === probe.exchangeId) return { kind: 'state_delta' }
