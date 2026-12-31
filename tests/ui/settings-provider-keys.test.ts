@@ -31,7 +31,6 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, describe, it } from 'node:test'
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
-import { serverFnId } from '../../packages/cli/src/wire.mjs'
 import { DEFAULT_PROVIDER } from '../../src/domain.ts'
 import { installHydrationLatch, waitHydratedAndSettled } from '../helpers/hydration-latch.ts'
 import { spawnKovoServer } from '../helpers/kovo-server.ts'
@@ -41,6 +40,9 @@ import { startOpenRouterStandIn, type OpenRouterStandIn } from '../helpers/openr
 import { assertLayoutGates, settleUi } from './_gates.ts'
 import { ensureUiBuilt, launchBesideBoot, resolveSharedChromium } from './shared-browser-fixture.ts'
 
+const { serverFnId } = await import(
+  new URL('../../packages/cli/src/wire.mjs', import.meta.url).href
+)
 const KEY_A = `sk-provider-a-${randomUUID().replace(/-/g, '')}`
 const KEY_B = `sk-provider-b-${randomUUID().replace(/-/g, '')}`
 const CAPTURE_DIR = process.env.KOVO_CAPTURE_PROVIDER_KEYS_SHOTS_DIR
@@ -611,7 +613,10 @@ describe('Settings: API keys per provider (PROVIDER-KEYS a)', { timeout: 180_000
     await tab.getByRole('link', { name: 'Authorize' }).click()
     await tab.getByRole('heading', { name: 'Kovo has your OpenRouter key' }).waitFor()
     // The key is saved by now, and the page cannot read the list of providers.
-    await sheet.getByRole('alert').filter({ hasText: 'The key is saved, but Kovo could not' }).waitFor()
+    await sheet
+      .getByRole('alert')
+      .filter({ hasText: 'The key is saved, but Kovo could not' })
+      .waitFor()
     const create = sheet.getByRole('button', { name: /^Create a key with OpenRouter/ })
     assert.equal(await create.isDisabled(), true, 'nobody makes a second key')
     for (const [width, height] of [
