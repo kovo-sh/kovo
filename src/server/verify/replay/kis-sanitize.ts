@@ -48,6 +48,7 @@ import {
   isKisCredentialKey,
 } from './kis-credential-slot-seal.ts'
 import { fieldScopeShieldsOf, withDistinctRedactions } from './kis-field-scope-capsule.ts'
+import { sanitizeEnrollmentScenario } from './kis-enrollment-sanitize.ts'
 import { declaredParametersOf } from './kis-declared-route-codec.ts'
 import { fingerprintOf } from './kis-fingerprint.ts'
 import { isCredentialNumber, sanitizeBodyText, sealCredentialFields } from './kis-body-seal.ts'
@@ -603,7 +604,13 @@ function sealExchanges(s: KernelInputSnapshotV1, shield: CapsuleShield) {
   const { byPrincipal, wire } = armSealsOf(shield)
   const core = authzCoreOf(s)
   return {
-    arms: mapKisArms(s, { fact: byPrincipal, raw: byPrincipal, queryDiff: byPrincipal, wire }),
+    arms: mapKisArms(s, {
+      fact: byPrincipal,
+      raw: byPrincipal,
+      enrollment: byPrincipal,
+      queryDiff: byPrincipal,
+      wire,
+    }),
     authzCore: core && sanitizeAuthzCore(core, shield, byPrincipal),
   }
 }
@@ -669,6 +676,8 @@ export function sanitizeKisArmsWith(
         return { ...a, arm: byPrincipal(a.arm) }
       case 'raw':
         return { ...a, arm: byPrincipal(a.arm) }
+      case 'enrollment':
+        return { ...a, arm: byPrincipal(a.arm) }
       case 'query_diff':
         return { ...a, arm: byPrincipal(a.arm) }
       case 'wire':
@@ -721,6 +730,16 @@ export function sanitizeKernelInputSnapshotWith(
     ...(bindingLedger ? { bindingLedger } : {}),
     // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
     ...(s.runGrantCustody ? { runGrantCustody: sanitizeCustodyPlane(s.runGrantCustody, str) } : {}),
+    ...(payload.kind === 'scenario' &&
+    payload.capsule.scenario.family === 'cross_account_enrollment' &&
+    arms.scenario?.family === 'cross_account_enrollment'
+      ? {
+          scenario: {
+            family: 'cross_account_enrollment' as const,
+            input: sanitizeEnrollmentScenario(payload.capsule.scenario.input, arms.scenario.input),
+          },
+        }
+      : {}),
     ...(payload.kind === 'causal' && arms.causal !== undefined
       ? {
           causal: sanitizeCausalLeaves(payload.capsule.causal.ledger, arms.causal, {

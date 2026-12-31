@@ -83,6 +83,7 @@ const CROSS_TENANT =
   'egress_exfil, dual_tenant_abac'
 const RANKED =
   'Unwitnessed capability (ranked_same_tenant_pair): intra_tenant_rbac, sensitive_disclosure'
+const SAME_TENANT = 'Unwitnessed capability (same_tenant_principal_pair): cross_account_enrollment'
 
 describe('Run facts: oracle exceptions are the capability manifest verdicts of the persona topology', () => {
   test('one attested tenant: every cross-tenant pairing oracle is unwitnessed distinct_tenants', () => {
@@ -95,14 +96,19 @@ describe('Run facts: oracle exceptions are the capability manifest verdicts of t
       CROSS_TENANT,
       RANKED,
       'Unwitnessed capability (distinct_principal_pair): field_scope_rls, xss_stored, parser_cache_differential',
+      SAME_TENANT,
     ])
   })
 
   test('two tenants witness distinct_tenants; an unresolved tenant witnesses nothing', () => {
-    assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', 't2')])), [RANKED])
+    assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', 't2')])), [
+      RANKED,
+      SAME_TENANT,
+    ])
     assert.deepEqual(exceptions(render([persona('a', 't1'), persona('b', null)])), [
       CROSS_TENANT,
       RANKED,
+      SAME_TENANT,
     ])
   })
 
