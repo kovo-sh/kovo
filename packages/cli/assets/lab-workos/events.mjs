@@ -127,7 +127,12 @@ export function createEvents({ settings, now, log, policy }) {
   /** The service without a receiver. */
   const nothing = () => {}
   if (receiver === null)
-    return { follow: { add: nothing, wake: nothing }, start: nothing, tellAgain: nothing, close: nothing }
+    return {
+      follow: { add: nothing, wake: nothing },
+      start: nothing,
+      tellAgain: nothing,
+      close: nothing,
+    }
   const { url, types, secret } = receiver
 
   /** @type {import('./store.mjs').Store} */
