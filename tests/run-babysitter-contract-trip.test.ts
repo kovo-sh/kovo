@@ -19,7 +19,10 @@ import { spawnDisposable } from './helpers/disposable.ts'
 const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CONTRACT = 'verify.kis.live_replay_parity'
 
-/** Prelude of every wrapped child: `trip()` builds the producer's line, `until()` waits for a file. */
+/**
+ * Prelude of every wrapped child: `trip()` builds the producer's line, `until()` waits for a file. No child outlives the
+ * folder of its case: macOS has no /proc, so the sweep under test finds no orphan there.
+ */
 const PRELUDE = `
 const fs = require('node:fs'), { spawn } = require('node:child_process')
 const dir = process.env.CASE_DIR, tag = process.env.KOVO_RUN_TAG, nonce = process.env.KOVO_TRIP_NONCE
@@ -27,7 +30,7 @@ const at = f => dir + '/' + f
 const trip = (t, n, sev = 'hard_abort') =>
   '[contract-trip] tag=' + t + ' nonce=' + n + ' run=r-1 sev=' + sev + ' id=${CONTRACT} live=confirmed'
 const until = async f => { while (!fs.existsSync(at(f))) await new Promise(r => setTimeout(r, 20)) }
-const forever = () => setInterval(() => {}, 1000)
+const forever = () => setInterval(() => fs.existsSync(dir) || process.exit(), 1000)
 `
 
 interface Case {
@@ -90,7 +93,7 @@ describe('run-babysitter deterministic abort', { concurrency: true }, () => {
       fs.writeFileSync(at('nonce'), nonce)
       fs.writeFileSync(at('kovo.sqlite'), 'rows')
       const orphan = spawn(process.execPath, ['-e',
-        "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000); console.log('armed')"],
+        "process.on('SIGTERM', () => {}); setInterval(() => fs.existsSync(process.env.CASE_DIR) || process.exit(), 1000); console.log('armed')"],
         { detached: true, stdio: ['ignore', 'pipe', 'ignore'] })
       await new Promise(r => orphan.stdout.once('data', r))
       fs.writeFileSync(at('orphan'), String(orphan.pid))

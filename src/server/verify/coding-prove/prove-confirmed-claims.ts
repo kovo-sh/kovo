@@ -2,7 +2,10 @@
  * The confirmed claims of one proof (`layer: verify`, pure): each distinct kernel confirmation its rounds share, as its own
  * verdict with its own receipt and its own decisive probe. The first is the proof's verdict; the rest stand beside it.
  */
-import type { ConfirmedProofClaim } from '../../core/ports/kovo-scan-runtime-proof.ts'
+import type {
+  ConfirmedProofClaim,
+  SettledProofClaim,
+} from '../../core/ports/kovo-scan-runtime-proof.ts'
 import { attestedOwnersOf } from './prove-probe-owners.ts'
 import { receiptExchangeIdsOf, receiptProbeExchangeIdOf } from './prove-receipt-probe.ts'
 import type { RejectedRoundRecord } from './prove-rejection-diagnostics.ts'
@@ -23,22 +26,28 @@ export interface SettledClaim {
   readonly probeExchangeId: string | null
 }
 
-/** One confirmation of a round: the oracle it stands under (`null`: the declared one) and its own result. */
-type Confirmation = { readonly oracle: string | null; readonly result: RoundExecutionResult }
+/** One confirmation of a round: the universal claim it is (`null`: the declared oracle's) and its own result. */
+interface Confirmation {
+  readonly claim: SettledProofClaim | null
+  readonly result: RoundExecutionResult
+}
 
 /** Every distinct confirmation of a confirmed round, its verdict's own first. */
 function confirmationsOf(result: RoundExecutionResult): readonly Confirmation[] {
   const { witness } = result
-  return witness?.kind === 'settled'
-    ? [{ oracle: witness.oracle, result }, ...witness.alsoConfirmed]
-    : [{ oracle: null, result }]
+  if (witness?.kind !== 'settled') return [{ claim: null, result }]
+  const { oracle, settledAs, alsoConfirmed } = witness
+  return [{ oracle, settledAs, result }, ...alsoConfirmed].map(c => ({
+    claim: { oracle: c.oracle, settledAs: c.settledAs },
+    result: c.result,
+  }))
 }
 
 /** The oracles a confirmed round stands under: the settled ones, else the declared one. */
 export const confirmedOraclesOf = (
   declared: string,
   result: RoundExecutionResult,
-): readonly string[] => confirmationsOf(result).map(c => c.oracle ?? declared)
+): readonly string[] => confirmationsOf(result).map(c => c.claim?.oracle ?? declared)
 
 /**
  * The claims of a confirmed proof: Round 2 decides them, or Round 1 alone (`second`: `null`). Both rounds hold the same
@@ -68,7 +77,8 @@ export function confirmedClaimsOf(
       probeExchangeId,
       outcome: {
         confirmed: rounds.every(r => r.confirmed),
-        oracle: deciding.oracle ?? declared,
+        oracle: deciding.claim?.oracle ?? declared,
+        ...(deciding.claim === null ? {} : { settledClaim: deciding.claim }),
         round: second === null ? 1 : 2,
         ...(resolvedPath !== undefined ? { pathTemplate: resolvedPath } : {}),
         probeMethod: identity?.method ?? null,

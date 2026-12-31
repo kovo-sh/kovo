@@ -344,6 +344,21 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
 - FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
 
+## Neon (reference)
+
+- NE-01 [core] When the app uses Neon, as its database or for sign-in, read the Neon page. «or to sign people in (Neon Auth), also read `kovo guide neon`»
+- NE-02 [ref:external-services] The vendor page leads there. «is in `kovo guide neon`»
+- NE-03 [ref:neon] Never the user's real project; a plain Postgres is enough for an ordinary client, not for Neon's own driver. «**Never point the lab at the user's real Neon project**» «run a plain `postgres` container» «does not reach the container»
+- NE-04 [ref:neon] Kovo's own browser cannot sign in to such an app yet, and what to tell the user. «**Kovo's own browser cannot sign in to such an app yet.**» «Whether one user can reach the data of another stays untested.»
+- NE-05 [ref:neon] The block, the address and the cookie secret for the app. «NEON_AUTH_BASE_URL: https://ep-kovo-lab.neonauth.us-east-1.aws.neon.tech/neondb/auth» «NEON_AUTH_COOKIE_SECRET: ${KOVO_NEON_COOKIE_SECRET}»
+- NE-06 [ref:neon] Organizations come from the tenants, roles from the privilege. «Each `tenant` is then one» «every other one is `member`»
+- NE-07 [ref:neon] The order of starting; a seed finds accounts and organizations. «**Kovo sets the order.**» «So a seed finds the accounts»
+- NE-08 [ref:neon] What a boot refuses. «which may be the user's real one, or with a database outside the lab»
+- NE-09 [ref:neon] Whose answers the request ids mark, and the copied cookie that works for 5 minutes. «come from Better Auth and not from the app**» «That is by design»
+- NE-10 [ref:neon] What the lab does not have, and the checks at every boot. «Name what the app uses of this to the user as untested» «One that is accepted, or one unclear answer, fails the boot.»
+- NE-11 [ref:lab-file] The reserved names. «a service or alias named `kovo-neon` and a volume named `kovo-neon-packages`»
+- NE-12 [ref:test-accounts-more] Where the accounts are. «has its accounts in `neon.auth.accounts` in `.kovo/lab.json`»
+
 Images Kovo pins for Supabase (`SUPABASE_IMAGES` in `packages/cli/src/lab-supabase.mjs`; the versions the Supabase CLI pinned on
 2026-12-07): `supabase/postgres` 17.12.0.006 and 15.20.0.006, `supabase/gotrue` v2.199.0, `supabase/storage-api` v1.104.6, `postgrest/postgrest` v16.7,
 `kong` 2.8.1.

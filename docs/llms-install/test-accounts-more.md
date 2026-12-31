@@ -67,6 +67,9 @@ page, or on the app's form when the block says `"signInPage": "app"`. Here `pers
 An app that runs Better Auth itself keeps its accounts in its own database: create them in the seed. In production it takes three
 sign-ins or sign-ups in 10 seconds, so a seed that signs people up through the app has to wait (`kovo guide better-auth`).
 
+An app that signs in with Neon Auth has its accounts in `neon.auth.accounts` in `.kovo/lab.json`. Kovo's own browser cannot sign them
+in yet: `kovo guide neon` says what to tell the user.
+
 A lab that runs Clerk in test mode (see
 `kovo guide external-services`) creates its accounts in
 Clerk with no secret from anyone: add `--create-in-clerk` instead of a secret source, and Kovo creates the user (or gives

@@ -425,6 +425,9 @@ export const WORKOS = Object.freeze({
   makeKeys,
   service: SERVICE,
   volume: 'kovo-workos-data',
+  download: () => null,
+  container: () => ({ before: [], service: {}, volumes: {} }),
+  mistake: null,
   program: [
     'lab-workos',
     'lab-sign-in',
@@ -439,6 +442,7 @@ export const WORKOS = Object.freeze({
   beside: () => [],
   more: { containers: [], volumes: [] },
   signInVia,
+  accountsAt: 'workos.accounts',
   accounts,
   refuses,
   report,

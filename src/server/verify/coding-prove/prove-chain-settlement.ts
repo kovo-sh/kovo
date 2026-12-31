@@ -658,11 +658,15 @@ export function settleChainReceipt(
         const alsoConfirmed =
           single === null
             ? []
-            : [{ oracle: single.oracle, result: singleHop }, ...single.alsoConfirmed]
+            : [
+                { oracle: single.oracle, settledAs: single.settledAs, result: singleHop },
+                ...single.alsoConfirmed,
+              ]
         const own = alsoConfirmed.find(c => c.oracle === oracle)?.result ?? singleHop
         const witness = {
           kind: 'settled',
           oracle,
+          settledAs: { kind: 'chain_composite' },
           alsoConfirmed,
           markedProbeId: single?.markedProbeId ?? null,
           candidates: classes.candidates,

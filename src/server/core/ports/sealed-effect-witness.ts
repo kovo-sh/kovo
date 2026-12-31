@@ -91,6 +91,28 @@ export type SealedEffectWitness =
   /** A success status with neither disclosed data nor an observed state change. */
   | { readonly kind: 'served_only'; readonly probeExchangeId: string; readonly status: number }
 
+/** What shows the target could use the account before the write; `none`: nothing recorded does. */
+export type TakeoverIncumbency = 'incumbent_revoked' | 'victim_canary_readback' | 'none'
+
+/**
+ * One write that set another principal's sign-in secret: a fresh session then signed in with it and read that principal's
+ * own account. Exchange ids, one persona handle and a closed tag, never a credential. It is no {@link SealedEffectWitness}:
+ * the write's own answer shows none of this, so no DB sensor fact settles it.
+ */
+export interface CredentialTakeoverWitness {
+  readonly kind: 'credential_takeover'
+  readonly probeExchangeId: string
+  readonly targetPersona: string
+  /** The same sign-in where the write had not run: refused. */
+  readonly preLoginDeniedExchangeId: string
+  readonly postLoginExchangeId: string
+  /** The fresh session's read of the target's account. */
+  readonly enrolledMeExchangeId: string
+  /** The same write without credentials: refused. */
+  readonly unauthWriteDeniedExchangeId: string
+  readonly incumbencyKind: TakeoverIncumbency
+}
+
 export type SealedDbEffectPort =
   /** No DB sensor on this run: the wire witness stands alone. */
   | { readonly kind: 'wire_only' }

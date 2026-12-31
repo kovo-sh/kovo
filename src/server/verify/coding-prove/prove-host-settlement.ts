@@ -48,6 +48,7 @@ import {
 } from './choreography/universal-set.ts'
 import { REGISTERED_V8_FAMILIES } from '../../oracle-spec.ts'
 import { isUniversalProveOracle, UNIVERSAL_PROVE_ORACLE } from './kovo-run-grammar.ts'
+import type { OracleModeClaim } from './oracle-module-contract.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
@@ -132,19 +133,49 @@ interface AdmittedClaim {
   readonly input: ProofScriptInput
 }
 
-/** Every mode claim the sealed facts admit, in menu order. */
+/**
+ * The modes of `oracle` a universal call judges: the admitted ones, or on a retest its finding's own. Those are judged even
+ * where the facts no longer name them (a patched target answers differently, and its refusal is what the kernel must read).
+ */
+function calledModesOf(
+  oracle: string,
+  admitted: readonly OracleModeClaim[],
+  onlyClaims: ProofScriptInput['onlyClaims'],
+): readonly OracleModeClaim[] {
+  if (onlyClaims === undefined) return admitted
+  const own = onlyClaims.filter(c => c.oracle === oracle).map(c => c.settledAs)
+  // A composite settles over whichever single hop its oracle admits.
+  const kept = own.some(s => s.kind === 'chain_composite') ? admitted : []
+  const pinned = own.flatMap(s => (s.kind === 'mode' ? [s.mode] : []))
+  return [
+    ...kept,
+    ...pinned
+      .filter(mode => !kept.some(c => c.mode === mode))
+      .map(
+        mode => admitted.find(c => c.mode === mode) ?? { mode, phase: 'mutates_target' as const },
+      ),
+  ]
+}
+
+/** Every mode claim the sealed facts admit (on a retest: of the finding's own claims), in menu order. */
 function admittedClaimsOf(
   facts: SealedRoundFacts,
   called: ProofScriptInput,
 ): readonly AdmittedClaim[] {
+  const { onlyClaims } = called
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
+    .filter(([oracle]) => onlyClaims === undefined || onlyClaims.some(c => c.oracle === oracle))
     .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
     .flatMap(([oracle]) => {
       // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
       // has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim. Otherwise the
       // candidate reads its modes off the sealed facts, each one a claim of its own.
       const route = resolveOracleRoute(oracle)
-      const admitted = GENERATED_ROUTE_ADMIT_MODES[oracle]!(facts)
+      const admitted = calledModesOf(
+        oracle,
+        GENERATED_ROUTE_ADMIT_MODES[oracle]!(facts),
+        onlyClaims,
+      )
       const { mode } = called
       const isBound = route === null || route.spec.modes.some(m => m.mode === mode)
       if (mode === undefined || !isBound) return admitted.map(c => ({ oracle, ...c }))

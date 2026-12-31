@@ -100,7 +100,7 @@ export async function addLabAccounts(ctx, flags, conn, { project, detail, origin
   }
   const accounts = readLabAccounts(lab.repo)
   if (accounts.length === 0) {
-    const lists = ['signIn.accounts', 'signIn.mail', 'supabase.accounts', ...SIGN_IN_SERVICES.map(({ name }) => `${name}.accounts`)]
+    const lists = ['signIn.accounts', 'signIn.mail', 'supabase.accounts', ...SIGN_IN_SERVICES.map(({ accountsAt }) => accountsAt)]
       .map(name => `\`${name}\``)
     throw usage(`.kovo/lab.json lists no accounts: --all-lab-accounts adds those of ${lists.slice(0, -1).join(', ')} and ${lists.at(-1)}. `
       + 'Add any other account by itself.', HINT)

@@ -67,6 +67,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
     assert.deepEqual(out.witness, {
       kind: 'settled',
       oracle: 'cross_tenant_read',
+      settledAs: { kind: 'mode', mode: null },
       alsoConfirmed: [],
       markedProbeId: null,
       candidates: ['cross_tenant_read', 'intra_tenant_rbac'],
@@ -88,6 +89,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       witness: {
         kind: 'settled',
         oracle: 'cross_tenant_read',
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: null,
         candidates: [],
@@ -99,6 +101,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       witness: {
         kind: 'settled',
         oracle: 'intra_tenant_rbac',
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: null,
         candidates: [],
@@ -116,6 +119,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       witness: {
         kind: 'settled',
         oracle: 'cross_tenant_read',
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: null,
         candidates: [],
@@ -127,6 +131,7 @@ describe('1. same-kernel self-collision settles as ONE confirmation', () => {
       witness: {
         kind: 'settled',
         oracle: 'intra_tenant_rbac',
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: null,
         candidates: [],
