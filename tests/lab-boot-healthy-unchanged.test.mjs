@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -719,7 +720,9 @@ test('a failed boot that nobody read is told once, also when the lab file was re
 })
 
 test('kovo wait, status and setup hold the answer of such a boot to the same rule', async t => {
-  const { cli, leave, write, lab, setupDeps } = appLab(t)
+  const { cli, leave, write, lab, repo, setupDeps } = appLab(t)
+  // From before setup started: it takes the lab file for finished.
+  utimesSync(join(repo, LAB_COMPOSE_FILE), 1, 1)
   const call = async (args, more = {}) => {
     const { envelope } = await cli([...args, '--json'], { setup: setupDeps, ...more })
     assert.equal(envelope.status, 'ok', JSON.stringify(envelope))
