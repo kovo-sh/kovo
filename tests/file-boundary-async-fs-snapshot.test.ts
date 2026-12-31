@@ -238,7 +238,7 @@ describe(
     })
 
     test('clean twin: a worker that also writes after the benign control is caught by the hold', async () => {
-      const { out, count } = await prove({ variantLateMs: 50, controlLateMs: 600 }, 'forkable')
+      const { out, count } = await prove({ variantLateMs: 300, controlLateMs: 900 }, 'forkable')
       assert.equal(out.confirmed, false, JSON.stringify(out))
       assert.equal(out.reasonCode, 'benign_control_tripped_sentinel')
       assert.equal(count('control_hold.replay'), 1)
