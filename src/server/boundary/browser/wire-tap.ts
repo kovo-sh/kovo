@@ -63,6 +63,7 @@ import {
 } from './wire-tap-navigation.ts'
 import { deniedRequestOf, syntheticSchemeOf, type DeniedRequest, type DenyReason } from './wire-tap-nav-ledger.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import { wireFrameOperationOf, type WireFrameOperation } from './wire-frame-operation.ts'
 
 export { affordanceFingerprint } from './wire-tap-navigation.ts'
 
@@ -119,7 +120,7 @@ export interface WireTapRecord {
 }
 
 /** Operation-bearing wire frame with request body + non-credential headers + bounded response body (redacted). */
-export interface WireTapCapturedFrame {
+export interface WireTapCapturedFrame extends WireFrameOperation {
   readonly method: string
   readonly url: string
   readonly origin: string
@@ -353,11 +354,8 @@ async function mirrorJarCookies(
   }
 }
 
-function boundedRedacted(
-  raw: string, secrets: readonly NamedSecret[], limit: number, budget: { chars: number },
-): { text: string; truncated: boolean } {
+function clippedText(redacted: string, limit: number, budget: { chars: number }): { text: string; truncated: boolean } {
   const room = Math.max(0, Math.min(limit, frameCharsPerVisit - budget.chars))
-  const redacted = redact(raw, secrets)
   const text = redacted.substring(0, room)
   budget.chars += text.length
   return { text, truncated: text.length < redacted.length }
@@ -371,18 +369,21 @@ function buildCapturedFrame(
   const budget = site.frameBudget ?? { chars: 0 }
   const requestHeaders = new Map<string, string>()
   for (const [k, v] of Object.entries(forwardedHeaders)) requestHeaders.set(k.toLowerCase(), redact(v, site.secrets))
-  const reqBody = req.body ? boundedRedacted(req.body, site.secrets, frameRequestBodyChars, budget) : null
+  const url = redact(req.url.href, site.secrets)
+  const wholeBody = req.body ? redact(req.body, site.secrets) : null
+  const reqBody = wholeBody === null ? null : clippedText(wholeBody, frameRequestBodyChars, budget)
   const capturable = Boolean(exchange.body)
     && (capturableResponseMediaRe.test(exchange.mediaType) || /^\s*[{[]/.test(exchange.body.substring(0, 64)))
-  const respBody = capturable ? boundedRedacted(exchange.body, site.secrets, frameResponseBodyChars, budget) : null
+  const respBody = capturable ? clippedText(redact(exchange.body, site.secrets), frameResponseBodyChars, budget) : null
   const responseHeaders = new Map<string, string>()
   for (const [k, v] of Object.entries(exchange.respHeaders)) {
     const name = k.toLowerCase()
     responseHeaders.set(name, SENSITIVE_HTTP_HEADER_RE.test(name) ? '[redacted]' : redact(v, site.secrets))
   }
   return {
+    ...wireFrameOperationOf({ origin: req.url.origin, method: req.method, url, headers: requestHeaders, body: wholeBody }),
     method: req.method,
-    url: redact(req.url.href, site.secrets),
+    url,
     origin: req.url.origin,
     resourceType: req.resourceType,
     persona: persona ?? null,

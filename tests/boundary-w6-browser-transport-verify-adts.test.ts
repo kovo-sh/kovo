@@ -14,12 +14,20 @@ import {
   type ScratchScrubbedHeaders,
   type WireRequestTemplate,
 } from '../src/server/boundary/browser/har-scratch-sink.ts'
+import { wireFrameOperationOf } from '../src/server/boundary/browser/wire-frame-operation.ts'
 import type { WireTapCapturedFrame } from '../src/server/boundary/browser/wire-tap.ts'
 
 const NEEDLE = 'kovo-w6-needle-4b1d'
 const scrub = (text: string): string => text.split(NEEDLE).join('[redacted:persona]')
 
 const frame: WireTapCapturedFrame = {
+  ...wireFrameOperationOf({
+    origin: 'https://app.example',
+    method: 'POST',
+    url: 'https://app.example/api/items',
+    headers: new Map([['content-type', 'application/json']]),
+    body: '{"name":"widget"}',
+  }),
   method: 'POST',
   url: 'https://app.example/api/items',
   origin: 'https://app.example',

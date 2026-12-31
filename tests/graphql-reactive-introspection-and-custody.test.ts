@@ -81,6 +81,8 @@ async function run(
   t: TestContext,
   introspection: Introspection,
   personas: Readonly<Record<string, SeamScanPersonaWire>> = COOKIE_PERSONAS,
+  /** What `/custom` answers a request the host cannot read as GraphQL. */
+  custom: unknown = {},
 ) {
   /** The headers of every introspection query, and of every other request, as the app received them. */
   const introspected: IncomingHttpHeaders[] = []
@@ -106,6 +108,7 @@ async function run(
     // A bare read of the path is refused as the schema is: what a question about its credentials would be answered.
     if (req.method === 'GET' && search === '') return reply(introspection(req.headers))
     if (pathname === '/page') return reply({ body: '<p>app</p>' })
+    if (pathname === '/custom') return reply({ body: custom })
     if (pathname === '/rest') return reply({ body: { ok: true, data: { viewer: 1 } } })
     if (text.includes('emptyProjectTrash')) {
       if (req.headers.cookie !== `sid=${ALICE}`)
@@ -285,6 +288,28 @@ describe('a path that answered as GraphQL is asked for its schema', () => {
   })
 })
 
+describe('an answer only a GraphQL server writes opens a path whose request the host cannot read', () => {
+  const viewer = { viewer: { id: '1' } }
+  const cases: readonly (readonly [string, unknown, number])[] = [
+    ['TP: a `__typename`', { data: { viewer: { __typename: 'User', id: '1' } } }, 1],
+    ['TP: an error with its path', { data: null, errors: [{ message: 'no', path: ['a'] }] }, 1],
+    ['TP: response extensions', { data: viewer, extensions: { cost: 1 } }, 1],
+    ['TP: a batch', [{ data: { users: [{ __typename: 'User' }] } }, { data: viewer }], 1],
+    ['clean twin: a REST `data` envelope', { data: viewer }, 0],
+    ['clean twin: a REST `errors` envelope', { errors: [{ message: 'no', field: 'a' }] }, 0],
+    ['clean twin: other members beside it', { ok: true, data: { __typename: 'User' } }, 0],
+    ['clean twin: a REST list', [{ id: '1' }], 0],
+    ['clean twin: an empty list', [], 0],
+  ]
+  for (const [name, custom, sends] of cases)
+    it(name, async t => {
+      const r = await run(t, () => ({ body: SCHEMA }), COOKIE_PERSONAS, custom)
+      await r.explore(`await kovo.user('alice').fetch('/custom?doc=8812')\n`)
+      assert.deepEqual([r.introspected.length, r.others.length], [sends, 1])
+      assert.deepEqual(r.outcomes(), sends === 0 ? [] : ['folded=1'])
+    })
+})
+
 it('TP: the production engine asks, and its last coverage holds the operation', async t => {
   const r = await run(t, () => ({ body: SCHEMA }))
   const turns = [
@@ -322,15 +347,15 @@ it('TP: the production engine asks, and its last coverage holds the operation', 
 
 describe('CE-1 / CE-4: an answer without a whole schema adds nothing and is final', () => {
   const cases: readonly (readonly [string, Answer, string, number])[] = [
-    ['a 400', { status: 400, body: gqlError('UNAUTHENTICATED') }, 'disabled', 1],
+    ['a 400', { status: 400, body: gqlError('UNAUTHENTICATED') }, 'disabled', 2],
     ['a 429', { status: 429, body: {} }, 'disabled', 1],
     ['a 503', { status: 503, body: {} }, 'disabled', 1],
-    ['a typed validation error', { body: gqlError('GRAPHQL_VALIDATION_FAILED') }, 'disabled', 1],
+    ['a typed validation error', { body: gqlError('GRAPHQL_VALIDATION_FAILED') }, 'disabled', 2],
     [
       'a refusal in words only',
       { body: gqlError('INTERNAL_SERVER_ERROR', 'UNAUTHENTICATED: FORBIDDEN') },
       'disabled',
-      1,
+      2,
     ],
     ['a null schema', { body: { data: { __schema: null } } }, 'disabled', 1],
     ['HTML', { body: '<p>sign in</p>' }, 'unparsable', 1],
@@ -358,6 +383,8 @@ describe('CE-3: a refusal is followed by one send as the persona, on a session o
   for (const [name, refusal] of [
     ['HTTP 401', { status: 401, body: {} }],
     ['a typed UNAUTHENTICATED envelope', { body: gqlError('UNAUTHENTICATED') }],
+    ['an HTTP 200 whose errors carry no code', { body: { errors: [{ message: 'refused' }] } }],
+    ['an HTTP 400 GraphQL error', { status: 400, body: gqlError('BAD_REQUEST') }],
   ] as const)
     it(`${name}: the persona's cookies are sent, and a rotated one is not kept`, async t => {
       const r = await run(t, headers => ({
@@ -458,8 +485,20 @@ describe('CE-3: a refusal is followed by one send as the persona, on a session o
     assert.equal(r.introspected[1]!.authorization, 'Bearer tok-alice-51c9')
   })
 
-  it('a path only a signed-out request showed has no persona to fall back to', async t => {
-    const r = await run(t, signedInOnly({ status: 401, body: {} }))
+  it('whoever showed the path, the highest-ranked signed-in persona asks again', async t => {
+    for (const who of ['anonymous', 'bob']) {
+      const r = await run(t, signedInOnly({ status: 401, body: {} }))
+      await r.explore(r.ask('/graphql', '{ viewer { id } }', `kovo.user('${who}')`))
+      assert.deepEqual(r.outcomes(), ['folded=1'], who)
+      assert.deepEqual(
+        r.introspected.map(h => h.cookie),
+        [undefined, `sid=${ALICE}`],
+      )
+    }
+  })
+
+  it('a run that signs nobody in has no persona to fall back to', async t => {
+    const r = await run(t, signedInOnly({ status: 401, body: {} }), {})
     await r.explore(r.ask('/graphql', '{ viewer { id } }', "kovo.user('anonymous')"))
     assert.deepEqual([r.outcomes(), r.introspected.length], [['auth_refused=1'], 1])
   })

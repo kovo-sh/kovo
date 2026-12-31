@@ -60,8 +60,10 @@ export interface FormAction extends OperationSpelling {
  * them; a batch is read as one, over all its slots.
  */
 export type GraphqlResponseEnvelopeFact =
-  /** No GraphQL request, or an answer that is no GraphQL response (spec §7.1). */
+  /** Nothing in the answer, or in the request beside it, says a GraphQL server wrote it (spec §7.1). */
   | { readonly kind: 'none' }
+  /** A `2xx` execution result whose request was not read slot by slot: the path serves GraphQL, which fields is unknown. */
+  | { readonly kind: 'graphql_result_only' }
   | {
       readonly kind: 'graphql_envelope'
       readonly hasData: boolean
@@ -306,8 +308,52 @@ const membersOf = (data: unknown): string[] =>
 const errorsOf = ({ errors }: Readonly<Record<string, unknown>>): readonly unknown[] =>
   Array.isArray(errors) ? errors : []
 
-/** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
+const isTypenamed = (v: unknown): boolean => isRecord(v) && typeof v[TYPENAME] === 'string'
+
+/**
+ * Whether an execution result carries what only a GraphQL server writes (spec §7.1, §4.4): the `extensions` map, an error
+ * with a `message` and its `locations` / `path` / `extensions`, or a `__typename`. A bare `{ data }` or `{ errors }` is a
+ * common REST envelope too, and asking its path for a schema would `POST` to a REST operation.
+ */
+function bearsGraphqlMark(result: Readonly<Record<string, unknown>>): boolean {
+  if (isRecord(result.extensions)) return true
+  const { data } = result
+  if (isTypenamed(data)) return true
+  if (isRecord(data) && Object.values(data).some(v => [v].flat().some(isTypenamed))) return true
+  return errorsOf(result).some(
+    e =>
+      isRecord(e) &&
+      typeof e.message === 'string' &&
+      (Array.isArray(e.locations) || Array.isArray(e.path) || isRecord(e.extensions)),
+  )
+}
+
+/** The answer of a hop whose request named no GraphQL slot the answer could be held against. */
+function resultOnlyOf(
+  { status, responseBody }: AnsweredHop,
+  protocolOp: string,
+): GraphqlResponseEnvelopeFact {
+  const none = { kind: 'none' } as const
+  if (status < 200 || status >= 300) return none
+  const answer = creditReading(parseWireJsonText(responseBody))
+  if (answer === null) return none
+  const results: readonly unknown[] = Array.isArray(answer.value) ? answer.value : [answer.value]
+  if (results.length === 0 || !results.every(isGraphqlResult)) return none
+  const askedAsGraphql = readGraphqlOpId(protocolOp).kind !== 'not_graphql'
+  return askedAsGraphql || results.some(bearsGraphqlMark) ? { kind: 'graphql_result_only' } : none
+}
+
 function graphqlEnvelopeOf(
+  h: AnsweredHop,
+  url: URL,
+  protocolOp: string,
+): GraphqlResponseEnvelopeFact {
+  const envelope = slotEnvelopeOf(h, url, protocolOp)
+  return envelope.kind === 'none' ? resultOnlyOf(h, protocolOp) : envelope
+}
+
+/** `protocolOp`: the hop's host-free opId, so every root field name read here is host-free too. */
+function slotEnvelopeOf(
   { req, responseBody }: AnsweredHop,
   url: URL,
   protocolOp: string,
