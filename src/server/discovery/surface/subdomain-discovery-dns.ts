@@ -1,6 +1,6 @@
 import { NODATA, NOTFOUND } from 'node:dns'
 import { resolveCname } from 'node:dns/promises'
-import { normalizeHostname } from './subdomain-discovery-hosts.ts'
+import { classifyThirdPartyCname, normalizeHostname } from './subdomain-discovery-hosts.ts'
 import type { DnsLookupFailure, DnsLookupResult } from './subdomain-discovery-types.ts'
 
 const MAX_CNAME_CHAIN_DEPTH = 5
@@ -88,7 +88,10 @@ export function mergeDnsLookups(
   return { cnames: cname.kind === 'failed' ? cname : cname.records, addresses }
 }
 
-/** Follows the CNAME chain; `failed` only when the first hop fails (a later failure keeps the hops found). */
+/**
+ * Follows the CNAME chain. A failed lookup at any hop makes ownership unknown (`failed`): the unseen rest may
+ * leave the apex. The one exception is a chain whose earlier hops already reached a third party.
+ */
 export async function resolveCnameChain(
   hostname: string,
   timeoutMs: number,
@@ -101,8 +104,8 @@ export async function resolveCnameChain(
     if (signal?.aborted) break
     const hops = await lookupDnsRecords(resolveCname(current), timeoutMs)
     if (hops.kind === 'failed') {
-      if (chain.length === 0) return hops
-      break
+      if (classifyThirdPartyCname(chain, hostname).thirdParty) break
+      return chain.length === 0 ? hops : { kind: 'failed', reason: `${current}: ${hops.reason}` }
     }
     const next = hops.records.map(normalizeHostname).find(h => h && !visited.has(h))
     if (!next) break

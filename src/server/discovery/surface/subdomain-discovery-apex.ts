@@ -180,7 +180,8 @@ function resolveHostCached(state: ApexDiscoveryState, hostname: string): Promise
       }
       state.resolvedDns.set(hostname, normalized)
       return normalized
-    } catch {
+    } catch (err) {
+      state.apexErrors.push(`${hostname}: ${err instanceof Error ? err.message : String(err)}`)
       const empty: DnsLookupResult = { cnames: [], addresses: [] }
       state.resolvedDns.set(hostname, empty)
       return empty

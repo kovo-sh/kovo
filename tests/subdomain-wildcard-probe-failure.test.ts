@@ -117,5 +117,8 @@ test('system resolver: NXDOMAIN is a definite no-wildcard answer and still widen
 
 test('system resolver: one failing record type does not hide the records another type returned', async () => {
   const answer = await defaultSubdomainDnsResolver('aaaa-down.clean-zone.example', undefined, 1_000)
-  assert.deepEqual(answer, { cnames: [], addresses: ['203.0.113.9'] })
+  assert.ok(!Array.isArray(answer.cnames), 'the failed CNAME lookup is not an empty answer')
+  const { reason } = answer.cnames
+  assert.match(reason, /ESERVFAIL/)
+  assert.deepEqual(answer, { cnames: { kind: 'failed', reason }, addresses: ['203.0.113.9'] })
 })
