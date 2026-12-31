@@ -40,6 +40,8 @@ git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$
 git diff -w <range> -- <each quoted entry of the shard's `pathspec`> > "$SCRATCH/delta-shard-<id>.diff"
 ```
 
+**Wave limit:** never submit the whole wave at once. First run `node scripts/pool-scheduler.mjs status`, then keep about 8 readers waiting or running (fewer when the pool is full) and start the next when one ends. Waiting jobs also cost: 47 readers sent to a full pool opened over 40 connections a second, and none had started after 14 minutes. Review the number once waiting jobs share one check of the workers.
+
 Dispatch per the Pool column below ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)); each Lens A job sets `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` because remote workers cannot see untracked scratch files.
 
 | Lens                 | Pool                         | Scope                                                                                                                              |
