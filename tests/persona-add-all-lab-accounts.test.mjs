@@ -80,7 +80,10 @@ async function labOf(t, lab, refuse = new Map()) {
   })
   const add = async (flags = [], json = true, one = null) => {
     const at = ['--url', url, '--token', 'a'.repeat(64), '--dir', home, ...(json ? ['--json'] : [])]
-    const which = one === null ? ['--all-lab-accounts'] : ['--kind', 'login', '--email', one.email, '--secret-stdin']
+    const which =
+      one === null
+        ? ['--all-lab-accounts']
+        : ['--kind', 'login', '--email', one.email, '--secret-stdin']
     const argv = ['persona', 'add', ...which, ...flags, ...at]
     let out = ''
     const code = await runCli(argv, {
@@ -325,7 +328,10 @@ test('the accounts of a second sign-in service are added, for the own form of th
       assert.equal(lab.registered.at(-1).loginConfig.signInVia, undefined)
 
       lab.write({})
-      assert.match((await lab.add()).out, /`supabase\.accounts`, `firebase\.accounts` and `mimic\.accounts`\./)
+      assert.match(
+        (await lab.add()).out,
+        /`supabase\.accounts`, `firebase\.accounts` and `mimic\.accounts`\./,
+      )
       lab.write({ mimic: { accounts: 'x' } })
       const before = lab.registered.length
       assert.match((await lab.add()).out, /mimic\.accounts must be a list/)

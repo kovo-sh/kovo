@@ -573,8 +573,8 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   assert.deepEqual([slip.kind, slip.stage, slip.fixBy], ['failed', 'start', 'compose_file'])
   const said =
     "The lab's Firestore did not start, because the app's security rules have a mistake: firestore.rules, line 2, column 62: " +
-      "Missing 'if'. Google refuses such a file too. If the file is a copy of what production has, save that text again; else " +
-      'fix it, then retry. What runs of the lab '
+    "Missing 'if'. Google refuses such a file too. If the file is a copy of what production has, save that text again; else " +
+    'fix it, then retry. What runs of the lab '
   assert.ok(slip.hint.startsWith(said), slip.hint)
   state.log = 'kovo-firestore-1  | something else\n'
   assert.equal((await boot()).fixBy, 'kovo')
@@ -593,27 +593,16 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   const gone = failing(emulator, 'exited')
   const starting = failing(emulator, 'running', 'starting')
   const signIn = 'kovo-firebase'
-  const [ofServer, ofEmulator] = ["Kovo's Firestore", "Google's Firestore emulator, which Kovo runs"].map(kovoFault)
-  const itsMistake = "The lab's Firestore did not start, because the app's security rules have a mistake: "
+  const [ofServer, ofEmulator] = [
+    "Kovo's Firestore",
+    "Google's Firestore emulator, which Kovo runs",
+  ].map(kovoFault)
+  const itsMistake =
+    "The lab's Firestore did not start, because the app's security rules have a mistake: "
   for (const [rows, log, name, says] of [
-    [
-      [failing(server, 'exited'), gone],
-      crash,
-      emulator,
-      ofEmulator,
-    ],
-    [
-      [failing(server, 'running', 'starting'), gone],
-      crash,
-      emulator,
-      ofEmulator,
-    ],
-    [
-      [failing(server, 'running', 'starting'), starting],
-      crash,
-      emulator,
-      ofEmulator,
-    ],
+    [[failing(server, 'exited'), gone], crash, emulator, ofEmulator],
+    [[failing(server, 'running', 'starting'), gone], crash, emulator, ofEmulator],
+    [[failing(server, 'running', 'starting'), starting], crash, emulator, ofEmulator],
     [[failing(server, 'exited'), starting], mistake, server, itsMistake],
     [[failing(server, 'exited'), gone], mistake, server, itsMistake],
     [[failing(server, 'exited'), starting], {}, server, ofServer],

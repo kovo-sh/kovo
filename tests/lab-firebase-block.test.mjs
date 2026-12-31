@@ -408,7 +408,8 @@ test('no lab file may take a name of its services and volumes', t => {
   assert.deepEqual(
     says({ services: {}, volumes }),
     Object.entries(volumes).map(
-      ([name, what]) => `uses the volume name ${name}, which Kovo gives ${what}. Rename the volume.`,
+      ([name, what]) =>
+        `uses the volume name ${name}, which Kovo gives ${what}. Rename the volume.`,
     ),
   )
 
