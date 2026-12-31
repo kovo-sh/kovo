@@ -7,7 +7,7 @@
 import { CALLS, checkNames, readAddress, readAsked } from './calls.mjs'
 import { readMessageBody } from '../lab-sign-in/read-message.mjs'
 import { messageBytes, readMessage } from './protobuf.mjs'
-import { badRequest, notInLab } from './refusals.mjs'
+import { badRequest, notInLab, REQUEST_BYTES, tooLarge } from './refusals.mjs'
 import { writeInParts } from './write-in-parts.mjs'
 
 /** @typedef {import('./refusals.mjs').Refusal} Refusal */
@@ -34,37 +34,47 @@ export const isGrpc = ({ httpVersionMajor, method, headers }) =>
 /** Before each message: a byte that says whether it is compressed, and the length in 4 bytes. */
 const HEAD_BYTES = 5
 /**
- * Cuts the messages out of what comes, wherever that is cut on its way.
+ * Cuts the messages out of what comes, wherever that is cut on its way. Only one that lies in several pieces is copied.
  * @param {AsyncIterable<Buffer> | Iterable<Buffer>} pieces @returns {AsyncGenerator<Buffer>}
  */
 export async function* messagesOf(pieces) {
-  /** @type {Buffer[]} */
+  /** What has come of the next message. @type {Buffer[]} */
   let parts = []
   let length = 0
   let wanted = HEAD_BYTES
   for await (const piece of pieces) {
     parts.push(piece)
     length += piece.length
-    while (length >= wanted) {
-      const all = Buffer.concat(parts)
-      if (all[0] !== 0) throw notInLab('A compressed message')
-      const end = HEAD_BYTES + all.readUInt32BE(1)
-      const isWhole = length >= end
-      if (isWhole) yield all.subarray(HEAD_BYTES, end)
-      parts = [isWhole ? all.subarray(end) : all]
-      length = parts[0].length
-      wanted = isWhole ? HEAD_BYTES : end
+    if (length < wanted) continue
+    let rest = parts.length === 1 ? piece : Buffer.concat(parts)
+    wanted = HEAD_BYTES
+    while (rest.length >= wanted) {
+      if (rest[0] !== 0) throw notInLab('A compressed message')
+      const bytes = rest.readUInt32BE(1)
+      if (bytes > REQUEST_BYTES) throw tooLarge()
+      const end = HEAD_BYTES + bytes
+      if (rest.length < end) wanted = end
+      else {
+        yield rest.subarray(HEAD_BYTES, end)
+        rest = rest.subarray(end)
+      }
     }
+    parts = [rest]
+    length = rest.length
   }
   if (length > 0) throw badRequest()
 }
 /** The one message in a body. @param {Buffer} body */
 async function messageIn(body) {
-  const messages = []
-  for await (const message of messagesOf([body])) messages.push(message)
-  if (messages.length !== 1) throw badRequest()
-  return messages[0]
+  let found = null
+  for await (const message of messagesOf([body])) {
+    if (found !== null) throw badRequest()
+    found = message
+  }
+  if (found === null) throw badRequest()
+  return found
 }
+const CALL_END = { most: HEAD_BYTES + REQUEST_BYTES, onMore: tooLarge }
 /** @param {Buffer} message */
 export function framed(message) {
   const head = Buffer.alloc(5)
@@ -113,7 +123,7 @@ export function grpcRequest(req, { project, reader }) {
     streams,
     inAddress: false,
     async asked() {
-      const { method, target, text } = plainCall(name, await messageIn(await readMessageBody(req)))
+      const { method, target, text } = plainCall(name, await messageIn(await readMessageBody(req, CALL_END)))
       const address = readAddress(method, target)
       // A name of another form, such as a collection where a document belongs, would be another call.
       if (address?.name !== name) throw badRequest()

@@ -4,9 +4,12 @@
  * real emulator and all 239 questions: `tests/lab-firestore-docker.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:https'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { startFakeEmulator } from './helpers/fake-firestore-emulator.ts'
 import { FIRESTORE, PROJECT, startFirestoreLab } from './helpers/firestore-lab.ts'
 import { framed } from './helpers/firestore-questions/grpc.ts'
@@ -17,6 +20,7 @@ import {
   messageDifferences,
   PLAIN_QUESTIONS,
 } from './helpers/firestore-slice.ts'
+import { startForTest } from './helpers/spawn-async.ts'
 
 const { TOKEN_ADDRESSES }: any = await import(
   '../packages/cli/assets/lab-firebase/administrator.mjs' as string
@@ -26,6 +30,14 @@ const { CALLS }: any = await import('../packages/cli/assets/lab-firestore/calls.
 const { messageBytes, readMessage }: any = await import(
   '../packages/cli/assets/lab-firestore/protobuf.mjs' as string
 )
+
+const { messagesOf }: any = await import(
+  '../packages/cli/assets/lab-firestore/grpc.mjs' as string
+)
+const { REQUEST_BYTES }: any = await import(
+  '../packages/cli/assets/lab-firestore/refusals.mjs' as string
+)
+const { writeTlsFiles }: any = await import('./helpers/lab-firebase-rig.mjs' as string)
 
 const RULES = readFileSync(new URL('./fixtures/firestore-questions.rules', import.meta.url), 'utf8')
 const DATABASE = `projects/${PROJECT}/databases/(default)`
@@ -424,6 +436,132 @@ test('who is refused by the headers hears it before the message has come, and a 
   assert.deepEqual(emulator.received(), [])
 })
 
+test('no single request without a token holds up the calls beside it, and one without an end is cut off', async t => {
+  const { place, ask, started, log, emulator } = await startLab(t)
+  const session = place.connect()
+  t.after(() => session.destroy())
+  // Small calls that go on all the time.
+  let isOver = false
+  let slowest = 0
+  let answered = 0
+  const beside = (async () => {
+    while (!isOver) {
+      const from = performance.now()
+      assert.equal((await ask(`${DOCUMENTS}/kc_open/none`)).status, 404)
+      slowest = Math.max(slowest, performance.now() - from)
+      answered++
+    }
+  })()
+  const timed = async <T>(what: string, run: () => Promise<T>) => {
+    const from = performance.now()
+    const said = await run()
+    t.diagnostic(`${what}: ${Math.round(performance.now() - from)} ms`)
+    return said
+  }
+  /** `next`: what is sent each time the server has room, until the answer is whole; a `Buffer` is sent once. */
+  const send = (path: string, next: Buffer | (() => Buffer)) =>
+    new Promise<{ status: number; words: string; text: string; sent: number }>(done => {
+      const stream = session.request({
+        ...{ ':method': 'POST', ':path': path, te: 'trailers' },
+        ...(path.endsWith('/Commit') ? { 'content-type': 'application/grpc' } : {}),
+      })
+      const said = { status: 0, words: '', text: '', sent: 0 }
+      stream.on('response', headers => (said.status = headers[':status'] ?? 0))
+      stream.on('trailers', headers => {
+        said.status = Number(headers['grpc-status'])
+        said.words = decodeURIComponent(String(headers['grpc-message']))
+      })
+      stream.on('data', piece => (said.text += String(piece))).on('error', () => {})
+      stream.on('close', () => done(said))
+      if (typeof next !== 'function') return void stream.end(next)
+      const go = () => {
+        while (!stream.destroyed && !stream.closed) {
+          const piece = next()
+          said.sent += piece.length
+          if (!stream.write(piece)) return void stream.once('drain', go)
+        }
+      }
+      go()
+    })
+  const GRPC = '/google.firestore.v1.Firestore/Commit'
+  const CHANNEL = '/google.firestore.v1.Firestore/Listen/channel?VER=8'
+
+  const zeros = await timed('700 KB of empty messages', () => send(GRPC, Buffer.alloc(700_000)))
+  assert.deepEqual([zeros.status, zeros.words], [3, 'Request contains an invalid argument.'])
+  const many = Array.from({ length: 40_000 }, (_, i) => `&req${i}___data__=%7B%7D`).join('')
+  const form = (count: number) => Buffer.from(`count=${count}&ofs=0${many}`)
+  assert.equal((await timed('40,000 messages', () => send(CHANNEL, form(40_000)))).status, 200)
+  assert.equal((await send(CHANNEL, form(40_001))).status, 400, 'one is missing')
+  assert.equal((await timed('a count', () => send(CHANNEL, form(999_999_999_999)))).status, 400)
+
+  const words = 'Request payload size exceeds the limit: 18874368 bytes.'
+  const spaces = Buffer.alloc(2 ** 16, ' ')
+  const half = Buffer.from([0, 255, 255, 255, 255])
+  for (const [path, first, status] of [
+    [`${DOCUMENTS}:commit`, spaces, 400],
+    [CHANNEL, spaces, 400],
+    [GRPC, half, 3],
+  ] as const) {
+    let isFirst = true
+    const next = () => {
+      const piece = isFirst ? first : spaces
+      isFirst = false
+      return piece
+    }
+    const said = await timed(`without an end: ${path}`, () => send(path, next))
+    assert.equal(said.status, status, path)
+    assert.ok((said.words + said.text).includes(words), said.text)
+    assert.ok(said.sent < 2 * REQUEST_BYTES, `${path}: ${said.sent}`)
+  }
+  // The same over HTTP/1.1, where the connection ends with it.
+  await new Promise<void>((done, fail) => {
+    const to = { host: '127.0.0.1', port: started.port, servername: FIRESTORE, agent: false }
+    const more = { method: 'POST', path: `${DOCUMENTS}:commit`, headers: { host: FIRESTORE } }
+    let status = 0
+    const req = request({ ...to, ...more, rejectUnauthorized: false }, res => {
+      status = res.statusCode ?? 0
+      res.resume().on('error', () => {})
+    })
+    const go = () => {
+      while (!req.destroyed) if (!req.write(spaces)) return void req.once('drain', go)
+    }
+    req.on('error', () => {})
+    req.on('close', () => (status === 400 ? done() : fail(new Error(`status ${status}`))))
+    go()
+  })
+  const limit = await send(`${DOCUMENTS}:commit`, Buffer.alloc(REQUEST_BYTES, ' '))
+  assert.ok(!limit.text.includes(words), 'as large as Google takes')
+  isOver = true
+  await beside
+  t.diagnostic(`${answered} small calls beside them, the slowest took ${Math.round(slowest)} ms`)
+  assert.ok(!log.some(line => line.includes('failed')), log.join('\n'))
+  assert.ok(emulator.received().every(({ method }) => method === 'GET'))
+})
+
+test('a gRPC message is copied only when it lies in more than one piece', async () => {
+  const all = Buffer.concat(['one', '', 'three'].map(text => framed(Buffer.from(text))))
+  const read = async (pieces: Buffer[]) => {
+    const got: Buffer[] = []
+    for await (const message of messagesOf(pieces)) got.push(message)
+    return got
+  }
+  // `Buffer.from` of a text may share its memory with others, so the place in it counts too.
+  const whole = await read([all])
+  const places = whole.map(one => [one.buffer === all.buffer, one.byteOffset - all.byteOffset])
+  assert.deepEqual(places, [
+    [true, 5],
+    [true, 13],
+    [true, 18],
+  ])
+  for (let cut = 0; cut <= all.length; cut++) {
+    const got = await read([all.subarray(0, cut), all.subarray(cut)])
+    assert.deepEqual(got.map(String), ['one', '', 'three'], `cut at ${cut}`)
+  }
+  assert.deepEqual((await read([...all].map(byte => Buffer.of(byte)))).map(String), [
+    ...['one', '', 'three'],
+  ])
+})
+
 test('two answers of 24 MB wait for a reader that stops, and small calls on its connection go on', async t => {
   const { emulator, place, administrator } = await startLab(t)
   const session = place.connect()
@@ -632,3 +770,66 @@ test('the port stays shut until the rules are in force, and the server says when
   while (lab.lost() === 0) await new Promise(done => setImmediate(done))
   assert.equal(wrong.lost(), 0)
 })
+
+test(
+  'the program starts its server again after a crash, with the rules first, and ends with the emulator and with a stop',
+  { skip: process.platform !== 'linux' && 'it finds the server by /proc' },
+  async t => {
+    const emulator = await startFakeEmulator(t)
+    const { rig } = await startFirestoreLab(t, { emulator: emulator.address, rules: RULES })
+    const dir = mkdtempSync(join(tmpdir(), 'kovo-lab-firestore-program-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const [rulesFile, settings] = [join(dir, 'app.rules'), join(dir, 'settings.json')]
+    writeFileSync(rulesFile, RULES)
+    const listen = { host: '127.0.0.1', port: 0, ...writeTlsFiles(dir) }
+    const more = { rulesFile, rulesName: 'firestore.rules', emulator: emulator.address, listen }
+    writeFileSync(settings, JSON.stringify({ project: PROJECT, keysDir: rig.dir, ...more }))
+    const program = fileURLToPath(
+      new URL('../packages/cli/assets/lab-firestore/server.mjs', import.meta.url),
+    )
+    const start = () => {
+      const { child, output } = startForTest(t, process.execPath, [program, settings], {
+        ...{ cwd: dir, env: process.env },
+      })
+      const ended = new Promise(done => child.once('close', (...how) => done(how)))
+      const ports = () => [...output().matchAll(/ready on 127\.0\.0\.1:(\d+)/g)].map(([, p]) => p)
+      return {
+        ...{ child, output, ended },
+        /** The port of the server that is the `n`th to be ready. */
+        async ready(n: number) {
+          while (ports().length < n) await new Promise(done => setTimeout(done, 10))
+          return Number(ports()[n - 1])
+        },
+        server: () =>
+          Number(readFileSync(`/proc/${child.pid}/task/${child.pid}/children`, 'utf8').trim()),
+      }
+    }
+    const rulesPut = () => emulator.all.filter(({ method }) => method === 'PUT').length
+    const first = start()
+    const before = await first.ready(1).then(rulesPut)
+    for (const n of [2, 3]) {
+      process.kill(first.server(), 'SIGKILL')
+      const port = await first.ready(n)
+      assert.equal(rulesPut(), before + n - 1, 'its rules are in force before it listens')
+      const { status } = await new Promise<any>((done, fail) => {
+        const to = { host: '127.0.0.1', port, servername: FIRESTORE, rejectUnauthorized: false }
+        const path = `${DOCUMENTS}/kc_open/none`
+        const req = request({ ...to, path, agent: false, headers: { host: FIRESTORE } }, res =>
+          done({ status: res.resume().statusCode }),
+        )
+        req.on('error', fail).end()
+      })
+      assert.equal(status, 404)
+    }
+    assert.equal(first.output().match(/the server crashed \(SIGKILL\), so it starts again/g)?.length, 2)
+    first.child.kill('SIGTERM')
+    assert.deepEqual(await first.ended, [0, null], 'a stop is no crash')
+
+    const second = start()
+    await second.ready(1)
+    emulator.stop()
+    assert.deepEqual(await second.ended, [1, null])
+    assert.match(second.output(), /Google's emulator ended/)
+    assert.doesNotMatch(second.output(), /starts again/)
+  },
+)
