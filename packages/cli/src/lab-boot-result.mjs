@@ -9,7 +9,8 @@ import { updateCommand, updateKovo } from './install-behind.mjs'
  *   the lab compose file, or list the blocked build hosts in `.kovo/lab.json`, and retry), Kovo's own stack (editing the
  *   compose file cannot help), the sandbox's memory (a lighter build, else a bigger sandbox), or a plain retry (network)
  * @typedef {{ name: string, healthy: boolean }} LabService
- * @typedef {{ name: string, healthy: boolean, logTail: string[] }} FailedLabService
+ * @typedef {{ name: string, healthy: boolean, logTail: string[], check?: import('./lab-health-check.mjs').HealthAnswer }} FailedLabService
+ *   `check`: what the service's own health check said last; absent when it has none that failed
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
  * @typedef {import('./lab-repo-config.mjs').ExternalService} ExternalService
  * @typedef {import('./lab-repo-config.mjs').LabWarning} LabWarning

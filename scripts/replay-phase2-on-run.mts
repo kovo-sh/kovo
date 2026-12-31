@@ -435,6 +435,7 @@ function scorecardOf(
       numberOf(effects, 'state_delta') +
       numberOf(effects, 'disclosure') +
       numberOf(effects, 'authority_gain') +
+      numberOf(effects, 'credential_takeover') +
       numberOf(effects, 'stored_sink_execution'),
     sourceOnly: numberOf(end, 'sourceOnly'),
     refusedByReason: refusedByReasonOf(outcomes),

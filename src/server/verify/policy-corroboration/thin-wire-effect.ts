@@ -36,6 +36,8 @@
  *   - `authority_gain`: an access-control write that only answered a success status, and after which a principal it had
  *     refused was served the same read (`authority-gain.ts`), every other write of the run excluded. Where another write may
  *     explain the change as well, that witness alone is polluted instead;
+ *   - `credential_takeover`: an access-control write that no check refused, and with whose value a fresh session then signed
+ *     in to another principal's account (`credential-takeover-effect.ts`). It lifts no refusal;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -54,6 +56,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
   settleDbEffect,
+  type CredentialTakeoverWitness,
   type DbEffectBearing,
   type DbEffectSettlement,
   type DisclosureBearing,
@@ -76,6 +79,7 @@ import { anonymousWriteEffectOf } from './anonymous-write-effect.ts'
 import { authorityGainEffectOf, contestedGainOf, type AuthorityGain } from './authority-gain.ts'
 import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
+import { credentialTakeoverEffectOf } from './credential-takeover-effect.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import { opaqueMintCarrierOf } from './opaque-mint-carrier.ts'
 import { sentTextOf, showsMint } from './probe-only-mints.ts'
@@ -132,6 +136,7 @@ type AccessEffect =
   | Extract<SealedEffectWitness, { kind: 'state_delta' }>
   /** `probeExchangeId`: its cause, under the name every live effect gives the claim's probe. */
   | (AuthorityGain & { readonly probeExchangeId: string })
+  | CredentialTakeoverWitness
 /**
  * The live effect a claim of each scope can have. A defect claim has none: its safe twin answers and persists an ordinary
  * request just the same, so no recorded effect tells the two apart.
@@ -423,8 +428,29 @@ export function settleWitnessEffect(
       : contested !== null
         ? { pollutes: 'own_gain', pollution: contested }
         : { pollutes: 'none', pollution: null }
-  const delivered = withSealedDelivery(snapshot, settled, effects)
+  const signedIn = withCredentialTakeover(snapshot, settled)
+  const delivered = withSealedDelivery(snapshot, signedIn, effects)
   return { wire: settledWireOf(snapshot, delivered, assessment.pollution), ...assessment }
+}
+
+/**
+ * A write that only answered, or whose changed state shows no more than a change, and that handed over another principal's
+ * account. A refusal stands. So does an answer that disclosed data, which a sensor's no-op never refuted, and a gain of
+ * access, which is reviewed beside the exchange that issued it.
+ */
+function withCredentialTakeover(
+  snapshot: KernelInputSnapshotV1,
+  settled: ObtainedSettlement,
+): ObtainedSettlement {
+  if (settled.kind === 'refused') return settled
+  if (settled.kind === 'source_only' && settled.witness.kind !== 'served_only') return settled
+  if (settled.kind === 'obtained' && settled.effect.kind !== 'state_delta') return settled
+  const { scope, plane } = claimAxesOf(snapshot)
+  const probe = probeOf(snapshot)
+  if (probe === undefined) return settled
+  if (scope !== 'access_control' || plane !== 'state') return settled
+  const effect = credentialTakeoverEffectOf(snapshot, probe)
+  return effect === null ? settled : { kind: 'obtained', effect, bearing: settled.bearing }
 }
 
 /**

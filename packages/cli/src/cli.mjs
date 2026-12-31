@@ -292,7 +292,8 @@ Kovo runs one lab at a time of two whose app folders lie one inside the other.
 down: stop the lab and remove its containers, network and volumes. --purge also deletes the lab's image build cache
 and the keys of the Clerk development app Kovo created for it (a plain down keeps both for the next boot).
 logs: print each lab service's newest log lines (default 40), stopped services included, with every .kovo/.env value
-replaced. Use it when a boot, a sign-in or a page fails with an error of the app's own.
+replaced. Use it when a boot, a sign-in or a page fails with an error of the app's own. "kovo lab logs kovo-ext" prints
+the requests that Kovo's Auth0 stand-in refused.
 mail: list the email the lab's app sent (Kovo's mail catcher holds it, nobody receives it), newest first: sender,
 recipients, subject, time and the links in each body. --to keeps one recipient's; --latest shows only the newest one,
 with its text.

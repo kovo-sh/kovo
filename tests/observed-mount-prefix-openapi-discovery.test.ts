@@ -4,7 +4,7 @@
  * locations, RFC 8288 `Link: rel="service-desc"` targets followed to the spec).
  */
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import {
   expandMountPrefixAncestors,
   inferObservedLiveMountPrefixes,
@@ -18,6 +18,7 @@ import {
   type RuntimeSpecDiscoveryParams,
   walkMountedSpecPlan,
 } from '../src/server/discovery/providers/runtime-spec-discovery.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 
@@ -92,20 +93,11 @@ async function discover(
   observed: readonly { kind: string; path: string }[],
 ) {
   const probed: string[] = []
-  const events: { kind: string; data: unknown }[] = []
-  const endpoints: string[] = []
+  const { store, events } = realRunStore(after, { runs: ['run-mount'] })
   const params = {
-    storage: {
-      event: (_run: string, kind: string, _label: string, data: unknown) =>
-        events.push({ kind, data }),
-      upsertEndpoint: (row: { method: string; pathTemplate: string }) => {
-        endpoints.push(`${row.method} ${row.pathTemplate}`)
-        return { id: `ep-${endpoints.length}` }
-      },
-      upsertEndpointParam: () => undefined,
-    },
+    storage: store,
     runId: 'run-mount',
-    scopeRevision: 1,
+    scopeRevision: 0,
     tier: 1,
     budgetRequests: 0,
     broker: {
@@ -140,7 +132,8 @@ async function discover(
     },
   } as unknown as RuntimeSpecDiscoveryParams
   await runRuntimeDeclaredSpecDiscovery(params)
-  const summary = events.find(e => e.kind === 'discovery.static_coverage')?.data as {
+  const endpoints = store.listEndpoints('run-mount').map(e => `${e.method} ${e.pathTemplate}`)
+  const summary = events('discovery.static_coverage')[0]?.detail as unknown as {
     static_coverage: string
     specs: { path: string; endpoints: number }[]
     mountPrefixesByOrigin: Record<string, string[]>

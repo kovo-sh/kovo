@@ -122,7 +122,6 @@ import {
 } from './sharded-gate-check-lane.mts'
 import type { CrossHostRetry } from './sharded-gate-cross-host-retry.mts'
 import { signalGroupOrThrow } from './process-group-reaper.mts'
-import { type KernelClear, kernelClearFrom, kernelClearOf } from './gate-kernel-clear.mts'
 import { recordShardFlakeRows } from './flake-ledger-sink.mts'
 import {
   freeTestsOnlyMachines,
@@ -249,8 +248,6 @@ export type GateSelection =
        * `selectInTipWorktree`; an injected selection that omits it declares no build consumer.
        */
       readonly buildConsumers?: readonly string[]
-      /** The selected files clear of the kernel files the diff touches. Omitted: unknown, as `unread`. */
-      readonly kernelClear?: KernelClear
     }
   | { readonly kind: 'fallback'; readonly reason: string }
 type SelectedFiles = Extract<GateSelection, { kind: 'selected' }>
@@ -1003,7 +1000,6 @@ async function selectInCheckout(root: string, env: NodeJS.ProcessEnv): Promise<G
     files,
     total,
     buildConsumers,
-    kernelClear: await kernelClearOf(root, env.KOVO_CONTRACT_BASE ?? '', files),
   }
 }
 
@@ -1033,7 +1029,6 @@ export function gateSelectionOf(v: unknown): GateSelection {
     files,
     total: total as number,
     buildConsumers,
-    kernelClear: kernelClearFrom(o.kernelClear),
   }
 }
 

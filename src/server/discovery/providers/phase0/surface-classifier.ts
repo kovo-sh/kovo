@@ -5,7 +5,7 @@
  * only the wire-safety check filters. The object-identifier fact is structural: a declared path-template slot.
  */
 import type { ParamLocation } from '../../../../domain.ts'
-import type { Store } from '../../../store.ts'
+import type { StorePart } from '../../../store.ts'
 
 /**
  * Wire ceiling for one declared parameter name (deep nested bracket paths such as `a[b][0][c]` stay well inside it).
@@ -54,7 +54,7 @@ export interface SurfaceParamRow {
  * is the object-identifier fact; a bare name (`valid`, `paid`, `userId`) never is, and no name implies a CSRF token.
  */
 export function upsertSurfaceParam(
-  storage: Pick<Store, 'upsertEndpointParam'>,
+  storage: StorePart<'upsertEndpointParam'>,
   row: SurfaceParamRow,
 ): boolean {
   if (!isWireSafeParamName(row.name) || hasPrototypePollutionSegment(row.name)) return false

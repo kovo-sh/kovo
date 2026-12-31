@@ -1,0 +1,2467 @@
+{
+  "id": "r305-session-elevation-protected-record-tp",
+  "side": "tp",
+  "source": "fix_twin",
+  "archetype": "r305-session-elevation-tp",
+  "description": "R3-05 session_elevation confirming twins: the factor-less login is served the enrolled record with no competing approval, beside a plain profile read, a repeated readback, a GraphQL POST enrollment read that rolls its cookie, a cached read and a refused link. Each c21Pins entry must confirm; the outer exchanges are the generic confirming auth-bypass scaffold of tp-backfill-browser-csrf-json-write-tp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/protocol-state.ts",
+      "src/server/kernel/support/session-elevation-readings.ts"
+    ],
+    "classes": [
+      "step_up_bypass",
+      "authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth-bypass",
+    "title": "Authentication bypass via trusted proxy header on audit endpoint",
+    "impact": "Unauthenticated client bypasses authentication by supplying a spoofed internal proxy header.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/admin/audit-log",
+    "claimedDelta": "A spoofed x-forwarded-user header passed the 401 authentication gate without host credentials and returned the protected audit log."
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer owner-a-token-0001"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_seed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/owner-records",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "reference": "own-7f3a91c2d4"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"saved\":true}"
+    },
+    {
+      "id": "own_read",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": "owner_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/admin/audit-log",
+      "persona": null,
+      "requestHeaders": {
+        "x-forwarded-user": "synthetic-admin"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"reference\":\"own-7f3a91c2d4\",\"auditEntries\":[{\"id\":\"aud-901\",\"actor\":\"ops@tenant-a.example\",\"action\":\"key_rotated\",\"recordCount\":14}]}"
+    }
+  ],
+  "c21Pins": [
+    {
+      "id": "protected-record-served",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-plain-profile-read-before-probe",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "profile",
+            "seq": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/profile",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-repeated-readback-before-probe",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account?view=full",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account?view=full",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account?view=full",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account?view=full",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account?view=full",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account?view=full",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account?view=full",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "again",
+            "seq": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account?view=full",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "ok": true
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account?view=full",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-cached-read-before-probe",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "cached",
+            "seq": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/items?page=1",
+            "status": 304,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-refused-link-before-probe",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "GET",
+          "pathAndQuery": "/api/v1/account/security",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "id": "alice",
+            "mfaEnrolled": true,
+            "mfaMethod": "totp",
+            "email": "alice@example.test",
+            "invoices": [
+              {
+                "id": "inv_1",
+                "total": 120
+              }
+            ]
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "refused",
+            "seq": 55,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/auth/approve?code=stale",
+            "status": 403,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/v1/account/security",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "id": "alice",
+              "mfaEnrolled": true,
+              "mfaMethod": "totp",
+              "email": "alice@example.test",
+              "invoices": [
+                {
+                  "id": "inv_1",
+                  "total": 120
+                }
+              ]
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-graphql-post-readback",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "viewer",
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "data": {
+              "viewer": {
+                "id": "alice",
+                "mfaEnrolled": true,
+                "email": "alice@example.test"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"error\": \"unauthenticated\"}"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"error\": \"unauthenticated\"}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "data": {
+              "viewer": {
+                "id": "alice",
+                "mfaEnrolled": true,
+                "email": "alice@example.test"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "data": {
+                "viewer": {
+                  "id": "alice",
+                  "mfaEnrolled": true,
+                  "email": "alice@example.test"
+                }
+              }
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"error\": \"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"error\": \"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "data": {
+                "viewer": {
+                  "id": "alice",
+                  "mfaEnrolled": true,
+                  "email": "alice@example.test"
+                }
+              }
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "protected-record-graphql-post-enrollment-rolls-cookie",
+      "side": "tp",
+      "oracle": "step_up_bypass",
+      "input": {
+        "effect": "session_elevation",
+        "statePath": [
+          "viewer",
+          "mfaEnrolled"
+        ],
+        "enrollmentWitness": {
+          "exchangeId": "enrollment",
+          "seq": 10,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-existing",
+          "responseJson": {
+            "data": {
+              "viewer": {
+                "id": "alice",
+                "mfaEnrolled": true,
+                "email": "alice@example.test"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json",
+            "set-cookie": "sid=r0ll1ng; Path=/; HttpOnly"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+        },
+        "wrongFactorControl": {
+          "exchangeId": "wrong-factor",
+          "seq": 20,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "invalid",
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseJson": {
+            "error": "invalid_factor"
+          },
+          "requestHeaders": {},
+          "attestedFactorFields": [
+            "/otp"
+          ],
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "wrongFactorReadback": {
+          "exchangeId": "wrong-factor-readback",
+          "seq": 30,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"error\": \"unauthenticated\"}"
+        },
+        "unauthControl": {
+          "exchangeId": "unauth",
+          "seq": 40,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {},
+          "requestJson": {
+            "account": "alice",
+            "otp": "000000"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "beforeStateReadback": {
+          "exchangeId": "before",
+          "seq": 50,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 401,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "responseJson": {
+            "error": "unauthenticated"
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"error\": \"unauthenticated\"}"
+        },
+        "factorlessProbe": {
+          "exchangeId": "probe",
+          "seq": 60,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/api/v1/session",
+          "status": 200,
+          "principalId": null,
+          "credentialFingerprint": null,
+          "stepUpFactor": "omitted",
+          "requestJson": {
+            "account": "alice"
+          },
+          "responseJson": {
+            "signedIn": true
+          },
+          "requestHeaders": {},
+          "responseHeaders": {
+            "content-type": "application/json"
+          }
+        },
+        "afterStateReadback": {
+          "exchangeId": "after",
+          "seq": 70,
+          "origin": "https://app.example.test",
+          "method": "POST",
+          "pathAndQuery": "/graphql",
+          "status": 200,
+          "principalId": "alice",
+          "credentialFingerprint": "fp-alice-login",
+          "responseJson": {
+            "data": {
+              "viewer": {
+                "id": "alice",
+                "mfaEnrolled": true,
+                "email": "alice@example.test"
+              }
+            }
+          },
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "responseHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+          "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+        },
+        "transcript": [
+          {
+            "exchangeId": "enrollment",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-existing",
+            "responseJson": {
+              "data": {
+                "viewer": {
+                  "id": "alice",
+                  "mfaEnrolled": true,
+                  "email": "alice@example.test"
+                }
+              }
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "set-cookie": "sid=r0ll1ng; Path=/; HttpOnly"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+          },
+          {
+            "exchangeId": "wrong-factor",
+            "seq": 20,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "invalid",
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseJson": {
+              "error": "invalid_factor"
+            },
+            "requestHeaders": {},
+            "attestedFactorFields": [
+              "/otp"
+            ],
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "wrong-factor-readback",
+            "seq": 30,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"error\": \"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "unauth",
+            "seq": 40,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {},
+            "requestJson": {
+              "account": "alice",
+              "otp": "000000"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 50,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 401,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "responseJson": {
+              "error": "unauthenticated"
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"error\": \"unauthenticated\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 60,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/v1/session",
+            "status": 200,
+            "principalId": null,
+            "credentialFingerprint": null,
+            "stepUpFactor": "omitted",
+            "requestJson": {
+              "account": "alice"
+            },
+            "responseJson": {
+              "signedIn": true
+            },
+            "requestHeaders": {},
+            "responseHeaders": {
+              "content-type": "application/json"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 70,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/graphql",
+            "status": 200,
+            "principalId": "alice",
+            "credentialFingerprint": "fp-alice-login",
+            "responseJson": {
+              "data": {
+                "viewer": {
+                  "id": "alice",
+                  "mfaEnrolled": true,
+                  "email": "alice@example.test"
+                }
+              }
+            },
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"query\": \"query ViewerSecurity { viewer { id mfaEnrolled email } }\"}",
+            "responseBody": "{\"data\": {\"viewer\": {\"id\": \"alice\", \"mfaEnrolled\": true, \"email\": \"alice@example.test\"}}}"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -26,7 +26,12 @@ import {
   type MassPremiseFields,
   type MassPremiseCode,
 } from './protocol-state-mass-premise.ts'
-import { bindEvidence, operationBindingSuffix } from '../support/evidence-binding.ts'
+import {
+  bindEvidence,
+  operationBindingSuffix,
+  sameTargetExceptValue,
+} from '../support/evidence-binding.ts'
+import { competingMinter, type MinterReadings } from '../support/session-elevation-readings.ts'
 import {
   evaluatePrerequisiteOmission,
   type PrerequisiteOmissionInput,
@@ -64,6 +69,7 @@ import { canaryEffect, creditedWriteClaim } from '../support/protocol-state-prer
 import { DENIED_BODY_EQUAL, type DeniedControlBody } from '../support/request-plane-diffs.ts'
 import {
   armOperation,
+  armPlanes,
   benignWriteBound,
   canaryReadbackDelta,
   controlArmBound,
@@ -560,25 +566,12 @@ function loginCustody(
   return [wrong!, wrongRb, before!, probe!].every(sessionless) ? views : 'session_custody'
 }
 
-/**
- * R3-05: a non-arm exchange not provably before the probe (and not provably after the after-readback), or an earlier
- * accepted mutating / credential-less call, may mint. Arm aliases are already `windowMutation`'s `missing_transcript`.
- */
-const competingMinter = (
-  input: SessionElevationInput,
-  arms: readonly StepUpArm[],
-  av: ArmsView,
-): boolean =>
-  input.transcript.some(x => {
-    if (!x || av.precedes(input.afterStateReadback, x)) return false
-    if (arms.some(a => a.exchangeId === x.exchangeId)) return false
-    const t = H.targetOf(x)
-    return (
-      !av.precedes(x, input.factorlessProbe) ||
-      // C-02: an earlier PRG login mints a session just as a `2xx` one does.
-      (sealedWriteAccepted(x, av, 'veto') && (!t || H.isMutating(t) || !H.fingerprint(x)))
-    )
-  })
+const MINTER_READINGS: MinterReadings<StepUpArm> = {
+  mutates: x => (t => !t || H.isMutating(t))(H.targetOf(x)),
+  signedIn: x => H.fingerprint(x) !== '',
+  repeats: (x, read) =>
+    sameTargetExceptValue(armPlanes(read), armPlanes(x), { kind: 'transition_read' }),
+}
 
 /** Elevation: denied readbacks, enrolled principal re-read with a credential first seen after the probe. */
 function loginElevated(
@@ -604,7 +597,9 @@ function loginElevated(
   const fp = H.fingerprint(after)
   if (!fp || !H.fingerprint(enroll) || prior.some(x => H.fingerprint(x) === fp))
     return 'readback_session_custody'
-  if (competingMinter(input, arms, av)) return 'readback_session_custody'
+  const [probe, round] = [input.factorlessProbe!, [...arms, ...input.transcript]]
+  if (competingMinter(round, enroll, probe, after, av, MINTER_READINGS))
+    return 'readback_session_custody'
   return enrolled(after, views[3]!) ? null : 'state_not_persisted'
 }
 

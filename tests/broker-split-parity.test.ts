@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 // Import the base layers before `broker.ts`: each must evaluate without a runtime import cycle.
 import { BrokerRecordingBase } from '../src/server/boundary/transport/broker-recording.ts'
 import {
@@ -63,6 +63,7 @@ import type {
 } from '../src/server/boundary/transport/broker.ts'
 import { brokerRunStateCounts } from './helpers/broker-run-state.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 /** Compile-time pin: every type `broker.ts` exported before the split still resolves from it. */
 export type BrokerSplitTypeSurface = [
@@ -322,7 +323,7 @@ describe('request broker split parity', () => {
   })
 
   it('keeps the double-submit cookie in a full jar and reports each evicted CSRF slot', async () => {
-    const events: Array<{ kind: string; detail: Record<string, unknown> | undefined }> = []
+    const { store, events } = realRunStore(after, { runs: ['run-ceiling'] })
     let cookie = ''
     const transport: Transport = async (url, _address, _signal, options) => {
       const sent = Object.entries(options?.headers ?? {})
@@ -335,11 +336,9 @@ describe('request broker split parity', () => {
       }
       return { status: 200, headers, body: '{}', bodyBytes: 2 }
     }
-    const event = (_r: unknown, kind: string, _m: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail })
     const instance = new SealedRunBroker({
       ...{ resolve: async () => [publicAddr], transport, maxCookiesPerJar: 2 },
-      storage: { event } as never,
+      storage: store,
     })
     for (const pathAndQuery of ['/login', '/1/x', '/2/x', '/3/x'])
       await instance.executeHttp(
@@ -352,7 +351,7 @@ describe('request broker split parity', () => {
         AbortSignal.timeout(10_000),
       )
     assert.match(cookie, /XSRF-TOKEN=/)
-    const evicted = events.filter(e => e.kind === 'broker.session_jar.custody_evicted')
+    const evicted = events('broker.session_jar.custody_evicted')
     const byCustody = (custody: string) => evicted.filter(e => e.detail?.['custody'] === custody)
     assert.deepEqual(
       byCustody('cookie').map(e => e.detail?.['names']),

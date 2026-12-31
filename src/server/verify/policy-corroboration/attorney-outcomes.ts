@@ -125,6 +125,7 @@ function abstainedReviewOf(reason: AbstainAssessment['reason'], detail: string):
     case 'acquittal_uncited':
     case 'acquittal_grant_unstated':
     case 'acquittal_grant_off_claim':
+    case 'acquittal_policy_disclaimer_unverified':
       return { kind: 'not_enough_evidence' }
     case 'attorney_failed':
     case 'malformed_reply':

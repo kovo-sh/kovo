@@ -8,8 +8,19 @@
  * (`KERNEL_REVIEW_REJECT_PATH_WRITE_FAILED`), never thrown: the review already failed closed.
  */
 
-import { chmodSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
+import { authorRejectNote, withVerdictLine } from './kernel-reject-findings.mts'
+import type { RejectNote } from './kernel-review-prompts.mts'
 import { KERNEL_REVIEW_REJECT } from './kovo-dispatch-repair-brief.mts'
 import type { SessionVerdict } from './kovo-dispatch-review-commit.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
@@ -27,7 +38,7 @@ export interface ReviewRejectRecord {
   readonly reviewerModel: string
   /** The host failure detail (`reviewer rejected: ...`). */
   readonly detail: string
-  /** The bounded excerpt the author revision brief received. */
+  /** The rejection as the host settled it, for a session whose stdout holds no marker. */
   readonly excerpt: string
   /** The reviewer session's stdout (the full rejection text starts at its KERNEL_REVIEW_REJECT marker). */
   readonly stdout: string
@@ -47,7 +58,7 @@ function reviewRejectPath(stream: string, head: string | null, dir: string): str
 }
 
 /** The stream segment of an artifact file name (the inverse of `reviewRejectPath`); null for any other file. */
-export function reviewRejectStream(name: string): string | null {
+function reviewRejectStream(name: string): string | null {
   if (!name.endsWith('.md')) return null
   const stem = name.slice(0, -'.md'.length)
   // The unresolved-head segment holds a dash itself, so the last dash does not end the stream there.
@@ -57,11 +68,11 @@ export function reviewRejectStream(name: string): string | null {
   return at > 0 ? stem.slice(0, at) : null
 }
 
-/** The unbounded rejection text: stdout from the first marker line, else the host excerpt. */
+/** The whole rejection: stdout from the first marker line, else the host excerpt; always with the session's verdict line. */
 function fullRejectionText(rec: ReviewRejectRecord): string {
   const lines = rec.stdout.split('\n')
   const at = lines.findIndex(l => l.trimStart().startsWith(KERNEL_REVIEW_REJECT))
-  return at < 0 ? rec.excerpt : lines.slice(at).join('\n').trim()
+  return withVerdictLine(at < 0 ? rec.excerpt : lines.slice(at).join('\n').trim(), rec.stdout)
 }
 
 /** The artifact markdown (deterministic: the exact bytes the tests pin). */
@@ -141,4 +152,58 @@ export function persistReviewReject(
   }
   say(`[kovo-dispatch] KERNEL_REVIEW_REJECT_PATH job=${rec.stream} path=${out.path}`)
   return `${rec.detail} reject_path=${out.path}`
+}
+
+/** The saved rejections of the streams `isOurs` accepts, oldest first. No dir = none; any other read fault throws. */
+export function savedRejects(dir: string, isOurs: (stream: string) => boolean): RejectNote[] {
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw err
+  }
+  return names
+    .filter(name => {
+      const stream = reviewRejectStream(name)
+      return stream !== null && isOurs(stream)
+    })
+    .map(name => ({ name, at: statSync(join(dir, name)).mtimeMs }))
+    .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name))
+    .map(({ name }) => ({ name, text: readFileSync(join(dir, name), 'utf8').trim() }))
+}
+
+/**
+ * A trailing rerun marker: `-r2`, `-p3`, `-v2`, `-pass2`, `-retry`, `-retry2`. Reruns count from 2 and stay below 100, so a
+ * priority (`-p0`, `-p1`) and the `-r305` of an R3-05 stream are part of the name.
+ */
+const RERUN_SUFFIX = /-(?:(?:r|p|v|pass|retry)(?:[2-9]|[1-9]\d)|retry)$/
+
+/** The change a stream works on: its name without any trailing rerun markers (`foo-p2-r3` -> `foo`). */
+export function changeFamily(stream: string): string {
+  const base = stream.replace(RERUN_SUFFIX, '')
+  return base === stream || base === '' ? stream : changeFamily(base)
+}
+
+/**
+ * Every saved rejection of the change `stream` works on, reruns included, oldest first, each with all its blocking findings
+ * in full (`authorRejectNote`). A read fault is reported and yields none: the repair still has the current rejection.
+ */
+export function changeRejectNotes(
+  stream: string,
+  say: (line: string) => void,
+  dir: string | null,
+): RejectNote[] {
+  if (dir === null) return []
+  const family = changeFamily(safeSegment(stream))
+  try {
+    return savedRejects(dir, s => changeFamily(s) === family).map(({ name, text }) => ({
+      name,
+      text: authorRejectNote(text),
+    }))
+  } catch (err) {
+    const why = JSON.stringify((err as Error).message)
+    say(`[kovo-dispatch] KERNEL_REVIEW_REJECT_NOTES_READ_FAILED job=${stream} error=${why}`)
+    return []
+  }
 }

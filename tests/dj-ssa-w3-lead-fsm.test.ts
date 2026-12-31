@@ -419,32 +419,58 @@ describe('(d) a lead on several lines and requests', () => {
 })
 
 describe('(e) wire answers of other workers', () => {
+  /** One session of `workerId`: each call is its next turn boundary, and returns the answer lines that turn was shown. */
+  const sessionOf = (h: ReturnType<typeof harness>, workerId: string) => {
+    let shown: string[] = []
+    const deps = {
+      o: { board: h.board, workerId, role: { kind: 'subworker', brief: 'x' } },
+      session: {
+        seenSeq: h.board.head,
+        append: async (m: { content: string }) => void shown.push(m.content),
+      },
+      swarmCounter: () => {},
+      readWire: h.readWire,
+    } as unknown as Parameters<typeof deliverBoardDelta>[0]
+    const state = freshTurnBoundary()
+    return async () => {
+      shown = []
+      await deliverBoardDelta(deps, state)
+      return shown.map(m => m.split('\n').slice(1))
+    }
+  }
+
   it('reach the claim holder and the poster of a lead, on any route it names, and nobody else', async t => {
     const h = harness(t)
     h.ok('w1', ...lead('chain', '--route', 'POST /api/exports', '--route', REPORT))
     h.ok('w2', 'claim', '1')
     h.explore('w4', 'r1', 'mia', 'GET /api/reports/7', 403)
     const shownTo = async (workerId: string) => {
-      const shown: string[] = []
-      const deps = {
-        o: { board: h.board, workerId, role: { kind: 'subworker', brief: 'x' } },
-        session: {
-          seenSeq: h.board.head,
-          append: async (m: { content: string }) => void shown.push(m.content),
-        },
-        swarmCounter: () => {},
-        readWire: h.readWire,
-      } as unknown as Parameters<typeof deliverBoardDelta>[0]
-      const state = freshTurnBoundary()
-      await deliverBoardDelta(deps, state)
-      await deliverBoardDelta(deps, state)
-      return shown.map(m => m.split('\n').slice(1))
+      const nextTurn = sessionOf(h, workerId)
+      return [...(await nextTurn()), ...(await nextTurn())]
     }
     const answer = [[`${REPORT}: mia 403 (w4:r1)`]]
     assert.deepEqual(await shownTo('w2'), answer, 'its holder, once')
     assert.deepEqual(await shownTo('w1'), answer, 'its poster')
     assert.deepEqual(await shownTo('w3'), [])
     assert.deepEqual(await shownTo('w4'), [], 'it drew that answer itself')
+  })
+
+  it('recorded before a claim reach its holder on the turn after it, once', async t => {
+    const h = harness(t)
+    h.ok('w1', ...onReport('a foreign report opens'))
+    h.explore('w4', 'r1', 'mia', 'GET /api/reports/7', 403)
+    const [holder, bystander] = [sessionOf(h, 'w2'), sessionOf(h, 'w3')]
+    assert.deepEqual(await holder(), [], 'it follows no lead yet')
+    assert.deepEqual(await bystander(), [])
+    const { head } = h.board
+    h.ok('w2', 'claim', '1')
+    assert.equal(h.board.head, head, 'a claim posts no board event')
+    assert.deepEqual(await holder(), [[`${REPORT}: mia 403 (w4:r1)`]])
+    assert.deepEqual(await bystander(), [], "another worker's claim shows it nothing")
+    h.ok('w2', 'claim', '1')
+    h.ok('w2', 'release', '1')
+    h.ok('w2', 'claim', '1')
+    assert.deepEqual(await holder(), [], 'already in its conversation')
   })
 })
 

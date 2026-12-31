@@ -374,6 +374,7 @@ test('R4-H-10 Guard 3: a legacy composite row is refused by Gate 6 and never wri
       replaySpecId: seeded.specRow.id,
       broker,
       grant: makeGrant(origin),
+      signal: new AbortController().signal,
       storage,
       assignmentId: worker.id,
       baselineCaller: { hopCustody: 'host_choreography', egress: { plane: 'script_http', roundId: null },

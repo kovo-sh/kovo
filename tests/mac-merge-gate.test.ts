@@ -243,60 +243,38 @@ describe('who joins', { concurrency: 4 }, () => {
     assert.doesNotMatch(g.log, /MAC_/)
   }
 
-  test('a batch that touches the kernel lane, by its folder or by the manifest: its kernel tests stay on Linux', async t => {
-    for (const file of ['src/server/kernel/a.ts', 'src/server/verdict.ts']) {
-      const rig = macGateRig(t)
-      const from = (path: string) => `import { a } from '${path}'\nexport const b = a\n`
-      rig.batch({
-        [file]: 'export const a = 1\n',
-        'tests/helper.ts': from(`../${file}`),
-        [FILES[9]!]: from(`../${file}`),
-        [FILES[7]!]: from('./helper.ts'),
-        // Nobody can tell what this one loads.
-        [FILES[6]!]: "const name = process.argv[2] ?? ''\nawait import(name)\n",
-      })
-      const g = await rig.gate(pool('mac-gone'))
-      green(g)
-      const mac = ranOn(g.runs, MAC)
-      assert.deepEqual(mac.slice(0, 2), [FILES[8], FILES[5]], 'ordinary files still go there')
-      for (const i of [6, 7, 9]) assert.ok(!mac.includes(FILES[i]!), `f${i}`)
-      assert.match(g.stderr, new RegExp(`TESTS_ONLY_KERNEL_GATE clear=7/10 files=${file}`))
+  test('a batch that touches the kernel: a kernel test goes there, and a pool node decides what fails or skips', async t => {
+    const rig = macGateRig(t)
+    const file = 'src/server/kernel/a.ts'
+    const kernelTest = `import { a } from '../${file}'\nexport const b = [a, 'tests/parity/corpus']\n`
+    rig.batch({ [file]: 'export const a = 1\n', [M0]: kernelTest, [M1]: kernelTest })
+    const proven = await rig.gate(pool('mac-started'))
+    green(proven)
+    for (const f of MAC_HEAD) assert.ok(provenIn(proven).includes(f), f)
+
+    const red = await rig.gate({ ...pool('mac-gone', { fail: [M0] }), [MAC]: { fail: [M0] } })
+    assert.deepEqual([red.r.ok, red.r.unavailable], [false, false], red.log)
+    assert.deepEqual(failingTestFilesFromGateLog(red.log), [M0])
+
+    const open = await rig.gate({ ...pool('mac-gone'), [MAC]: { fail: [M0], skip: [M1] } })
+    green(open)
+    for (const f of MAC_HEAD) {
+      assert.ok(ranOn(open.runs, MAC).includes(f), f)
+      assert.ok(onPool(open.runs).includes(f), f)
     }
   })
 
-  test('a kernel batch whose test dependencies cannot be read: none', async t => {
-    const rig = macGateRig(t)
-    const file = 'src/server/kernel/a.ts'
-    const skipped = (why: string) =>
-      new RegExp(
-        `TESTS_ONLY_GATE_SKIPPED reason=kernel_reach_unknown files=\\S*${file}\\S* \\(.*${why}`,
-      )
-    rig.batch({ [file]: 'export const a = 1\n' })
-    const g = await rig.gate({}, { kernelReach: 'missing' })
-    alone(g)
-    assert.match(g.stderr, skipped('the plan does not say'))
-    // The selection itself gives up on a diff like this one.
-    rig.batch({ [file]: 'export const a = 2\n', 'src/server/execution.ts': 'export {}\n' })
-    rig.change({
-      'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/execution.ts'] }),
-    })
-    const full = await rig.gate({})
-    alone(full)
-    assert.match(full.stderr, skipped('execution hub'))
-  })
-
-  test('files that name Docker, KVM or the kernel corpus never go there', async t => {
+  test('files that name Docker or KVM never go there', async t => {
     const rig = macGateRig(t)
     rig.batch({
       [FILES[9]!]: '// KOVO_REQUIRE_DOCKER_TESTS\n',
       [FILES[7]!]: "readFileSync('/dev/kvm')\n",
-      [FILES[6]!]: "join(ROOT, 'tests/parity/corpus')\n",
     })
     const g = await rig.gate(pool('mac-gone'))
     green(g)
     const mac = ranOn(g.runs, MAC)
-    assert.deepEqual(mac.slice(0, 2), [FILES[8], FILES[5]], 'the rest of a batch still goes there')
-    for (const i of [6, 7, 9]) assert.ok(!mac.includes(FILES[i]!))
+    assert.deepEqual(mac.slice(0, 2), [FILES[8], FILES[6]], 'the rest of a batch still goes there')
+    for (const i of [7, 9]) assert.ok(!mac.includes(FILES[i]!))
   })
 
   test('gateDisabled keeps the machine out of gates, silently, and in the pre-queue check', async t => {

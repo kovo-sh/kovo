@@ -9,6 +9,7 @@ import { foldStatus, outcomeIsAuthDenial, outcomeIsRedirect } from '../../protoc
 import { mayHaveLandedWrite } from '../coding-prove/support/wire-reading.ts'
 import { anonymousWriteEffectOf } from '../policy-corroboration/anonymous-write-effect.ts'
 import { opensAuthorityOn } from '../policy-corroboration/authority-gain.ts'
+import { credentialTakeoverEffectOf } from '../policy-corroboration/credential-takeover-effect.ts'
 import { dbRowEffectOf } from '../policy-corroboration/db-row-effect.ts'
 import { landedOnReadback } from '../policy-corroboration/readback-delta.ts'
 import { redirectAcknowledgesWrite } from '../policy-corroboration/redirect-acknowledgement.ts'
@@ -33,7 +34,8 @@ function redirectTargetOf(f: KisFact): string | null {
  * What shows that a `302` / `303` write committed, the stronger evidence first:
  *   - `state_delta`: sealed evidence proves the effect of a non-login redirect, wherever it points (an app may redirect a
  *     landed write to another origin or to a prefixed path): a readback (`landedOnReadback`), the capsule's own DB bracket
- *     around this probe (`dbRowEffectOf`), or a read refused before the write and served after it (`opensAuthorityOn`);
+ *     around this probe (`dbRowEffectOf`), a read refused before the write and served after it (`opensAuthorityOn`), or
+ *     a sign-in to another principal's account with what it wrote (`credentialTakeoverEffectOf`);
  *   - `acknowledged`: a Post-Redirect-Get bounce (`redirectAcknowledgesWrite`: same-origin, neither a login sink nor a
  *     canonical path move);
  *   - `none`: the server may have answered before routing.
@@ -49,7 +51,8 @@ function committedRedirectOf(s: KernelInputSnapshotV1, probe: KisFact): Committe
   const showsEffect = (): boolean =>
     landedOnReadback(s, probe) ||
     dbRowEffectOf(s)?.probeExchangeId === probe.exchangeId ||
-    opensAuthorityOn(s, probe)
+    opensAuthorityOn(s, probe) ||
+    credentialTakeoverEffectOf(s, probe) !== null
   if (isLanded && showsEffect()) return { kind: 'state_delta' }
   return { kind: redirectAcknowledgesWrite(probe) ? 'acknowledged' : 'none' }
 }

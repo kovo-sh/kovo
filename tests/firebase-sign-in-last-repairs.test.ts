@@ -72,6 +72,36 @@ describe('every stand-in of a lab', () => {
       }
     })
 
+  test('gets no one-time code as a whole value, and gets a longer number with its digits in it', () => {
+    const sent = (address: string, text = '', headers: Record<string, string> = {}) =>
+      searchSecrets(
+        ...([`https://a.test/${address}`, new Map(Object.entries(headers))] as const),
+        ...([{ kind: 'bytes', bytes: Buffer.from(text) }, [{ wholeValue: '482913' }]] as const),
+      )
+    const whole = [
+      sent('?code=482913'),
+      sent('?a=1&code=%34%382913&b'),
+      sent('verify/482913'),
+      sent('#482913'),
+      sent('', 'code=482913', FORM),
+      ...['482913', '{"a":482913}', '{ "a" : 482913 }', '["482913","b"]', '[\n  482913\n]'].map(
+        text => sent('', text),
+      ),
+      sent('', json({ a: json({ code: '482913' }) })),
+      sent('', 'name="code"\r\n\r\n482913\r\n--b--'),
+      sent('', '', { 'x-code': '482913' }),
+    ]
+    assert.deepEqual([...new Set(whole)], ['secret'])
+    const others = [
+      sent('?t=1798482913&pageSize=4829130&zx=a482913b'),
+      ...['1798482913', 1798482913123, 482913.5, -482913, '2026-12-30T10:11:12.482913Z'].map(a =>
+        sent('', json({ a })),
+      ),
+      sent('', '', { 'x-app': '1:482913:web:0a', 'x-version': '1.482913.2' }),
+    ]
+    assert.deepEqual([...new Set(others)], ['clean'])
+  })
+
   test('gets an address with an escape that is no UTF-8, unless a secret stands in it', () => {
     const search = (address: string, secret: string) =>
       searchSecrets(address, new Map(), { kind: 'none' }, [secret])

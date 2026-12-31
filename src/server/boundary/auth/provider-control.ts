@@ -19,7 +19,6 @@ import { PersonaAuthError } from './persona-auth-types.ts'
 import type { SignInBlockRecorder } from './sign-in-blocked-requests.ts'
 import { firstReached, SSO_HANDOFF_LINK } from './sign-in-fields.ts'
 import type { SignInPageActivity } from './sign-in-page-activity.ts'
-import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
 
 /** A control followed to a provider has done all it does once the page asked for nothing more for this long. */
 const CONTROL_QUIET_MS = 1_000
@@ -29,7 +28,7 @@ const POLL_MS = 50
 export interface SignInTab {
   readonly page: AuthBrowserPage
   readonly context: Pick<AuthBrowserContext, 'storageState'>
-  readonly activity: Pick<SignInPageActivity, 'begin' | 'quiet'>
+  readonly activity: Pick<SignInPageActivity, 'begin' | 'quiet' | 'networkIdle'>
   /** Whether `origin` is one the account's credentials may go to. */
   readonly isApp: (origin: string) => boolean
 }
@@ -133,7 +132,7 @@ export const pathOf = (raw: string): string | null => {
 
 /** Wait until the page shows a control and has loaded. */
 export async function settled(
-  page: AuthBrowserPage,
+  { page, activity }: Pick<SignInTab, 'page' | 'activity'>,
   selectors: readonly string[],
   timeoutMs: number,
 ): Promise<void> {
@@ -142,9 +141,7 @@ export async function settled(
     selectors.map(selector => ({ selector, state: 'visible' })),
     timeoutMs,
   )
-  await page
-    .waitForLoadState?.('networkidle', { timeout: 5_000 })
-    .catch(reportCustodyFailure('page_settle'))
+  await activity.networkIdle(new AbortController().signal, 5_000)
 }
 
 /** The cookies and storage a session could be in. */
@@ -232,7 +229,7 @@ async function followProviderControl<Tab extends SignInTab>(
   const { loginUrl, signIn, timeoutMs, assertLive, openSignInPage } = search
   const selectors = controlSelectors(loginUrl, signIn)
   let tab = first
-  await settled(tab.page, selectors, timeoutMs)
+  await settled(tab, selectors, timeoutMs)
   let followed = 0
   for (const selector of selectors) {
     for (let i = 0; ; i++) {
@@ -247,12 +244,12 @@ async function followProviderControl<Tab extends SignInTab>(
       assertLive()
       const stop = await went.signedSomebodyIn(async () => {
         await page.goto(loginUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs })
-        await settled(page, selectors, timeoutMs)
+        await settled(tab, selectors, timeoutMs)
       })
       went.forgetRefusals()
       if (stop) return { kind: 'none', followed, tab }
       tab = await openSignInPage()
-      await settled(tab.page, selectors, timeoutMs)
+      await settled(tab, selectors, timeoutMs)
     }
   }
   return { kind: 'none', followed, tab }

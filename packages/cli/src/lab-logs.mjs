@@ -1,17 +1,20 @@
 // `kovo lab logs`: the recent log lines of the lab's own services, so the agent sees why the app failed at boot or at a
 // sign-in. Services are read from the engine by the lab's compose project label, so a lab whose boot failed (nothing
 // registered yet) or whose app stopped is readable too, and no other lab's container ever is. What Kovo puts into every lab
-// is never shown; its Firebase sign-in service and its Supabase are shown when asked for by name.
+// is never shown; its Firebase sign-in service and its Supabase are shown when asked for by name, and of `kovo-ext` the requests that its
+// stand-ins refused (`lab-refused-calls.mjs`).
 //
 // Every `.kovo/.env` value and the lab's Clerk keys are replaced before anything is printed, also where the app logged them
 // URL-, HTML- or JSON-escaped; the CLI's generic redactor then covers credentials Kovo did not make up.
 import { gitTopLevel } from './app-pick.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { labEngine, labProjectName } from './lab-engine.mjs'
+import { LAB_EXT_SERVICE } from './lab-ext.mjs'
 import { CLERK_ENV, KOVO_CLERK_KEYS, personaClerk } from './lab-clerk.mjs'
 import { isInEveryLab, isVendorCopy } from './lab-helpers.mjs'
 import { ANSI_ESCAPES, LAB_BOOT_LOG_TAIL_LINES, lastLine, PROJECT_LABEL, SERVICE_LABEL } from './lab-network.mjs'
 import { labSecretsToHide } from './lab-repo-config.mjs'
+import { refusedCall } from './lab-refused-calls.mjs'
 import { LAB_ENV_FILE } from './lab-repo-copy.mjs'
 import { labCommandEmit, resolveLabRepo } from './lab-repo.mjs'
 import { labSecretScrub } from './lab-secret-scrub.mjs'
@@ -44,8 +47,12 @@ function labSecrets(home, repo) {
   return [...labSecretsToHide(repo).map(secret => ({ ...secret, from: LAB_ENV_FILE })), ...keys]
 }
 
+/** What only its name brings up: a copy of a vendor, or the container of Kovo's stand-ins. @param {string} name a service's */
+const isReadByName = name => isVendorCopy(name) || name === LAB_EXT_SERVICE
+
 /**
- * The lab's containers, stopped ones included, without those Kovo puts into every lab. @param {LabEngine} engine @param {string} project
+ * The lab's containers, stopped ones included. Of those Kovo puts into every lab only the one of its stand-ins.
+ * @param {LabEngine} engine @param {string} project
  * @returns {Promise<{ kind: 'listed', containers: LabContainer[] } | { kind: 'failed', reason: string }>}
  */
 async function labContainers(engine, project) {
@@ -55,7 +62,7 @@ async function labContainers(engine, project) {
   const containers = res.stdout.split(/\r?\n/).flatMap(line => {
     // A container without a service label (Kovo's build gate) has two spaces here and is none of the lab's services.
     const row = /^(\S+) (\S+) (.*)$/.exec(line.trim())
-    return row === null || isInEveryLab(row[2]) ? [] : [{ id: row[1], name: row[2], state: row[3] }]
+    return row === null || (isInEveryLab(row[2]) && row[2] !== LAB_EXT_SERVICE) ? [] : [{ id: row[1], name: row[2], state: row[3] }]
   })
   return { kind: 'listed', containers: containers.sort((a, b) => a.name.localeCompare(b.name)) }
 }
@@ -86,7 +93,8 @@ async function serviceLog(engine, { id, name, state }, { count, since }, scrub) 
   const lines = [...stampedLines(res.stdout), ...stampedLines(res.stderr)]
     .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
     .slice(-count)
-    .map(({ line }) => redactText(scrub(line)))
+    .flatMap(({ line }) => (name === LAB_EXT_SERVICE ? refusedCall(line)?.line ?? [] : line))
+    .map(line => redactText(scrub(line)))
   return { kind: 'read', name, state, lines }
 }
 
@@ -142,8 +150,8 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     const { containers } = listed
     const [service] = positionals
     const namesOf = some => [...new Set(some.map(c => c.name))].join(', ')
-    const ofTheApp = containers.filter(c => !isVendorCopy(c.name))
-    const copies = namesOf(containers.filter(c => isVendorCopy(c.name)))
+    const ofTheApp = containers.filter(c => !isReadByName(c.name))
+    const copies = namesOf(containers.filter(c => isReadByName(c.name)))
     const more = copies === '' ? '' : ` Read one of these by its name: ${copies}.`
     if ((service === undefined ? ofTheApp : containers).length === 0)
       return emit('error', `This lab has no containers of the app, so there are no logs: it is down, or its boot failed before they were made.${more}`, {}, [
@@ -154,7 +162,8 @@ export async function cmdLabLogs(ctx, flags, overrides = {}, positionals = []) {
     const scrub = labSecretScrub(labSecrets(home, lab.repo))
     const logs = await Promise.all(chosen.map(container => serviceLog(engine, container, range, scrub)))
     const left = service === undefined ? ` Kovo's own services are left out.${more}` : ''
-    const head = `The newest log lines of ${namesOf(chosen)}, at most ${range.count} per service (\`--tail <n>\` for more).${left}`
+    const what = service === LAB_EXT_SERVICE ? "requests that Kovo's stand-ins refused, from the log" : 'log lines'
+    const head = `The newest ${what} of ${namesOf(chosen)}, at most ${range.count} per service (\`--tail <n>\` for more).${left}`
     return emit('ok', flags.json ? head : [head, ...logs.flatMap(shownLog)].join('\n'), { logs })
   })
 }

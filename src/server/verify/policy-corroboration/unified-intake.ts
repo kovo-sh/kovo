@@ -673,6 +673,7 @@ function decideLead(
     settled.effect.kind === 'disclosure' && settled.effect.carrier.kind === 'sealed_delivery'
       ? settled.effect.carrier.delivery
       : 'none',
+    settled.effect.kind === 'credential_takeover' ? settled.effect : 'none',
   )
   return {
     kind: 'review',

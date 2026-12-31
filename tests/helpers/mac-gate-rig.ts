@@ -119,7 +119,6 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
   rig.change({
     'scripts/worker-gate.sh': 'exec node scripts/gate-stub.mjs "$@"\n',
     'scripts/gate-stub.mjs': GATE_STUB(rig.dir),
-    'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/server/verdict.ts'] }),
   })
   let base = rig.tip()
   rig.change({ 'README.md': 'the batch\n' })
@@ -129,7 +128,7 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
     {
       seconds = SECONDS,
       ...at
-    }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan' | 'kernelReach'>> & {
+    }: Partial<Pick<DriverRequest, 'heads' | 'batches' | 'local' | 'ownPlan'>> & {
       readonly seconds?: Readonly<Record<string, number>>
     } = {},
   ) => {
@@ -143,7 +142,6 @@ export function macGateRig(t: TestContext, o: Parameters<typeof fanoutRig>[1] = 
       batches: BATCHES,
       local: null,
       ownPlan: false,
-      kernelReach: 'read' as const,
       ...at,
     }
     const req: DriverRequest = { repo: rig.local, base, tip: rig.tip(), logPath, ...plan }

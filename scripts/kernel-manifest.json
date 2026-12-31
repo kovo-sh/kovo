@@ -441,6 +441,7 @@
     "src/server/kernel/support/served-body-reading.ts",
     "src/server/kernel/support/session-boundary.ts",
     "src/server/kernel/support/session-custody.ts",
+    "src/server/kernel/support/session-elevation-readings.ts",
     "src/server/kernel/support/settled-order-ceiling.ts",
     "src/server/kernel/support/share-grant-visibility.ts",
     "src/server/kernel/support/shared-authz-bedrock.ts",
@@ -6635,6 +6636,16 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/session-elevation-readings.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
     },
     {

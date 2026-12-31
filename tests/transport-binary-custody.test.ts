@@ -27,6 +27,8 @@ import {
 import { clipWireHeaders } from '../src/server/boundary/egress/wire-header-value.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { zipOf } from './fixtures/archive-fixtures.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import type { Store } from '../src/server/store.ts'
 
 const SECRET = 'caller-named-secret-value-9d41c7'
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
@@ -112,9 +114,7 @@ after(async () => {
   await new Promise<void>(resolve => h2Server.close(() => resolve()))
 })
 
-type CustodyEvent = { kind: string; detail: Record<string, unknown> | undefined }
-
-function grantFor(origin: string, events: CustodyEvent[]): Grant {
+function grantFor(origin: string, storage: Store): Grant {
   return {
     origin,
     tier: 1,
@@ -123,12 +123,7 @@ function grantFor(origin: string, events: CustodyEvent[]): Grant {
     isStateChangeApproved: () => ({ kind: 'approved' as const }),
     canRead: o => o === origin,
     audit: () => {},
-    storage: {
-      insertSecondOrderCanary: () => {
-        throw new Error('no second-order canaries in this suite')
-      },
-      event: (_runId, kind, _message, detail) => events.push({ kind, detail }),
-    },
+    storage,
   }
 }
 
@@ -143,7 +138,7 @@ async function exchange(
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
       transportConfig: { http2 },
     })
-    const events: CustodyEvent[] = []
+    const { store, events } = realRunStore(after, { expectNoCanary: true })
     try {
       const res = await broker.executeHttp(
         {
@@ -154,11 +149,11 @@ async function exchange(
           pathAndQuery: path,
           ...extra,
         },
-        grantFor(origin, events),
+        grantFor(origin, store),
         AbortSignal.timeout(5_000),
       )
       // Binary response custody telemetry only (the broker also emits per-exchange counters, e.g. arm identity).
-      return { res, events: events.filter(e => e.kind.startsWith('broker.response.binary')) }
+      return { res, events: events().filter(e => e.kind.startsWith('broker.response.binary')) }
     } finally {
       await broker.closeTransport()
     }

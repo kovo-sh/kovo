@@ -480,6 +480,7 @@ const REPLY = {
   restrictionBasis: 'same_entity_same_operation_restricted' as const,
   requirementBasis: 'executable_production_code' as const,
   effectDataClass: 'metadata' as const,
+  policyDisclaimerCitations: [],
   addressedDenials: [],
   acquittalGrant: { kind: 'unstated' } as const,
   primaryEntity: { kind: 'unstated' } as const,

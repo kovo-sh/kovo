@@ -75,6 +75,8 @@ const USERS = { alice: rowId(), bob: rowId(), carol: rowId() } as const
 type Handle = keyof typeof USERS
 const HANDLES = Object.keys(USERS) as Handle[]
 const tokenOf = (h: Handle): string => `sess-${h}-5c1e93b07a`
+/** By cookie: a browser sends nothing else of a sign-in with a page it opens. */
+const cookieOf = (h: Handle): string => `fixture_session=${tokenOf(h)}`
 const emailOf = (h: Handle): string => `${h}@tenant-${h}.test`
 const plantOf = (h: Handle) => ({
   ...{ plaintext: `KOVO_MARK_${randomBytes(16).toString('hex')}`, table: 'records', pkCol: 'id' },
@@ -111,7 +113,7 @@ async function prove(t: TestContext, guard: Guard, script: string) {
     const { origin } = await listenDisposable(t, async (req, res) => {
       let raw = ''
       for await (const chunk of req) raw += String(chunk)
-      const actor = HANDLES.find(h => tokenOf(h) === req.headers['x-fixture-session'])
+      const actor = HANDLES.find(h => cookieOf(h) === req.headers.cookie)
       const [method, path] = [req.method ?? 'GET', req.url ?? '/']
       const reply = (status: number, body: unknown, type = 'application/json') => {
         hits.push(`${actor ?? 'anonymous'} ${method} ${status}`)
@@ -195,9 +197,8 @@ async function prove(t: TestContext, guard: Guard, script: string) {
         h,
         {
           ...{ id: `persona-${h}`, handle: h, roleLabel: 'member', tenantRef: `tenant-${h}` },
-          ...{ originAllowlist: [live.origin], authKind: 'header', canaryMarkers: [] },
-          ...{ headerName: 'X-Fixture-Session', secret: tokenOf(h) },
-          session: { headerType: 'header', value: tokenOf(h), adapterUsed: 'static' },
+          ...{ originAllowlist: [live.origin], authKind: 'cookie', canaryMarkers: [] },
+          ...{ headerName: 'Cookie', secret: cookieOf(h) },
         } as ResolvedPersona,
       ]),
     ),

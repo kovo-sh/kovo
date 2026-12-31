@@ -69,6 +69,7 @@ const inputOf = (probe: SpanClaimProbe, cited = 'handler()\n'): SpanClaimCheckIn
   ...{ executedBranchPolicy: 'restricted_or_bypassed' },
   ...{ restrictionBasis: 'same_entity_read_restricted' },
   requirementBasis: 'executable_production_code',
+  kind: 'conviction',
   effectDataClass: 'metadata',
   citedSpans: [{ path: 'a.js', startLine: 1, endLine: 1, role: 'unguarded_path', text: cited }],
 })

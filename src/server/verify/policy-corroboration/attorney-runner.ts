@@ -34,7 +34,8 @@
  *      goes back once, word for word, into the still open conversation, and the whole check runs again
  *      on the corrected call; a second such finding abstains (`span_claim_mismatch`, `span_claim_not_established`). An
  *      unreadable report is asked of the check again, never of the reviewer (`span_claim_decode_failed`). The mint
- *      requires its finding, so no conviction settles unchecked.
+ *      requires its finding, so no conviction settles unchecked. An acquittal that rests on the repository's own policy
+ *      text passes the same seam first (`policy-disclaimer-claim.ts`).
  * A sealed effect settles only through `verdict.ts` (`judged`, Tier 2). Every abstain is returned with its full detail
  * (advisory telemetry); nothing here writes `findings`, reaches the kernel, or changes a confirmed count or CI exit code.
  */
@@ -290,7 +291,7 @@ export interface Tier2JudgedSummary {
   readonly peakSandboxes: number
   /** How the provider's health paced the pass. */
   readonly burst: BurstTelemetry
-  /** What the fresh-context span-claim check reported on would-be convictions. */
+  /** What the fresh-context span-claim check reported on would-be convictions and on policy text an acquittal rests on. */
   readonly spanClaims: Readonly<Record<SpanClaimFinding['kind'], number>>
   /** Convictions with a contradicted or unestablished claim that went back to their reviewer (at most one per review). */
   readonly spanClaimsSentBack: number
@@ -306,6 +307,8 @@ export interface Tier2JudgedSummary {
     readonly disclosure: number
     /** Writes after which a principal they had refused was served (`authority-gain.ts`). */
     readonly authority_gain: number
+    /** Writes with whose value a fresh session signed in to another principal's account (`credential-takeover-effect.ts`). */
+    readonly credential_takeover: number
     /** Stored scripts the host saw run in another user's browser. */
     readonly stored_sink_execution: number
     /** The disclosures that rest on `admin_equals_member_identical_body` alone. */
@@ -725,6 +728,7 @@ export async function runTier2JudgedPass(
       state_delta: effectCount(e => e.kind === 'state_delta'),
       disclosure: effectCount(e => e.kind === 'disclosure'),
       authority_gain: effectCount(e => e.kind === 'authority_gain'),
+      credential_takeover: effectCount(e => e.kind === 'credential_takeover'),
       stored_sink_execution: effectCount(e => e.kind === 'stored_sink_execution'),
       admin_equals_member_identical_body: effectCount(
         e => e.kind === 'disclosure' && e.bearing.kind === 'two_role_identical_body',

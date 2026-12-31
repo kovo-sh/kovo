@@ -48,7 +48,7 @@ function routes({ authDomain, firestore }, signInRoutes) {
     // Only the app's server asks Firebase there. To Kovo's browsers it stays the sign-in page of the stand-in, which gets no password.
     return { vendor: 'firebase', label: LABEL, ...standIn, host, composeService: FIREBASE_SERVICE }
   })
-  // Like the other hosts one of Firebase's to Kovo's browsers, which know no call there and so are refused every one.
+  // Like the other hosts one of Firebase's to Kovo's browsers: the one that signs in may read there, and no other gets anything.
   const data = { vendor: 'firebase', label: 'Firestore', host: FIRESTORE_HOST, composeService: FIRESTORE_SERVICE }
   return firestore.kind === 'on' ? [...own, data] : own
 }

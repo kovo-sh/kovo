@@ -18,10 +18,10 @@ import { defaultWorkerConcurrency, maxWorkerConcurrency } from '../../domain.ts'
 import { findings } from '../storage/schema.ts'
 import { and, eq } from 'drizzle-orm'
 import { redact } from '../redact.ts'
-import type { ExecActiveJob } from './exec-exchange.ts'
+import type { ExecAdmittedJob } from './exec-exchange.ts'
 import { AddressRefusedError, requireOwnAddresses } from './run-own-addresses.ts'
 
-type Active = ExecActiveJob
+type Active = ExecAdmittedJob
 
 export async function drainPendingOob(
   ctx: ExecutionContext,
@@ -190,7 +190,9 @@ export function driveVerification(ctx: ExecutionContext, run: Run): void {
   if (reapOrphanedAssignments(ctx, run) > 0) updatedWorkers = verificationWorkers()
 
   const queued = updatedWorkers.filter(w => w.status === 'queued')
-  const activeCount = [...ctx.active.values()].filter(j => j.assignment.runId === run.id).length
+  const activeCount = [...ctx.active.values()].filter(
+    j => j.holdsWorkerSlot && j.assignment.runId === run.id,
+  ).length
 
   if (
     !queued.length &&
@@ -237,12 +239,11 @@ function claimAndDispatchWorker(
   })
   if (!claim) return false
   const claimed = claim.assignment
-  const job: Active = {
-    assignment: claimed,
-    origins: new Set(claimed.sourceOrigins),
+  const scope = new DisposableStack()
+  const job = ctx.active.admit(scope, claim, claimed.sourceOrigins, {
     controller: new AbortController(),
-  }
-  ctx.active.set(claimed.id, job)
+    holdsWorkerSlot: true,
+  })
   const runWork = async () => {
     try {
       await requireOwnAddresses(ctx, run.id, job.controller.signal)
@@ -268,21 +269,30 @@ function claimAndDispatchWorker(
       const msg = refused ? reason : redact(reason).slice(0, 400)
       recordVerificationOrRetestFailure(ctx.storage, run, claimed, eventPrefix, failureLabel, msg)
     } finally {
-      ctx.active.delete(claimed.id)
+      scope.dispose()
       claim.release()
       ctx.scheduleWake()
     }
   }
-  const task = ctx.spawnRunTask(
-    run.id,
-    `${eventPrefix === 'worker' ? 'verification' : 'retest'}:${claimed.id}`,
-    runWork,
-    { controller: job.controller },
-  )
-  if (!task.started) {
-    ctx.active.delete(claimed.id)
+  const abandon = () => {
+    scope.dispose()
     ctx.claimRegistry.unregister(claimed.id, claimed.lease ?? undefined)
     rollbackRejectedWorkerSpawn(ctx.storage, claimed)
+  }
+  let task: ReturnType<typeof ctx.spawnRunTask>
+  try {
+    task = ctx.spawnRunTask(
+      run.id,
+      `${eventPrefix === 'worker' ? 'verification' : 'retest'}:${claimed.id}`,
+      runWork,
+      { controller: job.controller },
+    )
+  } catch (error) {
+    abandon()
+    throw error
+  }
+  if (!task.started) {
+    abandon()
     const draining = ctx.disposingRuns.get(run.id)
     if (draining)
       trackMaintenance(

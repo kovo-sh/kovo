@@ -7,13 +7,13 @@
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import test from 'node:test'
+import test, { after } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import type { Grant, PublicAddress } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { brokerSessionHandle } from '../src/server/broker-session-isolation.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { mintedLogin } from './helpers/isolated-mint.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const ORIGIN = 'https://app.public-liveness.example'
 const PUBLIC_ADDR: PublicAddress = { address: '93.184.216.34', family: 4 }
@@ -37,12 +37,7 @@ function harness() {
   const live = new Set([SHARED_TOKEN])
   const anonFails = new Set<string>()
   const wire: Hit[] = []
-  const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-  const storage: SecondOrderStore = {
-    insertSecondOrderCanary: () => assert.fail('no canary'),
-    event: (_run: string | null, kind: string, _msg: string, detail?: Record<string, unknown>) =>
-      void events.push({ kind, detail: detail ?? {} }),
-  }
+  const { store: storage, events } = realRunStore(after, { runs: [runId], expectNoCanary: true })
   const persona: ResolvedPersona = {
     id: 'p_m',
     handle: 'm',
@@ -109,7 +104,7 @@ function harness() {
       anonProbed: hits.filter(h => h.as === 'anon').map(h => h.path),
     }
   }
-  const find = (kind: string) => events.find(e => e.kind === kind)
+  const find = (kind: string) => events(kind)[0]
   return {
     wire,
     events,
@@ -135,7 +130,7 @@ test('public GET / and /api/status are rejected; auth-gated /api/me detects the 
   assert.deepEqual(probed, ['/api/me'], 'public routes are never probed as the persona')
   assert.equal(pathOf(h.find('broker.persona_dead')?.detail.livenessTemplate), '/api/me')
   assert.equal(h.find('broker.persona_auth.death_uncorroborated'), undefined)
-  const rejected = h.events.filter(e => e.kind === 'broker.persona_liveness_public_rejected')
+  const rejected = h.events('broker.persona_liveness_public_rejected')
   assert.deepEqual(rejected.map(e => pathOf(e.detail.template)).sort(), ['/', '/api/status'])
   assert.equal(rejected[0]?.detail.anonymousStatus, 200)
   // Memoized per run: each template got exactly ONE anonymous control.

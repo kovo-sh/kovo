@@ -22,6 +22,7 @@ import { authorizationCredentialOf } from '../src/server/boundary/transport/requ
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
 import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 
@@ -49,14 +50,11 @@ const OWNER = {
 function harness(t: TestContext) {
   const env = withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' })
   t.after(() => env[Symbol.dispose]())
-  const events: string[] = []
   const wire: Array<Record<string, string>> = []
-  const storage: NonNullable<Grant['storage']> = {
-    insertSecondOrderCanary: () => {
-      throw new Error('unused')
-    },
-    event: (_run: string | null, kind: string) => void events.push(kind),
-  }
+  const { store: storage, events } = realRunStore(fn => t.after(fn), {
+    runs: [RUN, 'run-other'],
+    expectNoCanary: true,
+  })
   const broker = new SealedRunBroker({
     storage,
     resolve: async () => [{ address: '127.0.0.1', family: 4 }],
@@ -100,7 +98,7 @@ function harness(t: TestContext) {
     )
   const scope = { runId: RUN, round: ROUND, forkScope: CANONICAL, origin: ORIGIN }
   const register = (token = TOKEN) => broker.registerRedeemedTokenDigests(scope, [sha256(token)])
-  const count = (kind: string) => events.filter(e => e === kind).length
+  const count = (kind: string) => events(kind).length
   return { broker, send, register, scope, wire, count }
 }
 

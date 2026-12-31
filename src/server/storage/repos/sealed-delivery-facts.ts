@@ -5,7 +5,7 @@
  */
 import { z } from 'zod'
 import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
-import type { Store } from '../../store.ts'
+import type { StorePart } from '../../store.ts'
 
 const SEALED_DELIVERY_EVENT = 'prove.delivery.sealed'
 
@@ -32,10 +32,10 @@ export function recordSealedDeliveries(
 }
 
 export class SealedDeliveryFactsRepository {
-  readonly #storage: Pick<Store, 'client'>
+  readonly #storage: StorePart<'client'>
   readonly #runId: string
 
-  constructor(storage: Pick<Store, 'client'>, runId: string) {
+  constructor(storage: StorePart<'client'>, runId: string) {
     this.#storage = storage
     this.#runId = runId
   }

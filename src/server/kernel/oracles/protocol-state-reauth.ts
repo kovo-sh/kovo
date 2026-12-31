@@ -1267,12 +1267,18 @@ export function evaluateForcedSessionInvalidation(
   if (held !== null) return fail('probe_presents_victim_credential', ev)
   // R3-05 P0-6: the bystander credential was live at `ctrl`, so only a mint that may precede `ctrl` can make it younger
   // than the victim's (whose session then simply expires first): an uncited exchange on no attested principal (a login
-  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes. A
-  // denied anonymous replay of the bystander read is no exception: a gate other than the session may have denied it.
+  // whose minted principal the host never attests) or a bystander exchange on another credential (a re-mint) vetoes.
+  // recall-e25561e708: a denied anonymous replay of the bystander read mints nothing once the read's attested identity
+  // proves that only the session was dropped, and a replay after `ctrl` was denied too: a page that turned public after
+  // an early denial serves an expired bystander. A pre-W1 record proves no such thing: another gate may have denied it.
+  const isolatesSession =
+    armIdentityOfRecord(ctrl.armIdentity)?.kind === 'attested' &&
+    anon.some(x => H.spanPrecedes(ctrl, x))
   const mint = input.transcript.find(
     x =>
       !!x &&
       !cited.has(x.exchangeId) &&
+      !(isolatesSession && anon.includes(x)) &&
       !H.spanPrecedes(ctrl, x) &&
       (!H.principal(x) ||
         (H.principal(x) === bystander && H.fingerprint(x) !== H.fingerprint(ctrl))),

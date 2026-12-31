@@ -211,6 +211,9 @@ services:
 Add the accounts with `kovo persona add --all-lab-accounts --login-url '<data.origin>/auth/login' --json`, where `<data.origin>` comes
 from the boot (`kovo guide test-accounts`). Kovo proves each password to its own page without sending it.
 
+Give each account a `--verify-path` that shows who is signed in: `/auth/profile` for `@auth0/nextjs-auth0` 4, `/profile` for Auth0's
+Express sample, `/api/auth/session` for Auth.js. If the app has changed or removed that route, name another page of its own that does.
+
 ## An app that takes the ID token as a form
 
 `express-openid-connect` asks for no code unless the app sets `response_type: 'code'`: the tenant's page posts an ID token to the app
@@ -281,7 +284,8 @@ If the app needs one of these to sign in, tell the user that the scan covers onl
 what stays untested; the ready message lists the main ones.
 
 Every other address of the tenant answers 404. `kovo lab logs kovo-ext --json` shows each request that was refused, by its method and
-path, without keys, codes or tokens.
+path, without keys, codes or tokens; `<id>` stands for a value in the path. When the app called an address that the lab does not have
+during `kovo persona test`, its answer names it (`data.missingTenantCalls`).
 
 ## What Kovo checks at every boot
 

@@ -9,7 +9,7 @@
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { liveRuntimeAtWall } from './helpers/virtual-host-runtime.ts'
 import assert from 'node:assert/strict'
-import test, { describe } from 'node:test'
+import test, { after, describe } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   authorizeStateChange,
@@ -31,7 +31,7 @@ import {
   RequestBroker,
 } from '../src/server/boundary/transport/broker.ts'
 import type { Grant, PublicAddress, RawHttpResponse, Transport } from '../src/server/boundary/transport/broker.ts'
-import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
+import type { Store } from '../src/server/store.ts'
 import {
   classifyRequestMutation,
   RequestAdmissionEngine,
@@ -67,6 +67,7 @@ import {
   liveViewSubmit,
   startLiveApp,
 } from './helpers/sealed-egress-lab.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
 
 // Consolidated from tests/r2-01-fail-closed.test.ts.
 describe('fail-closed approval judge, breaker, and admission', () => {
@@ -398,61 +399,44 @@ describe('fail-closed approval judge, breaker, and admission', () => {
     const taggedBody = JSON.stringify({ name: `${tenantTag}synthetic-probe`, tenant: `${tenantTag}1` })
     const engine = new RequestAdmissionEngine({ env: {} })
 
-    // 1. Prefers storage.hasExplicitEnvironmentMode(runId) directly (no 500-event scan).
-    let hasExplicitCalls = 0
-    let eventsAfterCalls = 0
+    // 1. Asks for the operator's choice directly: a scan of the first 500 events would miss it here.
+    const run = { id: runId, approvalPolicy: 'auto_review', environmentMode: 'staging_isolated' } as const
+    const explicit = realRunStore(after, { runs: [run] })
+    for (let i = 0; i < 500; i++) explicit.store.event(runId, 'filler', '')
+    explicit.store.setEnvironmentMode(explicit.store.run(runId), 'staging_isolated')
     const explicitCtx = resolveGrantApprovalContext({
       approvalPolicy: 'auto_review',
       scopePolicy,
-      storage: {
-        run: () => ({ approvalPolicy: 'auto_review', environmentMode: 'staging_isolated' }),
-        hasExplicitEnvironmentMode: (id: string) => {
-          hasExplicitCalls += 1
-          assert.equal(id, runId)
-          return true
-        },
-        eventsAfter: () => {
-          eventsAfterCalls += 1
-          throw new Error('eventsAfter must NOT be called when hasExplicitEnvironmentMode exists')
-        },
-      },
+      storage: explicit.store,
     })
     assert.equal(explicitCtx.explicitEnvironmentMode, true)
     assert.equal(explicitCtx.degradation, undefined)
-    assert.equal(hasExplicitCalls, 1)
-    assert.equal(eventsAfterCalls, 0)
 
     // 2. When storage throws (either in run() or hasExplicitEnvironmentMode()), catch MUST set
     //    explicitEnvironmentMode=false EVEN WHEN grant.approvalPolicy === undefined, emit a
     //    structured degradation event, and admission MUST NOT grant `allowed_environment_contract`.
     for (const failAt of ['run', 'hasExplicitEnvironmentMode'] as const) {
-      const emittedEvents: Array<{ runId: string; kind: string; message: string; detail?: Record<string, unknown> }> = []
-      const brokenStore = {
-        run: () => {
-          if (failAt === 'run') throw new Error('SQLITE_BUSY: database is locked')
-          return { approvalPolicy: undefined, environmentMode: 'staging_isolated' as const }
-        },
-        hasExplicitEnvironmentMode: () => {
-          if (failAt === 'hasExplicitEnvironmentMode') throw new Error('SQLITE_CORRUPT: events index unreadable')
-          return true
-        },
-        event: (id: string, kind: string, message: string, detail?: Record<string, unknown>) => {
-          emittedEvents.push({ runId: id, kind, message, detail })
-        },
-      }
+      const broken = realRunStore(after, { runs: [run] })
+      broken.store.setEnvironmentMode(broken.store.run(runId), 'staging_isolated')
+      if (failAt === 'run')
+        broken.store.client.exec(`UPDATE runs SET approved = 'damaged' WHERE id = '${runId}'`)
+      else broken.store.client.exec('ALTER TABLE events RENAME TO events_gone')
 
       const degradedCtx = resolveGrantApprovalContext({
         approvalPolicy: undefined,
         scopePolicy,
-        storage: brokenStore,
+        storage: broken.store,
       })
       assert.equal(degradedCtx.explicitEnvironmentMode, false, `${failAt}: catch must ALWAYS fail closed`)
       assert.equal(degradedCtx.degradation?.kind, 'admission.env_mode_lookup_degraded')
       assert.equal(degradedCtx.degradation?.runId, runId)
-      assert.match(degradedCtx.degradation?.error ?? '', /SQLITE_/)
-      assert.equal(emittedEvents.length, 1, `${failAt}: must emit structured degradation event`)
-      assert.equal(emittedEvents[0]?.kind, 'admission.env_mode_lookup_degraded')
-      assert.equal(emittedEvents[0]?.detail?.explicitEnvironmentMode, false)
+      assert.match(degradedCtx.degradation?.error ?? '', failAt === 'run' ? /JSON/ : /events/)
+      // A store that lost its events table cannot record the failure either; the grant still fails closed.
+      if (failAt === 'run') {
+        const emitted = broken.events('admission.env_mode_lookup_degraded')
+        assert.equal(emitted.length, 1, 'must emit structured degradation event')
+        assert.equal(emitted[0]?.detail.explicitEnvironmentMode, false)
+      }
 
       // End-to-end admission check: tagged staging write with approvalPolicy=undefined + throwing store
       // MUST require approval and NEVER return `allowed_environment_contract`!
@@ -475,7 +459,7 @@ describe('fail-closed approval judge, breaker, and admission', () => {
           allowLocalLab: false,
           approvalPolicy: undefined,
           scopePolicy,
-          storage: brokenStore,
+          storage: broken.store,
           canRead: o => o === APP_ORIGIN,
           isStateChangeApproved: (o, m, p, c) => {
             approvalHookCalls += 1
@@ -1031,7 +1015,7 @@ describe('persona-scoped request binding', () => {
     }
   }
 
-  function makeGrant(personas: ReadonlyArray<ResolvedPersona>, storage?: SecondOrderStore): Grant {
+  function makeGrant(personas: ReadonlyArray<ResolvedPersona>, storage?: Store): Grant {
     return {
       origin,
       tier: 2,
@@ -1185,19 +1169,14 @@ describe('persona-scoped request binding', () => {
 
   test('two personas riding one server-side session raise broker.persona_scope_mismatch and are evidence-invalid', async () => {
     const { transport } = recordingTransport()
-    const events: Array<{ kind: string; detail: Record<string, unknown> }> = []
-    const storage = {
-      event: (_runId: string | null, kind: string, _message: string, detail?: Record<string, unknown>) => {
-        events.push({ kind, detail: detail ?? {} })
-      },
-    } as unknown as SecondOrderStore
+    const { store, events } = realRunStore(after)
     const broker = new RequestBroker({ resolve: async () => [publicAddr], transport })
     // Both personas were minted the same login session (the defect's signature).
     const grant = makeGrant([
       persona('persona_a', 'cookie', 'rb_sid=shared_login_session'),
       persona('viewer', 'cookie', 'rb_sid=shared_login_session'),
       persona('persona_b', 'cookie', 'rb_sid=other_login_session'),
-    ], storage)
+    ], store)
     const signal = AbortSignal.timeout(30_000)
     const request = (handle: string) => ({
       origin, method: 'GET' as const, pathAndQuery: '/api/v1/settings', persona: handle,
@@ -1215,8 +1194,8 @@ describe('persona-scoped request binding', () => {
       { expected: mismatches[0]?.expected, observed: mismatches[0]?.observed, source: mismatches[0]?.source },
       { expected: 'viewer', observed: 'persona_a', source: 'vault_session:rb_sid' },
     )
-    assert.equal(events.filter(event => event.kind === 'broker.persona_scope_mismatch').length, 1)
-    const mismatchEvent = events.find(event => event.kind === 'broker.persona_scope_mismatch')
+    const [mismatchEvent, ...moreEvents] = events('broker.persona_scope_mismatch')
+    assert.deepEqual(moreEvents, [])
     assert.equal(mismatchEvent?.detail.expected, 'viewer')
     assert.equal(mismatchEvent?.detail.observed, 'persona_a')
 

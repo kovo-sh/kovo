@@ -103,22 +103,19 @@ export class ExecReconPlanner {
     const approvedOrigins = new Set(approvedAssets.map(a => a.origin))
     if (freshRun.phase0CompletedAt) return this.recordPhase0Skipped(run.id, 'already_mapped')
     if (approvedOrigins.size === 0) return
-    const { claimed, job } = claimThreatModelWorker(host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
+    using scope = new DisposableStack()
+    const { claimed, job } = claimThreatModelWorker(scope, host, freshRun, approvedAssets, task, 'Phase-0 Surface Discovery',
       `Map the deterministic surface (endpoints, JS, forms, subdomains) of ${approvedAssets.length} approved hosts before planning.`)
-    try {
-      const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
-      const { reposDir } = host.projectReposMount(freshRun.projectId)
-      const ctx = { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets }
-      const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
-      if (host.storage.worker(claimed.id).status !== 'running') return
-      const latest = host.storage.run(freshRun.id)
-      const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
-      host.completeWorker(claimed, latest, latest.phase0CompletedAt
-        ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
-        : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
-    } finally {
-      host.active.delete(claimed.id)
-    }
+    const { grant, secrets } = host.buildGrant(job, freshRun, approvedOrigins)
+    const { reposDir } = host.projectReposMount(freshRun.projectId)
+    const ctx = { job, claimed, approvedOrigins, approvedAssets, reposDir, grant, secrets }
+    const outcome = await runPhase0InWorker(host, this.state, freshRun, task, ctx)
+    if (host.storage.worker(claimed.id).status !== 'running') return
+    const latest = host.storage.run(freshRun.id)
+    const endpoints = host.storage.listEndpoints(freshRun.id, { limit: 250 }).length
+    host.completeWorker(claimed, latest, latest.phase0CompletedAt
+      ? `Phase-0 surface discovery mapped ${endpoints}${endpoints >= 250 ? '+' : ''} endpoints across ${approvedOrigins.size} approved hosts.`
+      : 'Phase-0 surface discovery did not complete; planning continues from the approved roots.', [], undefined, outcome.secrets)
   }
 
   startCoordinator(run: Run, profiles: readonly ResolvedModelProfile[]) {

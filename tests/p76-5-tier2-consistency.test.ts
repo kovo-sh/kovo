@@ -256,6 +256,7 @@ describe('1. whether the written record was the actor own', () => {
           executedBranchPolicy: 'restricted_or_bypassed',
           ...{ restrictionBasis: basis, requirementBasis: 'executable_production_code' },
           effectDataClass: 'metadata',
+          policyDisclaimerCitations: [],
           ...{ label: 'EXPLICIT_RESTRICTION_VIOLATED', missingFact: null },
           ...{
             addressedDenials: [],

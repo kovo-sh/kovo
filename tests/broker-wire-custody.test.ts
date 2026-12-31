@@ -14,6 +14,8 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
 import { attestWireCustody } from '../src/server/boundary/transport/broker-wire-custody.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { realRunStore } from './helpers/real-run-store.ts'
+import type { Store } from '../src/server/store.ts'
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 const b64u = (v: unknown): string => Buffer.from(JSON.stringify(v), 'utf8').toString('base64url')
@@ -30,27 +32,16 @@ const SERVED_BODY_JWS = jws({ alg: 'HS256' }, { sub: 'guest-7' }, 32)
 const SERVED_COOKIE_JWS = jws({ alg: 'HS256' }, { sub: 'signup-3' }, 32)
 const SERVED_AUTHZ_JWS = jws({ alg: 'RS256' }, { sub: 'minted-9' }, 256)
 
-type Ev = { kind: string; detail: Record<string, unknown> | undefined }
-
 function project(
   outboundHeaders: Record<string, string>,
   opts: {
     rawBody?: string
     rawResponseHeaders?: Record<string, string | string[]>
     attested?: string[]
-    events?: Ev[]
+    store?: Store
   } = {},
 ) {
-  const store = opts.events
-    ? {
-        insertSecondOrderCanary: () => {
-          throw new Error('unused')
-        },
-        event: (_r: string | null, kind: string, _m: string, detail?: Record<string, unknown>) =>
-          opts.events!.push({ kind, detail }),
-      }
-    : undefined
-  return attestWireCustody(store, 'run-wc', {
+  return attestWireCustody(opts.store, 'run-wc', {
     outboundHeaders,
     attestedHeaderNames: opts.attested ?? [],
     rawResponseHeaders: opts.rawResponseHeaders ?? {},
@@ -148,7 +139,7 @@ describe('non-credential header digest', () => {
 
 describe('served JWS response digests', () => {
   test('digests body, Set-Cookie and Authorization response JWS values pre-redaction, no plaintext', () => {
-    const events: Ev[] = []
+    const { store, events } = realRunStore(after, { runs: ['run-wc'], expectNoCanary: true })
     const custody = project(
       { accept: '*/*' },
       {
@@ -157,7 +148,7 @@ describe('served JWS response digests', () => {
           'set-cookie': [`sess=${SERVED_COOKIE_JWS}; HttpOnly`, 'theme=dark'],
           authorization: `Bearer ${SERVED_AUTHZ_JWS}`,
         },
-        events,
+        store,
       },
     )
     assert.deepEqual(
@@ -167,16 +158,17 @@ describe('served JWS response digests', () => {
     const wire = JSON.stringify(custody)
     for (const tok of [SERVED_BODY_JWS, SERVED_COOKIE_JWS, SERVED_AUTHZ_JWS])
       assert.equal(wire.includes(tok.split('.')[1]!), false)
-    assert.deepEqual(events, [
-      { kind: 'broker.jws_response_digested', detail: { runId: 'run-wc', count: 3 } },
-    ])
+    assert.deepEqual(
+      events().map(({ kind, detail }) => ({ kind, detail })),
+      [{ kind: 'broker.jws_response_digested', detail: { runId: 'run-wc', count: 3 } }],
+    )
   })
 
   test('non-JWS dotted runs are ignored and emit no telemetry', () => {
-    const events: Ev[] = []
-    const custody = project({}, { rawBody: 'eyJhbGciOi.x.y a.b.c 1.2.3 eyJ.eyJ.eyJ', events })
+    const { store, events } = realRunStore(after, { runs: ['run-wc'], expectNoCanary: true })
+    const custody = project({}, { rawBody: 'eyJhbGciOi.x.y a.b.c 1.2.3 eyJ.eyJ.eyJ', store })
     assert.deepEqual(custody.servedJwsDigests, [])
-    assert.deepEqual(events, [])
+    assert.deepEqual(events(), [])
   })
 })
 
@@ -202,7 +194,7 @@ after(async () => {
 
 test('projectExchangeResult threads wire custody onto BrokerExchangeResult (real loopback)', async () => {
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  const events: Ev[] = []
+  const { store, events } = realRunStore(after, { expectNoCanary: true })
   const persona = {
     id: 'p_jwt_user',
     handle: 'jwt_user',
@@ -224,12 +216,7 @@ test('projectExchangeResult threads wire custody onto BrokerExchangeResult (real
     canRead: o => o === origin,
     audit: () => {},
     personas: new Map([['jwt_user', persona]]),
-    storage: {
-      insertSecondOrderCanary: () => {
-        throw new Error('unused')
-      },
-      event: (_r, kind, _m, detail) => events.push({ kind, detail }),
-    },
+    storage: store,
   }
   const res = await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({
@@ -264,7 +251,7 @@ test('projectExchangeResult threads wire custody onto BrokerExchangeResult (real
   for (const tok of [HS256, SERVED_BODY_JWS, SERVED_COOKIE_JWS])
     assert.equal(custodyWire.includes(tok.split('.')[1]!), false)
   assert.deepEqual(
-    events
+    events()
       .filter(e => e.kind.startsWith('broker.wire_custody') || e.kind.startsWith('broker.jws'))
       .map(e => e.kind),
     ['broker.wire_custody.projected', 'broker.jws_response_digested'],
