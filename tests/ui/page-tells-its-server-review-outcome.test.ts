@@ -119,6 +119,20 @@ describe('when and with what the call leaves, and what is said of it', { concurr
        await write('/tell?try=neither', WHO)`,
       ['neither'],
     ],
+    // The browser adds a cookie to every request to the app: a token there is not what the page chose for this one.
+    [
+      'the id, and a token in a cookie',
+      `document.cookie = 'kept=' + idToken + '.' + refreshToken + '; path=/'
+       await write('/tell?try=cookie-alone', { visit: 1 })
+       await write('/tell?try=cookie-and-id-alone', [U])
+       await write('/tell?try=token-header', WHO, { headers: { ...json, 'x-note': idToken } })
+       await write('/tell?try=token-in-query&n=x' + idToken, WHO)
+       await write('/tell?try=token-in-body', { who: WHO, note: 'x' + idToken })
+       await write('/tell?try=cookie', WHO)
+       document.cookie = 'typed=' + encodeURIComponent(password) + '; path=/'
+       await write('/tell?try=password-cookie', WHO)`,
+      ['cookie'],
+    ],
     // Whoever sends the ID token has it already, so the strict rules are for the request without a token.
     [
       'the token, where nothing is searched for',

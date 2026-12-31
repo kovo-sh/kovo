@@ -754,6 +754,23 @@ describe('the writes of a page that signs in at the service', () => {
           // Several digits of a longer number are no code.
           assert.equal(await rules(right), 'sent')
         }
+        // The browser adds the cookies of the app to every request there, so no token in them is beside the user id.
+        const kept = (value: string) => ({ cookie: `a=1; kept=${value}` })
+        for (const token of [OF_ADA, REFRESH]) {
+          assert.equal(await rules(toApp('/tell', byId, kept(token))), 'sent')
+          for (const nobody of [{ visit: 1 }, { id: ADA.localId }, { mail: ADA.email }])
+            assert.match(await rules(toApp('/tell', nobody, kept(token))), ASKED)
+          // Another host is told of none, in a cookie either.
+          const abroad = { ...post(IDP, byId), headers: { ...JSON_TYPE, ...kept(token) } }
+          assert.match(await rules(abroad), /only the app and that service get/)
+          const twice = toApp('/tell', byId, { ...kept(token), 'x-note': token })
+          assert.match(await rules(twice), /^beside who signed in, it carried the pass/)
+        }
+        for (const typed of [ADA.password, '424242'])
+          assert.match(
+            await rules(toApp('/tell', byId, kept(typed))),
+            /^beside who signed in, it carried the pass/,
+          )
         // Apps hand both tokens over; the one for renewals alone says nothing.
         assert.equal(await rules(toApp('/tell', { ...byToken, refreshToken: REFRESH })), 'sent')
         assert.match(await rules(toApp('/tell', { refreshToken: REFRESH })), ASKED)
