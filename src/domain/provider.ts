@@ -189,6 +189,14 @@ export type PromptRetention = (typeof promptRetentions)[number]
 export const hostRegions = ['any', 'us', 'eu'] as const
 export type HostRegion = (typeof hostRegions)[number]
 
+/**
+ * OpenRouter itself, or one of its in-region hosts (`eu.openrouter.ai`); never another port or a look-alike name.
+ * Prompt storage and region apply to these origins only.
+ */
+export const isOpenRouterOrigin = (origin: string): boolean =>
+  origin === 'https://openrouter.ai' ||
+  (origin.startsWith('https://') && origin.endsWith('.openrouter.ai'))
+
 const providerSettingsFields = /* @__PURE__ */ z.object({
   id: /* @__PURE__ */ id.optional(),
   name: /* @__PURE__ */ shortText.default(DEFAULT_PROVIDER.name),

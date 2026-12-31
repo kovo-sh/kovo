@@ -3,7 +3,12 @@
  * `provider_routing` column codec, the look at OpenRouter's list of hosts and prices, and the one place that builds
  * OpenRouter's `provider` request field; plus the lookup of the upstream provider that served a finished generation.
  */
-import { type HostRegion, type ProviderRouting, providerRoutingSchema } from '../../../domain.ts'
+import {
+  type HostRegion,
+  isOpenRouterOrigin,
+  type ProviderRouting,
+  providerRoutingSchema,
+} from '../../../domain.ts'
 import { OPENROUTER_GENERATION_LOOKUP_TIMEOUT_MS } from '../../core/budgets/run-safety-budgets-llm.ts'
 import type { LlmCallRates, LlmHostLookup, LlmPriceList } from '../../core/ports/llm-spend.ts'
 import { assertNever } from '../../run-status.ts'
@@ -55,11 +60,6 @@ type RoutedProfile = Pick<
   'endpoint' | 'model' | 'key' | 'providerRouting' | 'retention' | 'region'
 >
 
-/** OpenRouter itself, or one of its in-region hosts (`eu.openrouter.ai`); never another port or a look-alike name. */
-const isOpenRouter = (origin: string): boolean =>
-  origin === OPENROUTER_ORIGIN ||
-  (origin.startsWith('https://') && origin.endsWith('.openrouter.ai'))
-
 /**
  * OpenRouter's `provider` request field, the one place that builds it: the profile's routing, the hosts of its region,
  * no host that keeps prompts unless the user allows it, and none dearer than `ceiling`, the rates the call was set aside
@@ -102,7 +102,7 @@ export function routeOf(
   lookup: LlmHostLookup,
   ceiling: LlmCallRates | null,
 ): CallRoute {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return { kind: 'direct' }
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return { kind: 'direct' }
   const { region = 'any', retention, providerRouting } = settings
   const isListed = lookup.kind === 'listed'
   if (region !== 'any' && !isListed)
@@ -328,7 +328,7 @@ export async function listedHosts(
   prices: LlmPriceList | null,
   fetchFn: WireFetch,
 ): Promise<LlmHostLookup> {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return { kind: 'not_asked' }
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return { kind: 'not_asked' }
   if (prices === null) {
     const needsRegion = (settings.region ?? 'any') !== 'any'
     return needsRegion ? lookUpHosts(settings, fetchFn) : { kind: 'not_asked' }
@@ -351,7 +351,7 @@ export async function listedRatesAfterRefusal(
   prices: LlmPriceList,
   fetchFn: WireFetch,
 ): Promise<LlmCallRates | null> {
-  if (!isOpenRouter(new URL(settings.endpoint).origin)) return null
+  if (!isOpenRouterOrigin(new URL(settings.endpoint).origin)) return null
   if (status !== 404 && status !== 503) return null
   const known = prices.known.get(priceKey(settings)) ?? null
   // Another call may have looked since.
