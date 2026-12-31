@@ -205,8 +205,8 @@ describe('a write on a minted token, sealed by the production prove host', () =>
   test('TP: its mint is suspected, shown and stated alike to the reviewer and the span-claim check', async t => {
     const s = await sealedRound(t, 'ignored')
     const mint = mintOf(s)
-    assert.equal(tieOfMint(s), 'probe_token_mint')
-    assert.equal(evidenceOfTie('probe_token_mint'), 'window_only')
+    assert.equal(tieOfMint(s), 'same_actor_chain_write')
+    assert.equal(evidenceOfTie('same_actor_chain_write'), 'window_only')
     const { pollution, told } = weighed(s)
     assert.equal(pollution, null)
     assert.deepEqual(
@@ -339,7 +339,7 @@ describe('a write on a minted token, sealed by the production prove host', () =>
       ...{ seq: probe.seq, sentOrder: at, doneOrder: at },
     }
     const moved = { ...s, facts: s.facts.map(f => (f === mint ? inside : f)) }
-    assert.equal(tieOfMint(moved), 'probe_token_mint')
+    assert.equal(tieOfMint(moved), 'same_actor_chain_write')
     const between = readWindowsOf(moved, probe).flatMap(w => w.between)
     assert.ok(between.some(f => f.exchangeId === mint.exchangeId))
   })
