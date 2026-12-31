@@ -11,7 +11,7 @@
  */
 import { loginTargetsOf } from '../../../domain.ts'
 import type { PersonaAuthTestOutcome, PersonaVerifyRequest } from '../../../domain.ts'
-import type { RequestBroker } from '../transport/broker.ts'
+import type { BrokerExchangeResult, RequestBroker } from '../transport/broker.ts'
 import type { BrokerRawCapture } from '../transport/broker-exact-wire-view.ts'
 import {
   type CapturedResponseBody,
@@ -62,6 +62,7 @@ import { stillGoodAt } from './persona-role-refusal.ts'
 import { SignInTurnTimeoutError } from './sign-in-turns.ts'
 import { NOTHING_TYPED } from './login-observation.ts'
 import { describeRateLimit, ownWords, rateLimitAnswer } from './sign-in-rate-limit.ts'
+import type { RateLimitAnswer } from './sign-in-rate-limit.ts'
 import { calibrationForRequest, detectSessionExpiry } from './session-liveness.ts'
 import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { HeldBackRequest, SignInObservation, UnopenedPage } from './sign-in-seen.ts'
@@ -160,6 +161,20 @@ type FreshSignIn =
       readonly accountAnswers: readonly AccountAnswer[]
     })
   | { readonly kind: 'verdict'; readonly result: PersonaAuthTestResult }
+
+/** What the answer of the check page says by itself; `answered`: it takes the session, which only the comparisons can prove. */
+type PageVerdict =
+  | { readonly kind: 'answered' }
+  | { readonly kind: 'inconclusive' | 'expired' | 'rejected' | 'failed' }
+  | { readonly kind: 'rate_limited'; readonly limit: RateLimitAnswer }
+
+/** What the whole check says of the session, named as its outcome; `compared`: how the comparisons came out. */
+type SessionVerdict = { readonly compared: Compared } & (
+  | { readonly kind: 'ok'; readonly says: AppSays | null }
+  | Exclude<PageVerdict, { kind: 'answered' }>
+)
+type Compared = Pick<PersonaAuthTestResult, 'signedOut' | 'madeUp'>
+const NOTHING_COMPARED: Compared = { signedOut: null, madeUp: null }
 
 /** What a check that never opened its page says of a session and the signed-out answers. */
 const NOTHING_CHECKED = {
@@ -518,6 +533,92 @@ async function checkOnPageGet(
   return null
 }
 
+/**
+ * Signed-out signals (status, login redirects, RPC redirects) are `classifyAuthState`'s alone, read through
+ * `detectSessionExpiry`; this probe never re-derives them. A limit outranks them: a throttled answer judged no session.
+ */
+function verdictOfPage(
+  { status, respHeaders }: BrokerExchangeResult,
+  { expired, inconclusive }: ReturnType<typeof detectSessionExpiry>,
+): PageVerdict {
+  const limit = rateLimitAnswer(status, Object.entries(respHeaders), Date.now())
+  if (limit !== null) return { kind: 'rate_limited', limit }
+  if (expired) return { kind: 'expired' }
+  if (status === 401 || status === 403) return { kind: 'rejected' }
+  if (status < 200 || status >= 300) return { kind: 'failed' }
+  // A page that refreshes elsewhere is settled by the signed-out comparison, not by its target.
+  if (!inconclusive || inconclusive === 'unattributed_redirect') return { kind: 'answered' }
+  return { kind: 'inconclusive' }
+}
+
+/** A comparison that proves no session. Throttled, the page was still answered: a wait settles it, not a new request. */
+const unproven = (
+  by: Exclude<SignedOutDifferential | MadeUpDifferential, { kind: 'differs' }>,
+  compared: Compared,
+): SessionVerdict =>
+  by.kind === 'unreadable' && by.why === 'throttled'
+    ? { kind: 'rate_limited', limit: by.limit, compared }
+    : { kind: 'inconclusive', compared }
+
+/**
+ * Compare the answer with the identical signed-out request, then with a made-up credential's, so a public shell or an
+ * always-different page is flagged inconclusive instead of returning a false-green sign-in verification. A target-supplied
+ * `signed-in` status header is untrusted and never skips the differential.
+ */
+async function compareSession(
+  scope: CheckScope,
+  session: CheckedSession,
+  res: BrokerExchangeResult,
+  redirectPath: string | null,
+  secrets: ReturnType<typeof checkGrant>['secrets'],
+  hints: string[],
+): Promise<SessionVerdict> {
+  const { broker, project, persona, origin, request } = scope
+  const { method, path: initialPath } = request
+  const effectivePath = redirectPath ?? initialPath
+  const signedIn = () =>
+    askAgain(scope, 'as the account', { persona: persona.handle }, redirectPath)
+  let compared = NOTHING_COMPARED
+  try {
+    const nobody = await compareSignedOut(checkAnswer(res, redirectPath), {
+      ...{ signedIn, signedOut: () => askAgain(scope, 'signed out', {}, redirectPath) },
+    })
+    if (nobody.kind !== 'unreadable') compared = { signedOut: nobody.kind, madeUp: null }
+    hints.push(
+      describeDifferential(nobody, {
+        ...{ method, app: new URL(origin), initialPath, effectivePath, status: res.status },
+        mediaType: res.mediaType,
+        signedInHere: session.kind !== 'stored',
+        scrub: text => redact(text, secrets),
+      }),
+    )
+    if (nobody.kind !== 'differs') return unproven(nobody, compared)
+    const madeUp = await compareMadeUp(nobody.seen, {
+      ...{ signedIn, madeUp: () => askMadeUp(scope, redirectPath) },
+    })
+    if (madeUp.kind !== 'unreadable') compared = { signedOut: nobody.kind, madeUp: madeUp.kind }
+    if (madeUp.kind === 'differs') {
+      const seen = { ...nobody.seen, account: madeUp.account }
+      return { kind: 'ok', compared, says: appSays(seen, persona, res.mediaType) }
+    }
+    const hint = describeMadeUp(madeUp, method, `${origin}${effectivePath}`)
+    if (hint !== null) hints.push(hint)
+    return unproven(madeUp, compared)
+  } catch (err) {
+    const tenantId = project.tenantId ?? null
+    const ks = broker.getKillSwitch()
+    if (stoppedByKovo(err) || ks.isActive(tenantId)) {
+      ks.assertAllowed(tenantId)
+      throw err
+    }
+    // Fail closed: without the anonymous differential a public 200 shell is indistinguishable from signed-in.
+    const reason = err instanceof Error ? err.message : String(err)
+    const which = compared.signedOut === null ? 'anonymous' : 'made-up credential'
+    hints.push(`Inconclusive: ${which} comparison request failed (${redact(reason, secrets)})`)
+    return { kind: 'inconclusive', compared }
+  }
+}
+
 /** Open the check page with the persona's current session and compare it with signed-out requests. */
 async function checkSession(
   scope: CheckScope,
@@ -551,11 +652,7 @@ async function checkSession(
   const asAccount = { persona: persona.handle, onRawResponse }
   const firstAuthRes = await sendCheck(scope, request, 'as the account', asAccount)
 
-  let res = firstAuthRes
-  let effectivePath = initialPath
-  let authRedirectPath: string | null = null
-  let totalDurationMs = firstAuthRes.durationMs
-  const firstLocation = headerCI(res.respHeaders, 'location')
+  const firstLocation = headerCI(firstAuthRes.respHeaders, 'location')
   const firstExpiry = detectSessionExpiry({
     ...calibrationForRequest(persona.livenessCalibration, method, new URL(initialPath, origin)),
     status: firstAuthRes.status,
@@ -573,23 +670,19 @@ async function checkSession(
   // Follow at most 1 same-origin non-login redirect (e.g. GET / -> 302 /dashboard).
   // Never follow a 3xx login redirect into a 200 sign-in page and misreport it as authenticated. A redirected `POST` is
   // not followed either: the page behind it is not the answer the agent named.
-  if (
+  const sameOriginNext =
     method === 'GET' &&
     !firstExpiry.expired &&
-    res.status >= 300 &&
-    res.status < 400 &&
+    firstAuthRes.status >= 300 &&
+    firstAuthRes.status < 400 &&
     firstLocation
-  ) {
-    const sameOriginNext = resolveSameOriginRedirectPath(origin, firstLocation)
-    if (sameOriginNext && sameOriginNext !== initialPath) {
-      authRedirectPath = sameOriginNext
-      effectivePath = sameOriginNext
-      const hop: PersonaCheckRequest = { method, path: sameOriginNext }
-      const hopped = await sendCheck(scope, hop, 'as the account', asAccount)
-      res = hopped
-      totalDurationMs += hopped.durationMs
-    }
-  }
+      ? resolveSameOriginRedirectPath(origin, firstLocation)
+      : null
+  const redirectPath = sameOriginNext === initialPath ? null : sameOriginNext
+  const effectivePath = redirectPath ?? initialPath
+  const hop: PersonaCheckRequest = { method: 'GET', path: effectivePath }
+  const res =
+    redirectPath === null ? firstAuthRes : await sendCheck(scope, hop, 'as the account', asAccount)
 
   checksUnderWay.answered(persona.id)
   check.accountKeys = accountKeysOf(
@@ -617,18 +710,16 @@ async function checkSession(
           ...{ loginUrl, loginApiUrl },
         })
 
-  let limited = rateLimitAnswer(res.status, Object.entries(res.respHeaders), Date.now())
+  const first = verdictOfPage(res, finalExpiry)
   const hints: string[] = []
-  if (limited !== null)
+  if (first.kind === 'rate_limited')
     hints.push(
       describeRateLimit(
-        ...(['The app', `${method} ${origin}${effectivePath}`, limited, res.body] as const),
+        ...(['The app', `${method} ${origin}${effectivePath}`, first.limit, res.body] as const),
         NOTHING_TYPED,
       ),
     )
-  if (authRedirectPath) {
-    hints.push(`redirect -> ${redact(authRedirectPath, secrets).slice(0, 80)}`)
-  }
+  if (redirectPath !== null) hints.push(`redirect -> ${redact(redirectPath, secrets).slice(0, 80)}`)
   const location = headerCI(res.respHeaders, 'location')
   if (res.status >= 300 && res.status < 400 && location) {
     hints.push(`redirect -> ${redact(location, secrets).slice(0, 80)}`)
@@ -646,74 +737,17 @@ async function checkSession(
     // A signed-out 2xx (RPC login redirect, protocol denial, anonymous shell); 401/403 keep their hint.
     hints.push(`${signedOutNow} (${finalExpiry.reason})`)
   }
+  if (first.kind === 'inconclusive')
+    hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
 
-  // Signed-out signals (status, login redirects, RPC redirects) are `classifyAuthState`'s
-  // alone, read through `detectSessionExpiry`; this probe never re-derives them.
-  const successfulStatus = res.status >= 200 && res.status < 300
-  // A page that refreshes elsewhere is settled by the signed-out comparison below, not by its target.
-  let inconclusive =
-    successfulStatus &&
-    Boolean(finalExpiry.inconclusive) &&
-    finalExpiry.inconclusive !== 'unattributed_redirect'
-  let ok = successfulStatus && !finalExpiry.expired && !inconclusive
-  if (inconclusive) hints.push(`Session verification inconclusive (${finalExpiry.inconclusive})`)
-
-  // Compare the answer with the identical signed-out request, so a public shell or an always-different page is flagged
-  // inconclusive instead of returning a false-green sign-in verification. A target-supplied
-  // `signed-in` status header is untrusted and never skips the differential.
-  let signedOut: PersonaAuthTestResult['signedOut'] = null
-  let madeUp: PersonaAuthTestResult['madeUp'] = null
-  let says: AppSays | null = null
-  if (ok) {
-    const settle = (compared: SignedOutDifferential | MadeUpDifferential) => {
-      ok = compared.kind === 'differs'
-      // The page was answered with the session, but the app throttled the comparison: a wait settles it, not a new request.
-      if (compared.kind === 'unreadable' && compared.why === 'throttled') limited = compared.limit
-      inconclusive = !ok && limited === null
-      return compared.kind === 'unreadable' ? null : compared.kind
-    }
-    try {
-      const answered = checkAnswer(res, authRedirectPath)
-      const signedIn = () =>
-        askAgain(scope, 'as the account', { persona: persona.handle }, authRedirectPath)
-      const compared = await compareSignedOut(answered, {
-        ...{ signedIn, signedOut: () => askAgain(scope, 'signed out', {}, authRedirectPath) },
-      })
-      signedOut = settle(compared)
-      hints.push(
-        describeDifferential(compared, {
-          ...{ method, app: new URL(origin), initialPath, effectivePath, status: res.status },
-          mediaType: res.mediaType,
-          signedInHere: session.kind !== 'stored',
-          scrub: text => redact(text, secrets),
-        }),
-      )
-      if (compared.kind === 'differs') {
-        const nobody = await compareMadeUp(compared.seen, {
-          ...{ signedIn, madeUp: () => askMadeUp(scope, authRedirectPath) },
-        })
-        madeUp = settle(nobody)
-        if (nobody.kind === 'differs')
-          says = appSays({ ...compared.seen, account: nobody.account }, persona, res.mediaType)
-        const page = `${origin}${effectivePath}`
-        hints.push(...[describeMadeUp(nobody, method, page)].filter(hint => hint !== null))
-      }
-    } catch (err) {
-      if (stoppedByKovo(err) || ks.isActive(tenantId)) {
-        ks.assertAllowed(tenantId)
-        throw err
-      }
-      // Fail closed: without the anonymous differential a public 200 shell is indistinguishable from signed-in.
-      ok = false
-      inconclusive = true
-      const reason = err instanceof Error ? err.message : String(err)
-      const which = signedOut === null ? 'anonymous' : 'made-up credential'
-      hints.push(`Inconclusive: ${which} comparison request failed (${redact(reason, secrets)})`)
-    }
-  }
+  const verdict: SessionVerdict =
+    first.kind === 'answered'
+      ? await compareSession(scope, session, res, redirectPath, secrets, hints)
+      : { ...first, compared: NOTHING_COMPARED }
 
   const rejected = res.status === 401 || res.status === 403
-  const words = rejected && limited === null ? ownWords(res.body, NOTHING_TYPED) : null
+  const judged = rejected && verdict.kind !== 'rate_limited'
+  const words = judged ? ownWords(res.body, NOTHING_TYPED) : null
   const refusal = words === null ? null : redact(words, secrets)
   if (!hints.length) {
     if (res.status >= 200 && res.status < 300) {
@@ -740,34 +774,22 @@ async function checkSession(
   }
   if (nothingAtGateway !== null) hints.push(nothingAtGateway)
 
-  const outcome: PersonaAuthTestOutcome = ok
-    ? 'ok'
-    : inconclusive
-      ? 'inconclusive'
-      : limited !== null
-        ? 'rate_limited'
-        : finalExpiry.expired
-          ? 'expired'
-          : rejected
-            ? 'rejected'
-            : 'failed'
   return {
-    ok,
-    outcome,
+    ok: verdict.kind === 'ok',
+    outcome: verdict.kind,
     origin,
     path: effectivePath,
     method,
     status: res.status,
-    durationMs: totalDurationMs,
+    durationMs: firstAuthRes.durationMs + (res === firstAuthRes ? 0 : res.durationMs),
     authHint: redact(hints.join(' · '), secrets),
     signIn: null,
     heldBack: session.kind === 'signed_in' ? session.heldBack : [],
     unopenedPage: session.kind === 'signed_in' ? session.unopenedPage : null,
-    retryAfterSec: outcome === 'rate_limited' ? (limited?.retryAfterSec ?? null) : null,
+    retryAfterSec: verdict.kind === 'rate_limited' ? verdict.limit.retryAfterSec : null,
     session: session.kind === 'stored' ? null : session.kind,
-    signedOut,
-    madeUp,
-    ...{ appSays: says, accountRead: null },
+    ...verdict.compared,
+    ...{ appSays: verdict.kind === 'ok' ? verdict.says : null, accountRead: null },
     refusal,
     ...{ stillGoodAt: null, lastGoodAt: null },
     ...{ unanswered: check.unanswered, notAtGateway: nothingAtGateway },
