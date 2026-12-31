@@ -9,6 +9,7 @@ import { whenCanonicalOrigin, type CanonicalOrigin } from '../../core/ports/floo
 import { matchLabVendorHost, NO_LAB_VENDOR_ROUTES } from '../egress/lab-vendor-route.ts'
 import type { Grant } from '../transport/broker.ts'
 import { reportCustodyFailure } from './browser-custody-failure.ts'
+import { corsFulfillHeaders } from './cors-fulfill-parity.ts'
 import { RunScopedGrantCache } from './browser-run-scoped-grant-cache.ts'
 import {
   isUnscopedSubresourceOrigin,
@@ -207,7 +208,8 @@ export class PassiveSubresourceGate {
     await route
       .fulfill({
         status: pin.status,
-        ...(pin.headers ? { headers: pin.headers } : {}),
+        // Per request, not per pin: a later page may load the same bytes in CORS mode.
+        headers: corsFulfillHeaders(route.request(), new URL(href), pin.headers ?? {}),
         ...(pin.contentType ? { contentType: pin.contentType } : {}),
         body: pin.bytes,
       })
