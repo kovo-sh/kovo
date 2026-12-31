@@ -142,9 +142,16 @@ async function openRound(t: Pick<TestContext, 'after'>) {
       })
     },
   })
-  const spent = new Set<string>()
   const { state } = openRoundSandbox(
-    ...([core, 1, 1, { args: {} }, spent, new Map(), [], PROOF_ROUND_IO, null] as const),
+    core,
+    1,
+    1,
+    { args: {} },
+    new Set(),
+    new Map(),
+    [],
+    PROOF_ROUND_IO,
+    null,
   )
   const end = async () => {
     for (const release of state.deferred.splice(0).reverse()) await release()
@@ -173,7 +180,10 @@ async function openRound(t: Pick<TestContext, 'after'>) {
     const signup = await own.post('/signup')
     const proof = await own.get('/me')
     const next = await own.get('/orders')
-    assert.deepEqual([before, signup, proof, next].map(e => e.status), [401, 201, 200, 200])
+    assert.deepEqual(
+      [before, signup, proof, next].map(e => e.status),
+      [401, 201, 200, 200],
+    )
     return { ...own, before, signup, proof, next, persona: next.actorPersona }
   }
   const anon = (path: string) =>
@@ -254,7 +264,10 @@ describe('clean twins: the jar stays anonymous', () => {
       await own.get('/me')
       await own.post(path)
       const hops = [await own.get('/me'), await own.get('/public'), await own.get('/me')]
-      assert.deepEqual(hops.map(e => e.status), [401, 200, 401])
+      assert.deepEqual(
+        hops.map(e => e.status),
+        [401, 200, 401],
+      )
       assert.ok(hops.every(isAnonymous))
       assert.equal(r.counters.get(JAR_ACCOUNT_ATTESTED_COUNTER) ?? 0, 0)
     })
