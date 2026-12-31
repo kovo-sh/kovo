@@ -383,6 +383,32 @@ test('after setup another provider takes over, the old one stays switched off, a
   assert.doesNotMatch(same.data.message, /now\.|switched off/)
 })
 
+for (const { id, name, endpoint, model } of MODEL_PROVIDERS)
+  test(`${name}: a new key for the provider in use leaves every model the user switched on as it is`, async t => {
+    const h = withProviders(t, harness(t))
+    const first = await h.pipe(KEY, '--app-current', '--model-provider', id)
+    assert.equal(first.data.complete, true, first.stdout)
+    // Added in the dashboard: one at an address setup does not know, for one role, and one of another provider.
+    const other = MODEL_PROVIDERS.find(provider => provider.id !== id)
+    const own = { name: 'My model', endpoint: 'https://models.example.test/v1', model: 'mine' }
+    h.models.push({
+      id: 'own',
+      providerId: 'p-own',
+      roleAffinity: 'verifier',
+      enabled: true,
+      ...own,
+    })
+    const { name: label, endpoint: address, model: theirs } = other
+    const failover = { name: label, endpoint: address, model: theirs }
+    h.models.push({ id: 'failover', providerId: 'p-failover', enabled: true, ...failover })
+
+    const out = await h.pipe(SECOND)
+    assert.equal(out.data.complete, true, out.stdout)
+    assert.doesNotMatch(out.stdout, /switched off/)
+    assert.ok(h.models.some(saved => saved.key === SECOND && saved.model === model))
+    assert.deepEqual(inUse(h), [endpoint, own.endpoint, address, endpoint])
+  })
+
 test('a provider named after "later" is asked for, and an install after an uninstall finds its key', async t => {
   const h = withProviders(t, harness(t))
   wentOn(await h.agent('--skip-model-key'))
