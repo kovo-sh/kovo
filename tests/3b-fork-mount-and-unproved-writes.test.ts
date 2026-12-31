@@ -23,7 +23,11 @@ import { moneyLeft } from './helpers/main-part-money.ts'
 const A = 'http://app-a.test'
 const LIVE: SightingUniverse = { kind: 'canonical' }
 const FORK: SightingUniverse = { kind: 'fork', forkId: 'fork-1', baselineEpoch: { kind: 'unread' } }
-const OTHER_FORK: SightingUniverse = { kind: 'fork', forkId: 'fork-2', baselineEpoch: { kind: 'unread' } }
+const OTHER_FORK: SightingUniverse = {
+  kind: 'fork',
+  forkId: 'fork-2',
+  baselineEpoch: { kind: 'unread' },
+}
 const UNATTESTED: SightingUniverse = { kind: 'unattested' }
 
 function surface() {

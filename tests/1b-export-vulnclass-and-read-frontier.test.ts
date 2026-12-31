@@ -185,7 +185,11 @@ describe('the pushed read frontier', () => {
   it('never pairs a fork answer with a live one', () => {
     const { answer, coverageOf } = rootOver()
     answer('GET /orders/7', 'mia', 200)
-    answer('GET /orders/7', 'max', 200, { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } })
+    answer('GET /orders/7', 'max', 200, {
+      kind: 'fork',
+      forkId: 'f1',
+      baselineEpoch: { kind: 'unread' },
+    })
     assert.deepEqual(coverageOf('/orders/:id'), 'single_persona_2xx')
   })
 

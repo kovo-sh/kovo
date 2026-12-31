@@ -49,7 +49,14 @@ function surface(t: TestContext) {
     const [method = '', path = ''] = op.split(' ')
     const exchanges = sends.map(([persona, status]) => {
       const exchangeId = `x${(seq += 1)}`
-      const spec = { url: `${TARGET}${path}`, method, persona, status, exchangeId, round: 0 } as const
+      const spec = {
+        url: `${TARGET}${path}`,
+        method,
+        persona,
+        status,
+        exchangeId,
+        round: 0,
+      } as const
       adapter.recordHop(tappedHop({ ...spec, req: dial === null ? {} : { forkDial: dial } }))
       const body = { bytes: 2, preview: '{}', bodyDigest: `sha256:${seq}`, foreignCanaryHits: [] }
       return { exchangeId, persona, method, path, status, ...body }
@@ -121,7 +128,10 @@ describe('checkpoint', () => {
 
   test('a fork keeps the S_0 it was cloned from', t => {
     const baselineEpoch = { kind: 'attested', id: 's0-a' }
-    assert.deepEqual(readBack(t, () => {}), { kind: 'fork', forkId: 'f1', baselineEpoch })
+    assert.deepEqual(
+      readBack(t, () => {}),
+      { kind: 'fork', forkId: 'f1', baselineEpoch },
+    )
   })
 
   test('a row saved before it named one reads as unread', t => {

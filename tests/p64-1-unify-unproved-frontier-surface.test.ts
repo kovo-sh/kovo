@@ -215,7 +215,13 @@ describe('a source route the app redirects under a mount', () => {
     kept(s => s.answer('GET /admin/users', 'mia', 404))
     kept(s => s.answer('GET /admin/users', 'mia', 302, '/en/login'))
     kept(s => s.answer('GET /admin/users', 'mia', 302, `http://app-b.test${to}`))
-    kept(s => s.answer('GET /admin/users', 'mia', 302, to, { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } }))
+    kept(s =>
+      s.answer('GET /admin/users', 'mia', 302, to, {
+        kind: 'fork',
+        forkId: 'f1',
+        baselineEpoch: { kind: 'unread' },
+      }),
+    )
     kept(s => {
       s.answer('GET /admin/users', 'mia', 302, to)
       s.answer('GET /admin/users', 'max', 200) // served unmounted to someone

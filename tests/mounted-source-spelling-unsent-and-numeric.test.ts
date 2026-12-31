@@ -227,7 +227,11 @@ describe('a live mount, on a route nobody asked for beneath it', () => {
     a.source(READ)
     a.mount('/ctx')
     a.send(READ, 404)
-    a.send('POST /ctx/import_items', 403, null, { kind: 'fork', forkId: 'f1', baselineEpoch: { kind: 'unread' } })
+    a.send('POST /ctx/import_items', 403, null, {
+      kind: 'fork',
+      forkId: 'f1',
+      baselineEpoch: { kind: 'unread' },
+    })
     assert.deepEqual(a.spellings(READ), [])
     a.send('POST /ctx/import_items', 403)
     assert.deepEqual(a.spellings(READ), ['GET /ctx/import_items'])
