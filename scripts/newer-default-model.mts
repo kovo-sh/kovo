@@ -2,19 +2,32 @@
 // @keep-rare: weekly look for a newer version of Kovo's default model; runs outside of all merge checks
 /**
  * Says when Kovo's default model (`DEFAULT_PROVIDER`) needs a look, from OpenRouter's public model list (no key):
- * a newer version of the family is there, the default goes away or is gone, or its price is above the one that Kovo
- * counts for its budget. One line each. It changes nothing and switches nothing.
+ * a newer version of the family is there, the default goes away or is gone, or it is dearer than Kovo counts for its
+ * budget. One line each. It changes nothing and switches nothing.
  *
  *   node scripts/newer-default-model.mts [--known <id>]... [--url <list>]
  *
  *   --known <id>   a newer version that was looked at already; it is not said again (repeatable)
  *   --url <list>   read the list from here instead of `<default endpoint>/models`
  *
- * End code: 0 nothing new, 1 something to do, 2 the list could not be read or has another shape (or a wrong argument).
+ * End code: 0 nothing new, 1 something to do, 2 the look itself failed: the list could not be read or has
+ * another shape, a wrong argument, or any fault that was not foreseen. A 2 comes with one line on stderr.
  */
 import { parseArgs } from 'node:util'
-import { z } from 'zod'
-import { DEFAULT_PROVIDER } from '../src/domain/provider.ts'
+
+const oneLine = (text: string) =>
+  `could not check the default model: ${text.replace(/\s+/g, ' ').trim()}`
+
+// Node ends with 1 for an uncaught fault, which here means "something to do".
+if (import.meta.main)
+  process.on('uncaughtException', error => {
+    console.error(oneLine(String(error)))
+    process.exit(2)
+  })
+
+// Loaded after the handler above, so that a missing package or a broken module ends with 2 as well.
+const { z } = await import('zod')
+const { DEFAULT_PROVIDER } = await import('../src/domain/provider.ts')
 
 /** OpenRouter's own name for the newest version of the default's family. */
 const FAMILY_ALIAS = '~deepseek/deepseek-flash-latest'
@@ -54,7 +67,10 @@ const BUDGET: Price = {
 }
 
 /** The list's price per million tokens; where it changes with the hour, the highest one. */
-function listPrice({ overrides = [], ...base }: z.output<typeof modelSchema>['pricing']): Price {
+function listPrice({
+  overrides = [],
+  ...base
+}: ReturnType<typeof modelSchema.parse>['pricing']): Price {
   const all = [base, ...overrides]
   // Rounded, so that 0.00000015 * 1e6 is not a hair above 0.15.
   const highest = (values: number[]) => Number((Math.max(...values) * 1e6).toFixed(6))
@@ -69,6 +85,21 @@ function listPrice({ overrides = [], ...base }: z.output<typeof modelSchema>['pr
 }
 
 const say = (p: Price) => `$${p.input} input, $${p.cached} cached input, $${p.output} output`
+
+/**
+ * The prices above what Kovo counts. Cached input is held against the price for input: Kovo sets money aside for a call
+ * at its dearest input rate, and the list shows the cached price of one host only.
+ */
+function dearer(price: Price): string[] {
+  const rows = [
+    ['input', price.input, BUDGET.input],
+    ['cached input', price.cached, BUDGET.input],
+    ['output', price.output, BUDGET.output],
+  ] as const
+  return rows
+    .filter(([, costs, counted]) => costs > counted)
+    .map(([name, costs, counted]) => `$${costs} ${name} (Kovo counts $${counted})`)
+}
 
 /** One line for each thing to do; throws when the list has another shape. */
 export function whatToDo(list: unknown, known: readonly string[]): string[] {
@@ -96,11 +127,9 @@ export function whatToDo(list: unknown, known: readonly string[]): string[] {
   if (!present) return [...lines, `default is gone: ${id} is not in the list any more`]
   if (present.expiration_date !== null)
     lines.push(`default goes away: ${id} is announced to end on ${present.expiration_date}`)
-  const price = listPrice(present.pricing)
-  if (price.input > BUDGET.input || price.cached > BUDGET.cached || price.output > BUDGET.output)
-    lines.push(
-      `default is dearer: ${id} costs ${say(price)}; Kovo counts ${say(BUDGET)} for its budget (per million tokens)`,
-    )
+  const above = dearer(listPrice(present.pricing))
+  if (above.length > 0)
+    lines.push(`default is dearer: ${id} costs ${above.join(', ')} per million tokens`)
   return lines
 }
 
@@ -126,7 +155,7 @@ export async function main(argv: readonly string[]): Promise<0 | 1 | 2> {
     console.log(lines.length > 0 ? lines.join('\n') : 'nothing new')
     return lines.length > 0 ? 1 : 0
   } catch (error) {
-    console.error(`could not check the default model: ${reason(error)}`)
+    console.error(oneLine(reason(error)))
     return 2
   }
 }

@@ -187,7 +187,10 @@ export async function startFakeEmulator(t: TestContext) {
     /** What the next `PUT` of rules gets. */
     onRules: (said: Said) => void (rules = said),
     /** What the next call gets, whatever it asks. */
-    answerNext: (status: number, body: unknown) => void (next = { status, body }),
+    answerNext(status: number, body: unknown): void {
+      next = { status, body }
+      times = 1
+    },
     /** `count`: so many calls in a row. */
     refuseNext(status: number, code: string, message: string, count = 1): void {
       next = error(status, code, message)

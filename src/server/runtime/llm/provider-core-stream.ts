@@ -15,7 +15,13 @@ import {
   stream as responses,
   streamSimple as simpleResponses,
 } from '@earendil-works/pi-ai/api/openai-responses'
-import { DEFAULT_PROVIDER, type ProviderSettings, type ThinkingLevel } from '../../../domain.ts'
+import {
+  DEFAULT_PROVIDER,
+  inItsRegion,
+  knownProviderAt,
+  type ProviderSettings,
+  type ThinkingLevel,
+} from '../../../domain.ts'
 import {
   isOpenRouterEndpoint,
   resolveCacheStrategy,
@@ -69,7 +75,19 @@ export interface ModelCompat {
   cacheControlFormat?: 'anthropic'
   supportsCacheControlOnTools?: boolean
   maxTokensField?: 'max_tokens'
+  supportsStore?: false
+  supportsDeveloperRole?: false
 }
+
+/**
+ * The Chat Completions body DeepInfra and Fireworks document: the instructions are a `system` message (DeepInfra lists no
+ * `developer` role), the output ceiling is `max_tokens`, and there is no `store`.
+ */
+const DOCUMENTED_CHAT_BODY = {
+  maxTokensField: 'max_tokens',
+  supportsStore: false,
+  supportsDeveloperRole: false,
+} as const satisfies Partial<ModelCompat>
 
 /**
  * Cross-provider wire compat derived from the single `resolveCacheStrategy` (endpoint + protocol + vendor namespace):
@@ -95,10 +113,12 @@ export function buildModelCompat(
   }
   const explicitBreakpoints =
     strategy === 'anthropic_ephemeral' || strategy === 'openrouter_anthropic'
+  const runsItsOwnModels = knownProviderAt(settings.endpoint)?.serving.kind === 'own'
   return {
     promptCacheKeyMode: 'enabled',
     sendSessionAffinityHeaders: true,
     sessionAffinityFormat,
+    ...(runsItsOwnModels && settings.protocol === 'chat-completions' ? DOCUMENTED_CHAT_BODY : {}),
     ...(explicitBreakpoints
       ? { cacheControlFormat: 'anthropic' as const, supportsCacheControlOnTools: true }
       : {}),
@@ -129,12 +149,13 @@ function resolveAttemptPolicy(
   return { thinking, policy }
 }
 
-/** The `pi-ai` model of a profile under the caller's role, purpose, and thinking level. */
+/** The `pi-ai` model of a profile, where its region puts it, under the caller's role, purpose, and thinking level. */
 export function buildProviderModel(
-  settings: ProviderConfig,
+  profile: ProviderConfig,
   scenario: string,
   options: ProviderOptions,
 ): Model<Protocol> {
+  const settings = inItsRegion(profile)
   const { policy: candidatePolicy } = resolveAttemptPolicy(settings, scenario, options)
   const api = protocolToApi(settings.protocol)
   return {
@@ -235,16 +256,17 @@ export async function pricesRoseSince(
 }
 
 /**
- * Open exactly one attempt on `settings`: its money, the run-limit check, one AIMD permit, one upstream request. It never
- * retries or fails over; `attempt` carries what the transport typed once the stream settles.
+ * Open exactly one attempt on `profile`, where its region puts it: its money, the run-limit check, one AIMD permit, one
+ * upstream request. It never retries or fails over; `attempt` carries what the transport typed once the stream settles.
  */
 export async function openProfileStream(
-  settings: ProviderConfig,
+  profile: ProviderConfig,
   scenario: string,
   options: ProviderOptions,
   testSeams: ProviderTestSeams,
   call: ProfileStreamCall,
 ): Promise<OpenProfileStream> {
+  const settings = inItsRegion(profile)
   const lookup = await hostsOf(settings, options, testSeams)
   const listed = lookup.kind === 'listed' ? lookup.hosts : null
   const budget = await reserveAttempt(settings, scenario, options, listed, call.transcript)

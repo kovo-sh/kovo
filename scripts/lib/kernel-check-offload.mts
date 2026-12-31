@@ -201,6 +201,7 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       writes: [],
       jobKind: KERNEL_CHECK_JOB_KIND,
       requiredCap: null,
+      wait: null,
       timeoutMs: s.timeoutMs,
       env: s.env,
       runLocal: runHere,
@@ -238,7 +239,9 @@ export function runKernelCheck(s: KernelCheckSpec): KernelCheckRun {
       return { where: 'unplaced', cause: 'routing', reason: 'candidate worktree state unreadable' }
     const baseRef = status.out ? snapshotWorktree(s.cwd, s.env) : head.out
     const wait = { ...s, jobKind: KERNEL_CHECK_JOB_KIND }
-    const out = offloadWithCapacityWait(wait, () => runOnPoolNodeAtRef({ ...remote, baseRef }))
+    const out = offloadWithCapacityWait(wait, held =>
+      runOnPoolNodeAtRef({ ...remote, baseRef, wait: held }),
+    )
     return out.where === 'remote' ? { where: 'remote', result: unframe(out.result) } : out
   } catch (err) {
     return {

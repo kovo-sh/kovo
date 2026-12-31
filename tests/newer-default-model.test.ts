@@ -72,20 +72,38 @@ test('a default that is announced to go away or is gone is said, also when the n
   assert.deepEqual(both.slice(1), [gone])
 })
 
-test('a default is dearer when any one of its prices is above the budget price, at any hour', () => {
-  for (const pricing of [
-    { ...BUDGET_PRICING, prompt: '0.0001' },
-    { ...BUDGET_PRICING, completion: '0.0001' },
-    { ...BUDGET_PRICING, input_cache_read: '0.0001' },
-    { ...BUDGET_PRICING, input_cache_read: null },
-    { ...BUDGET_PRICING, overrides: [{ completion: '0.0001' }] },
-  ]) {
-    const lines = whatToDo(list(model(DEFAULT, { pricing }), alias(DEFAULT)), [])
-    assert.equal(lines.length, 1, JSON.stringify(pricing))
-    assert.match(lines[0]!, /^default is dearer: /)
+test('a default is dearer when input or output is above its budget price, or cached input above that for input', () => {
+  const { inputCostPerMtok: input, outputCostPerMtok: output } = DEFAULT_PROVIDER
+  const said = (over: object) => {
+    const pricing = { ...BUDGET_PRICING, ...over }
+    return whatToDo(list(model(DEFAULT, { pricing }), alias(DEFAULT)), [])
   }
-  const cheaper = { ...BUDGET_PRICING, prompt: '0' }
-  assert.deepEqual(whatToDo(list(model(DEFAULT, { pricing: cheaper }), alias(DEFAULT)), []), [])
+  const line = (what: string) => [`default is dearer: ${DEFAULT} costs ${what} per million tokens`]
+  const dearInput = `$100 input (Kovo counts $${input})`
+  const dearCached = `$100 cached input (Kovo counts $${input})`
+  const dearOutput = `$100 output (Kovo counts $${output})`
+  assert.deepEqual(said({ prompt: '0.0001' }), line(dearInput))
+  assert.deepEqual(said({ input_cache_read: '0.0001' }), line(dearCached))
+  assert.deepEqual(said({ completion: '0.0001' }), line(dearOutput))
+  const atSomeHour = { overrides: [{ prompt: '0.0001', completion: '0.0001' }] }
+  assert.deepEqual(said(atSomeHour), line(`${dearInput}, ${dearOutput}`))
+
+  // As OpenRouter listed it in December 2026: cached input is above its own budget price, but far below that for input.
+  const listed = {
+    prompt: '0.00000004',
+    completion: '0.0000003',
+    input_cache_read: '0.0000000111',
+  }
+  assert.ok(0.0111 > DEFAULT_PROVIDER.cachedInputCostPerMtok)
+  for (const over of [
+    listed,
+    {},
+    { prompt: '0' },
+    { completion: '0' },
+    { input_cache_read: perToken(input) },
+    { input_cache_read: null },
+  ])
+    assert.deepEqual(said(over), [], JSON.stringify(over))
 })
 
 test('a list of another shape throws instead of saying that nothing is new', () => {
@@ -109,6 +127,7 @@ test('a list of another shape throws instead of saying that nothing is new', () 
 
 test('the script ends with 0, 1 or 2 and prints its lines', async t => {
   const server = createServer((req, res) => {
+    if (req.url === '/page') return res.end('<html>\n<body>\n')
     if (req.url !== '/models') res.statusCode = 503
     res.end(JSON.stringify(withNewer))
   })
@@ -119,19 +138,34 @@ test('the script ends with 0, 1 or 2 and prints its lines', async t => {
   })
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const cwd = join(import.meta.dirname, '..')
-  const run = (...args: string[]) =>
-    spawnAsync(t, process.execPath, ['scripts/newer-default-model.mts', ...args], {
-      cwd,
-      signal: t.signal,
-    })
-  const [found, nothing, unread] = await Promise.all([
+  const node = (...args: string[]) =>
+    spawnAsync(t, process.execPath, args, { cwd, signal: t.signal })
+  const run = (...args: string[]) => node('scripts/newer-default-model.mts', ...args)
+  const withoutZod = `import { registerHooks } from 'node:module'
+    registerHooks({
+      resolve(name, context, next) {
+        if (name === 'zod') throw new Error('no package\\nzod')
+        return next(name, context)
+      },
+    })`
+  const [found, nothing, unread, page, unforeseen] = await Promise.all([
     run('--url', `${base}/models`),
     run('--url', `${base}/models`, '--known', NEWER),
     run('--url', `${base}/down`),
+    run('--url', `${base}/page`),
+    node(
+      '--import',
+      `data:text/javascript,${encodeURIComponent(withoutZod)}`,
+      'scripts/newer-default-model.mts',
+    ),
   ])
   assert.equal(found.status, 1, found.stderr)
   assert.match(found.stdout, /^newer version: [^\n]*\n$/)
   assert.deepEqual([nothing.status, nothing.stdout], [0, 'nothing new\n'])
   assert.deepEqual([unread.status, unread.stdout], [2, ''])
   assert.match(unread.stderr, /returned HTTP 503\n$/)
+  assert.deepEqual([page.status, page.stdout], [2, ''])
+  assert.match(page.stderr, /^could not check the default model: [^\n]+\n$/)
+  assert.deepEqual([unforeseen.status, unforeseen.stdout], [2, ''])
+  assert.equal(unforeseen.stderr, 'could not check the default model: Error: no package zod\n')
 })

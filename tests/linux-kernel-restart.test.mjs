@@ -13,7 +13,7 @@ import { harness } from './helpers/cli-setup-harness.ts'
 const SRC = resolve(import.meta.dirname, '..', 'packages', 'cli', 'src')
 const load = file => import(pathToFileURL(join(SRC, file)).href)
 const linux = await load('runtime/linux.mjs')
-const { hostFixes } = await load('runtime/linux-root-fixes.mjs')
+const { hostFixes, needsHuman } = await load('runtime/linux-root-fixes.mjs')
 const { preflight } = await load('preflight.mjs')
 const { managedEngineError } = await load('stack.mjs')
 
@@ -173,14 +173,14 @@ test('the same script offered again adds one sentence; another need, or a sandbo
 })
 
 test('the pacman hint says to restart after a kernel update before running the script again', async () => {
-  const { ctx, files } = archHost([OLD])
+  const { ctx, files, p } = archHost([OLD])
   files.delete('/etc/subuid')
   const { exec } = ctx
   ctx.exec = async (cmd, args) => (args.at(-1) === 'nft' ? failed : exec(cmd, args))
   const fixes = await hostFixes(ctx, { user: 'ana', uid: '1000' })
-  const script = ['set -eu', ...fixes.steps[0].lines].join('\n')
+  await needsHuman(ctx, fixes.reasons, fixes.steps)
   // Run in a real shell that finds no command, so the install fails and the hint is printed.
-  const run = spawnSync('/bin/sh', ['-c', script], {
+  const run = spawnSync('/bin/sh', ['-c', files.get(p.enableScript)], {
     env: { PATH: '/nonexistent' },
     encoding: 'utf8',
   })

@@ -339,15 +339,13 @@ export function roundTwinsOf(
 }
 
 /**
- * Whether the twins are a race the host ran in place on the live target, serial twin first: the order in which a limit the
+ * Whether the twins are a race the host ran serial twin first, because they share live state (the target's own, or a second
+ * origin's beside their forks): the order in which a limit the
  * twins share (an account-wide budget) can only starve the burst, never fake the serial twin's refusals.
  */
 export const serialFirstLiveRace = (
   twins: Extract<ProveCallTwins, { kind: 'twins' }> | null,
-): boolean =>
-  twins?.of === 'race' &&
-  twins.runs[0]?.role === 'serial' &&
-  twins.runs.every(r => r.universe.kind === 'live_fresh_state')
+): boolean => twins?.of === 'race' && twins.runs[0]?.role === 'serial'
 
 /** {@link SealedSettleSeries} of one recorded series (a member the round did not record is never owned). */
 function sealedSeriesOf(

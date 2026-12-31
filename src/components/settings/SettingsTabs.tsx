@@ -29,7 +29,7 @@ export function SettingsTabNav({
   return (
     <nav
       aria-label="Settings sections"
-      className="flex flex-none gap-1 overflow-x-auto border-b border-line px-3 sm:px-5"
+      className="flex flex-none gap-1 overflow-x-auto overflow-y-hidden border-b border-line px-3 sm:px-5"
     >
       {TABS.map(([tab, label]) => (
         <Link
@@ -38,7 +38,7 @@ export function SettingsTabNav({
           search={{ runId, tab: tab === 'general' ? undefined : tab }}
           aria-current={tab === current ? 'page' : undefined}
           className={cn(
-            '-mb-px whitespace-nowrap border-b-2 px-2 py-2 text-[12.5px] font-medium no-underline',
+            'whitespace-nowrap border-b-2 px-2 py-2 text-[12.5px] font-medium no-underline',
             tab === current
               ? 'border-accent text-fg'
               : 'border-transparent text-fg-muted hover:text-fg',

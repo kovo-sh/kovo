@@ -662,27 +662,7 @@ export function evaluateAuthStateMachineOracle(
   }
   if (isCleanOk(b) || !isAuthzDenied(b))
     return reject('baseline_already_authorized', 'baseline not denied', ctx)
-  const readback = readbackCapabilityOf(
-    v,
-    graph,
-    { b, t, r, verify: undefined },
-    {
-      sameOp,
-      sameShape,
-      signature: q => requestSig(q, '\u0000', NO_SKIP),
-      isInertRead: x => isInertRead(graph, x),
-    },
-  )
-  // A later read may show the principal's own unsaved draft, and a later login may be redirected to a challenge page.
-  if (
-    readback.kind === 'mutating_prg' ||
-    (readback.kind === 'gap' && readback.code === 'readback_persistence_unwitnessed')
-  )
-    return reject(
-      'readback_persistence_unwitnessed',
-      'a redirect or a page also answers a rejected form: use a readback that is a read, or a write answered 2xx JSON',
-      ctx,
-    )
+  const readback = readbackCapabilityOf(v, b, r)
   if (readback.kind === 'gap') return reject(readback.code, readback.reason, ctx)
   const isWriteReadback = readback.kind !== 'read'
   if (isWriteReadback && !nonCredHeadersMatch(b, r))

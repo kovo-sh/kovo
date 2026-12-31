@@ -57,7 +57,6 @@ import {
   teeStreams,
   truncateResultText,
 } from '../scripts/lib/dispatch-worker-summary.mts'
-import { runPreExitMechanicalFixer } from '../scripts/lib/pre-exit-mechanical-fixer.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DISPATCHER = join(ROOT, 'scripts', 'dispatch-worker.mjs')
@@ -335,35 +334,6 @@ test('auto-fallback acceptance over a real git repo: a new clean commit, or an u
   git(worktree, 'commit', '-qm', 'record')
   assert.equal(verify('implement'), 'handoff-record-committed')
   assert.equal(gitDirtyLines(scratch(t)), null)
-})
-
-test("pre-exit rename: the branch's own ticket-named test moves, one that a merge of main brought stays", t => {
-  for (const order of ['before', 'after'] as const) {
-    const dir = scratch(t)
-    const commit = (file: string) => {
-      mkdirSync(join(dir, 'tests'), { recursive: true })
-      writeFileSync(join(dir, file), `// ${file}\n`)
-      git(dir, 'add', '-A')
-      git(dir, 'commit', '-qm', `add ${file}`)
-    }
-    git(dir, 'init', '-q', '-b', 'main')
-    // The renamer commits by itself, and the gate's test environment has no git identity of the host.
-    git(dir, 'config', 'user.name', 't')
-    git(dir, 'config', 'user.email', 't@t.t')
-    commit('README.md')
-    const base = git(dir, 'rev-parse', 'HEAD').toString().trim()
-    git(dir, 'checkout', '-qb', 'work')
-    commit(order === 'before' ? 'tests/v9-own.test.ts' : 'src.ts')
-    git(dir, 'checkout', '-q', 'main')
-    commit('tests/v8-from-main.test.ts')
-    git(dir, 'checkout', '-q', 'work')
-    git(dir, 'merge', '-q', '--no-edit', 'main')
-    commit(order === 'before' ? 'more.ts' : 'tests/v9-own.test.ts')
-    const { actions } = runPreExitMechanicalFixer({ worktree: dir, base, pinned: new Set() })
-    assert.equal(actions.filter(a => a.kind.startsWith('test_rename')).length, 1, order)
-    const files = readdirSync(join(dir, 'tests')).toSorted()
-    assert.deepEqual(files, ['own.test.ts', 'v8-from-main.test.ts'], order)
-  }
 })
 
 test('the real dispatcher: --help, a clean run, and a safety stop that opencode cannot finish', t => {

@@ -1,0 +1,4 @@
+{
+  "id": "r305-asm-delete-verify-prg-readback-fp",
+  "signature": "surviving_evaluator/auth_state_machine:readback_not_ok+readback_not_read+readback_persistence_unwitnessed"
+}

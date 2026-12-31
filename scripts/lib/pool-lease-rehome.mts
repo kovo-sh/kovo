@@ -8,6 +8,7 @@
  * Zero dependencies.
  */
 
+import type { JobWait } from './pool-critical-waiter.mts'
 import { createMemoryLeaseStore, leasesDisabled, transactPlacement } from './pool-leases.mjs'
 import type { MemoryLeaseStore } from './pool-leases.mjs'
 
@@ -83,6 +84,8 @@ export type ForcedLocalLease =
 export function forceLocalLease(o: {
   readonly env: Env
   readonly jobKind: string
+  /** The wait this lease ends (absent: the job was never refused). */
+  readonly wait?: JobWait | null
   readonly caller: string
   readonly ttlSec: number
   readonly profile: { readonly cores: number; readonly ramGb: number; readonly containers: number }
@@ -94,6 +97,7 @@ export function forceLocalLease(o: {
     ;({ lease } = transactPlacement({
       ...ledger,
       jobKind: o.jobKind,
+      wait: o.wait ?? null,
       select: () => ({ action: 'place', node: LOCAL_NODE_NAME, local: true, forced: true }),
       lease: () => ({
         jobKind: o.jobKind,

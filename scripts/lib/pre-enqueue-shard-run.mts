@@ -58,6 +58,7 @@ import {
   inconclusive,
   type InfraVerdict,
 } from './merge-infra-verdict.mts'
+import { endJobWait, type JobWait, newJobWait } from './pool-critical-waiter.mts'
 import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { countChecks, logCheckFloorLoads, shardPickCapacity } from './pool-shard-floor-foreign.mts'
 import { holdLeaseForWork } from './pool-lease-hold.mts'
@@ -78,7 +79,7 @@ type CheckLease = Parameters<typeof countChecks>[0][number]
 type PreEnqueuePoolLibs = GateLibs & {
   pickWithLeases(
     nodes: PoolRow[],
-    o: { job: string; minHeadroom: number; leasePid: number },
+    o: { job: string; minHeadroom: number; leasePid: number; wait: JobWait },
   ): { decision: Decision; lease: { id: string } | null }
   /** pool-headroom: the check floor pick (fewest running checks that fits, else a `checks_over_capacity` wait). */
   selectCheckFloorNode(
@@ -155,11 +156,12 @@ export function holdShardLease<T>(
 }
 
 /** The scheduler's leased headroom pick of one `pre-enqueue-check` shard node (SHARD_GATE_MIN_HEADROOM). */
-export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]) {
+export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[], wait: JobWait) {
   return lib.pickWithLeases(nodes, {
     job: JOB,
     minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
     leasePid: process.pid,
+    wait,
   })
 }
 
@@ -192,8 +194,12 @@ export type RetryPick =
   | { readonly action: 'wait' | 'refuse'; readonly reason: string }
 
 /** The leased headroom pick of one retry node, classified (selectNode's `refuse` is never passed off as a wait). */
-export function headroomRetryPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]): RetryPick {
-  const { decision, lease } = headroomPick(lib, nodes)
+export function headroomRetryPick(
+  lib: PreEnqueuePoolLibs,
+  nodes: PoolRow[],
+  wait: JobWait,
+): RetryPick {
+  const { decision, lease } = headroomPick(lib, nodes, wait)
   const d = decision as { action?: unknown; reason?: unknown; node?: unknown; host?: unknown }
   if (lease) {
     if (d.action !== 'place' || typeof d.node !== 'string')
@@ -213,14 +219,15 @@ export const pickRetryNode = (
   label: string,
   signal: AbortSignal,
   leased: (id: string) => void,
-): Promise<RetryPick> =>
-  withCriticalWaitScope(lib, () =>
+): Promise<RetryPick> => {
+  const wait = newJobWait(JOB, true)
+  return withCriticalWaitScope(lib, () =>
     lib.pickWithBoundedWait(
       async (): Promise<RetryPick> => {
         if (signal.aborted) return { action: 'wait', reason: 'cancelled' }
         const state = await lib.probePool({ nodes: candidates })
         if (signal.aborted) return { action: 'wait', reason: 'cancelled' }
-        const next = headroomRetryPick(lib, state.nodes)
+        const next = headroomRetryPick(lib, state.nodes, wait)
         if (next.action === 'place') leased(next.leaseId)
         return next
       },
@@ -235,7 +242,8 @@ export const pickRetryNode = (
         },
       },
     ),
-  )
+  ).finally(() => endJobWait(wait))
+}
 
 /** A place decision as a peer pick (shared `shardPickCapacity` weight); throws when it carries no probed capacity. */
 function peerPick(decision: Decision, leaseId: string, minRatio: number): PeerPick {
@@ -258,6 +266,7 @@ function floorPick(
   holding: readonly string[],
   leased: string[],
   say: (line: string) => void,
+  wait: JobWait,
 ): PeerPick | null {
   const now = Date.now()
   const clean = countCleanHeldShards(rows, holding, n => lib.shardFloorStragglerCheck(n))
@@ -265,6 +274,7 @@ function floorPick(
   const { decision, lease } = lib.transactPlacement({
     jobKind: JOB,
     now,
+    wait,
     trackGateDemand: false,
     select: state => {
       const { gateDemand } = state as typeof state & { readonly gateDemand: unknown }
@@ -313,7 +323,8 @@ function floorPick(
 /**
  * Leased picks of distinct online `pool` nodes not `held`, up to `limit`: headroom picks best first, then floor picks.
  * `unplaced`: online eligible peers left without a pick (the late-join slots); the check stays posted on them in `line`
- * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken.
+ * until its caller leaves it. A node an older check waits for is passed over. A throw drops every lease taken. `wait`: the
+ * caller's wait for one more machine, kept across its calls.
  */
 export async function placePreEnqueuePeers(
   lib: PreEnqueuePoolLibs,
@@ -322,6 +333,7 @@ export async function placePreEnqueuePeers(
   limit: number,
   line: ShardLine,
   say: (line: string) => void,
+  wait: JobWait,
 ): Promise<{ readonly picks: PeerPick[]; readonly unplaced: number }> {
   // Peers are the nodes whose role could ever admit the check: one held back only by a running gate (merge_checks_first)
   // stays a late-join slot, and each pick below applies the role rule to the live leases it sees.
@@ -340,7 +352,7 @@ export async function placePreEnqueuePeers(
   try {
     await withCriticalWaitScope(lib, async () => {
       for (let free = open(); free.length; free = open()) {
-        const next = headroomPick(lib, free)
+        const next = headroomPick(lib, free, wait)
         if (!next.lease) break
         leased.push(next.lease.id)
         picks.push(peerPick(next.decision, next.lease.id, 0))
@@ -348,7 +360,7 @@ export async function placePreEnqueuePeers(
     })
     for (let free = open(); free.length; free = open()) {
       const holding = [...held, ...picks.map(p => p.node)]
-      const pick = floorPick(lib, online, free, holding, leased, say)
+      const pick = floorPick(lib, online, free, holding, leased, say, wait)
       if (!pick) break
       picks.push(pick)
     }

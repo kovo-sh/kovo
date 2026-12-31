@@ -1,11 +1,12 @@
-// A listening channel at Google's emulator, opened by this server for one page: the browser library's side of the protocol
-// (`frames.mjs`). It ends with the page's channel.
+// A listening channel at Google's emulator, opened by this server for one stream (`listen.mjs`): the browser library's side of the
+// protocol (`frames.mjs`). It ends with that stream.
 import http from 'node:http'
 import { createPieceReader } from './frames.mjs'
 
 /**
- * @typedef {{ onMessage: (content: unknown) => void, onLost: (why: string) => void }} Heard `onLost`: the channel ended, and not because
- *   this server closed it; said once
+ * @typedef {{ onMessage: (content: unknown) => void, onLost: (why: string) => void, whenFree: () => Promise<void> }} Heard `onLost`: the
+ *   channel ended, and not because this server closed it; said once; `whenFree`: until then nothing more is read, so what a slow reader
+ *   cannot take yet stays at the emulator
  * @typedef {{ send: (message: object) => void, close: () => void }} EmulatorChannel
  */
 
@@ -13,7 +14,7 @@ import { createPieceReader } from './frames.mjs'
  * @param {{ host: string, port: number, database: string, headers: Record<string, string> }} to `headers`: who asks
  * @param {Heard} heard @returns {EmulatorChannel}
  */
-export function openEmulatorChannel({ host, port, database, headers }, { onMessage, onLost }) {
+export function openEmulatorChannel({ host, port, database, headers }, { onMessage, onLost, whenFree }) {
   const path = '/google.firestore.v1.Firestore/Listen/channel'
   /** @type {string | null} */
   let sid = null
@@ -55,17 +56,21 @@ export function openEmulatorChannel({ host, port, database, headers }, { onMessa
       if (word === 'close' || word === 'stop') lost('closed by the emulator')
       else if (word !== 'noop') onMessage(content)
     })
-    listening = http.get({ host, port, headers, path: address({ RID: 'rpc', AID: String(seen), CI: '0', TYPE: 'xmlhttp' }) }, answer => {
+    /** @param {http.IncomingMessage} answer */
+    const hear = async answer => {
       if (answer.statusCode !== 200) return lost(`answered with ${answer.statusCode}`)
-      answer.on('data', bytes => {
-        try {
+      try {
+        for await (const bytes of answer) {
           read(bytes)
-        } catch (error) {
-          lost(error instanceof SyntaxError ? 'sent what is no message' : `failed: ${error instanceof Error ? error.name : 'unknown'}`)
+          await whenFree()
         }
-      })
-      answer.on('end', listen).on('error', () => lost('broke off'))
-    })
+      } catch (error) {
+        if (answer.errored) return lost('broke off')
+        return lost(error instanceof SyntaxError ? 'sent what is no message' : `failed: ${error instanceof Error ? error.name : 'unknown'}`)
+      }
+      listen()
+    }
+    listening = http.get({ host, port, headers, path: address({ RID: 'rpc', AID: String(seen), CI: '0', TYPE: 'xmlhttp' }) }, hear)
     listening.on('error', () => lost('did not answer'))
   }
 

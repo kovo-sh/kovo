@@ -34,6 +34,7 @@ import {
 } from './gate-batch-dispatch.mts'
 import { readGateFileManifest } from './gate-file-manifest.mts'
 import { KERNEL_MANIFEST_REL, kernelLaneFilesTouched } from './kernel-lane.mts'
+import { newJobWait } from './pool-critical-waiter.mts'
 import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
 import { execFilePromise } from './pool-remote-run.mts'
@@ -412,6 +413,8 @@ export async function openTestsOnlySide(
       import('./pre-enqueue-tree-result.mts'),
     ])
   const lib = await preEnqueuePoolLibs()
+  /** The gate's wait for one more of these machines; its own shards run meanwhile. */
+  const wait = newJobWait('pre-enqueue-check', false)
   const hold = <T,>(leaseId: string, run: () => Promise<T>) => holdShardLease(leaseId, run, say)
   const hostOf = (n: { readonly name: string; readonly host?: string }) => n.host ?? n.name
   return {
@@ -427,7 +430,7 @@ export async function openTestsOnlySide(
         await withCriticalWaitScope(lib, async () => {
           for (;;) {
             const free = online.filter(n => !picked.some(p => p.host === hostOf(n)))
-            const next = free.length ? headroomPick(lib, free) : null
+            const next = free.length ? headroomPick(lib, free, wait) : null
             if (!next?.lease) return
             const name = (next.decision as { readonly node?: unknown }).node
             const entry = rest.find(n => n.name === name)

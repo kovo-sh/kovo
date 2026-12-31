@@ -1,6 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
-import { modelOnProviderInput, modelRotatingProviderInput, providerSettings, providerSettingsInput } from '../../../domain.ts'
+import {
+  knownProviderAt,
+  modelOnProviderInput,
+  modelRotatingProviderInput,
+  providerSettings,
+  providerSettingsInput,
+  regionsAt,
+} from '../../../domain.ts'
 import type { ModelSaveInput, ProviderSettings, PublicModelProfile, RoleAffinity } from '../../../domain.ts'
 import { liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { preserveExistingContextWindow, resolveProfilePricing } from '../../provider-runtime-policy.ts'
@@ -394,6 +401,22 @@ function savedRouting(input: ModelSaveInput, existing: ModelProfileRow | undefin
   return stored.routing
 }
 
+/**
+ * The region a save asks for: an omitted one keeps the stored one, unless the provider the model moved to has no such
+ * choice. Asking a provider Kovo knows by name for a region it does not offer is refused, never ignored.
+ */
+function savedRegion(
+  input: ModelSaveInput,
+  existing: ModelProfileRow | undefined,
+  endpoint: string,
+): ProviderSettings['region'] | undefined {
+  const region = input.region ?? existing?.region
+  const known = knownProviderAt(endpoint)
+  if (region === undefined || !known || regionsAt(endpoint).includes(region)) return region
+  if (input.region === undefined) return 'any'
+  throw new Error(`${known.name} offers no choice of the region '${region}'.`)
+}
+
 /** Resolve the provider (no writes) and parse the model settings against it. */
 function prepareModelSave(
   storage: Store,
@@ -409,7 +432,7 @@ function prepareModelSave(
         ...modelFieldsOf(input),
         providerRouting: savedRouting(input, existing),
         retention: input.retention ?? existing?.retention,
-        region: input.region ?? existing?.region,
+        region: savedRegion(input, existing, target.endpoint),
         endpoint: target.endpoint,
         protocol: target.protocol,
         key: plan.key,

@@ -107,6 +107,15 @@ function liveSensorOf(
   }
 }
 
+/** Whether the round sent a request to an approved origin beside the target, whose state no fork copies. */
+export const reachedSecondOrigin = (
+  { targetOrigin, allowedOrigins }: Pick<ProveHostCore, 'targetOrigin' | 'allowedOrigins'>,
+  { exchanges }: Pick<RoundState, 'exchanges'>,
+): boolean => {
+  const target = new URL(targetOrigin).origin
+  return exchanges.some(e => e.origin !== target && allowedOrigins.has(e.origin))
+}
+
 /** Whether the round's auto-fork checkout started and no universe was installed from it yet. */
 export const autoForkPending = ({ explore, universe }: RoundForkLedger): boolean =>
   universe.kind === 'uncommitted' &&
@@ -242,8 +251,8 @@ function committedDialOf(ledger: RoundForkLedger, onTarget: boolean): ForkHopDia
  * (module doc). `null`: the round has no auto-fork for this hop, so `roundHopDialOf` resolves it off the ledger.
  */
 export async function proveAutoForkDialOf(
-  core: AutoForkCore & LiveSensorCore,
-  state: AutoForkRound & LiveSensorRound,
+  core: AutoForkCore & LiveSensorCore & Pick<ProveHostCore, 'allowedOrigins'>,
+  state: AutoForkRound & LiveSensorRound & Pick<RoundState, 'exchanges'>,
   origin: string,
 ): Promise<ForkHopDial | null> {
   const ledger = state.fork
@@ -251,6 +260,9 @@ export async function proveAutoForkDialOf(
   if (hostForked(ledger) && liveSensorOf(core, state) !== null) refuseLiveSensor(core, ledger)
   if (onTarget && ledger.raceTwins.kind === 'off_target') {
     core.onCounter?.(`${FORK_COUNTER}.race_twin_live_refused`)
+    // Only the second origin kept this round live: twins on forks can race the target, unless a live sensor must see it.
+    if (liveSensorOf(core, state) === null && reachedSecondOrigin(core, state))
+      ledger.raceTwins.replayable = true
     throw forkMisuse('kovo.probe', RACE_ON_LIVE, KOVO_FORK_USAGE, 'fork_unavailable')
   }
   if (ledger.universe.kind !== 'uncommitted') return committedDialOf(ledger, onTarget)

@@ -1,5 +1,5 @@
 /** Groups J to N: the ways in which a page and a server talk to Firestore. */
-import type { OpenChannel } from './channel.ts'
+import type { Heard } from './heard.ts'
 import type { Lab, Reply, Who } from './lab.ts'
 import type { Fields, Json } from './values.ts'
 import { and, order, from, field, toServer, errorOf, sleep } from './values.ts'
@@ -9,7 +9,7 @@ async function whileListening(
   { listen }: Lab,
   who: Who,
   target: Json,
-  change: (channel: OpenChannel) => Promise<unknown>,
+  change: (channel: Heard) => Promise<unknown>,
   fits: (event: string) => boolean,
   ms = 30_000,
 ) {
