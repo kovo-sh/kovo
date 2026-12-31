@@ -49,7 +49,7 @@ for (const [when, scene] of [
   test(`a change ${when} is told as that, and nothing is repeated`, async t => {
     const seen = await onChangingNetwork(t, scene)
     if (seen === undefined) return
-    assert.deepEqual([seen.asked, seen.writes], [['GET /login'], []])
+    assert.deepEqual([seen.asked, seen.writes, seen.passwords], [['GET /login'], [], 0])
     const { ended } = seen
     assert.ok(ended.kind === 'failed')
     assert.deepEqual([ended.code, ended.cause], ['AUTH_FAILED', 'network_changed'])
@@ -80,6 +80,33 @@ test('a password the app refuses after the change is told as refused', async t =
   assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
   assert.doesNotMatch(ended.message, /network/)
 })
+
+// Each point at which the network can change while a password is on its way, and the one before it, where Kovo sends the address.
+for (const [when, scene, asked] of [
+  [
+    'before the page shows its password field, just as Kovo presses for the address',
+    'password_field_at_press',
+    ['GET /login', 'POST /login'],
+  ],
+  [
+    'while the app has the password',
+    'change_with_password_in_the_app',
+    ['GET /login', 'GET /one', 'GET /two', 'POST /login'],
+  ],
+  [
+    'after the app answered and before the page has the answer',
+    'change_before_the_page_has_the_answer',
+    ['GET /login', 'GET /one', 'GET /two', 'POST /login'],
+  ],
+] as const)
+  test(`a refused password reaches the app once when the network changes ${when}`, async t => {
+    const seen = await onChangingNetwork(t, scene)
+    if (seen === undefined) return
+    assert.deepEqual([[...seen.asked].sort(), seen.passwords], [asked, 1])
+    const { ended } = seen
+    assert.ok(ended.kind === 'failed')
+    assert.deepEqual([ended.code, ended.cause], ['INVALID_CREDENTIALS', 'error_answer'])
+  })
 
 test('a form that the app refuses for a token the page lost to the change says nothing of the password', async t => {
   const seen = await onChangingNetwork(t, 'token_dropped')
