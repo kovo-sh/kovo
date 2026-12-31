@@ -167,7 +167,14 @@ const INSTALL = { platform: 'linux', env: {}, installSource: () => ({ kind: 'pac
 /** Diagnose a failed `compose up` whose containers are `states` (`docker compose ps` rows) with `logs` by service. */
 async function diagnose(
   t,
-  { states, logs = {}, stderr = 'container exited (1)', signIn = 'off', emulate = {} },
+  {
+    states,
+    logs = {},
+    stderr = 'container exited (1)',
+    signIn = 'off',
+    emulate = {},
+    kovoPort = 8000,
+  },
 ) {
   const root = temp(t)
   const context = join(root, 'shop', EMULATE_CONTEXT)
@@ -192,7 +199,7 @@ async function diagnose(
     signIn: { kind: signIn },
     supabase: { kind: 'off' },
   }
-  const why = await diagnoseFailedUp(INSTALL, { docker: async () => ok() }, failure)
+  const why = await diagnoseFailedUp(INSTALL, { kovoPort, docker: async () => ok() }, failure)
   return { fixBy: why.fixBy, hint: why.hint, services: why.services.map(s => s.name) }
 }
 const up = (Service, extra = {}) => ({
@@ -331,6 +338,12 @@ test('a published lab port Docker cannot open is the lab file’s; any other ref
   const port = await diagnose(t, { states: [], stderr: refused(taken) })
   assert.equal(port.fixBy, 'compose_file')
   assert.match(port.hint, /web publishes port 8080 in \.kovo\/lab\.compose\.yml/)
+  assert.doesNotMatch(port.hint, /Kovo itself/)
+  const kovos = await diagnose(t, { states: [], stderr: refused(taken), kovoPort: 8080 })
+  assert.equal(kovos.fixBy, 'compose_file')
+  assert.match(kovos.hint, /web publishes port 8080 in .*, and Kovo itself has that port/)
+  assert.match(kovos.hint, /Publish another one there, such as 18080, /)
+  assert.doesNotMatch(kovos.hint, /stop what uses/)
   const other = await diagnose(t, {
     states: [],
     stderr: refused('Bind for 127.0.0.1:18080 failed'),

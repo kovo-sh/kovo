@@ -274,13 +274,17 @@ test('users of the lab’s Auth0 that a clone’s app changes are changed in tha
   const [email, password, clientId, clientSecret] = ['bob@app-b.test', 'lab-bob-1', 'web', 's-1']
   const client = { clientId, clientSecret, redirectUris: ['http://web:3000/cb'] }
   const settings = { id: 'auth0|bob', permissions: [], emailVerified: true }
-  const { a, b, endpoints } = await openPair(
+  const management = [
+    ...['read:users', 'update:users'],
+    ...['read:organizations', 'create:organizations', 'create:organization_invitations'],
+  ]
+  const { a, b, endpoints, extHost, extServices } = await openPair(
     t,
     labIdpConfigSchema.parse({
       providers: [
         {
           ...{ kind: 'auth0', domain, apis: [], defaultAudience: null },
-          clients: [{ ...client, management: ['read:users', 'update:users'] }],
+          clients: [{ ...client, management, loginUri: 'http://web:3000/login' }],
           ...{ claimNames: { roles: null, groups: null }, accounts: [{ email, ...settings }] },
         },
       ],
@@ -311,6 +315,37 @@ test('users of the lab’s Auth0 that a clone’s app changes are changed in tha
   await Promise.all(clones.map(({ at, name }) => ask(at, `PATCH ${bob}`, { name }, token)))
   for (const { at, name } of [...clones, { at: lab, name: 'Bob' }])
     assert.equal((await ask(at, `GET ${bob}`, {}, token)).name, name)
+
+  // The mail of an invitation is in the catcher of the lab whose app asked for it, and in no other.
+  const inboxes = [
+    ...[a, b].map(relays => {
+      const bound = extServices.planeCapturesForClone(RUN_ID, relays.clone.containerId)
+      assert.ok(bound.kind === 'bound')
+      return { at: socketOf(relays, 'oidc'), name: relays.clone.forkId, port: bound.port }
+    }),
+    { at: lab, name: 'run', port: { smtp: extHost.smtp, sensors: extHost.sensors } },
+  ]
+  const links = await Promise.all(
+    inboxes.map(async ({ at, name }) => {
+      const { id } = await ask(at, 'POST /api/v2/organizations', { name }, token)
+      const invitee = { email: `new@${name}.test` }
+      const invitation = { inviter: { name: 'Bob' }, invitee, client_id: clientId }
+      const invited = `POST /api/v2/organizations/${id}/invitations`
+      return (await ask(at, invited, invitation, token)).invitation_url
+    }),
+  )
+  for (const [i, { at, name, port }] of inboxes.entries()) {
+    const [mail, ...others] = port.smtp.list({})
+    assert.deepEqual([mail?.rcptTo, others], [[`new@${name}.test`], []])
+    assert.deepEqual(port.smtp.extractLinks(mail!.seq), [links[i]])
+    const [record] = port.sensors.envelopeFor('smtp_delivery').records
+    assert.deepEqual(record?.peer, { kind: 'host_observer' }, 'no app delivered it')
+    const { organizations } = await ask(at, 'GET /api/v2/organizations?take=50', {}, token)
+    assert.deepEqual(
+      organizations.map((o: { name: string }) => o.name),
+      [name],
+    )
+  }
 })
 
 test('clone sockets sit in a short 0700 directory apart from the overlay and vanish on close', async t => {

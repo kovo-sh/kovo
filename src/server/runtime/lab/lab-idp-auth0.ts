@@ -10,10 +10,13 @@
  *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one;
  *   - an app may ask for the ID token alone, with a nonce and as a form (`ext-oidc-response.ts`);
  *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut});
- *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`);
- *   - the app's server gets tokens for itself, and with them reads and changes users and roles (`lab-idp-auth0-management.ts`).
+ *   - the ID token has the number of the sign-in (`sid`), and a renewal the same one;
+ *   - an account may sign in to an organization it is a member of or invited to (`lab-idp-auth0-organizations.ts`);
+ *   - the app's server gets tokens for itself, and with them reads and changes users, roles and organizations
+ *     (`lab-idp-auth0-management.ts`).
  * What no public source settles is refused.
  */
+import { randomBytes } from 'node:crypto'
 import { z } from 'zod'
 import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
@@ -24,10 +27,12 @@ import {
   admitToOrganization,
   askedOrganization,
   organizationClaims,
+  organizationsIn,
 } from './lab-idp-auth0-organizations.ts'
+import type { Auth0Members } from './lab-idp-auth0-organizations.ts'
 import { auth0ProfileOf, auth0UserId } from './lab-idp-auth0-directory.ts'
 import type { Auth0Directory } from './lab-idp-auth0-directory.ts'
-import { auth0ServerGrant } from './lab-idp-auth0-management.ts'
+import { AUTH0_NO_CALL, auth0ServerGrant } from './lab-idp-auth0-management.ts'
 import type { LabIdpAccount, LabIdpAuth0Config } from './lab-idp-config.ts'
 
 /** Every address the tenant has in the lab. */
@@ -46,6 +51,8 @@ export const AUTH0_PATHS = Object.freeze({
 const AUTH0_ACCESS_TOKEN_LIFETIME_SEC = 86_400
 // kovo-cap: physical:AUTH0_ID_TOKEN_LIFETIME (Auth0's own default, the `exp` of its ID tokens)
 const AUTH0_ID_TOKEN_LIFETIME_SEC = 36_000
+// kovo-cap: physical:AUTH0_SESSION_ID_BYTES (the `sid` of Auth0's ID tokens: 32 characters)
+const AUTH0_SESSION_ID_BYTES = 24
 
 /** With the slash: Auth0's libraries compare the text of `iss`. */
 export const auth0Issuer = ({ domain }: LabIdpAuth0Config): string => `https://${domain}/`
@@ -90,17 +97,25 @@ export function auth0Subject(
 
 type Claims = Readonly<Record<string, unknown>>
 
-/** The same claims of a user of the directory, as it is now; null when there is none. */
+/**
+ * The same claims of a user of the directory, as it is now; null when there is none. In an organization the roles it has there as a
+ * member are added to its own (https://auth0.com/docs/manage-users/organizations/configure-organizations/add-member-roles).
+ */
 function directoryClaims(
   provider: LabIdpAuth0Config,
   directory: Auth0Directory,
   sub: string,
+  organization: string | null,
 ): Claims | null {
   const user = directory.user(sub)
   if (user === null) return null
   const { name, nickname, picture, given_name, family_name, email, email_verified, groups } = user
   const profile = { name, nickname, picture, given_name, family_name }
-  const roles = directory.rolesOf(user).map(role => role.name)
+  const members = organization === null ? [] : directory.organization(organization)?.members
+  const member = members?.find(({ user_id }) => user_id === sub)
+  const roles = directory
+    .rolesOf({ roles: [...user.roles, ...(member?.roles ?? [])] })
+    .map(role => role.name)
   return {
     ...Object.fromEntries(Object.entries(profile).filter(([, value]) => value !== null)),
     ...{ email, email_verified },
@@ -134,7 +149,6 @@ function shownClaims(subject: Claims, scope: string, iat: number): Claims {
 
 /** Parameters that would change who signs in or how the request is read, and that the lab's tenant does not have. */
 type AbsentParameter =
-  | 'invitation'
   | 'request'
   | 'request_uri'
   | 'resource'
@@ -142,7 +156,6 @@ type AbsentParameter =
   | 'authorization_details'
   | 'dpop_jkt'
 const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
-  'invitation',
   'request',
   'request_uri',
   'resource',
@@ -153,10 +166,11 @@ const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
 
 /** `connection`, `screen_hint` and `ui_locales` choose what the hosted page shows, so they change nothing here. */
 function checkAuth0Request(
-  provider: LabIdpAuth0Config,
+  members: Auth0Members,
   asked: URLSearchParams,
   needsPkce: boolean,
 ): OidcRequestCheck {
+  const { provider, directory } = members
   const { apis, defaultAudience } = provider
   const refused = (error: string, description: string): OidcRequestCheck => {
     return { kind: 'refused', error, description }
@@ -167,7 +181,14 @@ function checkAuth0Request(
   const lacking = NOT_IN_THE_LAB.find(name => asked.has(name))
   if (lacking !== undefined)
     return refused('invalid_request', `the lab's Auth0 does not have ${lacking}`)
-  if (asked.has('organization') && provider.organizations.length === 0)
+  if (asked.has('invitation') && directory === null)
+    return refused(
+      'invalid_request',
+      'no client of signIn.auth0 has `management`, so there is none',
+    )
+  if (asked.has('invitation') && !asked.get('organization'))
+    return refused('invalid_request', 'invitation needs the organization of its link beside it')
+  if (asked.has('organization') && organizationsIn(members).length === 0)
     return refused('invalid_request', 'signIn.auth0 in .kovo/lab.json turns no organizations on')
   const challenge = asked.get('code_challenge')
   const method = asked.get('code_challenge_method')
@@ -189,33 +210,37 @@ function checkAuth0Request(
 export function auth0Rules(
   provider: LabIdpAuth0Config,
   directory: Auth0Directory | null,
+  nowMs: () => number,
 ): OidcRules {
   const { apis, accounts } = provider
+  const members: Auth0Members = { provider, directory }
   const userinfo = auth0Url(provider, AUTH0_PATHS.userinfo)
   const permissionsOf = new Map(
     accounts.map(({ email, permissions }) => [auth0UserId(provider, email), permissions]),
   )
-  const memberOf = new Map(
-    accounts.map(({ email, organizations }) => [auth0UserId(provider, email), organizations]),
-  )
+  /** The settings have no roles of a member, so there an account is the same in every organization. */
+  const claimsIn = (organization: string | null, sub: string, subject: Claims): Claims =>
+    (directory === null ? null : directoryClaims(provider, directory, sub, organization)) ?? subject
   return {
     scopes: OPENID_SCOPES,
     takesForms: true,
-    checkRequest: (asked, needsPkce) => checkAuth0Request(provider, asked, needsPkce),
+    checkRequest: (asked, needsPkce) => checkAuth0Request(members, asked, needsPkce),
     account: (sub, registered) =>
-      directory === null ? registered : directoryClaims(provider, directory, sub),
+      directory === null ? registered : directoryClaims(provider, directory, sub, null),
     serverGrant: (clientId, form) => auth0ServerGrant(provider, clientId, form),
     admission: (sub, asked) =>
       directory?.user(sub)?.blocked === true
         ? { kind: 'blocked' }
-        : admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
+        : admitToOrganization(members, sub, asked, nowMs()),
+    newSession: () => randomBytes(AUTH0_SESSION_ID_BYTES).toString('base64url'),
     renewedScope: (given, form) => {
       const audience = form.get('audience')
       if (audience && audience !== given.audience) return null
       const asked = form.get('scope')
       return asked ? grantedScope(asked, { scopes: given.scope.split(' ') }) : given.scope
     },
-    plan: ({ clientId, sub, audience, organization, scope: asked }, { iat, subject }) => {
+    plan: (grant, { iat, subject: account }) => {
+      const { clientId, sub, audience, organization, session, scope: asked } = grant
       const api = apis.find(a => a.audience === audience)
       if (audience !== null && api === undefined) return null
       const has = permissionsOf.get(sub) ?? []
@@ -224,7 +249,11 @@ export function auth0Rules(
       const scope = grantedScope(asked, { scopes: [...OPENID_SCOPES, ...rights] })
       const signsIn = hasScope(scope, 'openid')
       const lifetimeSec = AUTH0_ACCESS_TOKEN_LIFETIME_SEC
-      const ofOrganization = organizationClaims(provider, organization)
+      const subject = claimsIn(organization, sub, account)
+      const ofOrganization = organizationClaims(members, organization)
+      // "The session ID (sid) is provided as a registered claim within the ID token that Auth0 issued to the user after they
+      // authenticated": https://auth0.com/docs/authenticate/login/logout/log-users-out-of-auth0, read on 2026-12-31.
+      const ofSession = session === null ? {} : { sid: session }
       const claims = { scope, azp: clientId, ...ofOrganization }
       return {
         scope,
@@ -244,16 +273,18 @@ export function auth0Rules(
         idToken: signsIn
           ? {
               lifetimeSec: AUTH0_ID_TOKEN_LIFETIME_SEC,
-              claims: { ...shownClaims(subject, scope, iat), ...ofOrganization },
+              claims: { ...shownClaims(subject, scope, iat), ...ofOrganization, ...ofSession },
             }
           : null,
         refreshToken: hasScope(scope, 'offline_access') ? 'once' : 'never',
       }
     },
-    profile: (subject, { scope, iat }) =>
-      typeof scope === 'string' && typeof iat === 'number' && hasScope(scope, 'openid')
-        ? shownClaims(subject, scope, iat)
-        : null,
+    profile: (account, { scope, iat, sub, org_id: organization }) => {
+      if (typeof scope !== 'string' || typeof iat !== 'number' || !hasScope(scope, 'openid'))
+        return null
+      const signedInTo = typeof organization === 'string' ? organization : null
+      return shownClaims(claimsIn(signedInTo, String(sub), account), scope, iat)
+    },
   }
 }
 
@@ -353,10 +384,15 @@ export function auth0Refusal(
   const header = (name: string) => headers.find(([key]) => key === name)?.[1]
   const isJsonReply = header('content-type') === 'application/json'
   const said = z
-    .looseObject({ error: z.string(), errorCode: z.string().optional() })
+    .looseObject({
+      error: z.string(),
+      errorCode: z.string().optional(),
+      message: z.string().optional(),
+    })
     .safeParse(status >= 400 && isJsonReply ? JSON.parse(body) : null).data
-  // The Management API says 404 with a code of its own of a user that is not there.
-  if (status === 404 && said?.errorCode === undefined) return `${at} is not in the lab (404)`
+  // The Management API also says 404 of a user, role or organization that is not there.
+  if (status === 404 && (said?.message === undefined || said.message === AUTH0_NO_CALL))
+    return `${at} is not in the lab (404)`
   // After signing out the browser goes to the app's own address, whose query is no answer of the tenant.
   const signsOut = path === AUTH0_PATHS.logout || path === AUTH0_PATHS.oidcLogout
   const error = said?.errorCode ?? said?.error ?? (signsOut ? null : errorAtApp(answer))

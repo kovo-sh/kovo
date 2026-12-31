@@ -8,7 +8,7 @@ import type { Candidate } from '../../../domain.ts'
 import { deriveRunActivity, type RunActivity } from '../../run-status.ts'
 import { validateLifecycleTransition } from '../../core/ports/lifecycle.ts'
 import type { LlmReservation } from '../../core/ports/llm-spend.ts'
-import { RunNotFoundError } from '../../core/ports/oob-drain.ts'
+import { AssignmentNotFoundError, RunNotFoundError } from '../../core/ports/oob-drain.ts'
 import * as tables from '../schema.ts'
 import { provenanceOriginsFor, tenantTagForRun, type ScopePolicy } from '../../core/scope/policy.ts'
 import {
@@ -271,7 +271,7 @@ export abstract class RunsStateRepository extends RunsLifecycleRepository {
       .from(tables.assignments)
       .where(eq(tables.assignments.id, workerId))
       .get()
-    if (!assignment) throw new Error('Assignment not found.')
+    if (!assignment) throw new AssignmentNotFoundError()
     this.run(assignment.runId)
     return assignment
   }

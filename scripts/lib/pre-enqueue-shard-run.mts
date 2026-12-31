@@ -86,7 +86,6 @@ type PreEnqueuePoolLibs = GateLibs & {
       minHeadroom: number
       leasePid: number
       wait: JobWait | null
-      dryRun?: boolean
     },
   ): { decision: Decision; lease: { id: string } | null }
   /** pool-headroom: the check floor pick (fewest running checks that fits, else a `checks_over_capacity` wait). */
@@ -171,18 +170,6 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[], wait: Jo
     leasePid: process.pid,
     wait,
   })
-}
-
-/** `headroomPick` would lease `node` now; nothing is leased, recorded or waited for. */
-export function wouldPick(lib: PreEnqueuePoolLibs, node: PoolRow): boolean {
-  const { decision } = lib.pickWithLeases([node], {
-    job: JOB,
-    minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
-    leasePid: process.pid,
-    wait: null,
-    dryRun: true,
-  })
-  return (decision as { readonly action?: unknown }).action === 'place'
 }
 
 /**

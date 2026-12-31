@@ -110,6 +110,7 @@ export const sandboxOf = ({ homedir, runner, env, now, sleep, err }) => ({ homed
 export function labEngine(ctx, home, config = resolveStackConfig(ctx, home)) {
   return {
     kovoProject: config.project,
+    kovoPort: config.port,
     docker: (args, options = {}) => runStackDocker(ctx, config, args, options),
     compose: (args, options = {}) => runCompose(ctx, config, args, { ...options, env: labComposeEnv(ctx.env, options.env ?? {}) }),
     sandbox: sandboxOf(ctx),

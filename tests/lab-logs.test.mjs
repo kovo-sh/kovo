@@ -122,6 +122,49 @@ test("every service's log in the order it was written, and only this lab's own s
   assert.deepEqual(readIds(calls).sort(), ['c-db', 'c-web'])
 })
 
+test('the secure name of another service beside an error gets the name to write, and nothing else does', async t => {
+  const logs = { 'c-db': DB }
+  const { h, run } = world(t, '', logs, ['orders', 'supabase-kong'])
+  const slug = labProjectName(h.repo).replace('kovo-lab-', '')
+  const host = `orders.${slug}.localhost`
+  writeFileSync(join(h.repo, '.kovo', '.env'), `ORDERS_URL=http://${host}:3000\n`)
+  const said = async (line, service = 'web') => {
+    logs[`c-${service}`] = ok(lines([1, line]))
+    return /Between containers, .*/.exec((await run([service])).data.message)?.[0] ?? ''
+  }
+  const instead = (write, of = host) => `write \`${write}\` instead of \`${of}\``
+  for (const [line, write] of [
+    [
+      `[client 10.9.0.5:4321] cURL error 7: Failed to connect to ${host} port 3000 after 0 ms: Couldn't connect to server for http://${host}:3000/x`,
+      'http://orders:3000',
+    ],
+    [`Error: connect ECONNREFUSED 127.0.0.1:80 http://${host}/v1`, 'http://orders'],
+    [`https://${host}:8443/: Connection refused`, 'https://orders:8443'],
+    [`${host}: connection refused`, 'orders'],
+  ]) {
+    const text = await said(line)
+    assert.ok(text.includes(instead(write)), text)
+    assert.equal(text.split('instead of').length, 2, text)
+  }
+  const supabase = `supabase.${slug}.localhost`
+  assert.ok(
+    (await said(`Failed to connect to ${supabase} port 8000 after 0 ms`)).includes(
+      instead('http://supabase-kong:8000', supabase),
+    ),
+  )
+  for (const line of [
+    `Calling http://${host}:3000/x`,
+    `Failed to connect to orders port 3000 after 0 ms: Couldn't connect to server`,
+    `Failed to connect to orders.other-0123abcd.localhost port 3000 after 0 ms`,
+    `Failed to connect to pay.example port 443: Connection refused, referer: http://${host}:3000/`,
+    `connect() failed (111: Connection refused), upstream: "http://10.9.0.4:9000", host: "x", referrer: "http://${host}:3000/"`,
+    // The name did lead to the other container, which does not listen.
+    `connect ECONNREFUSED 10.9.0.4:3000 http://${host}:3000`,
+  ])
+    assert.equal(await said(line), '', line)
+  assert.equal(await said(`Failed to connect to ${host} port 3000`, 'orders'), '')
+})
+
 const SECRET = 'p&s <"w\'/+= d%'
 const html = text =>
   text

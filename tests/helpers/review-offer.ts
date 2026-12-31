@@ -59,6 +59,7 @@ export const BARE_PROBE: SpanClaimProbe = {
   storedExecution: 'none',
   anonymousWrite: 'none',
   credentialSignIn: 'none',
+  mintedCredential: 'none',
   delivery: 'none',
   hostMints: [],
 }

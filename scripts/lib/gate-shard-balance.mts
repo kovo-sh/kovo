@@ -309,39 +309,96 @@ export interface DynamicShardPlan {
   readonly preloadMs: number
 }
 
-/** Tests-only machines that are free when a gate is planned (tests-only-gate.mts), and what they may run. */
-export interface FreeMachines {
-  readonly count: number
+/** The tests-only machines a gate holds when it is planned (tests-only-gate.mts), and what they may run. */
+export interface HeldMachines {
+  /** Free cores of each at its pick, as a pool shard's capacity. */
+  readonly capacities: readonly number[]
   may(file: string): boolean
 }
 
+const sumOf = (values: readonly number[]) => values.reduce((a, b) => a + b, 0)
+
+/** What `held` machines can do beside pool shards of `poolCap` cores for `files`. */
+function machineReach(
+  files: readonly string[],
+  poolCap: number,
+  msOf: (file: string) => number,
+  held: HeldMachines,
+) {
+  const slots = poolCap + sumOf(held.capacities)
+  const tailMs = (1 - DYNAMIC_HEAD_SHARE) * sumOf(files.map(msOf))
+  return {
+    slots,
+    tailMs,
+    /** The machines' part of the work. */
+    share: 1 - poolCap / slots,
+    /** Only a file that could run twice in the time the tail takes: whoever has it, the gate does not wait for it. */
+    fits: (f: string) => held.may(f) && 2 * msOf(f) <= tailMs / slots,
+  }
+}
+
 /**
- * The slow files no pool shard is given as its head, so that `free` machines find them at the front of the queue: the
- * slowest ones these may run, up to the machines' part of the whole work (each counts as an average shard) and never
- * more than the tail. Only a file that could run twice in the time the tail takes: whoever pulls it first, a pool shard
- * included, the gate does not wait for it.
+ * The slow files no pool shard is given as its head, so that the `held` machines find them at the front of the queue: the
+ * slowest ones these may run, up to the machines' part of the whole work and never more than the tail.
  */
 function leftForMachines(
   order: readonly string[],
-  capacities: readonly number[],
+  shards: number,
   msOf: (file: string) => number,
-  free: FreeMachines,
+  { fits, share, tailMs }: ReturnType<typeof machineReach>,
 ): ReadonlySet<string> {
-  const k = capacities.length
-  const all = k + free.count
-  const totalMs = order.reduce((sum, f) => sum + msOf(f), 0)
-  const slots = (capacities.reduce((a, b) => a + b, 0) / k) * all
-  const tailMs = (1 - DYNAMIC_HEAD_SHARE) * totalMs
-  const room = Math.min(tailMs, (free.count / all) * totalMs)
+  const room = Math.min(tailMs, share * sumOf(order.map(msOf)))
   const left = new Set<string>()
   let ms = 0
   for (const f of [...order].sort((a, b) => msOf(b) - msOf(a))) {
-    if (order.length - left.size <= k) break // every shard needs a head
-    if (!free.may(f) || 2 * msOf(f) > tailMs / slots || ms + msOf(f) > room) continue
+    if (order.length - left.size <= shards) break // every shard needs a head
+    if (!fits(f) || ms + msOf(f) > room) continue
     left.add(f)
     ms += msOf(f)
   }
   return left
+}
+
+/** What the wall time of a gate is predicted from. */
+export interface GateWork {
+  readonly files: readonly string[]
+  readonly timings: ReadonlyMap<string, number>
+  /** Work only a pool shard does besides `files` (static checks, build consumers), in summed per-file ms. */
+  readonly poolMs: number
+}
+
+/**
+ * The least wall time of `work` on pool shards of `capacities` beside `held` machines (null: none). No shorter than its
+ * longest file, than what only the pool may run takes there, and than all of it takes everywhere, where a machine stops
+ * early: its last work must leave time for a second run of the longest file it may get (`paysNow`, tests-only-work.mts).
+ */
+export function predictedWallMs(
+  { files, timings, poolMs }: GateWork,
+  capacities: readonly number[],
+  held: HeldMachines | null,
+): number {
+  const msOf = medianExpectedMs(timings)
+  const poolCap = sumOf(capacities)
+  const allMs = poolMs + sumOf(files.map(msOf))
+  const longest = files.reduce((ms, f) => Math.max(ms, msOf(f)), 0)
+  if (!held) return Math.max(longest, allMs / poolCap)
+  const { slots, fits } = machineReach(files, poolCap, msOf, held)
+  const theirs = files.filter(fits).map(msOf)
+  const idleMs = theirs.reduce((a, b) => Math.max(a, b), 0) * (slots - poolCap)
+  return Math.max(longest, (allMs - sumOf(theirs)) / poolCap, (allMs + idleMs) / slots)
+}
+
+/** The fewest of the pool shards of `capacities`, first ones first, that beside `held` need no longer than all of them alone. */
+export function fewestShards(
+  work: GateWork,
+  capacities: readonly number[],
+  held: HeldMachines,
+): number {
+  const alone = predictedWallMs(work, capacities, null)
+  const enough = (n: number) => predictedWallMs(work, capacities.slice(0, n), held) <= alone
+  let n = 1
+  while (n < capacities.length && !enough(n)) n++
+  return n
 }
 
 /**
@@ -355,8 +412,8 @@ function leftForMachines(
  *
  * Pre-load overshoot fix: the learned shard-1 pre-load is charged up to half of shard 1's fair head share only,
  * so a large prediction (tsc ran fast this time) can no longer leave shard 1 with almost no fast-test work; the
- * tail absorbs whatever the static phases really cost. `free` machines (null: none) leave their slow files at the front
- * of the queue (`leftForMachines`). Deterministic; heads + batches are an exact disjoint cover
+ * tail absorbs whatever the static phases really cost. `held` tests-only machines (null: none) find their slow
+ * files at the front of the queue (`leftForMachines`). Deterministic; heads + batches are an exact disjoint cover
  * of `files` (checked again by the caller).
  */
 export function planDynamicShards(
@@ -364,20 +421,24 @@ export function planDynamicShards(
   capacities: readonly number[],
   timings: ReadonlyMap<string, number>,
   shard1PreloadMs = 0,
-  free: FreeMachines | null = null,
+  held: HeldMachines | null = null,
 ): DynamicShardPlan {
   assertPlannable(files, capacities, shard1PreloadMs)
   const msOf = medianExpectedMs(timings)
   const selected = packingOrder(files, msOf)
-  const aside = free ? leftForMachines(selected, capacities, msOf, free) : new Set<string>()
-  const order = selected.filter(f => !aside.has(f))
   const k = capacities.length
+  const capSum = sumOf(capacities)
+  const reach = held && machineReach(selected, capSum, msOf, held)
+  const aside = reach ? leftForMachines(selected, k, msOf, reach) : new Set<string>()
+  const order = selected.filter(f => !aside.has(f))
   const totalMs = selected.reduce((sum, f) => sum + msOf(f), 0)
+  // The machines pull from the queue only: the heads shrink, and the batches are cut, as for the pool's part of all.
+  const headShare = DYNAMIC_HEAD_SHARE * (1 - (reach?.share ?? 0))
+  const pullers = k + (held?.capacities.length ?? 0)
   let headCount = 0
   let headMs = 0
-  while (headCount < order.length && (headCount < k || headMs < DYNAMIC_HEAD_SHARE * totalMs))
+  while (headCount < order.length && (headCount < k || headMs < headShare * totalMs))
     headMs += msOf(order[headCount++])
-  const capSum = capacities.reduce((a, b) => a + b, 0)
   const preloadMs = Math.min(
     shard1PreloadMs,
     (PRELOAD_HEAD_CAP_SHARE * headMs * capacities[0]) / capSum,
@@ -389,14 +450,14 @@ export function planDynamicShards(
     files: h.files.sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0)),
   }))
   const batches: string[][] = []
-  const minMs = totalMs / (TAIL_MIN_BATCH_DIVISOR * k)
+  const minMs = totalMs / (TAIL_MIN_BATCH_DIVISOR * pullers)
   let left = totalMs - headMs
   let cur: string[] = []
   let curMs = 0
   for (const f of [...aside, ...order.slice(headCount)]) {
     cur.push(f)
     curMs += msOf(f)
-    if (curMs >= Math.max(minMs, left / (TAIL_BATCH_DIVISOR * k))) {
+    if (curMs >= Math.max(minMs, left / (TAIL_BATCH_DIVISOR * pullers))) {
       batches.push(cur)
       left -= curMs
       cur = []
