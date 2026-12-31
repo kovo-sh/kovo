@@ -155,6 +155,8 @@ interface DiffPageHop {
 /** The active phase of the calling async context: its pages, claimable hop count and page ledger hops. */
 interface DiffArm {
   readonly phase: PhaseLabel
+  /** The phase reads the owner's state: a readback, or a control that fills a readback slot. */
+  readonly isReadback: boolean
   readonly pages: KovoPage[]
   readonly crossSitePages: CrossSitePageRecord[]
   /** What the claimable hops prepared in this phase so far were (script, host-armed and state-changing page hops alike). */
@@ -214,6 +216,9 @@ export function diffArmJarForkRole(): DiffJarForkRole | null {
 
 /** Whether the calling async context runs a differential's `probe` phase (`prove-fork-blocks.ts` diverts a race there). */
 export const inDiffProbePhase = (): boolean => diffArmStore.getStore()?.phase === 'probe'
+
+/** Whether the calling async context is an explicit readback (`prove-post-read-bracket.ts` brackets its `POST`s). */
+export const inDiffReadback = (): boolean => diffArmStore.getStore()?.isReadback === true
 
 /** A page opened inside a phase belongs to that phase and closes when it ends (returned unchanged). */
 export function enrolDiffArmPage(page: KovoPage): KovoPage {
@@ -480,15 +485,20 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
   }
 }
 
+/** The slots an owner readback fills. */
+const isReadbackSlot = (slot: string): boolean => slot === 'beforeRead' || slot === 'afterRead'
+
 /** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
 async function runDiffPhase(
   phase: PhaseLabel,
   fn: () => Promise<unknown>,
   onProbeHop: () => void,
   beforeCrossSiteClick: (() => Promise<void>) | null,
+  isReadback: boolean = isReadbackSlot(phase),
 ): Promise<DiffPhaseRun> {
   const arm: DiffArm = {
     phase,
+    isReadback,
     pages: [],
     crossSitePages: [],
     sent: 'nothing',
@@ -567,6 +577,7 @@ const runPhaseAlone = (
   deps: KovoDiffDeps,
   label: 'control' | 'afterRead',
   fn: ScriptCallback,
+  slot: string = label,
 ): Promise<DiffPhaseRun> =>
   runEnrolledPhase(
     deps,
@@ -574,20 +585,22 @@ const runPhaseAlone = (
     () => deps.callScript(fn, [undefined]),
     () => {},
     null,
+    isReadbackSlot(slot),
   )
 
 /**
  * One gated phase run on its own and attributed to its ONE exchange exactly like a differential's arm: a readback around a
- * `kovo.control` block, or a named control. Never bound here (the caller binds it).
+ * `kovo.control` block, or a named control, which fills `slot`. Never bound here (the caller binds it).
  */
 export function runDiffPhaseAlone(
   deps: KovoDiffDeps,
   label: 'control' | 'afterRead',
   fn: ScriptCallback,
   browserReceipt: BrowserArmReceiptOf,
+  slot: string = label,
 ): Promise<RecordedProveExchange> {
   return deps.gate(async () =>
-    attributedExchange(deps, label, await runPhaseAlone(deps, label, fn), browserReceipt),
+    attributedExchange(deps, label, await runPhaseAlone(deps, label, fn, slot), browserReceipt),
   )
 }
 

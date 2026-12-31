@@ -87,6 +87,11 @@ import {
   type SealedJarTakeoverFact,
   withJarTakeovers,
 } from './kis-takeover-db-codecs.ts'
+import {
+  decodeKisZeroMutationPostReads,
+  type KisZeroMutationPostPlane,
+  type SealedZeroMutationPostRead,
+} from './kis-zero-mutation-post-codec.ts'
 import { upcastKisCausalCapsule } from './kis-causal-capsule-upcast.ts'
 import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
 import {
@@ -283,6 +288,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly runGrantCustody?: KisRunGrantCustody
   /** The account takeovers the host attested in this round (`kis-takeover-db-codecs.ts`); absent: none, or an older capsule. */
   readonly jarTakeovers?: readonly SealedJarTakeoverFact[]
+  /** The `POST`s the host saw change nothing (`kis-zero-mutation-post-codec.ts`); absent: none, or an older capsule. */
+  readonly zeroMutationPostReads?: readonly SealedZeroMutationPostRead[]
   /** COUNCIL-ARM-IDENTITY W1: the post-W1 arm-identity stamp every capture family writes; absent = a pre-W1 capsule. */
   readonly armIdentitySchemaVersion?: typeof KIS_ARM_IDENTITY_SCHEMA_VERSION
 }
@@ -377,6 +384,8 @@ export interface KisCaptureMeta extends Partial<CapsuleCustody> {
 }
 /** The metadata of a capture whose round may hold a takeover; every other capture accepts none, so none is dropped. */
 export interface KisWriteCaptureMeta extends KisCaptureMeta, KisJarTakeoverPlane {}
+/** The metadata of a capture that also seals the round's `POST` reads (host-gap rounds and the AuthZ cores). */
+export interface KisReadbackCaptureMeta extends KisWriteCaptureMeta, KisZeroMutationPostPlane {}
 
 // Capture (native kernel input -> snapshot)
 export type OracleExchange = TenancyCanaryExchange | IntraTenantRbacExchange
@@ -549,6 +558,8 @@ export function readKernelInputSnapshot(
     return { ok: false, reason: 'invalid_capsule' }
   // Every arm passed its family's gate, so the exchanges a takeover cites resolve in the capsule's own kernel input.
   if (decodeKisJarTakeovers(parsed).kind === 'malformed')
+    return { ok: false, reason: 'invalid_capsule' }
+  if (decodeKisZeroMutationPostReads(parsed).kind === 'malformed')
     return { ok: false, reason: 'invalid_capsule' }
   // systemic-7f3a7c1298: every kernel-input arm (facts, causal ledger, header-contract arms, scenario arms) reads an
   // explicit identity: a stamped capsule's stripped one `fact_log_unbound`, only an unstamped one `legacy_pre_w1`.

@@ -43,6 +43,7 @@ import { protocolSubOracleOf } from './projector/builders/protocol-state.ts'
 import { jarTakeoverPlaneOf } from './prove-auth-jar-takeover.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { zeroMutationPostPlaneOf } from './prove-post-read-bracket.ts'
 import { capsuleCustodyOf } from './prove-prior-run-custody.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { READ_ONLY_SEEDED_PIVOT } from './prove-missing-owner-diagnostic.ts'
@@ -298,6 +299,7 @@ function hostGapOf(
     custody: {
       ...capsuleCustodyOf(evidenceFactLog(core.evidence), actorPersona ?? '', core.onCounter),
       ...jarTakeoverPlaneOf(state),
+      ...zeroMutationPostPlaneOf(state, probe),
     },
   }
 }
