@@ -46,7 +46,9 @@ import {
 
 /** The families every operation is asked: it stays open until each is settled. */
 const OPEN_ON_EVERY_OPERATION = ['authz', 'input_execution', 'header_contract'] as const
-export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
+/** The families only an answer that issued a credential asks ({@link issuanceFamiliesOf}). */
+type IssuanceFamily = 'cross_site' | 'protocol_state'
+export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number] | IssuanceFamily
 
 /**
  * What one settling verdict answers on its operation:
@@ -132,7 +134,7 @@ export interface OpenOperationRow {
   readonly proberOwnerPairs: readonly ProberOwnerPair[]
   /** What each persona answered `2xx` there, with no settled access-control probe of its own, was served. */
   readonly servedOwners: readonly ServedOwner[]
-  /** Asked families not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
+  /** Asked families (`askedProofFamiliesOf`) not settled there; `authz` stays while a persona served `2xx` has no settlement of its own. */
   readonly outstandingProofFamilies: readonly AskedProofFamily[]
   /** Those of them no prove round ended in a verdict on, for any persona (a round the host never armed is none). */
   readonly untriedProofFamilies: readonly AskedProofFamily[]
@@ -330,7 +332,7 @@ function settledCoverageOf(
         (isAttestedPrgWrite(a, operation) || isIssuingRedirect(a, operation.template)) &&
         !judged.has(canonicalPersonaId(a.persona)),
     )
-  const outstanding = OPEN_ON_EVERY_OPERATION.filter(
+  const outstanding = askedProofFamiliesOf({ answers: o.answers, operation }).filter(
     family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
@@ -389,6 +391,64 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
 /** A telling redirect whose answer stored a cookie: a sign-in callback that issued its session. */
 const isIssuingRedirect = (a: SurfaceAnswer, template: string): boolean =>
   a.redirectTarget?.effect === 'session_cookie_issued' && isTellingRedirect(a, template)
+
+/** Whether the answer's redirect stored a cookie, whatever it says of a sign-in. */
+function redirectStoredCookie({ redirectTarget }: SurfaceAnswer): boolean {
+  const effect = redirectTarget?.effect
+  switch (effect) {
+    case 'session_cookie_issued':
+      return true
+    case 'sign_in_bounce':
+    case 'none':
+    case undefined:
+      return false
+    default:
+      return assertNever(effect, 'RedirectEffect')
+  }
+}
+
+/**
+ * What an answer that issued a credential asks of its operation. Any such answer asks whether the credential's own rules
+ * hold (`protocol_state`). A cookie stored by a redirect or a write also asks whether another site's page can bring that
+ * about (`cross_site`): a browser follows the one and submits the other with no script of the app. A refusal, and a
+ * signed-out bounce that stored a visitor cookie, issued nothing. The ledger holds no fact on how a request was signed in,
+ * so a write that issued no cookie is not asked.
+ */
+function issuanceFamiliesOf(
+  a: SurfaceAnswer,
+  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
+): readonly IssuanceFamily[] {
+  if (!isServedAnswer(a) && !isTellingRedirect(a, template)) return []
+  const issued = a.credentialIssued ?? (redirectStoredCookie(a) ? 'cookie' : undefined)
+  switch (issued) {
+    case undefined:
+      return []
+    case 'non_cookie':
+      return ['protocol_state']
+    case 'cookie':
+    case 'both':
+      return isRedirect(a.status) || isStateChangingMethod(method)
+        ? ['cross_site', 'protocol_state']
+        : ['protocol_state']
+    default:
+      return assertNever(issued, 'RecordedCredentialIssuance')
+  }
+}
+
+/** The families `answers` ask of their operation (`null`: nothing named or sent it), in one fixed order. */
+export function askedProofFamiliesOf({
+  answers,
+  operation,
+}: {
+  readonly answers: readonly SurfaceAnswer[]
+  readonly operation: Pick<SurfaceOperation, 'method' | 'template'> | null
+}): readonly AskedProofFamily[] {
+  const asked = new Set(
+    operation === null ? [] : answers.flatMap(a => issuanceFamiliesOf(a, operation)),
+  )
+  const byIssuance = (['cross_site', 'protocol_state'] as const).filter(f => asked.has(f))
+  return [...OPEN_ON_EVERY_OPERATION, ...byIssuance]
+}
 
 /** Whether a `302` / `303` is Post/Redirect/Get: the answer of a write the app carried out, never a bounce to a sign-in. */
 const isCarriedOutWrite = (
