@@ -11,7 +11,7 @@ import type { CapturedExchange } from './credential-provenance.ts'
 import { requestBodySlots } from './observed-sign-in-operation.ts'
 
 /** A document or a script's own request; a script, style, image or font is page furniture, never asked again. */
-function isPageOrData(resourceType: string | undefined): boolean {
+export function isPageOrData(resourceType: string | undefined): boolean {
   return (
     resourceType === undefined ||
     resourceType === 'document' ||
@@ -20,9 +20,24 @@ function isPageOrData(resourceType: string | undefined): boolean {
   )
 }
 
+/** Whether the body of a request holds one of the values Kovo entered into the sign-in form. */
+export const carriesTyped = (exchange: CapturedExchange, typed: readonly string[]): boolean =>
+  requestBodySlots(exchange).some(([, value]) => value !== '' && typed.includes(value))
+
+/** Where the sign-in is: the first accepted request that carries a typed value; -1 when no captured one does. */
+export const signInIndex = (
+  exchanges: readonly CapturedExchange[],
+  typed: readonly string[],
+): number =>
+  exchanges.findIndex(
+    exchange =>
+      exchange.method.toUpperCase() !== 'GET' &&
+      (exchange.status ?? 0) < 400 &&
+      carriesTyped(exchange, typed),
+  )
+
 /**
- * URLs of the `GET`s answered `2xx` after the sign-in, each once, in page order. `typed` are the values Kovo entered into
- * the sign-in form: the first accepted request that carries one is the sign-in. Empty when no captured request does. A
+ * URLs of the `GET`s answered `2xx` after the sign-in ({@link signInIndex}), each once, in page order. Empty when none was captured. A
  * `GET` the signed-out page was already answered `2xx` on comes last: it is often public, but may also answer a visitor
  * with an empty user, which only the comparison can tell.
  */
@@ -30,18 +45,17 @@ export function signedInPageGets(
   exchanges: readonly CapturedExchange[],
   typed: readonly string[],
 ): string[] {
-  const entered = new Set(typed.filter(value => value.length > 0))
+  const signIn = signInIndex(exchanges, typed)
+  if (signIn === -1) return []
   const signedOut = new Set<string>()
   const signedIn = new Set<string>()
-  let signInSent = false
-  for (const exchange of exchanges) {
-    if (exchange.method.toUpperCase() === 'GET') {
-      if (isHttp2xxStatus(exchange.status ?? null) && isPageOrData(exchange.resourceType))
-        (signInSent ? signedIn : signedOut).add(exchange.url)
-    } else if (requestBodySlots(exchange).some(([, value]) => entered.has(value))) {
-      signInSent ||= (exchange.status ?? 0) < 400
-    }
-  }
+  for (const [at, { method, url, status, resourceType }] of exchanges.entries())
+    if (
+      method.toUpperCase() === 'GET' &&
+      isHttp2xxStatus(status ?? null) &&
+      isPageOrData(resourceType)
+    )
+      (at > signIn ? signedIn : signedOut).add(url)
   const urls = [...signedIn]
   return [...urls.filter(url => !signedOut.has(url)), ...urls.filter(url => signedOut.has(url))]
 }

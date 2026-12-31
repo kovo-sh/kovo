@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { chatOf, wayBack } from './agent-chat.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { prepareEmulateBuild } from './lab-emulate.mjs'
+import { noteKeyLine } from './key-line.mjs'
 import { onKovoVm } from './lab-vm.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { isPidAlive, readSignInState, waitingResult } from './openrouter-signin.mjs'
@@ -288,6 +289,7 @@ async function frontLoadModelKey(ctx, flags, deps, home) {
     return { kind: 'staged' }
   }
   if (prepared.kind === 'staged') return { kind: 'staged' }
+  if (prepared.kind === 'remote') noteKeyLine(home, ctx.now())
   return { kind: 'pending', outcome: modelOutcome(prepared, liveSignInUrl(ctx, home, flags)) }
 }
 

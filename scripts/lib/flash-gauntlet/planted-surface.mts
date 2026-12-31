@@ -15,8 +15,17 @@ import { mintPrincipals } from './wire-helpers.mts'
 
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const
 
+type RouteHandler = (...args: readonly unknown[]) => unknown
+
 interface RepoRouter {
-  match(method: string, pathname: string): unknown
+  match(method: string, pathname: string): { readonly handler: RouteHandler } | null
+  /** Every registration (`get`, `post`, `open`, ...) goes through here. */
+  add(method: string, pattern: string, handler: RouteHandler, open?: boolean): void
+}
+
+interface PlantedRouter extends RepoRouter {
+  /** The pattern (`/api/loans/:id`) of the route that serves this request; null when the case mounts none. */
+  patternOf(method: string, pathname: string): string | null
 }
 
 /** Every confirmed result's endpoint URLs (the primary and its attested secondary endpoints). */
@@ -41,7 +50,7 @@ async function plantedRouter(
   variant: GauntletVariant,
   repo: NoisyRepo,
   dir: string,
-): Promise<RepoRouter> {
+): Promise<PlantedRouter> {
   await writeNoisyRepo(repo, dir)
   const load = (file: string): Promise<Record<string, unknown>> =>
     import(pathToFileURL(join(dir, file)).href)
@@ -52,7 +61,20 @@ async function plantedRouter(
       ctx: { readonly principals: unknown; readonly sockets: RepoRouter },
     ) => void
   }
-  const router = new Router()
+  const patterns = new Map<RouteHandler, string>()
+  class RecordingRouter extends Router implements PlantedRouter {
+    override add(method: string, pattern: string, handler: RouteHandler, open?: boolean): void {
+      // One function per route: a case may mount the same handler on several.
+      const own: RouteHandler = (...args) => handler(...args)
+      patterns.set(own, pattern)
+      super.add(method, pattern, own, open)
+    }
+    patternOf(method: string, pathname: string): string | null {
+      const found = this.match(method, pathname)
+      return found === null ? null : (patterns.get(found.handler) ?? null)
+    }
+  }
+  const router = new RecordingRouter()
   // A `webSockets` case mounts its upgrade routes on a second router; their plain `GET` twins are on `router`.
   mount(router, { principals: mintPrincipals(gc.principals), sockets: new Router() })
   return router
@@ -68,7 +90,7 @@ interface PlantedCell {
 /** Run `count` against the cell's planted router, then remove the router's scratch copy of the repo. */
 export async function withPlantedRouter<T>(
   cell: PlantedCell,
-  count: (router: RepoRouter) => T,
+  count: (router: PlantedRouter) => T,
 ): Promise<T> {
   const dir = mkdtempSync(join(tmpdir(), 'flash-gauntlet-surface-'))
   try {

@@ -62,7 +62,7 @@ const V9_MAX_CONSECUTIVE_TIMEOUTS = 2
 
 const SCREENSHOT_FILE = 'kovo-v9-workflow-durable-transcript-1280.png'
 const NO_TRANSCRIPT = 'no durable transcript was recorded'
-const V9_WORKER_TITLE = 'Option 7 v9 Engine'
+const V9_WORKER_TITLE = 'Root agent and provers'
 const CHROMIUM_CANDIDATES = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable']
 
 type Json = Record<string, unknown>

@@ -6,7 +6,7 @@
  */
 import type { OperationIdentity } from '../../core/coverage/operation-identity.ts'
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
-import type { SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
+import { isServedAnswer, type SurfaceAnswer } from '../../core/coverage/surface-ledger-types.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import type { CanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import {
@@ -61,11 +61,15 @@ export type StatusSplitKind = 'authentication_split' | 'principal_split'
 
 export type RouteLedgerFactKind = StatusSplitKind | 'multi_persona_write'
 
-/** The first sighting per status bucket (`2xx`, `4xx`, ...); a split when two or more. */
+/** A GraphQL `2xx` that served no field asked for is an answer of its own kind, never the bucket of a served one. */
+const answerBucketOf = (a: SurfaceAnswer): string =>
+  a.graphqlErrors?.kind === 'refused' ? 'graphql_refused' : statusBucketOf(a.status)
+
+/** The first sighting per answer bucket (`2xx`, `4xx`, ...); a split when two or more. */
 function firstPerBucket(sightings: readonly SurfaceAnswer[]): SurfaceAnswer[] {
   const byBucket = new Map<string, SurfaceAnswer>()
   for (const s of sightings) {
-    const bucket = statusBucketOf(s.status)
+    const bucket = answerBucketOf(s)
     if (!byBucket.has(bucket)) byBucket.set(bucket, s)
   }
   return [...byBucket.values()]
@@ -231,7 +235,7 @@ function multiPersonaWritesOf(
   personaCount: number,
 ): SurfaceAnswer[] | null {
   if (personaCount < 2 || !isStateChangingMethod(operation.method)) return null
-  const writes = answers.filter(s => statusBucketOf(s.status) === '2xx')
+  const writes = answers.filter(isServedAnswer)
   return new Set(writes.map(s => s.persona)).size >= 2 ? writes : null
 }
 
@@ -263,5 +267,6 @@ export function differentialsOf(
 export function renderSighting(s: SurfaceAnswer): string {
   const auth = s.authenticated ? 'auth' : 'unauth'
   const to = s.locationTemplate === null ? '' : ` -> ${s.locationTemplate}`
-  return `${s.persona}:${auth} ${s.status}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
+  const errors = s.graphqlErrors?.kind === 'refused' ? '(graphql_errors)' : ''
+  return `${s.persona}:${auth} ${s.status}${errors}${to} ${s.workerId}:${s.roundId} ex=${s.exchangeId}`
 }

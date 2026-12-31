@@ -145,7 +145,7 @@ export async function cleanup(ctx, { purge }) {
   const rootFollowUp = purge ? await writeRootUninstall(ctx) : { kind: 'none', packages: await keptPackages(ctx) }
   const kvmGroup = purge ? await kvmGroupChange(ctx) : { kind: /** @type {const} */ ('none') }
   // Without purge a later purge still has to name what the admin changed.
-  for (const path of [p.enableScript, ...(purge ? [p.rootLedger, p.kvmGroupAsked] : [])]) {
+  for (const path of [p.enableScript, p.enableEnded, ...(purge ? [p.rootLedger, p.kvmGroupAsked] : [])]) {
     if (!(await exists(ctx, path))) continue
     await ctx.fs.rm(path, { recursive: true, force: true })
     removed.push(path)

@@ -239,7 +239,9 @@ export function reportHighlights(body: ReportBody, scopeCtx?: Omit<FindingsScope
     counts.inconclusive && checkCount(counts.inconclusive) + ' inconclusive',
     counts['not-applicable'] && checkCount(counts['not-applicable']) + ' not applicable',
     counts.untested && checkCount(counts.untested) + ' untested',
-    missingDetails && 'Check details unavailable for ' + missingDetails + (missingDetails === 1 ? ' approved host' : ' approved hosts'),
+    // A run that made no baseline check at all has no details to miss.
+    missingDetails && missingDetails < scope.size &&
+      'Check details unavailable for ' + missingDetails + (missingDetails === 1 ? ' approved host' : ' approved hosts'),
   ].filter(Boolean)
 
   const owaspCount = body.owaspCoverage?.length ?? 0

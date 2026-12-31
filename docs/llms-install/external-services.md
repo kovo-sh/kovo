@@ -429,8 +429,8 @@ Upstash's other services (QStash, Vector, Workflow) are other APIs, which it doe
 **Sign-in:** Kovo runs a strict copy of Firebase's sign-in service. Turn it on as `kovo guide firebase` says, and leave the `auth`
 emulator out.
 
-**Firestore**, when the app's server asks it in plain calls (`firebase/firestore/lite` or REST): Kovo runs it, see "Firestore" in
-`kovo guide firebase`.
+**Firestore**, when the app's server asks it (`firebase-admin`, `google-cloud-firestore`, `firebase/firestore/lite` or REST) and does not
+listen with `onSnapshot`: Kovo runs it, see "Firestore" in `kovo guide firebase`.
 
 **Firestore in any other way, the Realtime Database, Storage and Functions:** Kovo has nothing for them yet. Run Google's [Firebase
 Emulator Suite](https://firebase.google.com/docs/emulator-suite) as a container in the lab, without `auth`. These rules come from the labs
@@ -686,9 +686,10 @@ stays in Kovo's own folder, never in the repo; do not copy any certificate into 
 
 Every lab service trusts that CA: Kovo mounts it read-only at `/etc/kovo/lab-ca.pem` and sets `NODE_EXTRA_CA_CERTS`
 to it, and sets `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` to `/etc/kovo/ca-bundle.pem` (the public roots plus the lab CA,
-so real hosts listed below keep working) and `SSL_CERT_DIR` to `/etc/kovo/certs` (the same certificates, one per file).
+so real hosts listed below keep working), `GRPC_DEFAULT_SSL_ROOTS_FILE_PATH` to the same bundle unless the lab file sets it, and
+`SSL_CERT_DIR` to `/etc/kovo/certs` (the same certificates, one per file).
 It sets no `SSL_CERT_FILE`, which some apps read as a secret file. That covers Node, Bun, Python (`requests`, `httpx`,
-`ssl`), curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in the lab file, never a change that turns
+`ssl`), gRPC in Node and Python, curl, Go, Ruby, PHP and .NET on Linux. Other stacks need one line in the lab file, never a change that turns
 TLS checks off:
 
 - Java (JVM): run `keytool -importcert -noprompt -cacerts -storepass changeit -alias kovo-lab -file

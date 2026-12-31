@@ -60,7 +60,7 @@ function judgeCursors({ orderBy = [], startAt, endAt }, database) {
 }
 
 /** @type {Record<string, Message>} */
-const MESSAGES = {
+export const MESSAGES = {
   Document: message({ name: 'document', fields: map('Value'), createTime: 'time', updateTime: 'time' }),
   CreatedDocument: documentOfAddress(ignored('unset')),
   PatchedDocument: documentOfAddress(ignored('text')),
@@ -142,8 +142,11 @@ const MESSAGES = {
   ListCollectionIdsResponse: message({ collectionIds: list('text'), nextPageToken: 'text' }),
 }
 
-/** The words a field may hold, with Google's name of the list. @type {Record<string, { type: string, words: string[] }>} */
-const WORDS = {
+/**
+ * The words a field may hold, each at the place of its number, with Google's name of the list. JSON may also say the number.
+ * @type {Record<string, { type: string, words: (string | null)[] }>}
+ */
+export const WORDS = {
   ServerValue: { type: 'DocumentTransform.FieldTransform.ServerValue', words: ['SERVER_VALUE_UNSPECIFIED', 'REQUEST_TIME'] },
   CompositeOperator: { type: 'StructuredQuery.CompositeFilter.Operator', words: ['OPERATOR_UNSPECIFIED', 'AND', 'OR'] },
   FieldOperator: {
@@ -155,7 +158,7 @@ const WORDS = {
   },
   UnaryOperator: {
     type: 'StructuredQuery.UnaryFilter.Operator',
-    words: ['OPERATOR_UNSPECIFIED', 'IS_NAN', 'IS_NULL', 'IS_NOT_NAN', 'IS_NOT_NULL'],
+    words: ['OPERATOR_UNSPECIFIED', null, 'IS_NAN', 'IS_NULL', 'IS_NOT_NAN', 'IS_NOT_NULL'],
   },
   Direction: { type: 'StructuredQuery.Direction', words: ['DIRECTION_UNSPECIFIED', 'ASCENDING', 'DESCENDING'] },
 }
@@ -266,7 +269,8 @@ export function createReader(database) {
     }
     if (Object.hasOwn(WORDS, kind)) {
       const { type, words } = WORDS[kind]
-      if (typeof value === 'string' && words.includes(value)) return value
+      const word = typeof value === 'number' ? words[value] : value
+      if (typeof word === 'string' && words.includes(word)) return word
       throw wrongKind(at, `type.googleapis.com/google.firestore.v1.${type}`, value)
     }
     if (Object.hasOwn(MESSAGES, kind)) return readMessage(value, kind, at)

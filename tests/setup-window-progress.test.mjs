@@ -785,7 +785,7 @@ function labTerminal(t, boot) {
     await new Promise(resolve => setImmediate(resolve))
   }
   const run = (...args) => h.cli(['lab', 'boot', ...args], { now: () => now, sleep })
-  return { h, run, until, starts, asked: () => asked }
+  return { h, run, until, sleep, now: () => now, starts, asked: () => asked }
 }
 
 const longBoot = async ({ onProgress, until, healthy }) => {
@@ -809,6 +809,34 @@ test('a lab boot in a terminal waits for as long as the boot takes, with the pro
   assert.deepEqual([lab.starts.length, lab.asked()], [1, 1])
 })
 
+test('Ctrl+C in a lab boot names the command for that very lab, also from another folder', async t => {
+  let ready = () => {}
+  const isBuilding = new Promise(resolve => (ready = resolve))
+  const lab = labTerminal(t, async ({ onProgress, until, healthy }) => {
+    onProgress({ label: 'building web', step: 2, total: 6 })
+    await until(5_000)
+    ready()
+    await until(5_000)
+    return healthy()
+  })
+  // The signal would end this process, and the test runner listens to it too.
+  const { kill } = process
+  t.mock.method(process, 'kill', (pid, signal) =>
+    signal === 'SIGINT' ? true : kill.call(process, pid, signal),
+  )
+  const others = process.listeners('SIGINT')
+  void isBuilding.then(() => {
+    for (const listener of process.listeners('SIGINT'))
+      if (!others.includes(listener)) listener('SIGINT')
+  })
+  const { repo } = lab.h
+  const { stderr } = await lab.h.cli(['lab', 'boot', '--repo', repo], {
+    ...{ now: lab.now, sleep: lab.sleep, cwd: dirname(repo) },
+  })
+  const again = `Run \`kovo lab boot --repo ${repo}\` to watch it again.`
+  assert.ok(stderr.includes(`goes on with this in the background. ${again}`), stderr)
+})
+
 test('with --json a lab boot reports the job as before, and never waits for it', async t => {
   const lab = labTerminal(t, longBoot)
   const { envelope } = await lab.run('--json')
@@ -826,15 +854,15 @@ test('with --json a lab boot reports the job as before, and never waits for it',
         source: { kind: 'not_copied' },
         labRepo: { source: 'cwd', path: lab.h.repo },
         message:
-          'Lab boot in progress: building web (step 2 of 6). Check again in about 30 seconds. ' +
-          `Lab folder: ${lab.h.repo}.`,
+          'Lab boot in progress: building web (step 2 of 6). Run `kovo wait --json`: it ends as soon as there is ' +
+          `something for you to do. Lab folder: ${lab.h.repo}.`,
       },
       warnings: [],
       remediation: [
         {
           code: 'next_step',
-          message: 'Check the lab boot again',
-          command: `kovo lab boot --repo ${lab.h.repo} --json`,
+          message: 'Wait until it is over or needs you',
+          command: 'kovo wait --json',
         },
       ],
       telemetry: null,

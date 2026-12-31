@@ -184,6 +184,8 @@ export interface PostJobDeps {
   readonly spawnSync?: SpawnFn
   /** The saturated-pool wait's clock (default: `wallClock`, waking on a pool lease release). */
   readonly clock?: WaitClock
+  /** Called before each wait for a remote node (default: nothing): work that may start without one. */
+  readonly onWait?: () => void
 }
 /** The job-done ctx fields placement reads (`postJobPool` is the dispatch `--post-job-pool`; absent = auto). */
 export interface PostJobRef {
@@ -209,6 +211,7 @@ interface Ctx {
   readonly say: (line: string) => void
   readonly spawn: SpawnFn
   readonly clock: WaitClock
+  readonly onWait: () => void
   /** The caller supplied its own scheduler transport (scripted spawn or ssh shim + registry). */
   readonly injectedTransport: boolean
   /** The registry parks `local` (read once per ctx; a malformed registry throws: fail closed). */
@@ -225,6 +228,7 @@ const ctxOf = (deps: PostJobDeps): Ctx => {
     say: deps.say ?? (() => {}),
     spawn: deps.spawnSync ?? defaultSpawn,
     clock: deps.clock ?? wallClock,
+    onWait: deps.onWait ?? (() => {}),
     injectedTransport: scripted || (!!env.KOVO_SSH_BIN && !!env.KOVO_COMPUTE_POOL),
     localDisabled: () => (disabled ??= isLocalNodeDisabled(undefined, env)),
   }
@@ -448,6 +452,7 @@ function nextPick<P extends PickResult | null>(
   stopAt: number,
   again: () => P,
 ): PickResult | P {
+  c.onWait()
   if (line === null) {
     pause(c, job, since, Math.min(ms, stopAt - c.clock.now()))
     return again()

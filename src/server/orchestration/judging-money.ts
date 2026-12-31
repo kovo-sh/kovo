@@ -12,6 +12,7 @@ import type { JudgingAccount } from '../engine/llm-spend-ledger.ts'
 import { resolveProviderRuntimePolicy } from '../provider-runtime-policy.ts'
 import { estimateCostUsd, maxCallCostUsd } from '../runtime/llm/provider-core-options.ts'
 import { estimatedRequestBytes } from '../runtime/llm/provider-core-stream.ts'
+import { priceKey } from '../runtime/llm/provider-routing.ts'
 import {
   privateModelProfiles,
   resolveProfilePoolForRole,
@@ -90,7 +91,7 @@ function reviewerPricesOf(profiles: readonly ResolvedModelProfile[]): JudgingPri
     return estimateCostUsd(profile, inputTokens, outputTokens, cachedInputTokens)
   }
   return {
-    model: profile.model,
+    priceKey: priceKey(profile),
     emptyRequestBytes: estimatedRequestBytes([defenseAttorneySystemPromptOf(), ATTORNEY_BASH_TOOL]),
     recordedUsd: {
       judge: priceOf(RECORDED_JUDGING_USE.judge),

@@ -64,12 +64,28 @@ export interface LlmCallRates {
   readonly outputPerMtok: number
 }
 
-/** What the run knows of the prices OpenRouter lists, shared by all its calls. */
+/** What OpenRouter lists of the hosts that may serve a profile: their dearest rates, and which of them its region allows. */
+export interface LlmListedHosts extends LlmCallRates {
+  /** Slugs for OpenRouter's `provider.only`, never empty; `null`: the profile names no region. */
+  readonly regionHosts: readonly string[] | null
+}
+
+/** One look at OpenRouter's list of a model's hosts. */
+export type LlmHostLookup =
+  | { readonly kind: 'listed'; readonly hosts: LlmListedHosts }
+  /** The list was read, and no host on it is in the profile's region. */
+  | { readonly kind: 'nobody_in_region' }
+  /** `why` is an HTTP status or an error class; `status` is that HTTP status, `null` without an answer. */
+  | { readonly kind: 'failed'; readonly why: string; readonly status: number | null }
+  /** Another provider, or a call that needs neither prices nor a region. */
+  | { readonly kind: 'not_asked' }
+
+/** What the run knows of the hosts OpenRouter lists and their prices, shared by all its calls. */
 export interface LlmPriceList {
-  /** The dearest rates of the last look-up that worked, per model and the `only`/`ignore` routing it was asked for. */
-  readonly known: Map<string, LlmCallRates>
+  /** The last look-up that found hosts, per model and the routing and region it was asked for. */
+  readonly known: Map<string, LlmListedHosts>
   /** The look-up under way, under the same key. One that failed is not kept: a later call asks again. */
-  readonly asking: Map<string, Promise<LlmCallRates | null>>
+  readonly asking: Map<string, Promise<LlmHostLookup>>
   /** Leaves a trace on the run. `why` is an HTTP status or an error class, never a message. */
   lookupFailed(model: string, why: string): void
 }

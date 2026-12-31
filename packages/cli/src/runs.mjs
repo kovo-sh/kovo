@@ -15,8 +15,9 @@ import { liveVerifiedCount, liveVerifiedSentence, liveVerifiedSummary, readLiveV
 import { planScanPersonas } from './persona-scan.mjs'
 import { labForCwd } from './project-resolve.mjs'
 import { exportRunToRepo, routeSurface } from './run-export.mjs'
-import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
-import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcServerError } from './rpc.mjs'
+import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, runHold, runTurn } from './run-hold.mjs'
+import { findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
+import { isScanAtWork, readScan, recordScan, scanAnswered } from './scan-record.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { isLeftOut, kovoCommand } from './user-command.mjs'
 import { CliError, parseIntOption, parseNumberOption, readState, table } from './util.mjs'
@@ -463,10 +464,22 @@ const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reprodu
  * `kovo scan`: with `--json`, exactly one `kovo.agent/v1` envelope on stdout, also for usage and server errors.
  */
 export function cmdScan(ctx, flags) {
-  return agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
+  return agentCommand(ctx, flags, 'scan', async emit => {
+    const home = resolveHome(ctx, flags.dir)
+    /** @type {string | null} */
+    let made = null
+    try {
+      return await scan(ctx, flags, emit, runId => (made = runId))
+    } catch (error) {
+      // The error is the answer. Without its server the run may still go on, and then `kovo wait` tells how it ends.
+      if (made !== null && !isServerGone(error)) scanAnswered(home, made)
+      throw error
+    }
+  })
 }
 
-async function scan(ctx, flags, emit) {
+/** @param {(runId: string) => void} onMade the server has the run from now on */
+async function scan(ctx, flags, emit, onMade) {
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
@@ -566,12 +579,17 @@ async function scan(ctx, flags, emit) {
   if (!runId) throw new CliError('createRun returned no run id.')
   // The server's own estimate, before the scan has spent anything; the scan starts all the same.
   if (created.budgetWarning) warnOnce({ code: 'budget_too_small', message: created.budgetWarning })
+  const inCwd = path => (path === undefined ? null : resolve(ctx.cwd, path))
+  recordScan(home, runId, conn.url, {
+    failOn, projectId, budget, target: targetSummary, personas, sarif: inCwd(flags.sarif), markdown: inCwd(flags.markdown),
+  })
+  onMade(runId)
   log(`[kovo] Created run ${runId} with budget ${budgetLabel(budget)}; waiting for discovery to finish ...`)
 
   // 3. Approve scope once discovery lands in review (bounded wait).
   const deadline = ctx.now() + timeoutSec * 1000
   let data = await rpcCall(ctx, conn, 'runData', { runId })
-  while (!(data?.run?.phase === 'review' && data?.run?.status === 'waiting' && !data?.subdomainDiscoveryPending)) {
+  while (runTurn(data).kind !== 'scope_open') {
     if (data?.run && !['consent', 'discovery', 'review'].includes(data.run.phase)) break
     if (TERMINAL_STATUSES.includes(data?.run?.status) && data?.run?.phase !== 'review') break
     if (ctx.now() >= deadline) throw new CliError(`Timed out waiting for run ${runId} discovery.`)
@@ -614,78 +632,131 @@ async function scan(ctx, flags, emit) {
   }
 
   if (flags.wait === false) {
+    scanAnswered(home, runId)
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `Follow it with \`${kovoCommand(['runs', 'inspect', runId, '--json'])}\`.${personaHint(personas)}`
+        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${personaHint(personas)}`
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url })
     }
     ctx.out(runId)
     return 0
   }
 
-  // 4. Wait for a terminal status, or stop at the first hold only the user can lift (approval, budget, pause).
-  let lastLine = ''
-  data = await rpcCall(ctx, conn, 'runData', { runId })
-  for (;;) {
-    const hold = runHold(data)
-    if (hold.kind !== 'none') {
-      const extra = { projectId, budget, target: targetSummary, personas, url: `${conn.origin}/runs/${runId}` }
-      return runHeld(ctx, emit, runId, data, hold, extra)
+  // 4. Wait until it is over, or until the first hold only the user can lift (approval, budget, pause).
+  data = await runUntilTurn(ctx, conn, home, runId, log, async () => {
+    if (ctx.now() < deadline) return
+    try {
+      await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
+    } catch (error) {
+      const reason = `stopping run ${runId} failed (${error.message}); it may still be running`
+      throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: kovoCommand(['runs', 'stop', runId]) })
     }
-    if (TERMINAL_STATUSES.includes(data?.run?.status)) break
-    const line = `${data?.run?.phase}/${data?.run?.status}`
-    if (line !== lastLine) {
-      log(`[kovo] ${runId.slice(0, 8)} ${line}`)
-      lastLine = line
-    }
-    if (ctx.now() >= deadline) {
-      try {
-        await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
-      } catch (error) {
-        const reason = `stopping run ${runId} failed (${error.message}); it may still be running`
-        throw new CliError(`Scan timed out after ${timeoutSec}s, but ${reason}.`, { hint: kovoCommand(['runs', 'stop', runId]) })
-      }
-      throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint: kovoCommand(['runs', 'inspect', runId, '--json']) })
-    }
-    await ctx.sleep(pollMs)
-    data = await rpcCall(ctx, conn, 'runData', { runId })
-  }
+    const hint = kovoCommand(['runs', 'inspect', runId, '--json'])
+    throw new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint })
+  })
+  return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
+}
 
-  // 5. Reports + exit code.
-  const endedAt = new Date(ctx.now()).toISOString()
+/**
+ * Look at a run until it is no longer at work.
+ * @param {(line: string) => void} log gets a line whenever the run gets on @param {() => Promise<void>} [onLook] runs after each look that
+ *   found it at work @returns {Promise<any>} its `runData`
+ */
+export async function runUntilTurn(ctx, conn, home, runId, log, onLook = async () => {}) {
+  let last = ''
+  for (;;) {
+    let data
+    try {
+      data = await rpcCall(ctx, conn, 'runData', { runId })
+    } catch (error) {
+      // The first look: nothing was waited for yet.
+      if (last === '' || !isServerGone(error)) throw error
+      throw new RpcError(serverGoneText(runId, error), error.failure, error.hint)
+    }
+    const turn = runTurn(data)
+    if (turn.kind !== 'working' && !(turn.kind === 'scope_open' && isScanAtWork(home, runId))) return data
+    const line = turn.kind === 'working' ? turn.at : 'review/waiting'
+    if (line !== last) log(runLine(runId, line))
+    last = line
+    await onLook()
+    await ctx.sleep(ctx.pollMs ?? RUN_LOOK_MS)
+  }
+}
+
+/** How often a wait looks at a run. */
+export const RUN_LOOK_MS = 5_000
+/** @param {string} runId @param {string} at `phase/status` */
+export const runLine = (runId, at) => `[kovo] ${runId.slice(0, 8)} ${at}`
+export const isServerGone = error => error instanceof RpcError && error.failure.kind === 'unreachable'
+/** @param {string} runId @param {Error} error */
+export const serverGoneText = (runId, error) =>
+  `Kovo's server went away while run ${runId} was at work, so the wait is over. ${error.message} ` +
+  `Once Kovo runs again, \`${kovoCommand(['wait', runId, '--json'])}\` goes on.`
+
+/**
+ * The answer about a run that waits for the user or is over, for `kovo scan` and `kovo wait`: what the scan was asked comes from its
+ * record, or is what a scan does without options.
+ * @param {string} command who answers @param {any} data its `runData` @param {string | null} endedAt null: it may have ended before
+ */
+export async function answerRun(ctx, flags, emit, command, conn, data, endedAt) {
+  const { id: runId } = data.run
+  const home = resolveHome(ctx, flags.dir)
+  const { failOn, sarif: sarifFile, markdown, ...asked } = readScan(home, runId)?.asked ?? {
+    failOn: 'high', projectId: data.run.projectId ?? null, budget: { kind: 'custom', preset: null, usd: data.run.budgetUsd },
+    ...{ target: null, personas: null, sarif: null, markdown: null },
+  }
+  const { budget, personas } = asked
+  const url = `${conn.origin}/runs/${runId}`
+  const turn = runTurn(data)
+  scanAnswered(home, runId)
+  if (turn.kind === 'needs_user') return runHeld(ctx, emit, command, runId, data, turn.hold, { ...asked, url })
+  if (turn.kind === 'scope_open') return scopeOpen(ctx, emit, home, runId, { ...asked, url })
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
-  if (flags.sarif) written.sarif = writeOutput(ctx, flags.sarif, sarif.content)
-  if (flags.markdown) {
+  if (sarifFile !== null) written.sarif = writeOutput(ctx, sarifFile, sarif.content)
+  if (markdown !== null) {
     try {
-      written.markdown = writeOutput(ctx, flags.markdown, (await exportReport(ctx, conn, runId, 'markdown', data)).content)
+      written.markdown = writeOutput(ctx, markdown, (await exportReport(ctx, conn, runId, 'markdown', data)).content)
     } catch (error) {
-      log(`[kovo] Markdown export skipped: ${error.message}`)
+      if (!flags.json) ctx.err(`[kovo] Markdown export skipped: ${error.message}`)
     }
   }
   const reportable = sarifReportableFindings(sarif.content)
   const seenLive = await readLiveVerified(ctx, conn, runId, data)
   const summary = summarizeRun(data, seenLive, reportable)
-  const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
+  const exitCode = determineExitCode(reportable, failOn, data.run.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, seenLive, sarif.content, endedAt)
   const routes = routeSentence(routeSurface(data))
   if (emit) {
-    const url = `${conn.origin}/runs/${runId}`
-    const data = { ...summary, runId, budget, target: targetSummary, personas, failOn, url, reports: written, export: exported }
+    const found = { ...summary, runId, budget, target: asked.target, personas, failOn, url, reports: written, export: exported }
     const message = scanResultMessage(summary, exitCode, failOn, seenLive, routes, exported)
-    return emit(SCAN_STATUS[exitCode], `${message}${personaHint(personas)}`, data)
-  } else {
-    printSummary(ctx, summary)
-    if (routes) ctx.out(`Routes    : ${routes}`)
-    ctx.out(`Budget    : ${budgetLabel(budget)}`)
-    ctx.out('')
-    for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
-    ctx.out(exportLine(exported))
-    ctx.out(`View      : ${conn.origin}/runs/${runId}`)
-    ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`}`)
+    return emit(SCAN_STATUS[exitCode], `${message}${personas === null ? '' : personaHint(personas)}`, found)
   }
+  printSummary(ctx, summary)
+  if (routes) ctx.out(`Routes    : ${routes}`)
+  ctx.out(`Budget    : ${budgetLabel(budget)}`)
+  ctx.out('')
+  for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
+  ctx.out(exportLine(exported))
+  ctx.out(`View      : ${url}`)
+  const failedAt = exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`
+  ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : failedAt}`)
   return exitCode
+}
+
+/** The run has not begun: nobody approved what it may scan, which `kovo scan` does itself unless it is cut off before. */
+function scopeOpen(ctx, emit, home, runId, extra) {
+  const cutOff = readScan(home, runId) !== null
+  const message = cutOff
+    ? `Run ${runId} has not begun: the \`kovo scan\` that made it was cut off before that. Stop it, then run the same scan again.`
+    : `Run ${runId} has not begun: somebody has to approve in the dashboard what it may scan, at ${extra.url}.`
+  const text = cutOff ? 'Stop the run, then run the same scan again' : 'Stop the run instead'
+  const fixes = [{ text, command: kovoCommand(['runs', 'stop', runId]) }]
+  if (emit) return emit(cutOff ? 'error' : 'needs_human', message, { runId, ...extra, status: 'waiting' }, fixes)
+  ctx.err(message)
+  for (const fix of fixes) ctx.err(`  ${fix.text}: ${fix.command}`)
+  return 1
 }
 
 /** @param {{ approved: string[] }} personas */
@@ -707,11 +778,11 @@ function personaHint(p) {
 }
 
 /**
- * `kovo scan` stops waiting while the run is held: `needs_human` (exit 3) whose message carries the approval text or the
+ * The run is held, so the wait for it is over: `needs_human` (exit 3 of `kovo scan`) whose message carries the approval text or the
  * spent budget for the agent to relay, and whose remediation names the exact `kovo runs …` command for each answer.
  * @param {import('./run-hold.mjs').RunHold} hold a hold other than `none`
  */
-function runHeld(ctx, emit, runId, data, hold, extra) {
+function runHeld(ctx, emit, command, runId, data, hold, extra) {
   const question = holdQuestion(runId, hold)
   const next = nextCommands(runId, data?.run?.status, hold)
   if (emit) {
@@ -721,7 +792,7 @@ function runHeld(ctx, emit, runId, data, hold, extra) {
   }
   ctx.err(question)
   for (const fix of next) ctx.err(`  ${fix.text}: ${fix.command}`)
-  return agentExitCode('scan', 'needs_human')
+  return agentExitCode(command, 'needs_human')
 }
 
 /**

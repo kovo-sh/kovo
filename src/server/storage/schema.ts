@@ -32,6 +32,7 @@ import { defineSourceEvidencedFindingsTable } from './schema-source-evidence.ts'
 
 /** Operator configuration and run orchestration tables; this module declares the run-data tables. */
 export * from './schema-control-plane.ts'
+export * from './schema-team-auth.ts'
 
 export const threatModels = sqliteTable('threat_models', {
   id: text('id').primaryKey().notNull(),

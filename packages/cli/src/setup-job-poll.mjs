@@ -9,6 +9,7 @@ import { LAB_PROJECT_PREFIX } from './lab-network.mjs'
 import { newsOf, tellLabNews } from './lab-news.mjs'
 import { unusualLabFile } from './lab-state.mjs'
 import { whyOff } from './nested-labs.mjs'
+import { dropVendorKeys } from './user-steps.mjs'
 import * as windows from './runtime/windows.mjs'
 import { kovoCommand } from './user-command.mjs'
 import { assertNever, CliError } from './util.mjs'
@@ -287,6 +288,7 @@ const leftForAgent = end => end.kind === 'crashed' || !['ready', 'lab_file_missi
  */
 export async function pollLabTask(ctx, home, task, deps, deadline, reader) {
   const name = labJobName(task.repo)
+  dropVendorKeys(home, task.repo)
   const kept = keptStart(home, task.repo)
   if (kept !== null) dropQuestion(ctx, home, task.repo)
   const start = ctx.sameApp ? task : kept ?? task

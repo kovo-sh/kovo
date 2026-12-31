@@ -175,6 +175,7 @@ test('a late joiner attaches and steals tail batches from a slow shard; the cove
         release: () => assert.fail('the joiner was attached, never released'),
         done: () => void (stoppedWaiting += 1),
       },
+      primary: null,
       dir,
       signal: new AbortController().signal,
       deliver,

@@ -475,7 +475,7 @@ export function FindingFooter({
 
 // ---------------------------------------------------------------- fix beat
 
-/** Beat 3 body: Generate verified patch, retest history and patch proposals. */
+/** Beat 3 body: Generate patch proposal, retest history and patch proposals. */
 export function FixHistory({ f }: { f: FindingRow }) {
   const { detail, refresh } = useRun()
   const toast = useToast()
@@ -499,13 +499,13 @@ export function FixHistory({ f }: { f: FindingRow }) {
         notePatchAnswer(detail.run.id, answer)
         await refresh()
         if (answer.kind === 'over_budget') return
-        toast.show('Verified patch generated', {
+        toast.show('Patch proposal saved', {
           icon: 'check',
           sub: f.title || 'Untitled finding',
         })
       } catch (e) {
         toast.show(
-          e instanceof Error ? operatorErrorCopy(e) : 'Kovo could not generate a verified patch.',
+          e instanceof Error ? operatorErrorCopy(e) : 'Kovo could not generate a patch proposal.',
           { tone: 'error' },
         )
       }

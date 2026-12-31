@@ -9,12 +9,13 @@
  * query or body parameters reach different objects, so each distinct set of them is a row of its own, settled by its own rounds.
  */
 import { answersByUniverse } from '../../core/coverage/run-surface-ledger.ts'
-import type {
-  ObservedMountFact,
-  SurfaceAnswer,
-  SurfaceOperationRecord,
-  SurfaceProof,
-  ProbedInput,
+import {
+  isServedAnswer,
+  type ObservedMountFact,
+  type SurfaceAnswer,
+  type SurfaceOperationRecord,
+  type SurfaceProof,
+  type ProbedInput,
 } from '../../core/coverage/surface-ledger-types.ts'
 import { canonicalPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { isStateChangingMethod } from '../../core/http/method-semantics.ts'
@@ -49,7 +50,7 @@ export type AskedProofFamily = (typeof OPEN_ON_EVERY_OPERATION)[number]
  * What one settling verdict answers on its operation:
  * - `operation`: its family's question, for every request there.
  * - `input`: the inputs its round tested (`probed`). The family closes only where the app declares its parameters, once every
- *   declared or observed input was tested; a verdict that names none stands for one the host cannot name
+ *   declared or observed input was tested; verdicts that name none stand together for one the host cannot name
  *   ({@link closesInputs}).
  * - `object`: who may reach the served object, for the persona the probe was sent as.
  */
@@ -58,14 +59,8 @@ export type SettledClaim =
       readonly scope: 'operation'
       readonly family: Exclude<ProofFamily, 'authz' | 'input_execution'>
     }
-  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probes: InputProbes }
+  | { readonly scope: 'input'; readonly family: 'input_execution'; readonly probed: ProbedInput }
   | { readonly scope: 'object'; readonly family: 'authz'; readonly persona: string }
-
-/** The rounds of one verdict on an input, and what each tested. */
-interface InputProbes {
-  readonly probed: ProbedInput
-  readonly rounds: number
-}
 
 /**
  * How far this run's personas got on an operation, strongest first: `2xx` to two or more in one state universe, `2xx` but
@@ -115,6 +110,13 @@ export interface OpenOperationRow {
    * served there never count as one state's coverage.
    */
   readonly personaCoverage: PersonaCoverage
+  /** Personas whose every `2xx` there was a GraphQL answer of errors and no field asked for: not served (left out: none). */
+  readonly graphqlRefusedPersonas?: readonly string[]
+  /**
+   * A write that drew `302` / `303`, none of which shows it carried out: each pointed at a sign-in, or was a signed-out
+   * persona's that tells nothing (`isTellingRedirect`). Left out: any other row.
+   */
+  readonly noWriteCarriedOut?: true
   /** The distinct routes its redirects pointed at, whoever drew them (`[]`: none, or no `Location`). */
   readonly redirectLocations: readonly string[]
   /** Settled prove rounds of this run on it, whatever each verdict. */
@@ -136,19 +138,18 @@ export interface OpenOperationRow {
   readonly exploredOnlyParams: readonly DeclaredParam[]
 }
 
-/** Distinct personas `answers` shows answered with a status `is` admits, whatever phase saw it. */
+/** Distinct personas `answers` shows drew an answer `is` admits, whatever phase saw it. */
 const personasDrawing = (
   answers: readonly SurfaceAnswer[],
-  is: (status: number) => boolean,
-): string[] => [...new Set(answers.filter(a => is(a.status)).map(a => a.persona))]
+  is: (answer: SurfaceAnswer) => boolean,
+): string[] => [...new Set(answers.filter(is).map(a => a.persona))]
 
 function settledClaimOf(
   family: ProofFamily,
-  { persona, probedInput = { kind: 'unattributed' }, attempts }: SurfaceProof,
+  { persona, probedInput = { kind: 'unattributed' } }: SurfaceProof,
 ): SettledClaim {
   if (family === 'authz') return { scope: 'object', family, persona }
-  if (family === 'input_execution')
-    return { scope: 'input', family, probes: { probed: probedInput, rounds: attempts } }
+  if (family === 'input_execution') return { scope: 'input', family, probed: probedInput }
   return { scope: 'operation', family }
 }
 
@@ -215,7 +216,9 @@ function servedIdVariantsOf(
     return {
       wireObservedServedIdParams,
       ...own,
-      settled: settledCoverageOf(own, tested => arityOf(elsewhere, tested)),
+      settled: settledCoverageOf(own, o?.identity.operation ?? null, tested =>
+        arityOf(elsewhere, tested),
+      ),
     }
   })
 }
@@ -248,8 +251,8 @@ interface SettledCoverage {
 /**
  * What the run knows of an operation's inputs. `closed_schema`: a spec, schema or form declares its parameters, or a spec
  * or schema declares that it takes none (`ParamFrontier.declaresNoInput`); `left` counts the inputs no verdict tested, and
- * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, so the fields requests
- * happened to send are no bound on the ones its handler reads.
+ * `pathIds` the ids of its path, which no verdict names. `open_or_schemaless`: nothing declares any, or a spec declares one
+ * the host could not read, so the known names are no bound on the ones its handler reads.
  */
 type InputArity =
   | { readonly kind: 'closed_schema'; readonly left: InputsLeft; readonly pathIds: number }
@@ -266,30 +269,28 @@ function inputArityOf(
   const isDeclared = records.some(
     o => o.paramSlots.length > 0 || o.declaredParams.length > 0 || params.declaresNoInput(o),
   )
-  if (!isDeclared) return { kind: 'open_or_schemaless' }
+  if (!isDeclared || records.some(o => params.hasUnreadParams(o)))
+    return { kind: 'open_or_schemaless' }
   const left = inputsLeftOf(records, elsewhere, tested)
   return { kind: 'closed_schema', left, pathIds: idCountOf(template) }
 }
 
 /**
  * Whether the settling verdicts behind `probes` leave no input there owed: never where nothing declares the inputs, nor
- * while a declared parameter has no verdict that names it. A round that names no input may have tested any one the host
- * cannot name: one id of the path each, or the only undeclared parameter sent where the path has no id.
+ * while a declared parameter has no verdict that names it. Rounds that name no input may all have tested the same one, so
+ * however many settled, they cover a single id of the path or undeclared parameter, and only where it is the last one left.
  */
-function closesInputs(probes: readonly InputProbes[], arity: InputArity): boolean {
+function closesInputs(probes: readonly ProbedInput[], arity: InputArity): boolean {
   if (arity.kind === 'open_or_schemaless') return false
   const { left, pathIds } = arity
   if (probes.length === 0 || left.kind === 'unread' || left.declared > 0) return false
-  const unnamedRounds = probes
-    .filter(p => p.probed.kind === 'unattributed')
-    .reduce((sum, p) => sum + p.rounds, 0)
-  if (left.observed === 0) return pathIds <= unnamedRounds
-  return left.observed + pathIds === 1 && unnamedRounds > 0
+  return left.observed + pathIds <= (probes.some(p => p.kind === 'unattributed') ? 1 : 0)
 }
 
 /** Each settling verdict answers the families its oracle's routes ask (none for an oracle no route speaks for). */
 function settledCoverageOf(
   o: Pick<SurfaceOperationRecord, 'answers' | 'proofs'>,
+  operation: SurfaceOperation | null,
   arityOf: (tested: readonly ParamName[]) => InputArity,
 ): SettledCoverage {
   const settling = o.proofs.flatMap(proof =>
@@ -301,8 +302,8 @@ function settledCoverageOf(
   const provedParams = settling.flatMap(({ proof: { probedInput }, family }) =>
     probedInput?.kind === 'params' ? probedInput.params.map(param => ({ param, family })) : [],
   )
-  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probes] : []))
-  const arity = arityOf(probes.flatMap(({ probed: p }) => (p.kind === 'params' ? p.params : [])))
+  const probes = claims.flatMap(c => (c.scope === 'input' ? [c.probed] : []))
+  const arity = arityOf(probes.flatMap(p => (p.kind === 'params' ? p.params : [])))
   const isInputClosed = closesInputs(probes, arity)
   const closed = new Set(
     claims.filter(c => c.scope !== 'input' || isInputClosed).map(c => c.family),
@@ -313,12 +314,23 @@ function settledCoverageOf(
   const tried = new Set(
     o.proofs.filter(p => p.verdict.kind !== 'host_unarmed').flatMap(p => proofFamiliesOf(p.oracle)),
   )
-  const served = o.answers.filter(a => is2xx(a.status))
+  const served = o.answers.filter(isServedAnswer)
   const unjudgedPersonas = [...new Set(served.map(a => a.persona))].filter(
     p => !judged.has(canonicalPersonaId(p)),
   )
+  // A write answered by Post/Redirect/Get reached its persona too, so it owes the same verdict as one answered `2xx`,
+  // once the host read that its redirect is no sign-in (an older row holds no reading).
+  const isAccessOwed =
+    unjudgedPersonas.length > 0 ||
+    o.answers.some(
+      a =>
+        operation !== null &&
+        a.redirectTarget?.bounce === 'none' &&
+        isCarriedOutWrite(a, operation) &&
+        !judged.has(canonicalPersonaId(a.persona)),
+    )
   const outstanding = OPEN_ON_EVERY_OPERATION.filter(
-    family => !closed.has(family) || (family === 'authz' && unjudgedPersonas.length > 0),
+    family => !closed.has(family) || (family === 'authz' && isAccessOwed),
   )
   const untried = outstanding.filter(family => !tried.has(family))
   return { unjudgedPersonas, outstanding, untried, provedParams }
@@ -328,12 +340,14 @@ function settledCoverageOf(
 export const servedPersonasOf = (answers: readonly SurfaceAnswer[]): string[] =>
   personasDrawing(
     answers.filter(a => a.phase === 'live'),
-    is2xx,
+    isServedAnswer,
   )
 
 /** Whether two personas were answered `2xx` in one universe: a fork's answer never pairs with a live one. */
 const isServedAcross = (answers: readonly SurfaceAnswer[]): boolean =>
-  [...answersByUniverse(answers).values()].some(drawn => personasDrawing(drawn, is2xx).length >= 2)
+  [...answersByUniverse(answers).values()].some(
+    drawn => personasDrawing(drawn, isServedAnswer).length >= 2,
+  )
 
 /** The distinct routes the redirects among `answers` pointed at, first-seen order. */
 const locationsOf = (answers: readonly SurfaceAnswer[]): string[] => [
@@ -361,9 +375,22 @@ function isTellingRedirect(a: SurfaceAnswer, template: string): boolean {
   return to.includes('://') || carriesValue || idCountOf(to) > idCountOf(template)
 }
 
+/** Whether a `302` / `303` is Post/Redirect/Get: the answer of a write the app carried out, never a bounce to a sign-in. */
+const isCarriedOutWrite = (
+  a: SurfaceAnswer,
+  { method, template }: Pick<SurfaceOperation, 'method' | 'template'>,
+): boolean =>
+  isStateChangingMethod(method) &&
+  isSeeOther(a.status) &&
+  a.redirectTarget?.bounce !== 'sign_in' &&
+  isTellingRedirect(a, template)
+
+/** The redirects that answer a write (a `307` / `308` only moves the request on). */
+const isSeeOther = (status: number): boolean => status === 302 || status === 303
+
 function personaCoverageOf(answers: readonly SurfaceAnswer[], template: string): PersonaCoverage {
   if (isServedAcross(answers)) return 'cross_persona_2xx'
-  if (personasDrawing(answers, is2xx).length > 0) return 'single_persona_2xx'
+  if (personasDrawing(answers, isServedAnswer).length > 0) return 'single_persona_2xx'
   return answers.some(a => isTellingRedirect(a, template)) ? 'redirect_only' : 'unserved'
 }
 
@@ -372,7 +399,7 @@ const servedOwnersOf = (
   { unjudgedPersonas }: SettledCoverage,
 ): ServedOwner[] =>
   unjudgedPersonas.flatMap((prober): ServedOwner[] => {
-    const drawn = answers.filter(a => a.persona === prober && is2xx(a.status))
+    const drawn = answers.filter(a => a.persona === prober && isServedAnswer(a))
     const owners = [...new Set(drawn.flatMap(a => a.attestedOwners))]
     if (owners.length === 0) return [{ prober, owner: { kind: 'unattested' } }]
     return owners.map(persona => ({ prober, owner: { kind: 'attested', persona } }))
@@ -400,6 +427,15 @@ function openRowOf(
   for (const { persona, status } of answers)
     statuses.set(persona, (statuses.get(persona) ?? new Set()).add(status))
   const { method, path } = splitLeadOperationKey(key)
+  const servedPersonas = personasDrawing(answers, isServedAnswer)
+  const graphqlRefusedPersonas = personasDrawing(
+    answers,
+    a => a.graphqlErrors?.kind === 'refused',
+  ).filter(persona => !servedPersonas.includes(persona))
+  const isBouncedWrite =
+    isStateChangingMethod(method) &&
+    answers.some(a => isSeeOther(a.status)) &&
+    !answers.some(a => isCarriedOutWrite(a, { method, template }))
   return {
     method,
     pathTemplate: path,
@@ -407,6 +443,8 @@ function openRowOf(
     wireObservedServedIdParams,
     answeringPersonas: Object.fromEntries([...statuses].map(([p, drawn]) => [p, [...drawn]])),
     personaCoverage: personaCoverageOf(answers, template),
+    ...(graphqlRefusedPersonas.length > 0 ? { graphqlRefusedPersonas } : {}),
+    ...(isBouncedWrite ? { noWriteCarriedOut: true as const } : {}),
     redirectLocations: locationsOf(answers),
     proveAttempts: proofs.reduce((sum, p) => sum + p.attempts, 0),
     proberOwnerPairs: proberOwnerPairsOf([...proofs, ...answers]),
@@ -425,8 +463,8 @@ const spelledRowOf = ({ op, wireObservedServedIdParams }: UnprovedOperationRow):
 /** The one key every list closes a row by: its origin, method, path template and served-id parameters. */
 const rowKeyOf = (row: UnprovedOperationRow): string => placeOf(row.origin, spelledRowOf(row))
 
-/** Whether this run saw the operation answered `2xx` or by a redirect. */
-const isServed = (o: SurfaceOperationRecord): boolean =>
+/** Whether this run saw the operation answered `2xx`, a GraphQL refusal included, or by a redirect. */
+const isAnswered = (o: SurfaceOperationRecord): boolean =>
   o.answers.some(a => a.phase !== 'prior_run' && (is2xx(a.status) || isRedirect(a.status)))
 
 /** The refusals that show an operation is there: of the sender (`401` / `403`), its input (`400` / `422`) or the method. */
@@ -437,7 +475,7 @@ const REFUSED_THERE: ReadonlySet<number> = new Set([400, 401, 403, 405, 422])
  * `roster` has not been tried against (an app may hide from one persona what it serves another).
  */
 function isAdmitted(o: SurfaceOperationRecord, roster: readonly string[]): boolean {
-  if (isServed(o)) return true
+  if (isAnswered(o)) return true
   const answers = o.answers.filter(a => a.phase !== 'prior_run')
   if (answers.some(a => REFUSED_THERE.has(a.status))) return true
   if (!answers.some(a => a.status === 404)) return false
@@ -507,14 +545,15 @@ export const openRedirectedOf = (open: readonly OpenOperationRow[]): OpenOperati
 
 /**
  * The rows of `open` that acted on a request: the ones answered `2xx`, and the writes answered `302` / `303` alone, as
- * Post/Redirect/Get answers a write it carried out (a `307` / `308` only moves the request on).
+ * Post/Redirect/Get answers a write it carried out (never by a sign-in: `noWriteCarriedOut`).
  */
 export const openActedOf = (open: readonly OpenOperationRow[]): OpenOperationRow[] => [
   ...openServedOf(open),
   ...openRedirectedOf(open).filter(
     r =>
       isStateChangingMethod(r.method) &&
-      Object.values(r.answeringPersonas).some(drawn => drawn.some(s => s === 302 || s === 303)),
+      r.noWriteCarriedOut !== true &&
+      Object.values(r.answeringPersonas).some(drawn => drawn.some(isSeeOther)),
   ),
 ]
 

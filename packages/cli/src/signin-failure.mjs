@@ -7,6 +7,7 @@
 // a newer sign-in is waiting) plus one line in
 // `<kovoHome>/logs/setup.log`. Non-secret text only: reasons are already redacted.
 import { redactText } from './fix-prompt.mjs'
+import { forgetKeyLine } from './key-line.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { applyOutcome, isPassed, loadSetupState, nextStep, saveSetupState } from './setup-state.mjs'
 
@@ -104,6 +105,7 @@ export function recordSignInFailure(home, failure, nowMs) {
   const safe = { stage: failure.stage, reason: redactText(failure.reason, { max: 500 }), at: failure.at }
   const next = withFailedKeyStep({ ...state, signInFailure: safe }, safe, nowMs)
   saveSetupState(home, next)
+  forgetKeyLine(home)
   appendSetupLog(home, `step=model_key signin=failed stage=${safe.stage} at=${safe.at} reason=${JSON.stringify(safe.reason)}`)
   return next
 }

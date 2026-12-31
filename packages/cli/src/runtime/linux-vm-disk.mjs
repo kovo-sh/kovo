@@ -75,6 +75,12 @@ export async function findDisk(ctx, p) {
   return { kind: 'unrecorded', instance }
 }
 
+/**
+ * Has Docker on this disk never been there for anybody but Kovo? Until {@link recordProvisioned} no command reaches it from outside the
+ * guest. Lost or damaged small files say nothing about that. @param {VmDisk} disk
+ */
+export const isFirstStartOpen = disk => disk.kind === 'unrecorded' && disk.instance?.firstStart === true
+
 function qemuImg(ctx, artifacts, args) {
   const [cmd, ...prefix] = artifacts.qemuImg.argv
   return ctx.exec(cmd, [...prefix, ...args], { env: artifacts.qemuImg.env, timeoutMs: QEMU_IMG_TIMEOUT_MS })

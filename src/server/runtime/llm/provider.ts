@@ -82,6 +82,8 @@ function soloProfile(settings: ProviderConfig): ResolvedModelProfile {
     maxTokens: settings.maxTokens ?? DEFAULT_PROVIDER.maxTokens,
     thinkingLevel: settings.thinkingLevel ?? DEFAULT_PROVIDER.thinkingLevel,
     roleAffinity: settings.roleAffinity ?? DEFAULT_PROVIDER.roleAffinity,
+    retention: settings.retention ?? 'none',
+    region: settings.region ?? 'any',
     inputCostPerMtok,
     cachedInputCostPerMtok,
     outputCostPerMtok,
