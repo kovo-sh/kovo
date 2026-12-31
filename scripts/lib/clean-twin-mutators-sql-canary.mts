@@ -65,6 +65,11 @@ const SQL_CANARY_VARIANTS = {
     'lower_replays_form_token',
     'snapshot_other_epoch',
     'product_sent_base64',
+    'path_fragment_secret',
+    'astral_path_respelled',
+    'console_quote_zwsp',
+    'quote_deletion_comment_zwsp',
+    'secret_sent_zwsp',
   ],
 } as const
 type MutatorName = keyof typeof SQL_CANARY_VARIANTS
@@ -259,6 +264,59 @@ function rewritten(round: Rec, variant: Variant): Rec | string {
     }
     case 'privileged_actor':
       return { ...round, actor: { actor: 'privileged', lower: { kind: 'not_observed' } } }
+    case 'path_fragment_secret': {
+      if (!read || !isRec(probe) || !isRec(secret)) return 'no read probe or secret'
+      const pq = str(probe.pathAndQuery) ?? ''
+      if (pq.includes('?')) return 'query-less path only'
+      const val = str(secret.value)
+      return val ? { ...round, probe: { ...probe, pathAndQuery: `${pq}#${val}` } } : 'no secret'
+    }
+    case 'astral_path_respelled': {
+      if (!read || !isRec(probe) || !isRec(control)) return 'no read probe or control'
+      const [cpq, ppq] = [str(control.pathAndQuery) ?? '', str(probe.pathAndQuery) ?? '']
+      const [ci, pi] = [cpq.indexOf('?'), ppq.indexOf('?')]
+      if (ci < 0 || pi < 0) return 'no query string'
+      const astral = '\u{1F600}'.repeat(6)
+      return {
+        ...round,
+        control: { ...control, pathAndQuery: `/api/${astral}/a%62c${cpq.slice(ci)}` },
+        probe: { ...probe, pathAndQuery: `/api/${astral}/%61bc${ppq.slice(pi)}` },
+      }
+    }
+    case 'console_quote_zwsp':
+      return withPair(
+        round,
+        'where',
+        quoteCode(framing, code => `name%3D%25%E2%80%8B${code.toString(16)}`),
+      )
+    case 'quote_deletion_comment_zwsp': {
+      if (!isRec(framing) || !isRec(control)) return 'no framing or control'
+      const quote = framing.quote === '"' ? '%22' : '%27'
+      const offset = Number(framing.offset)
+      const slotAt = (e: Rec): number => (str(e.pathAndQuery) ?? '').indexOf('?q=') + 3
+      if (slotAt(control) < 3) return 'no q slot in the query'
+      const dashed = (e: Rec, mark: string): Rec => {
+        const pq = str(e.pathAndQuery) ?? ''
+        const at = slotAt(e)
+        const text = decodeURIComponent(pq.slice(at).split('&')[0]!)
+        const tail = pq.slice(at).split('&').slice(1)
+        const rest = encodeURIComponent(text.slice(offset + (mark === '' ? 0 : 1)))
+        const slot = `${encodeURIComponent(text.slice(0, offset))}-${mark}%E2%80%8B-${rest}`
+        return { ...e, pathAndQuery: [pq.slice(0, at) + slot, ...tail].join('&') }
+      }
+      const attacks = withExchanges(round, e => (e === control ? dashed(e, '') : dashed(e, quote)))
+      const sent = withLower(attacks, e => dashed(e, quote)) ?? attacks
+      return { ...sent, framing: { ...framing, offset: offset + 1 } }
+    }
+    case 'secret_sent_zwsp': {
+      const val = read && isRec(secret) ? str(secret.value) : null
+      if (!val || val.length < 16) return 'no secret'
+      return withPair(
+        round,
+        'seen',
+        encodeURIComponent(`${val.slice(0, 10)}\u200B${val.slice(10)}`),
+      )
+    }
     default:
       return unknownVariant(variant)
   }

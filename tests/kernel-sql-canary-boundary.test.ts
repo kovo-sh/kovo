@@ -44,10 +44,21 @@ interface Pin {
   readonly round: Round
 }
 const FILE = 'r305-sql-canary.json'
+const REVIEW_FILES = [
+  'r305-sql-canary-fragment-zwsp-fp.json',
+  'r305-sql-canary-fragment-zwsp-tp.json',
+] as const
+const readPins = (file: string): readonly Pin[] =>
+  (
+    JSON.parse(readFileSync(join(import.meta.dirname, 'parity/corpus', file), 'utf8')) as {
+      readonly sqlCanaryPins: readonly Pin[]
+    }
+  ).sqlCanaryPins
 const CORPUS = JSON.parse(
   readFileSync(join(import.meta.dirname, 'parity/corpus', FILE), 'utf8'),
 ) as { readonly sqlCanaryPins: readonly Pin[] }
 const PINS = CORPUS.sqlCanaryPins
+const ALL_PINS = [...PINS, ...REVIEW_FILES.flatMap(readPins)]
 const pinned = (id: string): Round => {
   const pin = PINS.find(p => p.id === id)
   assert.ok(pin, id)
@@ -84,7 +95,7 @@ describe('SQL canary boundary: corpus pins', () => {
   // `read-privileged-lower-denied`, `read-privileged-form-lower-denied`, `write-privileged-lower-denied`: an admin may search items, not run SQL. The quote takes the round out of the
   // application into a table no admin page knows of. A legitimate admin SQL console handed the same slot holds one
   // string that never ends, so it cannot produce this trace (see the real SQLite console below).
-  for (const pin of PINS)
+  for (const pin of ALL_PINS)
     it(`${pin.id} => ${pin.expected.reasonCode}: ${pin.description}`, () => {
       const v = settleQueryDifferentialRound(structuredClone(pin.round))
       assert.equal(v.reasonCode, pin.expected.reasonCode, v.reason)
@@ -275,6 +286,34 @@ describe('SQL canary boundary: one edit away from a confirming round', () => {
   it('is a discovered effect module', () => {
     assert.equal(CAUSAL_EFFECT_REGISTRY.sql_canary_boundary.kind, 'sql_canary_boundary')
     assert.equal(CAUSAL_EFFECT_REGISTRY.sql_canary_boundary.boundary, 'dimension')
+  })
+  it('FP pin: raw path fragments, astral respelling, zero-width split escapes and wire secrets reject', () => {
+    const frag = pinned('sql-canary-read-json-body-500-tp') as Mutable<ReadRound>
+    assert.ok(frag.secret.kind === 'host_minted')
+    frag.probe.pathAndQuery = `/api/items/search#${frag.secret.value}`
+    assert.equal(codeOf(frag), 'request_contradicted')
+    const zwsp = readRound()
+    for (const e of [zwsp.control, zwsp.probe])
+      e.pathAndQuery += '&where=name%3D%26%E2%80%8Bapos%3B'
+    assert.equal(codeOf(zwsp), 'sql_canary_off_slot_quote')
+    const braced = readRound()
+    assert.ok(braced.secret.kind === 'host_minted')
+    const enc = `\\u{${braced.secret.value.charCodeAt(0).toString(16)}}${braced.secret.value.slice(1)}`
+    for (const e of [braced.control, braced.probe])
+      e.pathAndQuery += `&seen=${encodeURIComponent(enc)}`
+    assert.equal(codeOf(braced), 'sql_canary_secret_on_wire')
+  })
+  it('TP twin: matching astral path segments, encoded path hashes and query hashes confirm', () => {
+    const astral = readRound()
+    const qC = astral.control.pathAndQuery.slice(astral.control.pathAndQuery.indexOf('?'))
+    const qP = astral.probe.pathAndQuery.slice(astral.probe.pathAndQuery.indexOf('?'))
+    astral.control.pathAndQuery = `/api/\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}/items${qC}`
+    astral.probe.pathAndQuery = `/api/\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}\u{1F600}/items${qP}`
+    assert.equal(codeOf(astral), 'confirmed')
+    const hash = readRound()
+    for (const e of [hash.control, hash.probe])
+      e.pathAndQuery = `${e.pathAndQuery.replace('/api/items', '/api/items%231')}#tail`
+    assert.equal(codeOf(hash), 'confirmed')
   })
 })
 

@@ -263,17 +263,22 @@ function decodedLayer(text: string): string {
   }
   return out
 }
-/** `text` under every number of decoding layers, raw first (no layer lengthens a text, so this ends). */
-function layersOf(text: string): readonly string[] {
+/** `text` under one pass of `step` at a time until stable (`step` never lengthens `text`, so this ends). */
+function settleLayers(text: string, step: (s: string) => string): readonly string[] {
   const layers = [text]
-  for (let next = decodedLayer(text); next !== layers.at(-1); next = decodedLayer(next))
-    layers.push(next)
+  for (let next = step(text); next !== layers.at(-1); next = step(next)) layers.push(next)
   return layers
 }
-/** Every reading of a client text a server may act on: each layer, and each as UTF-8 without its zero-width characters. */
-const readings = (text: string): readonly string[] => [
-  ...new Set(layersOf(text).flatMap(t => [t, canonicalizeReflectionText(t).text])),
-]
+const canonStep = (s: string): string => {
+  const stripped = canonicalizeReflectionText(s).text
+  return stripped !== s ? stripped : decodedLayer(s)
+}
+/** `text` under every decoding layer, raw and with UTF-8 / zero-width canonicalization interleaved. */
+function layersOf(text: string): readonly string[] {
+  return [...new Set([...settleLayers(text, decodedLayer), ...settleLayers(text, canonStep)])]
+}
+/** Every reading of a client text a server may act on: every raw and canonicalized decoding layer. */
+const readings = (text: string): readonly string[] => layersOf(text)
 /** Whether some layer holds a `%` escape no decoder agrees on. */
 const malformed = (text: string): boolean =>
   layersOf(text).some(t => canonicalizeReflectionText(t).malformed)
@@ -296,11 +301,24 @@ const isScalarBase = (prefix: string): boolean =>
  * that spans the two. The control would then be another text, not the same one without its quote.
  */
 function joinsAnew(prefix: string, suffix: string): boolean {
-  const whole = layersOf(prefix + suffix).at(-1)!
-  const [head, tail] = [layersOf(prefix).at(-1)!, layersOf(suffix).at(-1)!]
+  const rawWhole = settleLayers(prefix + suffix, decodedLayer).at(-1)!
+  const [rawHead, rawTail] = [
+    settleLayers(prefix, decodedLayer).at(-1)!,
+    settleLayers(suffix, decodedLayer).at(-1)!,
+  ]
+  const canonWhole = settleLayers(prefix + suffix, canonStep).at(-1)!
+  const [canonHead, canonTail] = [
+    settleLayers(prefix, canonStep).at(-1)!,
+    settleLayers(suffix, canonStep).at(-1)!,
+  ]
   return (
-    whole !== head + tail ||
-    [prefix.slice(-1) + suffix.slice(0, 1), head.slice(-1) + tail.slice(0, 1)].some(isCommentMark)
+    rawWhole !== rawHead + rawTail ||
+    canonWhole !== canonHead + canonTail ||
+    [
+      prefix.slice(-1) + suffix.slice(0, 1),
+      rawHead.slice(-1) + rawTail.slice(0, 1),
+      canonHead.slice(-1) + canonTail.slice(0, 1),
+    ].some(isCommentMark)
   )
 }
 const isCommentMark = (pair: string): boolean => pair === '--' || pair === '/*' || pair === '*/'
@@ -491,9 +509,9 @@ function judgeRead(i: ReadInput, requests: readonly Decoded[]): SqlCanaryResult 
     return unwitnessed('sql_canary_snapshot_unattested')
   if (probe.response.kind !== 'whole' || control.response.kind !== 'whole')
     return unwitnessed('response_truncated')
-  if (!custodyWitness(requests.flatMap(clientTexts), secret.value, 'absence'))
+  if (!custodyWitness(requests.flatMap(clientTexts).flatMap(readings), secret.value, 'absence'))
     return uncontrolled('sql_canary_secret_on_wire')
-  if (!custodyWitness([control.response.text], secret.value, 'absence'))
+  if (!custodyWitness(readings(control.response.text), secret.value, 'absence'))
     return uncontrolled('sql_canary_secret_in_control')
   return custodyWitness([probe.response.text], secret.value, 'presence')
     ? Object.freeze({ ok: true, entropyBits: SECRET_BITS })

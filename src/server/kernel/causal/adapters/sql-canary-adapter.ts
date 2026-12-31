@@ -198,13 +198,26 @@ export const spanOf = ({ stamp }: Pick<CanaryExchange, 'stamp'>): OrderSpan | nu
   stamp.kind === 'stamped' ? stamp.span : null
 
 /**
+ * The raw path prefix before `?` (UTF-16 index, so astral characters never shorten it), or `null` when it carries a
+ * `#` fragment or control whitespace that `URL.pathname` strips while a raw HTTP server may still read.
+ */
+function rawPathOf(e: CanaryExchange): string | null {
+  const query = e.pathAndQuery.indexOf('?')
+  const path = query < 0 ? e.pathAndQuery : e.pathAndQuery.slice(0, query)
+  for (let i = 0; i < path.length; i++) {
+    const ch = path.charAt(i)
+    if (ch === '#' || ch === '\r' || ch === '\n' || ch === '\t') return null
+  }
+  return path
+}
+
+/**
  * The path as it was spelled on the wire, one text per segment, the slot's own left out: `/it%65ms` and `/items`, or
  * `/x/%2e%2e/items` and `/items`, decode alike, yet a router or a proxy may serve them apart. A path whose segments do
  * not line up with the decoded ones (a dot segment) leaves nothing out, so a slot in it is refused.
  */
-function rawPathLeaf(e: CanaryExchange, leaves: readonly QuotientLeaf[], table: string) {
-  const query = [...e.pathAndQuery].findIndex(ch => ch === '?' || ch === '#')
-  const raw = (query < 0 ? e.pathAndQuery : e.pathAndQuery.slice(0, query)).split('/')
+function rawPathLeaf(rawPath: string, leaves: readonly QuotientLeaf[], table: string) {
+  const raw = rawPath.split('/')
   const decoded = leaves.filter(l => l.path.startsWith('path:'))
   const slot = decoded.findIndex(l => l.value.toLowerCase().includes(table))
   const lined = raw[0] === '' && raw.length === decoded.length + 1
@@ -225,14 +238,17 @@ function sealArm<E extends CanaryExchange>(
   const request = codec.request(view, e)
   const response = codec.response(view, e)
   const ref = view.ref(e.exchangeId)
+  const rawPath = rawPathOf(e)
   return {
     exchangeId: e.exchangeId,
     span: spanOf(e),
     request:
       unreadHeaders(e) ??
-      (request.kind === 'decoded'
-        ? { ...request, leaves: [...request.leaves, rawPathLeaf(e, request.leaves, table)] }
-        : request),
+      (rawPath === null
+        ? { kind: 'contradicted' }
+        : request.kind === 'decoded'
+          ? { ...request, leaves: [...request.leaves, rawPathLeaf(rawPath, request.leaves, table)] }
+          : request),
     response:
       response === 'contradicted' || response.kind === 'truncated' || 'kind' in ref
         ? { kind: 'truncated' }
