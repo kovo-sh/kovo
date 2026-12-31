@@ -50,7 +50,12 @@ const table = (
   })),
   fractionalOrFloatColumns: [],
 })
-const FILES = table('files', ['user_id', 'users'], ['bucket_id', 'buckets'], ['folder_id', 'folders'])
+const FILES = table(
+  'files',
+  ['user_id', 'users'],
+  ['bucket_id', 'buckets'],
+  ['folder_id', 'folders'],
+)
 const CATALOG = [
   FILES,
   table('users'),

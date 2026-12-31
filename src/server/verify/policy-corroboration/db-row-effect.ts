@@ -72,7 +72,9 @@ function namesNoPrincipal(s1: IndexedSnapshot, held: DbRowObservation): boolean 
     if (fks === undefined) return false
     for (const { columns, refTable, refColumns } of fks) {
       const values = columns.map(c => valueOf(row, c))
-      const empty = values.every(v => v?.kind === 'null' || (v?.kind === 'text' && v.spelling === ''))
+      const empty = values.every(
+        v => v?.kind === 'null' || (v?.kind === 'text' && v.spelling === ''),
+      )
       if (values.length > 0 && empty) continue
       if (values.length === 0 || principalTables.has(refTable)) return false
       const parent = read.find(
