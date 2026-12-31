@@ -125,7 +125,7 @@ function gateInChild(
         // The gate caps its scripts itself: it keeps the address of the bus its own scope turns off.
         env: { ...env, ...withoutBusOverrides(env) },
       },
-      { role: 'repro-gate', cwd: req.worktree, hostEnv: env },
+      { role: 'repro-gate', cwd: req.worktree, hostEnv: env, capKills: 'scope' },
     )
   } catch (err) {
     return {

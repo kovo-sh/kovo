@@ -45,7 +45,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { cpus, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -518,16 +518,36 @@ export function classifyScopeExit({ show = {}, exitCode = null, signal = null, p
 
 /**
  * Samples the scope cgroup's `memory.peak` and CPU use while the worker runs (the unit — and its MemoryPeak —
- * is garbage-collected when a scope exits cleanly). Best-effort: every failure is ignored.
+ * is garbage-collected when a scope exits cleanly). It also counts the scope's OOM kills (`memory.events`), read on
+ * every change of that file: a scope with `OOMPolicy=continue` outlives a kill, and systemd then reports none.
+ * Best-effort: every failure is ignored.
  */
 export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p, 'utf8'), cgroupRoot = CGROUP_ROOT, intervalMs = PEAK_SAMPLE_MS }) {
   let cgroup = null
   let peak = null
   let cpuUsec = null
+  let oomKills = 0
+  let eventsWatch = null
   let timer = null
   const sampleCpu = () => {
     const usec = /^usage_usec (\d+)$/m.exec(String(readFile(join(cgroupRoot, cgroup, 'cpu.stat'))))?.[1]
     if (usec !== undefined) cpuUsec = Math.max(cpuUsec ?? 0, Number(usec))
+  }
+  const sampleOomKills = () => {
+    try {
+      const kills = /^oom_kill (\d+)$/m.exec(String(readFile(join(cgroupRoot, cgroup, 'memory.events'))))?.[1]
+      if (kills !== undefined) oomKills = Math.max(oomKills, Number(kills))
+    } catch {
+      // cgroup gone or unreadable: keep the last count
+    }
+  }
+  const watchOomKills = () => {
+    try {
+      eventsWatch = watch(join(cgroupRoot, cgroup, 'memory.events'), { persistent: false }, sampleOomKills)
+      eventsWatch.on('error', () => {}) // the periodic sample still reads the count
+    } catch {
+      // no watch on this host: the periodic sample still reads the count
+    }
   }
   const sample = () => {
     try {
@@ -536,7 +556,9 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
         const cg = r?.status === 0 ? parseShowOutput(r.stdout).ControlGroup : ''
         if (!cg || !cg.startsWith('/')) return peak
         cgroup = cg
+        if (timer) watchOomKills()
       }
+      sampleOomKills()
       const v = Number(String(readFile(join(cgroupRoot, cgroup, 'memory.peak'))).trim())
       if (Number.isFinite(v) && v >= 0) peak = Math.max(peak ?? 0, v)
       sampleCpu()
@@ -555,6 +577,8 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
     stop() {
       if (timer) clearInterval(timer)
       timer = null
+      eventsWatch?.close()
+      eventsWatch = null
       return peak
     },
     sample,
@@ -563,6 +587,9 @@ export function createPeakTracker({ unit, run, readFile = (p) => readFileSync(p,
     },
     get cpuUsec() {
       return cpuUsec
+    },
+    get oomKills() {
+      return oomKills
     },
   }
 }
