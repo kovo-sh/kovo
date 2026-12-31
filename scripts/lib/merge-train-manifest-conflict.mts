@@ -286,7 +286,13 @@ export type RowToolOutcome =
       /** All it printed, of which `detail` holds the last lines. */
       readonly output: string
     }
-  | { readonly kind: 'unplaced'; readonly detail: string; readonly cause: UnplacedCause }
+  | {
+      readonly kind: 'unplaced'
+      readonly detail: string
+      readonly cause: UnplacedCause
+      /** The pool node that took it and became unreachable; null: none ever took it. */
+      readonly lostNode: string | null
+    }
 
 /**
  * When the wait for a row tool ends (epoch seconds), in the tool's environment. A tool that must leave nothing running
@@ -363,6 +369,7 @@ function runOnRowHost(
         kind: 'unplaced',
         detail: `${argv.join(' ')}: not offloaded (${out.reason})`,
         cause: out.cause,
+        lostNode: out.lostNode,
       }
     case 'local':
       // spawnTool's own failure text ('' = pass) and output; status = exitStatus of its observed ChildExit
@@ -377,7 +384,14 @@ function runOnRowHost(
       const { status, stderr } = out.result
       const output = tool.toolStderr(stderr)
       const text = exitText(argv, status, '', output)
-      return failed(text, () => tool.remoteExit(stderr), output, out.node)
+      const exit = () => {
+        const end = tool.remoteExit(stderr)
+        // No status: the wait here ended the transport (its time ran out, a kill), so the node gave no exit 75.
+        return status === null && exitStatus(end) === INFRA_FAULT_EXIT
+          ? closeExit(null, null, '')
+          : end
+      }
+      return failed(text, exit, output, out.node)
     }
     default: {
       const never: never = out
