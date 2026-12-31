@@ -12,7 +12,10 @@ import {
   formatReviewedLeadsJson,
   loadRunReviewedLeads,
 } from '../../src/server/app/export/leads-export.ts'
-import { runTeardownStep, type TeardownEmit } from '../../src/server/orchestration/teardown-steps.ts'
+import {
+  runTeardownStep,
+  type TeardownEmit,
+} from '../../src/server/orchestration/teardown-steps.ts'
 import { exportReportMarkdown } from '../../src/server/report-export.ts'
 import { exportReportSarif } from '../../src/server/sarif-export.ts'
 import type { Store } from '../../src/server/store.ts'
@@ -24,7 +27,11 @@ import {
 } from './cli-exit-code.ts'
 import { openCliExportFiles, type CliExportFiles } from './cli-export-files.ts'
 import type { CliLabSeedReport, CliModelProfileSource } from './cli-lab-seed.ts'
-import { cliAgentWireExchanges, cliScanVerdict, type CliScanVerdict } from './cli-scan-termination.ts'
+import {
+  cliAgentWireExchanges,
+  cliScanVerdict,
+  type CliScanVerdict,
+} from './cli-scan-termination.ts'
 
 type Advisories = Awaited<ReturnType<typeof autoCertifyAdvisoriesForRun>>
 
@@ -86,7 +93,10 @@ export async function finishCliScan(scan: CliScanFinish): Promise<CliScanVerdict
 }
 
 /** Keeps the content of each file by its path; writes it only when there is a `files` to write to. */
-function recordingInto(contents: Map<string, string>, files: CliExportFiles | null): CliExportFiles {
+function recordingInto(
+  contents: Map<string, string>,
+  files: CliExportFiles | null,
+): CliExportFiles {
   return {
     write: (artifact, render) => {
       const file = files ? files.write(artifact, render) : render()
@@ -130,7 +140,10 @@ function exportFiles(
   const inScope = (origin: string) => !approvedOrigins || approvedOrigins.includes(origin)
   // Leads live in their own file, never in the SARIF failing results or the confirmed counts.
   const { path: leadsPath, leadsDoc } = files.write('leads', () => {
-    const leadsDoc = buildReviewedLeadsDocument(runId, loadRunReviewedLeads(storage, runId, inScope))
+    const leadsDoc = buildReviewedLeadsDocument(
+      runId,
+      loadRunReviewedLeads(storage, runId, inScope),
+    )
     // Same fail-closed export policy (KOVO_ZDR_MODE + persona / model-key keyring) as the Markdown report and SARIF.
     const leadsPolicy = loadExportRedactionPolicy(storage, finalRun, {
       zdr: undefined,
