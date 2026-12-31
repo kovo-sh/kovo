@@ -24,7 +24,7 @@ import { findings, type ReplayProofReceiptRow } from '../../../storage/schema.ts
 import type { Store } from '../../../store.ts'
 import { resolveOracleRoute } from '../../../verify/coding-prove/prove-oracle-routing.ts'
 import { lastRoundOf, loadRequests } from './recorded-requests.ts'
-import { sendsKovoCheck } from './redacted-command.ts'
+import { ownComputerNote, sendsKovoCheck } from './redacted-command.ts'
 import { accountName, requestStepsOf } from './request-steps.ts'
 import { code, holdsKovoCheck, joined, type Redactor, redactorOf, say } from './shown-text.ts'
 
@@ -74,6 +74,7 @@ function proofKindOf(
 function openPageStep(
   opened: readonly (string | null)[],
   address: ShownText,
+  note: ShownText,
   clean: Redactor,
 ): ReproductionStep {
   const [who, ...others] = opened
@@ -85,7 +86,7 @@ function openPageStep(
         ? say`Without signing in, start a browser`
         : say`Sign in to a browser as ${accountName(who, clean)}`
   return {
-    text: say`${as} and open ${code(address)}.`,
+    text: joined([say`${as} and open ${code(address)}.`, note], ' '),
     command: null,
     fills: [],
     look: say`An alert box opens: the page ran the script that was sent.`,
@@ -134,7 +135,10 @@ function stepsOf(
   const steps = [...requestStepsOf(round, proof, clean)]
   if (page !== null) {
     const address = clean.knowing(round).address(`${page.origin}${page.pathAndQuery}`)
-    steps.push(openPageStep(opened, address, clean))
+    const isKnown = round.some(r => r.origin === page.origin)
+    steps.push(
+      openPageStep(opened, address, isKnown ? say`` : ownComputerNote(page.origin, clean), clean),
+    )
   }
   const final = steps.at(-1)
   if (final !== undefined && receipt?.receipt.oobEventIds.length)

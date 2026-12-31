@@ -1,9 +1,9 @@
 // @ts-check
-// The addresses that a lab has only in the folder it runs in, for the lab file that is the same in every folder. `labAlias` makes each
+// The addresses that a lab has only in the folder it runs in, for the lab file that is the same in every folder. `labHosts` makes each
 // name from the path of the app's folder; Kovo gives them to Compose as variables at every reading of the lab file:
 //
 //   KOVO_APP_URL          where Kovo opens the app: `data.origin` of a boot and of `--plan`
-//   KOVO_HOST_<SERVICE>   the name of each service's container in this lab
+//   KOVO_HOST_<SERVICE>   the name of each service's container in this lab, as its addresses have it
 //   KOVO_SUPABASE_URL     where the lab's Supabase answers, when `.kovo/lab.json` turns it on
 //
 // They are process variables of Compose, which win over the user's env files, and nothing of them is written into the repo.
@@ -13,7 +13,9 @@ import { join, relative, sep } from 'node:path'
 import { parseDotenv } from './dotenv-read.mjs'
 import { labDnsNames, locateLine } from './lab-compose-policy.mjs'
 import { readOverride } from './lab-egress.mjs'
-import { LAB_PROJECT_PREFIX, labAlias, labProjectName } from './lab-engine.mjs'
+import {
+  addressFormOf, isOwnLabHost, LAB_PROJECT_PREFIX, labHost, labHosts, labProjectName, secureLabOf,
+} from './lab-engine.mjs'
 import { entryOrigin } from './lab-entry.mjs'
 import { readLabFile } from './lab-file-reads.mjs'
 import { blankKovoVariables } from './lab-model.mjs'
@@ -24,6 +26,8 @@ import { KONG, ref, SUPABASE_NAME } from './lab-supabase-names.mjs'
 /**
  * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
  * @typedef {import('./lab-compose-policy.mjs').LabEntryChoice} LabEntryChoice
+ * @typedef {import('./lab-engine.mjs').AddressForm} AddressForm
+ * @typedef {import('./lab-engine.mjs').LabNaming} LabNaming
  * @typedef {Parameters<typeof readLabFile>[1]} LabRead
  * @typedef {Awaited<ReturnType<typeof readLabFile>>} LabReading
  * @typedef {Extract<LabReading, { kind: 'read' }>} ReadLab
@@ -32,8 +36,9 @@ import { KONG, ref, SUPABASE_NAME } from './lab-supabase-names.mjs'
  *   | { kind: 'no_name', hint: string }} NamedReading `which_app`: the lab file needs the app's address, and nobody said yet which
  *   service and port that is; `no_name`: it uses a variable of a service that is not there, or that two services would have
  * @typedef {{ kind: 'app', origin: string } | { kind: 'unknown', reason: string, candidates: LabEntryCandidate[] }} AppAddress
- * @typedef {{ service: string, setting: string, shown: string, write: string, where: string }} ForeignAddress `shown`: the address
- *   without a user name or password; `write`: what to put there; `where`: the file and line, '' when the text is in none as it is
+ * @typedef {{ service: string, setting: string, shown: string, write: string, where: string, of: 'other_folder' | 'this_lab' }}
+ *   ForeignAddress `shown`: the address without a user name or password; `write`: what to put there; `where`: the file and line,
+ *   '' when the text is in none as it is; `of`: whose it is, `this_lab` for one from while it had `secureAddress`
  * @typedef {{ code: 'kovo_variable_not_used', message: string }} OwnNameWarning
  */
 
@@ -47,23 +52,23 @@ const NOT_KNOWN_YET = 'http://kovo-app-url.invalid'
 /** The variable with the name of a service's container. @param {string} service */
 export const hostVariable = service => `${HOST}${service.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 
-/** Where Kovo opens a service of a lab. @param {string} project @param {{ service: string, port: number }} entry */
-export const labOrigin = (project, { service, port }) => entryOrigin(labAlias(project, service), port)
+/** Where Kovo opens a service of a lab. @param {LabNaming} naming @param {{ service: string, port: number }} entry */
+export const labOrigin = (naming, { service, port }) => entryOrigin(labHost(naming, service), port)
 
-/** Where the Supabase of a lab answers, when it has one. @param {string} project */
-export const labSupabaseUrl = project => supabaseOrigin(labAlias(project, SUPABASE_NAME))
+/** Where the Supabase of a lab answers, when it has one. @param {LabNaming} naming */
+export const labSupabaseUrl = naming => supabaseOrigin(labHost(naming, SUPABASE_NAME))
 
 /**
  * The variables of a lab. One that two services would have is left out.
- * @param {string} project @param {{ origin: string | null, services: string[], supabase: boolean }} lab `origin`: null while unknown
+ * @param {LabNaming} naming @param {{ origin: string | null, services: string[], supabase: boolean }} lab `origin`: null while unknown
  * @returns {Record<string, string>}
  */
-export function ownNames(project, { origin, services, supabase }) {
+export function ownNames(naming, { origin, services, supabase }) {
   const isAlone = (/** @type {string} */ service) => services.filter(other => hostVariable(other) === hostVariable(service)).length === 1
   return {
     ...(origin === null ? {} : { [APP_URL]: origin }),
-    ...(supabase ? { [SUPABASE_URL]: labSupabaseUrl(project) } : {}),
-    ...Object.fromEntries(services.filter(isAlone).map(service => [hostVariable(service), labAlias(project, service)])),
+    ...(supabase ? { [SUPABASE_URL]: labSupabaseUrl(naming) } : {}),
+    ...Object.fromEntries(services.filter(isAlone).map(service => [hostVariable(service), labHost(naming, service)])),
   }
 }
 
@@ -75,7 +80,8 @@ export function ownNames(project, { origin, services, supabase }) {
 export function recordedLab(repo, { origin, restore }) {
   const project = labProjectName(repo)
   const services = Object.keys(readOverride(restore.override).services ?? {})
-  return { repo, project, args: restore.args, env: ownNames(project, { origin, services, supabase: services.includes(KONG) }) }
+  const naming = { project, form: addressFormOf(origin) }
+  return { repo, project, args: restore.args, env: ownNames(naming, { origin, services, supabase: services.includes(KONG) }) }
 }
 
 /** @param {import('./lab-network.mjs').RunResult} normalized @returns {any} null when Compose printed none */
@@ -91,16 +97,16 @@ function modelOf({ code, stdout }) {
  * The lab file as Compose reads it with this lab's own names. Which services and ports it has shows only once Compose has read it, so
  * the first reading works with what the variables' own names say. That is right for nearly every lab; else the file is read once more.
  * @param {import('./lab-network.mjs').LabEngine} engine @param {Omit<LabRead, 'namesFor'>} read
- * @param {{ origin: string | null, supabase: boolean, appOf: (model: any) => AppAddress }} lab `origin`: the app's address as far as it
- *   is known before; `appOf`: as the lab file has it
+ * @param {{ form: AddressForm, origin: string | null, supabase: boolean, appOf: (model: any) => AppAddress }} lab `origin`: the app's
+ *   address as far as it is known before; `appOf`: as the lab file has it
  * @returns {Promise<NamedReading>}
  */
-export async function readNamedLab(engine, read, { origin, supabase, appOf }) {
-  const { project } = read.bound
+export async function readNamedLab(engine, read, { form, origin, supabase, appOf }) {
+  const naming = { project: read.bound.project, form }
   const guess = (/** @type {Set<string>} */ mentioned) => ({
     ...(mentioned.has(APP_URL) ? { [APP_URL]: NOT_KNOWN_YET } : {}),
-    ...ownNames(project, { origin, services: [], supabase }),
-    ...Object.fromEntries([...mentioned].filter(name => name !== APP_URL).map(name => [name, labAlias(project, name.slice(HOST.length))])),
+    ...ownNames(naming, { origin, services: [], supabase }),
+    ...Object.fromEntries([...mentioned].filter(name => name !== APP_URL).map(name => [name, labHost(naming, name.slice(HOST.length))])),
   })
   const mentionedIn = (/** @type {string[]} */ texts) => new Set(texts.flatMap(text => text.match(MENTIONED) ?? []))
   const first = await readLabFile(engine, { ...read, namesFor: texts => guess(mentionedIn(texts)) })
@@ -109,7 +115,7 @@ export async function readNamedLab(engine, read, { origin, supabase, appOf }) {
   if (model === null) return first
   const known = (/** @type {any} */ of) => {
     const [services, app] = [Object.keys(of?.services ?? {}), appOf(of)]
-    return { services, app, names: ownNames(project, { origin: app.kind === 'app' ? app.origin : null, services, supabase }) }
+    return { services, app, names: ownNames(naming, { origin: app.kind === 'app' ? app.origin : null, services, supabase }) }
   }
   const { services, app, names } = known(model)
   const isGiven = (/** @type {Record<string, string>} */ own) => (/** @type {string} */ name) => own[name] === first.names[name]
@@ -164,21 +170,25 @@ export function unusedOwnNames(repo, names) {
 const EDGE = '\\s,;"\'()[\\]{}<>=|'
 /** A host where a setting has one: in a URL, or as a word of its own. A path or a file name that looks like one is none. */
 const HOSTS = new RegExp(
-  `(?:(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)([^\\s/@]*@)?|(?<=^|[${EDGE}@]))([a-z0-9][a-z0-9-]*)(:\\d+)?(?=$|[${EDGE}/?#&:])`, 'gi',
+  `(?:(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*://)([^\\s/@]*@)?|(?<=^|[${EDGE}@]))([a-z0-9][a-z0-9-]*(?:\\.[a-z0-9-]+\\.localhost)?)(:\\d+)?` +
+    `(?=$|[${EDGE}/?#&:])`, 'gi',
 )
 
 /**
- * The service whose name in some lab this host is, and whether that is the lab `project`; null for any other host.
- * @param {string} project @param {string} host @param {string[]} services
+ * The service whose name in some lab this host is, and whether this lab has that name; null for any other host.
+ * @param {LabNaming} naming @param {string} host @param {string[]} services
  */
-function labHost(project, host, services) {
+function serviceNamed(naming, host, services) {
   const name = host.toLowerCase()
-  const own = services.find(service => labAlias(project, service) === name)
+  const own = services.find(service => labHosts(naming, service).includes(name))
   if (own !== undefined) return { service: own, isOwn: true }
-  for (const { index } of name.matchAll(/-(?=[0-9a-f]{8}-)/g)) {
-    const other = `${LAB_PROJECT_PREFIX}${name.slice(0, index + 9)}`
-    const service = services.find(one => labAlias(other, one) === name)
-    if (index > 0 && service !== undefined) return { service, isOwn: false }
+  const secure = secureLabOf(name)
+  const slugs = secure !== null ? [secure]
+    : [...name.matchAll(/-(?=[0-9a-f]{8}-)/g)].flatMap(({ index }) => (index > 0 ? [name.slice(0, index + 9)] : []))
+  for (const slug of slugs) {
+    const other = /** @type {const} */ ({ project: `${LAB_PROJECT_PREFIX}${slug}`, form: 'secure' })
+    const service = services.find(one => labHosts(other, one).includes(name))
+    if (service !== undefined) return { service, isOwn: false }
   }
   return null
 }
@@ -188,7 +198,7 @@ function labHost(project, host, services) {
  * @param {string} project @param {string} host
  */
 export const isOtherLabs = (project, host) =>
-  /^[a-z0-9-]+-[0-9a-f]{8}-[a-z0-9-]+$/.test(host) && !host.startsWith(`${project.slice(LAB_PROJECT_PREFIX.length)}-`)
+  (secureLabOf(host) !== null || /^[a-z0-9-]+-[0-9a-f]{8}-[a-z0-9-]+$/.test(host)) && !isOwnLabHost(project, host)
 
 /** Every setting and build argument of a service. @param {any} service @returns {[string, string][]} */
 const settingsOf = service =>
@@ -197,11 +207,11 @@ const settingsOf = service =>
       (typeof value === 'string' ? [/** @type {[string, string]} */ ([`${section}.${name}`, value])] : [])))
 
 /**
- * The addresses in the lab's settings that are those of a lab in another folder.
- * @param {any} model @param {{ repo: string, project: string, composeFile: string, read: ReadLab }} lab `composeFile`: relative to `repo`
+ * The addresses in the lab's settings that this lab does not have: those of a lab in another folder, or its own of before.
+ * @param {any} model @param {{ repo: string, naming: LabNaming, composeFile: string, read: ReadLab }} lab `composeFile`: relative to `repo`
  * @returns {ForeignAddress[]}
  */
-export function foreignAddresses(model, { repo, project, composeFile, read }) {
+export function foreignAddresses(model, { repo, naming, composeFile, read }) {
   const services = Object.entries(model.services ?? {})
   const names = services.map(([name]) => name)
   /** Names the lab file itself gives, whatever they look like. */
@@ -220,16 +230,18 @@ export function foreignAddresses(model, { repo, project, composeFile, read }) {
   }
   return services.flatMap(([service, config]) => settingsOf(config).flatMap(([setting, value]) =>
     [...value.matchAll(HOSTS)].flatMap(([, before = '', user, host, port = '']) => {
-      const found = given.has(host.toLowerCase()) ? null : labHost(project, host, [...names, SUPABASE_NAME])
+      const found = given.has(host.toLowerCase()) ? null : serviceNamed(naming, host, [...names, SUPABASE_NAME])
       if (found === null || found.isOwn) return []
       // Beside a user name or password only the host changes, and nothing else is shown.
       const scheme = user === undefined ? before : ''
-      const here = `${scheme}${labAlias(project, found.service)}${port}`
-      const whole = Object.entries({ [APP_URL]: read.names[APP_URL], [SUPABASE_URL]: labSupabaseUrl(project) })
+      const here = `${scheme}${labHost(naming, found.service)}${port}`
+      const whole = Object.entries({ [APP_URL]: read.names[APP_URL], [SUPABASE_URL]: labSupabaseUrl(naming) })
         .find(([, url]) => url !== undefined && URL.canParse(here) && scheme !== '' && new URL(here).origin === url)
       const write = whole !== undefined ? ref(whole[0])
         : found.service === SUPABASE_NAME ? ref(SUPABASE_URL) : `${scheme}${ref(hostVariable(found.service))}${port}`
-      return [{ service, setting, shown: `${scheme}${host}${port}`, write, where: whereIs(service, setting, host) }]
+      const isOurs = isOwnLabHost(naming.project, host.toLowerCase())
+      const of = /** @type {const} */ (isOurs ? 'this_lab' : 'other_folder')
+      return [{ service, setting, shown: `${scheme}${host}${port}`, write, where: whereIs(service, setting, host), of }]
     })))
 }
 
@@ -241,8 +253,12 @@ export function foreignAddresses(model, { repo, project, composeFile, read }) {
 export function foreignRefusal(addresses) {
   const line = (/** @type {ForeignAddress} */ { service, setting, shown, write, where }) =>
     `services.${service}.${setting}${where === '' ? '' : ` (${where})`} has \`${shown}\`: write \`${write}\` in its place`
-  const hint = 'Kovo started nothing, because the lab file names addresses that this lab does not have. They are those of the lab in ' +
-    `another folder: every folder has its own. ${addresses.map(line).join('; ')}. ` +
+  const whose = [
+    ...(addresses.some(({ of }) => of === 'other_folder') ? ['those of the lab in another folder: every folder has its own'] : []),
+    ...(addresses.some(({ of }) => of === 'this_lab') ? ['those this lab had while `secureAddress` was on in .kovo/lab.json'] : []),
+  ].join(', or ')
+  const hint = 'Kovo started nothing, because the lab file names addresses that this lab does not have. They are ' +
+    `${whose}. ${addresses.map(line).join('; ')}. ` +
     'Kovo fills in these variables itself, in every folder. Then retry.'
   const services = [...new Set(addresses.map(({ service }) => service))].map(name =>
     ({ name, healthy: false, logTail: addresses.filter(({ service }) => service === name).map(line) }))

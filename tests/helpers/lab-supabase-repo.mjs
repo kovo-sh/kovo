@@ -38,7 +38,7 @@ export function lab(t, manifest, files = {}) {
   const signIn = readLabSignIn(repo)
   assert.notEqual(signIn.kind, 'invalid', signIn.reason)
   const secrets = () => Object.fromEntries(readLabSecrets(repo).map(s => [s.name, s.value]))
-  return { repo, signIn, secrets, read: () => readLabSupabase(repo, signIn, ALIAS) }
+  return { repo, signIn, secrets, read: () => readLabSupabase(repo, signIn, [ALIAS]) }
 }
 export const block = (more = {}) => ({ supabase: { accounts: [ADA], ...more } })
 

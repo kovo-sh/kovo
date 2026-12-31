@@ -115,6 +115,42 @@ not answer. The message names the address, the other lab and two ways out:
 
 Then start the scan again, or resume the paused run. A lab also does not start while a running scan tests a name that it has.
 
+## When the app needs a secure address
+
+The lab is plain HTTP, and at its usual address the browser gives a page less than it does over HTTPS. Set `"secureAddress": true` in
+`.kovo/lab.json` when one of these is true:
+
+- the app signs in in the browser, with a library such as `auth0-react` or `authkit-react`;
+- its code, or a library in the page, uses `crypto.subtle` or passkeys;
+- a library gives its cookies names that start with `__Secure-` or `__Host-`.
+
+```json
+{ "secureAddress": true }
+```
+
+Kovo then opens the app at a name that ends in `.localhost` (such as `http://web.shop-0123abcd.localhost:3000`). Browsers take it for a
+secure address, and it is still plain HTTP. `--plan` gives the new address, and `KOVO_APP_URL`, `KOVO_HOST_<SERVICE>` and
+`KOVO_SUPABASE_URL` have the new names, so a lab file that uses them needs no other change. An address that is written out does.
+
+- **Turn off the app's own redirect to HTTPS** (a setting such as `FORCE_HTTPS`): nothing answers there.
+- **Between containers, use the plain service name.** Only an address that the browser sees gets the new form. Where one of the app's
+  servers calls another, write `http://api:3001`, not `http://${KOVO_HOST_API}:3001`. `curl` and PHP's curl extension take every
+  `.localhost` name for their own container, whatever the network says, and `extra_hosts` does not help:
+
+  ```yaml
+  services:
+    web:
+      environment:
+        PUBLIC_API_URL: http://${KOVO_HOST_API}:3001 # the browser calls it
+        INTERNAL_API_URL: http://api:3001 # the server calls it
+  ```
+
+- An app that has one setting for both, and calls through `curl` or PHP's curl extension, cannot use `secureAddress`.
+
+**Decide before the first boot.** A lab that turns the setting on or off later gets another Kovo project, because its address is another
+one: the test accounts and findings stay in the old project. The boot says so (`lab_project_changed` in `warnings`) and names the command
+that adds the accounts again.
+
 ## When the app has no Dockerfile
 
 Write one in `.kovo/`, not in the app's own folders, and build the whole app folder with it:

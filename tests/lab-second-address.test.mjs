@@ -11,12 +11,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { runCli } from '../packages/cli/src/cli.mjs'
-import {
-  labAlias,
-  labBoot,
-  LAB_COMPOSE_FILE,
-  labProjectName,
-} from '../packages/cli/src/lab-boot.mjs'
+import { labBoot, LAB_COMPOSE_FILE, labProjectName } from '../packages/cli/src/lab-boot.mjs'
+import { labHost, labHosts } from '../packages/cli/src/lab-engine.mjs'
 import * as wire from '../packages/cli/src/wire.mjs'
 import { listenDisposable } from './helpers/disposable.ts'
 import { withEgressFakes } from './helpers/lab-egress-engine.ts'
@@ -27,7 +23,7 @@ const SEARCH = 'http://search:7700'
 const ok = (stdout = '') => ({ code: 0, stdout, stderr: '' })
 
 /** An app in containers `web` (the entry) and `api`, with a search engine, a database and an Emulate sidecar beside it. */
-async function appLab(t) {
+async function appLab(t, form = 'plain') {
   const root = mkdtempSync(join(tmpdir(), 'kovo-second-address-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const [home, repo] = [join(root, 'home'), join(root, 'app-a')]
@@ -36,9 +32,9 @@ async function appLab(t) {
   writeFileSync(join(repo, LAB_COMPOSE_FILE), 'services: {}\n')
   writeFileSync(join(repo, 'Dockerfile'), 'FROM scratch\n')
   const project = labProjectName(repo)
-  const app = `http://${labAlias(project, 'web')}:3000`
+  const app = `http://${labHost({ project, form }, 'web')}:3000`
   /** The API under the name that only this lab has. */
-  const api = `http://${labAlias(project, 'api')}:3001`
+  const api = `http://${labHost({ project, form }, 'api')}:3001`
   const networks = { default: null }
   const services = {
     web: {
@@ -90,7 +86,8 @@ async function appLab(t) {
       if (args[0] === 'exec' && args[2] === 'node') {
         const [asked, timeout] = args.slice(5)
         const host = timeout === undefined ? asked : new URL(asked).hostname
-        const service = Object.keys(services).find(s => labAlias(project, s) === host) ?? host
+        const service =
+          Object.keys(services).find(s => labHosts({ project, form }, s).includes(host)) ?? host
         if (timeout === undefined) {
           const at = lab.resolves[host] === undefined ? ip(service) : lab.resolves[host]
           return ok(JSON.stringify(at === null ? [] : [at]))
@@ -106,7 +103,7 @@ async function appLab(t) {
   })
   const restore = {
     ...{ args: ['-p', project], override: '{"services":{}}', service: 'web', root: repo },
-    ...{ network: `${project}_default`, alias: labAlias(project, 'web'), composeFile: 'x.yml' },
+    ...{ network: `${project}_default`, alias: new URL(app).hostname, composeFile: 'x.yml' },
   }
   const record = { projectId: PROJECT, origin: app, restore, hostPorts: [] }
   const writeRecord = () =>
@@ -180,7 +177,10 @@ async function appLab(t) {
         fetch: async () => assert.fail('no network'),
       },
     )
-  writeFileSync(join(repo, '.kovo', 'lab.json'), '{}')
+  writeFileSync(
+    join(repo, '.kovo', 'lab.json'),
+    JSON.stringify({ secureAddress: form === 'secure' }),
+  )
   const origins = () => added.map(a => a.origin)
   return { app, api, services, lab, added, origins, assets, cli, boot, writeRecord, repo }
 }
@@ -253,6 +253,29 @@ test('a lab file that already has the name of this lab alone gets that address',
   assert.deepEqual(lab.origins(), [lab.api])
   const { message } = result.warnings.find(w => w.code === 'lab_address_added')
   assert.ok(!message.includes('in the lab file instead'), message)
+})
+
+test('with `secureAddress` boot and lab address add a second address under its secure name', async t => {
+  const lab = await appLab(t, 'secure')
+  assert.match(lab.api, /^http:\/\/api\.app-a-[0-9a-f]{8}\.localhost:3001$/)
+  const booted = await lab.boot()
+  assert.equal(booted.kind, 'ready', JSON.stringify(booted))
+  assert.equal(booted.origin, lab.app)
+  assert.deepEqual(lab.origins(), [lab.api])
+  // The one-label name leads to the same container, which has one address in the project.
+  const project = labProjectName(lab.repo)
+  const oneLabel = `http://${labHost({ project, form: 'plain' }, 'api')}:3001`
+  const asked = await lab.cli(['lab', 'address', oneLabel])
+  assert.equal(asked.status, 'ok', asked.message)
+  assert.deepEqual(asked.data.addresses, [{ origin: lab.api, service: 'api', state: 'already' }])
+  const flags = ['--handle', 'ada', '--kind', 'login', '--email', 'ada@app-a.test']
+  const persona = await lab.cli(['persona', 'add', ...flags, '--origin', API])
+  assert.ok(persona.message.includes(`${API} is ${lab.api} in the project`), persona.message)
+  // Nothing runs there: Docker passes the name on, and it leads to the computer that asks.
+  lab.lab.resolves[new URL(lab.api).hostname] = '127.0.0.1'
+  const off = await lab.cli(['lab', 'address', lab.api])
+  assert.equal(off.status, 'error')
+  assert.match(off.message, /does not have that name yet/)
 })
 
 test('persona add with the plain name of an address the project has says which one to use', async t => {

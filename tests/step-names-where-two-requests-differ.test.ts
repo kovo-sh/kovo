@@ -145,3 +145,24 @@ test('a value on every level: twice the levels is twice the steps up from place 
   const [short, long] = [readsFor(500), readsFor(1_000)]
   assert.ok(long <= short * 1.1, `${short} and then ${long} for each level`)
 })
+
+test("a command for a lab's secure address says once where it leads and which port to publish", () => {
+  const at = (origin: string, body: string): RecordedRequest => ({ ...json(body), origin })
+  const secure = 'http://web.shop-0123abcd.localhost:3000'
+  const [first, second, other] = stepsOf([
+    at(secure, '1'),
+    at(secure, '2'),
+    at('http://api.shop-0123abcd.localhost', '1'),
+  ])
+  assert.ok(
+    first!.text.endsWith(
+      ` The address \`${secure}\` leads to your own computer, with \`curl\` always. So do this on the computer that ` +
+        'runs the lab, and publish port 3000 there first: `127.0.0.1:3000:3000` under `ports` of that service in the lab file.',
+    ),
+    first!.text,
+  )
+  assert.doesNotMatch(second!.text, /your own computer/)
+  assert.match(other!.text, /`127\.0\.0\.1:80:80`/)
+  for (const origin of ['http://shop-0123abcd-web:3000', 'http://app.localhost:3000'])
+    assert.doesNotMatch(stepsOf([at(origin, '1')])[0]!.text, /your own computer/)
+})

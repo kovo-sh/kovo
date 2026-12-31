@@ -255,7 +255,7 @@ test('`persona` is for Kovo alone: neither the sign-in fake nor Supabase Auth is
     'KOVO_GOOGLE_CLIENT_ID=a\nKOVO_GOOGLE_CLIENT_SECRET=b\n',
   )
   assert.ok(!JSON.stringify(planLabIdp(repo, signIn, [APP]).accounts).includes('persona'))
-  const supabase = readLabSupabase(repo, signIn, 'app-a-supabase')
+  const supabase = readLabSupabase(repo, signIn, ['app-a-supabase'])
   assert.equal(supabase.kind, 'on', supabase.reason)
   assert.ok(!JSON.stringify(supabase.accounts).includes('persona'))
 })

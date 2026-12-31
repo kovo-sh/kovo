@@ -27,7 +27,7 @@ const SEED_DATA_LABEL = 'sh.kovo.one-shot-data'
  * @typedef {{ services?: Record<string, any>,
  *   volumes?: Record<string, { name?: string, driver_opts?: { type?: string } } | null> }} SeedModel the lab file's own normalized
  *   compose model, without what Kovo's override adds
- * @typedef {{ kind: 'off' } | { kind: 'on', alias: string }} Supabase whether Kovo's runs in the lab, whose data Kovo keeps
+ * @typedef {{ kind: 'off' } | { kind: 'on', names: string[] }} Supabase whether Kovo's runs in the lab, whose data Kovo keeps
  * @typedef {{ kind: 'known', volumes: string[] } | { kind: 'undecided', reason: string }} SeedData `volumes`: as the engine names them
  * @typedef {Record<string, string[]>} SeedRecord a finished seed, and the volumes it filled
  * @typedef {{ kind: 'known', done: Set<string> } | { kind: 'undecided', fixBy: 'compose_file', reason: string }
@@ -70,7 +70,7 @@ function seedData(project, model, seed, supabase) {
     return { kind: 'undecided', reason }
   }
 
-  const supabaseHosts = supabase.kind === 'on' ? [supabase.alias.toLowerCase(), ...SUPABASE_SERVICES.map(service => service.name)] : []
+  const supabaseHosts = supabase.kind === 'on' ? [...supabase.names, ...SUPABASE_SERVICES.map(service => service.name)] : []
   const toSupabase = name => [...hostsIn(services[name])].some(host => supabaseHosts.includes(host))
   const between = name =>
     [name, ...further(name)].some(toSupabase) || further(name).some(other => keepers.includes(other) && kept(other).length > 0)

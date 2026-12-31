@@ -437,11 +437,11 @@ test('the label for the data of a seed takes only volumes that a service of the 
   for (const wrong of ['dta', 'data, ram', ' '])
     assert.match(problem(wrong), /the lab has: data, uploads\)/)
   assert.match(problem('kovo-supabase-db'), /names kovo-supabase-db/)
-  assert.equal(problem('kovo-supabase-db', { kind: 'on', alias: 'a-supabase' }), null)
+  assert.equal(problem('kovo-supabase-db', { kind: 'on', names: ['a-supabase'] }), null)
 })
 
 test("Kovo's Supabase keeps what a seed writes there, and no other database's data", () => {
-  const supabase = { kind: 'on', alias: 'a-supabase' }
+  const supabase = { kind: 'on', names: ['a-supabase'] }
   const problem = services => onceSeedProblem('kovo-lab-a', { services }, supabase)
   const app = { ...WEB, environment: { SUPABASE_URL: 'http://a-supabase:8000' } }
   assert.equal(problem({ seed: seedAfter(), web: { ...WEB, ...AFTER_SEED } }), null)

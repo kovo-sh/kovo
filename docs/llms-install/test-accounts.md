@@ -414,6 +414,10 @@ does.
 Without `--verify-path` or `--verify` it sends the saved request (from `kovo persona add --verify-path`, or the last test that
 named one and was `ok`), else it opens `/`. When `/` looks the same signed out, it tries the requests the signed-in page sent
 itself and saves the first one the app answers differently signed in.
+**After `secureAddress` in `.kovo/lab.json` was turned on or off** the lab has another project, without the accounts. Run the command that
+the boot names (`kovo persona add --all-lab-accounts`), with `--login-url` at the new `data.origin`, and add every other account again.
+Turned back, the lab has its old project and the accounts in it.
+
 **An app with a second address** (pages at one, API at another) needs no extra step when both are in the project and the account
 has both: Kovo also tries what the page asked there and saves the request with its address; to name one yourself, add
 `--origin <that address>` to `--verify-path`.

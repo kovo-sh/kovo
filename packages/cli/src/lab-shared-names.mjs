@@ -1,12 +1,12 @@
 // Names that two labs can both have. Kovo is on the network of every lab, and inside Kovo a plain service name such as `api`
-// leads to one container only, whichever lab Docker picks. So a boot adds only a lab's own names to its project (`labAlias`),
+// leads to one container only, whichever lab Docker picks. So a boot adds only a lab's own names to its project (`labHosts`),
 // which lead nowhere else. A project may still have a plain one: an older Kovo stored it, or somebody added it because the
 // app's own code calls it. While another running lab has that name too, a scan could report that app's behaviour as this
 // one's. The Kovo server then starts no scan (`src/server/orchestration/run-own-addresses.ts`), and here no lab starts that
 // would bring this about, also not under a scan that is running.
 import { redactText } from './fix-prompt.mjs'
 import { labDnsNames } from './lab-compose-policy.mjs'
-import { labAlias } from './lab-engine.mjs'
+import { isOwnLabHost } from './lab-engine.mjs'
 import {
   containerNetworks, endpointNames, kovoContainer, LAB_PROJECT_PREFIX, leaveLabNetworks, PROJECT_LABEL,
 } from './lab-network.mjs'
@@ -63,11 +63,9 @@ async function visibleNames(engine, kovoId) {
 
 const hostOf = (/** @type {string} */ origin) => new URL(origin).hostname
 
-/** The addresses whose name another lab can have too: only this lab's own names start with its own part. */
-function plainNames(/** @type {string} */ project, /** @type {string[]} */ origins) {
-  const own = labAlias(project, 'x').slice(0, -1)
-  return origins.filter(origin => URL.canParse(origin) && !hostOf(origin).startsWith(own))
-}
+/** The addresses whose name another lab can have too: only this lab's own names have its own part. */
+const plainNames = (/** @type {string} */ project, /** @type {string[]} */ origins) =>
+  origins.filter(origin => URL.canParse(origin) && !isOwnLabHost(project, hostOf(origin)))
 
 /** Whether another lab can have the name in this address too. @param {string} project @param {string} origin */
 export const isPlainName = (project, origin) => plainNames(project, [origin]).length > 0

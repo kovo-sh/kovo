@@ -22,8 +22,22 @@ export const SERVICE_LABEL = 'com.docker.compose.service'
 export const NO_HOST_IPV4 = Object.freeze({ 'com.docker.network.bridge.inhibit_ipv4': 'true' })
 /** The server's documented local-lab consent flag as it appears in the container env. */
 const LOCAL_LAB_ENV = 'KOVO_ALLOW_LOCAL_LAB=1'
-/** `node -e` probe run inside the Kovo server container: any HTTP answer counts, redirects are not followed. */
+/**
+ * Whether an address is the computer that asks. A lab's service never has one, but its name can lead there: for a container that
+ * does not run, Docker passes the name on, and `*.localhost` then is this computer, where Kovo's own server answers. This also
+ * runs, as text, inside the Kovo server container.
+ * @param {string} ip
+ */
+const isThisComputer = ip => ['::', '::1', '0.0.0.0'].includes(ip) || ip.startsWith('127.') || ip.startsWith('::ffff:127.')
+/**
+ * `node -e` probe run inside the Kovo server container: any HTTP answer counts, redirects are not followed. `fetch` connects to what
+ * this one lookup says; a name that leads to this computer is one the lab does not have (now).
+ */
 const PROBE_SCRIPT =
+  `const here=${isThisComputer},dns=require("dns"),{lookup}=dns;` +
+  'dns.lookup=(name,options,done)=>lookup(name,options,(error,found,...more)=>' +
+  '!error&&[found].flat().some(a=>here(a.address??a))?done(Object.assign(new Error("not in the lab"),{code:"ENOTFOUND"}))' +
+  ':done(error,found,...more));' +
   'fetch(process.argv[1],{redirect:"manual",signal:AbortSignal.timeout(Number(process.argv[2]))})' +
   '.then(r=>console.log(r.status),e=>{console.error(String(e?.cause?.code??e?.name??e));process.exit(1)})'
 /** `node -e` name lookup inside the Kovo server container: prints the JSON list of addresses the alias resolves to. */
@@ -297,7 +311,9 @@ export async function diagnoseReach(engine, where) {
   let resolved
   try {
     const parsed = looked.code === 0 ? JSON.parse(looked.stdout.trim()) : null
-    resolved = Array.isArray(parsed) ? parsed.map(String) : null
+    const found = Array.isArray(parsed) ? parsed.map(String) : null
+    // To lead to this computer alone is to lead nowhere in the lab.
+    resolved = found?.every(isThisComputer) ? [] : found
   } catch {
     resolved = null
   }
