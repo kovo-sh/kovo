@@ -3,7 +3,7 @@
  * it. Ada signs in anew at an interval that the operator set, and her app writes her own record at each sign-in. Counted is what arrived
  * at the emulator behind Kovo's real Firestore server. The pages of the scan itself: `lab-firestore-buttons-review.test.ts`.
  *
- * A case with `todo` does not hold yet; the reason stands there. Defensive QA verification only: loopback-only benign lab.
+ * Defensive QA verification only: loopback-only benign lab.
  */
 import assert from 'node:assert/strict'
 import { before, test } from 'node:test'
@@ -63,11 +63,6 @@ test('a sign-in in the middle of a scan', async t => {
 
   await t.test(
     'a proof that holds the data and needs a session does not wait for a sign-in that waits for it',
-    {
-      todo:
-        'the request joins the sign-in that the clock began (`refreshEntry` in `persona-auth-pool.ts`), and that one keeps the turns ' +
-        'of the clock (`askerOf` in `persona-auth-refresh.ts`): both wait until the sign-in gives up',
-    },
     async t => {
       const release = await run.holds()
       t.after(async () => {

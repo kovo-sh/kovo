@@ -11,12 +11,16 @@
  *            reads it as a write of somebody else. It is no evidence, and nobody makes a record of a call that never left in this form.
  *            The round whose page it is hears of it as of a request without an answer
  *
- * A sign-in in the middle of a scan is marked the same way, and waits when only the clock asked for it. When a request asked for it, a
- * proof may be waiting for that very sign-in while it holds the address: such a change leaves at once, and its mark is what keeps every
- * proof of that time from standing.
+ * A sign-in in the middle of a scan is marked the same way, and waits as long as only the clock asked for it. Once a request asks for it
+ * too, a proof may be waiting for that very sign-in while it holds the address: such a change leaves at once, also one that waits
+ * already, and its mark is what keeps every proof of that time from standing.
+ *
+ * A mark ends when its change has its answer, whoever is gone by then (`egress/lab-vendor-route.ts`), or when the run ends. The one limit,
+ * a connection that the gate or the server breaks, is that of every write of a page (systemic-05bfd04083).
  */
 import type { LabGateway } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
+import type { RequestAsks } from '../auth/persona-auth-types.ts'
 import { brokerRoundIdOf } from '../../broker-session-isolation.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { FIRESTORE_HOST } from '../egress/lab-firebase-service.ts'
@@ -218,11 +222,8 @@ export const scanChangeTurns = (visit: DataVisit): ChangeTurns => ({
   },
 })
 
-/** Who asked for a sign-in: the clock, or a request of the scan that needs a session and waits for it. */
-export type SignInAsker = 'clock' | 'request'
-
 /** The turns of what the page of a sign-in changes while the run goes on. */
-export type RunSignInTurns = (asker: SignInAsker) => ChangeTurns
+export type RunSignInTurns = (requestAsks: RequestAsks) => ChangeTurns
 
 export function runSignInTurns({
   broker,
@@ -233,19 +234,21 @@ export function runSignInTurns({
   readonly grant: Pick<Grant, 'scopePolicy' | 'labGateway'>
   readonly runId: string
 }): RunSignInTurns {
-  return asker => ({
+  return requestAsks => ({
     begin: async (change, signal, cut) => {
       const commit = commitAt(grant.labGateway)
       // Nobody asks for this data by an address, so no proof about it stands anywhere.
       if (commit === null) return OUTSIDE_SCAN.begin(change, signal, cut)
       return markedTurn({ broker, grant, runId }, commit, signal, cut, async () => {
-        switch (asker) {
-          case 'clock':
-            return broker.enterPageWrite({ origin: commit.origin, runId }, grant, signal)
-          case 'request':
-            return () => undefined
-          default:
-            return assertNever(asker, 'SignInAsker')
+        const leavesAtOnce = (): boolean => requestAsks.aborted && !signal.aborted
+        if (leavesAtOnce()) return () => undefined
+        const waits = AbortSignal.any([signal, requestAsks])
+        try {
+          return await broker.enterPageWrite({ origin: commit.origin, runId }, grant, waits)
+        } catch (error) {
+          const isLetGo = error instanceof OriginQuiesceError && error.code === 'aborted'
+          if (isLetGo && leavesAtOnce()) return () => undefined
+          throw error
         }
       })
     },

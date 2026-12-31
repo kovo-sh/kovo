@@ -4,6 +4,7 @@
  * `persona-auth.ts` facade.
  */
 
+import { assertNever } from '../../../shared/run-status.ts'
 import type { AuthOriginPolicy } from './auth-origin-policy.ts'
 import type { AuthBrowserDriver, AuthBrowserPage } from './auth-browser-driver.ts'
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
@@ -203,6 +204,26 @@ export type RefreshTrigger =
       readonly reason: 'preflight_expired' | 'periodic_cadence' | 'state_restore_invalidation'
     }
 
+/**
+ * Aborted once a request of the scan, which needs a session and waits for it, asks for a sign-in: at its start, or when it joins one that
+ * the clock began.
+ */
+export type RequestAsks = AbortSignal
+
+/** Whether a request waits for the renewal that `trigger` asks for, and not only the clock. */
+export function asksForRequest(trigger: RefreshTrigger): boolean {
+  if (trigger.kind === 'expiry') return true
+  switch (trigger.reason) {
+    case 'preflight_expired':
+    case 'periodic_cadence':
+      return false
+    case 'state_restore_invalidation':
+      return true
+    default:
+      return assertNever(trigger.reason, 'RefreshTrigger')
+  }
+}
+
 /** One upstream renewal committed to a run's pool entry (never an out-of-band `rotate()`). */
 export interface PersonaPoolRotation {
   readonly handle: string
@@ -251,7 +272,10 @@ export interface PersonaSessionRegistration {
   session: MintedPersonaSession
   allowlist: readonly string[]
   /** Upstream renewer (adapter refresh closure or full re-authentication), bound to its run's own cancellation. */
-  refresh?: (trigger: RefreshTrigger) => Promise<MintedPersonaSession | 'unchanged' | null>
+  refresh?: (
+    trigger: RefreshTrigger,
+    requestAsks: RequestAsks,
+  ) => Promise<MintedPersonaSession | 'unchanged' | null>
   /** Optional run namespace so concurrent runs sharing a handle never overwrite each other. */
   runId?: string
   /** Optional tenant scope for kill-switch enforcement on background/on-demand refreshes. */

@@ -14,6 +14,7 @@ import type {
   PersonaAuthStore,
   PersonaSessionRegistration,
   RefreshTrigger,
+  RequestAsks,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
@@ -34,9 +35,7 @@ import {
 import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
-import type { SignInAsker } from '../browser/lab-data-turns.ts'
 import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 
@@ -59,7 +58,7 @@ export interface PersonaRunRefresherHost {
     },
   ): Promise<AuthenticateResult>
   /** The turns of what a page of a sign-in changes while the run goes on; before the run's session there are none. */
-  changeTurnsOf(runId: string, asker: SignInAsker): ChangeTurns
+  changeTurnsOf(runId: string, requestAsks: RequestAsks): ChangeTurns
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
   stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void
 }
@@ -85,20 +84,6 @@ const loginDetail = (
   refreshIntervalSec: result?.refreshIntervalSec ?? null,
   requests: { kind: 'recorded' as const, requests },
 })
-
-/** Who waits for a sign-in that `trigger` asks for. */
-function askerOf(trigger: RefreshTrigger): SignInAsker {
-  if (trigger.kind === 'expiry') return 'request'
-  switch (trigger.reason) {
-    case 'preflight_expired':
-    case 'periodic_cadence':
-      return 'clock'
-    case 'state_restore_invalidation':
-      return 'request'
-    default:
-      return assertNever(trigger.reason, 'RefreshTrigger')
-  }
-}
 
 const renewsHow = ({ refresh, refreshIntervalSec }: AuthenticateResult): string => {
   if (refresh?.nextRenewalAtMs) return ' (its open page renews the session)'
@@ -214,7 +199,7 @@ export async function startPersonaRunRefreshers(
             let inUse = new AbortController()
             /** One sign-in by the form. Once it worked, its page replaces the one before. */
             const signIn = async (
-              asker: SignInAsker,
+              requestAsks: RequestAsks,
               watched: { readonly requestLog?: LoginRequestLog } = {},
             ): Promise<AuthenticateResult> => {
               const next = new AbortController()
@@ -227,7 +212,7 @@ export async function startPersonaRunRefreshers(
                 {
                   ...watched,
                   afterSignIn: { kind: 'keep_open', until, changedByRun },
-                  changeTurns: host.changeTurnsOf(runId, asker),
+                  changeTurns: host.changeTurnsOf(runId, requestAsks),
                 },
               )
               inUse.abort()
@@ -237,7 +222,8 @@ export async function startPersonaRunRefreshers(
             }
             const result = await timeline.trace({
               atom: { kind: 'persona_login', handle: persona.handle },
-              run: () => signIn('clock', { requestLog }),
+              // The run begins with it: no request waits yet.
+              run: () => signIn(new AbortController().signal, { requestLog }),
               succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
               failed: () => loginDetail(persona, null, sentRequests()),
               scrub,
@@ -288,11 +274,12 @@ export async function startPersonaRunRefreshers(
             // Bound to the run alone: a refresh caller that gives up waiting never cancels a renewal on the wire.
             const runRefresh = async (
               trigger: RefreshTrigger,
+              requestAsks: RequestAsks,
             ): Promise<MintedPersonaSession | 'unchanged' | null> => {
               host.killSwitch.assertAllowed(tenantId)
               throwIfRefreshAborted(runSignal, 'before it ran')
               const renew = renewer
-              if (!renew) await signIn(askerOf(trigger))
+              if (!renew) await signIn(requestAsks)
               else {
                 try {
                   if ((await renew(runSignal, trigger)) === 'unchanged') return 'unchanged'
@@ -312,7 +299,7 @@ export async function startPersonaRunRefreshers(
                   // A rejected distinct grant (e.g. a revoked refresh token) is recorded with its cause BEFORE the
                   // credential login fallback; a failed relogin then surfaces its own refresh_failed via the pool.
                   onRefreshError(err)
-                  await signIn(askerOf(trigger))
+                  await signIn(requestAsks)
                 }
               }
               saidUnreachable = null

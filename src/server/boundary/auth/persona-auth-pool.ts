@@ -24,6 +24,7 @@ import type {
   RefreshTrigger,
 } from './persona-auth-types.ts'
 import {
+  asksForRequest,
   credentialGeneration,
   PersonaRateLimitedError,
   PersonaUnreachableError,
@@ -91,6 +92,8 @@ interface PersonaSessionPoolEntry {
   onRefreshError?: (error: unknown) => void
   /** The renewal in progress (`null` = none). */
   renewing: Promise<PersonaSessionRefreshOutcome> | null
+  /** Of the last renewal: whether a request waits for it. */
+  requestAsks: AbortController
   /** What the last renewal was started for. */
   renewingFor: RefreshTrigger['kind'] | null
   /** Announces a committed renewal to the run's observers. */
@@ -354,6 +357,7 @@ export class PersonaSessionPool {
       session: registration.session,
       allowlist: [...registration.allowlist],
       renewing: null,
+      requestAsks: new AbortController(),
       renewingFor: null,
       announce: rotation => {
         for (const observer of this.observers.get(effectiveRunId ?? '') ?? []) observer(rotation)
@@ -504,6 +508,8 @@ export class PersonaSessionPool {
     const joined = entry.renewing !== null
     const joinedFor = joined ? entry.renewingFor : trigger.kind
     entry.renewingFor = joinedFor
+    if (!joined) entry.requestAsks = new AbortController()
+    if (asksForRequest(trigger)) entry.requestAsks.abort()
     entry.renewing ??= PersonaSessionPool.runRefresh(entry, refresh, trigger).finally(() => {
       entry.renewing = null
     })
@@ -570,7 +576,7 @@ export class PersonaSessionPool {
     const superseded = (): PersonaSessionRefreshOutcome | null =>
       entry.retired ? 'unknown' : entry.generation !== startGeneration ? 'already-fresh' : null
     try {
-      const next = await refresh(trigger)
+      const next = await refresh(trigger, entry.requestAsks.signal)
       const stale = superseded()
       if (stale) return stale
       if (next === 'unchanged') return 'unchanged'
