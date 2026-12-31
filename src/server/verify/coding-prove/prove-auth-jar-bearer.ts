@@ -70,22 +70,18 @@ export type MintedBearerProvenance =
       /** Who sent the minting request (`null`: an anonymous token exchange). */
       readonly mintActorPersona: string | null
       readonly tokenHmac: WireBindingHmac
-      /** The JWT payload without its {@link IDENTITY_CLAIMS}; `null` for an opaque token. Unverified, so context only. */
+      /** The JWT payload without `sub`, `email`, `name` and `jti`; `null` for an opaque token. Unverified, so context only. */
       readonly sanitizedJwtClaims: Readonly<Record<string, unknown>> | null
     }
 
 export const NO_MINTED_BEARER: MintedBearerProvenance = Object.freeze({ kind: 'none' })
 
-/** The registered claims that name the token's subject or the token itself (RFC 7519 §4.1, OpenID Connect Core §5.1). */
-const IDENTITY_CLAIMS: ReadonlySet<string> = new Set(['sub', 'email', 'name', 'jti'])
-
+/** The payload of a JWT without the claims naming its subject or itself (RFC 7519 §4.1, OpenID Connect Core §5.1). */
 function nonIdentityClaimsOf(token: string): Readonly<Record<string, unknown>> | null {
-  const claims = decodeJwtClaims(token)
-  return claims === null
-    ? null
-    : Object.freeze(
-        Object.fromEntries(Object.entries(claims).filter(([k]) => !IDENTITY_CLAIMS.has(k))),
-      )
+  const payload = decodeJwtClaims(token)
+  if (payload === null) return null
+  const { sub: _sub, email: _email, name: _name, jti: _jti, ...claims } = payload
+  return Object.freeze(claims)
 }
 
 /** The bearer a jar holds, and the one place it may ride. */

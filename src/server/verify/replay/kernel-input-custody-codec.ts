@@ -305,8 +305,7 @@ export function sanitizeCustodyPlane(
             persona,
             provenance: {
               ...p,
-              sanitizedJwtClaims:
-                p.sanitizedJwtClaims && { ...value(p.sanitizedJwtClaims) },
+              sanitizedJwtClaims: p.sanitizedJwtClaims && { ...value(p.sanitizedJwtClaims) },
             },
           })),
         }

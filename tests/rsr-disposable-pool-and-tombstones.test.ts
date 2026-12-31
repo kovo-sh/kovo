@@ -147,7 +147,8 @@ describe('RSR-W0 round-end tombstones', () => {
       role: 'member',
       fingerprint: 'fp-old',
       creationSeq: 0,
-      previous: null, mintedBearer: { kind: 'none' as const },
+      previous: null,
+      mintedBearer: { kind: 'none' as const },
     }
     core.hostPersonaSessions.set('alice#g1', { kind: 'tombstone', incarnation: ended })
     const r = openRound()

@@ -45,7 +45,7 @@ const GAP_MOVE = {
   from_safe_method:
     'only the response of a state-changing request mints a token; a GET may serve a standing key',
   from_carried_vault_secret:
-    'that request carried a user.secret() value, so its token is the persona\'s own session; send the login on ' +
+    "that request carried a user.secret() value, so its token is the persona's own session; send the login on " +
     "kovo.jar({ bearer: '/access_token' }) instead",
   minted_bearer_universe_split:
     'the token was minted on another copy of the target than this round now reaches; mint and open the jar on one copy',

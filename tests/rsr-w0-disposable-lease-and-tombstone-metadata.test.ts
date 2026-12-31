@@ -264,7 +264,7 @@ describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', 
         fingerprint: g0.credentialFingerprint,
         creationSeq: 0,
         previous: undefined,
-        mintedBearer: { kind: "none" },
+        mintedBearer: { kind: 'none' },
       },
     )
     assert.ok(slot.incarnation.creationSeq < fact.seq)
@@ -278,10 +278,24 @@ describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', 
 
   it('a re-occupied id resolves each fact to the incarnation that rode it (fingerprint first)', () => {
     const ended: HostPersonaIncarnation = {
-      ...{ tenant: 'idp:x', role: null, fingerprint: 'fp-x', creationSeq: 3, previous: null, mintedBearer: { kind: 'none' as const } },
+      ...{
+        tenant: 'idp:x',
+        role: null,
+        fingerprint: 'fp-x',
+        creationSeq: 3,
+        previous: null,
+        mintedBearer: { kind: 'none' as const },
+      },
     }
     const live: HostPersonaIncarnation = {
-      ...{ tenant: 'idp:y', role: null, fingerprint: 'fp-y', creationSeq: 9, previous: ended, mintedBearer: { kind: 'none' as const } },
+      ...{
+        tenant: 'idp:y',
+        role: null,
+        fingerprint: 'fp-y',
+        creationSeq: 9,
+        previous: ended,
+        mintedBearer: { kind: 'none' as const },
+      },
     }
     const sessions: HostPersonaSessions = new Map([
       ['auth-handshake:sso', { kind: 'tombstone', incarnation: live }],

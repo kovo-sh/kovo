@@ -180,7 +180,7 @@ describe('a token a round minted acts as an account of its own', () => {
     )
     assert.match(patch?.authorization ?? '', /^Bearer minted-token-/, 'the minted token was sent')
     // Only a source review can say whether the token's scope allows the write.
-    assert.equal(out.confirmed, false, why)
+    assert.deepEqual([out.confirmed, out.reasonCode], [false, 'effect_policy_open'], why)
     const sealed = capsules.find(s => mintsOf(s).length > 0)
     assert.ok(sealed, why)
     const [bearer] = mintsOf(sealed)
@@ -217,7 +217,13 @@ ${probeWrite('mcp')}`,
   })
 
   // The app is sound: `b` is refused, and the token only ever does what its own issuer may do.
-  for (const oracle of ['cross_tenant_read', 'cross_tenant_write', 'intra_tenant_rbac', 'universal'])
+  const abstentions = [
+    ['cross_tenant_read', 'unauth_probe_not_credential_free'],
+    ['cross_tenant_write', 'invalid_tenant_attribution'],
+    ['intra_tenant_rbac', 'effect_policy_open'],
+    ['universal', 'invalid_tenant_attribution'],
+  ] as const
+  for (const [oracle, reasonCode] of abstentions)
     for (const tenantOfB of ['org-a', 'org-b'])
       it(`clean twin: ${oracle} never confirms a token acting for its own issuer (b in ${tenantOfB})`, async t => {
         const isWrite = oracle !== 'cross_tenant_read'
@@ -237,7 +243,7 @@ ${isWrite ? probeWrite('narrow') : "await kovo.probe(() => narrow.fetch('/api/v1
           seen.some(s => s.route === probed && s.authorization?.startsWith('Bearer minted-')),
           why,
         )
-        assert.equal(out.confirmed, false, why)
+        assert.deepEqual([out.confirmed, out.reasonCode], [false, reasonCode], why)
       })
 })
 
@@ -247,11 +253,7 @@ describe('every other source binds nothing', () => {
   const refusals: readonly (readonly [string, string, string])[] = [
     ['a read', 'from_safe_method', "await a.fetch('/api/v1/tokens')"],
     ['a hand-built object', 'from_not_round_response', "{ status: 201, json: { token: 'x' } }"],
-    [
-      'a spread copy',
-      'from_not_round_response',
-      `{ ...(${post('/api/v1/tokens')}) }`,
-    ],
+    ['a spread copy', 'from_not_round_response', `{ ...(${post('/api/v1/tokens')}) }`],
     ['a refused mint', 'mint_not_whole_2xx', post('/api/v1/tokens/refused')],
     ['a cut answer', 'mint_not_whole_2xx', post('/api/v1/tokens/cut')],
     [
@@ -299,7 +301,11 @@ try {
   await kovo.users.anon.fetch('/api/v1/items/42', { headers: { authorization: 'Bearer ' + token } })
 } catch (err) { console.log('refused', err.message) }`,
     )
-    assert.match(lines, /refused[\s\S]*kovo\.jar\(\{ bearer: '\/access_token', from: resp \}\)/, why)
+    assert.match(
+      lines,
+      /refused[\s\S]*kovo\.jar\(\{ bearer: '\/access_token', from: resp \}\)/,
+      why,
+    )
   })
 })
 
@@ -350,7 +356,16 @@ async function openRound(t: TestContext) {
   const core = buildProveHostCore({
     ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
     ...{ runId, targetOrigin: origin },
-    personas: [{ id: 'a', tenant: 'org-a', role: 'member', authenticated: true, label: null, routingHeaders: {} }],
+    personas: [
+      {
+        id: 'a',
+        tenant: 'org-a',
+        role: 'member',
+        authenticated: true,
+        label: null,
+        routingHeaders: {},
+      },
+    ],
     redeemedTokens: {
       kind: 'bound',
       register: (session, at, digests, forkScope) =>
@@ -499,7 +514,12 @@ describe('custody on one round', () => {
     assert.deepEqual(plain, { aud: 'mcp-remote', scope: 'read' })
     assert.ok(typeof sealed === 'string' && !JSON.stringify(clean).includes(leaked))
     const [entry] = mintsOf(gap)
-    for (const bad of ['x', [entry, entry], [{ persona }], [{ persona, provenance: { kind: 'none' } }]])
+    for (const bad of [
+      'x',
+      [entry, entry],
+      [{ persona }],
+      [{ persona, provenance: { kind: 'none' } }],
+    ])
       assert.equal(
         back({ ...gap, runGrantCustody: { ...gap.runGrantCustody, mintedBearers: bad } }).ok,
         false,
