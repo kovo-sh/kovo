@@ -121,7 +121,7 @@ export function armRouteSettlements<R>(
  * {@link runOpenGoalTactics} is the round's ONE loop, for a declared oracle (one candidate) and a universal round (every
  * admitted one) alike. While a pass confirms nothing, its open goals are tried in menu order until a broker sends, then
  * the WHOLE pass settles again over the grown transcript: every candidate through the untouched kernel, a universal
- * round's ambiguity check included. Termination is structural: the round's attempt ledger discharges each of the
+ * round's premise check included. Termination is structural: the round's attempt ledger discharges each of the
  * finitely many {@link DischargerTactic}s at most once per candidate (no step cap, no retry count). One candidate's
  * discharge is no evidence of a sibling's (`transcript-overlay.ts`), so it never spends the sibling's own attempt.
  *
@@ -175,7 +175,7 @@ export type GoalState =
 export type SettlementPhase = 'read_only_prep' | 'mutates_target' | 'terminal_fork_dispose'
 
 /** The order the phases of one round run in. */
-const PHASE_ORDER = {
+export const PHASE_ORDER = {
   read_only_prep: 0,
   mutates_target: 1,
   terminal_fork_dispose: 2,
@@ -523,7 +523,7 @@ export interface SettledCandidate {
 
 /**
  * One settlement pass over the round's current transcript: the result that stands if the loop halts here, and the
- * candidates still open to a tactic in menu order (none: the result stands as is, e.g. an `ambiguous_multi_oracle`).
+ * candidates still open to a tactic in menu order (none: the result stands as is, e.g. a `premise_conflict`).
  */
 export interface SettlementPass {
   readonly out: RoundExecutionResult
@@ -531,8 +531,8 @@ export interface SettlementPass {
 }
 
 /**
- * A universal set's pass: its candidates stay open only while NOTHING confirmed (`unconfirmed`); a settled, ambiguous
- * (`ambiguous_multi_oracle`) or candidate-less set stands verbatim, whatever goal a candidate left open.
+ * A universal set's pass: its candidates stay open only while NOTHING confirmed (`unconfirmed`); a settled, conflicting
+ * (`premise_conflict`) or candidate-less set stands verbatim, whatever goal a candidate left open.
  */
 export const universalPassOf = (
   out: RoundExecutionResult,

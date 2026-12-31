@@ -4,7 +4,6 @@ import type { RouteCanSettle } from '../oracle-module-contract.ts'
 import {
   sameTarget,
   soleArm,
-  unwitnessed,
   wasDenied,
   wasServed,
 } from '../prove-sealed-round-facts.ts'
@@ -75,7 +74,6 @@ export const canSettle: RouteCanSettle = f => {
   if (bystander === null || before === null || probe === null || after === null) return false
   const victim = before.actorPersona
   return (
-    unwitnessed(f) &&
     after.actorPersona === victim &&
     probe.actorPersona !== victim &&
     bystander.actorPersona !== victim &&

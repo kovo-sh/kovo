@@ -14,6 +14,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { NON_AUTHZ_PREMISE_MINTS } from '../src/server/verify/coding-prove/prove-non-authz-mints.ts'
 import {
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type ProveCallRecord,
@@ -66,6 +67,7 @@ function candidatesOf(
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
   return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
     .filter(([, canSettle]) => canSettle(facts))

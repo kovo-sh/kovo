@@ -1,7 +1,7 @@
 /**
  * Prove SDK v2 W1, Rung 1 (<5s, $0): a script that names no oracle still settles in the right mode, on the right route and
  * over the transport its proof needs, all read off host-recorded facts.
- *   1. `GENERATED_ROUTE_SELECT_MODE` picks each non-default mode from the witness and the recorded round.
+ *   1. `GENERATED_ROUTE_ADMIT_MODES` picks each non-default mode from the witness and the recorded round.
  *   2. Rounds that could be claimed twice are claimed once (`oobCanary`, a cross-site SSO redemption), and the unlocked
  *      routes admit only the round that shows their own wire facts.
  *   3. `raw429`, post-probe re-auth and the one `exclusive_burst` replay follow runtime facts on real prove rounds, through
@@ -14,8 +14,8 @@ import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { UNIVERSAL_PROVE_ORACLE } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { mayJudgeRound } from '../src/server/verify/coding-prove/choreography/universal-set.ts'
 import {
+  GENERATED_ROUTE_ADMIT_MODES,
   GENERATED_ROUTE_CAN_SETTLE,
-  GENERATED_ROUTE_SELECT_MODE,
 } from '../src/server/verify/coding-prove/oracles/generated-oracle-specs.ts'
 import {
   type CodingProveHostOptions,
@@ -30,6 +30,7 @@ import {
   type ProveWitnessKind,
   type SealedRoundFacts,
   sealedRoundFactsOf,
+  SILENT_HOST_SENSORS,
 } from '../src/server/verify/coding-prove/prove-sealed-round-facts.ts'
 import {
   roundHopAutoReauth,
@@ -127,6 +128,7 @@ function factsOf(hops: readonly Hop[], shape: RoundShape = {}): SealedRoundFacts
       paramNames: new Set(params),
       ownerCanaryServedIn: new Set(shows.flatMap(slot => idOf(slot) ?? [])),
     },
+    SILENT_HOST_SENSORS,
   )
 }
 
@@ -134,8 +136,8 @@ const admittedBy = (f: SealedRoundFacts): readonly string[] =>
   Object.entries(GENERATED_ROUTE_CAN_SETTLE).flatMap(([oracle, canSettle]) =>
     mayJudgeRound(f, oracle) && canSettle(f) ? [oracle] : [],
   )
-const modeOf = (oracle: string, f: SealedRoundFacts): string | null =>
-  GENERATED_ROUTE_SELECT_MODE[oracle]!(f)
+const modesOf = (oracle: string, f: SealedRoundFacts): readonly (string | null)[] =>
+  GENERATED_ROUTE_ADMIT_MODES[oracle]!(f).map(c => c.mode)
 
 // --- 1. Flagless mode selection ---------------------------------------------------------------------------------------
 
@@ -153,10 +155,16 @@ const BRACKETED: readonly Hop[] = [
 ]
 const WRITE: Hop = ['probe', 'outsider', `PATCH ${ITEM}`]
 
-/** oracle, the mode its facts name (`null`: the route's default), the round. */
-const MODES: readonly (readonly [string, string | null, SealedRoundFacts])[] = [
+/** oracle, every mode its facts name (`null`: the route's default), the round. */
+type NamedModes = string | null | readonly (string | null)[]
+const MODES: readonly (readonly [string, NamedModes, SealedRoundFacts])[] = [
   ['auth_state_machine', 'identity_binding', factsOf([WRITE], { witness: 'identity_binding' })],
-  ['cross_tenant_write', 'secondary_fk_write', factsOf([WRITE], { witness: 'secondary_fk' })],
+  // A named foreign key is a claim beside the probe's own write.
+  [
+    'cross_tenant_write',
+    [null, 'secondary_fk_write'],
+    factsOf([WRITE], { params: ['fkLeafPath'] }),
+  ],
   ['cross_tenant_write', 'delete', factsOf([['probe', 'outsider', `DELETE ${ITEM}`, 204]])],
   [
     'cross_tenant_write',
@@ -171,7 +179,22 @@ const MODES: readonly (readonly [string, string | null, SealedRoundFacts])[] = [
     null,
     factsOf(COPY, { mints: ['victimCanary', 'mutationCanary'], shows: ['afterRead'] }),
   ],
-  ['intra_tenant_rbac', 'self_role_grant', factsOf([WRITE], { witness: 'self_grant' })],
+  [
+    'intra_tenant_rbac',
+    [null, 'self_role_grant'],
+    factsOf([WRITE], { params: ['restrictedWritePath', 'selfIdentityPath'] }),
+  ],
+  [
+    'intra_tenant_rbac',
+    [null, 'self_role_grant'],
+    factsOf([
+      ['deniedBefore', 'peer', 'GET /admin', 403],
+      WRITE,
+      ['grantedAfter', 'peer', 'GET /admin'],
+    ]),
+  ],
+  // The authority-twin mode names a restricted field too: without the prober's own id it is no self-grant.
+  ['intra_tenant_rbac', null, factsOf([WRITE], { params: ['restrictedWritePath'] })],
   ['intra_tenant_rbac', 'resource_scoped_rbac', factsOf(BRACKETED, { mints: ['mutationCanary'] })],
   // An outranking control is the tenant-wide role claim.
   [
@@ -184,12 +207,12 @@ const MODES: readonly (readonly [string, string | null, SealedRoundFacts])[] = [
   [
     'tenancy_handle_squat',
     'pre_registration',
-    factsOf([['attackerClaim', 'outsider', 'POST /pages'], WRITE], { witness: 'handle_squat' }),
+    factsOf([['attackerClaim', 'outsider', 'POST /pages'], WRITE]),
   ],
   [
     'tenancy_handle_squat',
     null,
-    factsOf([['commit', 'outsider', `GET ${ITEM}`, 404], WRITE], { witness: 'handle_squat' }),
+    factsOf([['commit', 'outsider', `GET ${ITEM}`, 404], WRITE]),
   ],
   ['missing_authentication', 'read', factsOf([['probe', 'anonymous', `GET ${ITEM}`]])],
   ['missing_authentication', null, factsOf([['probe', 'anonymous', `GET ${ITEM}`, 401]])],
@@ -207,19 +230,23 @@ const MODES: readonly (readonly [string, string | null, SealedRoundFacts])[] = [
 describe('1. flagless mode selection', () => {
   it('every candidate has a selector, and one exporting none settles under its default mode', () => {
     assert.deepEqual(
-      Object.keys(GENERATED_ROUTE_SELECT_MODE),
+      Object.keys(GENERATED_ROUTE_ADMIT_MODES),
       Object.keys(GENERATED_ROUTE_CAN_SETTLE),
     )
     for (const oracle of ['auth_bypass', 'oob_custody', 'xss_stored', 'compute_expr'])
-      assert.equal(modeOf(oracle, factsOf([WRITE], { mints: ['fsSentinel'] })), null, oracle)
+      assert.deepEqual(modesOf(oracle, factsOf([WRITE], { mints: ['fsSentinel'] })), [null], oracle)
   })
 
-  for (const [oracle, mode, facts] of MODES)
-    it(`${oracle}: ${mode ?? 'the route default'} (${[...facts.boundSlots].join(' > ')})`, () => {
-      assert.equal(modeOf(oracle, facts), mode)
+  for (const [oracle, named, facts] of MODES) {
+    const modes = named === null || typeof named === 'string' ? [named] : named
+    const label = modes.map(m => m ?? 'the route default').join(' + ')
+    it(`${oracle}: ${label} (${[...facts.boundSlots].join(' > ')})`, () => {
+      assert.deepEqual(modesOf(oracle, facts), modes)
       const declared = resolveOracleRoute(oracle)!.spec.modes.map(m => m.mode)
-      if (mode !== null) assert.ok(declared.includes(mode), `${mode} is no mode of ${oracle}`)
+      for (const mode of modes)
+        if (mode !== null) assert.ok(declared.includes(mode), `${mode} is no mode of ${oracle}`)
     })
+  }
 })
 
 const SQUAT: readonly LoopbackPersona[] = [

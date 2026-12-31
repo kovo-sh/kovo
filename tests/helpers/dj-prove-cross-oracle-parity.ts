@@ -31,7 +31,7 @@
  * observe exactly their static import closure and `tests/parity/corpus`.
  *
  * Pinned per cell and variant: 0 confirmed rounds AND 0 single candidates confirming (no `settled` /
- * `ambiguous_multi_oracle` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
+ * `premise_conflict` counter fires: an FP transcript never confirms under ANY applicable candidate, so the set
  * rejection is never what saves it), plus non-vacuity: every candidate a variant admits is settled on at least one
  * fixture of the cell. Hermetic (in-process replay transport, no socket), `$0`.
  */
@@ -51,6 +51,7 @@ import {
 import { createCodingProveHost } from '../../src/server/verify/coding-prove/prove-host.ts'
 import {
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   PROVE_WITNESS_KINDS,
   type ProveWitnessKind,
@@ -118,6 +119,7 @@ export function admittedCandidates(v: Variant): readonly string[] {
   for (const probe of PROBE_SHAPES) {
     const facts: SealedRoundFacts = {
       ...NO_CLAIM_FACTS,
+      sensors: SILENT_HOST_SENSORS,
       exchanges: [],
       mintKinds: new Set(),
       exclusiveNonAuthzMint: false,
@@ -418,12 +420,12 @@ export const shardCells = (shard: number, files: readonly FpFixtureFile[]): read
         .map(f => f.fixture),
     }))
 
-/** A round where ANY candidate confirmed (alone: `settled`; several: `ambiguous_multi_oracle`). */
+/** A round where ANY candidate confirmed (alone: `settled`; contradicting: `premise_conflict`). */
 const candidateConfirmed = (r: RoundRow): boolean =>
   r.universal.some(
     c =>
       c.startsWith('coding_prove.universal.settled.') ||
-      c === 'coding_prove.universal.ambiguous_multi_oracle',
+      c === 'coding_prove.universal.premise_conflict',
   )
 
 /**

@@ -12,6 +12,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import type { ProtocolStateOracleId } from '../../kernel/oracles/protocol-state-helpers.ts'
 import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
 import type { CapsuleCustody } from '../coding-prove/prove-prior-run-custody.ts'
+import type { ScopedCrossCandidateVeto } from '../coding-prove/scoped-candidate-veto.ts'
 import { PREFIXED_ORACLE_IDS } from '../leads/reject-lattice.ts'
 import { capturedCustodyOf, decodeCustodyPlane } from './kernel-input-custody-codec.ts'
 import { isRec, isStr } from './kis-capsule-arms.ts'
@@ -124,10 +125,12 @@ export interface HostGapRound {
   readonly canaries: readonly KisCanary[]
 }
 
-/** A rejected round as the host closes it, with the run's custody and the claim whose policy its wire left open. */
+/** A rejected round as the host closes it, with the run's custody and the claims whose policy its wire left open. */
 export interface RejectedRoundGap extends HostGapRound {
-  /** Sealed name of a claim no kernel can settle (`effect_policy_open`): `oracle` itself, another candidate, or none. */
-  readonly openClaim: string | null
+  /** Sealed name of every claim no kernel can settle (`effect_policy_open`): `oracle` itself, other candidates, or none. */
+  readonly openClaims: readonly string[]
+  /** The wire facts that dropped a claim its candidate had left open, one per dropped claim. */
+  readonly scopedVetoes: readonly ScopedCrossCandidateVeto[]
   readonly custody: CapsuleCustody
   /** The mails and webhooks its probe alone caused; persisted beside the capsule, never in it. */
   readonly deliveries: readonly SealedDeliveryFact[]

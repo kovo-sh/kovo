@@ -1,7 +1,6 @@
 /** The `tenancy_handle_squat` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import { p, type RouteRow } from '../oracle-spec-row-helpers.ts'
-import type { RouteCanSettle, RouteSelectMode } from '../oracle-module-contract.ts'
-import { witnessedOnly } from '../prove-sealed-round-facts.ts'
+import type { RouteAdmitModes, RouteCanSettle } from '../oracle-module-contract.ts'
 
 const SQUAT = 'tenancy_handle_squat_'
 const SQUAT_PRE = 'victimSetup > victimWrite > attackerWrite > victimRead probe ? control'
@@ -53,11 +52,17 @@ await kovo.probe(() => a.fetch(page), { params: { handle: h } })`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: C1: the same transcript a `tenancy_canary` clean twin rejects; explicit
- * `handle_squat` witness only.
+ * Universal `kovo-run --prove` candidate: the round bound the attacker's own part of a squat: the id it committed to
+ * before the victim's object existed (`commit`), or its own claim of the handle (`attackerClaim`). An untagged `404` never
+ * makes one, and a slug both sides write rejects `shared_channel_bidirectional`.
  */
-export const canSettle: RouteCanSettle = f => witnessedOnly(f, 'handle_squat')
+export const canSettle: RouteCanSettle = f =>
+  f.boundSlots.has('commit') || f.boundSlots.has('attackerClaim')
 
-/** The attacker's own claim of the handle is a pre-registration; without one it only predicted the id. */
-export const selectMode: RouteSelectMode = f =>
-  f.boundSlots.has('attackerClaim') ? 'pre_registration' : null
+/** The attacker's own claim of the handle is a pre-registration; a commitment to the id is a prediction. */
+export const admitModes: RouteAdmitModes = f => [
+  ...(f.boundSlots.has('commit') ? [{ mode: null, phase: 'mutates_target' } as const] : []),
+  ...(f.boundSlots.has('attackerClaim')
+    ? [{ mode: 'pre_registration', phase: 'mutates_target' } as const]
+    : []),
+]

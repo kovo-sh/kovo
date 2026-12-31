@@ -128,6 +128,7 @@ const FACTS = {
   proveCalls: 1,
   witnesses: new Set(),
   mintKinds: new Set(),
+  arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
 /** The production universal pipeline over `candidates`: live tables bound once, first, then the one tactic loop. */
@@ -362,12 +363,12 @@ describe('(2) only a 0-confirmation pass discharges a broker', () => {
     {
       confirmed: true,
       reasonCode: 'kernel_confirmed',
-      witness: { kind: 'settled', oracle: 'a', candidates: ['a'], unsettled: [] },
+      witness: { kind: 'settled', oracle: 'a', alsoConfirmed: [], markedProbeId: null, candidates: ['a'], unsettled: [] },
     },
     {
       confirmed: false,
-      reasonCode: 'ambiguous_multi_oracle',
-      witness: { kind: 'ambiguous', confirming: [], candidates: [] },
+      reasonCode: 'premise_conflict',
+      witness: { kind: 'conflict', claims: [], candidates: [] },
     },
   ] as unknown as RoundExecutionResult[])
     test(`${out.reasonCode}: the first pass stands verbatim`, async () => {

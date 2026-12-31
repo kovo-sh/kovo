@@ -6,18 +6,19 @@
  * missing one is a tsc error), after the host sent what that arm still needs (`prepared-arm-settlement.ts`); an unrouted oracle (a kernel v8 family) settles through the terminal settlement.
  *
  * A universal round (`kovo-run --prove` without `<oracle>`, `UNIVERSAL_PROVE_ORACLE`) has no declared oracle: every
- * route row whose `canSettle(sealedFacts)` holds (`GENERATED_ROUTE_CAN_SETTLE`, menu order) settles through that same
- * declared path, and `settleUniversalSet` confirms iff exactly one oracle id confirms (fail closed otherwise). A kernel
- * v8 family (`oracles/<family>.candidate.ts`, or its route row) settles with its marked arms under its kernel role fields
- * (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads a role tag a sibling's settlement or broker added
- * (`choreography/transcript-overlay.ts`). Each candidate consumes its own copy of the
- * round's used canary plaintexts and fails alone when its own settlement send does; only the one confirmed oracle's additions are merged back.
- * A phase deadline ends only the candidates still unjudged: a sibling's confirmation stands (`standingSettlement`).
+ * route row whose `canSettle(sealedFacts)` holds (`GENERATED_ROUTE_CAN_SETTLE`, menu order) settles each mode it admits
+ * (`GENERATED_ROUTE_ADMIT_MODES`) through that same declared path, and `settleUniversalSet` keeps every distinct kernel
+ * confirmation, unless two contradict each other. A kernel v8 family (`oracles/<family>.candidate.ts`, or its route row)
+ * settles with its marked arms under its kernel role fields (`GENERATED_CANDIDATE_ROLE_SLOTS`), and no candidate reads a
+ * role tag a sibling's settlement or broker added (`choreography/transcript-overlay.ts`). Each candidate consumes its own
+ * copy of the round's used canary plaintexts and fails alone when its own settlement send does; only the confirmed
+ * oracles' additions are merged back. A phase deadline ends only the candidates still unjudged: a sibling's confirmation
+ * stands (`standingSettlement`).
  *
  * Declared and universal rounds settle through the ONE `HostGoal` tactic loop (`choreography/spine.ts`): a pass
  * confirming NOTHING discharges a candidate's open goal through its live broker (`choreography/dischargers.ts`, each
  * tactic at most once per candidate) and the whole pass settles again over the grown transcript (a universal re-run never
- * bypasses `ambiguous_multi_oracle`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
+ * bypasses `premise_conflict`). A rejected round carries why the loop stopped (`withTacticLoopEnd`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { EFFECT_POLICY_OPEN } from '../../core/ports/reject-reason-codes.ts'
@@ -26,7 +27,10 @@ import {
   dispatchArmedSettlement,
   type DischargerTable,
   runOpenGoalTactics,
+  PHASE_ORDER,
   type SettledCandidate,
+  type SettlementPass,
+  type SettlementPhase,
   settlementTacticTableOf,
   tacticsInView,
   universalPassOf,
@@ -35,6 +39,7 @@ import {
 import { liveSettlementBrokerPorts, settlementBrokersOf } from './choreography/dischargers.ts'
 import {
   mayJudgeRound,
+  type ProofRounds,
   RECORDED_ROLES,
   type RoleOverlay,
   roleSlotOverlayOf,
@@ -47,8 +52,8 @@ import { v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { GENERATED_ARM_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
 import {
   GENERATED_CANDIDATE_ROLE_SLOTS,
+  GENERATED_ROUTE_ADMIT_MODES,
   GENERATED_ROUTE_CAN_SETTLE,
-  GENERATED_ROUTE_SELECT_MODE,
 } from './oracles/generated-oracle-specs.ts'
 import { settlePreparedArm, settleTerminalArm } from './prepared-arm-settlement.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -63,7 +68,13 @@ import {
 import { NON_AUTHZ_PREMISE_MINTS } from './prove-non-authz-mints.ts'
 import { withTacticLoopEnd } from './prove-reject-facts-types.ts'
 import { crossSiteSurfaceOf } from './prove-cross-site-surface.ts'
-import { type RoundClaimFacts, sealedRoundFactsOf } from './prove-sealed-round-facts.ts'
+import {
+  type RoundClaimFacts,
+  type SealedRoundFacts,
+  sealedRoundFactsOf,
+} from './prove-sealed-round-facts.ts'
+import { roundSensorDigestOf } from './prove-host-sensor-digest.ts'
+import { openPolicyClaimsOf } from './scoped-candidate-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
@@ -105,98 +116,187 @@ export async function settleRound(
     })
     return withTacticLoopEnd(loop.settled.out, loop)
   }
-  // Only the ONE confirmed oracle's consumed plaintexts merge back (a rejected or ambiguous round consumes none).
-  const consume = (
-    out: RoundExecutionResult,
-    plaintexts: ReadonlyMap<string, ReadonlySet<string>>,
-  ): RoundExecutionResult => {
-    if (out.confirmed && out.witness?.kind === 'settled')
-      for (const p of plaintexts.get(out.witness.oracle) ?? []) usedPlaintexts.add(p)
-    return out
-  }
-  // One universal pass over the round's CURRENT transcript (sealed facts and candidates re-derived on every pass).
-  const pass = async () => {
-    const facts = sealedRoundFactsOf(
+  return settleUniversal(round, called)
+}
+
+/** One admitted mode claim of a universal round, as its settlement and the transcript overlay name it. */
+interface AdmittedClaim {
+  readonly oracle: string
+  /** The candidate's name in the transcript overlay: its oracle, and its mode where that is not the default. */
+  readonly key: string
+  /** Its position among the round's claims (menu order). */
+  readonly menu: number
+  readonly phase: SettlementPhase
+  readonly input: ProofScriptInput
+}
+
+/** Every mode claim the sealed facts admit, in menu order. */
+function admittedClaimsOf(
+  facts: SealedRoundFacts,
+  called: ProofScriptInput,
+): readonly AdmittedClaim[] {
+  return Object.entries(GENERATED_ROUTE_CAN_SETTLE)
+    .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
+    .flatMap(([oracle]) => {
+      // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or that
+      // has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim. Otherwise the
+      // candidate reads its modes off the sealed facts, each one a claim of its own.
+      const route = resolveOracleRoute(oracle)
+      const admitted = GENERATED_ROUTE_ADMIT_MODES[oracle]!(facts)
+      const { mode } = called
+      const isBound = route === null || route.spec.modes.some(m => m.mode === mode)
+      if (mode === undefined || !isBound) return admitted.map(c => ({ oracle, ...c }))
+      const phase = admitted.find(c => c.mode === mode)?.phase ?? 'mutates_target'
+      return [{ oracle, mode, phase }]
+    })
+    .map(({ oracle, mode: claimed, phase }, menu) => {
+      const mode = claimed ?? resolveOracleRoute(oracle)?.defaultMode
+      return {
+        ...{ oracle, menu, phase },
+        key: claimed === null ? oracle : `${oracle}:${claimed}`,
+        input: { ...called, oracle, ...(mode === undefined ? {} : { mode }) },
+      }
+    })
+}
+
+/** A claim and the result it settled with. */
+interface JudgedClaim {
+  readonly claim: AdmittedClaim
+  readonly result: RoundExecutionResult
+}
+
+/** One settlement pass of a universal round, and every claim it judged. */
+interface UniversalPass extends SettlementPass {
+  readonly judged: readonly JudgedClaim[]
+  readonly plaintexts: ReadonlyMap<string, ReadonlySet<string>>
+}
+
+const isTerminal = (c: Pick<AdmittedClaim, 'phase'>): boolean => c.phase === 'terminal_fork_dispose'
+
+/**
+ * Settle a universal round. A claim's settlement may send, so the claims of one pass settle in phase order: every
+ * read-only one, then every one that writes. A claim that takes the round's fork with it settles after its siblings'
+ * whole tactic loop, so nothing of theirs is ever sent to the state it leaves; the set is then resolved over them all.
+ */
+async function settleUniversal(
+  round: SettlingRound,
+  called: ProofScriptInput,
+): Promise<RoundExecutionResult> {
+  const { core, state, roundPlaintexts, onCounter } = round
+  const seal = (): SealedRoundFacts =>
+    sealedRoundFactsOf(
       state,
       core.personaMap,
       burstReleasesOf(state),
       NON_AUTHZ_PREMISE_MINTS,
       crossSiteSurfaceOf(state),
       claimFactsOf(state),
+      roundSensorDigestOf(core, state),
     )
-    // Per-candidate isolation: each candidate consumes its own copy of the round's used plaintexts.
-    const plaintexts = new Map<string, Set<string>>()
+  // Only a confirmed oracle's consumed plaintexts merge back (a rejected or withheld round consumes none).
+  const consume = (
+    out: RoundExecutionResult,
+    plaintexts: ReadonlyMap<string, ReadonlySet<string>>,
+  ): RoundExecutionResult => {
+    for (const oracle of confirmedOraclesOf(out))
+      for (const p of plaintexts.get(oracle) ?? []) roundPlaintexts.add(p)
+    return out
+  }
+  // One pass over the round's CURRENT transcript (sealed facts and claims re-derived on every pass) of the claims `isDue`
+  // selects, beside what earlier claims were already judged (`held`).
+  const pass = async (
+    isDue: (c: AdmittedClaim) => boolean,
+    held: Pick<UniversalPass, 'judged' | 'plaintexts'>,
+  ): Promise<UniversalPass> => {
+    const facts = seal()
+    const due = admittedClaimsOf(facts, called).filter(isDue)
+    const inMenuOrder = <E>(xs: readonly E[], claimOf: (x: E) => AdmittedClaim): readonly E[] =>
+      xs.toSorted((a, b) => claimOf(a).menu - claimOf(b).menu)
+    const all = inMenuOrder([...held.judged.map(j => j.claim), ...due], c => c)
+    // Per-candidate isolation: each claim consumes its own copy of the round's used plaintexts.
+    const plaintexts = new Map(held.plaintexts)
     const settledOf = new Map<string, SettledCandidate>()
     // The results that settled while the phase ran: one an aborted send produced is never kept.
-    const judged = new Map<string, RoundExecutionResult>()
-    const candidates = Object.entries(GENERATED_ROUTE_CAN_SETTLE)
-      .filter(([oracle, canSettle]) => mayJudgeRound(facts, oracle) && canSettle(facts))
-      .map(([oracle]) => {
-        // A universal call's own `--mode` names no oracle, so it binds only a candidate whose route row declares it (or
-        // that has no row): `write` never turns a decoded read's `cross_tenant_read` candidate into a write claim.
-        // Otherwise the candidate reads its mode off the sealed facts, else it settles under its route's default.
-        const route = resolveOracleRoute(oracle)
-        const binds = route === null || route.spec.modes.some(m => m.mode === called.mode)
-        const selected = GENERATED_ROUTE_SELECT_MODE[oracle]!(facts) ?? route?.defaultMode
-        const mode = called.mode !== undefined && binds ? called.mode : selected
-        const input = { ...called, oracle, ...(mode === undefined ? {} : { mode }) }
-        const own = new Set(usedPlaintexts)
-        plaintexts.set(oracle, own)
-        const roles = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
-          ? roleSlotOverlayOf(facts.arms, GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!)
-          : RECORDED_ROLES
-        const inView = <R>(send: () => Promise<R>): Promise<R> =>
-          state.choreography.transcript.settleAs(state, oracle, onCounter, send)
-        const declared = async () => {
-          const settled = await settleDeclared(round, input, own, roles)
-          settledOf.set(oracle, { ...settled, tactics: tacticsInView(settled.tactics, inView) })
-          return settled.result
-        }
-        const settle = async () => {
-          const signal = effectiveRoundSignal(state.signal)
-          try {
-            const result = await inView(declared)
-            if (!signal.aborted) judged.set(oracle, result)
-            return result
-          } catch (err) {
-            // An ended phase aborted the send: this pass stops here, never blaming one candidate's transport.
-            signal.throwIfAborted()
-            return settlementTransportRejection(err, inferPathTemplate(input, state), onCounter)
-          }
-        }
-        return { oracle, settle }
-      })
-    state.standingSettlement = async ended => {
-      if (![...judged.values()].some(r => r.confirmed)) return null
-      const standing = candidates.map(({ oracle }) => ({
-        oracle,
-        settle: async () => judged.get(oracle) ?? ended,
-      }))
-      return consume(await settleUniversalSet(facts, standing, onCounter), plaintexts)
+    const judged = new Map(held.judged.map(({ claim, result }) => [claim.key, result]))
+    const settleSet = (resultOf: (c: AdmittedClaim) => RoundExecutionResult) =>
+      settleUniversalSet(
+        facts,
+        all.map(c => ({ oracle: c.oracle, settle: async () => resultOf(c) })),
+        onCounter,
+      )
+    state.standingSettlement = async ended =>
+      [...judged.values()].some(r => r.confirmed)
+        ? consume(await settleSet(c => judged.get(c.key) ?? ended), plaintexts)
+        : null
+    const results = new Map(judged)
+    let settledPhase = held.judged.length > 0 ? -1 : null
+    for (const claim of due.toSorted((a, b) => PHASE_ORDER[a.phase] - PHASE_ORDER[b.phase])) {
+      const { oracle, key, input, phase } = claim
+      const own = new Set(roundPlaintexts)
+      const roles = Object.hasOwn(GENERATED_CANDIDATE_ROLE_SLOTS, oracle)
+        ? roleSlotOverlayOf(facts.arms, GENERATED_CANDIDATE_ROLE_SLOTS[oracle]!)
+        : RECORDED_ROLES
+      const inView = <R>(send: () => Promise<R>): Promise<R> =>
+        state.choreography.transcript.settleAs(state, key, onCounter, send)
+      const signal = effectiveRoundSignal(state.signal)
+      if (settledPhase !== null && settledPhase < PHASE_ORDER[phase])
+        onCounter('coding_prove.universal.phase2_isolated')
+      settledPhase = PHASE_ORDER[phase]
+      try {
+        const settled = await inView(() => settleDeclared(round, input, own, roles))
+        settledOf.set(key, { ...settled, tactics: tacticsInView(settled.tactics, inView) })
+        results.set(key, settled.result)
+        if (!signal.aborted) judged.set(key, settled.result)
+      } catch (err) {
+        // An ended phase aborted the send: this pass stops here, never blaming one candidate's transport.
+        signal.throwIfAborted()
+        const path = inferPathTemplate(input, state)
+        results.set(key, settlementTransportRejection(err, path, onCounter))
+      }
+      plaintexts.set(oracle, new Set([...(plaintexts.get(oracle) ?? []), ...own]))
     }
     // Several `kovo.prove` probes that no candidate admits: name the conflicting steps, never a missing oracle.
     const ambiguous =
-      candidates.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
+      all.length === 0 && facts.proveCalls > 0 ? ambiguousProbeTagOf(state.exchanges) : null
     const out: RoundExecutionResult =
       ambiguous === null
-        ? await settleUniversalSet(facts, candidates, onCounter)
+        ? await settleSet(c => results.get(c.key)!)
         : {
             ...ambiguousProbeTagRejection(ambiguous, undefined),
             witness: { kind: 'no_candidate', facts },
           }
     if (ambiguous !== null) onCounter('coding_prove.universal.ambiguous_probe_tag')
-    const settled = candidates.flatMap(c => settledOf.get(c.oracle) ?? [])
-    return { ...universalPassOf(out, settled), plaintexts }
+    const candidates = due.flatMap(c => settledOf.get(c.key) ?? [])
+    return {
+      ...universalPassOf(out, candidates),
+      judged: all.map(claim => ({ claim, result: results.get(claim.key)! })),
+      plaintexts,
+    }
   }
-  let standing: string | null = null
-  try {
-    const loop = await runOpenGoalTactics({
+  const loop = (isDue: (c: AdmittedClaim) => boolean, held: Parameters<typeof pass>[1]) =>
+    runOpenGoalTactics({
       scope: 'coding_prove.universal.opengoal',
-      pass,
+      pass: () => pass(isDue, held),
       onCounter,
     })
-    standing = standingCandidateOf(loop.settled.out)
-    return withTacticLoopEnd(consume(loop.settled.out, loop.settled.plaintexts), loop)
+  const opening = admittedClaimsOf(seal(), called)
+  if (opening.length > 0) onCounter('coding_prove.universal.mode_claims_admitted', opening.length)
+  const nothingHeld = { judged: [], plaintexts: new Map() }
+  let standing: string | null = null
+  try {
+    const siblings = opening.every(isTerminal) && opening.length > 0
+      ? null
+      : await loop(c => !isTerminal(c), nothingHeld)
+    const last = opening.some(isTerminal)
+      ? await loop(isTerminal, siblings?.settled ?? nothingHeld)
+      : siblings!
+    const { out, plaintexts, judged } = last.settled
+    standing = standingCandidateOf(out, judged)
+    const discharged = siblings === last ? [] : (siblings?.discharged ?? [])
+    return withTacticLoopEnd(consume(out, plaintexts), {
+      end: last.end,
+      discharged: [...discharged, ...last.discharged],
+    })
   } finally {
     // No candidate is left to isolate: the round's diagnostics read the standing candidate's own arms, then its siblings'.
     state.choreography.transcript.closeCandidates(state, standing)
@@ -207,11 +307,18 @@ export async function settleRound(
  * The candidate whose reading of the round its diagnostics and host gap keep: the settled one, else the one whose policy
  * the wire left open (the claim the gap seals for review), else the one the rejection is attributed to.
  */
-function standingCandidateOf({ witness }: RoundExecutionResult): string | null {
-  if (witness?.kind === 'settled') return witness.oracle
+function standingCandidateOf(
+  { witness }: RoundExecutionResult,
+  judged: readonly JudgedClaim[],
+): string | null {
+  const keyOf = (oracle: string | undefined, isOne: (r: RoundExecutionResult) => boolean) =>
+    judged.find(j => j.claim.oracle === oracle && isOne(j.result))?.claim.key ?? null
+  if (witness?.kind === 'settled') return keyOf(witness.oracle, r => r.confirmed)
   if (witness?.kind !== 'unconfirmed') return null
-  const open = witness.rejects.find(r => r.reasonCode === EFFECT_POLICY_OPEN)
-  return (open ?? witness.rejects[0])?.oracle ?? null
+  const { rejects, scopedVetoes } = witness
+  const [open] = openPolicyClaimsOf(rejects, scopedVetoes).open
+  if (open !== undefined) return keyOf(open, r => r.reasonCode === EFFECT_POLICY_OPEN)
+  return keyOf(rejects[0]?.oracle, r => r.reasonCode === rejects[0]?.reasonCode)
 }
 
 /** The round's param names, and the exchanges whose response served one of its owner canaries. */
@@ -276,15 +383,18 @@ async function settleDeclared(
   return { candidateKey: key, result, plan, tactics }
 }
 
-/** Round 2 as the verdict reads it: a universal proof's round 2 must confirm round 1's oracle id (declared: as is). */
-export function settledRoundTwo(
+/** The two confirmed rounds of a proof as its verdict reads them (a declared oracle's: as they settled). */
+export const settledProofRounds = (
   oracle: string,
-  r1: RoundExecutionResult,
-  r2: RoundExecutionResult,
-): RoundExecutionResult {
-  return isUniversalProveOracle(oracle) && r2.confirmed ? universalRoundTwo(r1, r2) : r2
-}
+  rounds: ProofRounds,
+  onCounter: (name: string) => void,
+): ProofRounds =>
+  isUniversalProveOracle(oracle) && rounds.r2.confirmed
+    ? universalRoundTwo(rounds, onCounter)
+    : rounds
 
-/** The oracle a verdict reports: the one a universal round settled through, else the declared oracle. */
-export const verdictOracleOf = (oracle: string, r: RoundExecutionResult): string =>
-  r.witness?.kind === 'settled' ? r.witness.oracle : oracle
+/** Every oracle a confirmed universal round settled through, the verdict's own first (`[]`: it confirmed none). */
+const confirmedOraclesOf = ({ confirmed, witness }: RoundExecutionResult): readonly string[] =>
+  confirmed && witness?.kind === 'settled'
+    ? [witness.oracle, ...witness.alsoConfirmed.map(c => c.oracle)]
+    : []

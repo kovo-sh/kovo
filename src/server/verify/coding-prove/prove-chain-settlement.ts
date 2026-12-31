@@ -654,6 +654,8 @@ export function settleChainReceipt(
         const witness = {
           kind: 'settled',
           oracle: only.c.oracle,
+          alsoConfirmed: singleHop.witness?.kind === 'settled' ? singleHop.witness.alsoConfirmed : [],
+          markedProbeId: singleHop.witness?.kind === 'settled' ? singleHop.witness.markedProbeId : null,
           candidates: classes.candidates,
           unsettled: unsettledCandidatesOf(singleHop.witness),
         } as const

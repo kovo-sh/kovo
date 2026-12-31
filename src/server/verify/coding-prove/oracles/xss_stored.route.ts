@@ -1,7 +1,7 @@
 /** The `xss_stored` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, witnessedOnly, minted } from '../prove-sealed-round-facts.ts'
+import { minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -52,8 +52,7 @@ await page.waitForLoadState('networkidle')`,
 }
 
 /**
- * Universal `kovo-run --prove` candidate: physical Chromium sink: a host-minted browser-exec nonce (the
- * `browser_exec` witness is optional).
+ * Universal `kovo-run --prove` candidate: physical Chromium sink: a host-minted browser-exec nonce.
  */
 export const canSettle: RouteCanSettle = f =>
-  (unwitnessed(f) || witnessedOnly(f, 'browser_exec')) && minted(f, 'browserExecNonce')
+  minted(f, 'browserExecNonce')

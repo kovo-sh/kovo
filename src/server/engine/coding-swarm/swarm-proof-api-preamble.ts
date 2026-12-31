@@ -73,7 +73,8 @@ Proofs: mark the ONE probe once, in awaited blocks that run in this order, no or
   await kovo.probe(made => kovo.sync([() => owner.fetch(...), () => owner.fetch(...)]), { observe: made => owner.fetch(...) })
   setup reruns for that replay: read made from the thunk argument, never an outer const.
   Queued job (202): await kovo.settle(() => owner.fetch(jobUrl), { windowMs: 5000, until: async r => (await r.json()).done })
-  The host settles through the one oracle its sealed facts admit; several fail closed (ambiguous_multi_oracle).
+  The host settles every oracle its sealed facts admit; each one both rounds confirm is its own finding
+  (two that contradict each other reject premise_conflict).
   Omit witness unless the round is one of these (shape: { kind } only):
   - 'handle_squat': the attacker claimed a handle before the victim
   - 'identity_binding': a link / invite binds the caller to another principal

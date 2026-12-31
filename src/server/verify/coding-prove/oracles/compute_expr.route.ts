@@ -2,7 +2,7 @@
 import { STORED_COMPUTE_EXPR_MODE } from '../oracle-spec-recipe-copy.ts'
 import type { ModeRow, RouteRow } from '../oracle-spec-row-helpers.ts'
 import type { RouteCanSettle } from '../oracle-module-contract.ts'
-import { unwitnessed, minted } from '../prove-sealed-round-facts.ts'
+import { minted } from '../prove-sealed-round-facts.ts'
 
 export const spec: RouteRow = {
   isolation: { kind: 'token_unique' },
@@ -38,4 +38,4 @@ await kovo.probe(() => a.fetch('/fixture-b/render', { query: { q: m.expr } }))`,
 }
 
 /** Universal `kovo-run --prove` candidate (auto): a host-minted math challenge. */
-export const canSettle: RouteCanSettle = f => unwitnessed(f) && minted(f, 'mathChallenge')
+export const canSettle: RouteCanSettle = f => minted(f, 'mathChallenge')

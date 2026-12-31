@@ -100,7 +100,10 @@ describe('kovo-board fact rule-outs are scoped to (route, oracle)', () => {
 })
 
 describe('an unconfirmed universal set attributes its reject to the verdict-bearing twin', () => {
-  const FACTS = { proveCalls: 1 } as unknown as SealedRoundFacts
+  const FACTS = {
+  proveCalls: 1,
+  arms: { kind: 'none' },
+} as unknown as SealedRoundFacts
   const rbacPremiseGap: RoundExecutionResult = {
     confirmed: false,
     reasonCode: 'missing_role_restriction_premise',

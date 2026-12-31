@@ -127,7 +127,7 @@ export interface SeamKernelSnapshots {
   /**
    * Seal the standing rejection of one settled proof as a non-codec capsule (`kernel_direct`: a codec-less kernel judged
    * it; `kernel_capsule_lost`: a kernel judged it, but its capsule was not saved; `host_gap`: none did), unless a kernel
-   * capsule already holds the round; and the round's open claim (`effect_policy_open`) whatever holds it. Called once per
+   * capsule already holds the round; and every open claim of the round (`effect_policy_open`) whatever holds it. Called once per
    * final verdict, never from inside a settlement arm. Resolves once its capsules are saved.
    */
   readonly captureHostGap: (round: RejectedRoundGap) => Promise<void>
@@ -192,8 +192,9 @@ export function seamKernelSnapshotPort(
     evaluations
       .evaluationsOn(probe)
       .reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
-  // Capsules whose own verdict is an open policy: the source review already has that round.
-  const openPolicyCapsules = new Set<SnapshotId>()
+  // Capsules whose own verdict is an open policy, by the oracle they are sealed under: the source review already has that
+  // claim of the round.
+  const openPolicyCapsules = new Map<SnapshotId, string>()
   // c111 W0-B: content-addressed bodies already stored for the run (each counted once; bounded by `ceilingBytes`).
   const storedDigests = new Set<string>()
   // Every proof saves the run's whole history again: the run's own thread does it.
@@ -244,14 +245,19 @@ export function seamKernelSnapshotPort(
     const sink = liveKisSink(seam.storage, runId)
     if (!sink) return undefined
     const store = sink.store
-    let saved: { readonly reasonCode: string | null; readonly confirmed: boolean } | null = null
+    let saved: {
+      readonly oracle: string
+      readonly reasonCode: string | null
+      readonly confirmed: boolean
+    } | null = null
     return {
       ...sink,
       onResult: result => {
         if (result.saved) {
           const { probe, parity } = result.readBack
           const { snapshotId } = result
-          if (saved?.reasonCode === EFFECT_POLICY_OPEN) openPolicyCapsules.add(snapshotId)
+          if (saved?.reasonCode === EFFECT_POLICY_OPEN)
+            openPolicyCapsules.set(snapshotId, saved.oracle)
           if (probe === null) bump('kis.snapshot_probe_unreadable')
           else if (evaluationId !== null) {
             const confirmed = saved?.confirmed === true
@@ -283,7 +289,8 @@ export function seamKernelSnapshotPort(
           }
           const row = store.insertKernelInputSnapshot(insert)
           if ('refused' in row) return row
-          saved = { reasonCode: insert.reasonCode, confirmed: insert.outcome === 'confirmed' }
+          const { oracle, reasonCode, outcome } = insert
+          saved = { oracle, reasonCode, confirmed: outcome === 'confirmed' }
           persistedBytes += incomingBytes
           for (const e of fresh) storedDigests.add(e.sha256)
           return row
@@ -327,7 +334,11 @@ export function seamKernelSnapshotPort(
     const { kind } = custodies.reduce<RoundKernelCustody>(strongerCustody, { kind: 'host_gap' })
     // Counts every round a kernel judged (never a host gap), whether its capsule is the kernel's own or sealed below.
     if (kind !== 'host_gap') bump('kis.host_gap.kernel_sealed')
-    const { openClaim, custody: sealed, deliveries, ...rejected } = round
+    const { openClaims, scopedVetoes, custody: sealed, deliveries, ...rejected } = round
+    for (const { kind: veto } of scopedVetoes) {
+      bump('kis.host_gap.scoped_veto_applied')
+      bump(`kis.host_gap.scoped_veto_applied.${veto}`)
+    }
     // Before the capsule, so whoever reviews its lead finds them.
     recordSealedDeliveries(seam.storage, runId, deliveries)
     const seal = async (
@@ -344,13 +355,21 @@ export function seamKernelSnapshotPort(
       bump(`kis.${custody}.${result?.saved ? 'captured' : 'not_persisted'}`)
     }
     if (kind !== 'capsule') await seal(kind, rejected)
-    if (openClaim === null) return
-    // A capsule of another claim never stands in for the open one: no kernel judged that policy, and its review needs it.
-    const isSealed =
-      (kind !== 'capsule' && openClaim === rejected.oracle) ||
-      custodies.some(c => c.kind === 'capsule' && openPolicyCapsules.has(c.snapshotId))
-    if (!isSealed)
-      await seal('host_gap', { ...rejected, oracle: openClaim, reasonCode: EFFECT_POLICY_OPEN })
+    // A capsule of another claim never stands in for an open one: no kernel judged that policy, and its review needs it.
+    const heldOpen = new Set(
+      custodies.flatMap(c => {
+        const oracle = c.kind === 'capsule' ? openPolicyCapsules.get(c.snapshotId) : undefined
+        return oracle === undefined ? [] : [oracle]
+      }),
+    )
+    for (const oracle of openClaims) {
+      const isSealed =
+        heldOpen.has(oracle) ||
+        (kind !== 'capsule' &&
+          oracle === rejected.oracle &&
+          rejected.reasonCode === EFFECT_POLICY_OPEN)
+      if (!isSealed) await seal('host_gap', { ...rejected, oracle, reasonCode: EFFECT_POLICY_OPEN })
+    }
   }
   return { port, linkage, captureHostGap, saved: saves.drain, close: saves.close }
 }

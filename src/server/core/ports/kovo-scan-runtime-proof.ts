@@ -169,6 +169,9 @@ export interface ProofNavigatedTarget {
   readonly persona: string | null
 }
 
+/** One confirmed claim of a proof: a verdict of its own, holding no further one. */
+export type ConfirmedProofClaim = Omit<ProofScriptOutcome, 'additionalConfirmations'>
+
 export interface ProofScriptOutcome {
   readonly confirmed: boolean
   readonly oracle: string
@@ -236,6 +239,11 @@ export interface ProofScriptOutcome {
   readonly unsatDiagnostic?: ProveUnsatDiagnosticWire
   /** Rejection of a settled round only: the rejecting round's host-recorded exchanges (the verdict's `timeline:`). */
   readonly timeline?: readonly ProofScriptTimelineExchange[]
+  /**
+   * Confirmed universal set only: every other distinct kernel confirmation both rounds share, each a verdict with its own
+   * receipt (absent: none).
+   */
+  readonly additionalConfirmations?: readonly ConfirmedProofClaim[]
   /** Every round's `afterEach` cleanup failures, in round order (absent: none); rendered above the verdict. */
   readonly cleanupWarnings?: readonly ProofCleanupWarning[]
 }

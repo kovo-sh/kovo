@@ -441,6 +441,7 @@ const FACTS = {
   proveCalls: 1,
   witnesses: new Set(),
   mintKinds: new Set(),
+  arms: { kind: 'none' },
 } as unknown as SealedRoundFacts
 
 describe('(2) a universal round discharges several distinct tactics', () => {
@@ -538,7 +539,7 @@ describe('(2) a universal round discharges several distinct tactics', () => {
     const out = {
       confirmed: false,
       reasonCode: 'x',
-      witness: { kind: 'unconfirmed', candidates: [], rejects: [] },
+      witness: { kind: 'unconfirmed', candidates: [], rejects: [], scopedVetoes: [] },
     } as unknown as RoundExecutionResult
     let passes = 0
     const loop = await runOpenGoalTactics({

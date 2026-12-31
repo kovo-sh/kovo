@@ -19,6 +19,7 @@ import type { RoundExecutionResult } from '../src/server/verify/coding-prove/pro
 import {
   hasExclusiveNonAuthzMint,
   NO_CLAIM_FACTS,
+  SILENT_HOST_SENSORS,
   NO_CROSS_SITE_SURFACE,
   sealedRoundFactsOf,
   type SealedRoundFacts,
@@ -94,6 +95,7 @@ function roundOf(kinds: readonly string[], method: string) {
     NON_AUTHZ_PREMISE_MINTS,
     NO_CROSS_SITE_SURFACE,
     NO_CLAIM_FACTS,
+    SILENT_HOST_SENSORS,
   )
   const intent = recordedProbeIntentOf(
     state as unknown as Parameters<typeof recordedProbeIntentOf>[0],

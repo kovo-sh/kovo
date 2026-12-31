@@ -94,11 +94,15 @@ export function chainCallerClassesOf(
   }
   switch (witness?.kind) {
     case 'settled':
-      return universal([witness.oracle], witness.candidates)
+      return universal(
+        [witness.oracle, ...witness.alsoConfirmed.map(c => c.oracle)],
+        witness.candidates,
+      )
     case 'unconfirmed':
       return universal(witness.candidates, witness.candidates)
-    case 'ambiguous':
-      return { kind: 'unresolved', why: 'the universal single-hop settlement was ambiguous' }
+    case 'conflict':
+      return { kind: 'unresolved', why: 'the universal single-hop confirmations contradict' }
+    case 'round2_divergence':
     case 'no_candidate':
     case undefined:
       return { kind: 'unresolved', why: 'the universal round named no candidate oracle' }

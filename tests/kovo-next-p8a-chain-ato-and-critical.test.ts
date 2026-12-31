@@ -221,7 +221,7 @@ describe('P8A universal terminal class', () => {
     await runChain(h, 'alice')
     const single: RoundExecutionResult = {
       ...REJECTED,
-      witness: { kind: 'unconfirmed', candidates: ['bfla'], rejects: [] },
+      witness: { kind: 'unconfirmed', candidates: ['bfla'], rejects: [], scopedVetoes: [] },
     }
     const out = settleChainReceipt(h.core, h.state, single, 'universal')
     assert.equal(out.confirmed, true, `${out.hint ?? ''} ${h.counters.join(',')}`)
