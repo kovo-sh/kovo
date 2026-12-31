@@ -177,10 +177,14 @@ export function createChannels(calls: Calls) {
       }
     }
 
-    async send(message: object): Promise<number> {
+    /** Sends messages, all in one request. */
+    async send(...messages: readonly object[]): Promise<number> {
+      const texts = messages.map((one, i) => [`req${i}___data__`, JSON.stringify(one)] as const)
+      const ofs = String(this.#sent)
+      this.#sent += messages.length
       const answer = await this.#post(
         { SID: this.#sid ?? '', AID: String(this.#seen) },
-        { count: '1', ofs: String(this.#sent++), req0___data__: JSON.stringify(message) },
+        { count: String(messages.length), ofs, ...Object.fromEntries(texts) },
       )
       await answer.text()
       return answer.status
@@ -297,11 +301,16 @@ export function createChannels(calls: Calls) {
     await channel.close()
     return channel.heard()
   }
-  /** Sends changes through the channel for them, one batch after the other. */
-  async function writeThrough(who: Who, ...batches: Json[][]) {
+  /** Opens the channel for changes, until it is ready or refused. */
+  async function openForChanges(who: Who): Promise<Channel> {
     const channel = new Channel('Write', { who })
     await channel.open({ database: DB })
     await channel.until(event => /^ready|^error/.test(event))
+    return channel
+  }
+  /** Sends changes through the channel for them, one batch after the other. */
+  async function writeThrough(who: Who, ...batches: Json[][]) {
+    const channel = await openForChanges(who)
     for (const writes of batches) {
       if (channel.ended || channel.events.some(event => event.startsWith('error'))) break
       const before = channel.events.length
@@ -322,7 +331,16 @@ export function createChannels(calls: Calls) {
         'access-control-request-headers': 'x-kovo-check',
       },
     })
-  return { listen, listenOnce, listenAt, writeThrough, oneDocument, aQuery, mayOpen }
+  return {
+    listen,
+    listenOnce,
+    listenAt,
+    openForChanges,
+    writeThrough,
+    oneDocument,
+    aQuery,
+    mayOpen,
+  }
 }
 export type Channels = ReturnType<typeof createChannels>
 export type OpenChannel = Awaited<ReturnType<Channels['listen']>>

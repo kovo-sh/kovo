@@ -4204,6 +4204,86 @@
         }
       }
     ],
+    "X. A document deleted under a listening page, and changes before a goodbye": [
+      {
+        "id": "X01",
+        "question": "One document whose rule looks at its data is deleted by somebody else",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/x1 {\"owner\":\"<ada>\",\"text\":\"here\"} in 2",
+              "CURRENT 2"
+            ],
+            "whenDeleted": ["REMOVE 2 because 7 Missing or insufficient permissions."],
+            "whenMadeAgain": []
+          }
+        }
+      },
+      {
+        "id": "X02",
+        "question": "The page of its owner deletes it",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_notes/x2 {\"owner\":\"<ada>\",\"text\":\"here\"} in 2",
+              "CURRENT 2"
+            ],
+            "whenDeleted": ["REMOVE 2 because 7 Missing or insufficient permissions."],
+            "whenMadeAgain": []
+          }
+        }
+      },
+      {
+        "id": "X03",
+        "question": "One document open to everybody is deleted",
+        "answer": {
+          "status": 200,
+          "facts": {
+            "first": [
+              "ADD 2",
+              "document kc_open/x3 {\"owner\":\"<ada>\",\"text\":\"here\"} in 2",
+              "CURRENT 2"
+            ],
+            "whenDeleted": ["deleted kc_open/x3"],
+            "whenMadeAgain": ["document kc_open/x3 {\"owner\":\"<ada>\",\"text\":\"again\"} in 2"]
+          }
+        }
+      },
+      {
+        "id": "X04",
+        "question": "Three changes in one request, and goodbye once it is answered",
+        "answer": {
+          "facts": {
+            "answers": [200],
+            "there": ["a", "b", "c"]
+          }
+        }
+      },
+      {
+        "id": "X05",
+        "question": "Three changes in three requests, and goodbye once they are answered",
+        "answer": {
+          "facts": {
+            "answers": [200, 200, 200],
+            "there": ["a", "b", "c"]
+          }
+        }
+      },
+      {
+        "id": "X06",
+        "question": "Ten changes in one request, and goodbye once it is answered",
+        "answer": {
+          "facts": {
+            "answers": [200],
+            "there": ["n0", "n1", "n2", "n3", "n4", "n5", "n6", "n7", "n8", "n9"]
+          }
+        }
+      }
+    ],
     "U. A genuine token that runs out": [
       {
         "id": "U01",
