@@ -12,7 +12,8 @@ import { configureGlobalKillSwitch } from '../src/server/kill-switch.ts'
 import type { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { isQaAnomaliesEnabled, recordQaAnomaly } from '../src/server/qa-anomalies.ts'
 import { runInRequestScope } from '../src/server/app/action-context.ts'
-import { openTeamRequest, type TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
+import { accessDenial, requestOperation } from '../src/server/app/rbac.ts'
+import { openTeamRequest, teamRequestActor, type TeamAuthOptions } from '../src/server/app/rpc/pro-license-team.ts'
 import { store } from '../src/server/store.ts'
 import type { Store } from '../src/server/store.ts'
 import {
@@ -299,8 +300,9 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
     const signInReturn = method === 'GET' && openRouterReturnPathRegex.test(path.pathname)
     const teamInput = storeHandle ? { method, origin, store: storeHandle, options: options.teamAuth ?? {} } : null
     // Kovo Pro: a member's GitHub session replaces the local one, and a signed-out browser may reach the sign-in page.
-    const session = signInReturn || isSessionAuthorized(req.headers.cookie, token)
+    const isSignedIn = () => isSessionAuthorized(req.headers.cookie, token)
       || (teamInput !== null && teamAdmitsWithoutLocalSession({ ...teamInput, req, path }))
+    const session = signInReturn || isSignedIn()
     if (!signInReturn && !isAllowedRequestSite(req, readOnly, path.pathname)) {
       return reject(res, 403, 'Open Kovo directly.')
     }
@@ -381,10 +383,14 @@ export function createKovoLocalServer(options: LocalSessionOptions): KovoLocalSe
         if (isBodyTooLargeError(error)) return reject(res, 413, 'Request body is too large.')
         return sendJson(res, 400, { error: 'Say what the link is for: {"for":"device"} or {"for":"run","runId":"<run-id>"}.' })
       }
-      // The devices can have been signed out while the body came in: a request from before that gets no link.
-      if (!isSessionAuthorized(req.headers.cookie, token)) {
+      // While the body came in, the devices can have been signed out or the member's role changed: such a request gets no link.
+      if (!isSignedIn()) {
         return sendJson(res, 401, { error: 'Local session required.', code: 'SESSION_EXPIRED' }, { 'x-kovo-auth': 'expired' })
       }
+      const denial = teamInput && accessDenial(
+        teamRequestActor({ ...teamInput, cookieHeader: req.headers.cookie }), requestOperation(method, path.pathname).permission,
+      )
+      if (denial) return sendJson(res, 403, { error: denial, code: 'ROLE_FORBIDDEN' })
       if (purpose.for === 'run' && !knowsRun(purpose.runId)) return sendJson(res, 404, { error: 'Kovo has no such run.' })
       const link = signInLinks.open(purpose, now())
       return sendJson(res, 200, {
