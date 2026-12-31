@@ -51,6 +51,7 @@ import type { CodingProveHostOptions } from '../../verify/coding-prove/prove-hos
 import type { SettledClaim } from '../../verify/coding-prove/prove-confirmed-claims.ts'
 import {
   buildPersistedProveArtifact,
+  foldedProveArtifact,
   type PersistedProveArtifact,
 } from '../../verify/coding-prove/prove-artifact.ts'
 import { receiptExchangeIdsOf } from '../../verify/coding-prove/prove-receipt-probe.ts'
@@ -118,6 +119,9 @@ declare module '../index.ts' {
     readonly v9FsSentinel: SeamFsSentinelBinding
   }
 }
+
+/** The artifacts one proof has persisted, by finding: a second claim folded into a finding joins the first. */
+type ProofArtifacts = Map<string, PersistedProveArtifact>
 
 /** The prove host's sentinel port for the seam's declared binding. */
 export function seamFsSentinelPort(
@@ -380,10 +384,12 @@ export function createSeamKernelPort(
     await kis.saved()
     const unroutable =
       outcome.reasonCode === 'oracle_not_routable' && !proveHost.routesOracle(input.oracle)
+    const artifacts: ProofArtifacts = new Map()
     const verdict = unroutable
       ? settleUnroutableOracle(input, outcome)
-      : settleProofScriptOutcome(input, outcome, decisive.probeExchangeId)
-    const persisted = settleAdditionalClaims(input, decisive.additional, verdict.receiptId ?? null)
+      : settleProofScriptOutcome(input, outcome, decisive.probeExchangeId, artifacts)
+    const ownReceiptId = verdict.receiptId ?? null
+    const persisted = settleAdditionalClaims(input, decisive.additional, ownReceiptId, artifacts)
     // Where the sink refused the first claim but holds another, the proof confirmed that one: it is the verdict.
     const [head, ...additional] =
       verdict.confirmed || persisted.length === 0
@@ -447,10 +453,11 @@ export function createSeamKernelPort(
     input: ProofScriptInput,
     claims: readonly SettledClaim[],
     ownReceiptId: string | null,
+    artifacts: ProofArtifacts,
   ): readonly SettledClaim[] {
     const held = new Set(ownReceiptId === null ? [] : [ownReceiptId])
     return claims.flatMap(({ outcome, probeExchangeId }) => {
-      const settled = settleProofScriptOutcome(input, outcome, probeExchangeId)
+      const settled = settleProofScriptOutcome(input, outcome, probeExchangeId, artifacts)
       if (!settled.confirmed || settled.receiptId === undefined) {
         const reasonCode = settled.reasonCode ?? 'unpersisted'
         st.bump(`kernel.script_additional_receipt_refused.${reasonCode}`)
@@ -539,12 +546,14 @@ export function createSeamKernelPort(
 
   /**
    * Persist the host-confirmed script as the finding's `PersistedProveArtifact` (Gate-6 `retestProveScript` input).
+   * A finding that already holds a claim of this proof (`artifacts`) keeps it beside the new one.
    * Auxiliary to the verdict: a missing persistence port / write failure is counted, never a downgrade.
    */
   function persistProveArtifact(
     input: ProofScriptInput,
     findingId: string,
-    receipt: ProofScriptOutcome['receipt'],
+    { receipt, settledClaim }: ProofScriptOutcome,
+    artifacts: ProofArtifacts,
   ): PersistedProveArtifact | null {
     const persist = st.seam.swarmRuntime?.persistProveArtifact
     if (!persist) {
@@ -552,14 +561,18 @@ export function createSeamKernelPort(
       return null
     }
     try {
-      const artifact = buildPersistedProveArtifact({
+      const own = buildPersistedProveArtifact({
         proof: input,
         targetOrigin: allowedOrigins[0]!,
         personas,
         receipt,
+        ...(settledClaim === undefined ? {} : { settledClaim }),
         createdAt: st.seam.hostRuntime.wallNow(),
       })
+      const held = artifacts.get(findingId)
+      const artifact = held === undefined ? own : foldedProveArtifact(held, own)
       persist(findingId, artifact)
+      artifacts.set(findingId, artifact)
       st.bump('prove_artifact.persisted')
       return artifact
     } catch (err) {
@@ -580,6 +593,7 @@ export function createSeamKernelPort(
     input: ProofScriptInput,
     outcome: ProofScriptOutcome,
     probeExchangeId: string | null,
+    artifacts: ProofArtifacts,
   ): ProofScriptOutcome {
     if (!outcome.confirmed) return outcome
     const identity = hostReceiptIdentity(o => proveHost.routesOracle(o), input.oracle, outcome)
@@ -608,7 +622,7 @@ export function createSeamKernelPort(
     st.bump('kernel.script_host_receipt_persisted')
     const receiptId = persisted.ref.findingId
     // The run's receipt capsule plane takes the persisted proof + its host calibration (`shared-plane-receipts.ts`).
-    const artifact = persistProveArtifact(input, receiptId, outcome.receipt)
+    const artifact = persistProveArtifact(input, receiptId, outcome, artifacts)
     const mutation: MutationIdentity =
       factLog === null ? { kind: 'unrecorded' } : hostReceiptMutationOf(receipt, factLog)
     publishHostConfirmedProof(st.runId, persisted.ref, artifact, mutation)

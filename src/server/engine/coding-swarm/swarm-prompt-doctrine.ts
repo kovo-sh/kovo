@@ -100,6 +100,8 @@ export interface WorkerPromptRuntime {
   readonly repo: KovoScanRuntime['repo']
   /** Where the lab keeps its data (`SwarmHostFacts.labDataStores`, which every hosted runtime carries); none: no line. */
   readonly labDataStores?: readonly string[]
+  /** One line each, about the services Kovo runs in the lab (`SwarmHostFacts.labNotes`); none: no line. */
+  readonly labNotes?: readonly string[]
   /** `SwarmHostFacts.exploreCustody`, which every hosted runtime carries; none: the shared recon lane's tags. */
   readonly exploreCustody?: ExploreRoundCustody['custody']
   readonly kernel: Pick<KovoScanRuntime['kernel'], 'listOracles'>
@@ -349,6 +351,7 @@ export function buildWorkerSystemPrompt(
     rt.labDataStores?.length
       ? `Lab data stores (service and image, from the lab): ${rt.labDataStores.join(', ')}.`
       : '',
+    ...(rt.labNotes ?? []),
     ROUND_TARGET_FACT,
     runFactsOracleLine(kernel.listOracles(), personas),
   ]

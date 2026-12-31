@@ -2,7 +2,8 @@
  * QA bug-hunt e46a64f6f: pool-headroom `priorityRefusal` reserves merge-gate capacity against static checks only on
  * nodes a merge gate can land on. Under a fresh gate demand a `gateDisabled` node takes a static check that fits it;
  * a gate-capable node with the same headroom still refuses it (`gates_saturated`, cause `merge_gate_reservation`), and
- * hot `io` PSI still refuses the check on the gateDisabled node.
+ * hot `io` PSI still refuses the check on the gateDisabled node. A tests-only machine is no place for a waiting gate
+ * either: with the size of a Mac it takes a pre-queue check, alone or beside gate-capable nodes that refuse it.
  * Real `pickWithLeases` over an in-memory lease store: a waiting merge-gate pick records the demand. No child processes.
  */
 import assert from 'node:assert/strict'
@@ -73,7 +74,20 @@ function pool(demand: boolean) {
   return pick
 }
 
+const MAC = 'kovo-mac'
+/** An idle Mac: a check fits it, but not a merge gate beside the check. */
+const mac = () => {
+  const size = { nproc: 10, memTotalKb: 16 * GB, load1: 1, load5: 1, reserveRamGb: 2 }
+  return node(MAC, { ...size, testsOnly: true, os: 'darwin', hasDocker: false, hasKvm: false }, 11)
+}
+
 describe('merge-gate reservation scope under fresh gate demand', () => {
+  for (const beside of [[], [node(FAST)]])
+    it(`an idle tests-only machine takes a pre-queue check beside ${beside.length} full node(s)`, () => {
+      const d = pool(true)([...beside, mac()], 'pre-enqueue-check')
+      assert.deepEqual([d.action, d.node], ['place', MAC], JSON.stringify(d))
+    })
+
   for (const job of ['pre-enqueue-check', 'worker-gate']) {
     it(`${job} places on a gateDisabled node that fits it`, () => {
       const d = pool(true)([node(FULL, {}, 6), slow()], job)

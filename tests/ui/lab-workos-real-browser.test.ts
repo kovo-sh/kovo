@@ -129,7 +129,7 @@ async function startLab(t: TestContext) {
   const read = services.readSignInServices(repo)
   assert.equal(read.kind, 'read', read.reason)
   const on = read.services
-  services.makeServiceKeys(on)
+  services.makeServiceKeys(repo, on)
   const normalized = await lab(['config', '--format', 'json'])
   assert.equal(normalized.code, 0, normalized.stderr)
   const model = JSON.parse(normalized.stdout)

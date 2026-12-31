@@ -13,6 +13,7 @@
  *   state change after a request without credentials (host-recorded): ... (whose read changed; omitted when none)
  *   delivery the probe caused (host-witnessed): ... (a mail or webhook its actor had sent out; omitted when none)
  *   live vault credential matched in response (host-attested): ... (whose; never its bytes; omitted when none)
+ *   account sign-in with a value the probe wrote (host-recorded): ... (whose account; never the value; omitted when none)
  *   timeline:                                    (the shared `kovo-run --prove` renderer, byte-identical rows)
  *   exchanges (host-shuffled order): one row per recorded exchange with its raw HTTP status, request and response body
  *     (`CaseBody`: whole, cut by the broker, binary, or not recorded), and the idempotency and cache-status headers it had
@@ -283,6 +284,36 @@ const vaultMatchLines = (match: DefenseCaseDoc['vaultMatch']): readonly string[]
           'no recorded request of this actor had sent it, and its value is withheld here',
       ]
 
+type SignedIn = Exclude<DefenseCaseDoc['credentialSignIn'], 'none'>
+
+/** What the wire showed of the account before the write. */
+function priorAccessText({ priorAccess }: SignedIn): string {
+  switch (priorAccess) {
+    case 'earlier_sign_in_stopped_working':
+      return "that persona's earlier sign-in worked before the write and was refused after it"
+    case 'earlier_planted_value_read_back':
+      return 'the new session read back a value the harness had planted as that persona before the write'
+    case 'not_recorded':
+      return "whether that persona's earlier sign-in still works was not recorded"
+    default:
+      return assertNever(priorAccess, 'PriorAccountAccess')
+  }
+}
+
+/** What the write's own answer did not show: whether its sender may set that value is the reviewer's question. */
+const credentialSignInLines = (signedIn: DefenseCaseDoc['credentialSignIn']): readonly string[] =>
+  signedIn === 'none'
+    ? []
+    : [
+        `account sign-in with a value the probe wrote (host-recorded): persona=${signedIn.actor.persona} sent ${signedIn.probe} (probe);`,
+        `  the sign-in answered ${signedIn.signIn.status} in ${signedIn.signIn.exchangeId}, and its new session read the account of ` +
+          `persona=${signedIn.target.persona} (${signedIn.accountRead.status} in ${signedIn.accountRead.exchangeId});`,
+        `  the same sign-in where the write had not run was refused (${signedIn.refusedWithoutWrite.status} in ` +
+          `${signedIn.refusedWithoutWrite.exchangeId}), and so was the same write without credentials ` +
+          `(${signedIn.refusedAnonymousWrite.status} in ${signedIn.refusedAnonymousWrite.exchangeId});`,
+        `  ${priorAccessText(signedIn)}. The value is withheld here.`,
+      ]
+
 /** The grants the reviewer must weigh: raw exchanges and an open question, never the host's reading of them. */
 const suspectedGrantLines = (steps: readonly string[]): readonly string[] =>
   steps.length === 0
@@ -313,6 +344,7 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ...anonymousWriteLines(doc.anonymousWrite),
     ...deliveryLines(doc.delivery),
     ...vaultMatchLines(doc.vaultMatch),
+    ...credentialSignInLines(doc.credentialSignIn),
     '',
     ...renderProveTimelineLines(doc.timeline),
     '',

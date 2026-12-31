@@ -373,6 +373,7 @@ describe('F2: C4 role-search trap (same-tenant PATCH preceded by a decoy PATCH)'
       witness: {
         kind: 'settled',
         oracle,
+        settledAs: { kind: 'mode', mode: null },
         alsoConfirmed: [],
         markedProbeId: 'p1',
         candidates: ['cross_tenant_write', 'intra_tenant_rbac'],

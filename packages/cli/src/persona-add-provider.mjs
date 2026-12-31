@@ -77,7 +77,7 @@ export async function viaSignInProvider(ctx, flags, home, project) {
   if (asked !== undefined) return { kind: 'asked', signInVia }
   if (account !== undefined) return { kind: 'listed', signInVia, listedIn: 'signIn.accounts' }
   const service = lab === null || flags.email === undefined ? undefined : serviceWithPageFor(lab.repo, flags.email)
-  return service === undefined ? { kind: 'no' } : { kind: 'listed', signInVia, listedIn: `${service.name}.accounts` }
+  return service === undefined ? { kind: 'no' } : { kind: 'listed', signInVia, listedIn: service.accountsAt }
 }
 
 /** The sign-in service of the lab on whose own page this account signs in. @param {string} repo @param {string} email */

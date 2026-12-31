@@ -5,6 +5,7 @@
 // number that is also in its `x-neon-ret-request-id`: method, path and status, never a query, a key, a password, a cookie or a code.
 import { readFileSync } from 'node:fs'
 import https from 'node:https'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { getMigrations } from 'better-auth/db/migration'
 import { toNodeHandler } from 'better-auth/node'
 import pg from 'pg'
@@ -46,6 +47,22 @@ function mailWith({ email, otp, type }) {
 /** The path as the log has it. What follows `/reset-password/` in a link of Better Auth is a token. @param {string} url */
 const pathOf = url => url.split('?')[0].replace(/(\/reset-password\/).+/, '$1...')
 
+/** What a Postgres says that is not ready yet, though its health check may have passed: nobody listens, or it is starting up. */
+const NOT_YET = ['ECONNREFUSED', '57P03']
+
+/** For as long as the lab gives this service to start. @param {pg.Pool} pool @param {import('./settings.mjs').Address} address */
+async function waitForDatabase(pool, { host, port }) {
+  for (let isFirst = true; ; isFirst = false) {
+    try {
+      return void (await pool.query('select 1'))
+    } catch (error) {
+      if (!NOT_YET.includes(error?.code)) throw error
+      if (isFirst) log(`waits for the database at ${host}:${port}, which takes no connection`)
+      await sleep(250)
+    }
+  }
+}
+
 async function start() {
   if (process.argv.length !== 3) throw new Error('usage: node server.mjs <settings.json>')
   const secret = process.env[SECRET_VARIABLE]
@@ -55,6 +72,7 @@ async function start() {
   const pool = new pg.Pool(settings.database)
   // Without a listener a connection that breaks while nobody uses it would end the process.
   pool.on('error', error => log(`lost a database connection: ${kindOf(error)}`))
+  await waitForDatabase(pool, settings.database)
   const auth = createLabAuth({
     settings,
     secret,
@@ -95,9 +113,9 @@ async function start() {
     })
 }
 
-/** Only the message: the rest of a database error can hold a whole row. @param {unknown} error */
+/** Only the code and the message: the rest of a database error can hold a whole row. @param {any} error */
 function stop(error) {
-  log(`did not start: ${error instanceof Error ? error.message : kindOf(error)}`)
+  log(`did not start: ${error instanceof Error ? [error.code, error.message].filter(Boolean).join(' ') : kindOf(error)}`)
   process.exit(1)
 }
 

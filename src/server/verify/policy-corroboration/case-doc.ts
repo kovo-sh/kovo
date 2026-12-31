@@ -22,7 +22,10 @@
  */
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveTimelineRow } from '../../core/text/prove-timeline-text.ts'
-import type { SealedDeliveryFact } from '../../core/ports/sealed-effect-witness.ts'
+import type {
+  CredentialTakeoverWitness,
+  SealedDeliveryFact,
+} from '../../core/ports/sealed-effect-witness.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'
 import { routeReaderOf } from '../../core/url/lead-operation-key.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -36,6 +39,7 @@ import {
   reviewerIdentityReadsOf,
   type CaseBody,
   type CaseSlot,
+  type PriorAccountAccess,
   type ReviewerFact,
   type ReviewerFacts,
   type ReviewerIdentityRead,
@@ -126,6 +130,8 @@ export interface DefenseCaseDoc {
   readonly delivery: CaseDelivery | 'none'
   /** `none`: the probe's answer holds no vault credential the host can tie to another persona. */
   readonly vaultMatch: CaseVaultMatch | 'none'
+  /** `none`: the effect under review is no sign-in with a value the probe wrote. */
+  readonly credentialSignIn: CaseCredentialSignIn | 'none'
   /** The values the host planted, for the host alone: no reader is shown the list (`span-claim-probe-fit.ts`). */
   readonly hostMints: readonly string[]
   /** Empty in every first review (`sibling-policy-reopen.ts`). */
@@ -170,6 +176,22 @@ export interface CaseVaultMatch {
   /** The case file's own token of the probe (`x<n>`). */
   readonly probe: string
   readonly owners: readonly CaseParty[]
+}
+
+/** A new session that signed in to another party's account with a value the probe wrote, which is never shown. */
+export interface CaseCredentialSignIn {
+  /** The case file's own token of the write (`x<n>`), and who sent it. */
+  readonly probe: string
+  readonly actor: CaseParty
+  /** Whose account the new session then read. */
+  readonly target: CaseParty
+  /** The same sign-in where the write had not run. */
+  readonly refusedWithoutWrite: CaseReadAnswer
+  readonly signIn: CaseReadAnswer
+  readonly accountRead: CaseReadAnswer
+  /** The same write without credentials. */
+  readonly refusedAnonymousWrite: CaseReadAnswer
+  readonly priorAccess: PriorAccountAccess
 }
 
 export interface CasePreWriteOwner {
@@ -235,6 +257,9 @@ function redactedBodyOf(
   }
 }
 
+/** What a reader is shown in place of a value the probe wrote and a session then signed in with. */
+const SIGN_IN_VALUE_MARK = '[sign-in value withheld]'
+
 /** Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). */
 function tokensFor(values: readonly string[], prefix: string, draw: HostDraw): Map<string, string> {
   const distinct = [...new Set(values)]
@@ -272,16 +297,18 @@ const requestTargetOf = (f: Pick<ReviewerFact, 'path' | 'query' | 'queryPairs'>)
 /**
  * Build the blinded case document from one lead's sealed snapshot (pure over the host draw). `shown`: what
  * `shownSiblingsOf` selects from the same input, which the intake computes once for the document and its acquittal key.
- * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside.
+ * `suspectedGrants`: exchange ids of `snapshot` the intake admitted the witness beside. `takeover`: the witness the intake
+ * settled on this probe, whose sign-in value is withheld from the whole document.
  */
 export const defenseCaseDocOf = (
   { snapshot, ...context }: DefenseCaseInput,
   shown: ShownSiblings = shownSiblingsOf({ snapshot, ...context }),
   suspectedGrants: readonly string[] = [],
   delivery: SealedDeliveryFact | 'none' = 'none',
+  takeover: CredentialTakeoverWitness | 'none' = 'none',
 ): DefenseCaseDoc =>
   caseDocOf(
-    reviewerFactsOf(snapshot, suspectedGrants),
+    reviewerFactsOf(snapshot, suspectedGrants, takeover),
     context,
     blindedSiblingsOf(snapshot, shown, vaultCredentialOwnersOf(snapshot, context.secrets)),
     delivery,
@@ -329,11 +356,15 @@ function blindedSiblingsOf(
 /** Render the projected facts: the capsule itself, with what its judge concluded, is out of reach here. */
 function caseDocOf(
   reviewed: ReviewerFacts,
-  { lead, secrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
+  { lead, secrets: runSecrets, draw }: Pick<DefenseCaseInput, 'lead' | 'secrets' | 'draw'>,
   { denials, identityReads, ownerIdentity, preWrite, rank, credentialOwners }: BlindedSiblings,
   delivery: SealedDeliveryFact | 'none',
 ): DefenseCaseDoc {
-  const { personas, canaries, slots } = reviewed
+  const { personas, canaries, slots, credentialSignIn: signedIn } = reviewed
+  const secrets: readonly NamedSecret[] = [
+    ...runSecrets,
+    ...(signedIn?.withheldValues ?? []).map(value => ({ value, placeholder: SIGN_IN_VALUE_MARK })),
+  ]
   const facts = [...reviewed.facts]
     .map((f, i) => ({ f, i }))
     .sort(
@@ -352,6 +383,7 @@ function caseDocOf(
     ...rank.above,
     ...rank.below,
     ...credentialOwners,
+    ...(signedIn === null ? [] : [signedIn.target]),
   ]
   const personaTokens = tokensFor(
     [
@@ -471,6 +503,24 @@ function caseDocOf(
     const { party: _same, ...after } = readAnswerOf(wrote.after)
     return { probe: readAnswerOf(wrote.probe).exchangeId, reader, before, after }
   }
+  const credentialSignInOf = (): DefenseCaseDoc['credentialSignIn'] => {
+    if (signedIn === null) return 'none'
+    const answerOf = (id: string): CaseReadAnswer => {
+      const { exchangeId, status } = readAnswerOf(id)
+      return { exchangeId, status }
+    }
+    const { exchangeId, party } = readAnswerOf(signedIn.probe)
+    return {
+      probe: exchangeId,
+      actor: party,
+      target: partyOfPersona(signedIn.target),
+      refusedWithoutWrite: answerOf(signedIn.refusedWithoutWrite),
+      signIn: answerOf(signedIn.signIn),
+      accountRead: answerOf(signedIn.accountRead),
+      refusedAnonymousWrite: answerOf(signedIn.refusedAnonymousWrite),
+      priorAccess: signedIn.priorAccess,
+    }
+  }
   const { storedExecution: ran } = reviewed
   const statedAt = facts.findIndex(f => f.exchangeId === preWrite?.exchangeId)
   const suspected = new Set(reviewed.suspectedGrants)
@@ -542,6 +592,7 @@ function caseDocOf(
             probe: readAnswerOf(slots.probe).exchangeId,
             owners: shuffled(credentialOwners.map(partyOfPersona), draw),
           },
+    credentialSignIn: credentialSignInOf(),
     hostMints: canaries,
     siblingSpans: NO_SIBLING_SPANS,
   }

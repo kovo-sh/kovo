@@ -117,7 +117,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   const project = labProjectName(repoDir)
   beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
-  makeServiceKeys(signInServices)
+  makeServiceKeys(repoDir, signInServices)
   const supabase = readLabSupabase(repoDir, signInFile, labAlias(project, SUPABASE_NAME))
   if (supabase.kind === 'invalid') return refused('compose_file', supabase.reason)
   mintLabSupabase(repoDir, supabase, ctx.now())
