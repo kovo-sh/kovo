@@ -98,8 +98,9 @@ function recordsOf(
 }
 
 /**
- * The requests after the sign-in whose answer names the account, in page order, and after them the records of `recordsOf`. `typed`: what Kovo entered into the sign-in
- * form; a request that carries it is a sign-in and never one to send again. `isApp`: whether an origin is the app's own.
+ * The requests after the sign-in whose answer names the account, in page order, and after them the records of `recordsOf`.
+ * `typed`: what Kovo entered into the sign-in form; a request that carries it is a sign-in and never one to send again.
+ * `isApp`: whether an origin is the app's own.
  */
 export function accountAnswers(
   exchanges: readonly CapturedExchange[],

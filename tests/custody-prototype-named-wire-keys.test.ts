@@ -90,6 +90,7 @@ test('an isolated session keeps prototype-named cookies, first record of a name 
     { headerType: 'cookie', value: '', adapterUsed: 'test', bundle },
     [APP],
     APP,
+    { kind: 'none' },
   )
   assert.deepEqual(Object.entries(minted?.cookies ?? {}), [
     ['__proto__', 'deep'],

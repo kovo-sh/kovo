@@ -50,6 +50,7 @@ import type {
   ResolvedPersona,
 } from '../custody/vault.ts'
 import { secureCookieRidesTo } from '../custody/lab-cookie-origin.ts'
+import { frameForGateway } from '../custody/lab-gateway.ts'
 import { loginRequestHeaders } from '../custody/vault-login-headers.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -544,8 +545,14 @@ export async function jsonLoginStrategy(
       Accept: '*/*',
       ...credentialUserAgent(config.headers),
     }
-    if (credential) setHeader(headers, credential.name, credential.value)
-    if (frameCookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(frameCookies)
+    const own = credential ? { [credential.name]: credential.value } : {}
+    const sent = frameForGateway(
+      { headers: own, cookies: frameCookies, storage: null },
+      persona.labGateway ?? { kind: 'none' },
+      probeOrigin,
+    )
+    for (const [name, value] of Object.entries(sent?.headers ?? {})) setHeader(headers, name, value)
+    if (sent?.cookies.length) headers.Cookie = cookieCodec.serializeCookieHeader(sent.cookies)
     const probeInit = { method: 'GET', headers, redirect: 'manual' as const }
     const probeTimeoutMs = Math.min(deps.timeoutMs, 8_000)
     const probeRes = await deps.credentialFetch(

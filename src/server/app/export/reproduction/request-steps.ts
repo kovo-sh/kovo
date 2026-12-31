@@ -190,9 +190,10 @@ function actionOf(sending: Sending, equal: number, clean: Redactor): ShownText {
     isCutInRecord(r) && (equal >= 0 || all.length > 1)
       ? say` The record lacks a value they send, so they may differ there.`
       : say``
+  const inProduction = clean.address(`${r.productionOrigin}${r.pathname}`)
   const there =
     equal < 0 && r.productionOrigin !== null
-      ? say` In production the app's pages send it to ${code(clean.address(`${r.productionOrigin}${r.pathname}`))}; the command asks the lab.`
+      ? say` In production the app's pages send it to ${code(inProduction)}; the command asks the lab.`
       : say``
   return say`${who}, ${what}${times}.${there}${unknown}`
 }

@@ -5,7 +5,7 @@
  * re-reads the ONE session the operator pasted). A store or config fault is a `fault`: the requested isolated session
  * has no credential, and the shared one is never sent in its place.
  */
-import { canonicalPersonaLoginAdapter } from '../../../domain.ts'
+import { canonicalPersonaLoginAdapter, type LabGateway } from '../../../domain.ts'
 import type { IsolatedPersonaSession } from '../../broker-session-isolation.ts'
 import type { BoundaryStore } from '../../core/ports/boundary-storage.ts'
 import { resolveRunPersonas } from '../custody/vault.ts'
@@ -39,6 +39,8 @@ type IsolatedLoginResolution =
       readonly target: IsolatedPersonaTarget
       readonly originAllowlist: readonly string[]
       readonly headerName: string | null
+      /** What the lab's gateway takes of an account. */
+      readonly gateway: LabGateway
     }
   | Exclude<IsolatedMintResult, { readonly kind: 'minted' }>
 
@@ -90,6 +92,7 @@ export function resolveIsolatedLogin(
       target: { storage, projectId, personaId: persona.id },
       originAllowlist: persona.originAllowlist,
       headerName: persona.headerName,
+      gateway: persona.labGateway ?? { kind: 'none' },
     }
   } catch (error) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error)

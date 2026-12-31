@@ -22,7 +22,10 @@ const { startLabFirestore }: any = await import(
 export { PROJECT }
 export const FIRESTORE = 'firestore.googleapis.com'
 
-/** `fetch` of one of Google's addresses, led to where `to` says, without TLS when it names `http:`. The answer comes piece by piece, as a listening page needs it. */
+/**
+ * `fetch` of one of Google's addresses, led to where `to` says, without TLS when it names `http:`. The answer comes piece by piece,
+ * as a listening page needs it.
+ */
 export const fetchTo =
   (to: (host: string) => RequestOptions): FirestorePlace['fetch'] =>
   (url, { method = 'GET', headers, body, signal }) =>

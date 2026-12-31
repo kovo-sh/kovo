@@ -23,6 +23,9 @@ const { registerLabGatewaySchema } = await import('../src/domain.ts')
 const { store } = await import('../src/server/store.ts')
 const { buildPersonaHeader, createProjectPersona, resolveRunPersonas } =
   await import('../src/server/boundary/custody/vault.ts')
+const { PersonaAuthManager } = await import('../src/server/boundary/auth/persona-auth.ts')
+const { CANONICAL_LOGIN, mintedSessionToIsolatedResult } =
+  await import('../src/server/broker-session-isolation.ts')
 const { requireCanonicalOrigin } = await import('../src/server/core/ports/floor-and-load.ts')
 const { loadRequests } =
   await import('../src/server/app/export/reproduction/recorded-requests.ts')
@@ -259,6 +262,62 @@ test('whichever way an account was added, only a token issued for the project le
   // The lab signs in for another project now: the same tokens stay away.
   await one.boot(one.firestore('app-c'))
   assert.deepEqual(sent(one.data), ['among'])
+})
+
+test('an account that a script signs in sends its token there, or none, also in the login of one round', async () => {
+  for (const [audience, goes] of [
+    ['app-a', true],
+    ['app-b', false],
+  ] as const) {
+    const one = lab()
+    await one.boot(one.firestore())
+    const token = jwt({ aud: audience, sub: 'ada' })
+    const { id: personaId } = createProjectPersona(store(), {
+      ...{ requestId: randomUUID(), projectId: one.id(), handle: 'ada', roleLabel: 'Member' },
+      ...{ originAllowlist: [one.app, one.data], authKind: 'login', secret: 'lab-ada-pass-1' },
+      canaryMarkers: [],
+      loginConfig: {
+        ...{ adapter: 'json', email: 'ada@app-a.test', loginUrl: `${one.app}/login` },
+        ...{ verifyOrigin: one.data, verifyPath: '/v1/ada' },
+      },
+    })
+    const sentThere: (string | null)[] = []
+    const manager = new PersonaAuthManager({
+      resolveHost: async () => ['127.0.0.1'],
+      fetchImpl: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input)
+        if (url.origin === one.app) return Response.json({ access_token: token })
+        const sent = new Headers(init?.headers).get('authorization')
+        sentThere.push(sent)
+        return Response.json({}, { status: sent === `Bearer ${token}` ? 200 : 403 })
+      },
+    })
+    const ids = { storage: store(), projectId: one.id(), personaId }
+    const mint = async (origin: string) =>
+      manager
+        .mintIsolatedPersonaSession('ada', undefined, {
+          ...{ ...ids, origin, universe: CANONICAL_LOGIN },
+        })
+        .catch((error: Error) => ({ kind: 'failed', message: error.message }))
+    const there = await mint(one.data)
+    assert.equal(there.kind === 'minted', goes, JSON.stringify(there))
+    assert.ok(sentThere.length > 0, 'the check asked there')
+    assert.equal(sentThere.includes(`Bearer ${token}`), goes)
+    assert.ok(goes || sentThere.every(sent => sent === null))
+    assert.ok(!('message' in there && there.message.includes(token)))
+    manager.stopAll()
+  }
+
+  // Signed in and checked at the app, the login of one round has nothing for the other address.
+  const session = (aud: string) => ({
+    ...{ headerType: 'bearer' as const, value: jwt({ aud }), adapterUsed: 'json' },
+  })
+  const one = lab()
+  const both = [one.app, one.data]
+  const of = (aud: string, at: string) =>
+    mintedSessionToIsolatedResult(session(aud), both, at, one.firestore())
+  assert.equal(of('app-b', one.data), null)
+  assert.ok(of('app-b', one.app) && of('app-a', one.data))
 })
 
 test('a recorded request to the lab names the address of production, and one to the app does not', async () => {

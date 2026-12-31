@@ -1,8 +1,8 @@
 /**
  * A lab's API gateway: a second first-party origin that answers the app's pages beside the app's own (Supabase's Kong, which
- * `packages/cli/src/lab-supabase.mjs` starts, or the app's Firestore, `lab-firestore.mjs`), and the public client headers Kovo made up for it. Every signed-out visitor's
- * bundle carries those, so they say nothing about who is signed in. `kovo lab boot` registers the exact lines it minted;
- * nothing ever infers one from how a value looks.
+ * `packages/cli/src/lab-supabase.mjs` starts, or the app's Firestore, `lab-firestore.mjs`), and the public client headers Kovo
+ * made up for it. Every signed-out visitor's bundle carries those, so they say nothing about who is signed in. `kovo lab boot`
+ * registers the exact lines it minted; nothing ever infers one from how a value looks.
  *
  * A gateway shows no page: it is in scope like the app, and never where a sign-in starts or is checked.
  */

@@ -1,5 +1,7 @@
 import { toCanonicalOrigin } from './core/ports/floor-and-load.ts'
 import { createHash } from 'node:crypto'
+import type { LabGateway } from '../domain.ts'
+import { frameForGateway } from './boundary/custody/lab-gateway.ts'
 import { frameForSessionOrigin } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
@@ -176,15 +178,20 @@ export function isolatedSessionToPersonaHeaders(session: IsolatedPersonaSession 
   return out.size > 0 ? Object.fromEntries(out) : null
 }
 
-/** Project a newly minted `MintedPersonaSession` to `{ headers, cookies? }` for `origin` without persisting. */
+/**
+ * Project a newly minted `MintedPersonaSession` to `{ headers, cookies? }` for `origin` without persisting. Its headers leave as they are, so
+ * the lab's `gateway` has its say here, as in `buildPersonaHeader`.
+ */
 export function mintedSessionToIsolatedResult(
   session: MintedPersonaSession,
   allowlist: readonly string[],
   origin: string,
+  gateway: LabGateway,
   headerName?: string | null,
 ): IsolatedPersonaSession | null {
   const target = toCanonicalOrigin(origin)
-  const frame = target && frameForSessionOrigin(session, allowlist, target, headerName)
+  const own = target && frameForSessionOrigin(session, allowlist, target, headerName)
+  const frame = own && frameForGateway(own, gateway, target)
   if (!frame || Object.keys(frame.headers).length === 0) return null
   const cookies = new Map<string, string>()
   // Most specific path first: the first record of a name is the one a server reads.
