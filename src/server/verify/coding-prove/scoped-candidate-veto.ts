@@ -17,12 +17,14 @@ import {
   principalPremiseOf,
 } from './choreography/multi-oracle-resolution.ts'
 import type { HopSettlementIntent } from './choreography/control-arm-builders.ts'
+import type { MadeUpTwinOutcome } from './choreography/round-choreography-state.ts'
 import { confirmedPairingOf } from './oracle-spec-compile.ts'
 import {
   publicServeBearingOf,
   resolveOracleRoute,
   type ProveOracleRoute,
 } from './prove-oracle-routing.ts'
+import type { RoundExecutionResult } from './prove-round-state.ts'
 import type { SealedRoundFacts, UniversalCandidateReject } from './prove-sealed-round-facts.ts'
 
 /** One wire fact against the policy claims of its own effect plane. */
@@ -47,6 +49,9 @@ export type ScopedCrossCandidateVeto =
       readonly probeExchangeId: string
       readonly canaryHandle: string
     }
+
+/** The `vetoingOracle` of what the host's read with made-up credentials was served: no candidate's verdict need state it. */
+const MADE_UP_TWIN = 'host_made_up_twin'
 
 /** The `vetoingOracle` of a fact the host's database sensor saw: no candidate's verdict states it. */
 const DB_SENSOR = 'host_db_sensor'
@@ -94,6 +99,25 @@ export function scopedVetoesOf(
     }
   }
   return vetoes
+}
+
+/**
+ * `out` with the veto the round's made-up read states: a page any cookie opens is public whoever signed the probe in. The
+ * tenancy verdict says so itself only for a reader with a tenant, and an account the script signed in has none. Read after
+ * the candidates settled, since their preparations send that read.
+ */
+export function withMadeUpTwinVeto(
+  out: RoundExecutionResult,
+  arms: VetoFacts['arms'],
+  twins: ReadonlyMap<string, MadeUpTwinOutcome>,
+): RoundExecutionResult {
+  const { witness } = out
+  if (witness?.kind !== 'unconfirmed' || arms.kind === 'none') return out
+  const probeExchangeId = arms.probe.exchangeId
+  const twin = twins.get(probeExchangeId)
+  if (twin?.kind !== 'settled' || !twin.isPublic) return out
+  const veto = { kind: 'public_access', vetoingOracle: MADE_UP_TWIN, probeExchangeId } as const
+  return { ...out, witness: { ...witness, scopedVetoes: [...witness.scopedVetoes, veto] } }
 }
 
 /** Whether every mode of the route that names an operation names a write. */

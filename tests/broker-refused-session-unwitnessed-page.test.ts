@@ -69,12 +69,14 @@ describe('a refused address the host saw nobody served', () => {
       await assertNoFinding(await rig(t, app, 'none', OPTIONS), run)
       assert.ok(app.wire.some(w => w.line === 'GET /board' && w.status === failsStrangers))
     })
-    it(`TP twin: a members' board answers strangers ${failsStrangers}, and ${nobody.name}`, async t => {
+    // On the wire this is a public board whose made-up read got no answer, so nobody can tell: no verdict either way.
+    it(`unjudged: a members' board answers strangers ${failsStrangers}, and ${nobody.name}`, async t => {
       const living = { ends: 'never', failsStrangers } as const
       const app = boardApp({ ...FIXED, refuse: 404, denies: 404, board: 'members', ...living })
       const rt = await rig(t, app, 'none', OPTIONS)
       const out = await rt.kernel.runProofScript({ oracle: 'universal', script: nobody.script })
-      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      assert.equal(out.reasonCode, 'refuter_unsent', why(out))
+      assert.deepEqual(rt.leakClaims(), [], 'no stored verdict claims a leak')
       assert.ok(app.wire.some(w => w.line === 'GET /board' && w.status === failsStrangers))
     })
   }
