@@ -4,7 +4,9 @@
  *
  * An app that keeps its list of ended sessions only in memory refuses an ended session until its process restarts, then
  * serves it again. A round that cites a {@link TemporalRestartBoundary} claims exactly that, and {@link coldRestartGate}
- * only vetoes: every other gate and the evaluator still judge the round. On one host clock, never by `seq`:
+ * only vetoes: every other gate and the evaluator still judge the round. Its own arms are exempt from nothing: the sealer
+ * leaves them unnamed, so one that writes, redirects or sets a cookie in a quiet window refuses the round as it would
+ * uncited, and a round refused without its boundary is refused with it. On one host clock, never by `seq`:
  *  - G0 served < revoke < G0 refused the replayed read (`401` / `403`) < restart < G0 served that read again;
  *  - another credential that was never revoked is served one same read before and after the restart, so the session store
  *    survived it (a store the restart wiped or re-seeded says nothing of the revocation);

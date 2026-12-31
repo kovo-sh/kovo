@@ -231,6 +231,30 @@ describe('safe twins', () => {
     for (const [label, req] of Object.entries(twins))
       test(`${code}: ${label}`, () => assert.equal(judge(req), code))
 
+  test('a boundary arm that may have changed a session refuses the round, cited or not', () => {
+    const minted = { setCookie: 'sid=reissued; Path=/; HttpOnly' }
+    const cleared = { setCookie: 'sid=; Path=/; Max-Age=0' }
+    const early = move('bob-after', 'anon')
+    const cases: Readonly<Record<string, readonly Step[]>> = {
+      'the refusal mints a cookie': swap('refused', minted),
+      'the refusal sends its own cookie back': swap('refused', { setCookie: 'sid=alice-sid' }),
+      'the refusal clears a cookie': swap('refused', cleared),
+      'a 403 refusal mints a cookie': swap('refused', { status: 403, ...minted }),
+      'the control before the restart mints a cookie': swap('bob-before', minted),
+      'the control before the restart extends its cookie': swap('bob-before', {
+        setCookie: 'sid=bob-sid; Max-Age=60',
+      }),
+      'the control after the restart mints a cookie': swap('bob-after', minted),
+      'it mints one before the anonymous control': swap('bob-after', minted, early),
+      'the refusal is a write': swap('refused', { method: 'PATCH', body: '{}', ...minted }),
+      'the refusal is a redirect': swap('refused', { status: 302 }),
+    }
+    for (const [label, hops] of Object.entries(cases)) {
+      const req = round(hops)
+      assert.notEqual(judge(unrestarted(req)), 'confirmed', `${label}, uncited`)
+      assert.notEqual(judge(req), 'confirmed', label)
+    }
+  })
   test('one unstamped arm is never placed by its seq', () => {
     for (const f of round(steps()).ledger) {
       const req = restamp(round(steps()), f.exchangeId, UNSTAMPED)

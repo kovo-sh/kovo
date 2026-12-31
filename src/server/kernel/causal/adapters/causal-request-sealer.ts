@@ -613,9 +613,10 @@ function settleSealed(
           req.credentialAblation ?? { kind: 'single_atom' },
           c.arm,
         ),
+        // The boundary only vetoes, so its arms go unnamed: each still poisons a quiet window as any ledger exchange does.
         ...(req.restartBoundary === undefined
           ? {}
-          : { restartBoundary: mapRestartBoundary(req.restartBoundary, c.arm) }),
+          : { restartBoundary: mapRestartBoundary(req.restartBoundary, cite.arm) }),
         premises: handoffs,
       }
       // CO-T3: floored only once every role arm is resolved, so no named arm poisons its own window.
