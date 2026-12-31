@@ -463,16 +463,19 @@ test(
         })
       },
     )
-    await t.test('400 queries at once, then a `Pool` of 120, each leave one line, which says why', () => {
-      const { answered, refused, codes, https, socket, reserved } = asked.load
-      assert.equal(answered, 400)
-      assert.ok(refused > 0)
-      assert.deepEqual(codes, ['53300'])
-      for (const lines of [https, socket, reserved]) {
-        assert.equal(lines.length, 1, lines.join('\n'))
-        assert.match(lines[0], /no connection free: .*max_connections=300/)
-      }
-    })
+    await t.test(
+      '400 queries at once, then a `Pool` of 120, each leave one line, which says why',
+      () => {
+        const { answered, refused, codes, https, socket, reserved } = asked.load
+        assert.equal(answered, 400)
+        assert.ok(refused > 0)
+        assert.deepEqual(codes, ['53300'])
+        for (const lines of [https, socket, reserved]) {
+          assert.equal(lines.length, 1, lines.join('\n'))
+          assert.match(lines[0], /no connection free: .*max_connections=300/)
+        }
+      },
+    )
     await t.test('the log has a line for what did not work, and no secret, query or value', () => {
       assert.equal(asked.leaked, 0)
       const known =

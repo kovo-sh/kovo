@@ -398,7 +398,7 @@ test(
       assert.deepEqual(Object.keys(first.notServed), ['404'], JSON.stringify(first.notServed))
     })
 
-    await t.test('every answer has a number, the log has one line for each, and no secret', () => {
+    await t.test('every answer of Neon Auth has a number, the log has one line for each, and no secret', () => {
       const lines = first.log.filter(line => line.startsWith('lab-neon request='))
       assert.equal(new Set(first.requestIds).size, first.requestIds.length)
       const idOf = (/** @type {string} */ line) => /request=(\S+)/.exec(line)?.[1]

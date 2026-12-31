@@ -83,7 +83,7 @@ test('with two versions in one repository the old ones are named, each once', as
   assert.deepEqual(await warned(t, two('1.7.16', '1.7.16-beta.1')), says('1.7.16-beta.1'))
 })
 
-test("with Neon Auth in the lab the warning comes only when the app makes a Better Auth server of its own", async t => {
+test('with Neon Auth in the lab the warning comes only when the app makes a Better Auth server of its own', async t => {
   const lab = auth =>
     JSON.stringify({ neon: { database: 'postgres://app:lab@db:5432/app', ...(auth && { auth }) } })
   const app = {

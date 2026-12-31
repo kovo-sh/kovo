@@ -375,7 +375,8 @@ async function underLoad(direct, server) {
   const linesOf = async ask => {
     const before = server.output().length
     await ask()
-    const count = "select count(*)::int as n from pg_stat_activity where backend_type = 'client backend'"
+    const count =
+      "select count(*)::int as n from pg_stat_activity where backend_type = 'client backend'"
     while ((await direct.query(count)).rows[0].n > 1) await delay(50)
     return server.output().slice(before).trimEnd().split('\n').filter(Boolean)
   }
