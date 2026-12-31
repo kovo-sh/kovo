@@ -397,19 +397,48 @@ function imdsControlWatchCloseMs(x: TierCtx): number {
 }
 
 /**
+ * The planes a stored trigger's control-first exemption must find both probe tokens absent from, or `null` when it does
+ * not apply: a `direct_trigger`, an unsealed carrier writer, or a control not strictly before the stored write on both
+ * the host clock and the sealed host order (an equal stamp or a missing order is no order), or a control not watched for
+ * the full grace past the probe's HTTP(S) callback (a later queue drain could still fetch it). `x.control` is only the
+ * control's trigger hop, so its stored write is read here too: every request but the carrier writer's own (the stored
+ * write alone may carry either token) and every response of an exchange not sent at or after that write.
+ */
+function storedControlFirstPlanes(p: FactEvidenceProjection, x: TierCtx): readonly string[] | null {
+  const id = x.c.carrierWriterExchangeId
+  const writer = id === x.c.probeExchangeId ? null : sealedById(p, id)
+  if (writer === null || !msStrictlyBefore(x.control.done, writer.sent)) return null
+  if (p.view.order(x.control.arm.ref, writer.arm.ref) !== 'before') return null
+  const http = x.c.httpHitAtMs
+  if (http === null || !atOrBefore(http + OOB_CUSTODY_GRACE_DEFAULT_MS, x.c.watchUntilMs))
+    return null
+  const planes: string[] = []
+  for (const f of p.facts) {
+    if (f.exchangeId === id) continue
+    const s = sealedPlanesOf(p, p.arm(f))
+    if (s === null) return null
+    planes.push(s.request)
+    if (!atOrBefore(writer.sent, s.sent)) planes.push(s.response)
+  }
+  return planes
+}
+
+/**
  * Tier B: every sentinel receipt is attested, lies in the probe window, is on a token distinct from both canaries (a
  * 3xx hop alone rides the probe canary), and none falls in the control's listener watch unless
  * `probeExclusiveSentinel` attributes it to the probe alone; a blind `internal_hit` also needs its served secret
  * absent from every other sealed plane and the address-class / writer gate to admit it; an IMDS hit the writer gate.
  */
-function sentinelTier(x: TierCtx): Tier {
+function sentinelTier(p: FactEvidenceProjection, x: TierCtx): Tier {
   const rs = x.b.sentinelReceipts
   if (rs.length === 0) return null
   const live = x.c.probeToken
   const httpHitAt = x.c.httpHitAtMs
   const fullWatch = { openMs: x.control.sent, closeMs: x.c.watchUntilMs }
   const imdsWatch = { openMs: x.control.sent, closeMs: imdsControlWatchCloseMs(x) }
-  const ctrlPlanes = [x.control.request, x.control.response]
+  const storedPlanes = storedControlFirstPlanes(p, x)
+  const controlFirst = storedPlanes !== null
+  const ctrlPlanes = storedPlanes ?? [x.control.request, x.control.response]
   const hops = rs.filter(d => sameToken(d.token, live) && receiptOk(d, ['redirect_served'], x))
   let internal = false
   let imds = false
@@ -426,7 +455,7 @@ function sentinelTier(x: TierCtx): Tier {
     const watch = r.receiptKind === 'imds_hit' ? imdsWatch : fullWatch
     if (
       inClosedWindow(r.receivedAtMs, watch.openMs, watch.closeMs) &&
-      !probeExclusiveSentinel(r, hops, live, watch, ctrlPlanes, httpHitAt, false)
+      !probeExclusiveSentinel(r, hops, live, watch, ctrlPlanes, httpHitAt, controlFirst)
     )
       return fail(isInternal ? 'oob_internal_control_overlap' : 'oob_imds_control_overlap')
     if (!inClosedWindow(r.receivedAtMs, x.openMs, x.endMs + OOB_CUSTODY_GRACE_DEFAULT_MS))
@@ -580,7 +609,7 @@ export function deriveOobBoundaryTier(p: FactEvidenceProjection, c: OobTierClaim
     a.code === 'oob_readback_echo_not_isolated' &&
     rb.kind === 'host_held_secret' &&
     rb.receipt.receiptKind === 'internal_hit'
-  const derived = a !== null && (a.ok || internalEcho) ? a : firstProven(a, sentinelTier(x))
+  const derived = a !== null && (a.ok || internalEcho) ? a : firstProven(a, sentinelTier(p, x))
   if (!derived.ok || !httpTier(derived.tier)) return derived
   // The control was watched at least as long as the HTTP(S) callback took (`latencyCovered` on that hit).
   const http = c.httpHitAtMs

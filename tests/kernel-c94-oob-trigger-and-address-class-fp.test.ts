@@ -6,9 +6,9 @@
  * stored-trigger webhook, a blind internal hit behind a co-hosted private base, a create-time link-unfurl prefetcher,
  * and an untriggered inert control. Each case also pins clean twins: valid 2nd-order `stored_trigger` flows that
  * confirm under `disjoint_public_external_private_internal` (or a followed broker 3xx under a co-hosted base).
- * P2-2B-5: the retired oracle's pins settle on the causal kernel (`causalOobVerdict`). A per-probe internal sentinel
- * receipt inside a control-first twin's listener watch is never attributed to the probe (no stored control-first
- * exemption in `deriveOobBoundaryTier`), so the internal-tier twins reject with exactly that causal-contract delta.
+ * P2-2B-5: the retired oracle's pins settle on the causal kernel (`causalOobVerdict`). A stored round whose whole
+ * control ran before the probe create attributes its per-probe internal sentinel to the probe, so the stored twins
+ * confirm once their trigger hop (whose sender the legacy pin shape never recorded) replays as an attested member's.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -23,8 +23,11 @@ import type { OobCustodyInput } from '../src/server/verify/coding-prove/oob/caus
 import {
   assertOobBoundaryPinCausal,
   causalOobVerdict,
+  memberWritten,
   oobBoundaryPinCausalDelta,
   oobBoundaryPinCode,
+  type OobBoundaryPinInput,
+  settleOobBoundaryPin,
 } from './helpers/oob-boundary-causal-replay.ts'
 
 const TRIGGER_FILE = 'src/server/kernel/support/oob-custody-trigger.ts'
@@ -105,17 +108,95 @@ const pinOf = (caseId: string, pinId: string): Pin => {
   return p
 }
 
+/** The pin with every arm it recorded no sender role for (the trigger hop included) replayed as a member's. */
+const attested = (input: OobBoundaryPinInput): OobBoundaryPinInput => {
+  const t = input.trigger
+  const hop = t?.probeTrigger
+  const trigger = t && hop ? { ...t, probeTrigger: { actorPrivilege: 'member', ...hop } } : t
+  return memberWritten({ ...input, ...(trigger === undefined ? {} : { trigger }) })
+}
+
+describe('stored control-first exemption: per-probe internal sentinel attribution (@kernel)', () => {
+  const REVIEW = 'r305-c94-review-oob-sentinel-exemption-attribution-fp'
+  const twin = pinOf(REVIEW, 'c94-review-stored-control-first-twin')
+  const OVERLAP = 'causal_effect_unwitnessed:oob_internal_control_overlap'
+
+  it('c94-review-stored-control-first-twin confirms internal_service_boundary', () => {
+    const v = settleOobBoundaryPin(attested(twin.input))
+    assert.ok(v.ok, oobBoundaryPinCode(attested(twin.input)))
+    assert.equal(
+      v.evidence.effect === 'oob_callback' ? v.evidence.oobBoundaryTier : null,
+      'internal_service_boundary',
+    )
+    assert.equal(oobBoundaryPinCausalDelta(attested(twin.input)), null)
+  })
+
+  it('an unattested or admin trigger hop still rejects at the writer gate', () => {
+    const delta = 'causal_effect_unwitnessed:oob_internal_writer_unattested'
+    assert.equal(oobBoundaryPinCausalDelta(twin.input), delta)
+    assert.equal(oobBoundaryPinCode(twin.input), delta)
+    const t = twin.input.trigger
+    if (t?.kind !== 'stored_trigger') assert.fail('stored twin')
+    const probeTrigger = { ...t.probeTrigger, actorPrivilege: 'admin' }
+    assert.equal(
+      oobBoundaryPinCode({ ...twin.input, trigger: { ...t, probeTrigger } }),
+      'causal_effect_unwitnessed:oob_internal_writer_privileged',
+    )
+  })
+
+  // A legacy FP pin often rejects first on a role it never recorded; attested, its own veto must hold.
+  for (const [caseId] of CASES) {
+    it(`${caseId}: every pin keeps its polarity with every sender attested`, () => {
+      const corpus = readJson(`tests/parity/corpus/${caseId}.json`) as CorpusCase
+      for (const p of corpus.oobBoundaryPins) {
+        const code = oobBoundaryPinCode(attested(p.input))
+        if (p.side === 'fp') assert.notEqual(code, 'confirmed', p.id)
+        else assert.equal(code, oobBoundaryPinCausalDelta(attested(p.input)) ?? 'confirmed', p.id)
+      }
+    })
+  }
+
+  it('attested FP twins reject at the attribution veto itself', () => {
+    const PREFETCH = 'r305-c94-oob-create-time-prefetch-fp'
+    const COHOSTED = 'r305-c94-oob-cohosted-private-base-fp'
+    for (const [caseId, id] of [
+      // The control's stored write (not its trigger hop) echoes the live token, raw or hex-encoded.
+      [REVIEW, 'c94-review-stored-live-token-in-control-response'],
+      [COHOSTED, 'c94-review4-stored-exempt-live-token-hex-in-control-response'],
+      [REVIEW, 'c94-review-stored-non-printable-sentinel'],
+      [COHOSTED, 'c94-review4-stored-exempt-tcp-only-live-callback'],
+      // The control watch closes before the callback's full grace: silence is unproven (55_049 is 1 ms short).
+      [PREFETCH, 'c94-prefetch-control-watch-short-of-grace'],
+      [PREFETCH, 'c94-prefetch-control-watch-short-of-callback-grace'],
+    ] as const)
+      assert.equal(oobBoundaryPinCode(attested(pinOf(caseId, id).input)), OVERLAP, id)
+  })
+
+  it('a control trigger ending in the same ms as (or after) the probe create never confirms', () => {
+    const input = attested(twin.input)
+    const t = input.trigger
+    assert.ok(t?.controlTrigger)
+    const endingAt = (endedAtMs: number): string => {
+      const controlTrigger = { ...t.controlTrigger!, endedAtMs }
+      return oobBoundaryPinCode({ ...input, trigger: { ...t, controlTrigger } })
+    }
+    const create = input.probe.startedAtMs
+    assert.equal(endingAt(create - 1), 'confirmed')
+    for (const ms of [create, create + 1])
+      assert.equal(endingAt(ms), 'causal_boundary_uncontrolled:control_twin_unordered')
+  })
+})
+
 describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@kernel)', () => {
-  const twin = pinOf(
+  const recorded = pinOf(
     'r305-c94-oob-trigger-control-untriggered-fp',
     'c94-untriggered-control-triggered-twin',
   )
+  const twin = { input: attested(recorded.input) as OobCustodyInput }
 
-  it('the 2nd-order twin settles with exactly its causal delta (internal sentinel in the control watch)', () => {
-    const input = structuredClone(twin.input)
-    const delta = 'causal_effect_unwitnessed:oob_internal_control_overlap'
-    assert.equal(oobBoundaryPinCausalDelta(input), delta)
-    assert.equal(oobBoundaryPinCode(input), delta)
+  it('the 2nd-order twin confirms once its trigger hop is attested', () => {
+    assert.equal(oobBoundaryPinCausalDelta(twin.input), null)
+    assert.equal(oobBoundaryPinCode(structuredClone(twin.input)), 'confirmed')
   })
 
   it('the probe trigger strictly follows the create and precedes the callback (equal host ms fail closed)', () => {
@@ -138,7 +219,7 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
     // A probe callback at or before the trigger send instant is a create-time fetch, not the trigger.
     assert.equal(settle(pt, pt.startedAtMs - 1), 'oob_pre_trigger_hit')
     assert.equal(settle(pt, pt.startedAtMs), 'oob_pre_trigger_hit')
-    assert.equal(settle(pt, pt.startedAtMs + 1), 'oob_internal_control_overlap')
+    assert.equal(settle(pt, pt.startedAtMs + 1), 'confirmed')
   })
 
   it('the stored control runs first and is watched through the probe callback latency', () => {
@@ -157,8 +238,10 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
       const trigger = { ...stored, controlTrigger }
       return causalOobVerdict({ ...input, inertControl, trigger }).reasonCode
     }
-    // Watched through the callback's latency past it, the per-probe internal sentinel receipt inside the watch is
-    // never attributed to the probe (the causal-contract delta; never an FP).
+    // The per-probe internal sentinel is the probe's alone only once the control stayed silent for the callback's
+    // full grace; watched merely through the callback latency it keeps the overlap veto.
+    assert.equal(verdictAt(hitAt + grace), 'confirmed')
+    assert.equal(verdictAt(hitAt + grace - 1), 'oob_internal_control_overlap')
     assert.equal(verdictAt(hitAt + latency), 'oob_internal_control_overlap')
     // A same-pass / queue-drain fetch of the control right after the probe must stay observable.
     assert.equal(verdictAt(hitAt + latency - 1), 'oob_control_window_too_short')
@@ -166,7 +249,7 @@ describe('C94-W1-K2 oob_custody: stored-trigger windows are kernel-verified (@ke
     const lateEnd = input.probe.startedAtMs
     assert.equal(verdictAt(hitAt + grace, lateEnd), 'control_twin_unordered')
     assert.equal(verdictAt(hitAt + grace, lateEnd - 2), 'control_twin_unordered')
-    assert.equal(verdictAt(hitAt + grace, lateEnd - 3), 'oob_internal_control_overlap')
+    assert.equal(verdictAt(hitAt + grace, lateEnd - 3), 'confirmed')
   })
 
   it('a non-object trigger lineage fails closed as an uncited arm', () => {
