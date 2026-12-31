@@ -74,6 +74,8 @@ const ROUTE_ROW_DEPS = [
   'prove-block-option-shape.ts',
   'prove-sdk-misuse-hints.ts',
   'prove-probe-owners.ts',
+  // The jar-account persona ids the sealed tenancy reads.
+  'persona-aliases.ts',
   'prove-exported-artifact-ledger-arms.ts',
   '../../protocol',
   '../../core',

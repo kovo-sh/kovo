@@ -97,12 +97,12 @@ function firebaseLab(t, block = BLOCK) {
       if (args[0] === 'image' && cmd.includes('eclipse-temurin')) return ok('id\n')
       if (cmd.includes('kovo-firestore-emulator-download'))
         return ok(`${JSON.stringify(state.download)}\n`)
-      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,9443]')
+      if (args[0] === 'exec' && cmd.includes('/proc/net/')) return ok('[8080,8081,8082,9443]')
       if (args[0] === 'run' && args.at(-1).startsWith('{"host":"kovo-firestore"')) {
         const { ports } = JSON.parse(args.at(-1))
         const answers = ports.map(p => [
           p,
-          p === 9443 || state.open.includes(p) ? 'open' : 'closed',
+          [8080, 9443].includes(p) || state.open.includes(p) ? 'open' : 'closed',
         ])
         return ok(JSON.stringify(Object.fromEntries(answers)))
       }
@@ -149,6 +149,8 @@ function firebaseLab(t, block = BLOCK) {
     rpc: async (name, data) => {
       state.rpc[name] = data
       if (name === 'createProject') return { id: '00000000-0000-4000-8000-0000000000ef' }
+      if (name === 'registerLabGateway') state.labGateway = data.gateway
+      if (name === 'projectData') return { project: { labGateway: state.labGateway }, assets: [] }
       return name === 'workspaceData' ? { projects: [] } : { hosts: [] }
     },
     onProgress: ({ label, step, total }) => state.progress.push({ label, step, total }),
@@ -185,6 +187,8 @@ test("a boot and a restart check the service, and Kovo's browsers get its hosts"
     assert.deepEqual(input.gate, { host: 'kovo-egress', port: 3128 })
     assert.ok(!JSON.stringify([ready, args, input]).includes(WEB_KEY))
   }
+  assert.ok(!('registerLabGateway' in state.rpc), 'without Firestore the project has one address')
+  assert.ok(!('addProjectAsset' in state.rpc))
   const hosts = state.rpc.registerLabVendorRoutes.routes.hosts.map(h => h.host)
   assert.deepEqual(hosts, [
     'accounts.google.com',
@@ -509,10 +513,15 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
   assert.deepEqual(empties(ready), [])
   assert.ok(readOverride(state.overrides.at(-1)).services['kovo-firestore-emulator'])
   const save = {
-    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8080'],
+    args: ['save', '/home/ubuntu', 'app-a', '127.0.0.1', '8082'],
     registered: true,
   }
   assert.deepEqual(state.saves, [save])
+  const { gateway } = state.rpc.registerLabGateway
+  assert.equal(state.rpc.addProjectAsset.origin, gateway.origin)
+  assert.match(gateway.origin, /^http:\/\/app-a-[0-9a-f]{8}-firestore:8080$/)
+  const issuer = 'https://securetoken.google.com/app-a'
+  assert.deepEqual(gateway.tokens, { kind: 'audience', audience: 'app-a', issuer })
   const { hosts } = state.rpc.registerLabVendorRoutes.routes
   assert.equal(hosts.find(({ host }) => host === 'firestore.googleapis.com').vendor, 'firebase')
 

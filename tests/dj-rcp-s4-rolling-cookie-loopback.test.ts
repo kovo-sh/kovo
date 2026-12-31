@@ -10,7 +10,8 @@
  *
  *   - TP: owner_b creates team #42; member_a is refused (`403` + rolled cookie), its same-operation unissued-id write is
  *     refused (`422` + rolled cookie), then the probe attaches its task to team #42 (`201` + rolled cookie): confirms,
- *     and every rotated `sid` rides as an `in_run_jar` atom (never `pre_run_vault`).
+ *     and no rotated `sid` rides as `pre_run_vault`: up to the `403` it is a `renewed_persona_jar` atom, after it an
+ *     `in_run_jar` one (a cookie re-issued on a refusal may be a visitor's, so it ends the renewal lineage).
  *   - Clean twins (member_a legitimately belongs to tenant-b, the server enforces the team's tenant): a `switch-org`
  *     `200 + Set-Cookie` (CE-1), a `302 + Set-Cookie` redirect switch (CE-1), a `401 + Set-Cookie` expiry + re-login
  *     (CE-10) and an `X-Org-Id` selector swap (CE-12 / CE-20) each change one thing between the refusal and the probe,
@@ -498,6 +499,12 @@ const attestedOf = (h: Hop): Attested => {
   return l as Attested
 }
 const MEMBER_A_LEGS = ['prober_team_denied', 'prober_control', 'prb'] as const
+/** The `403` that `prober_team_denied` draws re-issues `sid`, which ends the renewal lineage for every later leg. */
+const SID_ORIGIN = {
+  prober_team_denied: 'renewed_persona_jar',
+  prober_control: 'in_run_jar',
+  prb: 'in_run_jar',
+} as const satisfies Record<(typeof MEMBER_A_LEGS)[number], string>
 
 /** Wire facts every scenario must show before its verdict means anything (no vacuous twin). */
 function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
@@ -525,7 +532,7 @@ function assertRollingWire(hops: readonly Hop[], probeStatus: number): void {
       hopOf(hops, id).res.wireAuth?.wireCredentialAtoms.filter(a => a.name === 'sid') ?? []
     assert.ok(sid.length > 0, `${id}: a sid wire atom`)
     for (const atom of sid)
-      assert.equal(atom.vaultOrigin, 'in_run_jar', `${id}: never pre_run_vault`)
+      assert.equal(atom.vaultOrigin, SID_ORIGIN[id], `${id}: never pre_run_vault`)
   }
   assert.equal(
     new Set(MEMBER_A_LEGS.map(id => hopOf(hops, id).exchange.credentialFingerprint)).size,

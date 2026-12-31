@@ -248,7 +248,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - EX-20 [ref:external-services] List vendor features in `lab.json`. «`"vendors"`» «Fill `uses` from the app code yourself»
 - EX-21 [ref:external-services] Vendor questions and the command the user runs. «`kovo lab vendor <name> --use fake|test|off`» «it refuses live keys»
 - EX-22 [ref:external-services] Faked vendor hosts route inside the lab. «Routed inside the lab: api.stripe.com -> Kovo fake Stripe»
-- EX-23 [ref:external-services] Every lab service trusts the lab CA. «`/etc/kovo/lab-ca.pem`» «`NODE_EXTRA_CA_CERTS`»
+- EX-23 [ref:external-services] Every lab service trusts the lab CA. «`/etc/kovo/lab-ca.pem`» «`NODE_EXTRA_CA_CERTS`» «repeat its value in the lab file»
 - EX-24 [ref:external-services] Java and Deno trust lines; never turn TLS checks off. «keytool -importcert» «`DENO_CERT: /etc/kovo/lab-ca.pem`» «never a change that turns TLS checks off»
 - EX-25 [ref:external-services] Only HTTPS 443 is routed; `kovo-trust` is reserved. «Only HTTPS on port 443 is routed to a fake» «do not name a service or volume `kovo-trust`»
 - EX-26 [ref:external-services] Never copy a certificate into the repo. «do not copy any certificate into the repo»
@@ -337,7 +337,7 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-11 [ref:firebase] Mail goes to the catcher, and its links open in the lab. «Its links open in the lab» «set it to the lab's address of the app»
 - FB-12 [ref:firebase] What the lab does not have, and the emulators for the databases. «**The Realtime Database, Storage and Functions are not part of it**»
 - FB-13 [ref:firebase] The checks at every boot. «One that is accepted, or one unclear answer, fails the boot.»
-- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`»
+- FB-14 [ref:lab-file] The reserved names. «a service or alias named `kovo-firebase` and a volume named `kovo-firebase-data`» «a service or alias named `kovo-firestore` or `kovo-firestore-emulator`» «or is named `firestore`»
 - FB-15 [ref:firebase] What Kovo's browser sends to the service, who renews the session during a scan, and the hand-off after the sign-in, which may leave again to the same address. «Its pages may sign the account in once, read the account and read the project's settings.» «Kovo keeps the page of each sign-in open» «After the sign-in the page may hand its token over to the app» «only to the same address with the same method» «as `Authorization` (`Bearer ...`) or as a value in the body or the query»
 - FB-16 [ref:firebase] An app whose page needs Firestore or the Realtime Database: no signed-in scan, and what to tell the user. «cannot be signed in to yet.**» «Whether one user can reach the data of another stays untested.»
 - FB-17 [ref:firebase] A request that Kovo held back although the account signed in: what the app may lack, and the seed for it. «`data.check.heldBack` lists each one with its reason» «let the lab's seed make it»
@@ -350,6 +350,9 @@ Line format: `- <id> [<home>] <instruction> «pin» «pin» …`
 - FB-24 [ref:firebase] A crash is told at the next start, and the server comes back by itself. «After each of these the next start warns since when changes are lost: tell the user.» «it starts again within seconds and has its data»
 - FB-25 [ref:firebase] The service account in one variable, and in three. «FIREBASE_SERVICE_ACCOUNT=» «the project id, the email address and the private key in three variables» «$$(key private_key)»
 - FB-26 [ref:firebase] An app that insists on https: what a person sees in their own browser, and which settings help. «**Kovo's own browser is not affected**» «`FORCE_HTTPS` or `COOKIE_SECURE`»
+- FB-27 [ref:firebase] A scan tests Firestore by requests at an address of its own, each account with its own token, and Google's address is never the project's; what the check says when Kovo cannot tell whose token an account holds. «**A scan reads and writes there as each test account**» «other token goes there: not a guest's that the page also holds» «Google's own address is never part of the project.» «"No request of a scan goes to ... as this account"»
+- FB-28 [ref:firebase] Accounts older than that address are added again; what happens with Supabase beside it, and when the block goes. «**An account has only the addresses it was added with.**» «Firestore is not tested by requests» «A boot without `firestore` takes the address out of the project again» «Firestore is not tested by requests until Kovo's server is updated»
+- FB-29 [ref:firebase] The document that a check may name, and when to use it. «Check with it only if the rules let nobody else read it.»
 
 ## Neon (reference)
 

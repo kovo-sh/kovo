@@ -1,6 +1,7 @@
 /**
  * A run tells its agent where the lab keeps its data: `kovo lab boot` sends the places with its vendor routes, the server
- * keeps those of the expected form, and the run facts of every session name them in one line. Rung 1, no Docker, LLM or
+ * keeps those of the expected form, and the run facts of every session name them in one line. So do they with an address that
+ * answers for a service of somebody else's, under which the app's pages know it. Rung 1, no Docker, LLM or
  * network: the real request schema, store, run session, live seam and prompt builder.
  */
 import assert from 'node:assert/strict'
@@ -10,9 +11,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test, type TestContext } from 'node:test'
-import { registerLabVendorRoutesSchema } from '../src/domain.ts'
+import { registerLabGatewaySchema, registerLabVendorRoutesSchema } from '../src/domain.ts'
 import { composeRun } from '../src/server/app/compose/compose-run.ts'
 import { PersonaAuthManager } from '../src/server/boundary/auth/persona-auth.ts'
+import { registerLabGateway } from '../src/server/boundary/custody/lab-gateway.ts'
 import { registerLabVendorRoutes } from '../src/server/boundary/custody/lab-vendor-routes.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
@@ -58,7 +60,13 @@ const boot = (
   )
 
 /** The system prompts of an approved run's sessions, over the run's own live seam; `during`: what happens once it is open. */
-async function promptsOf(storage: Store, runId: string, target: string, during = () => {}) {
+async function promptsOf(
+  storage: Store,
+  runId: string,
+  target: string,
+  during = () => {},
+  others: readonly string[] = [],
+) {
   storage.updateRun(runId, { status: 'running', phase: 'threat_model' })
   const graph = composeRun(
     {
@@ -87,7 +95,7 @@ async function promptsOf(storage: Store, runId: string, target: string, during =
           buildWorkerSystemPrompt(
             {
               ...facts,
-              allowedOrigins: [target],
+              allowedOrigins: [target, ...others],
               personas: [],
               repo: null,
               kernel: { listOracles: () => ORACLE_SPEC_REGISTRY.map(s => s.canonicalName) },
@@ -263,4 +271,31 @@ test('a store file of an older Kovo opens with no data stores and takes the next
   } finally {
     reopened.close()
   }
+})
+
+test("an address that holds the app's data behind its rules is one line, and one the pages call as it is none", async t => {
+  const data = 'http://app-a-0123abcd-data:8080'
+  /** The prompts of a run of a fresh project, whose lab has a gateway that says `more`; undefined: it has none. */
+  const prompts = async (others: readonly string[], more?: object) => {
+    const { storage } = tempStore(t)
+    const { runId, projectId } = await setupApprovedRun(storage, { seeds: [LAB, data] })
+    const gateway = { kind: 'gateway', origin: data, publicHeaders: [], ...more }
+    const sent = { requestId: randomUUID(), projectId, gateway }
+    if (more) registerLabGateway(storage, registerLabGatewaySchema.parse(sent))
+    return promptsOf(storage, runId, LAB, () => {}, others)
+  }
+  const without = await prompts([data])
+  assert.deepEqual(await prompts([data], {}), without, 'nothing to say')
+
+  const dataPath = '/v1/projects/app-a/databases/(default)/documents'
+  const more = { calledAs: { kind: 'other', origin: 'https://data.example.test', dataPath } }
+  const line =
+    `App data behind its rules: ${data} holds the app's own data, below ${dataPath}, and the app's pages call it as ` +
+    "https://data.example.test (same paths, out of scope). The service itself is Kovo's, so only what the app's rules " +
+    'allow counts; a query with a filter may need an index in production, so prove with one document or a plain list.'
+  for (const [at, prompt] of (await prompts([data], more)).entries()) {
+    assert.ok(prompt.indexOf(`\n${line}\n`) > prompt.indexOf('\nRun facts:\n'), prompt)
+    assert.equal(prompt.replace(`${line}\n`, ''), without[at], 'the rest is the prompt without it')
+  }
+  for (const prompt of await prompts([], more)) assert.ok(!prompt.includes('data.example.test'))
 })

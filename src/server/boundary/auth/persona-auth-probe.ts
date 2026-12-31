@@ -67,6 +67,7 @@ import { personaSignInFailureError } from './session-liveness-refusal.ts'
 import type { HeldBackRequest, SignInObservation } from './sign-in-seen.ts'
 import { witnessPagesOn } from './signed-in-page-gets.ts'
 import { accountReadOf } from './account-answers.ts'
+import { notAtGateway } from './gateway-account-note.ts'
 import type { AccountAnswer } from './account-answers.ts'
 import type { AccountRead } from './account-read.ts'
 import type { AppSays } from './app-fact.ts'
@@ -131,6 +132,8 @@ interface PersonaAuthTestResult {
   lastGoodAt: string | null
   /** What the app did not answer in time, in words, when that ended the check; else null. */
   unanswered: string | null
+  /** Why no request of a scan reaches the lab's gateway as this account, in one sentence; null when one does, or there is none. */
+  notAtGateway: string | null
 }
 
 /** What a check sends: the persona's stored credential, or a sign-in's session (`hint` says how Kovo got it). */
@@ -157,7 +160,7 @@ type FreshSignIn =
 const NOTHING_CHECKED = {
   ...{ session: null, signedOut: null, madeUp: null, appSays: null, stillGoodAt: null },
   lastGoodAt: null,
-  ...{ heldBack: [], accountRead: null, refusal: null, unanswered: null },
+  ...{ heldBack: [], accountRead: null, refusal: null, unanswered: null, notAtGateway: null },
 } as const
 
 /**
@@ -527,6 +530,13 @@ async function checkSession(
   }
   const { loginUrl: ownPage, loginApiUrl } = loginTargetsOf(persona.loginConfig)
   const loginUrl = recordedLoginUrl(storage, project.id, ownPage, origin)
+  const nothingAtGateway = notAtGateway(persona)
+  if (nothingAtGateway !== null && origin === persona.labGateway?.origin)
+    return {
+      ...{ ok: false, outcome: 'refused', origin, path: initialPath, method, status: null },
+      ...{ durationMs: 0, signIn: null, retryAfterSec: null, ...NOTHING_CHECKED },
+      ...{ authHint: nothingAtGateway, notAtGateway: nothingAtGateway },
+    }
   checksUnderWay.startsPage(persona.id)
   const asAccount = { persona: persona.handle, onRawResponse }
   const firstAuthRes = await sendCheck(scope, request, 'as the account', asAccount)
@@ -713,6 +723,7 @@ async function checkSession(
   if (loginAdapterHint) {
     hints.push(loginAdapterHint)
   }
+  if (nothingAtGateway !== null) hints.push(nothingAtGateway)
 
   const outcome: PersonaAuthTestOutcome = ok
     ? 'ok'
@@ -743,6 +754,6 @@ async function checkSession(
     ...{ appSays: says, accountRead: null },
     refusal,
     ...{ stillGoodAt: null, lastGoodAt: null },
-    unanswered: check.unanswered,
+    ...{ unanswered: check.unanswered, notAtGateway: nothingAtGateway },
   }
 }

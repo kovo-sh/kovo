@@ -13,6 +13,7 @@ import type { MintedPersonaSession, ResolvedPersona } from '../custody/vault.ts'
 import type { PersonaLoginConfig } from '../../../domain.ts'
 import { credentialShape } from './credential-provenance.ts'
 import { bearerOf, earliestJwtExpMs } from './auth-credential-codec.ts'
+import { namedBySignIn } from '../custody/lab-gateway.ts'
 import { isCustodyCookieName } from '../custody/vault-bundle.ts'
 import { buildImportedBundle, cookieRecordsInScope } from './persona-auth-cookies.ts'
 import { refreshIntervalSecOf, resolveRefreshCadence } from './persona-refresh-flight.ts'
@@ -101,6 +102,8 @@ export async function importedLoginStrategy(
         adapterUsed: 'imported',
         ...(expiresAt !== null ? { expiresAt } : {}),
         scrubTokens: [credential.token],
+        // Whoever added the account gave it this token.
+        signedInAs: namedBySignIn(persona.labGateway ?? { kind: 'none' }, [credential.token]),
       }
     } else {
       const imported = buildImportedBundle({

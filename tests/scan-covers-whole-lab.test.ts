@@ -97,6 +97,7 @@ async function world(t: TestContext) {
     const [app, gateway] = [at('web', 3000), at('supabase', 8000)]
     const registered = await registerLabProject(rpc, null, app, folder, {
       ...{ kind: 'gateway', origin: gateway, publicHeaders: [] },
+      ...{ tokens: { kind: 'as_sent' }, calledAs: { kind: 'itself' } },
     })
     assert.equal(registered.kind, 'registered', JSON.stringify(registered))
     const { projectId } = registered as { projectId: string }

@@ -138,6 +138,7 @@ const SIGN_IN: PersonaSignIn = {
   emailCode: { kind: 'vendor_test_code', code: CODE },
   vendorRoutes: { kind: 'none' },
   publicHeaders: [],
+  gateway: { kind: 'none' },
 }
 
 let lab: { origin: string; close: () => Promise<void> } | null = null

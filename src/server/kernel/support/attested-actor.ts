@@ -32,7 +32,7 @@ export function actingPrincipalOf(personaId: unknown): ActingPrincipal | null {
 }
 
 /**
- * A broker `persona` binding names the sender; without one a named persona label does (as `canonicalActorOf`).
+ * A broker `persona` or `renewed_persona` binding names the sender; without one a named persona label does (as `canonicalActorOf`).
  * `anonymous` needs an explicit unauthenticated label, broker custody that saw no credential on the wire and withheld
  * none, and `credentialFree` recorded headers. A jar cookie, a caller-minted credential, missing custody or a blank
  * label is `unattested`.
@@ -43,7 +43,7 @@ export function attestedActorStateOf(
   credentialFree: boolean,
 ): AttestedActorState {
   const binding = custody?.hostPersonaBinding
-  if (binding?.kind === 'persona') return personaOf(binding.personaHandle)
+  if (binding !== undefined && binding.kind !== 'unbound') return personaOf(binding.personaHandle)
   const labelled = actingPrincipalOf(actorPersona)
   if (labelled === null) return UNATTESTED
   if (labelled.kind === 'persona') return labelled

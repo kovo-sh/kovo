@@ -321,7 +321,7 @@ const pathSession = (): MintedPersonaSession => {
 for (const plane of ['shared', 'isolated'] as const) {
   test(`A8-08: the ${plane} vault sends the longest path reaching the request, each name once`, async t => {
     const h = harness(t, plane === 'shared' ? pathSession() : cookieSession('sid=x'), async at => {
-      const session = mintedSessionToIsolatedResult(pathSession(), [at], at)
+      const session = mintedSessionToIsolatedResult(pathSession(), [at], at, { kind: 'none' })
       assert.ok(session)
       return mintedLogin(session)
     })
@@ -358,7 +358,7 @@ test('A8-08: codec: first pair of a repeated name wins; an unscoped pair always 
       ['a', '1'],
     ],
   )
-  const scoped = [{ name: 'sid', value: 'NEW', path: '/app' }]
+  const scoped = [{ name: 'sid', value: 'NEW', path: '/app', domain: null }]
   const at = (path: string) => [
     ...selectVaultHopCookies('sid=NEW; flat=1', scoped, new URL(path, origin)).cookies.keys(),
   ]

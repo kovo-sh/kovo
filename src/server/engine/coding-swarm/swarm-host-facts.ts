@@ -3,6 +3,7 @@
  * bridge: the exact secret values the shared planes must scrub, the memory the swarm may still take,
  * the served specs Phase-0 already read and where the lab keeps its data.
  */
+import type { LabGateway } from '../../../domain.ts'
 import { buildPersonaSecretNeedles } from '../../boundary/custody/vault.ts'
 import type { HostMemoryHeadroom } from '../../core/budgets/run-safety-budgets-workload.ts'
 import type { LabCopyPort, LabCopyState } from '../../core/ports/lab-copy-state.ts'
@@ -39,6 +40,8 @@ export interface SwarmHostFacts {
   readonly phase0SpecDocuments: readonly Phase0ServedDocument[]
   /** Where the lab keeps its data (`db (postgres:16)`), as its last boot before the run said; `[]`: not known. */
   readonly labDataStores: readonly string[]
+  /** The lab's gateway, one more address of the app, as its last boot before the run said. */
+  readonly labGateway: LabGateway
   /** Sentences about the services Kovo runs in the lab, as its last boot before the run said; `[]`: none. */
   readonly labNotes: readonly string[]
   /** The project's own addresses that nobody approved for this run (`uncoveredOriginsOf`): a refusal there says so; none: not known. */
@@ -61,6 +64,7 @@ type HostFactsSeam = Pick<
     | 'personas'
     | 'phase0SpecDocuments'
     | 'labDataStores'
+    | 'labGateway'
     | 'labNotes'
     | 'uncoveredOrigins'
     | 'factLog'
@@ -108,6 +112,7 @@ export function seamHostFactsOf(seam: HostFactsSeam, target: string): SwarmHostF
     labCopy: () => seam.v9LabCopy.state(),
     phase0SpecDocuments: seam.swarmRuntime?.phase0SpecDocuments ?? [],
     labDataStores: seam.swarmRuntime?.labDataStores ?? [],
+    labGateway: seam.swarmRuntime?.labGateway ?? { kind: 'none' },
     labNotes: seam.swarmRuntime?.labNotes ?? [],
     uncoveredOrigins: seam.swarmRuntime?.uncoveredOrigins ?? [],
     exploreCustody: seamExploreCustodyOf(seam.v9ForkUniverse, target),

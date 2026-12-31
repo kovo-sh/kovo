@@ -209,15 +209,24 @@ export function liveSubmitLeaseOwner(
 const atomKey = (a: Pick<WireCredentialAtom, 'carrier' | 'name' | 'valueHmac'>): string =>
   JSON.stringify([a.carrier, a.name, a.valueHmac])
 
+/** The persona binding; a renewed session is named by what its cookies descend from, never by the cookies themselves. */
+function bindingKey(
+  b: NonNullable<SealedWireAuthCustody>['hostPersonaBinding'],
+): readonly unknown[] {
+  if (b.kind === 'unbound') return [b.kind]
+  if (b.kind === 'persona') return [b.kind, b.personaHandle, [...b.atomHmacs].sort()]
+  const scopes = [...b.cookieScopes].sort()
+  return [b.kind, b.personaHandle, [...b.rootHmacs].sort(), b.jarId, scopes]
+}
+
 /** Everything of a sealed custody but its cookie pairs: non-cookie atoms, persona binding, withheld liveness atom. */
 function nonCookieKey(c: NonNullable<SealedWireAuthCustody>): string {
-  const b = c.hostPersonaBinding
   return JSON.stringify([
     c.wireCredentialAtoms
       .filter(a => a.carrier !== 'cookie')
       .map(atomKey)
       .sort(),
-    b.kind === 'persona' ? [b.kind, b.personaHandle, [...b.atomHmacs].sort()] : [b.kind],
+    bindingKey(c.hostPersonaBinding),
     c.livenessAblatedAtomHmac,
   ])
 }

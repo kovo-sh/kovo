@@ -189,6 +189,7 @@ describe('a page that posts for its settings before it shows two providers, in C
 const APP = 'http://app-a-web:3000'
 const ONLY_GOOGLE: PersonaSignIn = {
   ...{ idpOrigins: [GOOGLE], assetOrigins: [], listedOrigins: [], publicHeaders: [] },
+  gateway: { kind: 'none' },
   ...{ emailCode: { kind: 'none' }, vendorRoutes: { kind: 'none' } },
 }
 /** What a scripted button does: go to a provider, sign a guest in, or open another page that also renews a cookie. */
