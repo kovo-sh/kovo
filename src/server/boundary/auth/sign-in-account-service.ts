@@ -15,13 +15,15 @@
  * token signs in only because that side call does not take the place of the token. The token never waits for such a call.
  *
  * Both are the app's page's own (`SignInRequest.sentBy`). Whoever sends the ID token has it already, so nothing is searched for beside
- * it: an app may post the library's whole user object, with the refresh token in it. Without the ID token neither what Kovo typed nor
- * any token of the service may stand in the request, and the refresh token alone is no hand-off.
+ * it: an app may post the library's whole user object, with the refresh token in it. Without the ID token what Kovo typed may stand
+ * nowhere in the request, and a token of the service nowhere but in its cookies: the browser adds those to every request to the app, reads
+ * too, so they are not what the page chose for this one. Neither a token in a cookie nor the refresh token alone is a hand-off.
  *
  * Nothing else of the page's writes, and a token goes nowhere but to the app and back to the service. Beside that, the lab's
  * Firestore: a page may read there at any time, and change data from the first token on until the sign-in is over.
  */
 import { assertNever } from '../../../shared/run-status.ts'
+import { toLosslessHeaderList } from '../../core/http/header-planes.ts'
 import type { FirebaseTokens } from '../egress/lab-firebase-service.ts'
 import { changeNotNow, userOf } from '../egress/lab-firestore-changes.ts'
 import { askedAtFirestore, asksFirestore } from '../egress/lab-firestore-service.ts'
@@ -190,7 +192,10 @@ export class AccountServiceTokens {
     if (request.sentBy !== 'app_page') return NOT_BY_ITS_PAGE
     if (what === 'token') return null
     const them = 'the password or a one-time code that Kovo had typed, or a token of the account'
-    const found = secretsIn(request, [...this.#typed, ...this.given()])
+    const headers = toLosslessHeaderList(request.headers.filter(([name]) => name !== 'cookie'))
+    const beside = secretsIn({ ...request, headers }, [...this.#typed, ...this.given()])
+    // The browser adds the app's cookies to every request there: a token in them is no news to the app, and what Kovo typed is.
+    const found = beside === 'clean' ? secretsIn(request, this.#typed) : beside
     switch (found) {
       case 'clean':
         return null

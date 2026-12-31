@@ -224,7 +224,9 @@ or in the path. An account whose user id is its email address cannot be told of 
 error, only exactly the same one may leave again, with the same headers and body. A page may do both, hand its token over and tell who
 signed in, in either order.
 
-The request without the ID token does not leave with the password, a one-time code or any token of the account in it. Beside the ID token
+The request without the ID token does not leave with the password or a one-time code anywhere in it, or with a token of the account in its
+address, its body or a header. **A token in a cookie of the app does not hold it back**, because the browser adds the cookies to every request
+to the app. But a token in a cookie alone hands nothing over: the request still has to say who signed in. Beside the ID token
 Kovo looks for none of these, so the page may post the library's whole user object. Both requests have to come from a page of the app itself.
 A form that posts the ID token may stand on a page with `Referrer-Policy: no-referrer`, as Helmet sets it, when that is the page of the
 sign-in itself and not one in a frame. When the app gives no answer, that request is not sent again. Every other write to the app is refused.

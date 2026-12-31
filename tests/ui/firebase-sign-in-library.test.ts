@@ -128,6 +128,10 @@ const HAND_OVER = {
   header: SENDS(`{ headers: { authorization: 'Bearer ' + fresh } }`),
   cookie: `document.cookie = '__session=' + fresh + '; path=/'`,
 } as const
+/** Keeps the token where the app's server reads it, and then calls a server action of Next.js with who signed in. */
+const TELLS_WHO = `document.cookie = '__session=' + await user.getIdToken() + '; path=/'
+      await fetch('/login', { method: 'POST', body: JSON.stringify([user.uid, user.email, 'Ada L.']),
+        headers: { 'content-type': 'text/plain;charset=UTF-8', 'next-action': '40c0ffee' } })`
 /** The page reads the profile of its user from Firestore before it goes on. */
 const PROFILE: Readonly<Record<Version, string>> = {
   [NEW]: `const { getFirestore, doc, getDoc } = await import('/lib/firestore.js')
@@ -280,6 +284,26 @@ test(
       await kovo.visit('ada', '/home')
       assert.equal(app.writes.length, 1)
       assert.ok(homes.length > 1 && homes.every(held => held === cookie), String(homes))
+    })
+    await t.test('an app that keeps the token in a cookie and tells who signed in', async t => {
+      for (const version of [NEW, OLD] as const) {
+        const lab = await startFirebaseLab(t)
+        const cookies: unknown[] = []
+        const app = await startApp(t, {
+          ...appWith(library, version, { '/login': login(TELLS_WHO) }),
+          'POST /login': ({ headers }) => (cookies.push(headers.cookie), {}),
+        })
+        const kovo = kovoProject(t, lab, app)
+        for (let i = 1; i <= 5; i++) {
+          lab.arrived.length = 0
+          const { heldBack } = await kovo.signIn(`ada-${i}`, ADA)
+          assert.deepEqual(heldBack, [])
+          const told = `POST /login ${JSON.stringify([ADA.localId, ADA.email, 'Ada L.'])}`
+          assert.deepEqual(app.writes, Array(i).fill(told), 'once for each sign-in')
+          const { idToken } = JSON.parse(lab.arrived[0]?.answer ?? '{}')
+          assert.equal(cookies.at(-1), `__session=${idToken}`)
+        }
+      }
     })
     // Each has a lab, an app and browsers of its own.
     await Promise.all(

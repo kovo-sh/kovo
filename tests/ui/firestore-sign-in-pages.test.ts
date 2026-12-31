@@ -279,6 +279,58 @@ test('an app whose server is told who signed in, without a token, signs in five 
   }
 })
 
+/** Writes `token` where the browser adds it to every request to the app, as apps do that read it on their server. */
+const KEEPS = `const keeps = token => { document.cookie = '__session=' + token + '; path=/' }`
+
+test('an app that keeps its token in a cookie and tells its server who signed in signs in five times of five', async t => {
+  const lab = await startFirebaseLab(t)
+  const cookies: string[] = []
+  const app = await startApp(t, {
+    'GET /login': () => ({
+      body: LOGIN(`${TELLS}\n${KEEPS}
+        keeps(idToken)
+        if ((await (await tells(user)).text()) !== '1:{"ok":true}') return`),
+    }),
+    // The same call once more, after a renewal and with the new token in the cookie.
+    'GET /renews': () => ({
+      body: LOGIN(`${TELLS}\n${KEEPS}
+        const { refreshToken } = await signedIn.clone().json()
+        keeps(idToken)
+        await tells(user)
+        await fetch('/tick')
+        const renewed = await fetch('https://securetoken.googleapis.com/v1/token?key=${WEB_KEY}', { method: 'POST',
+          body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: refreshToken }) })
+        keeps((await renewed.json()).id_token)
+        await tells(user)`).replace('await signedIn.json()', 'await signedIn.clone().json()'),
+    }),
+    'GET /tick': () => (lab.rig.pass(1), {}),
+    'POST /login': ({ headers }) => {
+      cookies.push(String(headers.cookie))
+      return { headers: { 'content-type': 'text/x-component' }, body: '1:{"ok":true}' }
+    },
+  })
+  const kovo = kovoProject(t, lab, app)
+  const given = () =>
+    lab.arrived.flatMap(({ answer }) => {
+      const { idToken, id_token } = JSON.parse(answer)
+      return idToken ?? id_token ?? []
+    })
+  for (let i = 1; i <= 5; i++) {
+    const { heldBack } = await kovo.signIn(`ada-${i}`, ADA)
+    assert.deepEqual(heldBack, [])
+    assert.deepEqual(app.writes, Array(i).fill(TOLD), 'once for each sign-in')
+    assert.equal(cookies.at(-1), `__session=${given().at(-1)}`)
+  }
+  app.writes.length = cookies.length = lab.arrived.length = 0
+  const { heldBack } = await kovo.signIn('renews', ADA, '/renews')
+  assert.deepEqual([heldBack, app.writes], [[], [TOLD, TOLD]])
+  assert.equal(new Set(given()).size, 2, 'the renewal gave another token')
+  assert.deepEqual(
+    cookies,
+    given().map(token => `__session=${token}`),
+  )
+})
+
 test('of all that names the account, one call to the app arrives, and nothing before the password or after the sign-in', async t => {
   const lab = await startFirebaseLab(t, 'firestore')
   const other = await startApp(t, {})
