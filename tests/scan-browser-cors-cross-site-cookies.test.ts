@@ -15,6 +15,7 @@ import {
   withoutMarkers,
 } from '../src/server/boundary/browser/browser-credentials-mode.ts'
 import { CookiesUnknown } from '../src/server/boundary/browser/cors-fulfill-parity.ts'
+import { custodyHeaderMap } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -235,27 +236,34 @@ describe('a session cookie the app renews in its answer to a window from another
   async function visitedBy(
     t: TestContext,
     reach: 'navigation' | 'post_navigation' | undefined,
-    login: { readonly sameSite: 'Strict' | 'Lax'; readonly token: boolean },
+    login: {
+      readonly sameSite: 'Strict' | 'Lax'
+      readonly token: boolean
+      /** Where the cookie belongs, and the headers that name the persona's tenant on every request. */
+      readonly path?: string
+      readonly routingHeaders?: Readonly<Record<string, string>>
+    },
     after: readonly string[] = ['/items'],
   ) {
+    const { sameSite, path = '/', routingHeaders = {} } = login
     const arrivals: string[] = []
     const { origin } = await listenDisposable(t, (req, res) => {
       const { cookie = '', authorization = '' } = req.headers
       arrivals.push([authorization, cookie].filter(part => part !== '').join(' + '))
       const value = { '/callback': 'renewed2', '/again': 'renewed3' }[req.url ?? '']
-      const line = `sid=${value}; Path=/; HttpOnly; SameSite=${login.sameSite}`
+      const line = `sid=${value}; Path=${path}; HttpOnly; SameSite=${sameSite}`
       res.writeHead(200, value === undefined ? {} : { 'set-cookie': [line] }).end('ok')
     })
-    const { sameSite } = login
     const sid = { name: 'sid', value: 'first1', sameSite, issuedSameSite: sameSite }
     const viewer = {
       ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
       ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
       ...{ authKind: 'login', headerName: null, secret: '' },
+      routingHeaders: custodyHeaderMap(routingHeaders),
       session: {
         ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: 'sid=first1' },
         bundle: {
-          cookies: [{ ...sid, domain: '127.0.0.1', path: '/' }],
+          cookies: [{ ...sid, domain: '127.0.0.1', path }],
           headers: login.token ? { Authorization: TOKEN } : {},
         },
       },
@@ -290,7 +298,8 @@ describe('a session cookie the app renews in its answer to a window from another
     if (identity?.kind !== 'attested') return 'nobody'
     const sid = identity.atoms.find(atom => atom.name === 'sid')
     const { principal } = identity
-    const isNamed = principal.kind === 'persona' && principal.vaultAtomHmacs.includes(sid!.valueHmac)
+    const isNamed =
+      principal.kind === 'persona' && principal.vaultAtomHmacs.includes(sid!.valueHmac)
     return isNamed || sid?.source.kind === 'persona_vault' ? 'viewer' : 'nobody'
   }
 
@@ -329,6 +338,17 @@ describe('a session cookie the app renews in its answer to a window from another
           )
         })
     }
+
+  for (const token of [true, false])
+    test(`${token ? "is the viewer's" : "is nobody's"} when only ${token ? 'a token' : 'the name of the tenant'} rode, outside the cookie's path`, async t => {
+      const login = { token, path: '/app', routingHeaders: { 'x-tenant': 'org-a' } }
+      const { arrivals, ...visit } = await visitedBy(t, undefined, { ...login, sameSite: 'Lax' }, [
+        '/app/items',
+      ])
+      const auth = token ? [TOKEN] : []
+      assert.deepEqual(arrivals, [auth.join(), [...auth, 'sid=renewed2'].join(' + ')])
+      assert.equal(holderOf({ arrivals, ...visit }), token ? 'viewer' : 'nobody')
+    })
 })
 
 describe('a form another site posts to a window', () => {
