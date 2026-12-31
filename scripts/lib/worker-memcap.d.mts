@@ -3,6 +3,9 @@ import type { SpawnSyncReturns } from 'node:child_process'
 type Env = Readonly<Record<string, string | undefined>>
 export declare const WORKERS_SLICE: string
 export declare const HIGH_RAM_HOST_BYTES: number
+export declare const DEFAULT_WORKER_MEM_MAX: string
+export declare const HIGH_RAM_WORKER_MEM_MAX: string
+export declare const UNIT_PREFIX: string
 export declare const MEM_TIERS: readonly string[]
 export declare const OOM_EXIT_CODE: 137
 /** The resolved per-worker cap. */
