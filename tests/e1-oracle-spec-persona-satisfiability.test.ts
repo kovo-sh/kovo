@@ -6,7 +6,7 @@
  * to the registry exactly, so a new or re-paired mode fails until it is placed.
  *
  * `+anon` is checked against the accepted round itself: a mode advertising an anonymous control must accept a round that
- * holds an anonymous exchange (`auth_state_machine` advertised one its kernel can never read).
+ * holds an anonymous exchange (`auth_state_machine` once advertised one its worked example never sends).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -470,7 +470,9 @@ describe('auth_state_machine advertises no anonymous actor', () => {
   const modes = ADVERTISED.filter(
     o => o.oracle === 'auth_state_machine' && o.mode.requiredRoles.includes('control'),
   )
-  it('its kernel refuses the flawed app when the same four steps are sent signed out', async () => {
+  // No account is needed to approve the order in the flawed app, so the signed-out caller crosses the approval boundary
+  // itself; the guarded twin denies the same four steps.
+  it('its kernel still judges the four steps sent signed out: the flawed app confirms, the guarded one never', async () => {
     assert.equal(modes.length, 2)
     for (const o of modes) {
       assert.equal(o.mode.requiresAnonControl, false, o.key)
@@ -483,10 +485,12 @@ describe('auth_state_machine advertises no anonymous actor', () => {
         },
         script: example => example.replaceAll('a.fetch(', 'kovo.users.anon.fetch('),
       }
-      const { out, senders } = await run(o, signedOut, true)
-      assert.ok(senders.length > 0 && senders.every(s => s === null))
-      assert.equal(out.confirmed, false)
-      assert.equal(out.reasonCode, 'actor_not_attacker', JSON.stringify(out))
+      for (const vuln of [true, false]) {
+        const { out, senders } = await run(o, signedOut, vuln)
+        assert.ok(senders.length > 0 && senders.every(s => s === null))
+        assert.equal(out.confirmed, vuln, JSON.stringify(out))
+        if (!vuln) assert.equal(out.reasonCode, APPROVAL.rejects, JSON.stringify(out))
+      }
     }
   })
 })
