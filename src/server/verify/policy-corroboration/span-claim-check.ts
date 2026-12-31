@@ -131,7 +131,7 @@ export interface SpanClaimProbe {
   readonly delivery: DefenseCaseDoc['delivery']
   /** The sign-in with a value the probe wrote, as the case file states it; the shown JSON names it only when there is one. */
   readonly credentialSignIn: DefenseCaseDoc['credentialSignIn']
-  /** Where the bearer token the probe rode was minted, exactly as the case file states it. */
+  /** Where the bearer token the probe rode was minted, as the case file states it; the shown JSON names it only when there is one. */
   readonly mintedCredential: DefenseCaseDoc['mintedCredential']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
   readonly hostMints: DefenseCaseDoc['hostMints']
@@ -371,7 +371,7 @@ export const PROBE_GUIDE = `\
   recorded request sent) or cause_only_mint (it carried a value no other recorded request sent, to an address only the
   probe's own party supplied). What it disclosed counts as exposed by the probe, though the probe's response body does not
   show it: a claim that states these facts is not contradicted by a bare response. The rest of its content is not shown, so
-  it is unknown, not absent. mintedCredential (none when the host attested none) says where the bearer token the probe
+  it is unknown, not absent. mintedCredential (only when the host attests one) says where the bearer token the probe
   carried was minted: mintExchangeId is the timeline step that minted it (not_shown when the case has no row of it),
   mintActor the party that sent that step, and tokenClaims the payload the token itself states, unverified, or opaque. The
   probe's own party is that token's account, so it and mintActor are two names, and a claim that states these facts is not

@@ -209,7 +209,10 @@ describe('a write on a minted token, sealed by the production prove host', () =>
     assert.equal(evidenceOfTie('probe_token_mint'), 'window_only')
     const { pollution, told } = weighed(s)
     assert.equal(pollution, null)
-    assert.deepEqual(told.map(g => g.exchangeIds), [[mint.exchangeId]])
+    assert.deepEqual(
+      told.map(g => g.exchangeIds),
+      [[mint.exchangeId]],
+    )
     // Without a reviewer to weigh it, the same mint pollutes as ever.
     assert.equal(statePollutionOf(s, NO_RUN_AUTHORITY)?.code, SEALED_GRANT_BEFORE_PROBE)
 
@@ -241,7 +244,10 @@ describe('a write on a minted token, sealed by the production prove host', () =>
         review: { kind: 'sealed_effect', probe },
         violationCase: 'The token states scope items:read, and the handler never checks it.',
         steelmanDefense: 'none',
-        ...{ platformGlobalAuthority: 'none', executedBranchData: 'tenant_private_or_state_change' },
+        ...{
+          platformGlobalAuthority: 'none',
+          executedBranchData: 'tenant_private_or_state_change',
+        },
         ...{ executedBranchPolicy: 'restricted_or_bypassed', effectDataClass: 'metadata' },
         restrictionBasis: 'same_entity_same_operation_restricted',
         ...{ requirementBasis: 'executable_production_code', citedSpans: [] },

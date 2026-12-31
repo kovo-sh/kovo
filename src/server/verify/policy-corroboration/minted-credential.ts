@@ -21,8 +21,7 @@ export function probeMintOf({
   if (probe?.wireAuthCustody?.kind !== 'projected') return null
   const sent = new Set(probe.wireAuthCustody.custody.wireCredentialAtoms.map(a => a.valueHmac))
   const minted = runGrantCustody?.mintedBearers?.find(
-    ({ persona, provenance }) =>
-      persona === probe.actorPersona && sent.has(provenance.tokenHmac),
+    ({ persona, provenance }) => persona === probe.actorPersona && sent.has(provenance.tokenHmac),
   )
   return minted?.provenance ?? null
 }

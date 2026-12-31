@@ -375,7 +375,13 @@ function caseDocOf(
   { denials, identityReads, ownerIdentity, preWrite, rank, credentialOwners }: BlindedSiblings,
   delivery: SealedDeliveryFact | 'none',
 ): DefenseCaseDoc {
-  const { personas, canaries, slots, credentialSignIn: signedIn, mintedCredential: minted } = reviewed
+  const {
+    personas,
+    canaries,
+    slots,
+    credentialSignIn: signedIn,
+    mintedCredential: minted,
+  } = reviewed
   const secrets: readonly NamedSecret[] = [
     ...runSecrets,
     ...(signedIn?.withheldValues ?? []).map(value => ({ value, placeholder: SIGN_IN_VALUE_MARK })),
@@ -543,7 +549,8 @@ function caseDocOf(
     return {
       probe: readAnswerOf(minted.probe).exchangeId,
       mintExchangeId: at < 0 ? 'not_shown' : `x${at + 1}`,
-      mintActor: minted.mintActor === null ? partyFor(null, null) : partyOfPersona(minted.mintActor),
+      mintActor:
+        minted.mintActor === null ? partyFor(null, null) : partyOfPersona(minted.mintActor),
       tokenClaims: minted.tokenClaims === null ? 'opaque' : redact(minted.tokenClaims, secrets),
     }
   }
