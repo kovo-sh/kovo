@@ -289,7 +289,12 @@ export function createReadonlyBackfill(paths: BackfillPaths, env: NodeJS.Process
     const log = openSync(logPath, 'a', 0o600)
     let started: ChildProcess
     try {
-      started = spawn(node, args, { cwd: repoDir, env, detached: true, stdio: ['ignore', log, log] })
+      started = spawn(node, args, {
+        cwd: repoDir,
+        env,
+        detached: true,
+        stdio: ['ignore', log, log],
+      })
     } finally {
       closeSync(log)
     }

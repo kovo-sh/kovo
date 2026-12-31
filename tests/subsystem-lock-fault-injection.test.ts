@@ -108,7 +108,8 @@ function backfillWorld(t: TestContext, kind: Spawned) {
   const script = (name: string, text: string) => writeFileSync(join(repoDir, 'scripts', name), text)
   script('next-council-gate.mjs', `console.log(${JSON.stringify(JSON.stringify(VERDICTS[kind]))})`)
   // Hangs until its parent goes, so a failing case leaves no process behind.
-  const hang = 'const p = process.ppid; setInterval(() => process.ppid === p || process.exit(), 100)'
+  const hang =
+    'const p = process.ppid; setInterval(() => process.ppid === p || process.exit(), 100)'
   script('kovo-dispatch.mjs', hang)
   const env = { ...suiteStateEnv(dir), PATH: process.env.PATH, HOME: dir }
   const git = (...args: string[]) =>
@@ -175,29 +176,33 @@ for (const kind of Object.keys(VERDICTS) as Spawned[]) {
   })
 
   for (const fault of ['recordPath', 'pidFile'] as const)
-    test(`backfill ${kind}: a failed ${fault} write after the spawn never frees the claim`, {
-      timeout,
-    }, async t => {
-      const w = backfillWorld(t, kind)
-      const backfill = w.open()
-      const undo = failRenameTo(t, w[fault])
-      try {
-        await assert.rejects(w.check(backfill), { code: 'EIO' })
-      } finally {
-        undo()
-      }
-      assert.ok(existsSync(w.pidFile), 'the claim is still held')
-      const next = await w.check(backfill)
-      assert.ok('pid' in next)
-      try {
-        assert.equal(next.outcome, 'active', 'no second run beside the live one')
-        assert.notEqual(next.pid, process.pid)
-        assert.ok(alive(next.pid))
-        // A failed record still hands the claim over; a failed hand-over leaves it with this process.
-        const holder = fault === 'recordPath' ? next.pid : process.pid
-        assert.equal(readPidLockHolder(w.pidFile), holder)
-      } finally {
-        await stop(next.pid)
-      }
-    })
+    test(
+      `backfill ${kind}: a failed ${fault} write after the spawn never frees the claim`,
+      {
+        timeout,
+      },
+      async t => {
+        const w = backfillWorld(t, kind)
+        const backfill = w.open()
+        const undo = failRenameTo(t, w[fault])
+        try {
+          await assert.rejects(w.check(backfill), { code: 'EIO' })
+        } finally {
+          undo()
+        }
+        assert.ok(existsSync(w.pidFile), 'the claim is still held')
+        const next = await w.check(backfill)
+        assert.ok('pid' in next)
+        try {
+          assert.equal(next.outcome, 'active', 'no second run beside the live one')
+          assert.notEqual(next.pid, process.pid)
+          assert.ok(alive(next.pid))
+          // A failed record still hands the claim over; a failed hand-over leaves it with this process.
+          const holder = fault === 'recordPath' ? next.pid : process.pid
+          assert.equal(readPidLockHolder(w.pidFile), holder)
+        } finally {
+          await stop(next.pid)
+        }
+      },
+    )
 }
