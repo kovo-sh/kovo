@@ -12,7 +12,8 @@
  *     dispatcher names it on every manifest (`writeP0DagManifest`, ref = its `fix-p0-<id>` stream): refusing that
  *     worker would leave the P0 without an owner while its file stays hot. It never covers a kernel file
  *     (post-merge-p0-kernel.mts `isKernelFile`, KERNEL-REVIEW-FIRST a): patching the same rule again and again is what
- *     that block is for, so such a P0 needs a redesign report, not another automatic patch. While `main-red.lock` is
+ *     that block is for, so such a P0 needs a redesign report, not another automatic patch (its supervisor stops
+ *     retrying and tells the owner room, post-merge-p0-repeat-patch.mts). While `main-red.lock` is
  *     on disk the red-main exemption applies to it instead, kernel files included.
  * A malformed exemption (missing report, a ref-bearing emergency without a ref) is rejected even when no leased file is hot.
  *
@@ -48,6 +49,9 @@ export const REPEAT_PATCH_FLAG_KEYS = {
   [EMERGENCY_FLAG]: 'emergency',
   [EMERGENCY_REF_FLAG]: 'emergencyRef',
 } as const
+
+/** The deliberate refusal of an automatic P0 fix (post-merge-p0-repeat-patch.mts reads it back from the dispatch log). */
+export const POST_MERGE_P0_KERNEL_REFUSAL = `${EMERGENCY_FLAG} post-merge-p0 never covers a kernel file`
 
 export const REPEAT_PATCH_FIX_HINT =
   'Stop point-patching the named file(s): write an audit / council report and redesign the subsystem with ' +
@@ -401,7 +405,7 @@ export function assertRepeatPatchTripwire(
     if (exemption.kind === 'none') blocked.push(`job ${stream}: ${formatRepeatPatchHits(hits)}`)
     else if (exemption.kind === 'post-merge-p0' && kernelHits(hits).length > 0)
       blocked.push(
-        `job ${stream}: ${EMERGENCY_FLAG} post-merge-p0 never covers a kernel file: ${formatRepeatPatchHits(kernelHits(hits))}`,
+        `job ${stream}: ${POST_MERGE_P0_KERNEL_REFUSAL}: ${formatRepeatPatchHits(kernelHits(hits))}`,
       )
     else
       o.notice(

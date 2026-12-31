@@ -15,11 +15,8 @@ import {
   isPreflightOnlyError,
   validateDispatchInvocation,
 } from './kovo-dispatch-preflight.mts'
-import type {
-  DispatchPreflightPorts,
-  DispatchPreflightResult,
-  PreflightError,
-} from './kovo-dispatch-preflight.mts'
+import type { DispatchPreflightPorts, DispatchPreflightResult } from './kovo-dispatch-preflight.mts'
+import { formatPreflightErrors } from './dispatch-preflight-line.mts'
 
 export const VALIDATE_FLAG = '--validate'
 
@@ -39,16 +36,6 @@ export interface DispatchValidateHost {
   readonly stderr: Writable
   /** kovo-dispatch USAGE_EXIT_CODE (the exit of every pre-spawn rejection). */
   readonly usageExitCode: number
-}
-
-export function formatPreflightErrors(errors: readonly PreflightError[]): string {
-  return errors
-    .map(
-      e =>
-        `[kovo-dispatch] PREFLIGHT_FAIL code=${e.code} field=${e.field} ${e.message}\n` +
-        `  fixHint: ${e.fixHint}\n`,
-    )
-    .join('')
 }
 
 /** Run the preflight on `argv` (minus `--validate`): exit now under `--validate`, else continue with the stripped argv. */
