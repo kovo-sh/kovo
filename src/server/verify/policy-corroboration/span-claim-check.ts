@@ -126,6 +126,8 @@ export interface SpanClaimProbe {
   readonly anonymousWrite: DefenseCaseDoc['anonymousWrite']
   /** The mail or webhook the probe alone caused, as the case file states it: what its own answer did not show. */
   readonly delivery: DefenseCaseDoc['delivery']
+  /** The sign-in with a value the probe wrote, as the case file states it; the shown JSON names it only when there is one. */
+  readonly credentialSignIn: DefenseCaseDoc['credentialSignIn']
   /** Which values the host planted. The check is shown the bytes around them, never this list. */
   readonly hostMints: DefenseCaseDoc['hostMints']
 }
@@ -219,6 +221,7 @@ export function spanClaimProbeOf(doc: DefenseCaseDoc): SpanClaimProbe | null {
     storedExecution: doc.storedExecution,
     anonymousWrite: doc.anonymousWrite,
     delivery: doc.delivery,
+    credentialSignIn: doc.credentialSignIn,
     hostMints: doc.hostMints,
   }
 }

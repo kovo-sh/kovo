@@ -19,6 +19,13 @@ import {
   type KisFact,
   type KisPersona,
 } from '../replay/kernel-input-snapshot.ts'
+import type {
+  CredentialTakeoverWitness,
+  TakeoverIncumbency,
+} from '../../core/ports/sealed-effect-witness.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { mintWireSpellings, wireCarriesMint } from '../coding-prove/prove-handle-subst.ts'
+import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 import {
@@ -127,6 +134,25 @@ export interface ReviewerSlots {
   readonly nameOf: ReadonlyMap<string, CaseSlot>
 }
 
+/** What the wire showed of the account before the write, in words that call nobody an attacker or a victim. */
+export type PriorAccountAccess =
+  | 'earlier_sign_in_stopped_working'
+  | 'earlier_planted_value_read_back'
+  | 'not_recorded'
+
+/** The exchanges of a sign-in with a value the probe wrote, by exchange id, and the persona whose account it opened. */
+export interface CredentialSignInRefs {
+  readonly probe: string
+  readonly target: ReviewerPersona
+  readonly refusedWithoutWrite: string
+  readonly signIn: string
+  readonly accountRead: string
+  readonly refusedAnonymousWrite: string
+  readonly priorAccess: PriorAccountAccess
+  /** Every wire spelling of the host mints both the write and the sign-in sent: the renderer withholds each one. */
+  readonly withheldValues: readonly string[]
+}
+
 /** Everything of a sealed capsule the case-file renderer may read. */
 export type ReviewerFacts = {
   /** The claim's exchanges, without the run-wide siblings nothing ties to the probe. */
@@ -146,6 +172,8 @@ export type ReviewerFacts = {
   readonly storedExecution: StoredExecutionRefs | null
   /** What a request without credentials changed for a signed-in reader (`null`: nothing sealed): its exchanges alone. */
   readonly anonymousWrite: AnonymousWriteRefs | null
+  /** `null`: no sign-in with a value the probe wrote is under review. */
+  readonly credentialSignIn: CredentialSignInRefs | null
 } & WithholdsPriorJudgment
 
 /** Single-exchange claim slots and their neutral names (typed over `KisClaims`, never a text match). */
@@ -264,25 +292,89 @@ export function reviewerIdentityReadsOf(
   }))
 }
 
+function priorAccessOf(kind: TakeoverIncumbency): PriorAccountAccess {
+  switch (kind) {
+    case 'incumbent_revoked':
+      return 'earlier_sign_in_stopped_working'
+    case 'victim_canary_readback':
+      return 'earlier_planted_value_read_back'
+    case 'none':
+      return 'not_recorded'
+    default:
+      return assertNever(kind, 'TakeoverIncumbency')
+  }
+}
+
+/** Whether the request spells `mint` in its path, query or body. */
+const sendsMint = (f: KisFact, mint: string): boolean =>
+  [f.path, ...kisQueryPairsOf(f).flat(), recordedTextOf(f.requestBody, undefined) ?? ''].some(
+    text => wireCarriesMint(text, mint),
+  )
+
+/** A witnessed sign-in under neutral names. The secret is a host mint, which redaction would otherwise keep verbatim. */
+function credentialSignInOf(
+  { facts, personas, claims }: KernelInputSnapshotV1,
+  witness: CredentialTakeoverWitness,
+  canaries: readonly string[],
+): CredentialSignInRefs {
+  if (witness.probeExchangeId !== claims.probe)
+    throw new Error('A witnessed sign-in names another probe than its capsule.')
+  const sent = [witness.probeExchangeId, witness.postLoginExchangeId].map(id => {
+    const fact = facts.find(f => f.exchangeId === id)
+    if (fact === undefined)
+      throw new Error('A witnessed sign-in names an exchange its capsule lacks.')
+    return fact
+  })
+  const target = personas.find(p => p.handle === witness.targetPersona)
+  return {
+    probe: witness.probeExchangeId,
+    target: { handle: witness.targetPersona, tenantRef: target?.tenantRef ?? null },
+    refusedWithoutWrite: witness.preLoginDeniedExchangeId,
+    signIn: witness.postLoginExchangeId,
+    accountRead: witness.enrolledMeExchangeId,
+    refusedAnonymousWrite: witness.unauthWriteDeniedExchangeId,
+    priorAccess: priorAccessOf(witness.incumbencyKind),
+    withheldValues: [
+      ...new Set(
+        canaries.filter(c => sent.every(f => sendsMint(f, c))).flatMap(c => mintWireSpellings(c)),
+      ),
+    ],
+  }
+}
+
 /**
  * Project a sealed capsule onto what a reviewer may be shown (every field is named: nothing is spread). A suspected grant is
- * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution.
+ * always shown, whatever else ties it to the probe, and so is each exchange of a witnessed stored execution or sign-in.
  */
 export function reviewerFactsOf(
   snapshot: KernelInputSnapshotV1,
   suspectedGrants: readonly string[] = [],
+  takeover: CredentialTakeoverWitness | 'none' = 'none',
 ): ReviewerFacts {
   const { claims } = snapshot
   const { touching, unrelated } = priorRunExchangesOf(snapshot)
   const storedExecution = crossPrincipalStoredExecutionOf(snapshot)
-  const shown = new Set([...suspectedGrants, ...Object.values(storedExecution ?? {})])
+  const shielded = capsuleShieldedCanariesOf(snapshot)
+  const signedIn = takeover === 'none' ? null : credentialSignInOf(snapshot, takeover, shielded)
+  const withheld = new Set(signedIn?.withheldValues)
+  const shown = new Set([
+    ...suspectedGrants,
+    ...Object.values(storedExecution ?? {}),
+    ...(signedIn === null
+      ? []
+      : [
+          signedIn.refusedWithoutWrite,
+          signedIn.signIn,
+          signedIn.accountRead,
+          signedIn.refusedAnonymousWrite,
+        ]),
+  ])
   const left = new Set(unrelated.filter(f => !shown.has(f.exchangeId)))
   const nameOf = slotNamesOf(claims)
-  const canaries = capsuleShieldedCanariesOf(snapshot)
   return {
     facts: snapshot.facts.filter(f => !left.has(f)).map(factProjectionOf(snapshot)),
     personas: snapshot.personas.map(({ handle, tenantRef }) => ({ handle, tenantRef })),
-    canaries,
+    canaries: shielded.filter(c => !withheld.has(c)),
     slots: { probe: claims.probe, anchor: claims.anchor ?? null, nameOf },
     oracle: kisOracleIdentityOf(snapshot),
     opId: snapshot.opId,
@@ -294,5 +386,6 @@ export function reviewerFactsOf(
     suspectedGrants,
     storedExecution,
     anonymousWrite: anonymousWriteRefsOf(snapshot),
+    credentialSignIn: signedIn,
   }
 }

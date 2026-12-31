@@ -24,9 +24,12 @@ import type { SpanClaimProbe } from './span-claim-check.ts'
 /** The bytes `text` takes inside a JSON request body: the transport counts the escaped form. */
 export const requestBytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text))
 
-/** The probe's JSON as a reader is shown it: the list of host mints is the host's own. */
-const probeJsonOf = ({ hostMints: _own, ...shown }: SpanClaimProbe): string =>
-  JSON.stringify(shown, null, 2)
+/** The probe as a reader is shown it: the list of host mints is the host's own, and a sign-in is named only when recorded. */
+function shownProbeOf({ hostMints: _own, credentialSignIn, ...shown }: SpanClaimProbe) {
+  return credentialSignIn === 'none' ? shown : { ...shown, credentialSignIn }
+}
+
+const probeJsonOf = (probe: SpanClaimProbe): string => JSON.stringify(shownProbeOf(probe), null, 2)
 
 /** How much of each body one request shows: the first request's, or what a check whose output ran out is re-asked with. */
 export type ProbeProjection = 'standard' | 'compact'
@@ -190,10 +193,9 @@ function cutProbeJsonOf(
 ): string {
   const claimChars = scope === 'every_body' ? chars : inline
   const identityChars = scope === 'prior' ? inline : chars
-  const { hostMints: _own, ...shown } = probe
   return JSON.stringify(
     {
-      ...cutSides(shown, claimChars, citedIn),
+      ...cutSides(shownProbeOf(probe), claimChars, citedIn),
       timeline: probe.timeline.map(t =>
         'same_as_top_level_probe' in t
           ? t
