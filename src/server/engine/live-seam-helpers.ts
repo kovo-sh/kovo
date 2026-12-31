@@ -7,6 +7,7 @@
  */
 import type { CanonicalOrigin } from '../core/ports/floor-and-load.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
+import { projectLabGateway } from '../boundary/custody/lab-gateway.ts'
 import { projectLabVendorRoutes } from '../boundary/custody/lab-vendor-routes.ts'
 import { authorizeStateChange, type StateChangeApprovalContext } from '../boundary/transport/approval-judge.ts'
 import type { BrokerAuditMeta, Grant } from '../boundary/transport/broker.ts'
@@ -26,6 +27,7 @@ import type { LiveRunGraph } from './live-adapters.ts'
 import { isLocalLabAllowed } from '../core/config/index.ts'
 import { assertNever } from '../../shared/run-status.ts'
 import type { Phase } from '../../domain/run.ts'
+import type { LabGateway } from '../../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../../domain/lab-vendor-routes.ts'
 import type { ChainStepStatus } from '../../step-status.ts'
 import { phase0TransportDeadReason, type Phase0TransportDeadReason } from '../discovery/providers/phase0/edge-wall.ts'
@@ -169,6 +171,7 @@ export function buildV9Grant(
     // The lab's faked vendor pages (`lab-vendor-route.ts`): browser-navigable through the lab gate, never a target. Read
     // live, so routes a mid-run `kovo lab boot` re-registers (a new gate address or CA) apply to the next visit.
     get labVendorRoutes(): LabVendorRoutes { return projectLabVendorRoutes(host.storage, project.id) },
+    get labGateway(): LabGateway { return projectLabGateway(host.storage, project.id) },
     ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
     storage: host.storage, canaryBroker: host.canaryBroker, scopeRevision: run.scopeRevision,
     scopePolicy: host.storage.scopePolicy(run), approvalPolicy: run.approvalPolicy,

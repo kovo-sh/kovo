@@ -54,8 +54,10 @@ import type { ResolvedModelProfile } from './runtime/llm/model-settings.ts'
 
 import type { PersonaAuthManager, PersonaSessionClone } from './boundary/auth/persona-auth.ts'
 import { personaSecrets, resolveRunPersonas } from './boundary/custody/vault.ts'
+import { projectLabGateway } from './boundary/custody/lab-gateway.ts'
 import { projectLabVendorRoutes } from './boundary/custody/lab-vendor-routes.ts'
 import { isPrivacySwitchOn } from '../domain/env-switch.ts'
+import type { LabGateway } from '../domain/lab-gateway.ts'
 import type { LabVendorRoutes } from '../domain/lab-vendor-routes.ts'
 import { redact, type NamedSecret } from './redact.ts'
 import {
@@ -544,6 +546,9 @@ export class Execution {
       // a lab app's redirect to its faked vendor host exactly as the session does (`lab-vendor-route.ts`).
       get labVendorRoutes(): LabVendorRoutes {
         return projectLabVendorRoutes(storage, project.id)
+      },
+      get labGateway(): LabGateway {
+        return projectLabGateway(storage, project.id)
       },
       ...(project.sandboxWriteAllowlist?.length ? { sandboxWriteAllowlist: project.sandboxWriteAllowlist } : {}),
       // Second-order canary scanning needs both the store and the minting broker; without these

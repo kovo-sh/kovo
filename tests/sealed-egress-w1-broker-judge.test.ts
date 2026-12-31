@@ -28,6 +28,9 @@ import {
   upstreamLoginSessionKey,
 } from '../src/server/broker-session-isolation.ts'
 import type { EgressForwardJudge } from '../src/server/core/ports/egress-judge.ts'
+import { tier3ApprovalRequired } from '../src/server/boundary/transport/request-admission.ts'
+import { scanChangeTurns } from '../src/server/boundary/browser/lab-data-turns.ts'
+import { HOP_LEASE_ONLY } from '../src/server/boundary/browser/wire-tap.ts'
 import { toBrokerRequest } from '../src/server/engine/live-egress.ts'
 import { Execution } from '../src/server/execution.ts'
 import type { ExecReconPlanner } from '../src/server/orchestration/planner/exec-recon-planner.ts'
@@ -37,6 +40,7 @@ import { listenDisposable } from './helpers/disposable.ts'
 import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { acceptWsUpgrade, onWsText, wsFrame } from './helpers/quirk-kit/quirks-wire.ts'
+import { UNGUARDED_REQUESTS } from './helpers/unguarded-requests.ts'
 import { withEnv } from './helpers/with-env.ts'
 import { makeStore, setupApprovedRun } from './v4-tier-helpers.ts'
 
@@ -335,6 +339,47 @@ describe('live egress judge', () => {
     const escape = `/bounce?to=${encodeURIComponent(`${run.alias}${BOB_PATH}`)}`
     await assert.rejects(run.http('r1', 'PATCH', escape, fork), shielded)
     assert.deepEqual(run.live.seen, [])
+  })
+
+  test("G1: a page's change at the lab's Firestore is judged by the documents it changes, though its address names none", async t => {
+    const withData = (grant: Grant): Grant => ({
+      ...grant,
+      labGateway: {
+        ...{ kind: 'gateway', origin: run.live.origin, publicHeaders: [] },
+        tokens: { kind: 'as_sent' },
+        calledAs: { kind: 'other', origin: 'https://firestore.googleapis.com', dataPath: '/api' },
+      },
+    })
+    const run = await openRun(t, forkableAtS0)
+    await run.attest()
+    let left = 0
+    const begin = async (grant: Grant, ...documents: string[][]) => {
+      const turns = scanChangeTurns({
+        ...{ broker: run.broker, grant: withData(grant), persona: 'admin', runId: RUN },
+        ...{ assignmentId: undefined, requestGuard: UNGUARDED_REQUESTS, secrets: [] },
+        ...{ quiesceOf: HOP_LEASE_ONLY, onLeaving: () => void left++ },
+      })
+      const turn = await turns.begin({ writes: [], documents, told: '' }, signal())
+      if (turn.kind === 'begun') turn.over()
+      return turn.kind === 'begun' ? turn.kind : turn.why
+    }
+    const [note, bob] = [
+      ['notes', '1'],
+      ['users', BOB],
+    ]
+    assert.equal(await begin(run.grant, note, bob), 'shared_account')
+    const unapproved: Grant = {
+      ...run.grant,
+      isStateChangeApproved: (...asked) => tier3ApprovalRequired(...asked),
+    }
+    assert.equal(await begin(unapproved, note), 'not_allowed')
+    assert.equal(await begin({ ...run.grant, canRead: () => false }, note), 'not_allowed')
+    assert.equal(left, 0)
+    // Another document, and the account of nobody else.
+    assert.equal(await begin(run.grant, note), 'begun')
+    assert.equal(await begin(run.grant, ['users', POOL]), 'begun')
+    assert.equal(left, 2)
+    assert.deepEqual(run.live.seen, [], 'the broker itself sends none of them')
   })
 
   test('G2: a refusal and a revert exemption stay in their own (run, round)', async t => {

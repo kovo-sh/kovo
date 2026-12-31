@@ -11,10 +11,15 @@
  * and the binding is collected with the run's grant (no run-id registry, no disposer). Passive asset hydration opens
  * nothing: it is never a host fact. A hop with no bound opener (no run fact log) opens nothing either, as an unlogged
  * egress hop does; its fact then reads `unstamped` on a concurrent run (fail closed), never a fabricated mark.
+ *
+ * A change that a page makes at the lab's Firestore leaves without the broker and ends without a fact (`lab-data-turns.ts`): its span is
+ * admitted when its turn begins, and settled when its answer is here, so the ledger keeps it as one that may have changed something.
  */
 import type { EgressUniverse } from '../../core/ids/exchange-universe.ts'
 import type { ScopePolicy } from '../../core/scope/policy.ts'
+import { assertNever } from '../../../shared/run-status.ts'
 import type { BrokerExchangeResult, Grant } from '../transport/broker.ts'
+import type { BrowserHopQuiesce } from './wire-tap.ts'
 
 /** One hop's span as the wire tap drives it (the run host's opener also closes it on the recorded fact). */
 export interface BrowserDispatchSpan {
@@ -85,4 +90,19 @@ export function takeVisitDispatch(exchange: BrokerExchangeResult): VisitDispatch
   const dispatch = dispatchOfExchange.get(exchange) ?? null
   dispatchOfExchange.delete(exchange)
   return dispatch
+}
+
+/** Broker request fields of an admission: a round lease rides its worker (the barrier refuses any other) and token. */
+export function brokerLeaseOf(quiesce: BrowserHopQuiesce): {
+  readonly assignmentId?: string
+  readonly leaseToken?: string
+} {
+  switch (quiesce.kind) {
+    case 'hop_lease':
+      return {}
+    case 'round_lease':
+      return { assignmentId: quiesce.hold.workerId, leaseToken: quiesce.hold.leaseToken }
+    default:
+      return assertNever(quiesce, 'BrowserHopQuiesce')
+  }
 }

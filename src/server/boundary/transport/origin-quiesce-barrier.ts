@@ -16,6 +16,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { HostRuntime, HostTimer } from '../../core/fx/host-runtime.ts'
+import { brandAcrossModuleCopies } from '../../core/js/module-copy-brand.ts'
 import {
   ORIGIN_QUIESCE_HOLD_MAX_MS,
   ORIGIN_QUIESCE_WAIT_MAX_MS,
@@ -94,6 +95,10 @@ const quiesceError = (code: OriginQuiesceErrorCode, detail: string) =>
   new OriginQuiesceError(code, detail)
 
 export class OriginQuiesceError extends Error {
+  static {
+    brandAcrossModuleCopies(this, 'OriginQuiesceError')
+  }
+
   readonly code: OriginQuiesceErrorCode
   constructor(code: OriginQuiesceErrorCode, detail: string) {
     super(`origin quiesce barrier: ${code}: ${detail}`)

@@ -9,6 +9,7 @@ import type { AuthBrowserDriver, AuthBrowserPage } from './auth-browser-driver.t
 import type { BrowserSessionChromiumLaunchOptions } from './browser-session-auth-types.ts'
 import type { EgressLoopbackProxy, EgressPolicy } from '../egress/gateway.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
 import type { IsolatedPersonaTarget } from './isolated-mint-target.ts'
 import type {
@@ -383,6 +384,8 @@ export interface CredentialAuthRequest {
   readonly signIn: PersonaSignIn
   /** Only a browser login has a page to use; the `json` adapter signs in without one. */
   readonly afterSignIn: AfterSignIn
+  /** What each change waits for that the page makes at the lab's Firestore, and who marks it: the run that signs in, if there is one. */
+  readonly changeTurns: ChangeTurns
   readonly signal?: AbortSignal | undefined
   readonly tenantId: string | null
   readonly persist: boolean
