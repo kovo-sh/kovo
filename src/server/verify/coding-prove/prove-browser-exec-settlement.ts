@@ -101,11 +101,10 @@ import { reflectedInertGate } from './prove-browser-exec-reflected-gate.ts'
 import { manualProbeReopens, sealOnSettledVisit } from './prove-browser-exec-settled-visit.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
+  cleanTwinOf,
   CLEAN_TWIN_TAG,
   executingPageOf,
-  manualOrPrewriteTwin,
   observedLiveRecordOf,
-  ownDocumentTwinOrControl,
   pageOf,
   prewriteTwinForProbe,
   prewriteTwinOfControl,
@@ -597,8 +596,8 @@ export async function sweptNavigationsOf(
 /**
  * `browser_exec` sealing with the cross-principal render sweep: a recorded manual `probe` navigation (and any
  * manual slot ambiguity) stays authoritative and seals as {@link sealBrowserExecRound}, paired with the host's
- * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift
- * (`manualOrPrewriteTwin`). One whose silence was never observed settled is judged on the host's own settled visit of its
+ * pre-write twin when the script recorded no `control` visit, or only a silent one at parity drift or on an error page
+ * (`cleanTwinOf`). One whose silence was never observed settled is judged on the host's own settled visit of its
  * URL instead (`sealOnSettledVisit`). With no manual probe, an
  * executing auto-armed `user.newPage()` lease supplies it (`liveWitnessNavigationsOf`; one sent to a nonce-carrying URL
  * passes the same inert-mint control as a manual reflected probe, and a silent page of that pair is judged on the host's
@@ -638,7 +637,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
         : await reflectedInertGate(state, input, judged, controlBrowser)
       if (gate?.kind === 'failed') return rejectedGate(gate.reject)
       const prewriteTwin = prewriteTwinForProbe(state, judged, mint, prewrite)
-      const twin = manualOrPrewriteTwin(judged, twinSlot, prewriteTwin) ?? gate?.inertTwin ?? null
+      const twin = cleanTwinOf(judged, twinSlot, prewriteTwin, 'control') ?? gate?.inertTwin ?? null
       return seal({ probe: judged, twin })
     }
     return manualProbeReopens(state, input, probe)
@@ -666,7 +665,7 @@ export async function sealBrowserExecRoundWithRenderSweep(
         (await observedLiveRecordOf(state, selected.twin, CLEAN_TWIN_TAG, controlBrowser))
       // A control page that called the binding always holds the slot; a silent one never hides a recorded `control` visit.
       const called = page !== null && (page.callbackCount > 0 || page.rejectedAttempts > 0)
-      const tagged = called ? page : manualOrPrewriteTwin(judged, twinSlot, page)
+      const tagged = called ? page : cleanTwinOf(judged, twinSlot, page, 'control')
       return seal({ probe: judged, twin: tagged ?? gate?.inertTwin ?? null })
     }
     selected = selected.executedElsewhere
@@ -694,12 +693,10 @@ export async function sealBrowserExecRoundWithRenderSweep(
   const sealLive = ({ probe: judged, twin: hostTwin }: LiveJudged) => {
     const page = controlPageOf(judged)
     if (page !== null && calledBinding(judged, page)) return seal({ probe: judged, twin: page })
-    // The host twin of the probe's own document holds the slot unless it is a silent error page; a same-template stand-in
-    // yields to the script's recorded `control` visit (never discarding a fired one), held to every clean-twin gate.
+    // The host twin of the probe's own document holds the slot; a same-template stand-in yields it to the script's
+    // recorded `control` visit. Either way the chosen twin is held to every clean-twin gate.
     const ownDocument = hostTwin !== null && sameWireDocument(judged, hostTwin)
-    const twin = ownDocument
-      ? ownDocumentTwinOrControl(judged, hostTwin, twinSlot)
-      : manualOrPrewriteTwin(judged, twinSlot, hostTwin)
+    const twin = cleanTwinOf(judged, twinSlot, hostTwin, ownDocument ? 'host' : 'control')
     return seal({ probe: judged, twin: twin ?? page })
   }
   if (live.kind === 'witnessed') return sealLive(live)

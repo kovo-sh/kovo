@@ -1,5 +1,5 @@
 /**
- * Rung-1 (<5s) pins of the stored pre-write twin selection (`prewriteTwinForProbe` / `manualOrPrewriteTwin`) and its typed
+ * Rung-1 (<5s) pins of the stored pre-write twin selection (`prewriteTwinForProbe` / `cleanTwinOf`) and its typed
  * `StoredTwinParityDrift` facts, settled by the untouched kernel:
  *   - the render of the probe's own document wins; else a same-template render at full parity stands in, and any fired
  *     one beats every silent sibling whatever the capture order (0 clean-twin FP);
