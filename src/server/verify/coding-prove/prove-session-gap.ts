@@ -9,19 +9,29 @@
 import { freezeHostArmIdentity, type HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { isInSessionGap, type PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { CANONICAL_DIAL } from './prove-fork-round-ledger.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { roundHoldOn } from './prove-round-origin-lease.ts'
+import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
+import type { RoundState } from './prove-round-state.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
 /** Live counter: recorded hops voided because their persona's session was over, or may have been. */
 export const SESSION_GAP_VOIDED = 'coding_prove.session_gap.voided'
 
+/** Live counter: a round with persona hops settled over a transport that cannot ask about their sessions. */
+const SESSION_CHECK_UNBOUND = 'coding_prove.session_gap.round_check_unbound'
+
 /** What one hop records of its session stamp. The round's own `revocationEvent` ends the session as the persona. */
 export const sessionFieldsOf = (
   stamp: PersonaSessionStamp | undefined,
   role: string | undefined,
-): Pick<RecordedProveExchange, 'sessionAnsweredAt' | 'sessionOver'> =>
+): Pick<RecordedProveExchange, 'sessionLogin' | 'sessionAnsweredAt' | 'sessionOver'> =>
   stamp === undefined
     ? {}
     : {
+        sessionLogin: stamp.login,
         sessionAnsweredAt: stamp.answeredAt,
         ...(stamp.isOver && role !== 'revocationEvent' ? { sessionOver: true } : {}),
       }
@@ -32,25 +42,49 @@ type VoidableExchange = {
   ]: RecordedProveExchange[K]
 }
 
-/** Void the round's hops of `persona` at `origin` inside `stamp`'s gap; the records keep their identity. */
-export function voidSessionGap(
+/** Void the round's hops of `login` inside one of its `gaps`; the records keep their identity. */
+export function voidSessionGaps(
   exchanges: readonly RecordedProveExchange[],
-  { persona, origin }: { readonly persona: string; readonly origin: string },
-  stamp: PersonaSessionStamp | undefined,
+  { login, gaps }: Pick<PersonaSessionStamp, 'login' | 'gaps'>,
   onCounter: ((name: string, delta?: number) => void) | undefined,
 ): void {
-  const gap = stamp?.gap ?? null
-  if (gap === null) return
+  if (gaps.length === 0) return
   let voided = 0
   for (const ex of exchanges) {
-    if (ex.actorPersona !== persona || ex.origin !== origin || ex.sessionOver === true) continue
-    if (ex.sessionAnsweredAt === undefined || !isInSessionGap(ex.sessionAnsweredAt, gap)) continue
+    if (ex.sessionLogin !== login || ex.sessionOver === true) continue
+    const at = ex.sessionAnsweredAt
+    if (at === undefined || !gaps.some(gap => isInSessionGap(at, gap))) continue
     const record: VoidableExchange = ex
     record.evidenceInvalid = 'stale_generation'
     record.sessionOver = true
     voided += 1
   }
   if (voided > 0) onCounter?.(SESSION_GAP_VOIDED, voided)
+}
+
+/**
+ * The round is about to settle: the broker asks once more about every login it was served on and nothing verified since, so
+ * a session that ended without any refusal voids its serves too.
+ */
+export async function verifyRoundSessions(core: ProveHostCore, state: RoundState): Promise<void> {
+  if (!state.exchanges.some(ex => ex.sessionLogin !== undefined)) return
+  const port = core.wire.sessionEndingRounds
+  switch (port.kind) {
+    case 'bound': {
+      const { session } = state
+      const leaseOn = (origin: string) =>
+        roundHoldOn(core, session, origin, CANONICAL_DIAL)?.settled ?? null
+      const signal = effectiveRoundSignal(state.signal)
+      for (const found of await port.verifySessions(session, leaseOn, signal))
+        voidSessionGaps(state.exchanges, found, core.onCounter)
+      return
+    }
+    case 'unavailable':
+      core.onCounter?.(SESSION_CHECK_UNBOUND)
+      return
+    default:
+      return assertNever(port, 'ProveSessionEndingRoundPort')
+  }
 }
 
 type SessionTag = Pick<RecordedProveExchange, 'sessionOver'>

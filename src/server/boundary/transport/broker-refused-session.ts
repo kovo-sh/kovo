@@ -1,19 +1,24 @@
 /**
- * What a refusal says about the session it rode, asked before the refusal counts as the persona's own. An app that ended a
- * session answers its next request with a `401`, `403` or `404`, which a living session gets just as well for a record that
- * is not its own; and a page open to anybody who sends a cookie serves the dead session as it served the living one. So
- * when the persona was served something since its session was last verified, the first refusal after it asks the app:
+ * Whether the session a persona was served on still lived, asked before those serves count as the persona's own. An app that
+ * ended a session answers its next request with a `401`, `403` or `404`, which a living session gets just as well for a
+ * record that is not its own; and a page open to anybody who sends a cookie serves the dead session as it served the living
+ * one. So the app is asked:
  *
- * - the account names a check page: that page, on the very session the refused request rode (`PersonaSessionWindows` reads
- *   its answer);
- * - it names none: the page the persona was last served, as an account nobody has (`made-up-account.ts`). A page that serves
- *   it the same says nothing of the persona (`notePublicServe`); one that turns it away needed the session, which lived.
+ * - the account names a check page: that page, on the very session and jar of the hop, after the first refusal that follows
+ *   an unverified serve and again when the round ends (an app may never refuse the dead session at all);
+ * - it names none: after such a refusal, the page the persona was last served, as an account nobody has
+ *   (`made-up-account.ts`), and then once more as the persona. Only a page that tells the two apart shows a living session.
+ *   What that leaves open (a write, which nobody repeats) the refused page may settle: an app that answers the stranger with
+ *   another status than the persona knew the persona. A page that no account was ever served says nothing of a session, so
+ *   its refusal leaves everything as it was.
  *
- * One refusal asks for all serves before it, so a row of refusals asks once. It runs after the refused hop was projected:
- * its cookies are in the jar and in the renewed cookie ledger by then.
+ * One rule covers the rest: serves the answer does not show alive (a refusal, a throttle, a server error, no answer, no page
+ * to ask) count for nobody ({@link PersonaSessionWindows.voidUnverified}). The check of a refusal runs after the refused hop
+ * was projected: its cookies are in the jar and in the renewed cookie ledger by then.
  */
 import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { freezeHostArmIdentity } from '../../core/ports/arm-identity-port.ts'
+import { isRedactionCandidateHeader } from '../../core/http/credential-headers.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import { madeUpAccountOf } from '../auth/made-up-account.ts'
@@ -24,17 +29,24 @@ import { personaCompanionHeaders } from '../custody/vault-header-custody.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
 import { BrokerWireBindingBase } from './broker-exchange-wire-binding.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
-import { identityReadRequest } from './broker-renewal-proof.ts'
-import type { BrokerExchangeResult, BrokerHttpRequest } from './broker-types.ts'
+import type { SessionJar } from './broker-jar-types.ts'
+import { identityReadRequest, ridesOwnSession } from './broker-renewal-proof.ts'
+import {
+  type BrokerExchangeResult,
+  type BrokerHttpRequest,
+  normalizeRunKey,
+} from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
+import { readCompleteBrokerBody } from './broker-response-custody.ts'
 import type { CustodyExchange } from './persona-auth-custody-types.ts'
-import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
+import { PERSONA_LIVENESS_PROBE_CLASS, readFirstHop } from './persona-custody-host.ts'
 import { isSettledStatus } from './persona-identity-reads.ts'
-import { checkReadOf, ridesWhatThePageProves } from './persona-session-standing.ts'
-import { isDeclaredHop, type ServedGet, type UnverifiedServes } from './persona-session-window.ts'
+import { checkReadOf } from './persona-session-standing.ts'
+import { isDeclaredHop, type ServedGet, sessionLoginOf } from './persona-session-window.ts'
 
-/** Storage event: the app gave no answer to the question a refusal raised; the session stays as it was. */
-export const REFUSAL_CHECK_FAILED_EVENT = 'broker.persona_session.refusal_check_failed'
+/** Storage event: the app gave no answer about a session; what it was served since the last one counts for nobody. */
+export const SESSION_CHECK_FAILED_EVENT = 'broker.persona_session.refusal_check_failed'
 
 /** Whether `twin`, the answer to an account nobody has, is the page the persona was served. */
 export function sameAsMadeUp(
@@ -48,6 +60,15 @@ export function sameAsMadeUp(
   if (served.canaries.length > 0) return served.canaries.every(c => body.includes(c))
   return stableAuthDocument(body, 'diff') === stableAuthDocument(served.body.text, 'diff')
 }
+
+/** The headers of a round's own request that may ride another `GET` of its page: no credential, nothing about its body. */
+const framingOf = (headers: BrokerHttpRequest['headers']): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(headers ?? {}).filter(([name]) => {
+      const lower = name.trim().toLowerCase()
+      return lower !== 'host' && !lower.startsWith('content-') && !isRedactionCandidateHeader(name)
+    }),
+  )
 
 /** `result` once its session was found over: its credentials name nobody, as if it had been known before. */
 function signedOutResult(result: BrokerExchangeResult): BrokerExchangeResult {
@@ -73,8 +94,38 @@ function signedOutResult(result: BrokerExchangeResult): BrokerExchangeResult {
   }
 }
 
+/** One persona hop the app can be asked about: its session, its jar and what it was sent under. */
+interface AskedHop {
+  readonly x: CustodyExchange
+  readonly jar: SessionJar | undefined
+  readonly req: BrokerHttpRequest & JarIsolationScope
+  readonly grant: Grant
+  readonly signal: AbortSignal
+  /** Prove the session cookie the hop's answer handed out, where nothing has proved it yet. */
+  readonly proveRenewal: (() => Promise<void>) | null
+  /** Broker counter before the refusal was sent; `null`: nothing was refused, or the refusal says "signed out" itself. */
+  readonly refusedAt: number | null
+}
+
+type RoundHop = Omit<AskedHop, 'signal' | 'proveRenewal' | 'refusedAt'>
+
+/** The newest hop of each login of a round; `ended_by_round`: the round ends that session itself, so it is not judged. */
+type RoundLogins = Map<string, RoundHop | 'ended_by_round'>
+
+/**
+ * What becomes of serves the app's answers leave open. `unverified`: they count for nobody. `to_anonymous_control`: the page
+ * is open to all, which the round's own control says by name. `not_in_doubt`: the refusal was no sign of a session's end.
+ */
+type Undecided = 'unverified' | 'to_anonymous_control' | 'not_in_doubt'
+
+/** What a round's end found of one login: which of its hops count for nobody. */
+export type RoundSessionGaps = Pick<PersonaSessionStamp, 'login' | 'gaps'>
+
 /** Refused-session layer of `RequestBroker`. */
 export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
+  /** Run key -> broker round handle -> the logins the round used on an origin where the account names a check page. */
+  readonly #rounds = new Map<string, Map<string, RoundLogins>>()
+
   protected abstract credentialPlaceAt(
     ...args: Parameters<RequestBroker['credentialPlaceAt']>
   ): ReturnType<RequestBroker['credentialPlaceAt']>
@@ -88,85 +139,189 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
   ): Promise<BrokerExchangeResult> {
     const x = s.custodyExchange
     const { status } = s.response
-    if (x === null || !s.includePersona || s.deadline.aborted || s.signal?.aborted) return result
-    if (status !== 401 && status !== 403 && status !== 404) return result
-    if (req.forkDial !== undefined || isDeclaredHop(req)) return result
-    if (req.probeClass === PERSONA_LIVENESS_PROBE_CLASS || s.loginRide !== 'whole') return result
-    if (x.callerAuthHeaders.length > 0 || s.sessionStanding === 'ended') return result
+    if (x === null || !s.includePersona || req.forkDial !== undefined) return result
+    if (req.probeClass === PERSONA_LIVENESS_PROBE_CLASS) return result
+    this.#noteRoundLogin({ x, jar: s.jar, req, grant })
+    if (isDeclaredHop(req) || s.loginRide !== 'whole') return result
+    const isRefused = status === 401 || status === 403 || status === 404 || s.readsSignedOut
+    if (!isRefused || x.callerAuthHeaders.length > 0 || s.sessionStanding === 'ended') return result
     if (s.sessionVerifiedAlive || s.personaSession === null) return result
-    const windows = this.authCustody.sessionWindows
-    const serves = windows.unverifiedServes(x.personaKey, x.origin)
-    if (serves === null || !windows.hasUnverifiedServe(x.personaKey, x.origin)) return result
-    try {
-      if (personaVerifyPathOn(x.persona, requireCanonicalOrigin(x.origin)) !== null)
-        await this.askCheckPage(x, serves, s, req, grant)
-      else await this.askServedPageMadeUp(x, serves, s, req, grant)
-    } catch (err) {
-      if (err instanceof KillSwitchTrippedError) throw err
-      this.runEventOf(x.runKey, grant)(
-        REFUSAL_CHECK_FAILED_EVENT,
-        'The app gave no answer about the session of a refused request.',
-        { persona: x.handle, status, errorClass: reauthErrorClass(err) },
-      )
-    }
-    windows.settle(s, req, x, s.personaSession.answeredAt)
+    if (this.authCustody.sessionWindows.unverifiedServes(x) === null) return result
+    const signal = s.signal ?? s.deadline
+    const proveRenewal = () => this.proveHopRenewal(s, req, grant)
+    const refusedAt = status === 401 || s.readsSignedOut ? null : s.sessionSentAt
+    await this.#verifyServes({ x, jar: s.jar, req, grant, signal, proveRenewal, refusedAt })
+    this.authCustody.sessionWindows.settle(s, req, x, s.personaSession.answeredAt)
     const stamped = { ...result, personaSession: s.personaSession }
     return s.personaSession.isOver ? signedOutResult(stamped) : stamped
   }
 
-  /** The account's check page, on the session the refused request rode. */
-  private async askCheckPage(
-    x: CustodyExchange,
-    { span }: UnverifiedServes,
-    s: ExchangeHopState,
-    req: BrokerHttpRequest & JarIsolationScope,
-    grant: Grant,
-  ): Promise<void> {
+  /**
+   * A proof round ends, and nothing of it was judged yet: ask the check page about every login of the round that was served
+   * something nothing has verified since, then name the stretches that count for nobody. `leaseOn`: the hold the round has
+   * on an origin now.
+   */
+  async verifyRoundSessions(
+    runId: string,
+    round: string,
+    leaseOn: (origin: string) => string | null,
+    signal: AbortSignal,
+  ): Promise<readonly RoundSessionGaps[]> {
     const windows = this.authCustody.sessionWindows
-    const read = checkReadOf(x)
-    if (read === null || !s.jar || !ridesWhatThePageProves(x, read.origin)) return
-    const { origin } = read
-    const store = { personaHandle: x.handle, jarId: s.jar.jarKey, origin }
-    // The refusal may have replaced the session cookie: the page is asked about that one, and once is enough.
-    if (this.wireAuthCustody.renewed(x.runKey).unprovenOn(store) !== null) {
-      await this.proveHopRenewal(s, req, grant)
-      if (!windows.hasUnverifiedServe(x.personaKey, x.origin)) return
+    const found: RoundSessionGaps[] = []
+    for (const hop of this.#rounds.get(normalizeRunKey(runId))?.get(round)?.values() ?? []) {
+      if (hop === 'ended_by_round') continue
+      const { leaseToken: _past, ...unheld } = hop.req
+      const leaseToken = leaseOn(hop.x.origin)
+      const req = leaseToken === null ? unheld : { ...unheld, leaseToken }
+      await this.#verifyServes({ ...hop, req, signal, proveRenewal: null, refusedAt: null })
+      found.push({ login: sessionLoginOf(hop.x), gaps: windows.gapsOf(hop.x) })
     }
-    const signal = s.signal ?? s.deadline
-    const page = { origin, pathAndQuery: read.pathAndQuery }
-    const sentAt = windows.tick()
-    const { res } = await this.askAsHost(identityReadRequest(req, page), grant, signal, {})
-    if (!isSettledStatus(res.status)) return
-    // A page that tells no two accounts apart is compared with what it answers somebody signed out.
-    const isNamed = this.authCustody.identityReads.readOf(x.runKey, x.origin, x.handle) !== null
-    if (!isNamed && res.status !== 304 && !isHttp2xxStatus(res.status)) {
-      const host = this.brokerCustodyHost(req, grant, x.handle, s.signal, s.deadline)
-      const verdict = await this.authCustody.gate.probe(x, read, null, host)
-      if (verdict === 'dead' || verdict === 'as_signed_out') windows.noteCheckDead(x, sentAt)
-    }
-    windows.noteAsked(x.personaKey, x.origin, span)
+    return found
   }
 
-  /** The page the persona was last served, as an account nobody has in the form of its own. */
-  private async askServedPageMadeUp(
-    x: CustodyExchange,
-    serves: UnverifiedServes,
-    s: ExchangeHopState,
-    req: BrokerHttpRequest,
-    grant: Grant,
-  ): Promise<void> {
-    const { span, get } = serves
-    if (get === null || x.persona === undefined) return
+  #noteRoundLogin(hop: RoundHop): void {
+    const { x, req } = hop
+    const { roundId } = req.egress
+    if (roundId === null) return
+    if (personaVerifyPathOn(x.persona, requireCanonicalOrigin(x.origin)) === null) return
+    const isDeclared = isDeclaredHop(req)
+    // A hop that changes the login says nothing of the session the round's other hops ride.
+    if (isDeclared && !ridesOwnSession(req)) return
+    const run = this.#rounds.get(x.runKey) ?? new Map<string, RoundLogins>()
+    const logins: RoundLogins = run.get(roundId) ?? new Map()
+    this.#rounds.set(x.runKey, run.set(roundId, logins))
+    const login = sessionLoginOf(x)
+    if (logins.get(login) === 'ended_by_round') return
+    logins.set(login, isDeclared ? 'ended_by_round' : hop)
+  }
+
+  override releaseRoundSessionJar(runId: string, session: string): number {
+    const [runKey, round] = [normalizeRunKey(runId), session.trim()]
+    this.#rounds.get(runKey)?.delete(round)
+    this.authCustody.sessionWindows.roundEnded(runKey, round)
+    return super.releaseRoundSessionJar(runId, session)
+  }
+
+  override disposeRun(runId: string): void {
+    super.disposeRun(runId)
+    this.#rounds.delete(normalizeRunKey(runId))
+  }
+
+  /** Ask the app about what the login of `hop` was served, and give up every serve its answer does not show alive. */
+  async #verifyServes(hop: AskedHop): Promise<void> {
+    const { x, grant } = hop
     const windows = this.authCustody.sessionWindows
+    const serves = windows.unverifiedServes(x)
+    if (serves === null) return
+    let left: Undecided = 'unverified'
+    try {
+      hop.signal.throwIfAborted()
+      if (personaVerifyPathOn(x.persona, requireCanonicalOrigin(x.origin)) !== null)
+        await this.#askCheckPage(hop)
+      else {
+        if (serves.get !== null) left = await this.#askServedPage(hop, serves.get)
+        if (left === 'unverified' && windows.unverifiedServes(x) !== null)
+          left = await this.#askRefusedPage(hop)
+      }
+    } catch (err) {
+      if (err instanceof KillSwitchTrippedError) throw err
+      this.runEventOf(x.runKey, grant)(
+        SESSION_CHECK_FAILED_EVENT,
+        'The app gave no answer about a session; what it was served counts for nobody.',
+        { persona: x.handle, status: x.status, errorClass: reauthErrorClass(err) },
+      )
+    } finally {
+      if (left === 'unverified') windows.voidUnverified(x, serves.span.until)
+    }
+  }
+
+  /** The account's check page, on the session of the hop. The windows read the answer that names the persona or nobody. */
+  async #askCheckPage({ x, jar, req, grant, signal, proveRenewal }: AskedHop): Promise<void> {
+    const { standing, sessionWindows, identityReads } = this.authCustody
+    const read = checkReadOf(x)
+    if (read === null) return
+    // The refusal may have replaced the session cookie: the page is asked about that one, and once is enough.
+    const store = jar && { personaHandle: x.handle, jarId: jar.jarKey, origin: read.origin }
+    if (
+      store &&
+      proveRenewal &&
+      this.wireAuthCustody.renewed(x.runKey).unprovenOn(store) !== null
+    ) {
+      await proveRenewal()
+      if (sessionWindows.unverifiedServes(x) === null) return
+    }
+    if (identityReads.readOf(x.runKey, x.origin, x.handle) !== null) {
+      await this.askAsHost(identityReadRequest(req, read), grant, signal, {})
+      return
+    }
+    // A page that tells no two accounts apart is compared with what it answers somebody signed out.
+    const host = this.brokerCustodyHost(req, grant, x.handle, signal, signal, 'own_session')
+    await standing.asksAlive(x, read, host)
+  }
+
+  /**
+   * The page the persona was last served, as an account nobody has in the form of its own, then as the persona. A page that
+   * asks for no login at all tells a dead session from a living one as little, but then a read of it on a living one proves
+   * nothing either: the round's own anonymous control answers it by name.
+   */
+  async #askServedPage(hop: AskedHop, get: ServedGet): Promise<Undecided> {
+    const { x } = hop
+    const stranger = this.#strangerOf(hop, get)
+    if (stranger === null) return 'unverified'
+    const madeUp = await stranger.madeUp()
+    if (!isSettledStatus(madeUp.status)) return 'unverified'
+    const windows = this.authCustody.sessionWindows
+    const opensToAnyLogin = isHttp2xxStatus(madeUp.status)
+    if (opensToAnyLogin) {
+      if (sameAsMadeUp(get, await stranger.bare())) return 'to_anonymous_control'
+      // Without a value of the round nothing says that the two were served different data.
+      if (sameAsMadeUp(get, madeUp) || get.canaries.length === 0) return 'unverified'
+    } else {
+      // The page turns strangers away and served the persona, whose session lived then.
+      windows.noteVerifiedAlive(x, get.answeredAt)
+      if (windows.unverifiedServes(x) === null) return 'unverified'
+    }
+    const sentAt = windows.tick()
+    const again = await this.#readAgain(hop, get)
+    if (!again.isServed) return 'unverified'
+    // The list may have moved on since: then the made-up account was merely asked too late.
+    if (opensToAnyLogin && !get.canaries.every(c => again.body?.includes(c))) return 'unverified'
+    windows.noteVerifiedAlive(x, sentAt)
+    return 'unverified'
+  }
+
+  /** The refused page, as an account nobody has. */
+  async #askRefusedPage(hop: AskedHop): Promise<Undecided> {
+    const { x, req, refusedAt } = hop
+    if (refusedAt === null || x.method.toUpperCase() !== 'GET') return 'unverified'
+    const { sessionWindows, witnesses } = this.authCustody
+    // An address no account was ever served turns everybody away for all the host knows.
+    if (!witnesses.servedAnyone(x.runKey, x)) return 'not_in_doubt'
+    const page = { pathAndQuery: x.pathAndQuery, headers: req.headers }
+    const madeUp = await this.#strangerOf(hop, page)?.madeUp()
+    if (madeUp === undefined || !isSettledStatus(madeUp.status)) return 'unverified'
+    if (madeUp.status !== x.status) sessionWindows.noteVerifiedAlive(x, refusedAt)
+    return 'unverified'
+  }
+
+  /** Who `GET`s the page of `x` as nobody: an account nobody has, in the form of its own, or no login at all. */
+  #strangerOf(
+    { x, req, grant, signal }: Pick<AskedHop, 'x' | 'req' | 'grant' | 'signal'>,
+    { pathAndQuery, headers }: Pick<ServedGet, 'pathAndQuery' | 'headers'>,
+  ) {
+    if (x.persona === undefined) return null
     const origin = requireCanonicalOrigin(x.origin)
-    const url = new URL(get.pathAndQuery, origin)
-    const place = this.credentialPlaceAt(x.persona, 'GET', url)
-    const made = madeUpAccountOf(x.persona, origin, place)
-    if (made === null) return
+    const url = new URL(pathAndQuery, origin)
+    const made = madeUpAccountOf(x.persona, origin, this.credentialPlaceAt(x.persona, 'GET', url))
+    if (made === null) return null
     const { persona, secrets } = made
-    const ask: BrokerHttpRequest & JarIsolationScope = {
-      ...{ origin, method: 'GET', pathAndQuery: get.pathAndQuery, personaHandle: persona.handle },
-      headers: Object.fromEntries(personaCompanionHeaders(x.persona, url)),
+    const bare: BrokerHttpRequest & JarIsolationScope = {
+      ...{ origin, method: 'GET', pathAndQuery },
+      headers: {
+        ...framingOf(headers),
+        ...Object.fromEntries(personaCompanionHeaders(x.persona, url)),
+      },
       ...{ jarIsolation: 'isolated', discardResponseCookies: true, followRedirects: false },
       ...{ disableAutoReauth: true, probeClass: PERSONA_LIVENESS_PROBE_CLASS },
       ...{ hopCustody: req.hopCustody, egress: { plane: 'auth_handshake', roundId: null } },
@@ -183,18 +338,35 @@ export abstract class BrokerRefusedSessionBase extends BrokerWireBindingBase {
       personas: new Map([[persona.handle, persona]]),
       secrets: [...(grant.secrets ?? []), ...secrets],
     }
-    const signal = s.signal ?? s.deadline
-    const { res, body } = await this.askAsHost(ask, asNobody, signal, { madeUpTwin: true })
-    if (!isSettledStatus(res.status)) return
-    let isAnyLogin = sameAsMadeUp(get, { status: res.status, body })
-    if (isAnyLogin) {
-      // A page that asks for no login at all tells a dead session from a living one as little, but then a read of it on a
-      // living one proves nothing either: it stays, and the round's own anonymous control answers it by name.
-      const { personaHandle: _madeUp, ...bare } = ask
-      const open = await this.askAsHost(bare, asNobody, signal, { madeUpTwin: true })
-      isAnyLogin = !sameAsMadeUp(get, { status: open.res.status, body: open.body })
+    const answerTo = async (ask: BrokerHttpRequest) => {
+      const { res, body } = await this.askAsHost(ask, asNobody, signal, { madeUpTwin: true })
+      return { status: res.status, body }
     }
-    if (isAnyLogin) windows.notePublicServe(x, serves)
-    else windows.noteAsked(x.personaKey, x.origin, span)
+    return {
+      madeUp: () => answerTo({ ...bare, personaHandle: persona.handle }),
+      bare: () => answerTo(bare),
+    }
+  }
+
+  /** `page` once more as the persona, on the session and jar of the hop. */
+  async #readAgain(
+    { x, req, grant, signal }: AskedHop,
+    { pathAndQuery, headers }: ServedGet,
+  ): Promise<{ readonly isServed: boolean; readonly body: string | null }> {
+    let body: string | null = null
+    const page = { origin: requireCanonicalOrigin(x.origin), pathAndQuery }
+    const read = { ...identityReadRequest(req, page), headers: framingOf(headers) }
+    const send = async () => {
+      const asked = await this.askAsHost(read, grant, signal, {})
+      body = asked.body
+      const { status, respHeaders } = asked.res
+      return { status, respHeaders, captured: readCompleteBrokerBody(asked.res) }
+    }
+    const io = { personaHandle: x.handle, persona: x.persona, request: req, send }
+    const hop = await readFirstHop(io, { ...page, template: page.pathAndQuery }, 'persona')
+    return {
+      isServed: isHttp2xxStatus(hop.status) && hop.redirect === null && hop.expiry === null,
+      body,
+    }
   }
 }

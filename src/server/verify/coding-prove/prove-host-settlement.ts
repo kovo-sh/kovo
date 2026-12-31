@@ -77,6 +77,7 @@ import {
 import { roundSensorDigestOf } from './prove-host-sensor-digest.ts'
 import { openPolicyClaimsOf } from './scoped-candidate-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
+import { verifyRoundSessions } from './prove-session-gap.ts'
 import { burstReleasesOf } from './prove-burst.ts'
 import { settlementTransportRejection } from './prove-transport-error.ts'
 
@@ -99,6 +100,7 @@ export async function settleRound(
 ): Promise<RoundExecutionResult> {
   if (state.bindings.explicit) core.onCounter?.('coding_prove.explicit_bindings.settled')
   const onCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
+  await verifyRoundSessions(core, state)
   const round: SettlingRound = {
     core,
     state,

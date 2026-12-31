@@ -58,7 +58,7 @@ import {
 } from './prove-fork-universe.ts'
 import { UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
 import { admitPageHop } from './prove-live-page-write-seal.ts'
-import { sessionFieldsOf, voidSessionGap } from './prove-session-gap.ts'
+import { sessionFieldsOf, voidSessionGaps } from './prove-session-gap.ts'
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { acquireSurfaceCsrfPreWindow } from './choreography/csrf-surface-custody.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
@@ -402,8 +402,8 @@ export function openPlaywrightRoundRecorder(
         }),
       })
       settlePageReleases(state, persona, usedHandles, recorded.exchangeId)
-      const actor = { persona, origin: url.origin }
-      voidSessionGap(state.exchanges, actor, exchange.personaSession, core.onCounter)
+      if (exchange.personaSession)
+        voidSessionGaps(state.exchanges, exchange.personaSession, core.onCounter)
       const session = exchange.forkSession ?? UNREAD_FORK_SESSION
       recordForkScope(state, recorded.exchangeId, { dial: page }, session)
       recordDiffArmPageHop(recorded, hop.redirectedFrom)

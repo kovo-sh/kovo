@@ -138,7 +138,7 @@ import {
 import { assertNoLivePrincipalWrite } from './prove-live-principal-seal.ts'
 import { assertPasswordCanaryOnFork } from './prove-host-mints-nonauthz.ts'
 import { activeDialOf, UNREAD_FORK_SESSION } from './prove-fork-round-ledger.ts'
-import { sessionFieldsOf, voidSessionGap } from './prove-session-gap.ts'
+import { sessionFieldsOf, voidSessionGaps } from './prove-session-gap.ts'
 import { atUnspentFactorStep } from './prove-step-up-factor-mint.ts'
 
 export async function dispatchExchange(
@@ -640,8 +640,7 @@ export function recordPreparedExchange(
     }),
   })
   settleNonceReleases(sent.releases, committed.exchangeId)
-  const actor = { persona, origin: resolvedUrl.origin }
-  voidSessionGap(state.exchanges, actor, res.personaSession, core.onCounter)
+  if (res.personaSession) voidSessionGaps(state.exchanges, res.personaSession, core.onCounter)
   if (committed.wireRequestBody) core.onCounter?.(WIRE_BODY_SEALED_COUNTER)
   recordForkScope(state, committed.exchangeId, p, res.forkSession ?? UNREAD_FORK_SESSION)
   if (wire.jarSnapshot) committedHostHopOf(committed).stampJarSnapshot(wire.jarSnapshot)

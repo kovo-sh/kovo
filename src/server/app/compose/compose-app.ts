@@ -10,6 +10,7 @@
 import { PersonaAuthManager } from '../../boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../../boundary/browser/scoped-browser.ts'
 import type { RequestBroker } from '../../boundary/transport/broker.ts'
+import type { BrokerReauthHandler } from '../../boundary/transport/broker-types.ts'
 import { CanaryBroker } from '../../boundary/transport/canary-broker.ts'
 import { type HostRuntime, liveHostRuntime } from '../../core/fx/host-runtime.ts'
 import { defaultRuntimeEnv } from '../../core/fx/runtime-env.ts'
@@ -79,18 +80,25 @@ function resolveCanaryBroker(
   return composed
 }
 
+/**
+ * The ONE broker-wide re-auth of a run's personas: through the session pool, the run's own entry first.
+ * The caller's signal bounds only its wait; the trigger names the generation the rejected request carried.
+ * Typed outcomes keep `no_handler` (no replayable refresh) distinct from a failed refresh for the persona custody.
+ */
+export const poolReauthOf =
+  (personaAuth: PersonaAuthManager): BrokerReauthHandler =>
+  (personaHandle, runId, _origin, { trigger, signal }) => {
+    const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
+    return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
+  }
+
 /** An engine-owned broker re-authenticates personas (run-scoped first, unscoped fallback) and mints isolated sessions. */
 function wireOwnedBroker(
   broker: RequestBroker,
   storage: Store,
   personaAuth: PersonaAuthManager,
 ): RequestBroker {
-  // The caller's signal bounds only its wait; the trigger names the generation the rejected request carried.
-  // Typed outcomes keep `no_handler` (no replayable refresh) distinct from a failed refresh for the persona custody.
-  broker.setReauth((personaHandle, runId, _origin, { trigger, signal }) => {
-    const scope = personaAuth.sessions.has(personaHandle, runId) ? runId : undefined
-    return personaAuth.requestReauthOutcome(personaHandle, trigger, scope, signal)
-  })
+  broker.setReauth(poolReauthOf(personaAuth))
   broker.setMintIsolatedSession(({ personaHandle, runId, askedBy, ...asked }) => {
     const { origin, universe, waiting } = asked
     const options = { storage, origin, universe, waiting }

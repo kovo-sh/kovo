@@ -54,6 +54,28 @@ export const ridesOwnSession = (req: BrokerHttpRequest): boolean =>
   req.pinnedJarSnapshot === undefined &&
   req.frozenForkFromJarId === undefined
 
+/** What makes a host read ride the login and the jar of `req`. */
+const ownSessionScopeOf = (
+  req: BrokerHttpRequest & JarIsolationScope,
+): Partial<BrokerHttpRequest & JarIsolationScope> => ({
+  ...(req.session !== undefined ? { session: req.session } : {}),
+  ...(req.sessionGroupRole !== undefined ? { sessionGroupRole: req.sessionGroupRole } : {}),
+  ...(req.jarIsolation !== undefined ? { jarIsolation: req.jarIsolation } : {}),
+  ...(req.forkFromRound !== undefined ? { forkFromRound: req.forkFromRound } : {}),
+})
+
+/**
+ * A liveness `probe` of `req`'s persona on the very login and jar of `req`; an anonymous one is sent as it is. A cookie the
+ * read renews stays out of that jar: only a hop of the round may continue its session there.
+ */
+export const probeOnOwnSession = (
+  probe: BrokerHttpRequest,
+  req: BrokerHttpRequest & JarIsolationScope,
+): BrokerHttpRequest & JarIsolationScope =>
+  probe.personaHandle === undefined
+    ? probe
+    : { ...probe, ...ownSessionScopeOf(req), discardResponseCookies: true }
+
 /** The host's one `GET` of `page` as `req`'s persona, in the very jar it rides. */
 export function identityReadRequest(
   req: BrokerHttpRequest & JarIsolationScope,
@@ -65,10 +87,7 @@ export function identityReadRequest(
     egress: { plane: 'auth_handshake', roundId: req.egress.roundId },
     ...(req.persona !== undefined ? { persona: req.persona } : {}),
     ...(req.personaHandle !== undefined ? { personaHandle: req.personaHandle } : {}),
-    ...(req.session !== undefined ? { session: req.session } : {}),
-    ...(req.sessionGroupRole !== undefined ? { sessionGroupRole: req.sessionGroupRole } : {}),
-    ...(req.jarIsolation !== undefined ? { jarIsolation: req.jarIsolation } : {}),
-    ...(req.forkFromRound !== undefined ? { forkFromRound: req.forkFromRound } : {}),
+    ...ownSessionScopeOf(req),
     ...(req.runId !== undefined ? { runId: req.runId } : {}),
     ...(req.assignmentId !== undefined ? { assignmentId: req.assignmentId } : {}),
     ...(req.scopeRevision !== undefined ? { scopeRevision: req.scopeRevision } : {}),

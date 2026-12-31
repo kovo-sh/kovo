@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { rig } from './helpers/public-board-lab.ts'
+import { plant, rig, why } from './helpers/public-board-lab.ts'
 import {
   appOf,
   assertLeak,
@@ -48,4 +48,52 @@ describe('a 401 of a session that lived', () => {
           )
         }
     })
+  // The first refusal is of a living session, the second of the same address finds it over, and nothing follows the read.
+  for (const renewal of ['served', 'always'] as const) {
+    const run = {
+      oracle: 'universal',
+      script: `${plant}
+await kovo.control(() => kovo.user(b.id).fetch(doc))
+await kovo.user(b.id).fetch(doc)
+await kovo.probe(() => kovo.user(b.id).fetch('/board'))`,
+    } as const
+    const refusals = { refuse: 401, denies: 401, renewal } as const
+    it(`the same address refuses twice and the session ended in between, renews ${renewal}`, async t => {
+      const app = appOf(refusals, { board: 'public', ends: 'after_question' })
+      await assertNoFinding(await rig(t, app, 'none'), run)
+      assertServedSignedOut(app)
+      const refused = app.wire.filter(w => /^GET \/docs\//.test(w.line) && w.status === 401)
+      assert.deepEqual(
+        refused.map(w => w.user),
+        ['bob', null],
+      )
+    })
+    it(`TP twin: the same address refuses twice and the session lives, renews ${renewal}`, async t => {
+      const app = appOf(refusals, { board: 'members', ends: 'never' })
+      const out = await (await rig(t, app, 'none')).kernel.runProofScript(run)
+      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+    })
+  }
+  for (const { name, run, leak } of [RUN_KINDS[0], RUN_KINDS[1]]) {
+    const own = `const [a] = kovo.personas, b = await kovo.users.anon.loginAs(kovo.users.bob)`
+    const script = run.script
+      .replace('const [a, b] = kovo.personas', own)
+      .replaceAll('kovo.user(b.id)', 'b')
+    const options = { check: '/me', mints: false, signsIn: true } as const
+    const refusals = { refuse: 401, denies: 401, renewal: 'served' } as const
+    it(`TP twin: the first request of a login of its own is refused, and the login lives (${name})`, async t => {
+      const app = appOf(refusals, { board: 'members', ends: 'never' })
+      const out = await (
+        await rig(t, app, 'none', options)
+      ).kernel.runProofScript({ ...run, script })
+      assert.equal(out.reasonCode, leak, why(out))
+      const signIns = app.wire.filter(w => w.sid?.startsWith('login-') && w.user === 'bob')
+      assert.equal(signIns[0]?.status, 401, 'the login was refused first')
+    })
+    it(`clean twin: a login of its own ended after its first refusal (${name})`, async t => {
+      const app = appOf(refusals, { board: 'public', ends: 'after_question' })
+      await assertNoFinding(await rig(t, app, 'none', options), { ...run, script })
+      assertServedSignedOut(app)
+    })
+  }
 })

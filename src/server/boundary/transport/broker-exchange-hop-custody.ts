@@ -170,6 +170,8 @@ export interface ExchangeHopState {
   sessionStanding: PersonaHopStanding
   /** The check page served the persona's session after this hop was sent (never a declared or fork hop). */
   sessionVerifiedAlive: boolean
+  /** The persona hop's answer reads as one to somebody signed out (`classifyBrokerSession`), whatever its status. */
+  readsSignedOut: boolean
   /** The current hop as the persona custody read it (`null`: it judged none). */
   custodyExchange: CustodyExchange | null
   /** The hop goes out as an account nobody has (`made-up-account.ts`): no ledger compares it with a real one. */

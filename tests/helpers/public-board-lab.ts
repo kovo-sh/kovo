@@ -5,6 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { after, before, type TestContext } from 'node:test'
 import { listenDisposable } from './disposable.ts'
+import { mintedLogin } from './isolated-mint.ts'
 import {
   createSeamScanRuntimeOnHost,
   createSeamScanSharedHost,
@@ -28,17 +29,29 @@ export interface AppOptions {
   readonly board: 'public' | 'open' | 'members' | 'own'
   /**
    * When a session ends without a word. `after_refusal`: Bob's, once Bob was refused Alice's record. `after_question`:
-   * Bob's, once the check page named Bob after that refusal. `owner`: Alice's, once Alice read the record. `never`.
+   * Bob's, once the check page named Bob after that refusal. `after_news`: the caller's, once served `/news`. `owner`:
+   * Alice's, once Alice read the record. `never`.
    */
-  readonly ends: 'after_refusal' | 'after_question' | 'owner' | 'never'
+  readonly ends: 'after_refusal' | 'after_question' | 'after_news' | 'owner' | 'never'
   /** Whether a refusal re-issues `sid` as well, where the app renews it (default: it does). */
   readonly renewsRefused?: boolean
   /** What a caller with no living session is answered. */
   readonly refuse?: Refusal
   /** What a member is answered on a record of somebody else. */
   readonly denies?: Refusal
+  /** The status the check page fails with from the first `/news` on (default: it answers as ever). */
+  readonly checkFails?: Failure
+  /** The status the board fails with for a `sid` the app never issued (default: it answers as to anybody signed out). */
+  readonly failsStrangers?: Failure
+  /** The members' board answers a caller with no living session `200` and an empty list, where others refuse. */
+  readonly isEmptySignedOut?: boolean
+  /** The board lists its newest notes only, and enough new ones arrive after every read to push the older ones off. */
+  readonly drifts?: boolean
 }
+type Failure = 500 | 429
 export type Refusal = 401 | 403 | 404
+
+const PAGE_SIZE = 3
 
 interface Wire {
   readonly line: string
@@ -51,17 +64,21 @@ interface Wire {
 export function boardApp(options: AppOptions) {
   const { renews, clears, board, ends } = options
   const { refuse = 401, denies = 404, renewsRefused = true } = options
+  const { checkFails, failsStrangers, isEmptySignedOut = false, drifts = false } = options
   const sessions = new Map<string, User>(USERS.map(u => [SID[u], u]))
-  const docs: { id: string; owner: User; notes: string }[] = []
+  const everIssued = new Set<string>(sessions.keys())
+  const docs: { id: string; owner: User | null; notes: string }[] = []
   const wire: Wire[] = []
   let issued = 0
+  let isNewsRead = false
   let isRefused = false
-  /** A fresh login, as a sign-in page would hand it out. */
-  const login = (user: User): string => {
-    const sid = `login-${(issued += 1)}-${user}-2b7d90e4f1`
+  const issue = (sid: string, user: User): string => {
     sessions.set(sid, user)
+    everIssued.add(sid)
     return sid
   }
+  /** A fresh login, as a sign-in page would hand it out. */
+  const login = (user: User): string => issue(`login-${(issued += 1)}-${user}-2b7d90e4f1`, user)
   const end = (user: User): void => {
     for (const [sid, holder] of [...sessions]) if (holder === user) sessions.delete(sid)
   }
@@ -76,8 +93,7 @@ export function boardApp(options: AppOptions) {
       const headers: Record<string, string> = { 'content-type': 'application/json' }
       if (setCookie !== undefined) headers['set-cookie'] = setCookie
       else if (user !== null && renews && (renewsRefused || status < 400)) {
-        const next = `renewed-${(issued += 1)}-${user}-9c1e5a7d3b`
-        sessions.set(next, user)
+        const next = issue(`renewed-${(issued += 1)}-${user}-9c1e5a7d3b`, user)
         headers['set-cookie'] = `sid=${next}; Path=/; HttpOnly`
       } else if (user === null && sid !== null && clears)
         headers['set-cookie'] = 'sid=; Path=/; Max-Age=0'
@@ -86,12 +102,23 @@ export function boardApp(options: AppOptions) {
       res.end(JSON.stringify(body))
     }
     if (pathname === '/board') {
+      if (failsStrangers !== undefined && sid !== null && !everIssued.has(sid))
+        return reply(failsStrangers, { error: 'unavailable' })
       const isOpen = board === 'open' || (board === 'public' ? cookies !== '' : user !== null)
+      if (!isOpen)
+        return isEmptySignedOut
+          ? reply(200, { items: [] })
+          : reply(refuse, { error: 'unauthorized' })
       const listed = docs.filter(d => board !== 'own' || d.owner === user)
-      return isOpen
-        ? reply(200, { items: listed.map(({ id, notes }) => ({ id, notes })) })
-        : reply(refuse, { error: 'unauthorized' })
+      const page = drifts ? listed.slice(-PAGE_SIZE) : listed
+      reply(200, { items: page.map(({ id, notes }) => ({ id, notes })) })
+      if (drifts)
+        for (let n = 0; n < PAGE_SIZE; n += 1)
+          docs.push({ id: `d${docs.length + 101}`, owner: null, notes: 'news of the day' })
+      return
     }
+    if (pathname === '/me' && isNewsRead && checkFails !== undefined)
+      return reply(checkFails, { error: 'unavailable' })
     if (user === null) return reply(refuse, { error: 'unauthorized' })
     // A route with a sign-in of its own: it turns a living session away and touches no cookie.
     if (pathname === '/vault') {
@@ -103,6 +130,12 @@ export function boardApp(options: AppOptions) {
     if (pathname === '/sign-out') {
       end(user)
       return reply(200, { ok: true }, 'sid=; Path=/; Max-Age=0')
+    }
+    if (pathname === '/news') {
+      isNewsRead = true
+      reply(200, { news: [] })
+      if (ends === 'after_news') end(user)
+      return
     }
     if (pathname === '/me') {
       reply(200, { userId: `user-${user}` })
@@ -141,6 +174,8 @@ interface RigOptions {
   readonly check: '/me' | 'none'
   /** The host can sign the account in again. */
   readonly mints: boolean
+  /** A proof may sign an account in once more, for itself (`loginAs`). */
+  readonly signsIn?: boolean
 }
 
 let shared: SeamScanSharedHost
@@ -153,7 +188,7 @@ export async function rig(
   t: TestContext,
   app: ReturnType<typeof boardApp>,
   themes: Themes,
-  { check, mints }: RigOptions = { check: '/me', mints: false },
+  { check, mints, signsIn = false }: RigOptions = { check: '/me', mints: false },
 ) {
   const { origin } = await listenDisposable(t, app.handler)
   const isThemed = (u: User) => themes === 'both' || (themes === 'bob_only' && u === 'bob')
@@ -173,10 +208,21 @@ export async function rig(
   })
   const rt = await createSeamScanRuntimeOnHost(
     { kind: 'shared', host: shared },
-    { target: origin, personas: { alice: personaOf('alice', 't1'), bob: personaOf('bob', 't2') } },
+    {
+      target: origin,
+      personas: { alice: personaOf('alice', 't1'), bob: personaOf('bob', 't2') },
+      ...(signsIn
+        ? {
+            mintIsolatedSession: async ({ personaHandle }) =>
+              mintedLogin({ headers: { Cookie: `sid=${app.login(personaHandle as User)}` } }),
+          }
+        : {}),
+    },
   )
   t.after(() => rt.dispose())
-  return rt
+  /** How often the host reported `kind` in this run. */
+  const eventCount = (kind: string) => shared.storage.eventsOfKinds(rt.cell.run.id, [kind]).length
+  return Object.assign(rt, { eventCount })
 }
 
 export const plant = `const [a, b] = kovo.personas

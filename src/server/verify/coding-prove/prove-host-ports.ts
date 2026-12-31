@@ -32,6 +32,7 @@ import type {
   TransientForkFaultReason,
 } from '../../core/ports/target-forkability.ts'
 import type { ForkWitnessPort } from '../../core/ports/guest-witness-ports.ts'
+import type { PersonaSessionStamp } from '../../core/ports/persona-session-stamp.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
 import type { CodingProveHostOptions } from './prove-host.ts'
@@ -100,6 +101,7 @@ export type ProveSessionEnd = (session: string) => void
  * ids before the wire. `addressesSharedPrincipal` is the same attested lookup, read by settlement (a revocation naming
  * a shared persona's own principal is never a round-provisioned subject). `unavailable` = no run broker (the round is
  * counted; settlement still refuses a shared subject).
+ * `verifySessions` is the other way a session ends: by itself, without a word to the round.
  */
 export type ProveSessionEndingRoundPort =
   | {
@@ -110,6 +112,15 @@ export type ProveSessionEndingRoundPort =
         pathname: string,
         sharedPersonas: ReadonlySet<string>,
       ) => boolean
+      /**
+       * Ask the app whether every login round `session` was served on still lives, where nothing showed it since, and name
+       * the stretches in which its hops count for nobody. `leaseOn`: the round's present hold on an origin.
+       */
+      readonly verifySessions: (
+        session: string,
+        leaseOn: (origin: string) => string | null,
+        signal: AbortSignal,
+      ) => Promise<readonly Pick<PersonaSessionStamp, 'login' | 'gaps'>[]>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

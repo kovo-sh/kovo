@@ -568,22 +568,22 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const answeredAt = windows.tick()
     s.custodyExchange = null
     s.sessionVerifiedAlive = false
+    s.readsSignedOut = false
     const settled = await this.recoverExchangePersona(
       ...([ctx, s, req, grant, reauthAttempted, answeredAt] as const),
     )
     // The check page still serves the session: nobody retries on that.
-    const lives = settled?.kind === 'session_lives'
-    const recovery = lives ? null : settled
+    const recovery = settled?.kind === 'session_lives' ? null : settled
     if (!s.includePersona || !s.personaHandle) return recovery
     const runKey = this.resolveScopeRunKey(req, grant)
     const { recoveryKey } = s.effectivePersona
     const personaKey = personaSessionKeeperKey(runKey, s.personaHandle, recoveryKey)
-    const { origin } = s.url
-    windows.settle(s, req, { personaKey, origin }, answeredAt)
+    const session = { personaKey, origin: s.url.origin }
+    windows.settle(s, req, session, answeredAt)
     s.sessionVerifiedAlive =
       s.sessionStanding === 'open' &&
       req.forkDial === undefined &&
-      (lives || windows.wasVerifiedAliveAfter(personaKey, origin, s.sessionSentAt))
+      windows.wasVerifiedAliveAfter(session, s.sessionSentAt)
     return recovery
   }
 
@@ -663,6 +663,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
     const loginKey = personaLoginKey(exchange.personaKey, shared ? null : s.initialOrigin)
     const jar = this.observeSessionEnd(s, req, grant, exchange, loginKey, classified.expired)
     if (jar.kind !== 'live') s.evidenceInvalid = 'stale_generation'
+    s.readsSignedOut = classified.expired
     sessionWindows.noteWireEnd({ ...answered, isExpired: classified.expired }, jar.kind)
     // The session was dead before this response (a session end this response itself attests is its own old login's).
     const killedBefore =
@@ -715,7 +716,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       },
       personaHeaders: s.personaHeaders,
       host: custodyHost,
-      flightHost: signal => this.brokerCustodyHost(req, grant, personaHandle, signal, signal),
+      flightHost: signal =>
+        this.brokerCustodyHost(req, grant, personaHandle, signal, signal, 'own_session'),
       refresh: !handler
         ? null
         : async flightSignal => {
@@ -896,7 +898,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       sessionDoubt: false,
       sessionSentAt: this.authCustody.sessionWindows.tick(),
       ...{ sessionStanding: 'open', personaSession: null, sessionVerifiedAlive: false },
-      ...{ custodyExchange: null, isMadeUpTwin: false },
+      ...{ readsSignedOut: false, custodyExchange: null, isMadeUpTwin: false },
       personaLease: null,
       rawBody: '',
       wireRequestBody: null,
