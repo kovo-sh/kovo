@@ -16,24 +16,31 @@ import type { PreEnqueueFailure } from './pre-enqueue-check.mts'
  * kernel): the recall twin of the FP pins.
  */
 export const TP_SCENARIOS_PARITY_SUITE = 'tests/tp-scenarios-parity.test.ts'
+const PARITY_PIN_SUITE = 'tests/kernel-parity-pin.test.ts'
 export const KERNEL_GUARD_SUITES: readonly string[] = [
+  'tests/kernel-custody-view-body-read-guard.test.ts',
   'tests/kernel-evidence-binding-coverage.test.ts',
-  'tests/kernel-parity-pin.test.ts',
+  PARITY_PIN_SUITE,
   TP_SCENARIOS_PARITY_SUITE,
 ]
 /** R3-05 reviewer lines for the TP scenario recall floor (C103): FP tightening must keep every `active` TP. */
 export function tpScenariosReviewLines(): string[] {
   return [
-    `   \`${TP_SCENARIOS_PARITY_SUITE}\` must pass beside \`tests/kernel-parity-pin.test.ts\` (0 active TP regressions,`,
+    `   \`${TP_SCENARIOS_PARITY_SUITE}\` must pass beside \`${PARITY_PIN_SUITE}\` (0 active TP regressions,`,
     '   0 clean-twin FPs); state in your verdict summary whether the diff promotes any non-`active` case to `active`.',
   ]
 }
-/** Registry checks of the kernel fast guard (spec ids): the static hits R3-05 reviewer edits have introduced. */
+/**
+ * Registry checks of the kernel fast guard (spec ids): the static hits R3-05 reviewer edits have introduced, and the two
+ * commit-trailer guards, the kernel lane's most frequent deterministic rejection.
+ */
 export const KERNEL_GUARD_CHECK_IDS: ReadonlySet<string> = new Set([
   'check-bl-heuristic-ratchet',
   'check-layer-boundaries',
   'check-status-literals',
   'check-provider-secrets',
+  'check-contract-change',
+  'check-verdict-flip',
 ])
 // --- Script contract suites (THROUGHPUT-5X-B-PRE-ENQUEUE-CONTRACT-AUTOFIX) ---------------------------------------
 const isDirectScriptsChild = (p: string, prefix: string) =>

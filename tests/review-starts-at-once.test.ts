@@ -44,7 +44,9 @@ test('a red guard cancels the running review and is the job failure', async t =>
     session: [{ after: FOREVER, writes: 'stray.txt' }],
   })
   const head = rig.tip()
-  const { result, log, events } = await rig.jobDone({ preFails: true })
+  // The check agrees with the guard once that is known to be red.
+  const pre = (_n: number, said: (line: RegExp) => Promise<void>) => said(/step=guard /)
+  const { result, log, events } = await rig.jobDone({ preFails: true, pre })
   assert.equal(result.exit, 1)
   assert.equal(result.detail, 'merge-failed')
   assert.equal(result.mergePending, undefined)

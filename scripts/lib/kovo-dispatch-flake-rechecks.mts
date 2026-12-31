@@ -6,6 +6,7 @@
  *     dispatcher with a running review must keep relaying its log and be able to cancel it;
  *   - `guard` re-runs the suites of a red kernel fast guard before any full check has a verdict on the head. It ledgers
  *     nothing. Only a case that ran and failed again confirms the guard; anything else leaves it open.
+ *   - `cancel` ends the children that still run, once nothing depends on their answer. A cancelled one recovers nothing.
  * A failed result has one verdict, and the guard's retry is not repeated for the same files on the same heads.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,11 +16,12 @@ import {
   defaultOffload,
   type FlakeRecheckVerdict,
   type FlakeRerun,
+  PRE_ENQUEUE_FLAKE_RECHECK,
   recheckPreEnqueueFlake,
   unledgeredFlakeRecheck,
 } from './kovo-dispatch-auto-merge.mts'
 import { defaultGit } from './kovo-dispatch-kernel-overlap.mts'
-import { runJsonChild } from './kovo-dispatch-kernel-steps.mts'
+import { runJsonChild, startStep, type StepRun } from './kovo-dispatch-kernel-steps.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 
@@ -44,6 +46,7 @@ export interface FlakeRechecks {
   now(failure: Failed): FlakeRecheckVerdict
   beside(failure: Failed): Promise<FlakeRecheckVerdict>
   guard(failure: Failed): Promise<GuardRecheck>
+  cancel(why: string): Promise<void>
 }
 
 const SELF = fileURLToPath(import.meta.url)
@@ -66,7 +69,9 @@ function guardRecheck({ verdict, rerun }: Unledgered): GuardRecheck {
 }
 
 export function flakeRechecks(job: Job, host: Host): FlakeRechecks {
-  const { repoRoot, env, say } = host
+  const { repoRoot, say } = host
+  const env = host.env as NodeJS.ProcessEnv
+  const running = new Set<StepRun<unknown>>()
   const verdicts = new WeakMap<Failed, FlakeRecheckVerdict>()
   let earlier: FlakeRerun | null = null
   const keep = (failure: Failed, verdict: FlakeRecheckVerdict) => {
@@ -78,8 +83,17 @@ export function flakeRechecks(job: Job, host: Host): FlakeRechecks {
     try {
       const file = join(dir, 'input.json') // a failure's output may be longer than an argument can be
       writeFileSync(file, JSON.stringify(input))
-      const at = { cwd: repoRoot, env: env as NodeJS.ProcessEnv, say }
-      return await runJsonChild<T>(`flake recheck of ${job.stream}`, [SELF, CHILD_FLAG, file], at)
+      const step = startStep(
+        PRE_ENQUEUE_FLAKE_RECHECK,
+        job.stream,
+        onChild => {
+          const at = { cwd: repoRoot, env, say, onChild }
+          return runJsonChild<T>(`flake recheck of ${job.stream}`, [SELF, CHILD_FLAG, file], at)
+        },
+        { repoRoot, env, say, git: defaultGit },
+      )
+      running.add(step)
+      return await step.done.finally(() => running.delete(step))
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -108,6 +122,9 @@ export function flakeRechecks(job: Job, host: Host): FlakeRechecks {
       } catch (err) {
         return { kind: 'open', why: (err as Error).message }
       }
+    },
+    cancel: async why => {
+      await Promise.all([...running].map(step => step.cancel(why)))
     },
   }
 }

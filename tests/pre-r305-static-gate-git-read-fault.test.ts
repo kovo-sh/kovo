@@ -1,5 +1,5 @@
 /**
- * Proof (P1 candidate 5, infra-fault-as-verdict): the pre-R3-05 static gate must treat a governance guard's
+ * Proof (P1 candidate 5, infra-fault-as-verdict): the kernel fast guard must treat a governance guard's
  * GATE_GIT_READ_FAILED_EXIT (3: a verdict-bearing git read failed, no verdict on the branch) as a `fault`, never a
  * branch `fail`. The guard stub runs the real `runGateFailingClosedOnGitRead` + `gateGitRead` primitive in a
  * checkout with no git repo, so its exit 3 comes from the production code path. The twin (exit 1, a real
@@ -14,7 +14,7 @@ import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const GATE_CLI = join(ROOT, 'scripts/lib/kovo-dispatch-pre-r305-static-gate.mts')
+const GATE_CLI = join(ROOT, 'scripts/lib/kovo-dispatch-kernel-overlap.mts')
 const GATE_GIT = pathToFileURL(join(ROOT, 'scripts/lib/gate-git.mts')).href
 
 /** A non-git checkout whose contract-change guard either hits a git-read failure or reports a violation. */
@@ -49,8 +49,8 @@ function checkout(
 const runGate = (wt: string) => {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_CEILING_DIRECTORIES: dirname(wt) }
   delete env.NODE_TEST_CONTEXT
-  const r = spawnSync(process.execPath, [GATE_CLI, '--root', wt, '--base', 'main'], {
-    cwd: ROOT,
+  const r = spawnSync(process.execPath, [GATE_CLI, '--kernel-fast-guard-child', '--base', 'main'], {
+    cwd: wt,
     env,
     encoding: 'utf8',
   })
@@ -70,7 +70,7 @@ test('real process: a contract-change git-read failure (exit 3) is a pre-R3-05 f
 
 test('clean twin: a contract-change violation (exit 1) stays a pre-R3-05 fail', t => {
   const r = runGate(checkout(t, 'violation'))
-  assert.equal(r.status, 1)
+  assert.equal(r.status, 0)
   assert.equal(r.verdict.kind, 'fail')
   assert.equal(r.verdict.failure.reason, 'contract-change')
 })

@@ -333,6 +333,8 @@ export function reviewerPreExitChecklist(base: string): string[] {
     '     `node scripts/check-layer-boundaries.ts`',
     '     `node scripts/check-status-literals.ts --baseline scripts/status-literals-baseline.json`',
     `     \`node scripts/check-provider-secrets.mts --base ${base}\``,
+    `     \`node scripts/check-contract-change.ts --base ${base}\``,
+    `     \`node scripts/check-verdict-flip.ts --base ${base}\``,
     `     \`${poolTestCommand(KERNEL_GUARD_SUITES)}\` (\`node --test\` on a pool node, never this host)`,
     '   The host re-runs exactly this guard after you exit; a failure sends you ONE fix-up pass with its output,',
     '   and a second failure fails the review closed.',
