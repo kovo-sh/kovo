@@ -193,7 +193,7 @@ export type SetCookieTransition =
  * One renewed cookie a refused read stands behind. A `403` / `404` answer minted `mintedHmac` for cookie `name`, and the
  * host then read the persona's own identity with that cookie as its only credential: the app answered with the id it had
  * attested for the persona before, and gives no visitor. `valueHmac` is that value, or the one the identity read renewed
- * it into.
+ * it into. In a {@link CompanionRenewal} the answer that minted it may also be a plain `2xx`.
  */
 export interface RefusalProof {
   readonly name: string
@@ -204,8 +204,23 @@ export interface RefusalProof {
 }
 
 /**
+ * The session cookies the server renewed beside vault cookies that never change (`theme=dark` beside a rolling `sid`). The
+ * host asked an identity page twice before it wrote this: the steady vault cookies alone did not name the persona, and the
+ * renewed ones alone did. The fields read as those of a `renewed_persona` binding; a `refusalProofs` entry here may also
+ * name the value that identity read itself renewed.
+ */
+export interface CompanionRenewal {
+  readonly atomHmacs: readonly WireBindingHmac[]
+  readonly rootHmacs: readonly WireBindingHmac[]
+  readonly jarId: WireBindingHmac
+  readonly cookieScopes: readonly string[]
+  readonly refusalProofs?: readonly RefusalProof[]
+}
+
+/**
  * C104a W0-A2: the persona whose vault custody the broker put on one hop's wire. `persona`: the broker transmitted
- * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed.
+ * persona credentials and `atomHmacs` are exactly the request atoms on the carriers the vault contributed;
+ * `companionRenewal` names the session cookies proven to have been renewed beside them (absent: none was proven).
  * `renewed_persona`: no vault atom rode, but `atomHmacs` are session cookies the server renewed, link by link, from the
  * persona's vault values `rootHmacs`, inside the one session jar `jarId` (HMAC) and the exact vault slots `cookieScopes`
  * (`[name, path, domain]` JSON); a rule that needs the vault value itself keeps reading `persona` only. The link between
@@ -217,6 +232,7 @@ export type HostPersonaBinding =
       readonly kind: 'persona'
       readonly personaHandle: string
       readonly atomHmacs: readonly WireBindingHmac[]
+      readonly companionRenewal?: CompanionRenewal
     }
   | {
       readonly kind: 'renewed_persona'
@@ -262,6 +278,15 @@ export type WireAuthCustodyPlane =
       readonly reason: 'fact_log_unbound' | 'exchange_unrecorded' | 'broker_unprojected'
     }
 
+/** Frozen copies of the array fields of a renewal; `refusalProofs` stays absent when it was. */
+const frozenRenewalLists = (r: CompanionRenewal) => ({
+  rootHmacs: Object.freeze([...r.rootHmacs]),
+  cookieScopes: Object.freeze([...r.cookieScopes]),
+  ...(r.refusalProofs === undefined
+    ? {}
+    : { refusalProofs: Object.freeze(r.refusalProofs.map(p => Object.freeze({ ...p }))) }),
+})
+
 /** Deep-frozen copy of one exchange's wire-auth custody (the host fact never aliases the caller's arrays). */
 export function freezeHostWireAuthCustody(
   custody: HostWireAuthCustody | undefined,
@@ -288,17 +313,14 @@ export function freezeHostWireAuthCustody(
         : {
             ...binding,
             atomHmacs: Object.freeze([...binding.atomHmacs]),
-            ...(binding.kind === 'renewed_persona'
+            ...(binding.kind === 'renewed_persona' ? frozenRenewalLists(binding) : {}),
+            ...(binding.kind === 'persona' && binding.companionRenewal !== undefined
               ? {
-                  rootHmacs: Object.freeze([...binding.rootHmacs]),
-                  cookieScopes: Object.freeze([...binding.cookieScopes]),
-                  ...(binding.refusalProofs === undefined
-                    ? {}
-                    : {
-                        refusalProofs: Object.freeze(
-                          binding.refusalProofs.map(p => Object.freeze({ ...p })),
-                        ),
-                      }),
+                  companionRenewal: Object.freeze({
+                    ...binding.companionRenewal,
+                    atomHmacs: Object.freeze([...binding.companionRenewal.atomHmacs]),
+                    ...frozenRenewalLists(binding.companionRenewal),
+                  }),
                 }
               : {}),
           },

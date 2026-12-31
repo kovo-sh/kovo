@@ -12,7 +12,11 @@ import {
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
-import { splitRenewalProofSetCookies } from './broker-renewal-proof.ts'
+import {
+  companionRequestOf,
+  isUnnamedAnswer,
+  splitRenewalProofSetCookies,
+} from './broker-renewal-proof.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -84,6 +88,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     method: BrokerHttpRequest['method'],
     body: string | Buffer | undefined,
   ): void {
+    // Asked with some of its cookies left out, the app may answer as to a new visitor: the jar keeps the session it has.
+    if (isUnnamedAnswer(s.companionProof, s.response)) {
+      s.extraSecrets.push(...discardedCookieSecrets(s.response, s.url))
+      return
+    }
     // DJ-RCP S2 (CE-22): the persona's `principalEpoch` already moved at this hop's wire settle on ANY `Set-Cookie`
     // (`stampHopJarLineage`), jar-less and `frozen_jar` hops included; a cut raw line leaves the jar state unattested.
     if (s.response.setCookieLineTruncated === true) s.lineage.gap('header_truncated')
@@ -153,9 +162,11 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
     return {
       ...{ s, req, secrets, rawResponseHeaders: s.response.headers },
       // A followed hop that still writes re-sends the exchange's own body; one that dropped it is a `GET`.
-      request: s.identityBaseline
-        ? { kind: 'identity_baseline', isOwnPage: asksOwnVerifyPage(s, req, grant) }
-        : personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
+      request: s.companionProof
+        ? companionRequestOf(s.companionProof, s.response)
+        : s.identityBaseline
+          ? { kind: 'identity_baseline', isOwnPage: asksOwnVerifyPage(s, req, grant) }
+          : personaRequestOf(method, s.wireRequestBody, req.roundMints ?? []),
       nowMs: this.now(),
       tenant: personaHandle ? (grant.personas?.get(personaHandle)?.tenantRef ?? null) : null,
       headerProfile: this.transportConfig.headerProfile,

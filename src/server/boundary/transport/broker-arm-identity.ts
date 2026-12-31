@@ -197,7 +197,9 @@ function wireAuthJarOf(
     vaultCookieScopes: s.vaultCookieScopes,
     jarCookieNames: s.wireCredentialProvenance.jarCookieNames,
     credentialsWithheld:
-      req.hostOnlyVaultAtom !== undefined || req.hostOmitCredentialAtoms !== undefined,
+      req.hostOnlyVaultAtom !== undefined ||
+      req.hostOmitCredentialAtoms !== undefined ||
+      (request.kind === 'companion_proof' && request.rides === 'steady'),
     request,
     status: s.response.status,
     inRedirectChain,

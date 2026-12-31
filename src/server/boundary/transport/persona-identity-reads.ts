@@ -78,6 +78,8 @@ export interface IdentityRead {
   readonly pathAndQuery: string
   /** Whether `answer` is the persona's own: every value that identifies it, and all that only signed-in callers see. */
   readonly names: (answer: IdentityAnswer) => boolean
+  /** Whether `answer` may be the persona's: it holds one value that identifies it, or the host cannot read it whole. */
+  readonly mayName: (answer: IdentityAnswer) => boolean
 }
 
 /** The server answered the visitor, rather than being too busy or down to. */
@@ -211,6 +213,11 @@ function identityOn(path: IdentityPath, handle: string): IdentityRead | null {
         signedInOnly.every(([at, value]) => booleans.get(at) === value)
       )
     },
+    mayName: ({ body }) => {
+      const seen = observe(body)
+      if (seen.kind !== 'object') return seen.kind === 'unreadable'
+      return ownIds.some(([at, { wire }]) => seen.fields.identifiers.get(at)?.wire === wire)
+    },
   }
 }
 
@@ -255,6 +262,16 @@ export class PersonaIdentityReads {
       if (read !== null) return read
     }
     return null
+  }
+
+  /**
+   * Whether `answer` may be that of any persona a page of `origin` tells apart. Stricter than `names`: it is asked of
+   * cookies that must not sign anybody in, so a partial or unreadable answer counts as a persona's.
+   */
+  namesAnyPersona(runKey: string, origin: string, answer: IdentityAnswer): boolean {
+    return [...(this.#runs.get(runKey)?.values() ?? [])]
+      .filter(path => path.origin === origin)
+      .some(path => [...path.personas.keys()].some(h => identityOn(path, h)?.mayName(answer)))
   }
 
   disposeRun(runKey: string): void {

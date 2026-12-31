@@ -7,7 +7,7 @@
  */
 import { egressUniverseOf, exchangeUniverseIdOf } from '../../core/ids/exchange-universe.ts'
 import type { HostExchangeKind } from '../../core/ids/host-exchange-kind.ts'
-import { requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
+import { type CanonicalOrigin, requireCanonicalOrigin } from '../../core/ports/floor-and-load.ts'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
 import { personaSessionKeeperKey } from '../../broker-session-isolation.ts'
 import { buildPersonaHeader } from '../custody/vault.ts'
@@ -82,13 +82,23 @@ import {
   IdentityBaselines,
 } from './broker-identity-baseline.ts'
 import {
+  type CompanionProofHop,
+  type CompanionProofInput,
+  hasOpenCompanion,
   identityReadRequest,
+  isUnnamedAnswer,
+  type PlannedHop,
   type ProofCookie,
   RENEWAL_PROOF_FAILED_EVENT,
   ridesOwnSession,
+  type RenewalProofInput,
+  settleCompanionRenewal,
   settleUnprovenRenewal,
 } from './broker-renewal-proof.ts'
-import { mergeHopCookies } from './broker-hop-cookie-merge.ts'
+import { mergeHopCookies, type VaultCookieCredential } from './broker-hop-cookie-merge.ts'
+import { SHARED_LOGIN } from './broker-credential-place.ts'
+import { sessionScopeOf } from '../../core/auth/principal-binding.ts'
+import type { SessionJar } from './broker-jar-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 
@@ -291,6 +301,14 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
           answer,
           { event },
         ),
+      settlePersona: async (persona, page) => {
+        const personaHeaders = buildPersonaHeader(persona, x.origin)
+        const jar = this.getOrCreateSessionJar(page, grant)
+        if (!jar || !personaHeaders) return
+        const { handle: personaHandle } = persona
+        const ride = { jar, personaHandle, personaHeaders, persona, login: SHARED_LOGIN }
+        await this.settleRenewals({ ...ride, origin: x.origin, signal }, page, grant, true)
+      },
       event,
     })
     await this.identityBaselines.ensure(runKey, x, inputOf, s.signal ?? s.deadline)
@@ -301,50 +319,114 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
 
   /**
    * Before a persona hop rides a session cookie a refused read minted, ask the app whose it is
-   * (`settleUnprovenRenewal`). A read that fails is reported and leaves the cookie unattested.
+   * (`settleUnprovenRenewal`); before one rides a renewed cookie beside vault cookies that never change, ask it which of
+   * them sign the persona in (`settleCompanionRenewal`). A lab fork, a host probe, a cross-site hop and a frozen jar,
+   * which keeps no cookie the read renews, ask only the first.
    */
   protected async proveHopRenewal(
     s: ExchangeHopState,
     req: BrokerHttpRequest & JarIsolationScope,
     grant: Grant,
   ): Promise<void> {
-    const { jar, personaHandle } = s
-    if (!jar || !personaHandle || !s.personaHeaders || !ridesOwnSession(req)) return
-    const runKey = this.resolveScopeRunKey(req, grant)
-    const store = { personaHandle, jarId: jar.jarKey, origin: s.initialOrigin }
-    const ledger = this.wireAuthCustody.renewed(runKey)
-    if (ledger.unprovenOn(store) === null) return
-    const signal = s.signal ?? s.deadline
-    const event = this.runEventOf(runKey, grant)
+    const { jar, personaHandle, personaHeaders } = s
+    if (!jar || !personaHandle || !personaHeaders || !ridesOwnSession(req)) return
+    const asksCompanion =
+      req.forkDial === undefined &&
+      req.hostCrossSite === undefined &&
+      req.probeClass !== PERSONA_LIVENESS_PROBE_CLASS &&
+      sessionScopeOf(req.session)?.kind !== 'frozen_jar'
     const persona = grant.personas?.get(personaHandle)
-    const credential = {
-      personaCookieRaw: headerCI(s.personaHeaders, 'cookie'),
-      ...{ persona, login: s.effectivePersona },
-    }
-    const wouldSend = (pathAndQuery: string): ReadonlyMap<string, string> => {
-      const url = new URL(pathAndQuery, s.initialOrigin)
-      const { mergedCookies } = mergeHopCookies({
-        ...{ ...credential, url, isCrossSiteHop: false, activeMethod: 'GET' },
+    const ride = { jar, personaHandle, personaHeaders, persona, login: s.effectivePersona }
+    const signal = s.signal ?? s.deadline
+    await this.settleRenewals(
+      { ...ride, origin: s.initialOrigin, signal },
+      req,
+      grant,
+      asksCompanion,
+    )
+  }
+
+  /** Ask what `ride`'s jar leaves open before `req`. A read that fails is reported and settles nothing. */
+  private async settleRenewals(
+    ride: Pick<VaultCookieCredential, 'persona' | 'login'> & {
+      readonly jar: SessionJar
+      readonly personaHandle: string
+      readonly personaHeaders: Readonly<Record<string, string>>
+      readonly origin: CanonicalOrigin
+      readonly signal: AbortSignal
+    },
+    req: BrokerHttpRequest & JarIsolationScope,
+    grant: Grant,
+    asksCompanion: boolean,
+  ): Promise<void> {
+    const { jar, personaHandle, personaHeaders, persona, login, origin } = ride
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const store = { personaHandle, jarId: jar.jarKey, origin }
+    const ledger = this.wireAuthCustody.renewed(runKey)
+    const event = this.runEventOf(runKey, grant)
+    const hmac = (value: string) => this.wireAuthCustody.bind(runKey, value.trim())
+    const plan = (pathAndQuery: string): PlannedHop => {
+      const merged = mergeHopCookies({
+        ...{ personaCookieRaw: headerCI(personaHeaders, 'cookie'), persona, login },
+        ...{ url: new URL(pathAndQuery, origin), isCrossSiteHop: false, activeMethod: 'GET' },
         jarCookies: [...jar.cookies.values()],
         jarVaultRefreshedAtMs: jar.vaultRefreshedAt ?? 0,
-      }).binding
-      return new Map(
-        [...mergedCookies].map(([k, v]) => [k, this.wireAuthCustody.bind(runKey, v.trim())]),
-      )
-    }
-    const ask = async (pathAndQuery: string, only: readonly ProofCookie[]) => {
-      const read = identityReadRequest(req, { origin: s.initialOrigin, pathAndQuery })
-      const { res, body } = await this.askAsHost(read, grant, signal, {
-        ...{ renewalProof: true, renewalProofOnlyCookies: only, credentialPlace: 'cookie' },
       })
-      const exchangeId = this.recordHostExchange('host_renewal_proof', read, grant, res)
+      const { mergedCookies, jarCookieNames } = merged.binding
+      const hop = {
+        ...{ ...store, altered: false, vaultCookieScopes: merged.vaultCookieScopes },
+        vaultCookies: new Map([...merged.vaultCookies].map(([k, v]) => [k, hmac(v)])),
+        ...{ jarCookieNames: new Set(jarCookieNames), heldCookieNames: new Set<string>() },
+      }
+      const atoms = [...mergedCookies].map(
+        ([name, value]) => ({ carrier: 'cookie', name, valueHmac: hmac(value) }) as const,
+      )
+      return { hop, atoms }
+    }
+    const ask = async (
+      pathAndQuery: string,
+      only: readonly ProofCookie[],
+      companionProof?: CompanionProofHop,
+    ) => {
+      const isSteady = companionProof?.rides === 'steady'
+      const read: BrokerHttpRequest = {
+        ...identityReadRequest(req, { origin, pathAndQuery }),
+        ...(isSteady ? { discardResponseCookies: true } : {}),
+      }
+      const { res, body } = await this.askAsHost(read, grant, ride.signal, {
+        ...{ renewalProof: true, renewalProofOnlyCookies: only, credentialPlace: 'cookie' },
+        ...(companionProof ? { companionProof } : {}),
+      })
+      const kind = isSteady ? 'host_identity_read' : 'host_renewal_proof'
+      const exchangeId = this.recordHostExchange(kind, read, grant, res)
       const atoms = res.wireAuth?.wireCredentialAtoms ?? []
-      return { status: res.status, body, atoms, exchangeId }
+      const minted = new Map(
+        (res.wireAuth?.setCookieTransitions ?? []).flatMap(t =>
+          t.kind === 'minted' ? [[t.name, t.valueHmac] as const] : [],
+        ),
+      )
+      return { status: res.status, body, atoms, exchangeId, minted }
     }
     const reads = this.authCustody.identityReads
+    const wouldSend: RenewalProofInput['wouldSend'] = path =>
+      new Map(plan(path).atoms.map(a => [a.name, a.valueHmac]))
+    const unproven: RenewalProofInput = { runKey, store, ledger, reads, wouldSend, ask, event }
+    const companion: CompanionProofInput = {
+      ...{ runKey, store, ledger, reads, plan, askCompanion: ask, event },
+    }
+    // Beside a vault token the renewed cookie may be a mere preference, so such a login is never asked about.
+    const cookiesAlone = Object.keys(personaHeaders).every(k => k.toLowerCase() === 'cookie')
+    const mayAskCompanion = asksCompanion && cookiesAlone
+    const isOpen =
+      ledger.unprovenOn(store) !== null ||
+      (mayAskCompanion && hasOpenCompanion(companion, req.pathAndQuery))
+    if (!isOpen) return
     const inFlight = this.renewalProofs.get(jar.jarKey)
     if (inFlight !== undefined) return inFlight
-    const proof = settleUnprovenRenewal({ runKey, store, ledger, reads, wouldSend, ask, event })
+    const proof = settleUnprovenRenewal(unproven)
+      .then(() =>
+        mayAskCompanion ? settleCompanionRenewal(companion, req.pathAndQuery) : undefined,
+      )
       .catch((err: unknown) => {
         event(
           RENEWAL_PROOF_FAILED_EVENT,
@@ -485,6 +567,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       wire = ctx.hop.wire
     if (!s.includePersona || !personaHandle || s.deadline.aborted) return null
     if (!wire || wire.protocol === 'ws') return null
+    // Asked with some of its cookies left out, the app's refusal says nothing of the persona's session.
+    if (isUnnamedAnswer(s.companionProof, s.response)) return null
     const { status } = s.response
     // The app may have refused whoever sends no session: the cookie that stayed out may be the one that signs in.
     if (s.loginRide === 'cookies_in_part' && status >= 400 && status < 500) s.sessionDoubt = true
@@ -756,6 +840,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeProjectionB
       ...{ discardResponseCookies: false, crossSite: null, loginRide: 'whole' },
       identityBaseline: false,
       renewalProofOnlyCookies: null,
+      companionProof: null,
       quiesceStamp: null,
       quiesceAdmitted: false,
       evidenceInvalid: null,

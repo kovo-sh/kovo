@@ -49,6 +49,7 @@ import {
 import type { HmacDomainId } from '../../core/ports/arm-identity-port.ts'
 
 import type {
+  CompanionRenewal,
   HostPersonaBinding,
   HostWireAuthCustody,
   RefusalProof,
@@ -76,6 +77,8 @@ export interface RenewedPersonaCustody {
   readonly jarId: WireBindingHmac
   readonly cookieScopes: readonly string[]
   readonly refusalProofs: readonly RefusalProof[]
+  /** The app signs the persona in by these cookies alone and not by the vault cookies beside them. */
+  readonly companionProven: boolean
 }
 
 /**
@@ -463,10 +466,15 @@ export function noteRenewedCookies(
   })
   if (renewed.size === 0) return { atoms: [...atoms], renewedPersona: null }
   const links = [...renewed]
+  const steady = atoms.filter(a => a.vaultOrigin === 'pre_run_vault').map(a => a.valueHmac)
+  const roots = links.map(([, link]) => link.root)
+  const { personaHandle, origin } = hop
+  const standing = ledger.companionStanding({ personaHandle, origin, steady, roots })
   return {
     atoms: atoms.map(a => (renewed.has(a) ? { ...a, vaultOrigin: 'renewed_persona_jar' } : a)),
     renewedPersona: {
-      personaHandle: hop.personaHandle,
+      personaHandle,
+      companionProven: steady.length > 0 && standing === 'proven',
       atomHmacs: links.map(([atom]) => atom.valueHmac),
       rootHmacs: [...new Set(links.map(([, link]) => link.root))].sort(),
       jarId: custody.bind(runKey, JSON.stringify(['jar_id', hop.jarId])),
@@ -665,19 +673,41 @@ export function projectWireAuthCustody(
 }
 
 /** A session no refused read touched keeps the record it always had: `refusalProofs` is written only when non-empty. */
-function renewedBindingOf({
+function renewalOf({
   refusalProofs,
+  personaHandle: _handle,
+  companionProven: _proven,
   ...renewed
-}: RenewedPersonaCustody): HostPersonaBinding {
-  const proofs = refusalProofs.length > 0 ? { refusalProofs } : {}
-  return { kind: 'renewed_persona', ...renewed, ...proofs }
+}: RenewedPersonaCustody): CompanionRenewal {
+  return { ...renewed, ...(refusalProofs.length > 0 ? { refusalProofs } : {}) }
+}
+
+/**
+ * The renewal proven beside the steady vault cookies `steady`. None on a liveness-ablated hop, beside a vault credential
+ * on another carrier, or where one value is both steady and a renewed cookie's root (the kernel refuses such a record).
+ */
+function companionRenewalOf(
+  { renewedPersona, livenessAblatedAtomHmac, wireCredentialAtoms }: WireAuthCustody,
+  steady: ReadonlySet<WireBindingHmac>,
+): { readonly companionRenewal?: CompanionRenewal } {
+  if (renewedPersona?.companionProven !== true || livenessAblatedAtomHmac) return {}
+  const companionRenewal = renewalOf(renewedPersona)
+  const renewed = new Set(companionRenewal.atomHmacs)
+  const areCookies = wireCredentialAtoms.every(
+    a =>
+      a.carrier === 'cookie' ||
+      (a.vaultOrigin !== 'pre_run_vault' && !steady.has(a.valueHmac) && !renewed.has(a.valueHmac)),
+  )
+  const overlaps = [...renewed, ...companionRenewal.rootHmacs].some(h => steady.has(h))
+  return areCookies && !overlaps ? { companionRenewal } : {}
 }
 
 /**
  * C104a W0-A2 (Edge E1): the host fact-log form of one exchange's broker wire-auth custody. `hostPersonaBinding` binds
  * a persona hop to exactly its `pre_run_vault` atoms (PGI M2: the broker's per-atom vault stamp) on the carriers the
  * broker's wire-credential provenance names as vault-contributed; no provenance, or no such atom: `unbound`,
- * unless the hop carried an attested renewed session cookie (`renewed_persona`, never on a liveness-ablated hop). The
+ * unless the hop carried an attested renewed session cookie (`renewed_persona`, never on a liveness-ablated hop). Beside
+ * vault cookies such a cookie joins the `persona` binding as its `companionRenewal` once the app was asked. The
  * kernel-typed atoms drop the stamp (`HostWireAuthCustody` shape only). `livenessAblatedAtomHmac` names the one
  * credential the host left out of the hop (`hostOmitCredentialAtoms`).
  */
@@ -706,9 +736,15 @@ export function hostWireAuthCustodyOf(
   const personaHandle = provenance?.personaHandle ?? null
   const hostPersonaBinding: HostPersonaBinding =
     personaHandle !== null && atomHmacs.length > 0
-      ? { kind: 'persona', personaHandle, atomHmacs }
+      ? {
+          ...{ kind: 'persona', personaHandle, atomHmacs },
+          ...companionRenewalOf(wireAuth, personaAtoms),
+        }
       : wireAuth.renewedPersona !== undefined && !wireAuth.livenessAblatedAtomHmac
-        ? renewedBindingOf(wireAuth.renewedPersona)
+        ? {
+            ...{ kind: 'renewed_persona', personaHandle: wireAuth.renewedPersona.personaHandle },
+            ...renewalOf(wireAuth.renewedPersona),
+          }
         : { kind: 'unbound' }
   return {
     wireCredentialAtoms: wireAuth.wireCredentialAtoms.map(({ carrier, name, valueHmac }) => ({

@@ -5,6 +5,9 @@
  * by caller (`persona-identity-reads.ts`), with that cookie as the ONLY credential, since beside a token or a second cookie
  * the answer may speak for that one. The answer that identifies the persona proves the cookie; any other ends the session's
  * lineage. With no such page, or where the cookie does not reach it, nothing is asked and the cookie stays unattested.
+ *
+ * The same page settles which cookie signs a persona in when vault cookies that never change ride beside a renewed one
+ * ({@link settleCompanionRenewal}): the steady ones alone must not name anybody, and the renewed ones alone must name it.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
@@ -14,8 +17,23 @@ import { parseSetCookieHeaderEntries } from './broker-jar-cookies.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { JarIsolationScope } from './broker-jar-key.ts'
 import { PERSONA_LIVENESS_PROBE_CLASS } from './persona-custody-host.ts'
-import type { IdentityAnswer, PersonaIdentityReads } from './persona-identity-reads.ts'
-import type { RenewedCookieLedger, StoreId } from './renewed-cookie-lineage.ts'
+import {
+  type IdentityAnswer,
+  type IdentityRead,
+  isSettledStatus,
+  type PersonaIdentityReads,
+} from './persona-identity-reads.ts'
+import { readCompleteBrokerBody } from './broker-response-custody.ts'
+import type { RawHttpResponse } from './broker-types.ts'
+import type { WireBindingHmac } from '../../core/ports/kernel-host-ports.ts'
+import {
+  type CookieAtom,
+  isUnnamedProof,
+  type PersonaRequest,
+  type PersonaStoreHop,
+  type RenewedCookieLedger,
+  type StoreId,
+} from './renewed-cookie-lineage.ts'
 import type { VaultStampedAtom } from './wire-auth-atoms.ts'
 
 /** Storage event: how the identity read of an unproven session cookie ended. */
@@ -23,6 +41,9 @@ export const RENEWAL_PROOF_EVENT = 'broker.renewed_session.identity_read'
 
 /** Storage event: the identity read got no answer. */
 export const RENEWAL_PROOF_FAILED_EVENT = 'broker.renewed_session.identity_read_failed'
+
+/** Storage event: which of a persona's cookies the app signs it in by, beside vault cookies that never change. */
+export const COMPANION_PROOF_EVENT = 'broker.companion_renewal.identity_read'
 
 /** Whether `req` rides its persona's session as it stands, nothing withheld, swapped, mutated or replayed. */
 export const ridesOwnSession = (req: BrokerHttpRequest): boolean =>
@@ -63,6 +84,29 @@ export interface ProofCookie {
   readonly name: string
   readonly valueHmac: string
 }
+
+/** A companion proof hop: the persona's steady vault cookies alone, or its renewed session cookies alone. */
+export type CompanionProofHop =
+  | { readonly rides: 'steady' }
+  | { readonly rides: 'renewed'; readonly names: IdentityRead['names'] }
+
+/** The hop as the renewed cookie ledger and the jar read it: both take its cookies only when the answer names the persona. */
+export function companionRequestOf(
+  hop: CompanionProofHop,
+  response: Pick<RawHttpResponse, 'status' | 'body' | 'bodyTruncated'>,
+): PersonaRequest {
+  if (hop.rides === 'steady') return { kind: 'companion_proof', rides: 'steady' }
+  const read = readCompleteBrokerBody(response)
+  const body = read.kind === 'complete' ? read.text : null
+  const isNamed = hop.names({ status: response.status, body })
+  return { kind: 'companion_proof', rides: 'renewed', isNamed }
+}
+
+/** Whether the answer to a companion proof hop says nothing of the persona's session (`null`: no such hop). */
+export const isUnnamedAnswer = (
+  hop: CompanionProofHop | null,
+  response: Parameters<typeof companionRequestOf>[1],
+): boolean => hop !== null && isUnnamedProof(companionRequestOf(hop, response))
 
 /**
  * What a proof hop carries of `binding`: only the cookies `only` names, each under its exact value. Beside a second
@@ -130,6 +174,13 @@ export interface RenewalProofInput {
   readonly event: (kind: string, message: string, detail: Record<string, unknown>) => void
 }
 
+/** Whether `atoms` are exactly the cookies `only`: beside another credential, an answer may speak for that one. */
+const rodeAlone = (atoms: readonly CookieAtom[], only: readonly ProofCookie[]): boolean =>
+  atoms.length === only.length &&
+  only.every(c =>
+    atoms.some(a => a.carrier === 'cookie' && a.name === c.name && a.valueHmac === c.valueHmac),
+  )
+
 /** Settle the unproven cookies of `store`, if the app can be asked about them. A failed read settles nothing. */
 export async function settleUnprovenRenewal(x: RenewalProofInput): Promise<void> {
   const { ledger, store, runKey } = x
@@ -142,14 +193,7 @@ export async function settleUnprovenRenewal(x: RenewalProofInput): Promise<void>
   const reachesPath = unproven.links.every(l => planned.get(l.name) === l.valueHmac)
   if (!reachesPath) return
   const answer = await x.ask(pathAndQuery, unproven.links)
-  const carriedAlone =
-    answer.atoms.length === unproven.links.length &&
-    unproven.links.every(l =>
-      answer.atoms.some(
-        a => a.carrier === 'cookie' && a.name === l.name && a.valueHmac === l.valueHmac,
-      ),
-    )
-  if (!carriedAlone) return
+  if (!rodeAlone(answer.atoms, unproven.links)) return
   const { status, exchangeId } = answer
   const proven = identity.names(answer) && ledger.prove(store, answer.atoms, exchangeId)
   if (!proven) ledger.refute(store, unproven)
@@ -160,4 +204,88 @@ export async function settleUnprovenRenewal(x: RenewalProofInput): Promise<void>
       : 'A session cookie minted by a refused read did not answer as its persona.',
     { persona: store.personaHandle, status, proven, pathAndQuery, exchangeId },
   )
+}
+
+/** The cookies a persona `GET` of one path would carry now, as the renewed cookie ledger reads a hop. */
+export interface PlannedHop {
+  readonly hop: PersonaStoreHop
+  readonly atoms: readonly CookieAtom[]
+}
+
+export interface CompanionProofInput {
+  readonly runKey: string
+  readonly store: StoreId
+  readonly ledger: Pick<
+    RenewedCookieLedger,
+    'renewedOn' | 'companionStanding' | 'settleCompanion' | 'citeIdentityRead'
+  >
+  readonly reads: Pick<PersonaIdentityReads, 'readOf' | 'namesAnyPersona'>
+  readonly plan: (pathAndQuery: string) => PlannedHop
+  /** Ask the path with the cookies `only` as the sole credential; `minted`: what the answer set, by name. */
+  readonly askCompanion: (
+    pathAndQuery: string,
+    only: readonly ProofCookie[],
+    hop: CompanionProofHop,
+  ) => Promise<CarriedIdentityAnswer & { readonly minted: ReadonlyMap<string, WireBindingHmac> }>
+  readonly event: RenewalProofInput['event']
+}
+
+/** The steady vault cookies and the renewed ones a `GET` of `pathAndQuery` mixes, if nobody asked about them yet. */
+function openCompanion({ store, ledger, plan }: CompanionProofInput, pathAndQuery: string) {
+  const { hop, atoms } = plan(pathAndQuery)
+  const links = ledger.renewedOn(hop, atoms)
+  const steady = atoms.filter(a => hop.vaultCookies.get(a.name) === a.valueHmac)
+  if (links.size === 0 || steady.length === 0) return null
+  const { personaHandle, origin } = store
+  const roots = [...links.values()].map(({ root }) => root)
+  const cookies = { personaHandle, origin, steady: steady.map(a => a.valueHmac), roots }
+  if (ledger.companionStanding(cookies) !== null) return null
+  return { cookies, steady, renewed: [...links.keys()] }
+}
+
+/** Whether {@link settleCompanionRenewal} has something to ask before a `GET` of `pathAndQuery`. */
+export const hasOpenCompanion = (x: CompanionProofInput, pathAndQuery: string): boolean =>
+  openCompanion(x, pathAndQuery) !== null &&
+  x.reads.readOf(x.runKey, x.store.origin, x.store.personaHandle) !== null
+
+/**
+ * Ask the app which cookies sign the persona in when steady vault cookies ride beside renewed ones. The steady ones alone
+ * must get an answer that names nobody, then the renewed ones alone one that names the persona; anything else refutes the
+ * pair for the run. A read that carried other cookies than asked, or failed, settles nothing.
+ */
+export async function settleCompanionRenewal(
+  x: CompanionProofInput,
+  pathAndQuery: string,
+): Promise<void> {
+  const { ledger, store, runKey } = x
+  const open = openCompanion(x, pathAndQuery)
+  const identity = x.reads.readOf(runKey, store.origin, store.personaHandle)
+  if (open === null || identity === null) return
+  const page = identity.pathAndQuery
+  const planned = x.plan(page).atoms
+  if (
+    ![...open.steady, ...open.renewed].every(c =>
+      rodeAlone(
+        planned.filter(a => a.name === c.name),
+        [c],
+      ),
+    )
+  )
+    return
+  const settle = (standing: 'proven' | 'refuted', status: number): void => {
+    ledger.settleCompanion(open.cookies, standing)
+    x.event(COMPANION_PROOF_EVENT, 'Asked the app which cookies sign the persona in.', {
+      ...{ persona: store.personaHandle, standing, status, pathAndQuery: page },
+    })
+  }
+  const without = await x.askCompanion(page, open.steady, { rides: 'steady' })
+  if (!rodeAlone(without.atoms, open.steady)) return
+  if (!isSettledStatus(without.status) || x.reads.namesAnyPersona(runKey, store.origin, without))
+    return settle('refuted', without.status)
+  const { names } = identity
+  const alone = await x.askCompanion(page, open.renewed, { rides: 'renewed', names })
+  if (!rodeAlone(alone.atoms, open.renewed)) return
+  if (!isHttp2xxStatus(alone.status) || !names(alone)) return settle('refuted', alone.status)
+  ledger.citeIdentityRead(store, open.renewed, alone.minted, alone.exchangeId)
+  settle('proven', alone.status)
 }

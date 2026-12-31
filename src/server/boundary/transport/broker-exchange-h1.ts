@@ -127,6 +127,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
       crossSite: req.hostCrossSite ?? null,
       identityBaseline: options.identityBaseline === true,
       renewalProofOnlyCookies: options.renewalProofOnlyCookies ?? null,
+      companionProof: options.companionProof ?? null,
       askedPathAndQuery: asked.pathAndQuery,
       livenessAblatedAtomHmac: null,
       isCrossOriginHop: false,
