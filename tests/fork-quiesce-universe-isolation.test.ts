@@ -7,29 +7,20 @@
  * tap and the browser visit recorder, onto one real host fact log.
  */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { describe, it, type TestContext } from 'node:test'
 import {
   classifyBrowserHttpRequest,
   resolvePersonaForBrowserRequest,
 } from '../src/server/boundary/browser/scoped-browser.ts'
 import { HOP_LEASE_ONLY, interceptBrowserRequest } from '../src/server/boundary/browser/wire-tap.ts'
-import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import type { BrokerExchangeResult, Grant } from '../src/server/boundary/transport/broker.ts'
+import type { BrokerExchangeResult } from '../src/server/boundary/transport/broker.ts'
 import { BrokerOriginQuiesce } from '../src/server/boundary/transport/broker-origin-quiesce.ts'
-import {
-  OriginBudgetBreaker,
-  resolveHostTimeoutConfig,
-} from '../src/server/boundary/transport/origin-budget-breaker.ts'
-import { UNTRACKED_DISPOSABLE_OBJECTS } from '../src/server/boundary/transport/run-disposable-objects.ts'
 import { liveHostRuntime } from '../src/server/core/fx/host-runtime.ts'
 import { egressUniverseOf } from '../src/server/core/ids/exchange-universe.ts'
 import type { RuntimeForkDial } from '../src/server/core/ports/kovo-scan-runtime-http.ts'
-import { createSeamTrace } from '../src/server/core/ports/run-graph.ts'
 import { createBrowserVisitRecorder } from '../src/server/engine/live-browser-visit-recorder.ts'
-import { createV9BrokerTransport, type V9EgressCtx } from '../src/server/engine/live-egress.ts'
-import { LiveRoleDenialLedger } from '../src/server/engine/live-role-denial-ledger.ts'
-import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { createV9BrokerTransport } from '../src/server/engine/live-egress.ts'
+import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import { ORIGIN_DISPATCH_ABANDONED_MAX_ENTRIES } from '../src/server/run-safety-budgets.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
@@ -43,7 +34,8 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { listenDisposable } from './helpers/disposable.ts'
 import { acceptWsUpgrade } from './helpers/quirk-kit/quirks-wire.ts'
 import { proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { SealedRunBroker } from './helpers/sealed-run-broker.ts'
+import { realEgressContext } from './helpers/real-egress-context.ts'
+import { realGrant } from './helpers/real-grant.ts'
 import {
   balance,
   coupon,
@@ -93,59 +85,21 @@ async function harness(t: TestContext) {
   })
   const forkA = dialOf('fork-a', a)
   const forkB = dialOf('fork-b', b)
-  const runId = `uq-${randomUUID()}`
-  const personas = (Object.keys(ROLES) as Who[]).map((who): ResolvedPersona => ({
-    id: `p-${who}`,
-    handle: who,
-    roleLabel: ROLES[who],
-    tenantRef: TENANT,
-    originAllowlist: [origin],
-    authKind: 'bearer',
-    headerName: null,
-    secret: secretOf(who),
-    canaryMarkers: [],
-  }))
-  const grant = {
-    origin,
-    tier: 3,
-    maxRpsPerOrigin: 1000,
-    allowLocalLab: true,
-    canRead: (o: string) => o === origin,
-    isStateChangeApproved: () => ({ kind: 'approved' as const }),
-    audit: () => {},
-    personas: new Map(personas.map(p => [p.handle, p] as const)),
-    scopePolicy: { mode: 'ephemeral_lab', targetOrigins: [origin], runId },
-  } as unknown as Grant
-  const broker = new SealedRunBroker({ rejectUnauthorized: false })
-  t.after(() => broker.closeTransport())
-  const factLog = new HostFactLog()
-  const ledger = new LiveRoleDenialLedger({})
-  const trace = createSeamTrace()
-  let n = 0
-  const nextId = (): string => `${runId}:x${(n += 1)}`
-  const transport = createV9BrokerTransport({
-    host: {
-      runtime: liveHostRuntime,
-      signal: new AbortController().signal,
-      broker,
-      storage: { checkBudgetExceeded: () => false, noteEndpointProbe: () => {}, event: () => {} },
-      exchangeRecorder: { record: () => ({ id: nextId() }) },
-      trace,
-    },
-    run: { id: runId, scopeRevision: 1 },
-    assignmentId: 'a1',
-    grant,
-    secrets: [],
-    metrics: { terminationReason: 'completed', probesSent: 0 },
-    recordedExchanges: [],
-    exchangeMeta: new Map(),
-    disposableObjects: UNTRACKED_DISPOSABLE_OBJECTS,
-    principalTiers: new Map(),
-    deadlineMs: Date.now() + 60_000,
-    breaker: new OriginBudgetBreaker(resolveHostTimeoutConfig()),
-    factLog,
-    liveRoleDenial: { ledger },
-  } as unknown as V9EgressCtx)
+  const run = realGrant(t, {
+    origins: [origin],
+    maxRpsPerOrigin: 200,
+    personas: (Object.keys(ROLES) as Who[]).map(who => ({
+      ...{ handle: who, roleLabel: ROLES[who], tenantRef: TENANT },
+      ...{ authKind: 'bearer', secret: secretOf(who) },
+    })),
+  })
+  const { broker, grant, assignmentId } = run
+  const { trace, exchangeRecorder } = run.graph
+  const runId = run.run.id
+  const egress = realEgressContext(run)
+  const { factLog } = egress
+  const { ledger } = egress.liveRoleDenial
+  const transport = createV9BrokerTransport(egress)
   /** One `user.fetch` hop; resolves to the exchange id its fact is logged under. */
   const http = async (method: 'GET' | 'POST', forkDial?: RuntimeForkDial): Promise<string> => {
     const before = new Set(factLog.orderedExchanges().map(f => f.exchangeId))
@@ -171,9 +125,11 @@ async function harness(t: TestContext) {
     factLog,
     liveRoleDenial: { ledger },
     count: name => trace.count(name),
-    persist: (_x, forkId) => {
+    persist: (exchange, forkId) => {
       persistedForks.push(forkId)
-      return nextId()
+      const attribution = { workerId: assignmentId, ...(forkId !== undefined ? { forkId } : {}) }
+      return exchangeRecorder.record({ assignmentId, exchange, secrets: run.secrets, attribution })
+        .id
     },
   })
   /** One page hop through the real wire tap. */
