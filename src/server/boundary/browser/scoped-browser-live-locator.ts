@@ -13,7 +13,6 @@ import type {
 } from './launch.ts'
 import type { BrowserInputFile, PlaywrightFilePayload } from './scoped-browser-types.ts'
 import type { NamedSecret } from '../../redact.ts'
-import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { tappedBodyOf } from './wire-tap-resource-types.ts'
 import { withoutMarkers } from './browser-credentials-mode.ts'
 import type {
@@ -160,7 +159,7 @@ function liveRequest(request: Request, g: LivePageGuards): ScopedLiveRequest {
   })
   if (g.requestCustody.kind === 'custodied') {
     const method = request.method().toUpperCase()
-    const rawHeaders = asRawCallerHeaders(withoutMarkers(request.headers()))
+    const rawHeaders = withoutMarkers(request.headers())
     LIVE_REQUEST_CUSTODY.set(
       view,
       Object.freeze({

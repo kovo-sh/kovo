@@ -17,6 +17,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { headerCI, type HeaderBag } from '../../core/http/header-read.ts'
 import { cookieHeaderPairs } from '../transport/broker-hop-cookies.ts'
 import type { BrokerHttpRequest } from '../transport/broker-types.ts'
@@ -60,15 +61,14 @@ function markedBy(headers: HeaderBag): AttachedCookies {
 }
 
 /** `headers` as the page, the app and the record know them. */
-export function withoutMarkers(headers: Record<string, string>): Record<string, string> {
-  if (markedBy(headers) === 'none') return headers
-  return Object.fromEntries(
-    Object.entries(headers).flatMap(([name, value]) => {
-      if (name.toLowerCase() !== 'cookie') return [[name, value]]
-      const own = cookieHeaderPairs(value).filter(([cookie]) => !isMarker(cookie))
-      return own.length === 0 ? [] : [[name, own.map(pair => pair.join('=')).join('; ')]]
-    }),
-  )
+export function withoutMarkers(headers: NonNullable<HeaderBag>): RawCallerHeaders {
+  if (markedBy(headers) === 'none') return asRawCallerHeaders(headers)
+  const own = Object.entries(headers).flatMap(([name, value]) => {
+    if (name.toLowerCase() !== 'cookie') return [[name, value]]
+    const cookies = cookieHeaderPairs(value).filter(([cookie]) => !isMarker(cookie))
+    return cookies.length === 0 ? [] : [[name, cookies.map(pair => pair.join('=')).join('; ')]]
+  })
+  return asRawCallerHeaders(Object.fromEntries(own))
 }
 
 /** What Chromium showed where it paused a request a second time; Playwright keeps the headers of the first. */

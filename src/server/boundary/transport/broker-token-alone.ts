@@ -64,13 +64,14 @@ function ridesCrossSite(
 /** The headers of `login` that `req` carries. `undefined`: it presents nothing of it. */
 export function carriedLoginHeaders(
   req: HostCookieFields,
-  headers: Record<string, string> | undefined,
+  headers: HeaderBag,
   persona: ResolvedPersona | undefined,
   login: VaultCookieCredential['login'],
-): Record<string, string> | undefined {
+): StagedOutboundHeaders | undefined {
   if (req.hostTokenAlone) return tokenAloneHeaders(headers, persona)
   const { hostCrossSite: reach } = req
-  if (reach === undefined || headers === undefined) return headers
+  if (!headers) return undefined
+  if (reach === undefined) return stageOutboundHeaders(headers)
   const riding = loginCookieScopes(persona, login).filter(cookie => ridesCrossSite(cookie, reach))
   const cookies = Object.entries(headers)
     .filter(([name]) => name.toLowerCase() === 'cookie')

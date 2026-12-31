@@ -708,7 +708,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const url = URL.parse(rawUrl)
   if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(onAbortFailed); return }
   const headers = withoutMarkers(request.headers())
-  const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
+  const wireBody = tappedBodyOf(method, headers, request)
   if (wireBody.kind === 'unavailable') {
     // B5: a declared body Chromium neither exposes nor attests empty is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
