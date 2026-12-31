@@ -373,7 +373,8 @@ export async function browserLoginStrategy(
     // the sign-in step budget (`deps.timeoutMs`); a page that never renders it fails at that step.
     const renders = (selector: string) => ({ selector, state: 'visible' as const })
     // A lab with Kovo's fake sign-in provider: its page is one more way a sign-in starts (`lab-idp-sign-in.ts`).
-    const { vendorRoutes } = labSignIn
+    // Only the providers this account may be sent to: the page of another one is none to answer.
+    const { vendorRoutes } = providerSearch.signIn
     const labIdp = hasLabIdp(vendorRoutes)
     const onLabIdp = (what: 'form' | 'none') => labIdpShown(() => opened().page, vendorRoutes, what)
     const signInInputs = [
@@ -588,7 +589,7 @@ export async function browserLoginStrategy(
         if (gaveSecret || Date.now() >= untilMs) return false
         // What was looked at last may be gone before its successor is there.
         await page.locator(':root').count().catch(reportCustodyFailure('page_settle'))
-        return !viaProvider || signInProviderOrigin(labSignIn, page.url()) !== null
+        return !viaProvider || signInProviderOrigin(providerSearch.signIn, page.url()) !== null
       },
     })
 
