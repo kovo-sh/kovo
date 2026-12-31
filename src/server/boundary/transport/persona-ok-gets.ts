@@ -114,14 +114,6 @@ export class PersonaWitnessStore {
     return known?.template
   }
 
-  /** Whether exactly `x` ever served any persona of the run its own answer. */
-  servedAnyone(runKey: string, x: Pick<LivenessTemplate, 'template' | 'pathAndQuery'>): boolean {
-    const prefix = `${runKey}\0`
-    return [...this.gets].some(
-      ([key, w]) => key.startsWith(prefix) && sameLivenessRequest(w.template, x),
-    )
-  }
-
   /** Every witnessed GET of the persona, newest `2xx` first. */
   candidatesFor(personaKey: string): WitnessedGet[] {
     const prefix = `${personaKey}\0`

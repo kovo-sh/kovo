@@ -100,6 +100,7 @@ import { assertNever } from '../../../shared/run-status.ts'
 import { jarSupersededVaultCookie } from './broker-jar-cookies.ts'
 import { livenessKey, sameLivenessRequest } from './persona-liveness-request.ts'
 import { PersonaWitnessStore } from './persona-ok-gets.ts'
+import { PersonaServedAddresses } from './persona-served-addresses.ts'
 import { PersonaLivenessGate } from './persona-liveness-gate.ts'
 import { settleUnattributedRedirect } from './persona-redirect-attribution.ts'
 import { LiveEgressJudges } from './live-egress-judge.ts'
@@ -164,6 +165,8 @@ export class PersonaAuthCustody {
   private readonly lastRemintAt = new Map<string, number>()
   /** Every GET that answered `2xx`, its wire carrier and its latest answer (promotion + corroboration). */
   readonly witnesses = new PersonaWitnessStore()
+  /** Every address that served an account, on whichever login (`broker-refused-session.ts`). */
+  readonly servedAddresses = new PersonaServedAddresses()
   /** Anonymous control: a witness answering `2xx` credential-free is public, never liveness (C-LIVENESS-PUBLIC). */
   readonly gate = new PersonaLivenessGate()
   /** When each session was last named by its check page, and whether that page found it over. */
@@ -249,6 +252,7 @@ export class PersonaAuthCustody {
   ): void {
     if (!vaultCarried(x)) return
     const ok = x.status >= 200 && x.status < 300
+    if (ok) this.servedAddresses.note(x)
     if (ok && credentialDependentResponse(response.headers)) {
       this.lifecycle.noteAuthenticated(x)
       this.healIsolatedDegrade(x, 'liveness_success', host)
@@ -306,6 +310,7 @@ export class PersonaAuthCustody {
     if (evidence) this.lifecycle.noteAuthenticated(x)
     if (evidence) this.witnesses.clearWalk(pk)
     this.principalTargets.noteObserved(x)
+    if (ok) this.servedAddresses.note(x)
     if (ok) this.notePoolSuccess(x)
     if (ok && x.method.toUpperCase() === 'GET') {
       if (evidence && !this.liveness.has(pk) && !this.gate.isPublic(pk, x))
@@ -767,6 +772,7 @@ export class PersonaAuthCustody {
     this.gate.disposeRun(runKey)
     this.sessionWindows.disposeRun(runKey)
     this.witnesses.disposeRun(runKey)
+    this.servedAddresses.disposeRun(runKey)
     const prefix = `${runKey}\0`
     for (const store of [
       this.liveness,
