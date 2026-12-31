@@ -347,6 +347,49 @@ describe('write-time redact() header lines follow the canonical SENSITIVE_HTTP_H
     assertNoSecrets('redact mixed header line', mixed)
     assert.ok(mixed.startsWith('Content-Type: text/plain '), mixed)
   })
+
+  it('the CLI masks the same header names in text, by the one rule it has for names', () => {
+    const family = ['X-Internal-Secret', 'X-Webhook-Signing-Key', 'X-Service-Token', 'X-Forwarded-Cookie']
+    for (const name of [...literalNames, ...family]) {
+      const value = `${T}hdr0a1b2c3 second word`
+      for (const [line, kept] of [
+        [`GET / HTTP/1.1\n${name}: ${value}\nAccept: */*`, 'Accept: */*'],
+        [`Content-Type: text/plain ${name}: ${value}`, 'Content-Type: text/plain '],
+        [`curl -H '${name}: ${value}' https://example.test/x`, "' https://example.test/x"],
+      ] as const) {
+        const out = cli.redactText(line)
+        assertNoSecrets(`cli text ${name}`, out)
+        assert.equal(out.includes('second word'), false, `cli text ${name} leaked trailing words: ${out}`)
+        assert.ok(out.includes(kept), `cli text ${name} over-redacted: ${out}`)
+        assert.equal(cli.redactText(out), out, `cli text ${name} is idempotent`)
+      }
+      assertNoSecrets(`server text ${name}`, redact(`${name}: ${value}`))
+      assertNoSecrets(`cli header map ${name}`, cli.redactHeaders({ [name]: value }))
+    }
+    const fields = [`password: ${T}pw0a1`, `web-1  | secret: ${T}pw0a1`, `{token: ${T}pw0a1}`, `password: "${T}pw 0a1"`]
+    for (const line of [...fields, `Generated admin password: ${T}pw0a1!x`]) {
+      assertNoSecrets(`cli field ${line}`, cli.redactText(line))
+      assertNoSecrets(`server field ${line}`, redact(line))
+    }
+    assert.equal(cli.redactText("curl -H 'Cookie: ' -H 'Accept: */*'"), "curl -H 'Cookie: ' -H 'Accept: */*'")
+  })
+
+  it('ordinary lines with a colon stay readable on both sides', () => {
+    for (const line of [
+      'Content-Type: text/plain; charset=utf-8',
+      'Key figures: 3 of 5 routes were tested',
+      'Kovo stopped: the lab did not answer',
+      'Kovo could not save the key: HTTP 500 from the provider',
+      'error getting credentials: exec: "docker-credential-desktop": executable file not found',
+      'Kovo could not check that the lab refuses forged credentials: connect ECONNREFUSED 127.0.0.1:5432',
+      'primary_key: 42',
+      'http://127.0.0.1:8000/x: 404',
+    ]) {
+      assert.equal(cli.redactText(line), line)
+      assert.equal(redact(line), line)
+    }
+    assert.equal(cli.redactText('api_key: null'), 'api_key: null')
+  })
 })
 
 describe('URL passwords, service-account keys, cut-off PEM keys and quoted cookie headers, on every surface', () => {
@@ -513,5 +556,8 @@ describe('URL passwords, service-account keys, cut-off PEM keys and quoted cooki
     }
     const { cpuMs } = cpuTimed(() => cli.redactText(hostile.markers + hostile.blocks))
     checkPerfBudget({ file: import.meta.filename, name: 'cli-pem', ms: cpuMs, budgetMs: 1_000 })
+    const names = `${'x note: '.repeat(100_000)}${' '.repeat(100_000)}${'the key: '.repeat(50_000)}${'key: ['.repeat(50_000)}`
+    const lines = cpuTimed(() => cli.redactText(names))
+    checkPerfBudget({ file: import.meta.filename, name: 'cli-names', ms: lines.cpuMs, budgetMs: 1_000 })
   })
 })
