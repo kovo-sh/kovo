@@ -183,6 +183,8 @@ test("a boot and a restart check the service, and Kovo's browsers get its hosts"
     assert.deepEqual(input.gate, { host: 'kovo-egress', port: 3128 })
     assert.ok(!JSON.stringify([ready, args, input]).includes(WEB_KEY))
   }
+  assert.ok(!('registerLabGateway' in state.rpc), 'without Firestore the project has one address')
+  assert.ok(!('addProjectAsset' in state.rpc))
   const hosts = state.rpc.registerLabVendorRoutes.routes.hosts.map(h => h.host)
   assert.deepEqual(hosts, [
     'accounts.google.com',
@@ -473,6 +475,10 @@ test('a lab with Firestore starts once the emulator is there and hidden, and sav
     registered: true,
   }
   assert.deepEqual(state.saves, [save])
+  const { gateway } = state.rpc.registerLabGateway
+  assert.equal(state.rpc.addProjectAsset.origin, gateway.origin)
+  assert.match(gateway.origin, /^http:\/\/app-a-[0-9a-f]{8}-firestore:8080$/)
+  assert.deepEqual(gateway.tokens, { kind: 'audience', audience: 'app-a' })
   const { hosts } = state.rpc.registerLabVendorRoutes.routes
   assert.equal(hosts.find(({ host }) => host === 'firestore.googleapis.com').vendor, 'firebase')
 

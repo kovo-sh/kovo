@@ -11,7 +11,13 @@ import { join } from 'node:path'
 import { mock, test, type TestContext } from 'node:test'
 import { setImmediate as turn } from 'node:timers/promises'
 import type { AuthenticateResult } from '../src/server/boundary/auth/persona-auth-types.ts'
-import { createProjectPersona, resolveRunPersonas } from '../src/server/boundary/custody/vault.ts'
+import { registerLabGateway } from '../src/server/boundary/custody/lab-gateway.ts'
+import {
+  buildPersonaHeader,
+  createProjectPersona,
+  resolveRunPersonas,
+} from '../src/server/boundary/custody/vault.ts'
+import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
 import { GlobalKillSwitch } from '../src/server/kill-switch.ts'
 import { Store } from '../src/server/store.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -36,6 +42,8 @@ interface App {
   readonly serverRenews: boolean
   /** Where the page keeps the token: a cookie, or its storage, from where it sends it as a bearer once. */
   readonly keeps?: 'cookie' | 'storage'
+  /** The lab's gateway, which takes the tokens for this audience: the app's own. */
+  readonly gateway?: { readonly origin: string; readonly audience: string }
 }
 
 interface OpenPage {
@@ -76,6 +84,7 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
       sub: subject,
       iat: atMs / 1_000,
       exp: (atMs + app.lifeMs) / 1_000,
+      ...(app.gateway ? { aud: app.gateway.audience } : {}),
     }
     const parts = [
       { alg: 'HS256', typ: 'JWT' },
@@ -184,15 +193,25 @@ async function scanOf(t: TestContext, app: App, handles: readonly string[] = ['a
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
+  const origins = [origin, ...(app.gateway ? [app.gateway.origin] : [])]
   const { id: projectId } = store.createProject({
-    ...{ requestId: randomUUID(), name: 'Pages stay open', seeds: [origin] },
+    ...{ requestId: randomUUID(), name: 'Pages stay open', seeds: origins },
     environment: 'local-lab',
   })
+  if (app.gateway) {
+    const { origin: at, audience } = app.gateway
+    const gateway = {
+      kind: 'gateway' as const,
+      ...{ origin: at, publicHeaders: [], tokens: { kind: 'audience' as const, audience } },
+      calledAs: { kind: 'itself' as const },
+    }
+    registerLabGateway(store, { requestId: randomUUID(), projectId, gateway })
+  }
   const personaIds = handles.map(
     handle =>
       createProjectPersona(store, {
         ...{ requestId: randomUUID(), projectId, handle, roleLabel: 'Member', authKind: 'login' },
-        ...{ originAllowlist: [origin], secret: PASSWORD, canaryMarkers: [] },
+        ...{ originAllowlist: origins, secret: PASSWORD, canaryMarkers: [] },
         loginConfig: { adapter: 'browser_session', email: `${handle}@app-a.test` },
       }).id,
   )
@@ -589,4 +608,31 @@ test('an account whose session does not end, and any other sign-in, closes its b
   const result = await manager.authenticatePersona(store, projectId, ada)
   await scan.settled()
   assert.deepEqual([scan.pages[0]?.open, result.refresh], [false, undefined])
+})
+
+test("after an hour the lab's gateway gets the renewed token of each account, and never the other one's", async t => {
+  const gateway = { origin: 'http://app-a-firestore:8080', audience: 'app-a' }
+  const app: App = { lifeMs: HOUR, pageRenewsAtMs: 55 * MINUTE, serverRenews: true, gateway }
+  const handles = ['ada', 'bea']
+  const scan = await scanOf(t, { ...app, keeps: 'storage' }, handles)
+  await scan.start()
+  const sentThere = () => {
+    const personas = resolveRunPersonas(scan.store, scan.projectId, scan.personaIds)
+    return handles.map(handle => {
+      const persona = [...personas.values()].find(one => one.handle === handle) ?? assert.fail()
+      // As the run holds it: with the session of its last sign-in or renewal.
+      const headers = buildPersonaHeader(persona, requireCanonicalOrigin(gateway.origin))
+      return headers?.Authorization?.slice('Bearer '.length) ?? assert.fail(`none of ${handle}`)
+    })
+  }
+  const first = sentThere()
+  await scan.pass(61 * MINUTE, false)
+  const later = sentThere()
+  for (const [at, handle] of handles.entries()) {
+    const [before, now] = [first[at]!, later[at]!].map(scan.claimsOf)
+    assert.ok(before!.sub.startsWith(`${handle}@`) && now!.sub === before!.sub)
+    assert.ok(now!.exp > before!.exp && now!.exp * SECOND > Date.now())
+  }
+  assert.equal(scan.signIns.length, 2)
+  scan.assertNothingLeaked()
 })

@@ -349,6 +349,17 @@ test('an inconclusive test names the request of the page that Kovo saw name the 
   for (const command of posted.commands.slice(0, 2))
     assert.ok(command?.includes(` --origin ${api} --verify`), `${command}`)
 
+  // An app without a server: a document of the account's own, at the lab's address for the app's data.
+  const data = 'http://app-a-firestore:8080'
+  const path = '/v1/projects/app-a/databases/(default)/documents/users/Uq81fZ'
+  const withData = [row('ada', { originAllowlist: ['http://app-a-web:3000', data] })]
+  const document = { ...undecided, accountRead: { kind: 'record', path, origin: data } }
+  const byDocument = await kovo(t, withData, ['test', 'ada'], document)
+  assert.ok(byDocument.env.data.message.includes(`the lab has it at GET ${data}${path}`))
+  assert.match(byDocument.env.data.message, /if the rules of the app let only this account read it/)
+  const [again] = byDocument.commands
+  assert.ok(again?.includes(` --origin ${data} --verify-path `) && again.includes('users/Uq81fZ'))
+
   const url = 'http://app-a-web:3000/api/session'
   const post = { ...undecided, accountRead: { kind: 'address', method: 'POST', url } }
   const byPost = await kovo(t, people, ['test', 'ada'], post)

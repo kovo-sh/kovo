@@ -1,13 +1,16 @@
 /**
  * recall-49e4d54c02: a bearer-only sign-in on an app whose API is another allowlisted origin. The app keeps something in
  * web storage and calls no API while it signs in, so the wire never shows the bearer going there; the session must still
- * carry it to the API. A token whose `aud` is another app's stays away from it.
+ * carry it to the API. A token whose `aud` is another app's stays away from it. A gateway of the lab that takes the tokens of
+ * one audience gets that one of an account, also beside cookies, and nothing else.
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { labGatewayOf } from '../src/domain.ts'
+import { frameForGateway } from '../src/server/boundary/custody/lab-gateway.ts'
 import { frameForSessionOrigin } from '../src/server/boundary/custody/vault-bundle.ts'
 import { commitPersonaSessionSnapshot } from '../src/server/boundary/custody/session-snapshot-store.ts'
 import { requireCanonicalOrigin } from '../src/server/core/ports/floor-and-load.ts'
@@ -46,13 +49,26 @@ async function split(t: TestContext, token: (api: string) => string) {
 async function signIn(
   t: TestContext,
   { app, api }: { readonly app: string; readonly api: string },
-  script: { readonly stored: string; readonly signedIn?: PageScript['signedIn'] },
+  script: {
+    readonly stored: string
+    readonly signedIn?: PageScript['signedIn']
+    readonly cookies?: PageScript['cookies']
+    /** The API takes the tokens for this audience alone. */
+    readonly audience?: string
+  },
 ) {
   const storage = [{ origin: app, localStorage: [{ name: 'auth', value: script.stored }] }]
   const signedIn = script.signedIn ?? (async () => {})
+  const gateway = labGatewayOf({
+    ...{ kind: 'gateway', origin: api, publicHeaders: [] },
+    ...(script.audience ? { tokens: { kind: 'audience', audience: script.audience } } : {}),
+  })
+  assert.ok(gateway.kind === 'gateway')
   const session = await signInAt(app, {
-    gateway: { origin: api, publicHeaders: [] },
-    launchBrowser: scriptedSignInBrowser(app, { signedIn, cookies: [], storage }),
+    gateway,
+    launchBrowser: scriptedSignInBrowser(app, {
+      ...{ signedIn, cookies: script.cookies ?? [], storage },
+    }),
   })
   if (session instanceof Error) throw session
   const dir = mkdtempSync(join(tmpdir(), 'kovo-split-api-'))
@@ -60,8 +76,11 @@ async function signIn(
   const path = join(dir, 'session.json')
   commitPersonaSessionSnapshot(path, session)
   const held = heldSessionOf(path)
-  const frame = (origin: string) =>
-    frameForSessionOrigin(held, [app, api], requireCanonicalOrigin(origin))
+  // As `buildPersonaHeader` does for every request.
+  const frame = (origin: string) => {
+    const own = frameForSessionOrigin(held, [app, api], requireCanonicalOrigin(origin))
+    return own === null ? null : frameForGateway(own, gateway, origin)
+  }
   const get = async (route: string) =>
     (await fetch(api + route, { headers: frame(api)?.headers ?? {} })).status
   return { frame, get }
@@ -111,4 +130,73 @@ test('an API origin that was sent its own bearer keeps it', async t => {
   })
   assert.equal(frame(apps.api)?.headers.Authorization, `Bearer ${OPAQUE}`)
   assert.equal(await get('/orders/1'), 200)
+})
+
+// --- An API that is a gateway for the tokens of one audience ---
+
+const AUDIENCE = 'app-a'
+const issuedTo = (sub: string) => jwt({ iss: 'https://issuer.test/app-a', aud: AUDIENCE, sub })
+const SESSION_COOKIE = [{ name: 'sid', value: 'Tk7qVx7Lm2Rz9Wb4Yc' }]
+
+test('each account asks the gateway with its own token, and nobody signed in with none', async t => {
+  const apps = await split(t, () => issuedTo('ada'))
+  const [ada, bob] = [issuedTo('ada'), issuedTo('bob')]
+  for (const token of [ada, bob]) {
+    const { frame } = await signIn(t, apps, { stored: token, audience: AUDIENCE })
+    assert.deepEqual(frame(apps.api), {
+      ...{ headers: { Authorization: `Bearer ${token}` }, cookies: [], storage: null },
+    })
+  }
+  const nobody = await signIn(t, apps, {
+    ...{ stored: 'dark-theme', audience: AUDIENCE, cookies: SESSION_COOKIE },
+  })
+  assert.equal(nobody.frame(apps.api), null)
+})
+
+test('an account with cookies has its token at the gateway, and at the app what it has without one', async t => {
+  const token = issuedTo('ada')
+  const apps = await split(t, () => token)
+  const account = { stored: token, cookies: SESSION_COOKIE }
+  const { frame, get } = await signIn(t, apps, { ...account, audience: AUDIENCE })
+  const without = await signIn(t, apps, account)
+  assert.equal(await get('/orders/1'), 200)
+  assert.deepEqual(frame(apps.api)?.headers, { Authorization: `Bearer ${token}` })
+  assert.deepEqual(frame(apps.app), without.frame(apps.app))
+  assert.equal(frame(apps.app)?.headers.Cookie, 'sid=Tk7qVx7Lm2Rz9Wb4Yc')
+})
+
+for (const [name, token] of [
+  ['of another project', jwt({ aud: 'app-b' })],
+  ['of a longer project name', jwt({ aud: `${AUDIENCE}-staging` })],
+  ['without an audience', jwt({ scope: 'read' })],
+  ['of an OIDC provider', jwt({ aud: ['https://api.app-a.test', 'https://idp.test/userinfo'] })],
+  ['that says nothing of itself', OPAQUE],
+] as const)
+  test(`a token ${name} never goes to the gateway, not even if the page sends it there`, async t => {
+    const apps = await split(t, () => token)
+    const send: PageScript['signedIn'] = async to => {
+      const authorization = `Bearer ${token}`
+      await to('GET', '/me', { authorization })
+      await to('GET', `${apps.api}/orders/1`, { authorization })
+    }
+    for (const cookies of [[], SESSION_COOKIE]) {
+      const options = { stored: token, signedIn: send, cookies }
+      const gated = await signIn(t, apps, { ...options, audience: AUDIENCE })
+      assert.equal(gated.frame(apps.api), null)
+      assert.ok(gated.frame(apps.app), 'the account is still signed in at the app')
+      // The same token, where the API has no such rule.
+      const open = await signIn(t, apps, options)
+      assert.equal(open.frame(apps.api)?.headers.Authorization, `Bearer ${token}`)
+    }
+  })
+
+test('beside a token for another service, the gateway gets the one issued for it', async t => {
+  const token = issuedTo('ada')
+  const apps = await split(t, () => token)
+  const { frame } = await signIn(t, apps, {
+    ...{ stored: token, audience: AUDIENCE },
+    signedIn: send => send('GET', '/me', { authorization: `Bearer ${OPAQUE}` }),
+  })
+  assert.equal(frame(apps.api)?.headers.Authorization, `Bearer ${token}`)
+  assert.equal(frame(apps.app)?.headers.Authorization, `Bearer ${OPAQUE}`)
 })

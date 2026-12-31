@@ -18,6 +18,7 @@ import { after, describe, test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import type { LabPublicHeader } from '../src/domain.ts'
 import { listenDisposable } from './helpers/disposable.ts'
+import { labBootRpc } from './helpers/lab-boot-rpc.ts'
 
 const DATA = mkdtempSync(join(tmpdir(), 'kovo-supabase-sign-in-'))
 process.env.KOVO_DATA_DIR = DATA
@@ -67,20 +68,7 @@ const PASSWORD = 'lab-ada$1'
 const SECRET = { kind: 'secret', typed: PASSWORD, account: EMAIL } as const
 const BODY = JSON.stringify({ email: EMAIL, password: PASSWORD, gotrue_meta_security: {} })
 
-/** What `kovo lab boot` calls, on the real store: each handler behind the validator `src/actions.ts` gives it. */
-const HANDLERS: Record<string, [{ parse: (data: unknown) => unknown }, unknown]> = {
-  createProject: [domain.newProject, projectsRpc.createProject],
-  addProjectAsset: [domain.projectAsset, projectsRpc.addProjectAsset],
-  removeProjectAsset: [domain.projectAssetReference, projectsRpc.removeProjectAsset],
-  registerLabGateway: [domain.registerLabGatewaySchema, personasRpc.registerLabGateway],
-}
-const rpc = async (name: string, data: unknown): Promise<unknown> => {
-  const ctx = createActionContext()
-  if (name === 'workspaceData') return projectsRpc.workspaceData(ctx)
-  if (name === 'projectData') return projectsRpc.projectData(ctx, data as { projectId: string })
-  const [schema, handler] = HANDLERS[name] ?? assert.fail(name)
-  return (handler as (ctx: unknown, data: unknown) => unknown)(ctx, schema.parse(data))
-}
+const rpc = await labBootRpc()
 
 /** A lab with Supabase, its keys minted and its project registered. */
 async function bootedLab(t: TestContext) {

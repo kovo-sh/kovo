@@ -70,6 +70,14 @@ const publicOrigin = z
   .string()
   .refine(text => URL.canParse(text) && new URL(text).origin === text, 'Enter an origin.')
 
+/** A path as the URL standard writes it, so it holds no space and no line break. */
+const urlPath = z
+  .string()
+  .refine(
+    text => URL.canParse(text, 'http://lab') && new URL(text, 'http://lab').pathname === text,
+    'Enter a path.',
+  )
+
 /** `registerLabGateway` (called by `kovo lab boot`): replace the project's gateway. An older CLI does not say the last two. */
 export const registerLabGatewaySchema = z.object({
   requestId: id,
@@ -92,7 +100,7 @@ export const registerLabGatewaySchema = z.object({
           z.object({
             kind: z.literal('other'),
             origin: publicOrigin,
-            dataPath: z.string().startsWith('/'),
+            dataPath: urlPath,
           }),
         ])
         .default(ITSELF),

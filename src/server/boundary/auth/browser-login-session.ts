@@ -144,8 +144,9 @@ export function browserLoginSession(input: {
     ...{ cookies, headersByOrigin, storageByOrigin, allowlist, fallbackOrigin },
   })
   const ofGateway = gatewayBearer === undefined ? [] : [gatewayBearer]
+  // Cookies cover every port of their host, so the gateway may already stand here with nothing but those.
   const attachments = [
-    ...(session.bundle?.attachments ?? []),
+    ...(session.bundle?.attachments ?? []).filter(({ origin }) => origin !== gatewayOrigin),
     ...ofGateway.map(token => ({
       origin: String(gatewayOrigin),
       headers: { Authorization: `Bearer ${token}` },
