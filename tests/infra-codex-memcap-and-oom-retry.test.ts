@@ -72,7 +72,11 @@ shift; exec "$@"`,
 function codexOn(h: ReturnType<typeof host>, body: string, nodeOptions?: string) {
   const codex = h.script(join(h.dir, 'codex'), body)
   const logPath = join(h.dir, 'codex.log')
-  const env = { ...h.env, KOVO_DISPATCH_CODEX_BIN: codex, ...(nodeOptions && { NODE_OPTIONS: nodeOptions }) }
+  const env = {
+    ...h.env,
+    KOVO_DISPATCH_CODEX_BIN: codex,
+    ...(nodeOptions && { NODE_OPTIONS: nodeOptions }),
+  }
   const signal = new AbortController().signal
   const job = { mode: 'research', model: 'sol', stream: 's', worktree: h.dir, logPath }
   return runCodexWorker({ ...job, prompt: 'keep ${HOME}', env, signal } as Parameters<
@@ -83,22 +87,26 @@ const said = (h: ReturnType<typeof host>) => readFileSync(join(h.dir, 'said'), '
 const SAY = `d="$(dirname "$0")"; { echo "$NODE_OPTIONS"; nice; cat; } > "$d/said"
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}'`
 
-test('a codex session runs niced in a capped scope, with a heap cap beside its own flags', LINUX, async t => {
-  const h = host(t)
-  const res = await codexOn(h, SAY, '--no-warnings')
-  assert.equal(res.exitCode, 0, readFileSync(join(h.dir, 'codex.log'), 'utf8'))
-  const [scope = '', ...more] = h.ran()
-  assert.deepEqual(more, [])
-  for (const arg of [`MemoryMax=${8 * GIB} `, 'MemorySwapMax=0 ', `nice -n ${CODEX_NICE_LEVEL} `])
-    assert.ok(scope.includes(arg), `${arg} in ${scope}`)
-  const [options = '', nice, ...prompt] = said(h)
-  assert.match(options, /^--no-warnings --max-old-space-size=\d+$/)
-  assert.ok(Number(/size=(\d+)/.exec(options)?.[1]) * 1024 ** 2 < 8 * GIB, options)
-  assert.ok(Number(nice) >= CODEX_NICE_LEVEL, `nice ${nice}`)
-  assert.match(prompt.join('\n'), /keep \$\{HOME\}/)
-  await codexOn(h, SAY, '--max-old-space-size=300 --no-warnings')
-  assert.equal(said(h)[0], '--max-old-space-size=300 --no-warnings')
-})
+test(
+  'a codex session runs niced in a capped scope, with a heap cap beside its own flags',
+  LINUX,
+  async t => {
+    const h = host(t)
+    const res = await codexOn(h, SAY, '--no-warnings')
+    assert.equal(res.exitCode, 0, readFileSync(join(h.dir, 'codex.log'), 'utf8'))
+    const [scope = '', ...more] = h.ran()
+    assert.deepEqual(more, [])
+    for (const arg of [`MemoryMax=${8 * GIB} `, 'MemorySwapMax=0 ', `nice -n ${CODEX_NICE_LEVEL} `])
+      assert.ok(scope.includes(arg), `${arg} in ${scope}`)
+    const [options = '', nice, ...prompt] = said(h)
+    assert.match(options, /^--no-warnings --max-old-space-size=\d+$/)
+    assert.ok(Number(/size=(\d+)/.exec(options)?.[1]) * 1024 ** 2 < 8 * GIB, options)
+    assert.ok(Number(nice) >= CODEX_NICE_LEVEL, `nice ${nice}`)
+    assert.match(prompt.join('\n'), /keep \$\{HOME\}/)
+    await codexOn(h, SAY, '--max-old-space-size=300 --no-warnings')
+    assert.equal(said(h)[0], '--max-old-space-size=300 --no-warnings')
+  },
+)
 
 test('without a user scope codex still runs niced, with the heap cap only', LINUX, async t => {
   const h = host(t, { scopes: false })
@@ -120,7 +128,12 @@ test('a codex session the cap killed ends with exit 137 and says why', LINUX, as
 type Reply = { status: number | null; stdout?: string; signal?: string }
 
 /** One review pass on a host whose agy runs `agy`; `opus` answers each Opus session in order. */
-function review(t: TestContext, agy: string, opus: readonly Reply[], kind: 'neon' | 'opus' = 'neon') {
+function review(
+  t: TestContext,
+  agy: string,
+  opus: readonly Reply[],
+  kind: 'neon' | 'opus' = 'neon',
+) {
   const h = host(t, { result: 'oom-kill' })
   h.env.KOVO_DISPATCH_AGY_BIN = h.script(join(h.dir, 'agy'), agy)
   const up = { online: true, agyVersion: '1', signedIn: true, geminiRemainingPct: 50 }
@@ -164,24 +177,36 @@ function review(t: TestContext, agy: string, opus: readonly Reply[], kind: 'neon
   const job = { stream: 'feat', branch: 'agents/feat', localWorktree: repo }
   // `head`: the fresh re-review of a revision, which owes a review commit.
   const run = () =>
-    runReviewPass(job, m => `brief for ${m}`, deps, () => null, [], head, { pass: 'full' })
+    runReviewPass(
+      job,
+      m => `brief for ${m}`,
+      deps,
+      () => null,
+      [],
+      head,
+      { pass: 'full' },
+    )
   return { failure: run(), ran, deps, log: lines.join('\n') }
 }
 const OPUS_REJECTS = { status: 0, stdout: 'KERNEL_REVIEW_REJECT\na clean twin confirms' }
 
-test('a Neon review that memory ended without a verdict goes to Opus, whose rejection stands', LINUX, t => {
-  // Killed itself, or it finished after the cap killed one of its children.
-  for (const agy of [KILLED, `echo '{"result":"my repro script was killed"}'`, 'exit 0']) {
-    const r = review(t, agy, [OPUS_REJECTS])
-    assert.deepEqual(r.ran, ['neon', 'opus'], r.log)
-    assert.match(
-      r.log,
-      /KERNEL_REVIEW_SPILLOVER_FALLBACK .*reason=session_oom detail="oom:MemoryMax=8G:result:oom-kill;/,
-    )
-    assert.equal(r.deps.reviewer.model, OPUS)
-    assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
-  }
-})
+test(
+  'a Neon review that memory ended without a verdict goes to Opus, whose rejection stands',
+  LINUX,
+  t => {
+    // Killed itself, or it finished after the cap killed one of its children.
+    for (const agy of [KILLED, `echo '{"result":"my repro script was killed"}'`, 'exit 0']) {
+      const r = review(t, agy, [OPUS_REJECTS])
+      assert.deepEqual(r.ran, ['neon', 'opus'], r.log)
+      assert.match(
+        r.log,
+        /KERNEL_REVIEW_SPILLOVER_FALLBACK .*reason=session_oom detail="oom:MemoryMax=8G:result:oom-kill;/,
+      )
+      assert.equal(r.deps.reviewer.model, OPUS)
+      assert.match(r.failure?.detail ?? '', /^reviewer rejected/)
+    }
+  },
+)
 
 test('a rejection of a session that lost a child to the cap is never reviewed away', LINUX, t => {
   const line = `KERNEL_REVIEW_VERDICT ${JSON.stringify({ verdict: 'reject', bypassCaseId: 'c', summary: 'no' })}`

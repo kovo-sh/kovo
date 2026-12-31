@@ -497,10 +497,7 @@ function spawnCodex({ cmd, args, cwd, env, input, signal, spawnImpl, sink }) {
     })
     // ChildProcess 'close' does not wait on stdin: settle only once the prompt flushed or failed (EPIPE).
     const stdinSettled = new Promise(res => finished(child.stdin, { readable: false }, () => res()))
-    child.on(
-      'close',
-      (code, exitSignal) => void stdinSettled.then(() => finish(code, exitSignal)),
-    )
+    child.on('close', (code, exitSignal) => void stdinSettled.then(() => finish(code, exitSignal)))
     child.stdin.end(input)
   })
 }
