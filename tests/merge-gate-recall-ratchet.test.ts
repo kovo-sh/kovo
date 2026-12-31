@@ -93,7 +93,7 @@ test('the tree gate: src change fails typed `static`, non-src diff never spawns,
     fail.value.firstError,
     /^PRE_ENQUEUE_RECALL_RATCHET FAIL: node scripts\/eval-tier2-judged-replay\.mts@/,
   )
-  assert.match(lines[0] ?? '', /status=fail$/)
+  assert.match(lines[0] ?? '', / clock_ms=\d\S* status=fail$/)
 
   const spawn = () => assert.fail('a diff outside src must not spawn a grader')
   const skip = recallRatchetFailure(
@@ -123,7 +123,7 @@ test('pmr-6e26c7032034: a gauntlet smoke setup fault (exit 1, no src read) never
   const deps = { env: offlineEnv(), log: (l: string) => lines.push(l) }
   const r = recallRatchetFailure(wt, { main: sha, changedFiles: ['src/app.ts'] }, deps)
   assert.deepEqual(r, { kind: 'conclusive', value: null }, lines.join('\n'))
-  assert.match(lines[0] ?? '', /status=pass$/)
+  assert.match(lines[0] ?? '', / clock_ms=\d\S* status=pass$/)
 })
 
 const rule = (id: string, ...cmd: [string, ...string[]]): ExitCommandRule => ({
