@@ -77,7 +77,7 @@ const ROOT_PROGRESS_LEGEND: Readonly<Record<RootFooterKey, string>> = {
   unanchored_sibling_files: 'files with no registered route beside one that has (kovo-board route)',
   open_work:
     'left to try (none: nothing): untried or unsettled 2xx writes, unsent writes, unproved reads and redirects (access control); ' +
-    'unsent_source_reads named in source; open input_execution or header_contract; unplaced GraphQL fields and open leads',
+    'unsent_source_reads named in source; all open proofs beside access control; unplaced GraphQL fields and open leads',
   route_coverage:
     'path of route-coverage.json: one operations[] row per operation ({op, origin, state: unsent|sent, sources, ' +
     'authEvidence (each answer by persona), proofs, liveExemplar}), mounts, anchoredDirs, each open_operations, get_only_paths ' +
@@ -114,7 +114,8 @@ const ROOT_FRONTIER_LEGEND: Readonly<Record<keyof RootFrontier, string>> = {
   unprovedRedirectOps: 'unproved operations answered by a redirect and never 2xx',
   unplacedGraphqlOps: 'declared GraphQL root fields no answered request has shown a path for',
   unprovedNonAuthzOps:
-    'operations with open input_execution or header_contract: 2xx responses, writes that acted and redirected, ' +
+    'operations with open input_execution, header_contract, cross_site or protocol_state: 2xx responses, writes that acted ' +
+    'and redirected, answers that issued a credential, ' +
     'and rows with a prove attempt, a marker crossing personas, or a sent request with an unsent declared parameter',
 }
 

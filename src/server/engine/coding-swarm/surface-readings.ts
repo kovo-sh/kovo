@@ -62,6 +62,9 @@ function openWorkCountsOf(r: OpenWireRows): SurfaceWorkCounts {
     unprovedInputExecutionCount: owing(openActedOf(r.open), 'input_execution').length,
     // An open redirect answers `3xx` and never `2xx`: the `Location` is the header to prove.
     unprovedHeaderContractCount: owing([...served, ...redirected], 'header_contract').length,
+    // Asked on the answer that issued the credential alone, so every row that owes one was answered.
+    unprovedCrossSiteCount: owing(r.open, 'cross_site').length,
+    unprovedProtocolStateCount: owing(r.open, 'protocol_state').length,
     untriedInputExecutionWritesCount: untriedCount('input_execution'),
     untriedHeaderContractWritesCount: untriedCount('header_contract'),
     unplacedGraphqlCount: r.unplacedGraphql.length,
