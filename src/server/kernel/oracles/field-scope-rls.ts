@@ -35,7 +35,12 @@ import {
   isHttpAuthDenied,
 } from '../fact-graph/predicates.ts'
 import { canonicalizeReflectionText, threeAlignmentBase64Cores } from '../fact-graph/text-codecs.ts'
-import type { EvidenceFactGraph, FactExchange, MintedCanaryFact } from '../fact-graph/types.ts'
+import {
+  isSessionUnattested,
+  type EvidenceFactGraph,
+  type FactExchange,
+  type MintedCanaryFact,
+} from '../fact-graph/types.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { BindingStep } from '../invariants/impact-step-binding.ts'
 import { evaluateObligationTree, need } from '../primitives/index.ts'
@@ -907,6 +912,15 @@ export function evaluateFieldScopeRls(input: FieldScopeRlsInput | fsm.FieldScope
       ...ctx,
       masks,
     })
+  // kernel-94b5023415: a hop the broker tagged as session loss shows neither what p_priv or p_low may read nor a policy
+  // mask, however well its credential binds. The tag is judged before any mask is credited or read as a refutation, and
+  // after the vetoes above, which hold whoever sent the hop. Public observers are never asked.
+  if ([priv, low, ...vetoMasks].some(isSessionUnattested))
+    return reject(
+      'witness_session_unobserved',
+      'a cited or mask exchange ran on a session the host could not attest',
+      { ...ctx, masks: after },
+    )
   // QA-00A3229A9: an unobservable mask body is missing mask evidence (deferred; never confirms, never hides a refutation).
   const maskUnobserved = [...maskSightings.values()].includes('unobserved')
   const privMedia = sealedMediaType(view, priv)
