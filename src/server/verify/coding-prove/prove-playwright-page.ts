@@ -31,6 +31,7 @@ import type {
 import type { LivePageCapture } from '../../boundary/browser/scoped-browser-grant.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { ProveBrowserCustody } from './prove-browser.ts'
+import type { RenderedDomReader } from './prove-rendered-dom.ts'
 import type { RoundBrowser, RoundBrowserPort } from './prove-round-browser.ts'
 import type { LivePageWriteSeal } from './prove-live-page-write-seal.ts'
 import {
@@ -452,6 +453,8 @@ export interface UserPagesPort {
 
 /** The round's owner view of {@link UserPagesPort}: `closeAll` runs once on round teardown (`state.deferred`). */
 interface RoundUserPages extends UserPagesPort {
+  /** Read every page still open, before the round's abort tears it down. */
+  readonly readOpenPages: () => Promise<void>
   readonly closeAll: () => Promise<void>
 }
 
@@ -468,6 +471,8 @@ interface RoundUserPagesDeps extends PageIoDeps {
   readonly dialogNonces: () => readonly string[]
   /** An explore round's HAR, wire-index and script-chunk files for each page; a proof round keeps none. */
   readonly capture: LivePageCapture
+  /** Reads what an open page shows into the run's marker trace (`renderedDomReaderOf`); never rejects. */
+  readonly readRenderedDom: RenderedDomReader
   /** Round cancellation: its abort tears every open page (and its Chromium lease) down. */
   readonly signal: AbortSignal
 }
@@ -478,6 +483,7 @@ interface TrackedPage {
   readonly live: ScopedLivePage
   readonly page: KovoPage
   readonly root: boolean
+  readonly custody: LiveNavCustody
 }
 
 /** A waiter of `user.waitForEvent('page')`: settled by the persona's next tracked page, a timeout or round exit. */
@@ -555,8 +561,12 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
   const registryOf = (pageIo: PageIo): PageRegistry => {
     const registry: PageRegistry = {
       track: (persona, live, root, custody) => {
-        const page = pageOf(live, persona, pageIo, registry, { root, custody })
-        const entry: TrackedPage = { persona, live, root, page }
+        const close = async (): Promise<void> => {
+          if (!live.isClosed()) await deps.readRenderedDom(live, custody)
+          await live.close()
+        }
+        const page = pageOf({ ...live, close }, persona, pageIo, registry, { root, custody })
+        const entry: TrackedPage = { persona, live, root, page, custody }
         open.add(entry)
         deps.emitCounter(root ? 'coding_prove.live_page.opened' : 'coding_prove.live_page.popup')
         for (const w of [...waiters])
@@ -627,6 +637,10 @@ function boundUserPages(port: RoundBrowserPort, deps: RoundUserPagesDeps): Round
         waiters.add(waiter)
         return done.promise
       }),
+    readOpenPages: async () => {
+      const shown = [...open].filter(e => !e.live.isClosed())
+      await Promise.all(shown.map(e => deps.readRenderedDom(e.live, e.custody)))
+    },
     closeAll: async () => {
       const ended = pageError(
         "the round ended before user.waitForEvent('page') saw a page",
@@ -662,6 +676,7 @@ function unavailableUserPages(reason: string, deps: RoundUserPagesDeps): RoundUs
     // No page of this round ever captured a request: every replay input fails closed as foreign.
     replayRequest: (persona: string, input: unknown, init: unknown) =>
       resolvePageRequestReplay(input, init, replayContextOf(deps, `unbound:${reason}`, persona)),
+    readOpenPages: async () => undefined,
     closeAll: async () => undefined,
   })
 }

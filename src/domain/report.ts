@@ -88,6 +88,22 @@ export interface SecondaryEndpointAnchor {
   readonly exchangeId: string
 }
 
+/**
+ * Text the repository committed about a boundary it does not defend, pinned to the scan's intake commit. Advisory for a
+ * human reader: it never changes a finding's status, severity, triage, counts, exit code or SARIF suppressions.
+ */
+export interface SecurityPolicyDisclaimer {
+  readonly path: string
+  readonly startLine: number
+  readonly endLine: number
+  readonly commitSha: string
+  readonly fileSha256: string
+  readonly spanSha256: string
+  readonly verbatimExcerpt: string
+  readonly disclaimedBoundaryQuote: string
+  readonly rationale: string
+}
+
 export interface Finding {
   id: string
   origin: string
@@ -123,6 +139,7 @@ export interface Finding {
   check?: Pick<CheckCoverage, 'id' | 'caseId' | 'expected' | 'observed'>
   /** Host-attested secondary endpoints (stored `browser_exec`: the planting write); primary attribution is unchanged. */
   secondaryEndpoints?: readonly SecondaryEndpointAnchor[]
+  readonly securityPolicyDisclaimer?: SecurityPolicyDisclaimer | null
 }
 
 export const publicResponseCheckIds = [

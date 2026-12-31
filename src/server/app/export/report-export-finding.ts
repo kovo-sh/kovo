@@ -1,4 +1,4 @@
-import type { Finding } from '../../../domain.ts'
+import type { Finding, SecurityPolicyDisclaimer } from '../../../domain.ts'
 import {
   findingVerificationTier,
   owaspCategoryTitles,
@@ -7,7 +7,8 @@ import {
 } from '../../../report-summary.ts'
 import type { ReportExportContext } from './report-export-context.ts'
 import type { ReportEvidenceRegistry } from './report-export-evidence.ts'
-import { inline } from './report-export-markdown.ts'
+import type { RedactionPolicy } from '../../redact.ts'
+import { codeSpan, inline } from './report-export-markdown.ts'
 
 type ReplaySpecRow = NonNullable<ReturnType<ReportExportContext['runSpecs']['get']>>
 
@@ -16,6 +17,21 @@ const classNameOf = ({ id, category = '' }: Finding, ctx: ReportExportContext): 
   ctx.reproductions.get(id)?.className ??
   owaspCategoryTitles[category as keyof typeof owaspCategoryTitles] ??
   category
+
+/** What the repository's committed policy says about the boundary, stated beside the finding without changing it. */
+function policyDisclaimerLines(
+  stated: SecurityPolicyDisclaimer | null | undefined,
+  policy: RedactionPolicy,
+): string[] {
+  if (!stated) return []
+  const at = codeSpan(`${stated.path}:${stated.startLine}-${stated.endLine}`, policy)
+  return [
+    `- **Repository policy statement** ${at} at commit ${codeSpan(stated.commitSha, policy)}: "${inline(stated.disclaimedBoundaryQuote, policy)}"`,
+    `  - **Cited lines** ${inline(stated.verbatimExcerpt, policy)}`,
+    `  - **Why it may apply** ${inline(stated.rationale, policy)}`,
+    '  - This statement is for your review only. It does not change the result above.',
+  ]
+}
 
 /** Append one finding's Markdown block (summary bullets, then the fact + replay chain timeline). */
 export function appendFindingMarkdown(
@@ -67,6 +83,7 @@ export function appendFindingMarkdown(
           `- **Code locations** ${finding.codeLocations.map(loc => `\`${loc.repo}/${loc.file}:${loc.startLine}${loc.endLine > loc.startLine ? `-${loc.endLine}` : ''}\``).join(', ')}`,
         ]
       : []),
+    ...policyDisclaimerLines(finding.securityPolicyDisclaimer, policy),
     ...(finding.verification ? [`- **Verification** ${inline(finding.verification, policy)}`] : []),
     ...(specRow
       ? [`- **Replay spec** \`${specRow.spec.kind}\` · SHA-256 \`${specRow.specSha256}\``]

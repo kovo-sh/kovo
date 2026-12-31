@@ -2,7 +2,8 @@
  * What a `wait` / `place` event says about its job, over real scheduler processes and one temporary pool state: whether the
  * job has no machine yet or wants one more (`asks`), and which picks belong to one job (`jobId`). The landing check is the
  * real `run_docker_fidelity` of merge-stream.sh with its real suite runners; only `ssh`, `scp`, `docker`, the
- * pause between two picks and the suites' own command are stand-ins. A full pool is a lease of this process in the ledger. Probes are a fixture.
+ * pause between two picks and the suites' own command are stand-ins. A full pool is a lease of this process in the ledger, or a
+ * probe with little free memory. Probes are a fixture.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -29,15 +30,18 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 const ROOT = resolve(import.meta.dirname, '..')
 const NODES = ['kovo-test-node-a', 'kovo-test-node-b'] as const
 const CHECK = 'pre-enqueue-check'
-/** Of a node's 256 GB: what leaves room for one `merge-train-check` (4 GB) and no second. */
-const ROOM_FOR_ONE_GB = 193
+/**
+ * An idle 256 GB node with 61.5 GB available: room for one container test (2.5 GB) and no second, however long the first
+ * runs. Memory in use, not a lease: a lease's memory counts less as it ages, and a slow host would then fit a second.
+ */
+const ROOM_FOR_ONE_PROBE = `0.00 0.00 64 268435456 ${61.5 * 1024 * 1024} 1 1 1 0`
 /** The clock stand-in: a refused suite asks again after 200 ms, not after 20 s (post-job-placement POST_JOB_WAIT_PROBE_MS). */
 const SHORT_SLEEPS = `data:text/javascript,${encodeURIComponent(
   'const wait = Atomics.wait; Atomics.wait = (a, i, v, ms) => wait(a, i, v, Math.min(ms, 200))',
 )}`
 const url = (path: string) => JSON.stringify(pathToFileURL(join(ROOT, path)).href)
 
-function rig(t: TestContext, nodes: readonly string[] = [NODES[0]]) {
+function rig(t: TestContext, nodes: readonly string[] = [NODES[0]], probe = IDLE_PROBE) {
   const dir = mkdtempSync(join(tmpdir(), 'wait-says-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const state = join(dir, 'state')
@@ -52,7 +56,7 @@ function rig(t: TestContext, nodes: readonly string[] = [NODES[0]]) {
     KOVO_COMPUTE_POOL: JSON.stringify({
       nodes: [{ name: 'local', disabled: true }, ...nodes.map(name => ({ name, repoDir: remote }))],
     }),
-    KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(nodes.map(n => [n, IDLE_PROBE]))),
+    KOVO_POOL_PROBE_FIXTURE: probeFixture(Object.fromEntries(nodes.map(n => [n, probe]))),
     KOVO_SSH_BIN: '/bin/false',
   }
   for (const key of ['NODE_TEST_CONTEXT', 'KOVO_JOB_PRIORITY']) delete env[key]
@@ -219,8 +223,8 @@ test('a sharded gate: its first machine, then one more beside it', async t => {
 })
 
 /** A repo whose diff runs `count` tagged suites, on a pool of both nodes, and the landing check over it. */
-function landingRig(t: TestContext, count: number) {
-  const pool = rig(t, NODES)
+function landingRig(t: TestContext, count: number, probe = IDLE_PROBE) {
+  const pool = rig(t, NODES, probe)
   const { dir, env, remote } = pool
   const local = join(dir, 'local')
   const git = (cwd: string, ...args: string[]) => {
@@ -280,9 +284,8 @@ const distinct = (events: readonly PoolEvent[], key: 'jobId' | 'waitId') =>
   new Set(events.map(e => e[key]))
 
 test('one landing with three suites, one refused first: one job id, three waits', async t => {
-  const pool = landingRig(t, 3)
+  const pool = landingRig(t, 3, ROOM_FOR_ONE_PROBE)
   // Room for one suite on each machine; a suite ends once another was refused, and its machine is free again.
-  for (const node of NODES) pool.fill(node, ROOM_FOR_ONE_GB)
   await pool.land(`until grep -q '"type":"wait"' '${pool.eventsPath}'; do sleep 0.05; done`)
   assert.ok(pool.waits().length >= 1)
   assert.equal(distinct(pool.waits(), 'waitId').size, 1, 'one suite was refused')

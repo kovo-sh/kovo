@@ -66,7 +66,6 @@ export async function checkService({ settings, ask, now = Date.now }) {
   if (secrets === undefined) return { kind: 'not_working', tried: 'reading its keys', said: 'has none yet', answered: false }
   const webKey = settings.webKey ?? secrets.webKey
   const [idTokenKey, accountKey] = [signingKey(secrets.idTokenKey), signingKey(secrets.accountKey)]
-  const strangersKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
   const seconds = () => Math.floor(now() / 1000)
   const madeUp = () => randomBytes(27).toString('base64url')
 
@@ -148,6 +147,8 @@ export async function checkService({ settings, ask, now = Date.now }) {
 
   async function askAll() {
     const { idToken, refreshToken } = await signIn()
+    // Made once the service has answered: a check that is made again until it does costs no key each time.
+    const strangersKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey
     const jwt = readJwt(idToken)
     if (jwt === null) throw new NotWorking('an account signing in', { status: 200, body: null }, 'got no token')
     const { header, claims } = jwt

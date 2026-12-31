@@ -32,6 +32,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ownerAlive, parseBootIdentity, type BootIdentity } from './boot-safe-lock.mts'
 import { parseMergeBatchResultV1 } from './harness-contracts.mts'
+import { hostSystem, macWords, readMacCommands } from './host-counters.mts'
 import { batchLandingArgs, type TrainRemoteGate } from './merge-batch-ticket-landing.mts'
 import { gitOut, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { markLanded } from './merge-train-settlement.mts'
@@ -214,7 +215,7 @@ export function trainStallLine(s: TrainStall): string | null {
 }
 
 // --------------------------------------------------------------------------------------------
-// Default probes (git common dir, owner.json, /proc cmdline)
+// Default probes (git common dir, owner.json, process arguments)
 // --------------------------------------------------------------------------------------------
 
 /** `owner.json` of the merge lock dir; null when the lock is free. A torn owner ages by the dir mtime. */
@@ -237,8 +238,16 @@ export function readMergeLockOwner(lockDir: string): MergeLockOwner | null {
   }
 }
 
-/** `/proc/<pid>/cmdline` argv; null when the process is gone or unreadable (never throws). */
+/**
+ * `/proc/<pid>/cmdline` argv; null when the process is gone or unreadable (never throws). On macOS the words of its joined
+ * arguments: a path with a space is cut, and its last word still names the script a caller looks for, so no holder or
+ * consumer is missed. There a process table that cannot be read throws: it does not say that the process is gone.
+ */
 export function readProcCmdline(pid: number): string[] | null {
+  if (hostSystem() === 'darwin') {
+    const p = readMacCommands().get(pid)
+    return p?.own && p.args ? macWords(p.args) : null
+  }
   try {
     const argv = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean)
     return argv.length ? argv : null

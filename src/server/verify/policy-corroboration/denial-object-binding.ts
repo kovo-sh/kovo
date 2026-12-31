@@ -11,7 +11,8 @@
  *   - a decoded protocol argument is keyed by what it refers to (`recordId`, or the `id` of a call named `record`), and by
  *     its own call when it states no reference (`protocol-call.ts`): its resource, as a query leaf is, when the path names
  *     that call (`doc.get`), so two procedures of one namespace share it. Such a call's input binds once, as its decoded
- *     arguments, whether a `GET` sent it in the query or a `POST` in the body.
+ *     arguments, whether a `GET` sent it in the query or a `POST` in the body. An argument names the request's own object,
+ *     unless the path of the page a Server Action was posted to already does.
  *
  * A plain argument beside the id that names a call's object is a detail of what the call does (`{ id, title }`): two
  * procedures on one id may differ in it. Every other shared key with different values is a conflict (`requestsAgree`).
@@ -27,6 +28,7 @@ import {
 import {
   argumentBindingKeyOf,
   argumentLeavesOf,
+  isPostedToItsPage,
   protocolArgumentOf,
   referentOfArgument,
   type ProtocolArgument,
@@ -42,7 +44,7 @@ export interface RequestObject {
   readonly objectKeys: readonly string[]
   /** The key of the innermost path placeholder; `null`: the path names no object. */
   readonly innermost: string | null
-  /** The decoded argument naming a protocol call's object; `null`: REST, or no one argument does. */
+  /** The decoded argument naming a protocol call's object; `null`: REST, no one argument does, or its page's path does. */
   readonly argument: ProtocolArgument | null
   /** The keys of the plain arguments sent beside `argument`, which name nothing; empty when `argument` is `null`. */
   readonly details: ReadonlySet<string>
@@ -139,7 +141,8 @@ export function requestObjectOf(
       }
     }
   }
-  const argument = call === null ? null : protocolArgumentOf(call)
+  const isPageObject = innermost !== null && call !== null && isPostedToItsPage(call)
+  const argument = call === null || isPageObject ? null : protocolArgumentOf(call)
   const details = new Set<string>()
   if (call !== null)
     for (const [key, value] of argumentLeavesOf(call.args ?? {})) {
