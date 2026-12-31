@@ -12,6 +12,7 @@ import {
   type Tier3ApprovalEvaluation,
 } from '../boundary/transport/approval-judge.ts'
 import { classifyRequestMutation } from '../boundary/transport/request-admission.ts'
+import { redact } from '../redact.ts'
 import type { Assignment, Run, Store } from '../store.ts'
 import type { TrackedActiveRunChecks } from './run-actor-types.ts'
 
@@ -37,23 +38,19 @@ export function resolvePhaseAFloorWallClockMs(
   return PHASE_A_FLOOR_MAX_WALL_CLOCK_MS
 }
 
-export function resolveRunTenantId(
-  storage: Store,
-  run: Pick<Run, 'id' | 'projectId'>,
-): string | null {
+/** Who owns a run, or why the store could not say. A failed read is never "no tenant" (`tenantId: null`). */
+type RunTenantLookup = { ok: true; tenantId: string | null } | { ok: false; reason: string }
+
+export function resolveRunTenantId(storage: Store, run: Pick<Run, 'id'>): RunTenantLookup {
   try {
-    const t = storage.getRunTenant(run.id)
-    return t && t !== 'default' ? t : null
-  } catch {
-    try {
-      const pt = storage.project(run.projectId).tenantId
-      return pt && pt !== 'default' ? pt : null
-    } catch {
-      return null
-    }
+    const tenantId = storage.getRunTenant(run.id)
+    return { ok: true, tenantId: tenantId && tenantId !== 'default' ? tenantId : null }
+  } catch (error) {
+    return { ok: false, reason: redact(error instanceof Error ? error.message : String(error)) }
   }
 }
 
+/** Pause every running run the tripped switch covers. A run whose tenant cannot be read counts as covered. */
 export function pauseRunsForKillSwitch(
   storage: Store,
   state: { tenantId: string | null; reason: string | null },
@@ -67,8 +64,8 @@ export function pauseRunsForKillSwitch(
 ): void {
   try {
     for (const run of storage.runnable()) {
-      const tenantId = resolveRunTenantId(storage, run)
-      if (state.tenantId !== null && tenantId !== state.tenantId) continue
+      const tenant = resolveRunTenantId(storage, run)
+      if (tenant.ok && state.tenantId !== null && tenant.tenantId !== state.tenantId) continue
       try {
         storage.updateRun(run.id, { status: 'paused' })
         safeEvent(
@@ -76,8 +73,9 @@ export function pauseRunsForKillSwitch(
           'run.kill_switch_paused',
           'Run paused because emergency kill switch tripped.',
           {
-            tenantId,
+            tenantId: tenant.ok ? tenant.tenantId : null,
             reason: state.reason,
+            ...(tenant.ok ? {} : { tenantLookupError: tenant.reason }),
           },
         )
       } catch {

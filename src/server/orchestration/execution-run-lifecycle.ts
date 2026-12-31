@@ -79,11 +79,11 @@ export function safeExecutionEvent(
   }
 }
 
-export function runTenantId(
-  ctx: ExecutionContext,
-  run: Pick<Run, 'id' | 'projectId'>,
-): string | null {
-  return resolveRunTenantId(ctx.storage, run)
+/** Throws when the tenant cannot be read: no work may start for a run that a tenant kill switch could not reach. */
+export function runTenantId(ctx: ExecutionContext, run: Pick<Run, 'id'>): string | null {
+  const tenant = resolveRunTenantId(ctx.storage, run)
+  if (!tenant.ok) throw new Error(`Cannot read the tenant of run ${run.id}: ${tenant.reason}`)
+  return tenant.tenantId
 }
 
 export function trackMaintenance(ctx: ExecutionContext, task: Promise<unknown>): void {
