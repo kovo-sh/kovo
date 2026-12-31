@@ -12,6 +12,7 @@ import { dirname, join, resolve } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
+import { suiteStateEnv } from '../scripts/lib/kovo-state-dir.mts'
 import { fileBoard } from '../scripts/lib/pool-scheduler-priority.mts'
 import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
@@ -42,7 +43,9 @@ async function taken(t: TestContext, lane: GatePriorityLane, waitsOn: readonly s
   mkdirSync(state)
   const env: NodeJS.ProcessEnv = {
     ...process.env,
-    ...{ HOME: dir, KOVO_STATE_DIR: state, KOVO_TMPDIR: join(dir, 'tmp'), KOVO_POOL_OFF: '' },
+    // Every state location, the worker-health ledger included: each case's fake ssh failures count for that case alone.
+    ...suiteStateEnv(state),
+    ...{ HOME: dir, KOVO_TMPDIR: join(dir, 'tmp'), KOVO_POOL_OFF: '' },
     KOVO_POOL_LEASES_PATH: join(state, 'pool-leases.json'),
     KOVO_POOL_EVENTS_PATH: join(state, 'pool-events.jsonl'),
     KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local', disabled: true }, ...NODES] }),
