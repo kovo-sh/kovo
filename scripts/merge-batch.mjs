@@ -270,8 +270,9 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   state.base = startBase
   const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
-  const { test, shortRun, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health, timing,
-    landingChecks, kernelReview, passed, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }), now, say, set, fault })
+  const { test, shortRun, postGateChecks, regateOf, stopChecks } = createGroupGate({ repo, opts, rawOpts, state, gate, health,
+    timing, landingChecks, kernelReview, passed, mayLandRed: (log) => mayLandRedGate(log, { stateDir: opts.stateDir, isKernelTest }),
+    now, say, set, fault })
   const land = createLandGroup({ repo, opts, rawOpts, state, lockFile, timing, publisher, buildCache, now, say, set, fault,
     beginPublish, endPublish,
     landedBase, blockRed, waiverNow, postGateChecks, regateOf, clearNote, opusCleared, revParse, moveBase: fastForward,
