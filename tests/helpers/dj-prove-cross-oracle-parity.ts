@@ -13,7 +13,7 @@
  * kind that admits a candidate on a mint-free replayed round (derived from the generated index, never a hand list),
  * i.e. an author declaring that witness on the clean-twin transcript.
  *
- * Sharding: the corpus x variants product is ~40k rounds, so no single file fits the fast gate. The FP fixtures split into
+ * Sharding: the corpus x variants product is ~60k rounds, so no single file fits the fast gate. The FP fixtures split into
  * `CELL_COUNT` cells (sha256 of the corpus file name, first 32 bits, modulo `CELL_COUNT`), each one suite with its own
  * pins; shard file `k` of `N` (`SHARD_COUNT`) runs the cells congruent to `k` modulo `N`, every fixture under EVERY
  * variant. `N` divides `CELL_COUNT`, so shard `k` owns exactly the fixtures whose name hashes to `k` modulo `N`: the
@@ -354,10 +354,10 @@ const SHARD_FILE = /^dj-prove-cross-oracle-parity-shard-(0|[1-9][0-9]*)\.test\.t
 
 /**
  * Shard count `N`: the partition pin requires the shard files present to be exactly 0..N-1 (adding one bumps it). The
- * largest file took 14 s at best on a busy host; when corpus growth takes a file past 15 s, use the next divisor of
- * `CELL_COUNT`.
+ * largest file takes ~13 CPU s on a free core (~18 s with 24 files, ~22 s with 18). When corpus growth or a new variant
+ * takes a file past 15 s, use the next divisor of `CELL_COUNT`; each further file costs ~3 CPU s of process start.
  */
-export const SHARD_COUNT = 18
+export const SHARD_COUNT = 36
 
 /**
  * Suites the FP corpus splits into, each non-vacuous on its own; a multiple of `SHARD_COUNT` (partition pin). The suite
