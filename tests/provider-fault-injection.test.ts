@@ -59,6 +59,8 @@ function makeProfile(overrides: Partial<ResolvedModelProfile> = {}): ResolvedMod
     inputCostPerMtok: overrides.inputCostPerMtok ?? 0.1,
     cachedInputCostPerMtok: overrides.cachedInputCostPerMtok ?? 0.01,
     outputCostPerMtok: overrides.outputCostPerMtok ?? 0.2,
+    retention: 'none',
+    region: 'any',
     healthState: overrides.healthState ?? 'closed',
     cooldownUntil: overrides.cooldownUntil ?? null,
     lastError: overrides.lastError ?? null,

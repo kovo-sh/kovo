@@ -53,13 +53,15 @@ let lastTest: { digest: string; expires: number } | undefined
 let latestTestAttempt = 0
 const transientFailures = new Map<string, number>()
 
-const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key' | 'providerRouting'>) =>
+const hash = (settings: Pick<ProviderSettings, 'endpoint' | 'model' | 'protocol' | 'key' | 'providerRouting' | 'retention' | 'region'>) =>
   createHash('sha256').update(JSON.stringify({
     endpoint: settings.endpoint,
     model: settings.model,
     protocol: settings.protocol,
     key: settings.key,
     providerRouting: serializeProviderRouting(settings.providerRouting),
+    retention: settings.retention,
+    region: settings.region,
   })).digest('hex')
 
 function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: number): PublicModelProfile {
@@ -85,6 +87,8 @@ function toPublicProfile(row: ModelProfileRow, provider: ModelProviderRow, now: 
     cachedInputCostPerMtok: row.cachedInputCostPerMtok,
     outputCostPerMtok: row.outputCostPerMtok,
     providerRouting: routing.kind === 'valid' ? routing.routing : null,
+    retention: row.retention,
+    region: row.region,
     healthState,
     cooldownUntil: healthState === 'half_open' && row.healthState === 'open' ? null : row.cooldownUntil,
     lastError: routing.kind === 'valid' ? row.lastError : `This model is skipped: ${routing.message}.`,
@@ -194,6 +198,8 @@ export function inspectModelProfileLoad(
       cachedInputCostPerMtok: resolvedPricing.cachedInputCostPerMtok,
       outputCostPerMtok: resolvedPricing.outputCostPerMtok,
       providerRouting: routing.routing,
+      retention: row.retention,
+      region: row.region,
       healthState,
       cooldownUntil,
       lastError: row.lastError,
@@ -402,6 +408,8 @@ function prepareModelSave(
       {
         ...modelFieldsOf(input),
         providerRouting: savedRouting(input, existing),
+        retention: input.retention ?? existing?.retention,
+        region: input.region ?? existing?.region,
         endpoint: target.endpoint,
         protocol: target.protocol,
         key: plan.key,
@@ -436,7 +444,9 @@ const sameConnection = (existing: ModelProfileRow | undefined, prepared: Prepare
       prepared.plan.kind === 'use' &&
       prepared.plan.provider.id === existing.providerId &&
       existing.model === prepared.settings.model &&
-      existing.providerRouting === serializeProviderRouting(prepared.settings.providerRouting),
+      existing.providerRouting === serializeProviderRouting(prepared.settings.providerRouting) &&
+      existing.retention === prepared.settings.retention &&
+      existing.region === prepared.settings.region,
   )
 
 export async function checkModelConnection(
@@ -522,6 +532,8 @@ export async function saveModelProfile(
       cachedInputCostPerMtok: settings.cachedInputCostPerMtok,
       outputCostPerMtok: settings.outputCostPerMtok,
       providerRouting: serializeProviderRouting(settings.providerRouting),
+      retention: settings.retention,
+      region: settings.region,
       healthState: 'closed' as const,
       cooldownUntil: null,
       lastError: null,

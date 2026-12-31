@@ -37,6 +37,8 @@ function makeProfile(id: string, port: number, priority: number, overrides: Part
     inputCostPerMtok: 1,
     cachedInputCostPerMtok: 0.25,
     outputCostPerMtok: 4,
+    retention: 'none',
+    region: 'any',
     healthState: 'closed',
     cooldownUntil: null,
     lastError: null,

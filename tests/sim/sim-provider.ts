@@ -161,6 +161,8 @@ const profileOf = (id: string, priority: number): ResolvedModelProfile => ({
   inputCostPerMtok: 0,
   cachedInputCostPerMtok: 0,
   outputCostPerMtok: 500,
+  retention: 'none',
+  region: 'any',
   healthState: 'closed',
   cooldownUntil: null,
   lastError: null,

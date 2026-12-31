@@ -16,8 +16,8 @@ import type {
   JudgingConversation,
   LlmCallAsk,
   LlmCallHold,
-  LlmCallRates,
   LlmCharge,
+  LlmListedHosts,
   LlmPriceList,
   LlmReservation,
   LlmSpendMeter,
@@ -56,7 +56,7 @@ interface RunHolds {
   underWay: number
   readonly waiting: Set<() => void>
   backlog: SpendWrite
-  readonly known: Map<string, LlmCallRates>
+  readonly known: Map<string, LlmListedHosts>
   readonly asking: LlmPriceList['asking']
   /** The failed look-ups the run already has a trace of. */
   readonly tracedLookups: Set<string>
@@ -79,7 +79,7 @@ class RunHoldsRegistry {
   of(runId: string): RunHolds {
     const known = this.byRun.get(runId)
     if (known) return known
-    const listed = new Map<string, LlmCallRates>()
+    const listed = new Map<string, LlmListedHosts>()
     const holds: RunHolds = {
       underWayUsd: 0,
       underWay: 0,
