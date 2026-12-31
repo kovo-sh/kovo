@@ -942,6 +942,11 @@ export function evaluateAuthStateMachineOracle(
     publicishScalar(k) ||
     publicishScalar(val) ||
     visibilityValueIsPublic(k, val, undefined) === true
+  // Veto reading: a segment with a malformed escape is still read, so one bad `%` never hides a grant beside it.
+  const pairsOf = (text: string): readonly (readonly [string, string])[] => {
+    const plane = decodeUrlencodedPlane(text, 'form')
+    return plane.kind === 'pairs' ? plane.pairs : plane.segmentPairs
+  }
   const grantsAnyone = (ex: FactExchange): boolean => {
     const sr = sealedReq(v, ex)
     if (
@@ -954,8 +959,8 @@ export function evaluateAuthStateMachineOracle(
     const q = ex.pathAndQuery.split('#', 1)[0] ?? '',
       qi = q.indexOf('?')
     const pairs = [
-      ...(qi < 0 ? [] : [...new URLSearchParams(q.slice(qi + 1))]),
-      ...(sr.body && sr.body.json === undefined ? [...new URLSearchParams(sr.body.text)] : []),
+      ...(qi < 0 ? [] : pairsOf(q.slice(qi + 1))),
+      ...(sr.body && sr.body.json === undefined ? pairsOf(sr.body.text) : []),
       ...Object.entries(ex.requestHeaders).filter(
         ([k]) =>
           !CRED_SET.has(k) &&

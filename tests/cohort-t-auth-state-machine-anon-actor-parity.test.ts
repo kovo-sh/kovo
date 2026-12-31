@@ -280,6 +280,35 @@ test('FP: owner wildcard, visibility toggle, or public-header grant is consent; 
   )
 })
 
+test('a visibility toggle is read in every query and form spelling; a private one grants nobody', () => {
+  const form = { 'content-type': 'application/x-www-form-urlencoded' }
+  const byForm = (requestBody: string): Ex => ({
+    ...hop('pol', 5, POLICY, 200, null, { ok: true }, OWNER),
+    requestHeaders: form,
+    requestBody,
+  })
+  const byQuery = (query: string): Ex =>
+    hop('pol', 5, ['POST', `${POLICY[1]}?${query}`], 200, null, { ok: true }, OWNER)
+  for (const send of [byForm, byQuery]) {
+    for (const plane of [
+      'hidden=false',
+      'h%69dden=f%61lse',
+      'hidden=true&hidden=false',
+      'note=100%&hidden=false',
+    ])
+      rejects([send(plane), ...flow()], 'victim_consent_present')
+  }
+  // A malformed query already fails closed in the request scan of the attacker's names, so only the form twin has one.
+  for (const twin of [
+    byForm('h%69dden=true'),
+    byQuery('h%69dden=true'),
+    byForm('note=100%&hidden=true'),
+  ]) {
+    const out = judge([twin, ...flow()])
+    assert.equal(out.confirmed, true, `${out.rejectedBy}: ${out.reason}`)
+  }
+})
+
 test('FP: a signed-in user active inside the custody window is foreign', () => {
   const home = ['GET', '/home'] as const
   for (const at of [15, 25, 35])
