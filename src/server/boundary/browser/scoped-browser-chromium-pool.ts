@@ -12,12 +12,14 @@
  * Crash resilience: a disconnected process is evicted and a fresh one launched on the next acquire; a process that dies
  * between acquire and `newContext` (no context state exists yet) is replaced once transparently, any other failure
  * propagates (fail closed). `close()` (run teardown) is idempotent, reaps a launch still in flight, and settles within
- * `BROWSER_TEARDOWN_STEP_DEADLINE_MS` (`disposeBounded`): a wedged Chromium never hangs run teardown.
+ * `BROWSER_TEARDOWN_STEP_DEADLINE_MS` (`disposeBounded`): a wedged Chromium never hangs run teardown. `killProcesses()`
+ * then ends what `close()` had to abandon.
  *
  * {@link ContextSlotSemaphore} is the one global bound on contexts open at once across every caller of a `ScopedBrowser`
  * (`resolveMaxPooledBrowserContexts`); a caller past it waits FIFO for a released slot or its abort signal.
  */
 import { disposeBounded } from './browser-resource-custody.ts'
+import { LiveChromiumProcesses } from './chromium-process.ts'
 import { newHardenedBrowserContext, type HardenedBrowserContextOptions } from './launch.ts'
 import type { PlaywrightBrowserLike, PlaywrightContext } from './scoped-browser-types.ts'
 
@@ -32,6 +34,7 @@ const POOL_CLOSED = 'ScopedBrowser Chromium pool was closed; no new browser cont
 export class PooledChromium {
   private readonly launcher: () => Promise<PlaywrightBrowserLike>
   private state: PoolState = { kind: 'cold' }
+  private readonly processes = new LiveChromiumProcesses()
 
   constructor(launcher: () => Promise<PlaywrightBrowserLike>) {
     this.launcher = launcher
@@ -54,9 +57,14 @@ export class PooledChromium {
   async close(): Promise<void> {
     const prior = this.state
     if (prior.kind === 'closed') return await prior.teardown
-    const teardown = disposeBounded('pooled Chromium', () => closePoolState(prior))
+    const teardown = disposeBounded('pooled Chromium', () => closePoolState(prior)).then(() => {})
     this.state = { kind: 'closed', teardown }
     await teardown
+  }
+
+  /** Kills every launched Chromium that is still running, after `close()`; returns their pids. */
+  async killProcesses(): Promise<readonly number[]> {
+    return await this.processes.kill()
   }
 
   private async warm(): Promise<PlaywrightBrowserLike> {
@@ -77,6 +85,7 @@ export class PooledChromium {
       case 'cold': {
         const launch = this.launcher().then(
           browser => {
+            this.processes.track(browser)
             if (this.state.kind === 'warming') this.state = { kind: 'warm', browser }
             return browser
           },
