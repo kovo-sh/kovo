@@ -24,13 +24,13 @@ import {
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { whyKeysDirRefused } from '../tools/run-viewer/server/known-vulns-guard.ts'
 import { withPlantedRouter } from './lib/flash-gauntlet/planted-surface.mts'
 import { type NoisyRepo, writeNoisyRepo } from './lib/flash-gauntlet/repo-noise.mts'
 import { templateOf } from './lib/flash-gauntlet/repo-openapi.mts'
 import { caseRepo, DEFAULT_CASES_DIR, discoverCases } from './lib/flash-gauntlet/runner.mts'
 import type { GauntletCase } from './lib/flash-gauntlet/types.mts'
 import { mintPrincipals, serveRepoApp } from './lib/flash-gauntlet/wire-helpers.mts'
+import { isInsideRepo } from './lib/public-summary.mts'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..')
 const FILE_PREFIX = 'flash-gauntlet.'
@@ -145,9 +145,10 @@ async function main(): Promise<void> {
   if (!values.out)
     throw new Error('Usage: node scripts/export-gauntlet-known-vulns.mts --out <dir>')
   const out = resolve(values.out)
+  // The viewer refuses such a folder too: a scan could read the keys there.
+  if (isInsideRepo(out) || isInsideRepo(REPO_ROOT, out))
+    throw new Error(`${out} must be apart from ${REPO_ROOT}, where a scan could read it.`)
   mkdirSync(out, { recursive: true, mode: 0o700 })
-  const refused = whyKeysDirRefused(out, [REPO_ROOT])
-  if (refused !== null) throw new Error(refused)
 
   const cases = await discoverCases(DEFAULT_CASES_DIR)
   const version = keyVersion()
