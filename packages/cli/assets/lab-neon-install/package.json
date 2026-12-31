@@ -1,0 +1,11 @@
+{
+  "name": "kovo-lab-neon",
+  "private": true,
+  "//": "What each is for, and how to move a version: ../lab-neon/auth.mjs",
+  "dependencies": {
+    "better-auth": "1.7.31",
+    "kysely": "0.29.9",
+    "pg": "8.23.1",
+    "ws": "8.23.3"
+  }
+}
