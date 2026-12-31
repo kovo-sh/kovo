@@ -26,6 +26,7 @@ import {
   travellingCredentials,
 } from './kis-credential-slot-seal.ts'
 import { userPassHalvesOf } from './kis-fingerprint.ts'
+import { labelledTokensOf } from './kis-scrubbed-tokens.ts'
 import { isTrivialText, type KisTextWork } from './kis-text-work.ts'
 import {
   type BinarySecretScanResult,
@@ -93,6 +94,7 @@ const tokensOf = (text: string): readonly string[] => [
   ...(text.includes('eyJ') ? [...text.matchAll(JWT_RE)].map(([token]) => token) : []),
   // @syntactic-regex: redaction `KNOWN_CREDENTIAL_TOKEN_RE` — a shape `redact()` scrubs
   ...[...text.matchAll(KNOWN_CREDENTIAL_TOKEN_RE)].map(([token]) => token),
+  ...labelledTokensOf(text),
 ]
 /** A key relayed as half of a user-pass credential is a credential wherever else it is spelled. */
 const slotValuesOf = (value: string): readonly string[] => [value, ...userPassHalvesOf(value)]

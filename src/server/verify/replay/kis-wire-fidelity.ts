@@ -22,6 +22,7 @@ import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/st
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import type { KernelInputSnapshotV1 } from './kernel-input-snapshot.ts'
 import { causalCapsuleShieldStrings } from './kis-causal-canaries.ts'
+import { isBareLabel } from './kis-scrubbed-tokens.ts'
 import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 
 const PLACEHOLDER = '[redacted]'
@@ -38,17 +39,21 @@ function shieldSpans(text: string, live: number): (readonly [number, number])[] 
     .map(m => [m.index, m.index + m[0].length] as const)
 }
 
-/** A redacted hunk that swallowed shields: each shield kept, each non-shield run of the hunk one placeholder. */
+/**
+ * A redacted hunk that swallowed shields: each shield kept, and each other run of the hunk one placeholder, but for the bare
+ * label of the shielded value (`token=`), which holds no secret.
+ */
 function rebuildHunk(deleted: string, live: number): string {
   if (shieldSpans(deleted, live).length === 0) return PLACEHOLDER
+  const kept = (run: string): string => (isBareLabel(run) ? run : PLACEHOLDER)
   let out = ''
   let cursor = 0
   for (const [s, e] of shieldSpans(deleted, live)) {
-    if (s > cursor) out += PLACEHOLDER
+    if (s > cursor) out += kept(deleted.slice(cursor, s))
     out += deleted.slice(s, e)
     cursor = e
   }
-  return cursor < deleted.length ? `${out}${PLACEHOLDER}` : out
+  return cursor < deleted.length ? `${out}${kept(deleted.slice(cursor))}` : out
 }
 
 /** The placeholder `text` spells at `at` (the longest one, so no placeholder is read as a shorter prefix of it). */

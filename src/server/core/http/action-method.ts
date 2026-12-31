@@ -16,3 +16,6 @@ export function mayTargetAction(method: unknown): boolean {
       return !isSafeMethod(method)
   }
 }
+
+/** RFC 9110 section 9.3.5: the request asks to remove the association of the target with its functionality, never to add one. */
+export const removesTarget = (method: unknown): boolean => canonicalMethod(method) === 'DELETE'
