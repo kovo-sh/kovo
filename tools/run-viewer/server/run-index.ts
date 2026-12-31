@@ -2,8 +2,9 @@
  * The runs found in the given root folders. A root may be Kovo's data folder (one database, many runs), a benchmark cell
  * holding `data/`, a folder of such folders, or the collect command's destination (`manifest.json` and `runs/<run ID>`).
  *
- * Listing reads the manifest, each run database's `runs` table and, for a copy listed without a result or version, its
- * confirmed findings, recorded Kovo version and `summary.json`; never a transcript. What a database said is kept until its files change.
+ * A copy is listed as the manifest has it: there are thousands, so neither its database nor its files are looked at, and a
+ * result or version missing there reads as not recorded until `--reindex` fills it in. Any other run is listed from its
+ * database's `runs` table, kept until the files change; never from a transcript.
  *
  * A refresh between two full looks checks only what can have news: the folders that hold the runs, the lists of copies,
  * and the runs still being written.
@@ -303,7 +304,6 @@ export class RunIndex {
   private readonly roots: readonly string[]
   private readonly workRoot: string
   private scanned = new Map<string, { readonly stamp: string; readonly rows: readonly RunRow[] }>()
-  private recorded = new Map<string, { readonly stamp: string; readonly facts: RecordedFacts }>()
   private found: ReadonlyMap<string, FoundRun> = new Map()
   private looks = new Map<string, Look>()
   private manifests = new Map<string, { readonly stamp: string; readonly manifest: Manifest }>()
@@ -320,7 +320,7 @@ export class RunIndex {
     this.workRoot = workRoot
   }
 
-  /** Looks at every run folder. */
+  /** Looks at every run folder but the listed copies. */
   list(): IndexedRuns {
     this.looks.clear()
     this.manifests.clear()
@@ -367,14 +367,13 @@ export class RunIndex {
     const reserves: DiskReserve[] = []
     const best = new Map<string, FoundRun>()
     const scanned: typeof this.scanned = new Map()
-    const recorded: typeof this.recorded = new Map()
     const looks: typeof this.looks = new Map()
     const rootStamps = new Map<string, string>()
     for (const root of this.roots) {
       try {
         // Taken first: a change made while the folder is read shows at the next refresh.
         rootStamps.set(root, rootStamp(root))
-        for (const run of this.runsIn(root, scanned, recorded, looks, machines, reserves, problems)) {
+        for (const run of this.runsIn(root, scanned, looks, machines, reserves, problems)) {
           const key = idOf(run.row)
           const other = best.get(key)
           if (!other || preference(run) > preference(other)) best.set(key, run)
@@ -385,7 +384,6 @@ export class RunIndex {
       }
     }
     this.scanned = scanned
-    this.recorded = recorded
     this.looks = looks
     this.rootStamps = rootStamps
     this.found = best
@@ -435,7 +433,6 @@ export class RunIndex {
   private *runsIn(
     root: string,
     scanned: typeof this.scanned,
-    recorded: typeof this.recorded,
     looks: typeof this.looks,
     machines: Map<string, string>,
     reserves: DiskReserve[],
@@ -465,22 +462,20 @@ export class RunIndex {
     }
     const isRun = look(root).dataDir !== null
     for (const folder of isRun ? [root] : [...subfolders(root), ...subfolders(copies)]) {
-      const { dataDir, stamp } = look(folder)
-      if (dataDir === null) continue
       const name = basename(folder)
       const entry = folder === join(copies, name) ? listed.get(name) : undefined
       if (entry?.status === 'collected') {
         listed.delete(name)
         const { omittedFiles } = entry
-        const facts =
-          entry.result === null || entry.kovoVersion === null
-            ? this.factsOf(dataDir, stamp, entry.runId, recorded)
-            : NO_FACTS
-        const row = manifestRow(root, withFacts(entry, facts), { kind: 'open', running: false })
-        yield { row, dataDir, omittedFiles }
-      } else
-        for (const row of this.scan(dataDir, stamp, name, scanned))
-          yield { row, dataDir, omittedFiles: [] }
+        const row = manifestRow(root, entry, { kind: 'open', running: false })
+        // Collecting puts the database at the top of the copy.
+        yield { row, dataDir: folder, omittedFiles }
+        continue
+      }
+      const { dataDir, stamp } = look(folder)
+      if (dataDir === null) continue
+      for (const row of this.scan(dataDir, stamp, name, scanned))
+        yield { row, dataDir, omittedFiles: [] }
     }
     for (const entry of listed.values()) {
       const state: RunState =
@@ -500,26 +495,6 @@ export class RunIndex {
     const manifest = readManifest(root)
     this.manifests.set(root, { stamp, manifest })
     return manifest
-  }
-
-  /** What a copy listed without a result or version says itself; read again only when its files change. */
-  private factsOf(
-    dataDir: string,
-    stamp: string,
-    runId: string,
-    recorded: typeof this.recorded,
-  ): RecordedFacts {
-    const known = this.recorded.get(dataDir)
-    let facts = NO_FACTS
-    if (known?.stamp === stamp) facts = known.facts
-    else
-      try {
-        facts = readRecordedFacts(dataDir, runId, this.workRoot)
-      } catch {
-        // A copy that cannot be read says nothing; its own page tells why.
-      }
-    recorded.set(dataDir, { stamp, facts })
-    return facts
   }
 
   private scan(
