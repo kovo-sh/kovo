@@ -18,7 +18,12 @@ import {
 import { virtualHostRuntime } from './helpers/virtual-host-runtime.ts'
 
 const turn = (n: number): Option7TurnRecord => ({
-  assetId: 'a', branchId: 'b', turn: n, turnsExecuted: n, text: `t${n}`, entries: [],
+  assetId: 'a',
+  branchId: 'b',
+  turn: n,
+  turnsExecuted: n,
+  text: `t${n}`,
+  entries: [],
 })
 /** A turn whose arguments cannot be read, so encoding it throws. */
 const unreadableTurn = (n: number): Option7TurnRecord => {
