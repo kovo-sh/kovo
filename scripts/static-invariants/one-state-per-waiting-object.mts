@@ -1,5 +1,5 @@
 /**
- * ONE-STATE-PER-WAITING-OBJECT: a change may not add a second loose state flag to code that waits.
+ * ONE-STATE-PER-WAITING-OBJECT: code that waits may not keep two loose state flags.
  *
  * Code that waits is re-entered while its state is half changed. With separate flags every combination is possible,
  * also the ones nobody thought of; a union with one `phase` holds only the states that exist.
@@ -9,16 +9,13 @@
  *     records either of them holds (record types are read from the same file).
  *   - State flag: a mutable slot that is tested in a condition and is boolean and written after its declaration, or can be
  *     `null` / `undefined` and is written in two or more places, or is given two or more different string literals.
- *   - Violation: a waiting object with two or more state flags, at least one of them new against `ctx.base()`.
- *   - Not new: each flag of the changed files is paired with one flag of the base, first in the same object, then by name
- *     anywhere in the tree (a moved, renamed or split object), then with a flag its own object lost (a renamed flag).
+ *   - Violation: a waiting object with two or more state flags. There are no exceptions.
  *
  * `src/server/**` except the confirmation kernel, which never waits. Syntax only: a flag typed through an import, one held
- * as a number or a map, and a module-level variable are not seen. Without a readable base the rule cannot judge and fails.
+ * as a number or a map, and a module-level variable are not seen.
  */
 import ts from 'typescript-v6'
-import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
-import type { BaseTree } from '../lib/gate-base-tree.mts'
+import type { RepoInvariant } from '../check-repo-invariants.mts'
 import { KERNEL_DIRS } from '../lib/gate-unit-cache-tree.mts'
 import { isTransparentExpressionWrapper, unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
@@ -59,10 +56,8 @@ interface Flag {
   readonly line: number
 }
 interface StateObject {
-  readonly path: string
   readonly name: string
   readonly line: number
-  readonly waits: boolean
   readonly flags: readonly Flag[]
 }
 
@@ -440,8 +435,8 @@ function nameOf(n: ts.Node): string {
   return 'anonymous'
 }
 
-/** Every class and block-bodied function of a file that has state flags. */
-function stateObjects(path: string, sf: ts.SourceFile): StateObject[] {
+/** Every waiting class and block-bodied function of a file, with its state flags. */
+function waitingObjects(sf: ts.SourceFile): StateObject[] {
   const types = new Map<string, ts.InterfaceDeclaration | ts.TypeAliasDeclaration>()
   const found: ts.Node[] = []
   const waiting = new Set<ts.Node>()
@@ -452,15 +447,16 @@ function stateObjects(path: string, sf: ts.SourceFile): StateObject[] {
     ts.forEachChild(n, collect)
   }
   collect(sf)
-  return found.flatMap(n => {
-    const table = new SlotTable(sf, types)
-    const body = blockBody(n)
-    if (body !== null) functionSlots(body, table)
-    else classSlots(n as ts.ClassLikeDeclaration, table)
-    const flags = table.slots.filter(isFlag).map(({ name, line }) => ({ name, line }))
-    if (flags.length === 0) return []
-    return [{ path, name: nameOf(n), line: lineOf(sf, n), waits: waiting.has(n), flags }]
-  })
+  return found
+    .filter(n => waiting.has(n))
+    .map(n => {
+      const table = new SlotTable(sf, types)
+      const body = blockBody(n)
+      if (body !== null) functionSlots(body, table)
+      else classSlots(n as ts.ClassLikeDeclaration, table)
+      const flags = table.slots.filter(isFlag).map(({ name, line }) => ({ name, line }))
+      return { name: nameOf(n), line: lineOf(sf, n), flags }
+    })
 }
 function blockBody(n: ts.Node): ts.Block | null {
   if (!ts.isFunctionLike(n) || !('body' in n) || n.body === undefined) return null
@@ -468,61 +464,10 @@ function blockBody(n: ts.Node): ts.Block | null {
   return ts.isBlock(body) ? body : null
 }
 
-const objectKey = (o: StateObject): string => `${o.path}\0${o.name}`
-/** `closed` of `this.closed`: a variable that becomes a field keeps its name. */
-const lastName = (f: Flag): string => f.name.slice(f.name.lastIndexOf('.') + 1)
-
-/** The flags of `now` that pair with no flag of `was`. Each base flag pairs once; earlier objects of `now` go first. */
-function newFlags(now: readonly StateObject[], was: readonly StateObject[]): ReadonlySet<Flag> {
-  const flagsOf = (os: readonly StateObject[]) =>
-    os.flatMap(o => o.flags.map(flag => ({ flag, object: objectKey(o), name: lastName(flag) })))
-  type Entry = ReturnType<typeof flagsOf>[number]
-  let fresh = flagsOf(now)
-  let spare = flagsOf(was)
-  const pairings: ((e: Entry) => string)[] = [
-    e => `${e.object}\0${e.name}`,
-    e => e.name,
-    e => e.object,
-  ]
-  for (const keyOf of pairings) {
-    const pool = Map.groupBy(spare, keyOf)
-    fresh = fresh.filter(e => pool.get(keyOf(e))?.shift() === undefined)
-    spare = [...pool.values()].flat()
-  }
-  return new Set(fresh.map(e => e.flag))
-}
-
-function violationsOf(ctx: RepoInvariantContext, base: BaseTree): readonly string[] {
-  const changed = ctx
-    .files(SCOPE)
-    .filter(rel => isJudged(rel) && (!base.paths.has(rel) || base.old.has(rel)))
-  const judged = changed.flatMap(rel => stateObjects(rel, ctx.sourceFile(rel)))
-  const suspects = (others: readonly StateObject[], was: readonly StateObject[]) => {
-    const fresh = newFlags([...judged, ...others], was)
-    return judged.flatMap(o => {
-      const isNew = o.waits && o.flags.length >= 2 && o.flags.some(f => fresh.has(f))
-      return isNew ? [report(o, fresh)] : []
-    })
-  }
-  const parse = (rel: string, text: string) =>
-    stateObjects(rel, ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true))
-  const [inside, outside] = [true, false].map(want =>
-    [...base.old].filter(([rel]) => /\.[cm]?tsx?$/.test(rel) && isJudged(rel) === want),
-  ) as [[string, string][], [string, string][]]
-  const was = inside.flatMap(([rel, text]) => parse(rel, text))
-  const found = suspects([], was)
-  if (found.length === 0) return found
-  // Only then is it worth parsing the rest of the tree: the code may have moved in from the kernel, a script or a test.
-  const others = outside.flatMap(([rel]) =>
-    ctx.exists(rel) ? stateObjects(rel, ctx.sourceFile(rel)) : [],
-  )
-  return suspects(others, [...was, ...outside.flatMap(([rel, text]) => parse(rel, text))])
-}
-
-function report(o: StateObject, fresh: ReadonlySet<Flag>): string {
-  const flags = o.flags.map(f => `${f.name} (line ${f.line}${fresh.has(f) ? ', new' : ''})`)
+function report(path: string, o: StateObject): string {
+  const flags = o.flags.map(f => `${f.name} (line ${f.line})`)
   return (
-    `${o.path}:${o.line} \`${o.name}\` waits and keeps ${flags.length} loose state flags: ${flags.join(', ')}. ` +
+    `${path}:${o.line} \`${o.name}\` waits and keeps ${flags.length} loose state flags: ${flags.join(', ')}. ` +
     'Every combination of them is possible. Either hold one `phase` union in which each phase has only the data that ' +
     `exists in it (example: \`handle\` in ${EXAMPLE}), or let a scope own the resource (\`RunScope\`, \`await using\`)`
   )
@@ -532,22 +477,24 @@ const FILE = `${SCOPE}/app/feed.ts`
 const feed = (declarations: string, onEnd: string) =>
   `export function open(socket: Feed, use: (c: Chunk) => void): void {\n${declarations}\n` +
   `  socket.on('data', c => {\n    if (!ended) use(c)\n  })\n  socket.on('end', () => {\n    ${onEnd}\n  })\n}\n`
-const ONE_FLAG = feed('  let ended = false', 'ended = true')
 
 export const invariant: RepoInvariant = {
   id: 'one-state-per-waiting-object',
   description:
-    'a class or function that waits (await, .then, timer, listener) gets no second loose state flag: use one phase union ' +
-    'or a scope that owns the resource',
+    'a class or function that waits (await, .then, timer, listener) keeps at most one loose state flag: use one phase ' +
+    'union or a scope that owns the resource',
   check(ctx) {
-    const loaded = ctx.base()
-    if (loaded.kind === 'no_base')
-      return [`could not judge which state flags are new: ${loaded.reason}`]
-    return violationsOf(ctx, loaded.base)
+    return ctx
+      .files(SCOPE)
+      .filter(isJudged)
+      .flatMap(rel =>
+        waitingObjects(ctx.sourceFile(rel))
+          .filter(o => o.flags.length >= 2)
+          .map(o => report(rel, o)),
+      )
   },
   fixtures: {
-    base: { [FILE]: ONE_FLAG },
-    clean: { [FILE]: ONE_FLAG.replaceAll('ended', 'finished') },
+    clean: { [FILE]: feed('  let ended = false', 'ended = true') },
     violating: {
       [FILE]: feed(
         '  let ended = false\n  let failed = false',
