@@ -73,8 +73,9 @@ function placeJobDoneHeavy(s: JobDoneHeavySpec): OffloadOutcome {
   const { label, jobKind } = JOB_DONE_HEAVY[s.kind]
   const { cwd, env, timeoutMs, clock, say } = s
   const wait = { label, jobKind, cwd, env, timeoutMs, clock, say }
-  return offloadWithCapacityWait(wait, () =>
+  return offloadWithCapacityWait(wait, held =>
     runOffloadedPostJobCommand({
+      wait: held,
       label,
       jobKind,
       requiredCap: null,

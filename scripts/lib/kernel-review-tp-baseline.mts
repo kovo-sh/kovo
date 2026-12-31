@@ -66,9 +66,10 @@ export function refreshTpBaseline(
     say,
   }
   const run = kernelCheckResult(
-    offloadWithCapacityWait(placed, () =>
+    offloadWithCapacityWait(placed, wait =>
       runOffloadedPostJobCommand({
         ...placed,
+        wait,
         argv: [process.execPath, ...args],
         writes: [TP_BASELINE_REL],
         requiredCap: null,

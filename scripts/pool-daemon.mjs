@@ -14,7 +14,7 @@
  * Endpoints:
  *   GET  /health               -> liveness probe ({ ok, pid, port, startedAt })
  *   GET  /status               -> live pool headroom + active leases (all callers) + LRP map
- *   POST /lease                -> { caller, jobKind, cores?, ramGb?, ttlSec?, node?, fresh?, pid? }
+ *   POST /lease                -> { caller, jobKind, cores?, ramGb?, ttlSec?, node?, fresh?, pid?, wait?: { id, since } }
  *                                 returns { ok: true, action: 'place', leaseId, node, ... }
  *                                 or      { ok: false, action: 'wait', reason, bestHeadroom, ... }
  *   DELETE /lease/:id          -> release lease immediately
@@ -51,6 +51,7 @@ import {
   resolveProfile,
   selectNode,
 } from './pool-scheduler.mjs'
+import { receivedJobWait } from './lib/pool-critical-waiter.mts'
 
 export const DEFAULT_DAEMON_HOST = '127.0.0.1'
 export const DEFAULT_DAEMON_PORT = 4199
@@ -116,7 +117,7 @@ function leaseView(l) {
  * reserve, benchmark aversion) and the per-request cost profile `prof` via `opts.profile`; no floor override.
  * Returns the HTTP-shaped decision: { ok: true, action: 'place', leaseId, ... } | { ok: false, action: 'wait', ... }.
  */
-function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, now = Date.now() }) {
+function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, wait = null, now = Date.now() }) {
   const candidates = requestedNode
     ? state.nodes.filter((n) => n.name === requestedNode || n.host === requestedNode)
     : state.nodes
@@ -124,6 +125,7 @@ function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSe
     ...ledger,
     now,
     jobKind,
+    wait,
     select: ({ inflightByNode, lastPlacedAt, leases, gateDemand }) =>
       selectNode(withContainerReservations(candidates, leases, now), jobKind, inflightByNode, { profile: prof, lastPlacedAt, gateDemand }),
     lease: () => ({
@@ -132,7 +134,8 @@ function placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSe
   })
   if (decision.action !== 'place') {
     const { reason, bestHeadroom, bestNode, rejected } = decision
-    return { ok: false, action: 'wait', reason, bestHeadroom, bestNode, rejected }
+    const refused = wait && wait.since !== null ? { waitSince: wait.since } : {}
+    return { ok: false, action: 'wait', reason, bestHeadroom, bestNode, rejected, ...refused }
   }
   return {
     ok: true,
@@ -322,7 +325,15 @@ export function createPoolDaemonServer({
       // Owner = the caller's PID when it sent one (crashed callers are pruned at once), else this daemon
       // (the lease then lives until its TTL unless heartbeated).
       const pid = bodyPid(body.pid) ?? process.pid
-      sendJson(res, 200, placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, now: now() }))
+      let wait = null
+      try {
+        // The caller waits, and keeps its own file on the board.
+        if (body.wait) wait = receivedJobWait({ ...body.wait, job: jobKind, pid, stands: false })
+      } catch (err) {
+        sendJson(res, 400, { ok: false, error: err.message })
+        return
+      }
+      sendJson(res, 200, placeOnLedger({ state, prof, jobKind, requestedNode, caller, pid, ttlSec, ledger, wait, now: now() }))
       return
     }
 
@@ -501,13 +512,14 @@ export async function acquireLease({
   fetchImpl,
   fallbackProbe,
   ledger,
+  wait = null,
 } = {}) {
   if (useDaemon) {
     const ensured = await ensurePoolDaemon({ host, port, env, autoStart, fetchImpl })
     if (ensured.ok) {
       const res = await fetchJson(`${ensured.baseUrl}/lease`, {
         method: 'POST',
-        body: { caller, jobKind, cores, ramGb, ttlSec, node, fresh, pid },
+        body: { caller, jobKind, cores, ramGb, ttlSec, node, fresh, pid, ...(wait ? { wait: { id: wait.id, since: wait.since } } : {}) },
         timeoutMs,
         fetchImpl,
       })
@@ -531,6 +543,7 @@ export async function acquireLease({
     pid,
     ttlSec: clampTtlSec(ttlSec, DEFAULT_LEASE_TTL_SEC),
     ledger: ledger ?? ledgerOptionsFor(env),
+    wait,
   }))
   const placed = guarded.ok ? guarded.value : { ok: false, action: 'wait', reason: guarded.reason }
   return { ...placed, ...(placed.ok ? {} : { leaseId: null }), fallback: true, via: 'ledger' }

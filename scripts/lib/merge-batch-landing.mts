@@ -42,6 +42,7 @@ import {
 } from './main-landing-bus.mts'
 import type { TicketPriority } from './merge-train-priority.mts'
 import { assertNever, exitStatus } from './merge-infra-verdict.mts'
+import { endJobWait, newJobWait, noteWaitAnswer, waitArgs } from './pool-critical-waiter.mts'
 import { runTrainChild } from './merge-train-kernel-review-child.mts'
 import { scheduleFullSweepAfterLanding } from './post-merge-full-sweep-owe.mts'
 import { type SchedulerSpawn, spawnPoolScheduler } from './post-job-remote-offload.mts'
@@ -454,6 +455,7 @@ interface PickDecision {
   readonly leaseId: string
   readonly node: string
   readonly reason: string
+  readonly waitSince?: number
 }
 const placementLib = () =>
   import(new URL('./merge-gate-placement.mjs', import.meta.url).href) as Promise<{
@@ -513,9 +515,15 @@ export async function runEarlyLayer1OnPool(
     io.scheduler(args, { cwd: req.repo, env: process.env, timeoutMs: SCHEDULER_TIMEOUT_MS })
   const pickArgs = ['pick', '--job', EARLY_L1_JOB_KIND, '--exclude-node', 'local']
   pickArgs.push('--lease-pid', String(process.pid), '--json')
-  const pick = await lib.pickWithBoundedWait(() => lib.parsePickDecision(sched(pickArgs).stdout), {
-    tag: 'early-layer1',
-  })
+  const wait = newJobWait(EARLY_L1_JOB_KIND, true)
+  const pickOnce = () => {
+    const d = lib.parsePickDecision(sched([...pickArgs, ...waitArgs(wait)]).stdout)
+    noteWaitAnswer(wait, d)
+    return d
+  }
+  const pick = await lib
+    .pickWithBoundedWait(pickOnce, { tag: 'early-layer1' })
+    .finally(() => endJobWait(wait))
   const release = () => {
     if (pick.leaseId && sched(['release', '--lease-id', pick.leaseId, '--json']).status !== 0)
       io.say(`early-layer1: pool lease ${pick.leaseId} release failed (expires by TTL)`)
