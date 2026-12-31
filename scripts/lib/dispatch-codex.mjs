@@ -452,7 +452,10 @@ export function codexJobPlanFields(job, { cwd, env = process.env }) {
 
 /** One codex process under the worker memory cap: whatever its session starts shares the cap. */
 function spawnCodex({ cmd, args, cwd, env, input, signal, spawnImpl, sink }) {
-  const capped = capInvocation({ command: cmd, args, env }, { role: 'codex', cwd, hostEnv: env })
+  const capped = capInvocation(
+    { command: cmd, args, env },
+    { role: 'codex', cwd, hostEnv: env, capKills: 'scope' },
+  )
   return new Promise(settle => {
     const collector = createCodexEventCollector()
     let done = false

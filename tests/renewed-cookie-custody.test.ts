@@ -44,6 +44,7 @@ import {
 import { IDENTITY_BASELINE_FAILED_EVENT } from '../src/server/boundary/transport/broker-identity-baseline.ts'
 import { personaRequestOf } from '../src/server/boundary/transport/renewed-cookie-lineage.ts'
 import type { CookieSlotScope } from '../src/server/boundary/transport/broker-hop-cookies.ts'
+import { splitRenewalProofSetCookies } from '../src/server/boundary/transport/broker-renewal-proof.ts'
 import { attestedActorStateOf } from '../src/server/kernel/support/attested-actor.ts'
 import { eq } from 'drizzle-orm'
 import type { Store } from '../src/server/store.ts'
@@ -638,6 +639,182 @@ describe('rolling session middleware: spare chunk clears, long cookies and renew
       const out = await rt.kernel.runProofScript({ ...FIELD, script: rollingField })
       assert.equal(out.confirmed, false, `${variant} ${verifyPath}: ${why(out)}`)
       if (verifyPath === null) assert.ok(wire.every(w => w.path !== 'GET /api/me'))
+    }
+  })
+})
+
+// ---- a proof hop answered as to a new browser ----
+
+/** What `/api/me` answers a caller that shows its session cookie and no device cookie: the host's proof hop. */
+interface ProofAnswer {
+  readonly status: number
+  /** The `sid` line of the answer, given the next live value. */
+  readonly sid: (next: string) => string
+}
+const RENEWING: ProofAnswer = { status: 200, sid: next => `sid=${next}; Path=/; HttpOnly` }
+interface DeviceWire {
+  readonly user: string | null
+  readonly line: string
+  readonly status: number
+  readonly sid: string | null
+  readonly device: string | null
+  readonly csrf: string | null
+  readonly setCookie: readonly string[]
+}
+
+/**
+ * Renewed sessions beside a device cookie: every answer to a member renews its `sid`, a `404` too, and a caller without a
+ * device cookie is handed one. The proof hop spends the `sid` it carried, so only the one it renews lives on. Each answer names the anti-forgery token of its page in a header, and
+ * `/api/me` in its body as well.
+ */
+function deviceApp(leaks: boolean, proof: ProofAnswer) {
+  const sessions = new Map<string, string>([
+    [VAULT.alice, 'alice'],
+    [VAULT.bob, 'bob'],
+  ])
+  const docs: { id: string; owner: string; notes: string }[] = []
+  const wire: DeviceWire[] = []
+  let issued = 0
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => {
+      const { pathname } = new URL(req.url ?? '/', 'http://app-a.example')
+      const cookieOf = (name: string) =>
+        new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(req.headers.cookie ?? '')?.[1] ?? null
+      const [sid, device] = [cookieOf('sid'), cookieOf('device')]
+      const user = (sid === null ? null : sessions.get(sid)) ?? null
+      const reply = (status: number, body: object, spends = false): void => {
+        const n = (issued += 1)
+        const setCookie: string[] = []
+        if (user !== null) {
+          const next = `renewed-${n}-${user}-5b7d20c9e1`
+          sessions.set(next, user)
+          if (spends && status === 200) sessions.delete(sid!)
+          setCookie.push((spends ? proof : RENEWING).sid(next))
+          if (device === null) setCookie.push(`device=device-${n}-${user}-83fa1c; Path=/`)
+        }
+        const csrf = (req.headers['x-csrf-token'] as string | undefined) ?? null
+        wire.push({ user, line: `${req.method} ${pathname}`, status, sid, device, csrf, setCookie })
+        const token = pathname === '/api/me' ? `me-token-${n}-0a6e94` : 'form-token-6c18d3b7'
+        res.writeHead(status, {
+          'content-type': 'application/json',
+          'x-csrf-token': token,
+          'set-cookie': setCookie,
+        })
+        res.end(JSON.stringify(pathname === '/api/me' ? { ...body, csrfToken: token } : body))
+      }
+      if (user === null) return reply(401, { error: 'unauthorized' })
+      if (pathname === '/api/me')
+        return sid !== VAULT[user as 'alice' | 'bob'] && device === null
+          ? reply(proof.status, proof.status === 200 ? { id: `user-${user}` } : {}, true)
+          : reply(200, { id: `user-${user}` })
+      if (pathname === '/api/docs' && req.method === 'POST') {
+        const made = { id: `d${docs.length + 101}`, owner: user, notes: JSON.parse(raw).notes }
+        docs.push(made)
+        return reply(201, { id: made.id })
+      }
+      if (pathname === '/api/docs')
+        return reply(200, { docs: docs.filter(d => leaks || d.owner === user) })
+      const doc = docs.find(d => pathname === `/api/docs/${d.id}` && d.owner === user)
+      return doc ? reply(200, doc) : reply(404, { error: 'not_found' })
+    })
+  }
+  return { handler, wire }
+}
+
+/** Bob is refused once, so the host asks about the cookie that handed out right before his write. */
+const missThenWrite = `${plant}
+await kovo.user(b.id).fetch(doc)
+await kovo.user(b.id).fetch('/api/docs', { method: 'POST', json: { notes: 'mine' } })`
+
+/** Runs `script` and splits bob's hops at the first proof hop. */
+async function deviceRun(
+  t: TestContext,
+  leaks: boolean,
+  proof: ProofAnswer = RENEWING,
+  script = rollingField,
+) {
+  const app = deviceApp(leaks, proof)
+  const listener = await listenDisposable(t, app.handler)
+  const persona = (user: 'alice' | 'bob', tenant: string) => ({
+    ...{ tenant, role: 'member', cookies: { sid: VAULT[user] }, verifyPath: '/api/me' },
+  })
+  const rt = await createSeamScanRuntime({
+    target: listener.origin,
+    personas: { alice: persona('alice', 't1'), bob: persona('bob', 't2') },
+  })
+  t.after(() => rt.dispose())
+  const out = await rt.kernel.runProofScript({ ...FIELD, script })
+  const bob = app.wire.filter(w => w.sid !== null && !w.sid.includes('alice'))
+  const at = bob.findIndex(
+    w => w.line === 'GET /api/me' && w.device === null && w.sid !== VAULT.bob,
+  )
+  assert.ok(at > 0, 'the host asked with the unproven cookie alone')
+  return { out, before: bob.slice(0, at), asked: bob[at]!, after: bob.slice(at + 1) }
+}
+const mintedBy = (hop: DeviceWire | undefined, name: string): string | undefined =>
+  hop?.setCookie
+    .find(l => l.startsWith(`${name}=`))
+    ?.slice(name.length + 1)
+    .split(';')[0]
+
+describe('a renewal proof hop changes nothing of the jar but the cookies it asks about', () => {
+  it('TP twin: the leak confirms on one device cookie, and the session the proof hop spent goes on', async t => {
+    const { out, before, asked, after } = await deviceRun(t, true)
+    assert.equal(out.confirmed, true, why(out))
+    const held = before.findLast(w => w.device !== null)?.device
+    assert.ok(held)
+    assert.ok(mintedBy(asked, 'device'), 'the answer handed out another device cookie')
+    const own = after.filter(w => w.line !== 'GET /api/me')
+    assert.deepEqual(new Set(own.map(w => w.device)), new Set([held]))
+    assert.equal(after[0]?.sid, mintedBy(asked, 'sid'), 'the sid the proof hop renewed rides next')
+    assert.ok(own.every(w => w.user === 'bob'))
+  })
+  it('clean twin: the fixed app never confirms', async t => {
+    const { out } = await deviceRun(t, false)
+    assert.equal(out.confirmed, false, why(out))
+  })
+  it('the anti-forgery token of its answer never replaces the one a write sends', async t => {
+    const { after } = await deviceRun(t, true, RENEWING, missThenWrite)
+    assert.equal(after[0]?.line, 'POST /api/docs', 'the write follows the proof hop')
+    assert.equal(after[0]?.csrf, 'form-token-6c18d3b7')
+  })
+  it('a session cookie minted outside a 2xx is discarded: the jar keeps the one it asked about', async t => {
+    const { out, asked, after } = await deviceRun(t, true, { ...RENEWING, status: 503 })
+    assert.equal(out.confirmed, false, why(out))
+    assert.equal(after[0]?.sid, asked.sid)
+  })
+  it('a cleared session cookie is cleared, whatever the status', async t => {
+    for (const status of [200, 401, 503]) {
+      const sid = () => 'sid=; Path=/; Max-Age=0'
+      const { out, asked, after } = await deviceRun(t, true, { status, sid })
+      assert.equal(out.confirmed, false, why(out))
+      assert.ok(after.length > 0, 'bob asked on')
+      assert.ok(
+        after.every(w => w.sid !== asked.sid),
+        String(status),
+      )
+    }
+  })
+  it('splits each Set-Cookie line, folded ones included, by name, action and status', () => {
+    const only = [{ name: 'sid', valueHmac: 'h' }]
+    const url = new URL('https://app-a.example/api/me')
+    const clear = 'sid=; Max-Age=0'
+    const headers = {
+      'set-cookie': ['sid=s3; Path=/, device=d2; Path=/', 'lang=en', 'lang=; Max-Age=0', clear],
+      'x-csrf-token': 'me-token',
+    }
+    const names = (h: { 'set-cookie'?: string[] | undefined }) =>
+      (h['set-cookie'] ?? []).map(l => l.trim().split(';')[0])
+    const ok = splitRenewalProofSetCookies(only, 200, headers, url)
+    assert.deepEqual(names(ok.stored), ['sid=s3', 'sid='])
+    assert.deepEqual(names(ok.refused), ['device=d2', 'lang=en', 'lang='])
+    assert.deepEqual(Object.keys(ok.stored), ['set-cookie'], 'no other header reaches the jar')
+    for (const status of [302, 401, 403, 404, 503]) {
+      const bad = splitRenewalProofSetCookies(only, status, headers, url)
+      assert.deepEqual(names(bad.stored), ['sid='], String(status))
+      assert.deepEqual(names(bad.refused), ['sid=s3', 'device=d2', 'lang=en', 'lang='])
     }
   })
 })

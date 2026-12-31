@@ -21,7 +21,11 @@ import {
 } from './prove-realm-fetch-web.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { installProveTimerRealm, type ProveTimerPort } from './prove-realm-timers.ts'
-import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
+import {
+  materializeRealmArgument,
+  realmArgumentIdentity,
+  unboxRealmValue,
+} from './vm-rejection-scope.ts'
 import { registerRealmShimPrototype } from './prove-realm-snapshot.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { installProveResponseRealm } from './prove-sandbox-response.ts'
@@ -259,7 +263,9 @@ function createRealmMembrane(
       : arg !== null && typeof arg === 'object'
         ? materializeRealmArgument(arg, argIdentity)
         : arg
-  function toRealm(v: unknown): unknown {
+  function toRealm(raw: unknown): unknown {
+    // A callback result a bridge hands back (`kovo.setup`, `kovo.fork`) stays boxed across every host promise until here.
+    const v = unboxRealmValue(raw)
     if (v === null || (typeof v !== 'object' && typeof v !== 'function')) return v
     const promise = isPromise(v)
     if (!promise && !isHostRealmValue(v, tk)) return v
@@ -273,13 +279,15 @@ function createRealmMembrane(
       out = new tk.Promise((resolve, reject) => {
         const onValue = (r: unknown) => (resolve(toRealm(r)), drainRealm())
         const onError = (e: unknown) => (reject(toRealmError(e)), drainRealm())
-        if (host) hostThen.call(v, onValue, onError)
-        else
-          realmThen.call(
-            v,
-            tk.wrapHost(a => onValue(a[0])),
-            tk.wrapHost(a => onError(a[0])),
-          )
+        // Settling reads the value's `then` (script code for a realm value): a realm job, bounded by the drain.
+        const then = host ? hostThen : realmThen
+        then.call(
+          v,
+          tk.wrapHost(a => onValue(a[0])),
+          tk.wrapHost(a => onError(a[0])),
+        )
+        // A host promise settles outside any drain, so its queued realm job needs one.
+        if (host) hostThen.call(v, drainRealm, drainRealm)
       })
     } else if (v instanceof Error || isNativeError(v)) {
       return toRealmError(v)

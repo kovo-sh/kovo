@@ -70,6 +70,7 @@ export function parseSetCookieHeaderEntries(
         setAt: now,
         heldSince: now,
         rotatedFromResponse: true,
+        vaultWrite: { kind: 'none' },
         writeCount: 0,
       },
     })
@@ -102,7 +103,7 @@ export function jarCookieSupersedesVault(
 ): boolean {
   if (!entry.rotatedFromResponse) return false
   if (entry.cookie.value === vaultValue) return false
-  if (entry.vaultValueAtWrite !== vaultValue) return false
+  if (entry.vaultWrite.kind === 'none' || entry.vaultWrite.vaultValue !== vaultValue) return false
   if (jarVaultRefreshedAtMs > 0 && entry.setAt < jarVaultRefreshedAtMs) return false
   if (vaultUpdatedAtMs > 0 && Math.floor(vaultUpdatedAtMs) > entry.setAt) return false
   return true
@@ -129,7 +130,7 @@ export function cookieRetentionRank(
   csrfCarriers: ReadonlySet<string>,
 ): number {
   const { httpOnly, name, value } = entry.cookie
-  const custody = httpOnly || entry.vaultValueAtWrite !== undefined || csrfCarriers.has(name)
+  const custody = httpOnly || entry.vaultWrite.kind !== 'none' || csrfCarriers.has(name)
   return custody ? 4 : cookieValueStrength(value)
 }
 

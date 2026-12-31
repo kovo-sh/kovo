@@ -18,6 +18,16 @@ import type { JarLifecycle } from './broker-jar-policy.ts'
  */
 export const principalLineage: PrincipalLineageRegistry = createPrincipalLineageRegistry()
 
+/**
+ * What the `Set-Cookie` that wrote a jar cookie did to the vault cookie of its name. `none`: the vault held none.
+ * `renewed`: the request presented the persona's login, so the cookie is the persona's. `unproven`: the browser holds this
+ * cookie instead of the vault's, but the request left the login out (`SameSite`) or sent another unproven cookie, so it
+ * may be a visitor's: it rides, and no hop that sends it is attested as the persona's.
+ */
+export type JarVaultWrite =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'renewed' | 'unproven'; readonly vaultValue: string }
+
 export interface JarCookieEntry {
   key: string
   /** Origin of the latest `Set-Cookie` write: what an origin purge matches, never the cookie's reach (its `scope`). */
@@ -34,13 +44,13 @@ export interface JarCookieEntry {
   heldSince: number | null
   /**
    * Q4: True when this cookie entry was explicitly issued by a server `Set-Cookie` response.
-   * Paired with `vaultValueAtWrite` and timestamp checks so the very first server-issued
+   * Paired with `vaultWrite` and timestamp checks so the very first server-issued
    * rotation supersedes a stale Persona Vault cookie immediately while untouched Vault seed
    * cookies and fresher post-reauth Vault refreshes win cleanly.
    */
   rotatedFromResponse: boolean
-  /** Vault cookie value observed on the request that received this `Set-Cookie`, if any. */
-  vaultValueAtWrite?: string | undefined
+  /** The vault cookie this write replaced, and whether the new one is known to be the persona's. */
+  vaultWrite: JarVaultWrite
   /** Number of Set-Cookie writes observed for this entry inside the current jar. */
   writeCount: number
 }

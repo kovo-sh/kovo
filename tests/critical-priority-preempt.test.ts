@@ -11,6 +11,7 @@
  *  - pool-scheduler `pickWithLeases`: a waiting critical pick posts itself on the admission board, a non-critical
  *    pre-enqueue-check yields its node (`priority_yield`), and the critical pick takes itself down once placed.
  *    A pre-queue Docker suite (`low`) yields to a landing's that waits, and to nobody else.
+ *    So does a speculative merge gate; the landing gate yields to nobody.
  *  - pool-scheduler-priority `withPlacementLane`: the job-done pre-enqueue env carries a critical lane to its picks.
  * Pure in-process (temp state dir, in-memory lease store + board); no child processes.
  */
@@ -24,7 +25,9 @@ import { admit } from '../scripts/lib/merge-train-pressure.mts'
 import { inflightWeight, leaseInflight } from '../scripts/lib/pool-headroom-cost.mts'
 import { LAUNCH_CPU_DECAY_MS } from '../scripts/lib/pool-headroom-limits.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
+import type { GatePriorityLane } from '../scripts/lib/gate-priority-lane.mts'
 import {
+  gatePickPriority,
   memoryBoard,
   placementLane,
   preEnqueueCpuLane,
@@ -298,6 +301,29 @@ describe('pool-scheduler P0 placement', () => {
       assert.equal(pick([node()], { priority: 'normal' }).action, 'place')
       assert.deepEqual([landing([node()]).action, board.list().length], ['place', 0])
       assert.equal(pick([node()], { priority: 'low' }).action, 'place')
+    })
+
+    it("a speculative merge gate yields to a landing's suite that waits; the landing gate never does", () => {
+      const { pick, landing } = setup()
+      const gate = (lane: GatePriorityLane) =>
+        pick([node()], { job: 'merge-gate', priority: gatePickPriority(lane) })
+      assert.equal(gate('speculative').action, 'place', 'nothing waits')
+      assert.equal(landing([node(2)]).action, 'wait')
+      const held = gate('speculative')
+      assert.deepEqual(
+        [held.action, held.reason, held.behind],
+        ['wait', 'priority_yield', 'merge-train-check:critical'],
+      )
+      assert.equal(gate('landing').action, 'place')
+      assert.equal(landing([node()]).action, 'place')
+      assert.equal(gate('speculative').action, 'place', 'the suite has its worker')
+    })
+
+    it('a speculative merge gate does not wait for a critical job of another kind', () => {
+      const { pick, landing } = setup()
+      assert.equal(landing([node(2)], { job: 'coding-worker' }).action, 'wait')
+      const priority = gatePickPriority('speculative')
+      assert.equal(pick([node()], { job: 'merge-gate', priority }).action, 'place')
     })
 
     it('a pre-queue suite does not wait for a critical job that is no landing', () => {

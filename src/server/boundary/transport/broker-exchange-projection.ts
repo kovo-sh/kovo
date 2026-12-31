@@ -12,6 +12,7 @@ import {
 import { type NamedSecret, redact, redactHeaders } from '../../redact.ts'
 import type { HostArmIdentity } from '../../core/ports/arm-identity-port.ts'
 import { splitResponseCookies } from './broker-token-alone.ts'
+import { splitRenewalProofSetCookies } from './broker-renewal-proof.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
   brokerTrailerProjection,
@@ -43,7 +44,7 @@ import {
   hardMaxBodyBytes,
   normalizeRunKey,
 } from './broker-types.ts'
-import { vaultCookiesAt } from './broker-hop-cookie-merge.ts'
+import { vaultWritesOf } from './broker-jar-vault-write.ts'
 import { isHttp2xxStatus } from '../../core/http/next-flight.ts'
 import {
   captureJarCookiesAndCsrf,
@@ -111,19 +112,26 @@ export abstract class BrokerExchangeProjectionBase extends BrokerExchangeHopCust
         wasMutating: this.isMutatingMethod(method, typeof body === 'string' ? body : undefined),
         ...{ retiredSecrets: [], transientSecrets: [] },
       }
-      const captured = {
-        mediaType: s.obs.mediaType,
-        text: capturedBodyText(readCompleteBrokerBody(s.response)),
-      }
+      const only = s.renewalProofOnlyCookies
+      // A proof hop's answer brings no anti-forgery token either: neither its body nor its other headers are read.
+      const captured =
+        only === null
+          ? {
+              mediaType: s.obs.mediaType,
+              text: capturedBodyText(readCompleteBrokerBody(s.response)),
+            }
+          : { mediaType: '', text: '' }
       const host = this.jarCaptureHost()
       const { jar, url, vaultCookies } = s
-      const { stored, refused } = splitResponseCookies(s.crossSite, s.response.headers, url)
+      const { headers, status } = s.response
+      const { stored, refused } =
+        only === null
+          ? splitResponseCookies(s.crossSite, headers, url)
+          : splitRenewalProofSetCookies(only, status, headers, url)
       s.extraSecrets.push(...discardedCookieSecrets({ headers: refused }, url))
       const response = { ...s.response, headers: stored }
-      const login = s.replaceableLogin
-      const vaultAt = (cookiePath: string): ReadonlyMap<string, string> =>
-        login === null ? new Map() : vaultCookiesAt(login, cookiePath).cookies
-      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, vaultAt, opts)
+      const writes = vaultWritesOf(s)
+      captureJarCookiesAndCsrf(host, jar, url, response, captured, vaultCookies, writes, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
     }
   }

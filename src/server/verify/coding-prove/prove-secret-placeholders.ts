@@ -14,6 +14,9 @@
  * host-held factor as it is sent, at the persona's own login origins only, on `kovo.http` hops as well. One request
  * carries one code however many carriers hold a handle ({@link RequestFactors}); a later request in the same time step
  * is refused (`factor_step_spent`), never sent the used code again.
+ *
+ * A value is written in the grammar of the text that carries it ({@link SecretCarrier}): a password holding `&`, `+`, `%`,
+ * `"` or `\` reaches the target as itself, never as a stray form field or a malformed JSON document.
  */
 import type {
   FactorAsk,
@@ -21,6 +24,8 @@ import type {
   FactorSender,
   FactorValidity,
 } from '../../boundary/auth/factor-custody.ts'
+import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { NamedSecret } from '../../redact.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
@@ -74,6 +79,35 @@ export const requestFactors = (mode: FactorAsk['mode'], sender: FactorSender): R
   sender,
   codes: new Map(),
 })
+
+/**
+ * What a text a placeholder rides in is:
+ *  - `plain`: a header value or a page fill, sent as it is.
+ *  - `body`: a serialized request body. `headers` are the request's own, whose `content-type` names a url-encoded form.
+ */
+export type SecretCarrier =
+  | { readonly kind: 'plain' }
+  | { readonly kind: 'body'; readonly headers: HeaderBag }
+
+export const PLAIN_CARRIER: SecretCarrier = Object.freeze({ kind: 'plain' })
+
+/** How `carrier` spells a raw value inside `text` (the text as the script built it, placeholders still in place). */
+function valueSpelling(carrier: SecretCarrier, text: string): (value: string) => string {
+  const verbatim = (value: string): string => value
+  switch (carrier.kind) {
+    case 'plain':
+      return verbatim
+    case 'body':
+      if (hasMediaType(carrier.headers, 'application/x-www-form-urlencoded'))
+        return encodeURIComponent
+      // A placeholder is no JSON token of its own, so a body that parses holds it inside a string literal.
+      return parseWireJsonText(text).kind === 'invalid_or_truncated'
+        ? verbatim
+        : value => JSON.stringify(value).slice(1, -1)
+    default:
+      return assertNever(carrier)
+  }
+}
 
 type SecretRefused =
   | {
@@ -164,20 +198,53 @@ export function labelSecretPlaceholders(custody: SecretPlaceholderCustody, text:
 /** Resolve every registered placeholder `text` carries for a send to `origin` (module doc). */
 export function resolveSecretPlaceholders(
   custody: SecretPlaceholderCustody,
+  carrier: SecretCarrier,
   text: string,
   origin: string,
   factors: RequestFactors,
 ): SecretResolution {
-  let out = text
+  const out = substituteCarried(carriedIn([custody], text), carrier, text, origin, factors)
+  return out.kind === 'refused' ? out : { kind: 'resolved', text: out.wire, used: out.used }
+}
+
+/** One registered placeholder a text carries, with the registry that holds it. */
+interface CarriedPlaceholder {
+  readonly custody: SecretPlaceholderCustody
+  readonly placeholder: string
+  readonly entry: SecretPlaceholderEntry
+}
+
+const carriedIn = (
+  custodies: readonly SecretPlaceholderCustody[],
+  text: string,
+): readonly CarriedPlaceholder[] =>
+  custodies.flatMap(custody =>
+    [...custody.placeholders]
+      .filter(([placeholder]) => text.includes(placeholder))
+      .map(([placeholder, entry]) => ({ custody, placeholder, entry })),
+  )
+
+/** The ONE substitution: every `carried` placeholder of `text`, or the first refusal (no partial substitution). */
+function substituteCarried(
+  carried: readonly CarriedPlaceholder[],
+  carrier: SecretCarrier,
+  text: string,
+  origin: string,
+  factors: RequestFactors,
+): Extract<VaultSubstitution, { kind: 'substituted' }> | SecretRefused {
+  let wire = text
+  let labeled = text
   const used: NamedSecret[] = []
-  for (const [placeholder, entry] of custody.placeholders) {
-    if (!text.includes(placeholder)) continue
+  if (carried.length === 0) return { kind: 'substituted', wire, labeled, slots: 0, used }
+  const spell = valueSpelling(carrier, text)
+  for (const { custody, placeholder, entry } of carried) {
     const resolved = entryValue(custody, entry, origin, factors)
     if (resolved.kind === 'refused') return resolved
+    wire = wire.split(placeholder).join(spell(resolved.value))
+    labeled = labeled.split(placeholder).join(secretLabel(entry))
     used.push({ placeholder: secretLabel(entry), value: resolved.value })
-    out = out.split(placeholder).join(resolved.value)
   }
-  return { kind: 'resolved', text: out, used }
+  return { kind: 'substituted', wire, labeled, slots: used.length, used }
 }
 
 /** The round (or sub-round) member holding every placeholder registry the round opened (`openRoundAuthHandshake`). */
@@ -285,33 +352,20 @@ export type SecretPlaneKind = 'factors_only' | 'substitute_vault'
 
 /**
  * Substitute every `user.secret(slot)` / `kovo.users.disposable()` placeholder and `stepUpFactor` handle `text` carries for a
- * send to `origin`, in ONE pass yielding both the wire form (raw values) and the labeled form (stable labels, never a value: the form a round
- * records). On a `factors_only` plane every placeholder but a `stepUpFactor` handle refuses the whole carrier before any
+ * send to `origin`, in ONE pass yielding both the wire form (values as `carrier` spells them) and the labeled form (stable
+ * labels, never a value: the form a round records). On a `factors_only` plane every placeholder but a `stepUpFactor` handle refuses the whole carrier before any
  * code is drawn, whatever the caller checked earlier.
  */
 export function substituteVaultPlaceholders(
   plane: SecretPlaneKind,
   custodies: readonly SecretPlaceholderCustody[],
+  carrier: SecretCarrier,
   text: string,
   origin: string,
   factors: RequestFactors,
 ): VaultSubstitution {
-  const carried = custodies.flatMap(custody =>
-    [...custody.placeholders]
-      .filter(([placeholder]) => text.includes(placeholder))
-      .map(([placeholder, entry]) => ({ custody, placeholder, entry })),
-  )
+  const carried = carriedIn(custodies, text)
   if (plane === 'factors_only' && carried.some(c => c.entry.kind !== 'factor'))
     return { kind: 'refused', reason: 'secret_not_factor' }
-  let wire = text
-  let labeled = text
-  const used: NamedSecret[] = []
-  for (const { custody, placeholder, entry } of carried) {
-    const resolved = entryValue(custody, entry, origin, factors)
-    if (resolved.kind === 'refused') return resolved
-    wire = wire.split(placeholder).join(resolved.value)
-    labeled = labeled.split(placeholder).join(secretLabel(entry))
-    used.push({ placeholder: secretLabel(entry), value: resolved.value })
-  }
-  return { kind: 'substituted', wire, labeled, slots: used.length, used }
+  return substituteCarried(carried, carrier, text, origin, factors)
 }

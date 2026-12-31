@@ -94,7 +94,8 @@ import {
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
-import { type JobWait, newJobWait, type WaitAsks } from './pool-critical-waiter.mts'
+import { type JobWait, newJobWait, openToGate, type WaitAsks } from './pool-critical-waiter.mts'
+import { gatePickPriority } from './pool-scheduler-priority.mts'
 import { CPU_FLOOR_REASON } from './pool-cpu-floor.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
 import { byPlacementTier, type TieredNode } from './pool-placement-tier.mts'
@@ -535,7 +536,8 @@ function releaseLease(lib: Pick<PoolLibs, 'releasePlacementLease'>, leaseId: str
  * no placement transaction at all (an ended gate neither leases nor records a demand). `idle` (`idleNode`; null: a
  * shard's pick): the nodes this gate holds without running anything there. One of them is picked without a new lease,
  * no pick records a demand, and the headroom pass takes the least loaded node of the first tier with room, whatever
- * role the pool gave it.
+ * role the pool gave it. `lane`: a speculative gate newly takes no node a landing's Docker suite waits for (`openToGate`);
+ * those stay in `unplaced`, for a later probe.
  */
 async function placeHeadlessNodes(
   lib: PoolLibs,
@@ -547,6 +549,7 @@ async function placeHeadlessNodes(
     readonly idle: readonly ShardNode[] | null
     /** The gate's wait for one more shard node, kept across its probes; null: it asks once. */
     readonly wait: JobWait | null
+    readonly lane: GatePriorityLane
   },
 ): Promise<ShardPlacement> {
   let nodes: PoolNode[]
@@ -567,7 +570,10 @@ async function placeHeadlessNodes(
     return { solo, nodes: [], unplaced: [], demand: false }
   }
   const heldNames = new Set(held.map(h => h.name))
-  const free = headless.filter(n => !heldNames.has(n.name))
+  const ownIdle = new Set(o.idle?.map(n => n.name))
+  const others = headless.filter(n => !heldNames.has(n.name) && !ownIdle.has(n.name))
+  const openToIt = new Set(openToGate(o.lane, others))
+  const free = headless.filter(n => ownIdle.has(n.name) || openToIt.has(n))
   const pool = headlessPool(nodes).filter(n => !heldNames.has(n.name))
   // `held` may be a local shard 1 (not a headless row): the gate can still reach SHARD_MIN_NODES shards.
   const track =
@@ -1202,26 +1208,30 @@ export function spawnShardProcess(
 /**
  * Production wiring over the lazily imported pool libs (`libs`: the loader, replaceable for ledger-failure
  * tests). Release / heartbeat never reject: merge-batch calls them after the gate verdict, and an unhandled
- * rejection there would kill the batch before landing.
+ * rejection there would kill the batch before landing. `lane`: the gate's (a MAIN_RED base re-run is the landing's).
  */
-export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs): ShardedGateDeps {
+export function defaultShardedGateDeps(
+  libs: () => Promise<PoolLibs> = poolLibs,
+  lane: GatePriorityLane = 'landing',
+): ShardedGateDeps {
   const wait = newJobWait('merge-gate', false)
   return {
-    placeNodes: async (lane, maxShards, held) =>
+    placeNodes: async (shardLane, maxShards, held) =>
       placeHeadlessNodes(await libs(), held, () => true, {
-        fullLane: lane === 'full',
+        fullLane: shardLane === 'full',
         limit: maxShards,
         idle: null,
         wait,
+        lane,
       }),
     attachNode: async (held, open) => {
       // One node per probe: each attach fills the next late-join slot.
-      const o = { fullLane: false, limit: 1, idle: null, wait }
+      const o = { fullLane: false, limit: 1, idle: null, wait, lane }
       const p = await placeHeadlessNodes(await libs(), held, open, o)
       return { node: p.nodes[0] ?? null, demand: p.demand }
     },
     idleNode: async (busy, idle, open) => {
-      const o = { fullLane: false, limit: 1, idle, wait: null }
+      const o = { fullLane: false, limit: 1, idle, wait: null, lane }
       return (await placeHeadlessNodes(await libs(), busy, open, o)).nodes[0] ?? null
     },
     attachPollMs: async () =>
@@ -1283,7 +1293,7 @@ export function defaultShardedGateDeps(libs: () => Promise<PoolLibs> = poolLibs)
  */
 export async function runShardedRemoteGate(
   req: ShardedGateRequest,
-  deps: ShardedGateDeps = defaultShardedGateDeps(),
+  deps: ShardedGateDeps = defaultShardedGateDeps(undefined, req.priorityLane),
 ): Promise<ShardedGateResult | null> {
   if (req.gateCmd !== DEFAULT_GATE_CMD) return null
   const fallback = (why: string) => {
@@ -1620,6 +1630,8 @@ export interface PoolTipRun {
   readonly label: string
   /** Wall clock after which the run's process group is killed (an inconclusive 128 + n); null: remote-gate's own. */
   readonly timeoutMs: number | null
+  /** The lane of the gate it plans or runs for: a speculative one's pick yields to a landing's waiting Docker suite. */
+  readonly priorityLane: GatePriorityLane
   /** Aborted once nobody wants the answer: the run is cancelled, or never placed (absent: never). */
   readonly dropped?: AbortSignal | null
 }
@@ -1643,7 +1655,8 @@ const shellQuote = (v: string) => `'${v.replace(/'/g, `'\\''`)}'`
 export async function runOnPoolTip(o: PoolTipRun): Promise<PoolTipOutcome> {
   if (o.dropped?.aborted) return { kind: 'unplaced', cause: 'fault', reason: 'dropped' }
   const lib = await poolLibs()
-  const argv = ['pick', '--job', 'merge-gate', '--exclude-node', 'local', '--lease-pid']
+  const argv = ['pick', '--job', 'merge-gate', '--exclude-node', 'local']
+  argv.push('--priority', gatePickPriority(o.priorityLane), '--lease-pid')
   const pick = spawnSync(
     process.execPath,
     [POOL_SCHEDULER, ...argv, String(process.pid), '--json'],
@@ -1779,6 +1792,7 @@ const tipOf = (req: ShardedGateRequest) => ({
   baseSha: req.baseSha,
   baseRef: req.baseRef,
   dropped: req.dropped,
+  priorityLane: req.priorityLane,
 })
 
 /** `node scripts/lib/remote-sharded-gate.mts tip-plan`: this checkout's gate selection (`planOnPoolTip`). */

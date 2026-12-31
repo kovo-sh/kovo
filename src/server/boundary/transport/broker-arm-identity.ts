@@ -21,7 +21,7 @@
  * caller credential carries the request without vault custody (a caller-supplied credential header or cookie, a host
  * cookie slot swap's stand-in, or a broker `authMutation`), and `anonymous` otherwise. Anything the host cannot
  * attribute fails closed to `unattested`: a persona hop with no vault atom or with a caller credential beside its vault
- * atoms, or a query atom (query custody is selected by value only).
+ * atoms, one that sent a cookie that may be a visitor's in a vault cookie's place (`sendsUnprovenCookie`), or a query atom (query custody is selected by value only).
  *
  * The arm's negotiation plane (`Accept`, `Accept-Language`) is read from the hop's final wire headers: the outbound
  * plane after the transport's header-profile gap fill (`fillHeaderProfileGaps`), so a profile-filled `Accept` is
@@ -48,6 +48,7 @@ import type { NamedSecret } from '../../redact.ts'
 import { isRoundEphemeralJarSessionKey } from './broker-jar-csrf-preflight.ts'
 import type { LowerCaseHeaders } from '../egress/wire-header-value.ts'
 import type { ExchangeHopState } from './broker-exchange-hop-custody.ts'
+import { sendsUnprovenCookie } from './broker-jar-vault-write.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 import {
@@ -314,8 +315,8 @@ function mintArmIdentity(
   }
   /**
    * The server's rotation of this persona's own vault cookie: the hop's vault holds the name, yet the jar merge
-   * supplied it instead (`jarCookieSupersedesVault`: a `Set-Cookie` minted on a hop that carried exactly this vault
-   * value), so the atom stays the persona's vault custody rather than leaving the persona without a vault atom.
+   * supplied it instead (`jarCookieSupersedesVault`: a `Set-Cookie` minted on a hop that presented the login;
+   * one whose cookie is unproven is never attested, below), so the atom stays the persona's vault custody rather than leaving the persona without a vault atom.
    */
   const vaultRotated = (a: VaultStampedAtom): boolean =>
     a.carrier === 'cookie' &&
@@ -344,6 +345,9 @@ function mintArmIdentity(
       return { kind: 'jar_entry', guest: a.jarOrigin === 'ephemeral_guest' }
     return { kind: 'caller_supplied', observedInRun: observedInRun(a.valueHmac) }
   }
+  // Beside such a cookie the persona's other credentials do not say who the app takes the request for.
+  if (persona !== null && sendsUnprovenCookie(s.hopCookieLineage))
+    return unattested('ambiguous_source')
   const atoms: AttestedWireAtom[] = []
   for (const a of wireAtoms) {
     // A broker-injected companion is persona custody but never principal-bearing (module doc): no atom of its own.

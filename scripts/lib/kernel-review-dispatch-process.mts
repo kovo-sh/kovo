@@ -52,7 +52,7 @@ export function runProcess(
     }
     const cap = capInvocation(
       { command, args, env },
-      { role: 'repro', cwd: cwd ?? process.cwd(), hostEnv: process.env },
+      { role: 'repro', cwd: cwd ?? process.cwd(), hostEnv: process.env, capKills: 'scope' },
     )
     let child: ChildProcess
     try {

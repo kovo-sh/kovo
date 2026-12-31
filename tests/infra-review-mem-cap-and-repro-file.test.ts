@@ -151,6 +151,40 @@ test('an agy session the cap killed ends with exit 137 and says why', LINUX, asy
   assert.deepEqual([res.exitCode, res.reason], [137, 'agy-oom:MemoryMax=8G:result:oom-kill'])
 })
 
+test(
+  'a command over the cap dies alone: the session goes on, and the kill is still named',
+  LINUX,
+  async t => {
+    const h = host(t, 'usable')
+    const root = join(h.dir, 'cgroup')
+    const events = join(root, 'agy.scope/memory.events')
+    mkdirSync(join(root, 'agy.scope'), { recursive: true })
+    // systemd names no OOM result for a scope that outlived the kill; only the cgroup counts it.
+    h.script(
+      join(h.dir, 'bin/systemctl'),
+      'echo MemoryMax=infinity; echo Result=success; echo ControlGroup=/agy.scope',
+    )
+    const run = async (kills: number) => {
+      writeFileSync(events, 'oom 0\noom_kill 0\noom_group_kill 0\n')
+      // The kill comes after the tracker's first sample (1 s) and long before its next one.
+      const killed = `sleep 1.5; printf 'oom 1\\noom_kill ${kills}\\noom_group_kill 0\\n' > '${events}'; sleep 0.3`
+      const agy = h.script(join(h.dir, 'agy'), `${killed}; echo '{"result":"the verdict"}'`)
+      return runAgyWorker({
+        ...{ mode: 'review', model: 'neon', worktree: h.dir, prompt: 'p', localLease: null },
+        env: { ...h.env, KOVO_DISPATCH_AGY_BIN: agy, KOVO_CGROUP_ROOT: root },
+      })
+    }
+    const lost = await run(1)
+    assert.match(h.scopes()[0] ?? '', /-p OOMPolicy=continue /)
+    assert.deepEqual(
+      [lost.exitCode, lost.text, lost.reason],
+      [0, 'the verdict', 'agy-oom:MemoryMax=8G:events:oom_kill'],
+    )
+    const clean = await run(0)
+    assert.deepEqual([clean.exitCode, clean.reason], [0, null])
+  },
+)
+
 test('without a usable scope the session still runs, with the heap cap', LINUX, async t => {
   for (const manager of ['absent', 'refuses-scopes'] as const) {
     const h = host(t, manager)
