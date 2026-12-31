@@ -24,7 +24,7 @@ import type {
   SwarmLlmResponse,
 } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import type { MinimalSwarmRuntime } from '../src/server/engine/coding-swarm/worker-loop.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
@@ -34,6 +34,8 @@ import {
   unwiredPremiseQuery,
 } from './helpers/kernel-port-test-factory.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = 'coordinator'
@@ -186,8 +188,8 @@ describe('area workers through the real engine', () => {
       forkWorkerPrefix(guard, 'spawns', turn, id, req.messages)
     assert.equal(guard.telemetry().guardedTurns, 2)
     assert.equal(guard.telemetry().kvPrefixMutations, 0)
-    assert.ok(plain.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\nsweep`))
-    assert.ok(onLead.messages[2]!.content?.includes(`${AREA_WORKER_LINE}\n[lead] #2 lead`))
+    assert.ok(plain.messages[2]!.content?.includes(`${PROVER_LINE}\nsweep`))
+    assert.ok(onLead.messages[2]!.content?.includes(`${PROVER_LINE}\n[lead] #2 lead`))
     for (const { messages } of [plain, onLead])
       for (const m of messages.slice(0, 2))
         assert.doesNotMatch(m.content ?? '', /^\[area worker\]/m)
@@ -214,11 +216,11 @@ describe('spawn arguments and framing', () => {
     kind: 'model_authored',
   }).event
   const parse = (args: Readonly<Record<string, unknown>>) =>
-    parseSpawnFocus(args, board, () => null)
+    parseSpawnFocus(args, board, () => null, 'black_box')
 
   it('spawns with or without a lead, and refuses any mode', () => {
     for (const args of [{}, { mode: null }, { lead: null }, { lead: 0 }])
-      assert.deepEqual(parse(args), { attempt: null, lead: null, packet: null })
+      assert.deepEqual(parse(args), { duty: 'prover', source: 'black_box', attempt: null, lead: null, packet: null })
     const focus = parse({ lead })
     assert.equal(typeof focus === 'string' ? focus : focus.lead?.seq, lead)
     for (const mode of ['prover', 'finder', 'verify'])

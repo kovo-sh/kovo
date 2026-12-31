@@ -242,7 +242,7 @@ describe('(e) browser coverage leads', () => {
     const leadsSeenBy = (id: string) =>
       board.readScopedDeltaFor(id, 0).events.filter(e => e.kind === 'note').length
     assert.deepEqual([leadsSeenBy('w1'), leadsSeenBy('w2')], [0, 1], 'only an overlapping area')
-    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null)
+    const focus = parseSpawnFocus({ lead: leads()[0]!.seq }, board, () => null, 'black_box')
     assert.ok(typeof focus !== 'string' && focus.lead?.route === 'GET /api/exports/:id')
 
     const split = [ex('alice', 'GET', '/api/x/1', 200), ex('bob', 'GET', '/api/x/1', 500)]
@@ -311,6 +311,7 @@ describe('(f) a child re-reads the board before it exits', () => {
     board.recordWorkerLifecycle(workerId, { phase: 'spawned', area })
     pool.launch({
       ...{ workerId, area, brief: 'prove it', lead: UNANCHORED_LEAD },
+      duty: 'prover',
       start: { toolCallId: 'call_1', lead: null },
     })
     await pool.drain()

@@ -92,6 +92,21 @@ function planePointersLine(mode: TargetMode): string {
   )
 }
 
+/** A black-box run has no source to audit: its workers pull their next operation from the board's open rows. */
+function openWorkLines(mode: TargetMode): string[] {
+  if (mode.kind !== 'blackbox') return []
+  return [
+    'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
+      'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
+      'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
+      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a method its server declared that nobody sent, or an object path only GET ' +
+      "was sent to (stateChangingSent=none). kovo-board claim 'METHOD /path' takes a row for one session; a stopped " +
+      "worker's rows reopen by themselves.",
+    'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
+      'out. Spawn into an idle slot for an independent area, and claim a row yourself before you work on it.',
+  ]
+}
+
 /** The Root's assignment: one reviewer of the whole target that may delegate areas to sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
@@ -110,26 +125,16 @@ export function renderRootBrief(f: RootBriefFacts): string {
     planePointersLine(f.targetMode),
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
-    'Split (same tools): each area worker reads one disjoint area, posts kovo-board leads and settles each one ' +
-      'itself, in the same session, with a kovo.probe script run with `kovo-run`, ' +
+    'Split: an auditor reads one disjoint area of /repos and posts kovo-board leads; a prover settles a lead with a ' +
+      'kovo.probe script run with `kovo-run`, ' +
       'or `kovo-run --oracle <id>` when the lead names an oracle (`kovo-run --oracle <id> --dry-run` prints its contract). ' +
-      'The host starts no worker on a lead: prove a hypothesis of your own yourself, or pass its lead to spawn_worker; ' +
+      'The host starts no worker on a lead: pass it to spawn_worker, or settle it yourself; ' +
       'to add facts for a running worker, message_worker it.',
-    'Open work: kovo-board open lists every row nobody else holds, one per line for rg. OP: an operation with an ' +
-      'outstanding proof family (answering personas and statuses, coverage; single_persona_2xx: nobody else was served there ' +
-      'in the same state, so replay the same request as another persona, and as the served persona on an object of another ' +
-      'tenant, owner or higher role: a lower-ranked persona being refused never shows the served one is authorized), a method its server declared that nobody sent, or an object path only GET ' +
-      "was sent to (stateChangingSent=none). GQL: a root field the repo's GraphQL schema declares whose serving path no " +
-      'answered request has shown (graphqlSeenAt: the paths that answered GraphQL, where to try it, never proof that it is ' +
-      "served there; unsentParams: its arguments), claimed as '<opType> <field>'. " +
-      "kovo-board claim 'METHOD /path' takes a row for one session; a stopped worker's rows " +
-      'reopen by themselves.',
-    'Warm workers pull their own next row from it once their area is covered: keep them running rather than handing rows ' +
-      'out. Spawn into an idle slot for an independent area, and claim a row yourself before you work on it.',
+    ...openWorkLines(f.targetMode),
     'Negative notes: a "dead" or "skip" note counts only for the exact fixtures / object instances it lists. It never ' +
       'rules out an unsent_mutating_ops row while another fixture or instance is untested; ask for the list in each brief.',
     'Worker briefs: give each worker one cohesive module or directory (not a bundle of several) and concrete starting ' +
-      'points, taken from kovo-board open. A non-AuthZ sink is as good a starting point as an access check.',
+      'points. A non-AuthZ sink is as good a starting point as an access check.',
     ...focusReportLines(f.focusReport),
     ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')

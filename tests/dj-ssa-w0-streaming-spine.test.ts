@@ -97,7 +97,7 @@ async function harness(t: TestContext) {
   sourceRoutes.bind({ repoRoot, plane, routeLedger, spillRouteCoverage: () => {} })
   const emitters = new Map<string, SourceLeadEmitter>()
   const run = (workerId: string, ...argv: string[]) => {
-    const role = { kind: 'subworker', brief: 'verify leads' } as const
+    const role = { kind: 'subworker', duty: 'prover', brief: 'verify leads' } as const
     const emitter =
       emitters.get(workerId) ??
       new SourceLeadEmitter({
@@ -441,7 +441,7 @@ describe('board state written once is read back whole', () => {
     const wakes = async (): Promise<boolean> => {
       const giveUp = new AbortController()
       let woke = false
-      const park = events.parkUntilEvent(giveUp.signal).then(() => void (woke = true))
+      const park = events.parkUntilEvent(giveUp.signal, () => ({ activeProvers: 1, liveMaxProvers: 2 })).then(() => void (woke = true))
       await new Promise(r => setImmediate(r))
       const atOnce = woke
       giveUp.abort()

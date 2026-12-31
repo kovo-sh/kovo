@@ -187,6 +187,7 @@ describe('SwarmWorkerPool: byte-identical prefix, no lane line', () => {
         area: `area-${id}`,
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
       })
     }
@@ -236,7 +237,7 @@ describe('WorkerSession: the Root brief survives a checkpoint reset', () => {
         sessionId: 'run:w1',
         scratchDir,
         contextWindow: 10_000,
-        role: { kind: 'subworker', brief: '[root brief for w1]\nverify owners' },
+        role: { kind: 'subworker', duty: 'prover', brief: '[root brief for w1]\nverify owners' },
       },
       scratch: new WorkerScratch(scratchDir, undefined),
       systemPrompt: 'SYSTEM',

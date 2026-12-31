@@ -288,7 +288,7 @@ describe('Root and worker doctrine', () => {
   }
 
   test('both session heads carry the scoring objective as its own exact line', () => {
-    for (const kind of ['root', 'child_verify'] as const)
+    for (const kind of ['root', 'child_prover'] as const)
       assert.ok(buildWorkerSystemPrompt(rt, TARGET, kind).split('\n').includes(OBJECTIVE), kind)
   })
 

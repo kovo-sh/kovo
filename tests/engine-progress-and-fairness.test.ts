@@ -230,7 +230,7 @@ describe('minimal worker progress + sandbox resilience', () => {
     }
     const { rt, counters } = workerRuntime(llm)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),
@@ -290,7 +290,7 @@ describe('worker sandbox that never starts', () => {
     const { rt, counters } = workerRuntime(llm, refusal)
     await assert.rejects(
       runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

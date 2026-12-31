@@ -120,7 +120,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
     const scratch = mkdtempSync(join(tmpdir(), 'deadline-src-reads-'))
     dirs.push(scratch)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

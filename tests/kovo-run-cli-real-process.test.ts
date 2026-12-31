@@ -101,7 +101,7 @@ async function realBashWorkspace(t: TestContext): Promise<SwarmWorkspace> {
 async function runCommands(
   t: TestContext,
   commands: readonly string[],
-  role: SwarmSessionRole = { kind: 'subworker', brief: '' },
+  role: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' },
 ) {
   const proofs: ProofScriptInput[] = []
   const explores: ExploreScriptInput[] = []

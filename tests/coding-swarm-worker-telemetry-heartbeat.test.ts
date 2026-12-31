@@ -51,13 +51,13 @@ test('the Root prompt carries progress facts (no solo probe workflow); a sub-wor
   // The sub-worker workflow line is a verify worker's; the Root fans areas out instead of probing solo.
   assert.ok(!prompt.includes(WORKER_WORKFLOW_LINE))
   assert.ok(
-    buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_verify').includes(
+    buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', 'child_prover').includes(
       WORKER_WORKFLOW_LINE,
     ),
   )
   assert.ok(prompt.includes(renderRootProgressLegend()))
   assert.ok(prompt.includes('unsent_operations: discovered operations'))
-  for (const kind of ['child_verify'] as const) {
+  for (const kind of ['child_prover'] as const) {
     const child = buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind)
     assert.equal(child.includes(renderRootProgressLegend()), false, kind)
   }
@@ -220,6 +220,7 @@ test(
         area: 'items',
         brief: 'brief',
         lead: UNANCHORED_LEAD,
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
       })
       const until = Date.now() + 4000

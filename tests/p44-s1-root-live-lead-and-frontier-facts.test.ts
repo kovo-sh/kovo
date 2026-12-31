@@ -258,6 +258,6 @@ test('(c) the Root head carries one dispatch sentence beside the untouched scori
     head.split('Board leads: the session that posts a kovo-board lead proves it itself').length,
     2,
   )
-  const child = sessionPromptText('child_verify').head
+  const child = sessionPromptText('child_prover').head
   assert.ok(child.includes(SCORING_OBJECTIVE_PIN) && !child.includes('open_leads'))
 })

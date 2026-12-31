@@ -427,7 +427,7 @@ describe('(e) wire answers of other workers', () => {
     const shownTo = async (workerId: string) => {
       const shown: string[] = []
       const deps = {
-        o: { board: h.board, workerId, role: { kind: 'subworker', brief: 'x' } },
+        o: { board: h.board, workerId, role: { kind: 'subworker', duty: 'prover', brief: 'x' } },
         session: {
           seenSeq: h.board.head,
           append: async (m: { content: string }) => void shown.push(m.content),

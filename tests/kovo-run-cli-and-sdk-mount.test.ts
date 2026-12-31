@@ -289,7 +289,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
     }
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

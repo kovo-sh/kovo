@@ -127,7 +127,7 @@ describe('worker loop: length-truncated text turn', () => {
     const root = mkdtempSync(join(tmpdir(), 'ha-w0-length-'))
     dirs.push(root)
     const r = await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt: { ...rt, telemetry: { ...rt.telemetry, recordCounter: n => void counters.push(n) } },
       llm,
       board: new SwarmBoard(() => {}),

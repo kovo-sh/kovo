@@ -240,7 +240,7 @@ describe('coding-swarm cutover seam contract (live Root run)', () => {
     for (const r of seen.filter(s => isRoot(s.id))) assert.equal(text(r.req, 0), rootPrompt)
     const children = seen.filter(s => !isRoot(s.id))
     assert.deepEqual([...new Set(children.map(s => s.id))], ['w1', 'w2'], 'both served')
-    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_verify')
+    const childPrompt = buildWorkerSystemPrompt(rt, TARGET, 'child_prover')
     for (const w of children) {
       assert.equal(w.req.messages[0]?.role, 'system')
       assert.equal(text(w.req, 0), childPrompt, `${w.id}: child system prefix`)

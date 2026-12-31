@@ -225,6 +225,7 @@ function outagePool(failures: readonly unknown[], deadlineInMs: number, children
       area: `area-${i}`,
       brief: 'cover the area',
       lead: UNANCHORED_LEAD,
+      duty: 'prover',
       start: { toolCallId: `call_${i}`, lead: null },
     })
   }

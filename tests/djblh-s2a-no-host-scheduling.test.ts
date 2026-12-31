@@ -34,9 +34,11 @@ import {
   buildWorkerSystemPrompt,
   SESSION_OPENING_TAIL,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -164,7 +166,7 @@ describe('(b) spawn_worker: no forced lens, no audit-vs-verify split', () => {
     assert.match(out.kind === 'output' ? out.text : '', /^spawned w1 area='src\/api'; /)
     assert.deepEqual(
       launched.map(s => [s.workerId, s.area, s.brief]),
-      [['w1', 'src/api', `${AREA_WORKER_LINE}\ncheck owners`]],
+      [['w1', 'src/api', `${PROVER_LINE}\ncheck owners`]],
     )
     board.dispose()
   })

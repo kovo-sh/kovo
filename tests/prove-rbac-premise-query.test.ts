@@ -375,7 +375,7 @@ describe('worker loopback: --premise over the real hosted runtime sends 0 reques
     const scratch = mkdtempSync(join(tmpdir(), 'kovo-premise-query-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),

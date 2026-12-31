@@ -14,11 +14,13 @@ import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 
-const STEP_B = AREA_WORKER_LINE.slice(AREA_WORKER_LINE.indexOf('Step B,'))
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
+
+const STEP_B = PROVER_LINE.slice(PROVER_LINE.indexOf('Step B,'))
 const ORIGIN = 'http://127.0.0.1:9'
 const POST_READBACK =
   'When the readback of a mutation is a REST POST with a body (a search or query endpoint), send that exact request as ' +
@@ -48,7 +50,7 @@ test('Step B runs the minimal two-persona differential before any complex premis
     'Only an observed live differential rules a lead out',
   ])
   assert.doesNotMatch(
-    AREA_WORKER_LINE.slice(0, AREA_WORKER_LINE.indexOf('Only after that round')),
+    PROVER_LINE.slice(0, PROVER_LINE.indexOf('Only after that round')),
     /\b(premise|mint)\b/,
   )
 })
@@ -63,7 +65,7 @@ test('the brief agrees with the shared script API: same slots, host-sent anonymo
 test('Step B asks for two ordered baselines and one repeat when the readback is a REST POST', () => {
   // The kernel refuses a single before/after pair (`composite-post-body-owner-read-readback.test.ts`).
   assert.ok(STEP_B.includes(POST_READBACK))
-  assert.equal(AREA_WORKER_LINE.split(POST_READBACK).length, 2)
+  assert.equal(PROVER_LINE.split(POST_READBACK).length, 2)
 })
 
 test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; only messages[2] differs', () => {
@@ -71,7 +73,7 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   board.postLead('w9', 'src/items', 'check skipped', { kind: 'model_authored' })
   const { lead: posted } = board.leads.openRows()[0]!
   const messagesOf = (lead: typeof posted | null): SwarmLlmMessage[] => {
-    const brief = focusedWorkerBrief({ attempt: null, lead, packet: null }, null, 'B')
+    const brief = focusedWorkerBrief({ duty: 'prover', source: 'black_box', attempt: null, lead, packet: null }, null, 'B')
     const system = buildWorkerSystemPrompt(
       {
         allowedOrigins: [ORIGIN],
@@ -81,7 +83,7 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
         telemetry: { recordCounter: () => {} },
       },
       `${ORIGIN}/`,
-      sessionKindOf({ kind: 'subworker', brief }),
+      sessionKindOf({ kind: 'subworker', duty: 'prover', brief }),
     )
     return [
       { role: 'system', content: system },
@@ -95,7 +97,7 @@ test('a plain spawn and one on a lead open on a byte-identical messages[0..1]; o
   forkWorkerPrefix(guard, 'spawns', 0, 'w1', plain)
   forkWorkerPrefix(guard, 'spawns', 1, 'w2', onLead)
   assert.equal(guard.telemetry().kvPrefixMutations, 0)
-  assert.ok(onLead[2]!.content?.startsWith(`${AREA_WORKER_LINE}\n[lead] #`))
+  assert.ok(onLead[2]!.content?.startsWith(`${PROVER_LINE}\n[lead] #`))
   assert.notEqual(plain[2]!.content, onLead[2]!.content)
   for (const messages of [plain, onLead])
     assert.deepEqual(

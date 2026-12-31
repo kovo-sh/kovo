@@ -37,6 +37,7 @@ import { redact } from '../../redact.ts'
 import type { SwarmHostFacts } from './swarm-host-facts.ts'
 import type { SwarmBoard } from './swarm-board.ts'
 import * as role from './root-session.ts'
+import type { DutyCall } from './worker-mode.ts'
 import { PREFIX_CACHE_HIT_TURNS_COUNTER, type SwarmRoleMeter } from './types.ts'
 import { buildWorkerSystemPrompt, sessionKindOf } from './swarm-prompt-doctrine.ts'
 import type { SwarmFloorPersona } from './swarm-floor.ts'
@@ -61,7 +62,7 @@ import {
   runToolCallBatch,
   NO_RELAY_USAGE,
   usageError,
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   type KovoRunOrigin,
   type RelayedToolHandlers,
   type ShellHostBuiltins,
@@ -94,7 +95,6 @@ import { servedTurnMessage, tallyExploreExchanges } from './worker-turn-records.
 import { CallObserver, watchLeads } from './worker-call-facts.ts'
 import {
   acknowledgeWorkerEvents,
-  deliverBoardDelta,
   freshTurnBoundary,
   runRootTurnBoundary,
   type TurnBoundaryDeps,
@@ -158,7 +158,7 @@ export interface MinimalWorkerResult {
   readonly checkpointResets: number
   readonly confirmed: readonly MinimalConfirmation[]
   readonly stopReason: MinimalWorkerStopReason
-  /** The session's final text reply, else an explicit `empty_exit` fact line (`WorkerTurnShape.exitSummary`). */
+  /** The session's `end_task` report, else its last prose or an `empty_exit` fact line (`WorkerTurnShape.exitSummary`). */
   readonly summary: string
 }
 
@@ -174,7 +174,7 @@ class MinimalCodingWorker {
   private readonly session: WorkerSession
   private turns = 0
   private toolCalls = 0
-  private finished = false // the Root's accepted `finish_scan` (ends its session after the batch commits)
+  private finished = false // the accepted `finish_scan` / `end_task` (ends the session after the batch commits)
   /** Last explore round number (`r<N>`); the round's script is persisted as `exchanges/r<N>.js`. */
   private exploreSeq = 0
   /** Last staged `--prove` execution number (`p<N>`): each is staged as `exchanges/p<N>.{js,out,json}`. */
@@ -203,16 +203,19 @@ class MinimalCodingWorker {
   }
 
   /** The host builtins and shell that answer one call; `facts` takes what its timeline record says of it. */
-  private handlersFor(facts: CallFacts): CodingSwarmToolHandlers {
+  private handlersFor(facts: CallFacts): CodingSwarmSessionHandlers {
     return {
-      kovoRun: (argv, stdin, origin) =>
+      kovoRun: async (argv, stdin, origin) =>
+        this.refuseOutsideDuty({ builtin: 'kovo-run' }) ??
         this.breach.watch(async () =>
           this.scratch.stageKovoRun(await this.kovoRun(argv, stdin, origin, facts), n =>
             this.counter(n),
           ),
         ),
       kovoBoard: (argv, stdin) =>
-        this.refuseAfterStop('kovo-board') ?? this.kovoBoard(argv, stdin, facts),
+        this.refuseAfterStop('kovo-board') ??
+        this.refuseOutsideDuty({ builtin: 'kovo-board', verb: argv[0] }) ??
+        this.kovoBoard(argv, stdin, facts),
       kovoGraph: (argv, stdin) => {
         facts.describe(() => ({ kind: 'code_graph' }))
         return (
@@ -221,6 +224,7 @@ class MinimalCodingWorker {
         )
       },
       shell: async (...call) => this.refuseAfterStop('bash') ?? this.shell(facts, ...call),
+      endTask: summary => this.endTask(summary),
       counter: name => this.counter(name),
     }
   }
@@ -375,40 +379,23 @@ class MinimalCodingWorker {
         }
         if (textOnly.kind === 'exhausted' && (await this.emptyResponseReset())) continue
         if (textOnly.kind === 'reply') {
-          // A Root reply never ends the scan; a child's second text-only reply ends its session.
-          const after = role.afterReply(this.o.role)
+          // Narration never ends a session: the Root finishes with `finish_scan`, a child with `end_task`.
+          const after = role.afterReply(this.o.role, this.o.board)
           if (after.kind === 'notice') {
             const metadata = { narration: true }
             await session.append({ role: 'user', content: after.text }, { metadata })
           }
-          if (after.kind !== 'may_end') continue
-          this.leads.finalReply(this.turnShape.reply) // persisted before the session ends
-          // Only a note addressed to this worker holds it open; sibling board traffic never buys an exiting child a turn.
-          const late = await deliverBoardDelta(this.boundary, this.shown)
-          const unread = late.some(
-            e => e.kind === 'note' && e.audience === 'worker' && e.toWorkerId === workerId,
-          )
-          if (unread) this.counter('board.read_before_finish')
-          const warning = this.turnShape.endWarning()
-          if (warning !== null) {
-            this.counter('llm.text_only_warning')
-            const metadata = { textOnlyWarning: true }
-            await session.append({ role: 'user', content: warning }, { metadata })
-          }
-          if (unread || warning !== null) {
-            this.turnShape.holdReply()
-            continue
-          }
+          continue
         }
-        stopReason = textOnly.kind === 'exhausted' ? 'empty_response' : 'finished'
+        stopReason = 'empty_response'
         break
       }
       await runToolCallBatch(res.toolCalls, this.toolBatch)
       this.breach.rethrow()
-      if (this.finished) break // the Root's accepted finish_scan (stopReason stays `finished`)
+      if (this.finished) break // an accepted finish_scan / end_task (stopReason stays `finished`)
     }
-    // A cut reply the stop left without its continuation is still the session's last word.
-    if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.unfinishedReply)
+    // The `end_task` report, or a cut reply the stop left without its continuation.
+    if (!this.o.board.isDisposed()) this.leads.finalReply(this.turnShape.lastWord)
     const { turns, toolCalls, confirmed, o } = this
     const spills = this.shellExec.spills
     const counts = { turns, toolCalls, spills, checkpointResets: session.checkpointResets }
@@ -713,6 +700,23 @@ class MinimalCodingWorker {
       this.observer.proofEnded(facts, seq, { stage, requests: requests.read(), sealed, boarded })
     }
     return { exitCode: r.exitCode, text: r.text }
+  }
+
+  /** `end_task`: accepted on its first call. The Root ends its scan with `finish_scan`. */
+  private endTask(summary: string): ToolOutput {
+    if (this.o.role.kind === 'root')
+      return usageError("end_task: a sub-worker's tool; the Root ends the scan with finish_scan")
+    this.finished = true
+    this.turnShape.endTask(summary)
+    this.counter('end_task')
+    return { exitCode: 0, text: 'end_task accepted: your report is with the Root' }
+  }
+
+  private refuseOutsideDuty(call: DutyCall): ToolOutput | null {
+    const refusal = role.roleRefusal(this.o.role, call)
+    if (refusal === null) return null
+    this.counter('tool.refused_outside_duty')
+    return usageError(refusal)
   }
 
   /** Board one kernel receipt: deduplicated by receipt id AND `confirmationDedupKey` (one evidence set never scores twice). */

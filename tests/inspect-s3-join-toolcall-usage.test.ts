@@ -136,7 +136,7 @@ describe('INSPECT S3: toolCallId <-> round <-> exchange join and per-turn usage'
       surface: { read: () => null },
     }
     await runMinimalCodingWorker({
-      role: { kind: 'subworker', brief: '' } as const,
+      role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
       rt,
       llm,
       board: new SwarmBoard(() => {}),

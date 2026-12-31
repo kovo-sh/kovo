@@ -18,12 +18,14 @@ import { SOURCE_ROUTES_FILE } from '../src/server/engine/coding-swarm/shared-pla
 import { SourceRouteSink } from '../src/server/engine/coding-swarm/source-route-sink.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import { RunSurfaceAdapter } from '../src/server/engine/coding-swarm/seam-surface-adapter.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { hostDrawOf } from '../src/server/verify/policy-corroboration/host-draw.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import { NO_SOURCE_FACTS, WIRE_ONLY } from './helpers/review-offer.ts'
 import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/state-pollution.ts'
 import { leadWitnessesOf } from './helpers/lead-witness.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'mounted')
 
 const ORIGIN = 'https://app-a.example'
 
@@ -119,7 +121,7 @@ describe('kovo-board lead --route is one exact endpoint', () => {
 
   it('the usage and the area worker brief both ask for it', () => {
     assert.ok(KOVO_BOARD_USAGE.includes("kovo-board lead <area> [--route 'METHOD /path'] [--at"))
-    const brief = AREA_WORKER_LINE
+    const brief = PROVER_LINE
     assert.match(
       brief,
       /names the request that carries the input or causes the change; for a stored defect, name the write\./,

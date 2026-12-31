@@ -21,7 +21,7 @@ import { createTestExecutionSeam } from './helpers/seam-test-factory.ts'
 const ORIGIN = 'https://app-a.example.test'
 const SEED = 'JBSWY3DPEHPK3PXP'
 const BAD_SEED = 'not a base32 secret!'
-const KINDS = ['root', 'child_verify'] as const
+const KINDS = ['root', 'child_prover'] as const
 const STEP_UP_LINE =
   "Step-up OTP: kovo.mint('stepUpFactor', { persona: <id> }) returns a valid enrolled code; " +
   'decoy: true returns an invalid one.'

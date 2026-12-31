@@ -1,6 +1,6 @@
 /**
  * Swarm session-kind routing contract: the worker loop renders `buildWorkerSystemPrompt(rt, target, sessionKindOf(role))`;
- * every Root-spawned sub-worker gets the one `child_verify` head, the Root its own.
+ * every Root-spawned sub-worker gets the one `child_prover` head, the Root its own.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -25,16 +25,16 @@ const rt: WorkerPromptRuntime = {
   kernel: { listOracles: () => oracleNames.slice(1) },
   telemetry: { recordCounter: () => {} },
 }
-const child: SwarmSessionRole = { kind: 'subworker', brief: '' }
+const child: SwarmSessionRole = { kind: 'subworker', duty: 'prover', brief: '' }
 const promptFor = (role: SwarmSessionRole): string =>
   buildWorkerSystemPrompt(rt, TARGET, sessionKindOf(role))
 const VERIFY_IDENTITY = 'You are a verification worker'
 const ORACLE_LINE = `Unavailable this run (kernel): ${oracleNames[0]}`
 
-test('a child gets the child_verify prompt with its run-facts oracle line', () => {
+test('a child gets the child_prover prompt with its run-facts oracle line', () => {
   const verify = promptFor(child)
-  assert.equal(sessionKindOf(child), 'child_verify')
-  assert.equal(verify, buildWorkerSystemPrompt(rt, TARGET, 'child_verify'))
+  assert.equal(sessionKindOf(child), 'child_prover')
+  assert.equal(verify, buildWorkerSystemPrompt(rt, TARGET, 'child_prover'))
   assert.ok(verify.startsWith(VERIFY_IDENTITY))
   assert.ok(verify.includes(WORKER_WORKFLOW_LINE))
   assert.ok(verify.split('\n').includes(ORACLE_LINE))
@@ -49,7 +49,7 @@ test('the opening tail follows the session kind', () => {
     SESSION_OPENING_TAIL[sessionKindOf(child)],
     /read your area depth first, post each lead, then prove it live yourself/,
   )
-  assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_verify)
+  assert.notEqual(SESSION_OPENING_TAIL.root, SESSION_OPENING_TAIL.child_prover)
   assert.match(
     SESSION_OPENING_TAIL.root,
     /idle_worker_slots > 0/,

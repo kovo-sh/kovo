@@ -104,6 +104,7 @@ function poolHarness(scratchRoot: string) {
         area,
         brief: `verify ${id}`,
         lead: UNANCHORED_LEAD,
+        duty: 'prover',
         start: { toolCallId: 'call_1', lead: null },
       })
     }

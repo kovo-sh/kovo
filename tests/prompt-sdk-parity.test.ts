@@ -15,7 +15,7 @@ import {
   type SwarmSessionKind,
   type WorkerPromptRuntime,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { CODING_SWARM_PROOF_API_PREAMBLE as CORE } from '../src/server/engine/coding-swarm/swarm-proof-api-preamble.ts'
 import {
   renderKovoSdkDts,
@@ -32,7 +32,9 @@ import { newRoundForkLedger } from '../src/server/verify/coding-prove/prove-fork
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { refusedAtS0 } from './helpers/forkable-at-s0.ts'
 
-const KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const PROVER_LINE = workerDutyLine('prover', 'mounted')
+
+const KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 const MARKER = '\nRun facts:\n'
 
 const runtime = (origin: string, persona: string, oracles: number): WorkerPromptRuntime => ({
@@ -86,15 +88,15 @@ describe('fan-out and first-proof wording', () => {
   it('the area worker proves on the first live 2xx candidate; the line rides its brief, never the shared head', () => {
     const early =
       'As soon as you observe a live `2xx` on a candidate route, run your first `kovo.probe` script on it'
-    assert.equal(AREA_WORKER_LINE.split(early).length, 2)
+    assert.equal(PROVER_LINE.split(early).length, 2)
     assert.equal(
-      split('https://app-a.test', 'alpha', 0, 'child_verify').prompt.includes(early),
+      split('https://app-a.test', 'alpha', 0, 'child_prover').prompt.includes(early),
       false,
     )
   })
 
   it('no fan-out or worker text names a --prove form', () => {
-    for (const text of [root.prompt, AREA_WORKER_LINE, ...Object.values(SESSION_OPENING_TAIL)])
+    for (const text of [root.prompt, PROVER_LINE, ...Object.values(SESSION_OPENING_TAIL)])
       assert.doesNotMatch(text, /kovo-run --prove/)
   })
 })

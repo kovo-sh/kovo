@@ -28,7 +28,7 @@ import { parseCodingSwarmCommand } from '../src/server/engine/coding-swarm/built
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type { SwarmLlmPort } from '../src/server/engine/coding-swarm/swarm-llm-types.ts'
 import {
-  type CodingSwarmToolHandlers,
+  type CodingSwarmSessionHandlers,
   dispatchCodingSwarmToolCall,
 } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import {
@@ -166,7 +166,7 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
     const root = mkdtempSync(join(tmpdir(), 'kovo-vs-fix-2-'))
     try {
       await runMinimalCodingWorker({
-        role: { kind: 'subworker', brief: '' } as const,
+        role: { kind: 'subworker', duty: 'prover', brief: '' } as const,
         rt,
         llm,
         board: new SwarmBoard(() => {}),
@@ -192,10 +192,10 @@ describe('VS fix 2: --from replays a kovo.state explore script', () => {
   })
 })
 
-function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] } {
+function recordingHandlers(): { h: CodingSwarmSessionHandlers; shells: string[][] } {
   const shells: string[][] = []
   const unexpected = (): never => assert.fail('no builtin expected')
-  const h: CodingSwarmToolHandlers = {
+  const h: CodingSwarmSessionHandlers = {
     kovoRun: async () => unexpected(),
     kovoBoard: () => unexpected(),
     kovoGraph: () => unexpected(),
@@ -203,6 +203,7 @@ function recordingHandlers(): { h: CodingSwarmToolHandlers; shells: string[][] }
       shells.push(argv)
       return { exitCode: 0, text: 'ran' }
     },
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: () => {},
   }
   return { h, shells }

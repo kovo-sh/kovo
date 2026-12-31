@@ -211,9 +211,9 @@ describe('Root prove fan-out onto unproved served routes', () => {
         telemetry: { recordCounter: () => {} },
       },
       `${TARGET}/`,
-      'child_verify',
+      'child_prover',
     )
-    for (const text of [child, SESSION_OPENING_TAIL.child_verify])
+    for (const text of [child, SESSION_OPENING_TAIL.child_prover])
       assert.doesNotMatch(text, /^Open work: |idle_worker_slots/m)
   })
 })

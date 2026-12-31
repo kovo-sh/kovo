@@ -16,11 +16,13 @@ import {
   buildWorkerSystemPrompt,
   sessionKindOf,
 } from '../src/server/engine/coding-swarm/swarm-prompt-doctrine.ts'
-import { AREA_WORKER_LINE } from '../src/server/engine/coding-swarm/worker-mode.ts'
+import { workerDutyLine } from '../src/server/engine/coding-swarm/worker-mode.ts'
 import { forkWorkerPrefix } from '../src/server/engine/coding-swarm/worker-prefix-fork.ts'
 import { createKvPrefixGuard } from '../src/server/engine/live-turn-kv-prefix.ts'
 import { emptySurfaceHost } from './helpers/root-surface-host.ts'
 import { moneyLeft } from './helpers/main-part-money.ts'
+
+const PROVER_LINE = workerDutyLine('prover', 'black_box')
 
 function rootHarness(agents = 4) {
   const board = new SwarmBoard(() => assert.fail('no truncation expected'))
@@ -112,7 +114,7 @@ describe('the unified area worker', () => {
     ]
     let from = 0
     for (const step of steps) {
-      const at = AREA_WORKER_LINE.indexOf(step, from)
+      const at = PROVER_LINE.indexOf(step, from)
       assert.ok(at >= from, `missing or out of order: ${step}`)
       from = at + step.length
     }
@@ -124,8 +126,8 @@ describe('the unified area worker', () => {
     await h.call('spawn_worker', { area: 'src/a', brief: 'sweep a' })
     await h.call('spawn_worker', { area: 'src/b', brief: 'settle it', lead: seq })
     const [plain, onLead] = h.launched
-    assert.equal(plain!.brief, `${AREA_WORKER_LINE}\nsweep a`)
-    assert.ok(onLead!.brief.startsWith(`${AREA_WORKER_LINE}\n[lead] #${seq} lead`))
+    assert.equal(plain!.brief, `${PROVER_LINE}\nsweep a`)
+    assert.ok(onLead!.brief.startsWith(`${PROVER_LINE}\n[lead] #${seq} lead`))
     const guard = createKvPrefixGuard({ prefixMessages: 2 })
     for (const [turn, { workerId, brief }] of h.launched.entries()) {
       const rt = {
@@ -135,7 +137,7 @@ describe('the unified area worker', () => {
         kernel: { listOracles: () => ['cross_tenant_read'] },
         telemetry: { recordCounter: () => {} },
       }
-      const kind = sessionKindOf({ kind: 'subworker', brief })
+      const kind = sessionKindOf({ kind: 'subworker', duty: 'prover', brief })
       const messages: SwarmLlmMessage[] = [
         { role: 'system', content: buildWorkerSystemPrompt(rt, 'http://127.0.0.1:9/', kind) },
         { role: 'user', content: 'shared plane facts' },

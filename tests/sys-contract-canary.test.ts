@@ -192,7 +192,7 @@ const promptRuntime: WorkerPromptRuntime = {
 }
 const sessionKinds = [
   'root',
-  'child_verify',
+  'child_prover',
 ] as const satisfies readonly SwarmSessionKind[]
 const workerPrompt = (kind: SwarmSessionKind) =>
   buildWorkerSystemPrompt(promptRuntime, promptOrigin, kind)
@@ -208,7 +208,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
       kind === 'root'
         ? ROOT_SESSION_TOOLS
         : sessionTools({
-            kind: 'subworker',
+            kind: 'subworker', duty: 'prover',
             brief: '',
           })
     const opening = [
@@ -230,7 +230,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     assert.equal(head.includes('kovo-run calls are refused'), false, kind)
     assert.equal(hasSection(CODING_SWARM_PROOF_API_PREAMBLE), true, kind)
     // The probe-first workflow line is a verify worker's; the Root fans leased areas out to workers instead.
-    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_verify', kind)
+    assert.equal(hasSection(WORKER_WORKFLOW_LINE), kind === 'child_prover', kind)
     // Capability facts are typed Tier-2 run facts: no premise-gap / peer-tier pivot prose rides any static head.
     for (const pivot of ['typedDenial=false', 'owner_does_not_outrank_probe', 'peer_pivot='])
       assert.equal(head.includes(pivot), false, `${kind}: ${pivot}`)
@@ -430,7 +430,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   }
   const expected = {
     root: '48bf87ee5c16a76508b515ea5a9476900f7baa66a20578b1546850bd5b845aec',
-    child_verify: 'ec87fb97b6f290d123493690b65dbd83d18663c5b1458ca148ada02f1a096d06',
+    child_prover: 'ec87fb97b6f290d123493690b65dbd83d18663c5b1458ca148ada02f1a096d06',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -455,7 +455,7 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
   // Every live session role routes to its own head: every Root-spawned child shares one.
   const routed = [
     sessionKindOf({ kind: 'root', orchestrator: {} as never, brief: '' }),
-    sessionKindOf({ kind: 'subworker', brief: '' }),
+    sessionKindOf({ kind: 'subworker', duty: 'prover', brief: '' }),
   ]
   assert.deepEqual([...routed].sort(), [...sessionKinds].sort())
 })

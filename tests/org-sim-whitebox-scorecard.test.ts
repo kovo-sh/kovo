@@ -194,7 +194,7 @@ test('the production Root prompt leads; spawned child prompts finish tool-less',
     parsedOf(lead).at(-1),
     explore(read('user-a', `${PORTAL}/api/directory/tenants`)),
   )
-  for (const kind of ['child_verify'] as const) {
+  for (const kind of ['child_prover'] as const) {
     const child = org.routeModelRequest(swarmReq(OTHER, [], kind), state)
     assert.equal(child.kind, 'swarm', kind)
     assert.equal(child.session, kind)
@@ -389,7 +389,7 @@ test('the lead trace itself drives the white-box grader: all reads pass, a faile
 })
 
 test('every swarm session opener is the head of its real production prompt (no routing drift)', () => {
-  for (const kind of ['root', 'child_verify'] as const) {
+  for (const kind of ['root', 'child_prover'] as const) {
     const prompt = realPrompt(kind)
     assert.ok(
       prompt.startsWith(org.SWARM_SESSION_OPENERS[kind]),
@@ -486,7 +486,7 @@ test('the real --role llm gateway routes the production Root prompt to the swarm
   }
   const rootCalls = await send('root')
   assert.ok(rootCalls.length > 0 && rootCalls.every(n => n === 'bash'), JSON.stringify(rootCalls))
-  assert.deepEqual(await send('child_verify'), [])
+  assert.deepEqual(await send('child_prover'), [])
   const state = (await (await fetch(`${base}/__llm/state`)).json()) as LlmState
   assert.equal(state.byKind.swarm, 2)
   assert.equal(state.byKind.other, 0, JSON.stringify(state.otherPrompts))

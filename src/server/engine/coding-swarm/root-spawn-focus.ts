@@ -1,10 +1,11 @@
 /**
- * `spawn_worker` focus arguments (`lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
+ * `spawn_worker` focus arguments (`duty`, `lead`, `attempt`) as one parsed host value, split out of `root-orchestration.ts`: the
  * pass@k attempt slot (`SwarmBoard.claimAttempt`) and the focus lines that open the worker brief
  * (`renderWorkerFocusLines`, never the system prompt: KV prefix). A malformed argument is a usage string; `lead: 0`
  * (board seqs start at 1) and an empty or single-attempt `attempt` (`{}`, `k <= 1`) mean omitted,
  * like `null`; any other seq that is not a board lead is a raw `[host facts]` refusal naming the plain-spawn recovery
- * and the board's lead seqs. Every spawn is the same area worker (`worker-mode.ts`).
+ * and the board's lead seqs. The duty (`worker-mode.ts`) defaults to a prover for a lead or a pass@k attempt, and to what
+ * the run's source allows for a plain area spawn (`areaDutyOf`).
  */
 import { renderAnchorPacket, type LeadPacketReader } from './anchor-packet-attach.ts'
 import { renderWorkerFocusLines } from './coordinator-prompts.ts'
@@ -18,10 +19,18 @@ import {
 } from './swarm-board.ts'
 import { boardLeadRows } from './root-finish-telemetry.ts'
 import type { LeadSourcePacket } from './source-route-sink.ts'
-import { AREA_WORKER_LINE } from './worker-mode.ts'
+import {
+  areaDutyOf,
+  SUB_WORKER_DUTIES,
+  workerDutyLine,
+  type SubWorkerDuty,
+  type WorkerSource,
+} from './worker-mode.ts'
 
 /** One worker's focus (`attempt`, `lead` and `packet` all `null` = a plain spawn). */
 export interface SpawnFocus {
+  readonly duty: SubWorkerDuty
+  readonly source: WorkerSource
   readonly attempt: AttemptGroup | null
   /** The followed `kovo-board lead` event. */
   readonly lead: Extract<
@@ -34,25 +43,35 @@ export interface SpawnFocus {
 
 const USAGE =
   'spawn_worker: lead (an existing kovo-board lead seq >= 1) and attempt ({ group: non-empty string, k: integer >= 2 }) ' +
-  'are optional: omit both attempt and lead for a normal area spawn; there is no mode: every spawned worker ' +
-  'explores its area, posts its leads and proves them itself'
+  `are optional: omit both for an area spawn; duty is ${SUB_WORKER_DUTIES.join(' or ')} (a lead or an attempt always ` +
+  'goes to a prover); there is no mode argument'
 
 /** Parse the focus arguments against the board (`string` = the refusal text to return as the tool output). */
 export function parseSpawnFocus(
   args: Readonly<Record<string, unknown>>,
   board: SwarmBoard,
   leadPacket: LeadPacketReader,
+  source: WorkerSource,
 ): SpawnFocus | string {
   const { lead, attempt, mode } = args
-  // A model that asks for a mode must read that there is one kind of worker, never have the argument dropped.
+  // A model that asks for a mode must read that there is none, never have the argument dropped.
   if (mode != null) return USAGE
   const parsedAttempt = attempt == null ? null : attemptOf(attempt)
   if (parsedAttempt === 'invalid') return USAGE
   if (lead != null && !(typeof lead === 'number' && Number.isInteger(lead))) return USAGE
   const leadEvent = lead == null || lead === 0 ? null : boardLeadAt(board, lead)
   if (typeof leadEvent === 'string') return leadEvent
+  const settles = leadEvent !== null || parsedAttempt !== null
+  const duty = args.duty == null ? null : SUB_WORKER_DUTIES.find(d => d === args.duty)
+  if (duty === undefined || (duty === 'auditor' && settles)) return USAGE
   const packet = leadEvent === null ? null : leadPacket(leadEvent.seq)
-  return { attempt: parsedAttempt, lead: leadEvent, packet }
+  return {
+    duty: duty ?? (settles ? 'prover' : areaDutyOf(source)),
+    source,
+    attempt: parsedAttempt,
+    lead: leadEvent,
+    packet,
+  }
 }
 
 /** `null` = omitted: `{}` and an integer `k <= 1` ask for no parallel attempts, so they are a plain spawn. */
@@ -77,7 +96,7 @@ function boardLeadAt(board: SwarmBoard, seq: number): NonNullable<SpawnFocus['le
   )
 }
 
-/** The brief the worker opens on: the area-worker line, its focus lines, the lead's source lines, then its own brief. */
+/** The brief the worker opens on: its duty line, its focus lines, the lead's source lines, then its own brief. */
 export function focusedWorkerBrief(
   f: SpawnFocus,
   lease: AttemptLease | null,
@@ -88,7 +107,7 @@ export function focusedWorkerBrief(
     leadLine: f.lead === null ? null : renderSwarmBoardEvent(f.lead),
   })
   const source = f.packet === null ? [] : [renderAnchorPacket(f.packet)]
-  return [AREA_WORKER_LINE, ...lines, ...source, brief].join('\n')
+  return [workerDutyLine(f.duty, f.source), ...lines, ...source, brief].join('\n')
 }
 
 /** ` attempt=<group>#<slot>/<k> lead=#<seq>` suffix of the spawn result (empty for a plain spawn). */

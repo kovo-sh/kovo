@@ -11,14 +11,14 @@
  * A text-only reply the provider cut at its output ceiling is one reply with its continuation: the cut part is held
  * (`holdCutReply`) and heads the next prose turn, so the report and the durable final reply carry both.
  *
- * A child's first text-only reply is answered with ONE appended notice (`endWarning`); its next one ends the
- * session, whatever is left.
+ * A text-only reply is narration: it never ends a session (`root-session.ts` `afterReply`). A sub-worker's report is the
+ * summary of its `end_task` (`endTask`), else, when something else stopped it, its latest prose.
  */
 import { SWARM_EMPTY_RESPONSE_RETRIES } from '../../core/budgets/run-safety-budgets-swarm.ts'
 
 /** What the worker does with a text-only (no tool call) turn. */
 export type TextOnlyTurn =
-  /** The turn carried prose: a normal finish / yield request. */
+  /** The turn carried prose: narration. */
   | { readonly kind: 'reply' }
   /** An empty glitch with retries left, or a thinking-only turn: append `notice` and ask again. */
   | { readonly kind: 'retry'; readonly notice: string }
@@ -32,10 +32,6 @@ export const LENGTH_CONTINUATION_NOTICE =
 const EMPTY_RESPONSE_NOTICE =
   '[host notice] Empty response received (0 tool calls, 0 text). Continue or summarize your conclusion.'
 
-const TEXT_ONLY_END_NOTICE =
-  '[host notice] Text-only reply (0 tool calls): it is saved in your report, and your next text-only reply ends this ' +
-  'session. Call a tool to keep working, or reply again to finish.'
-
 export class WorkerTurnShape {
   /** The latest served turn's reply, headed by the cut parts it continues ('' when that turn carried no prose). */
   private lastText = ''
@@ -45,10 +41,13 @@ export class WorkerTurnShape {
   private cutText = ''
   /** Whether the latest served turn carried provider thinking (non-empty even with no text / tool call). */
   private lastThought = false
-  /** Replies the session kept going after (an unread message to the worker): the report still carries each one. */
+  /** Cut replies the worker acted on instead of finishing: the report still carries each one. */
   private readonly heldReplies: string[] = []
   private emptyStreak = 0
-  private endWarned = false
+  /** The accepted `end_task` summary (`''`: none yet). */
+  private endSummary = ''
+  /** The latest prose of a turn that called no tool. */
+  private narration = ''
   /** Consecutive served turns that carried only thinking (no tool call, no text); reset by any other turn. */
   private thoughtOnlyStreak = 0
 
@@ -61,6 +60,7 @@ export class WorkerTurnShape {
     const prose = res.text.trim() !== ''
     this.lastRaw = prose ? `${this.cutText}${res.text}` : ''
     this.lastText = this.lastRaw.trim()
+    if (prose && res.toolCalls.length === 0) this.narration = this.lastText
     // The worker acted instead of finishing its cut reply: no later reply continues it, so the report keeps it apart.
     if (res.toolCalls.length > 0 && this.cutText !== '')
       this.heldReplies.push(this.lastText || this.cutText.trim())
@@ -81,9 +81,14 @@ export class WorkerTurnShape {
     return this.lastText
   }
 
-  /** A cut reply the session ended without continuing (`''`: none). */
-  get unfinishedReply(): string {
-    return this.cutText.trim()
+  /** The session's `end_task` was accepted with this report. */
+  endTask(summary: string): void {
+    this.endSummary = summary.trim()
+  }
+
+  /** What the session leaves as its last word: its `end_task` report, else a cut reply it never continued (`''`: none). */
+  get lastWord(): string {
+    return this.endSummary || this.cutText.trim()
   }
 
   /** Classify a turn with no tool call (call after {@link noteTurn}). */
@@ -103,22 +108,10 @@ export class WorkerTurnShape {
     return { kind: 'retry', notice: EMPTY_RESPONSE_NOTICE }
   }
 
-  /** The one notice before a text-only reply ends the session; `null` once it was given. */
-  endWarning(): string | null {
-    if (this.endWarned) return null
-    this.endWarned = true
-    return TEXT_ONLY_END_NOTICE
-  }
-
-  /** The latest reply does not end the session (unread message, or its one warning): keep it for the report. */
-  holdReply(): void {
-    this.heldReplies.push(this.lastText)
-  }
-
-  /** The worker's report summary: every held reply and its actual final text, else the `empty_exit` fact line. */
+  /** The worker's report summary: every held reply and its last word, else the `empty_exit` fact line. */
   exitSummary(): string {
     const held = this.heldReplies
-    const last = this.lastText || this.unfinishedReply
+    const last = this.lastWord || this.lastText || this.narration
     return (
       [...held, ...(last === '' || last === held.at(-1) ? [] : [last])].join('\n\n') ||
       'empty_exit (no final text reply)'

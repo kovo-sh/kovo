@@ -105,8 +105,8 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
   ]
   const a = workerRuntime(runA.origin, personasA)
   const b = workerRuntime(runB.origin, personasB)
-  const promptA = buildWorkerSystemPrompt(a.rt, runA.target, 'child_verify')
-  const promptB = buildWorkerSystemPrompt(b.rt, runB.target, 'child_verify')
+  const promptA = buildWorkerSystemPrompt(a.rt, runA.target, 'child_prover')
+  const promptB = buildWorkerSystemPrompt(b.rt, runB.target, 'child_prover')
 
   test('worker prompts show tenant= / role= only after a byte-identical >= 4 KB static head', () => {
     const shared = staticHead(promptA)
@@ -128,7 +128,7 @@ describe('worker + Root prompts attribute (tenant, role) after the static KV pre
     assert.equal(a.counters.get(PERSONAS_ATTRIBUTED_COUNTER), 2)
     assert.equal(b.counters.get(PERSONAS_ATTRIBUTED_COUNTER), 1)
     const anonOnly = workerRuntime(runA.origin, [ANON])
-    buildWorkerSystemPrompt(anonOnly.rt, runA.target, 'child_verify')
+    buildWorkerSystemPrompt(anonOnly.rt, runA.target, 'child_prover')
     assert.equal(anonOnly.counters.has(PERSONAS_ATTRIBUTED_COUNTER), false)
   })
 

@@ -364,7 +364,11 @@ export class SwarmWorkerPool {
         workerId,
         area,
         target: o.target,
-        role: { kind: 'subworker', brief: renderRootWorkerBrief(workerId, w.spec) },
+        role: {
+          kind: 'subworker',
+          duty: w.spec.duty,
+          brief: renderRootWorkerBrief(workerId, w.spec),
+        },
         sessionId: this.sessionIdOf(workerId),
         scratchDir,
         executionPlane: workspace

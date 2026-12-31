@@ -142,6 +142,7 @@ async function dispatchBash(args: Record<string, unknown>): Promise<ArgVerdict> 
     kovoBoard: () => ok,
     kovoGraph: () => ok,
     shell: async () => ok,
+    endTask: summary => ({ exitCode: 0, text: summary }),
     counter: n => void counters.push(n),
   })
   const argError = counters.find(c => c === 'tool.malformed_args' || c === 'tool.invalid_args')
@@ -210,7 +211,7 @@ describe('check 1: every coding-swarm tool accepts JSON null for omitted optiona
 // ---------------------------------------------------------------------------------------------------------------
 
 const TARGET = 'http://app.test'
-const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_verify']
+const SESSION_KINDS: readonly SwarmSessionKind[] = ['root', 'child_prover']
 
 function promptRuntime(repo: boolean) {
   return {
