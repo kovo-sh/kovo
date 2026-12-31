@@ -1,5 +1,6 @@
 /** Settings → model profile sheet: pure form-value helpers (no React) behind `ModelProfileSheet`. */
 import {
+  bareEndpoint,
   DEFAULT_MODEL_LABEL,
   DEFAULT_PROVIDER,
   defaultModelAt,
@@ -97,9 +98,9 @@ export function readAutoLimitFields(
 }
 
 /**
- * Prefill for an untouched auto field after the model ID or the region changes: the source profile's value only while the
- * model still matches it, so another model's window and prices are never resubmitted as explicit values. A price the
- * provider lists for the chosen region replaces one of another region.
+ * Prefill for an untouched auto field after the model ID, the provider or the region changes: the source profile's value
+ * only while the model and the address still match it, so the window and prices of another model or provider are never
+ * resubmitted as explicit values. A price the provider lists for the chosen place replaces one of another place.
  */
 export function autoLimitPrefill(
   defaults: ProfileFormDefaults,
@@ -107,11 +108,23 @@ export function autoLimitPrefill(
   model: string,
   { endpoint, region }: Pick<ProfileFormDefaults, 'endpoint' | 'region'> = defaults,
 ): string {
-  const own = model.trim() === defaults.model ? defaults[field] : undefined
+  const moved = bareEndpoint(endpoint) !== bareEndpoint(defaults.endpoint)
+  const own = !moved && model.trim() === defaults.model ? defaults[field] : undefined
   const listed =
     field === 'contextWindow' ? null : listedPrice({ endpoint, model, region })?.[field]
-  const value = region === defaults.region ? own : (listed ?? own)
+  const value = !moved && region === defaults.region ? own : (listed ?? own)
   return value === undefined ? '' : String(value)
+}
+
+/** The prefill of every auto field the operator has not typed into, for the place the model runs in now. */
+export function untouchedAutoLimits(
+  defaults: ProfileFormDefaults,
+  touched: ReadonlySet<string>,
+  { model, ...place }: Pick<ProfileFormDefaults, 'model' | 'endpoint' | 'region'>,
+): Array<readonly [AutoLimitField, string]> {
+  return AUTO_LIMIT_FIELDS.filter(field => !touched.has(field)).map(
+    field => [field, autoLimitPrefill(defaults, field, model, place)] as const,
+  )
 }
 
 /** Narrows a submitted `<select>` value to its option tuple, falling back when it is absent or unknown. */
