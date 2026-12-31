@@ -21,6 +21,7 @@ import { NO_RUN_AUTHORITY } from '../src/server/verify/policy-corroboration/stat
 import {
   thinWireEffectOf,
   type ObtainedSettlement,
+  type SealedEffectSource,
 } from '../src/server/verify/policy-corroboration/thin-wire-effect.ts'
 import { selectUnifiedReviewCandidates } from '../src/server/verify/policy-corroboration/unified-intake.ts'
 import {
@@ -158,6 +159,17 @@ function probeOf(s: KernelInputSnapshotV1): KisFact {
 const effectOf = (s: KernelInputSnapshotV1): MintedCredentialReachWitness | null =>
   mintedReachEffectOf(s, probeOf(s))
 const settledOf = (s: KernelInputSnapshotV1) => thinWireEffectOf(s, WIRE_ONLY)
+/** A row sensor bound to the run that attests, cleanly and in full, that no probe changed a row. */
+const SENSOR_SAW_NO_CHANGE: SealedEffectSource = {
+  runId: 'run',
+  port: {
+    kind: 'bound',
+    effectForProbe: (_runId, probeExchangeId) => ({
+      ...{ kind: 'db_row_noop', probeExchangeId, plane: 'db_row' },
+      ...{ custody: 'bracketed_clean', captureIntegrity: 'complete', attestationSha256: 'a' },
+    }),
+  },
+}
 const factOf = (s: KernelInputSnapshotV1, id: string): KisFact => {
   const fact = s.facts.find(f => f.exchangeId === id)
   assert.ok(fact)
@@ -391,6 +403,37 @@ const narrow = kovo.jar({ bearer: '/token', from: minted })`,
     const settled = settledOf(polluted)
     assert.ok(settled.kind === 'refused', JSON.stringify(settled))
     assert.equal(settled.reason, 'intervening_state_pollution')
+  })
+
+  test('TP: the settled wire keeps the reach of a token beside a sensor that saw no row change', async t => {
+    const { snapshot: s } = await sealed(t)
+    const effect = reached(s)
+    assert.deepEqual(thinWireEffectOf(s, SENSOR_SAW_NO_CHANGE), {
+      ...{ kind: 'live_effect', effect, bearing: 'fact_not_decisive' },
+    })
+  })
+
+  test('CLEAN: beside that sensor, a token that opened nothing stays vetoed and a polluted run refused', async t => {
+    const refusalOf = (s: KernelInputSnapshotV1): string => {
+      const settled = thinWireEffectOf(s, SENSOR_SAW_NO_CHANGE)
+      return settled.kind === 'refused' ? settled.reason : settled.kind
+    }
+    const { snapshot: s } = await sealed(t)
+    const { readExchangeId } = reached(s)
+    const twins: Readonly<Record<string, KernelInputSnapshotV1>> = {
+      'no planted value': (await sealed(t, { plant: '' })).snapshot,
+      'a public read': (await sealed(t, {}, true)).snapshot,
+      'the read was refused': withFact(s, readExchangeId, { status: 403 }),
+      'a claim on no access control': { ...s, oracle: 'race_condition' },
+    }
+    for (const [why, twin] of Object.entries(twins))
+      assert.equal(refusalOf(twin), 'db_sensor_confirmed_noop', why)
+
+    const plant = s.facts.find(f => f.method === 'POST' && f.path === NOTES)
+    assert.ok(plant)
+    // SYNTHETIC: before the round, the owner shared something with everyone.
+    const polluted = withFact(s, plant.exchangeId, { isShareOrGrantMutation: true })
+    assert.equal(refusalOf(polluted), 'intervening_state_pollution')
   })
 
   test('a row sensor that saw no change never refutes a token a server signs without storing it', () => {

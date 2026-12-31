@@ -39,7 +39,7 @@
  *   - `credential_takeover`: an access-control write that no check refused, and with whose value a fresh session then signed
  *     in to another principal's account (`credential-takeover-effect.ts`). It lifts no refusal;
  *   - `minted_credential_reach`: an access-control probe that only answered, with a credential that then opened another
- *     principal's data (`minted-reach-effect.ts`). It lifts no refusal;
+ *     principal's data (`minted-reach-effect.ts`). It lifts no refusal, and a sensor's no-op never refutes it;
  *   - a `disclosure` whose carrier is a `sealed_delivery`: an access-control probe that only answered a success status,
  *     and that alone had another principal's mint mailed or posted to an address the prober supplied;
  *   - `served_only`: a success status and nothing else. A silent zero-row `200` / `204` looks exactly like a persisted
@@ -84,6 +84,7 @@ import { counterpartyDeletionOf } from './counterparty-deletion.ts'
 import { counterpartyWitnessOf } from './counterparty-witness.ts'
 import { dbRowEffectOf } from './db-row-effect.ts'
 import {
+  mintedReachClaimOf,
   withAuthorityGain,
   withCredentialTakeover,
   withMintedCredentialReach,
@@ -697,6 +698,21 @@ function provesLanding(
   return settled.kind === 'stands' && settled.witness.kind === 'state_delta'
 }
 
+/**
+ * A bare answer whose write changed no row, but whose issued credential opened another principal's data: a server may sign a
+ * token without storing it, so the no-op refutes the write and never the reach (`settleDbEffect`). `null`: no such reach.
+ */
+function reachBesideNoopOf(
+  snapshot: KernelInputSnapshotV1,
+  probe: KisFact,
+  witness: SealedEffectWitness,
+  effects: SealedEffectSource,
+): DbEffectSettlement | null {
+  if (witness.kind !== 'served_only') return null
+  const reach = mintedReachClaimOf(snapshot, probe, claimAxesOf(snapshot))
+  return reach === null ? null : settledByDb(snapshot, reach, effects)
+}
+
 /** The effect of a claim on state or served data, settled against the sensor plane. */
 function stateEffectOf(
   snapshot: KernelInputSnapshotV1,
@@ -705,7 +721,11 @@ function stateEffectOf(
   effects: SealedEffectSource,
   notServed: () => ObtainedSettlement,
 ): ObtainedSettlement {
-  const settled = settledByDb(snapshot, witness, effects)
+  const asAnswered = settledByDb(snapshot, witness, effects)
+  const settled =
+    asAnswered.kind === 'veto'
+      ? (reachBesideNoopOf(snapshot, probe, witness, effects) ?? asAnswered)
+      : asAnswered
   if (settled.kind === 'veto')
     // A no-op of a redirect that never reached the write says nothing about the operation: no lead-wide veto.
     return acknowledgesProbe(probe)
