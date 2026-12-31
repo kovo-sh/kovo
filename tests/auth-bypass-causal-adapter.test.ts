@@ -70,7 +70,7 @@ const probe = (over: Partial<RawFactExchangeInput> = {}): Hop => ({
 type Scope = Omit<AuthBypassRound, 'ledger' | 'controls' | 'probes'>
 const NONE_KEPT: Scope['keptAnswers'] = new Map()
 const WHOLE_RUN = {
-  ...{ targetOrigin: ORIGIN, priorRun: [], canaries: [] },
+  ...{ targetOrigin: ORIGIN, priorRun: [], canaries: [], mintedReach: [] },
   keptAnswers: NONE_KEPT,
   keptRequests: new Map(),
   universes: new Map(),

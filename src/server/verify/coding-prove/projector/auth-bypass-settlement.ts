@@ -4,18 +4,28 @@
  * the run's fact log rides beside them on the run-wide host order ({@link runLedgerOf}) and can only refuse the proof (a
  * key an earlier round was issued or sent, a grant a sibling round landed between the arms on the arms' own universe).
  */
+import type { HostExchangeFact, HostFactLog } from '../../../host-fact-log.ts'
 import type { RawFactExchangeInput } from '../../../kernel/fact-graph/types.ts'
+import type { AuthBypassMintedReachWitness } from '../../../kernel/causal/adapters/auth-bypass-minted-reach.ts'
 import { settleAuthBypassLedger } from '../../../kernel/index.ts'
+import { foldStatus, outcomeIsAuthDenial, outcomeIsOk } from '../../../protocol/wire-outcome.ts'
 import { assertNever } from '../../../run-status.ts'
+import { ANONYMOUS_PERSONA } from '../persona-aliases.ts'
 import type { ArmedAuthContract } from '../prove-auth-contract-arms.ts'
+import { roundJarBearerMintOf } from '../prove-auth-jar-transition.ts'
 import { HANDSHAKE_HOP_ROLE } from '../prove-handshake-ledger.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import { proveCausalRunLedger, universeStampOf } from '../prove-prior-run-grants.ts'
 import { priorRunPersonasOf } from '../prove-prior-run-personas.ts'
 import { withSettledProbe } from '../prove-receipt-probe.ts'
 import type { ProofRoundEnvelope, SealedRoundFact } from '../prove-round-envelope.ts'
-import { inferPathTemplate, type RoundExecutionResult } from '../prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../prove-round-state.ts'
 import {
   collectTerminalEvidence,
   rejectedSettlement,
@@ -111,9 +121,54 @@ function runLedgerOf(
   }
 }
 
+/**
+ * Each served read of the round that rode a token a probe's own `kovo.jar({ bearer })` answer minted, paired with the newest
+ * anonymous denial of the same request. The kernel judges the pair: a denial sent before the token was issued is still
+ * named here, so the refusal says which control is missing.
+ */
+function mintedReachOf(
+  state: RoundState,
+  factLog: HostFactLog,
+  recorded: readonly RecordedProveExchange[],
+  probes: readonly string[],
+): readonly AuthBypassMintedReachWitness[] {
+  const run: readonly HostExchangeFact[] = factLog.orderedExchanges()
+  return probes.flatMap(issuerExchangeId => {
+    const mint = roundJarBearerMintOf(state, issuerExchangeId, run)
+    if (mint === null) return []
+    const rides = (e: RecordedProveExchange): boolean =>
+      factLog
+        .getExchange(e.exchangeId)
+        ?.wireAuthCustody?.wireCredentialAtoms.some(a => a.valueHmac === mint.valueHmac) === true
+    return recorded.flatMap(read => {
+      if (!outcomeIsOk(foldStatus(read.status)) || !rides(read)) return []
+      const denied = recorded.findLast(
+        e =>
+          e.actorPersona === ANONYMOUS_PERSONA &&
+          outcomeIsAuthDenial(foldStatus(e.status)) &&
+          e.method === read.method &&
+          e.origin === read.origin &&
+          e.pathAndQuery === read.pathAndQuery,
+      )
+      return denied === undefined
+        ? []
+        : [
+            {
+              ...{ issuerExchangeId, protectedReadExchangeId: read.exchangeId },
+              postIssuanceAnonControlId: denied.exchangeId,
+              credentialPath: mint.credentialPath,
+              mintedBearerHmac: mint.valueHmac,
+              freshAcrossRunPrefix: mint.freshAcrossRun,
+            },
+          ]
+    })
+  })
+}
+
 /** Settle one `auth_bypass` round, its host causal arms sent, on the causal kernel's verdict, relayed as is. */
 export function settleAuthBypassRound(
   core: ProveHostCore,
+  state: RoundState,
   envelope: ProofRoundEnvelope,
   { input }: ArmedAuthContract,
 ): RoundExecutionResult {
@@ -183,6 +238,7 @@ export function settleAuthBypassRound(
     default:
       return assertNever(run, 'AuthBypassRunLedger')
   }
+  const mintedReach = mintedReachOf(state, factLog, recorded, probes)
   const { verdict } = judgeKernelWithKis(core, {
     family: AUTH_BYPASS_ORACLE,
     evaluate: () =>
@@ -203,6 +259,7 @@ export function settleAuthBypassRound(
             .map(f => [f.exchangeId, universeStampOf(factLog, f).stateUniverse]),
         ),
         canaries: envelope.mintedCanaries,
+        mintedReach,
       }),
     veto: () => null,
     capture: () => ({ kind: 'direct', probeIds: probes }),
@@ -217,20 +274,27 @@ export function settleAuthBypassRound(
     )
   }
   const { controlExchangeId, probeExchangeId } = verdict
+  if (verdict.mintedReach !== null)
+    core.onCounter?.('coding_prove.auth_bypass.minted_reach_confirmed')
+  // Each is a hop of the differential, so an over-long round still cites them all.
+  const anchors = new Set([
+    controlExchangeId,
+    probeExchangeId,
+    ...(verdict.mintedReach === null
+      ? []
+      : [
+          verdict.mintedReach.protectedReadExchangeId,
+          verdict.mintedReach.postIssuanceAnonControlId,
+        ]),
+  ])
   const cited = boundTerminalReceiptCitations(
     AUTH_BYPASS_ORACLE,
     recorded.map(({ exchangeId, roleTag }) => ({
       exchangeId,
-      rank:
-        exchangeId === controlExchangeId || exchangeId === probeExchangeId
-          ? 'anchor'
-          : roleTag !== undefined
-            ? 'tagged'
-            : 'exploration',
+      rank: anchors.has(exchangeId) ? 'anchor' : roleTag !== undefined ? 'tagged' : 'exploration',
     })),
   )
-  const exchangeIds =
-    cited.kind === 'over_cap' ? [controlExchangeId, probeExchangeId] : [...cited.exchangeIds]
+  const exchangeIds = cited.kind === 'over_cap' ? [...anchors] : [...cited.exchangeIds]
   return withSettledProbe(
     confirmedSettlement(verdict, pathTemplate, 'kernel_confirmed', {
       oracle: AUTH_BYPASS_ORACLE,

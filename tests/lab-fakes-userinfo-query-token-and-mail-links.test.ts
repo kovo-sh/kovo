@@ -1,6 +1,7 @@
 /**
  * What a real app does with the lab's fakes (in-process, no listener):
  *   - each start of a sign-in gives it one code;
+ *   - at Microsoft the answer may come in a form, and Google and the plain issuer go on refusing that;
  *   - its API takes an access token made for it and refuses an ID token, at every provider;
  *   - Google's userinfo takes the access token as `?access_token=` too, through the same check as the bearer header;
  *   - the links of a captured email are the ones its reader could open, not every URI in its markup.
@@ -22,6 +23,7 @@ import {
   LabPhysicalSensorJournal,
   processHostOrderClock,
 } from '../src/server/runtime/lab/physical-sensor-envelope.ts'
+import { selfPostedForm } from './helpers/lab-idp-lab.ts'
 
 const BUDGET = 256 * 1024
 const CALLBACK = 'http://app-a-web:3000/auth/callback'
@@ -106,16 +108,21 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}, budget 
     assert.equal(answer.status, 200, answer.body)
     return JSON.parse(answer.body)
   }
-  /** The sign-in page an app's start leads to. */
-  const start = (provider: Provider, scope = 'openid email'): URL => {
-    const { authorize } = AT[provider]
+  /** The provider's answer to an app's start. */
+  const request = (provider: Provider, more: Record<string, string>): ExtHttpReply => {
     const query = new URLSearchParams({
       client_id: client.clientId,
       redirect_uri: CALLBACK,
       response_type: 'code',
-      scope,
+      scope: 'openid email',
+      ...more,
     })
-    const page = locationOf(ask(`${authorize}?${query}`), authorize)
+    return ask(`${AT[provider].authorize}?${query}`)
+  }
+  /** The sign-in page an app's start leads to. */
+  const start = (provider: Provider, scope?: string, more?: Record<string, string>): URL => {
+    const asked = request(provider, { ...(scope === undefined ? {} : { scope }), ...more })
+    const page = locationOf(asked, AT[provider].authorize)
     assert.equal(page.pathname, LAB_IDP_SIGN_IN_PATH)
     return page
   }
@@ -142,7 +149,7 @@ function signInLab(api: { audience?: string[]; scopes?: string[] } = {}, budget 
   return {
     ask,
     advance: (ms: number) => (now += ms),
-    ...{ start, answer, signIn },
+    ...{ request, start, answer, signIn, redeem, locationOf },
     saved: () => idp.snapshot(),
     renew: (provider: Provider, refresh_token: string) =>
       redeem(provider, { grant_type: 'refresh_token', refresh_token }),
@@ -229,6 +236,51 @@ test('at Google and Microsoft the access token is for their own profile address'
   assert.deepEqual([info('v3').aud, info('v3').azp], [CLIENT_ID, CLIENT_ID])
   for (const version of ['v1', 'v2'])
     assert.deepEqual([info(version).audience, info(version).issued_to], [CLIENT_ID, CLIENT_ID])
+})
+
+test('Microsoft answers in a form when the app asks for one, and nobody else does', () => {
+  const lab = signInLab()
+  const inForm = { response_mode: 'form_post', state: 'st-1', nonce: 'n-1' }
+  const forCode = selfPostedForm(lab.answer(lab.start('microsoft', undefined, inForm)))
+  assert.equal(forCode.action, CALLBACK)
+  const { code = '', ...rest } = forCode.fields
+  assert.deepEqual(rest, { state: 'st-1' })
+  const grant = { grant_type: 'authorization_code', code, redirect_uri: CALLBACK }
+  assert.equal(claimsOf(lab.redeem('microsoft', grant).id_token)['nonce'], 'n-1')
+
+  const alone = { ...inForm, response_type: 'id_token' }
+  const page = lab.start('microsoft', undefined, alone)
+  const { action, fields } = selfPostedForm(lab.answer(page))
+  assert.deepEqual([action, Object.keys(fields)], [CALLBACK, ['id_token', 'state']])
+  const { nonce, aud, tid } = claimsOf(fields['id_token'] ?? '')
+  assert.deepEqual([nonce, aud, tid], ['n-1', CLIENT_ID, TENANT])
+  assert.equal(lab.answer(page).status, 400, 'one page gives one')
+  const refused = selfPostedForm(lab.request('microsoft', { ...alone, nonce: '' }))
+  assert.equal(refused.fields['error'], 'invalid_request')
+  const discovery = `https://login.microsoftonline.com/${TENANT}/v2.0/.well-known/openid-configuration`
+  const offered = (href: string) => {
+    const { response_types_supported: types, response_modes_supported: modes } = JSON.parse(
+      lab.ask(href).body,
+    )
+    return [types, modes]
+  }
+  assert.deepEqual(offered(discovery), [
+    ['code', 'id_token'],
+    ['query', 'form_post'],
+  ])
+
+  for (const [provider, issuer] of [
+    ['google', 'https://accounts.google.com'],
+    ['oidc', ISSUER],
+  ] as const) {
+    assert.equal(lab.request(provider, inForm).status, 400, provider)
+    const back = lab.locationOf(
+      lab.request(provider, { response_type: 'id_token', nonce: 'n-1' }),
+      CALLBACK,
+    )
+    assert.equal(back.href, `${CALLBACK}?error=unsupported_response_type`)
+    assert.deepEqual(offered(`${issuer}/.well-known/openid-configuration`), [['code'], ['query']])
+  }
 })
 
 test('userinfo refuses an ID token at every provider', () => {

@@ -184,11 +184,11 @@ describe('private copies from `kovo up` to `kovo down`', { skip }, () => {
         return process.pid
       }
     const flags = { json: true, repo, service: 'web', port: '3000' }
-    const { data, message } = await answered(() =>
+    const { data, message, warnings } = await answered(() =>
       cmdLabBoot(context({ KOVO_PORT: port }), flags, { spawnJob }),
     )
     assert.deepEqual(
-      data.warnings.filter(({ code }: { code: string }) => code === 'lab_copies_not_ready'),
+      warnings.filter(({ code }: { code: string }) => code === 'lab_copies_not_ready'),
       [],
     )
     // The server said by its own rule that a scan may copy this lab.

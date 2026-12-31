@@ -10,7 +10,6 @@ import { buildHostsNote } from './lab-build-hosts.mjs'
 import { databaseNote } from './lab-database.mjs'
 import { forgetEndedSessions } from './lab-down.mjs'
 import { purgeLabClerk } from './lab-clerk.mjs'
-import { forgottenUsersNote } from './lab-clerk-events.mjs'
 import { keptText, lostByStop } from './lab-stop-loses.mjs'
 import {
   clearStoppedByUser, hasNoStartRecord, isStoppedByUser, isYesFor, labFilePlace, leadsNow, markStoppedByUser, mayLeadAway,
@@ -40,8 +39,8 @@ import { LAB_BOOT } from './setup-job-report.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import {
   bootFlags, bootSource, dropEndedRestore, dropOutdatedReady, dropQuestion, dropReadyOfDownLab, JOB_WAIT_MS, keepYes, keptStart,
-  labBootEntry, labBootTask, labData, labJobName, labOutcome, pollLabTask, progressText, readQuestion, runningJobData, throwQuestion,
-  yesFor,
+  labBootEntry, labBootTask, labData, labJobName, labOutcome, labWarnings, pollLabTask, progressText, readQuestion, runningJobData,
+  throwQuestion, yesFor,
 } from './setup-jobs.mjs'
 import { inTerminal, labJobEnd, untilJobEnds, watchLab } from './terminal-jobs.mjs'
 import { kovoCommand } from './user-command.mjs'
@@ -125,11 +124,13 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     let goesOn = ''
     // The command for the current folder has what was typed, and not the flags that Kovo kept for the lab of this app.
     const call = /** @type {const} */ ({ command: 'boot', flags: given, positionals: [], folderFlag: '--repo' })
-    const emit = (status, message, data = {}, fixes = [], warnings = []) =>
-      labCommandEmit(plainEmit, { ...lab, labFile }, call)(
-        status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes, [
-          ...warnings, ...settled.map(text => ({ code: 'lab_stopped', message: text })),
-        ])
+    const emit = (status, message, data = {}, fixes = [], warnings = []) => {
+      // The answer about a lab that stands has what its start could not check or had to stop, which can be the same.
+      const more = settled.filter(text => !warnings.some(({ message: said }) => said === text))
+      return labCommandEmit(plainEmit, { ...lab, labFile }, call)(
+        status, `${message}${status === 'ok' ? goesOn : ''}${missedFlags}`, data, fixes,
+        [...warnings, ...more.map(text => ({ code: 'lab_stopped', message: text }))])
+    }
     const refuse = (reason, fixes) => emit('lab_boot_failed', reason, labData(failed('start', 'kovo', [], reason, fixes)), fixes)
     /** The restore of this lab at work, else null. */
     const restoring = () => {
@@ -303,10 +304,11 @@ export async function cmdLabBoot(host, given, overrides = {}) {
     const still = standing === null
       ? ''
       : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
-    const notes = `${still}${openHereText(result)}${vendors}${forgottenUsersNote(result)}${routed}${databaseNote(result.database)}${buildHostsNote(result.buildHosts)}${commitOfferText(labCommitOffer(repo))}`
+    const learned = databaseNote(result.database) + buildHostsNote(result.buildHosts)
+    const notes = `${still}${openHereText(result)}${vendors}${routed}${learned}${commitOfferText(labCommitOffer(repo))}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
-    ])
+    ], labWarnings(result))
   }))
 }
 

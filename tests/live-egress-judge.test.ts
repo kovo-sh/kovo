@@ -1,7 +1,11 @@
 /** Which dials the live egress judge takes for the run's target, by the seal and by where the hop really lands. */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { LiveEgressJudges } from '../src/server/boundary/transport/live-egress-judge.ts'
+import { classifyHostLiteral } from '../src/server/boundary/egress/gateway-address.ts'
+import {
+  LiveEgressJudges,
+  brokerDialOf,
+} from '../src/server/boundary/transport/live-egress-judge.ts'
 import type { EgressDialTarget } from '../src/server/core/ports/egress-judge.ts'
 import { liveHopRefusalMessage } from '../src/server/protocol/live-hop-concern.ts'
 import { forkableAtS0 } from './helpers/forkable-at-s0.ts'
@@ -55,6 +59,38 @@ test('a loopback dial the seal does not name is judged; an unrelated public one 
       'admit',
     )
   assert.equal(await verdict('PATCH', { kind: 'fork', forkId: 'f1' }), 'admit')
+})
+
+test('two services of a lab on one port are two targets, in a copy and on the live lab', async () => {
+  const [web, api] = ['web', 'api'].map(name => `http://${name}.shop-0123abcd.localhost:3000`)
+  const forkDial = {
+    ...{ forkId: `kovo-copy-${'ab'.repeat(16)}`, s0Epoch: null, templateId: null },
+    ...{ canonicalOrigin: web!, loopbackOrigin: 'http://127.0.0.1:4001' },
+  }
+  const address = { address: '172.30.0.9', family: 4 } as const
+  const kindOf = (raw: string) => brokerDialOf({ url: new URL(raw), address, forkDial }).kind
+  assert.equal(kindOf(`${web}/users/bob`), 'fork')
+  assert.equal(kindOf(`${api}/users/bob`), 'pinned')
+  // A container of its own, so no rule for public hosts takes it either.
+  assert.equal(classifyHostLiteral(new URL(api!).hostname), 'private')
+  // Two names of this computer stay one.
+  const local = { ...forkDial, canonicalOrigin: 'http://localhost:3000' }
+  const other = new URL('http://app.localhost:3000/')
+  assert.equal(brokerDialOf({ url: other, address, forkDial: local }).kind, 'fork_escape')
+
+  const judges = new LiveEgressJudges({
+    sharedPrincipalAddressedBy: () => ({ kind: 'addressed', handle: 'bob' }),
+  })
+  judges.bindRun('run-1', {
+    ...{ authority: 'run_session', approvedOrigins: [web!] },
+    ...{ sharedPersonas: new Set(['bob']), forkability: forkableAtS0 },
+  })
+  const write = async (origin: string) => {
+    const [url, dial] = [new URL('/users/bob', origin), pinned(origin, address.address)]
+    const hop = { kind: 'http_request', plane: 'script_http', method: 'PATCH', url, dial } as const
+    return (await judges.judgeOf('run-1', 'r1').judge(hop, AbortSignal.timeout(5_000))).kind
+  }
+  assert.deepEqual([await write(web!), await write(api!)], ['refuse', 'admit'])
 })
 
 test('the broker judge refuses with the one live-hop concern every live-target guard reads, and its copy', async () => {

@@ -1,5 +1,10 @@
 /** Real live pages of one signed-in persona over a loopback app: Chromium, the WireTap and the broker are all genuine. */
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from 'node:http'
 import type { AddressInfo } from 'node:net'
 import type { TestContext } from 'node:test'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault-types.ts'
@@ -25,13 +30,22 @@ export interface AppHit {
   readonly method: string
   readonly path: string
   readonly cookie: string
+  readonly headers: IncomingHttpHeaders
   readonly body: string
+}
+
+/** How the persona signs in: its vault cookie unless a test names another credential. */
+export type ViewerCredential = Pick<ResolvedPersona, 'authKind' | 'headerName' | 'secret'> &
+  Pick<Partial<ResolvedPersona>, 'extraHeaders'>
+const COOKIE_CREDENTIAL: ViewerCredential = {
+  ...{ authKind: 'cookie', headerName: 'Cookie', secret: VAULT_COOKIE },
 }
 
 /** Serve `app` on loopback and open live pages on it; `null` (test skipped) on a node without Chromium. */
 export async function loopbackLivePages(
   t: TestContext,
   app: (hit: AppHit, res: ServerResponse) => void,
+  credential: ViewerCredential = COOKIE_CREDENTIAL,
 ) {
   try {
     const options = buildPlaywrightChromiumLaunchOptions({ env: process.env })
@@ -50,6 +64,7 @@ export async function loopbackLivePages(
       method: req.method ?? '',
       path: req.url ?? '',
       cookie: req.headers.cookie ?? '',
+      headers: req.headers,
       body: Buffer.concat(chunks).toString('utf8'),
     }
     if (hit.path !== '/favicon.ico') hits.push(hit)
@@ -59,8 +74,8 @@ export async function loopbackLivePages(
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   const viewer = {
     ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
-    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [], authKind: 'cookie' },
-    ...{ headerName: 'Cookie', secret: VAULT_COOKIE },
+    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
+    ...credential,
   } as unknown as ResolvedPersona
   const personas = new Map([['viewer', viewer]])
   const grant = makeLabGrant(origin, { tier: 3, personas }) as unknown as Grant

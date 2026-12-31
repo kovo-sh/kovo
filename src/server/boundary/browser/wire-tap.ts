@@ -608,6 +608,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       followRedirects,
       egress: {
         plane: 'page_http',
+        load: resourceType === 'document' ? 'document' : 'subresource',
         // The admission's round, never the jar's: a page on its own fork of the round's jar is still a hop of that round.
         roundId: brokerRoundIdOf(admitted.round),
         admitRepeatedWrite: async repeated => {
