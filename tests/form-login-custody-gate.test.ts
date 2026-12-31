@@ -55,6 +55,7 @@ async function request(url: string, ask: Ask = {}): Promise<SignInRequest> {
     destination: at.origin === APP ? 'exact' : at.origin === IDP ? 'idp' : 'other',
     ...{
       headers: asRawCallerHeaders(headers),
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders(ask.declared ?? {}), lab: [] },
     },
   })

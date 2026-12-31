@@ -426,6 +426,7 @@ test('a read passes in every phase of a sign-in, only from a script of the app, 
         },
         headers: asRawCallerHeaders(headers),
         body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+        sentBy: 'app_page',
         declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
       }),
     )

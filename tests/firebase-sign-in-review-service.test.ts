@@ -358,13 +358,14 @@ function judged() {
       ...{ id: `hop-${++hops}`, method, url: at, destination, target: 'subresource' },
       headers: asRawCallerHeaders(headers),
       body: body === undefined ? { kind: 'none' } : { kind: 'bytes', bytes: Buffer.from(body) },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
     const ruling = await gate.onBeforeRequest(request)
     const answer = (status: number, values: string[] = []) =>
       gate.onBeforeResponse(request, {
         ...{ kind: 'answered', status, redirect: null },
-        delivery: { kind: 'read', setsCookie: false, values },
+        delivery: { kind: 'tokens', idTokens: values.slice(0, 1), refreshTokens: values.slice(1) },
       })
     const lose = () => gate.onBeforeResponse(request, { kind: 'lost' })
     return { left: ruling.kind === 'continue', answer, lose }

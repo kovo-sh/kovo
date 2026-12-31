@@ -358,6 +358,7 @@ function gateOf() {
       ...{ id: `hop-${++hops}`, method: 'POST', url, headers: asRawCallerHeaders({ ...headers }) },
       destination: url.origin === APP ? 'exact' : 'account_service',
       ...{ target: 'subresource', body: { kind: 'bytes', bytes: Buffer.from(body) } },
+      sentBy: 'app_page',
       declaredHeaders: { operator: asRawCallerHeaders({}), lab: [] },
     })
   }
@@ -368,7 +369,7 @@ function gateOf() {
   ) =>
     gate.onBeforeResponse(request, {
       ...{ kind: 'answered', status, redirect: null },
-      delivery: { kind: 'read', setsCookie: false, values },
+      delivery: { kind: 'tokens', idTokens: values.slice(0, 1), refreshTokens: values.slice(1) },
     })
   /** Ask, and answer at once. */
   const send = async (asked: Asked, status = 200, values: readonly string[] = []) => {
@@ -410,11 +411,16 @@ describe('the hand-off after a renewal', () => {
     })
     await gate.withSubmit({ kind: 'mfa', typed: '424242' }, 5, async () => {
       assert.equal(await send(renews(RENEWAL), 200, [freshOf(102).id]), 'continue')
-      for (const token of [ID_TOKEN, RENEWAL, freshOf(1).id, freshOf(102).id]) {
+      for (const token of [ID_TOKEN, freshOf(1).id, freshOf(102).id]) {
         assert.equal(await send(handOver(token)), 'continue')
         assert.equal(await send({ ...handOver(token), url: `${APP}/api/other` }), 'refuse')
       }
       assert.equal(await send(handOver(freshOf(103).id)), 'refuse', 'nobody gave that one')
+      assert.equal(
+        await send(handOver(RENEWAL)),
+        'refuse',
+        'a renewal token alone hands nothing over',
+      )
     })
     assert.equal(gate.serviceTokens().length, 2 + 200 + 2)
   })

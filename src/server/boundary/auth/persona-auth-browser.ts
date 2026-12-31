@@ -62,6 +62,7 @@ import {
   readSignInRequest,
   redirectTargetOf,
   type DeclaredSignInHeaders,
+  type SignInDelivery,
   type SignInDestination,
   type SignInRequest,
 } from './sign-in-write-surface.ts'
@@ -274,6 +275,7 @@ export async function installFormLoginRouteGuard(
           : signInPage !== null && navigatedPage(request)?.page === signInPage
             ? 'page_navigation'
             : 'foreign_navigation',
+      sentBy: ofApp ? 'app_page' : 'unknown',
       headers,
       body: body === null ? { kind: 'none' } : { kind: 'bytes', bytes: body },
       declaredHeaders: guard.declaredHeaders,
@@ -359,14 +361,17 @@ export async function installFormLoginRouteGuard(
             const lines = toLosslessHeaderList(answer.headers)
             const to = redirectTargetOf(status, lines, parsed)
             const text = navigates ? '' : new TextDecoder().decode(answer.body)
-            const values =
+            const delivery: SignInDelivery =
               destination === 'account_service'
-                ? Object.values(firebaseTokensOf(text)).flat()
-                : deliveredValues({ url: parsed, status, headers: lines, body: text })
+                ? { kind: 'tokens', ...firebaseTokensOf(text) }
+                : {
+                    ...{ kind: 'read', setsCookie: false },
+                    values: deliveredValues({ url: parsed, status, headers: lines, body: text }),
+                  }
             const ruling = writes.onBeforeResponse(asked, {
               ...{ kind: 'answered', status },
               redirect: to === null ? null : { url: to, destination: destinationOf(to) },
-              delivery: { kind: 'read', setsCookie: false, values },
+              delivery,
             })
             if (ruling.kind === 'continue') return await fulfill(answer)
             const { href, origin } = parsed
