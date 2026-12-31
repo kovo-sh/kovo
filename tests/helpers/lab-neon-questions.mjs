@@ -5,13 +5,14 @@
  *   node lab-neon-questions.mjs <settings.json without `smtp`> ask|start
  * The last line it prints is a JSON document. `start` only starts the server and waits until it is healthy.
  */
-import { spawn } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startMailServer } from './lab-firebase-rig.mjs'
+import { startForTest } from './spawn-async.ts'
 
 /** Where the image has the libraries. */
 const fromClient = createRequire('/opt/client/package.json')
@@ -37,26 +38,26 @@ globalThis.fetch = async (...args) => {
   return answer
 }
 
-/** Start the server; `log` grows with what it prints. @param {{ host: string, port: number }} smtp */
+/** What to do at the end, whatever happens before. @type {(() => unknown)[]} */
+const cleanUps = []
+const run = { after: (/** @type {() => unknown} */ cleanUp) => void cleanUps.push(cleanUp) }
+
+/** Start the server and wait until it says that it is ready. @param {{ host: string, port: number }} smtp */
 async function startServer(smtp) {
-  const log = []
   const file = join(mkdtempSync(join(tmpdir(), 'lab-neon-')), 'settings.json')
   writeFileSync(file, JSON.stringify({ ...settings, smtp }))
-  const child = spawn(process.execPath, [SERVER, file], { stdio: ['ignore', 'pipe', 'pipe'] })
-  const ended = new Promise(resolve => child.once('exit', resolve))
-  await new Promise((resolve, reject) => {
-    let rest = ''
-    const read = chunk => {
-      const lines = (rest + chunk).split('\n')
-      rest = lines.pop()
-      log.push(...lines)
-      if (lines.some(line => line.startsWith('lab-neon ready'))) resolve()
-    }
-    child.stdout.setEncoding('utf8').on('data', read)
-    child.stderr.setEncoding('utf8').on('data', read)
-    void ended.then(code => reject(new Error(`the server ended with ${code}:\n${log.join('\n')}`)))
+  const server = startForTest(run, process.execPath, [SERVER, file], {
+    cwd: tmpdir(),
+    env: process.env,
   })
-  return { log, stop: () => (child.kill('SIGTERM'), ended) }
+  await new Promise((resolve, reject) => {
+    const look = () => server.output().includes('lab-neon ready') && resolve(undefined)
+    server.child.stdout?.on('data', look)
+    server.child.once('exit', code =>
+      reject(new Error(`the server ended with ${code}:\n${server.output()}`)),
+    )
+  })
+  return server
 }
 
 const codeOf = text => {
@@ -85,10 +86,13 @@ const partsOf = token =>
     .slice(0, 2)
     .map(part => JSON.parse(Buffer.from(part, 'base64url')))
 /** One character of `text` changed. */
-const altered = (text, at) => text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1)
+const altered = (text, at) =>
+  text.slice(0, at) + (text[at] === 'A' ? 'B' : 'A') + text.slice(at + 1)
 
 async function ask(library, nextMail) {
-  const { createAuthServer, handleAuthProxyRequest, parseSetCookies } = await import(fromClient.resolve(`${library}/server`))
+  const { createAuthServer, handleAuthProxyRequest, parseSetCookies } = await import(
+    fromClient.resolve(`${library}/server`)
+  )
   const jose = await import(fromClient.resolve('jose'))
   const tag = library.slice(1).replace('/', '-')
   const cookieSecret = 'c'.repeat(32)
@@ -98,21 +102,29 @@ async function ask(library, nextMail) {
     const headers = { cookie, origin, 'content-type': 'application/json' }
     const post = body && { method: 'POST', body: JSON.stringify(body) }
     const request = new Request(`${APP}/api/auth/${path}`, { headers, ...post })
-    return handleAuthProxyRequest({ request, path: path.split('?')[0], baseUrl: BASE, cookieSecret })
+    return handleAuthProxyRequest({
+      request,
+      path: path.split('?')[0],
+      baseUrl: BASE,
+      cookieSecret,
+    })
   }
 
   /** Somebody at a browser of their own. */
   function visitor(origin = APP) {
     /** @type {Map<string, string>} */
     const jar = new Map()
-    const cookies = () => [...jar].map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('; ')
+    const cookies = () =>
+      [...jar].map(([name, value]) => `${name}=${encodeURIComponent(value)}`).join('; ')
     return {
       jar,
       cookies,
       /** A call through the app. @param {string} path @param {object} [body] */
       async call(path, body) {
         const answer = await appRoute(path, { cookie: cookies(), origin, body })
-        for (const { name, value, maxAge } of answer.headers.getSetCookie().flatMap(parseSetCookies)) {
+        for (const { name, value, maxAge } of answer.headers
+          .getSetCookie()
+          .flatMap(parseSetCookies)) {
           if (maxAge === 0) jar.delete(name)
           else jar.set(name, value)
           if (value !== '') secrets.add(value)
@@ -133,7 +145,11 @@ async function ask(library, nextMail) {
   }
   let people = 0
   async function newPerson() {
-    const person = { email: `${tag}-${++people}@app-a.test`, password: `password-${tag}-${people}`, name: 'New' }
+    const person = {
+      email: `${tag}-${++people}@app-a.test`,
+      password: `password-${tag}-${people}`,
+      name: 'New',
+    }
     secrets.add(person.password)
     const one = visitor()
     must(await one.call('sign-up/email', person))
@@ -145,14 +161,19 @@ async function ask(library, nextMail) {
     return token
   }
   const claimsOf = async one => partsOf(await tokenOf(one))[1]
-  const idOf = async (one, slug) => must(await one.call('organization/list')).find(o => o.slug === slug).id
+  const idOf = async (one, slug) =>
+    must(await one.call('organization/list')).find(o => o.slug === slug).id
   const [north, south] = settings.organizations
 
   const answers = {}
 
-  const signIn = await direct('/sign-in/email', { headers: { origin: APP }, body: { email: ADA.email, password: ADA.password } })
+  const signIn = await direct('/sign-in/email', {
+    headers: { origin: APP },
+    body: { email: ADA.email, password: ADA.password },
+  })
   const setCookies = signIn.headers.getSetCookie()
-  for (const cookie of setCookies) secrets.add(decodeURIComponent(cookie.split(';')[0].split('=')[1]))
+  for (const cookie of setCookies)
+    secrets.add(decodeURIComponent(cookie.split(';')[0].split('=')[1]))
   // As a server action of the app signs in, with the library's other half.
   const actionCookies = new Map()
   const context = {
@@ -171,16 +192,29 @@ async function ask(library, nextMail) {
     status: signIn.status,
     cookies: setCookies.map(cookie => {
       const [pair, ...attributes] = cookie.split('; ')
-      return [pair.split('=')[0], ...attributes.filter(a => /^(HttpOnly|Secure|SameSite)/i.test(a)).sort()]
+      return [
+        pair.split('=')[0],
+        ...attributes.filter(a => /^(HttpOnly|Secure|SameSite)/i.test(a)).sort(),
+      ]
     }),
   }
 
   answers[2] = {
-    wrongPassword: said(await visitor().call('sign-in/email', { email: ADA.email, password: 'not-the-password' })),
-    unknownAddress: said(await visitor().call('sign-in/email', { email: 'nobody@app-a.test', password: ADA.password })),
+    wrongPassword: said(
+      await visitor().call('sign-in/email', { email: ADA.email, password: 'not-the-password' }),
+    ),
+    unknownAddress: said(
+      await visitor().call('sign-in/email', { email: 'nobody@app-a.test', password: ADA.password }),
+    ),
   }
 
-  answers[3] = said(await visitor().call('sign-up/email', { email: ADA.email, password: 'another-password', name: 'Ada' }))
+  answers[3] = said(
+    await visitor().call('sign-up/email', {
+      email: ADA.email,
+      password: 'another-password',
+      name: 'Ada',
+    }),
+  )
 
   const cookie = (await signedIn(ADA)).cookies()
   const body = { email: ADA.email, password: ADA.password, name: 'Ada' }
@@ -201,29 +235,54 @@ async function ask(library, nextMail) {
     signInWithCode: await each('/sign-in/email-otp'),
     signOut: await each('/sign-out'),
     signUp: await each('/sign-up/email'),
-    nullOrigin: short(await direct('/sign-in/email', { headers: { origin: 'null', 'sec-fetch-site': 'same-origin' }, body })),
-    stillSignedIn: (await direct('/get-session', { method: 'GET', headers: { cookie } })).text !== 'null',
+    nullOrigin: short(
+      await direct('/sign-in/email', {
+        headers: { origin: 'null', 'sec-fetch-site': 'same-origin' },
+        body,
+      }),
+    ),
+    stillSignedIn:
+      (await direct('/get-session', { method: 'GET', headers: { cookie } })).text !== 'null',
   }
 
-  const from = async origin => said(await visitor(origin).call('sign-in/email', { email: ADA.email, password: ADA.password }))
+  const from = async origin =>
+    said(await visitor(origin).call('sign-in/email', { email: ADA.email, password: ADA.password }))
   answers[5] = {
     foreign: await from('https://elsewhere.test'),
     looksLikeOurs: await from(`${APP}.elsewhere.test`),
-    foreignSignOut: short(await direct('/sign-out', { headers: { origin: 'https://elsewhere.test' } })),
-    foreignCode: short(await direct('/sign-in/email-otp', { headers: { origin: 'https://elsewhere.test' }, body })),
+    foreignSignOut: short(
+      await direct('/sign-out', { headers: { origin: 'https://elsewhere.test' } }),
+    ),
+    foreignCode: short(
+      await direct('/sign-in/email-otp', { headers: { origin: 'https://elsewhere.test' }, body }),
+    ),
     localhost: await from('http://localhost:4321'),
     listed: await from('https://one.preview.app-a.test'),
   }
 
   answers[6] = {}
-  for (const url of ['https://elsewhere.test/', '//elsewhere.test/', 'http://localhost:4321@elsewhere.test/', '/dashboard']) {
-    const got = await direct('/sign-in/email', { headers: { origin: APP }, body: { ...body, callbackURL: url } })
+  for (const url of [
+    'https://elsewhere.test/',
+    '//elsewhere.test/',
+    'http://localhost:4321@elsewhere.test/',
+    '/dashboard',
+  ]) {
+    const got = await direct('/sign-in/email', {
+      headers: { origin: APP },
+      body: { ...body, callbackURL: url },
+    })
     const location = got.headers.get('location')
-    answers[6][url] = got.status === 200 ? `200 ${location}` : `${short(got)}${location === null ? '' : ` ${location}`}`
+    answers[6][url] =
+      got.status === 200
+        ? `200 ${location}`
+        : `${short(got)}${location === null ? '' : ` ${location}`}`
   }
 
   const session = async value => {
-    const got = await direct('/get-session', { method: 'GET', headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(value)}` } })
+    const got = await direct('/get-session', {
+      method: 'GET',
+      headers: { cookie: `${SESSION_COOKIE}=${encodeURIComponent(value)}` },
+    })
     return `${got.status} ${got.text === 'null' ? 'null' : 'a session'}`
   }
   const ada = await signedIn(ADA)
@@ -240,7 +299,8 @@ async function ask(library, nextMail) {
   const [, cachedClaims] = partsOf(ada.jar.get(CACHED_COOKIE))
   must(await ada.call('sign-out', {}))
   answers[8] = await session(kept)
-  const appSays = async cookie => (await (await appRoute('get-session', { cookie })).json())?.user?.email ?? null
+  const appSays = async cookie =>
+    (await (await appRoute('get-session', { cookie })).json())?.user?.email ?? null
   answers[9] = {
     withCopy: (await appSays(cached)) === ADA.email,
     withoutCopy: await appSays(`${SESSION_COOKIE}=${encodeURIComponent(kept)}`),
@@ -267,10 +327,17 @@ async function ask(library, nextMail) {
   const { keys } = await (await fetch(keysAt)).json()
   const keySet = jose.createRemoteJWKSet(keysAt)
   const verified = (jwt, more) =>
-    jose.jwtVerify(jwt, keySet, { algorithms: ['EdDSA'], issuer: settings.origin, audience: settings.origin, ...more }).then(
-      () => 'ok',
-      error => error.code,
-    )
+    jose
+      .jwtVerify(jwt, keySet, {
+        algorithms: ['EdDSA'],
+        issuer: settings.origin,
+        audience: settings.origin,
+        ...more,
+      })
+      .then(
+        () => 'ok',
+        error => error.code,
+      )
   const foreignKey = generateKeyPairSync('ed25519').privateKey
   const foreign = await new jose.SignJWT(claims).setProtectedHeader(header).sign(foreignKey)
   const [first, second, signature] = token.split('.')
@@ -294,9 +361,12 @@ async function ask(library, nextMail) {
 
   const boss = await signedIn(ADA)
   must(await boss.call('organization/set-active', { organizationId: northId }))
-  const { members } = must(await boss.call(`organization/get-full-organization?organizationId=${northId}`))
+  const { members } = must(
+    await boss.call(`organization/get-full-organization?organizationId=${northId}`),
+  )
   const memberId = members.find(member => member.user.email === BEN.email).id
-  const setRole = role => boss.call('organization/update-member-role', { memberId, role, organizationId: northId })
+  const setRole = role =>
+    boss.call('organization/update-member-role', { memberId, role, organizationId: northId })
   const oldToken = await tokenOf(ben)
   must(await setRole('admin'))
   answers[13] = {
@@ -313,17 +383,26 @@ async function ask(library, nextMail) {
 
   // One joined and nine created are ten.
   const invited = must(
-    await boss.call('organization/invite-member', { email: person.email, role: 'member', organizationId: northId }),
+    await boss.call('organization/invite-member', {
+      email: person.email,
+      role: 'member',
+      organizationId: northId,
+    }),
   )
-  const strangersInvitation = said(await ben.call('organization/accept-invitation', { invitationId: invited.id }))
+  const strangersInvitation = said(
+    await ben.call('organization/accept-invitation', { invitationId: invited.id }),
+  )
   must(await person.call('organization/accept-invitation', { invitationId: invited.id }))
-  for (let n = 2; n <= 9; n++) must(await person.call('organization/create', { name: `No. ${n}`, slug: slugOf(n) }))
+  for (let n = 2; n <= 9; n++)
+    must(await person.call('organization/create', { name: `No. ${n}`, slug: slugOf(n) }))
   answers[15] = {
     has: must(await person.call('organization/list')).length,
     oneMore: said(await person.call('organization/create', { name: 'Too many', slug: slugOf(11) })),
   }
 
-  answers[16] = said(await ben.call('organization/update', { data: { name: 'Mine' }, organizationId: northId }))
+  answers[16] = said(
+    await ben.call('organization/update', { data: { name: 'Mine' }, organizationId: northId }),
+  )
 
   const cleo = await signedIn(CLEO)
   const southId = await idOf(cleo, south.slug)
@@ -341,10 +420,20 @@ async function ask(library, nextMail) {
     administrator: said(await boss.call('admin/list-users')),
   }
 
-  const wanted = { email: `${tag}-wants@app-a.test`, password: `password-${tag}-wants`, name: 'Wants' }
+  const wanted = {
+    email: `${tag}-wants@app-a.test`,
+    password: `password-${tag}-wants`,
+    name: 'Wants',
+  }
   secrets.add(wanted.password)
   const eager = visitor()
-  const signUp = await eager.call('sign-up/email', { ...wanted, role: 'admin', plan: 'gold', emailVerified: true, id: BEN.id })
+  const signUp = await eager.call('sign-up/email', {
+    ...wanted,
+    role: 'admin',
+    plan: 'gold',
+    emailVerified: true,
+    id: BEN.id,
+  })
   const { user: got } = must(await eager.call('get-session?disableCookieCache=true'))
   answers[20] = {
     answer: said(signUp),
@@ -364,12 +453,14 @@ async function ask(library, nextMail) {
     return { to, otp }
   }
   const { to, otp } = await codeFor(CLEO.email)
-  const useCode = async code => said(await visitor().call('sign-in/email-otp', { email: CLEO.email, otp: code }))
+  const useCode = async code =>
+    said(await visitor().call('sign-in/email-otp', { email: CLEO.email, otp: code }))
   const once = await useCode(otp)
   const twice = await useCode(otp)
   const { otp: later } = await codeFor(CLEO.email)
   const misses = []
-  for (let n = 0; n < 3; n++) misses.push(await useCode(altered(later, 0).replace(/^\D/, later[0] === '1' ? '2' : '1')))
+  for (let n = 0; n < 3; n++)
+    misses.push(await useCode(altered(later, 0).replace(/^\D/, later[0] === '1' ? '2' : '1')))
   answers[27] = { mailedTo: to, once, twice, misses, rightAfterThem: await useCode(later) }
 
   return answers
@@ -379,33 +470,52 @@ async function ask(library, nextMail) {
 async function askNotServed() {
   const link = 'reset-password/a-token-in-a-path'
   secrets.add('a-token-in-a-path')
-  const paths = ['ok', 'error', 'sign-in/social', 'callback/google?code=a-code-in-a-query', link, 'delete-user', 'magic-link/verify']
+  const paths = [
+    'ok',
+    'error',
+    'sign-in/social',
+    'callback/google?code=a-code-in-a-query',
+    link,
+    'delete-user',
+    'magic-link/verify',
+  ]
   secrets.add('a-code-in-a-query')
   const statuses = {}
   for (const path of [...paths, 'token/anonymous', 'sign-in/social/', '../../elsewhere'])
     for (const method of ['GET', 'POST']) {
       const headers = { origin: APP }
-      const { status } = await direct(`/${path}`, { method, headers, body: method === 'POST' ? {} : undefined })
+      const { status } = await direct(`/${path}`, {
+        method,
+        headers,
+        body: method === 'POST' ? {} : undefined,
+      })
       statuses[status] = [...(statuses[status] ?? []), `${method} ${path}`]
     }
   return statuses
 }
 
 const result = {}
-const mail = await startMailServer({ after() {} })
-const server = await startServer(mail.settings)
-result.health = await (await fetch(`${settings.origin}/health`)).json()
-if (process.argv[3] === 'ask') {
-  result.answers = {}
-  for (const library of LIBRARIES) result.answers[library] = await ask(library, mail.next)
-  result.notServed = await askNotServed()
+try {
+  const mail = await startMailServer(run)
+  const server = await startServer(mail.settings)
+  result.health = await (await fetch(`${settings.origin}/health`)).json()
+  if (process.argv[3] === 'ask') {
+    result.answers = {}
+    for (const library of LIBRARIES) result.answers[library] = await ask(library, mail.next)
+    result.notServed = await askNotServed()
+  }
+  const closed = once(server.child, 'close')
+  server.child.kill('SIGTERM')
+  await closed
+  const logText = server.output()
+  result.log = logText.trimEnd().split('\n')
+  result.requestIds = requestIds
+  // Which secret it is must not be printed either.
+  result.leaked = [...secrets].filter(
+    secret => logText.includes(secret) || logText.includes(encodeURIComponent(secret)),
+  ).length
+  result.secrets = secrets.size
+} finally {
+  for (const cleanUp of cleanUps) await cleanUp()
 }
-await server.stop()
-const logText = server.log.join('\n')
-result.log = server.log
-result.requestIds = requestIds
-// Which secret it is must not be printed either.
-result.leaked = [...secrets].filter(secret => logText.includes(secret) || logText.includes(encodeURIComponent(secret))).length
-result.secrets = secrets.size
 console.log(JSON.stringify(result))
-process.exit(0)
