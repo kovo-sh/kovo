@@ -246,27 +246,63 @@ export function sameIpAddress(a: string, b: string): boolean {
   }
 }
 
-/** True when `host:port` (or any of its pinned addresses on `port`) is a Docker control endpoint. */
+type DockerControlVerdict =
+  | { readonly kind: 'clear' }
+  | { readonly kind: 'hit'; readonly endpoint: DockerControlEndpoint }
+  /** The endpoint's own name could not be looked up, so no address can be told apart from it. */
+  | {
+      readonly kind: 'undecided'
+      readonly endpoint: DockerControlEndpoint
+      readonly cause: string
+    }
+
+/**
+ * Addresses of a Docker control host; rejects when the lookup failed. An empty answer from the policy's resolver may hide a
+ * failure (`defaultResolveHost` answers `[]` for one), so the system is asked too: only its "no such name" means no address.
+ */
+async function dockerControlAddresses(host: string, policy: EgressPolicy): Promise<string[]> {
+  if (isIpLiteralHost(host)) return [host]
+  const answered = policy.resolveHost ? await policy.resolveHost(host) : []
+  if (answered.length > 0) return answered
+  try {
+    return (await dnsLookup(host, { all: true, order: 'verbatim' })).map(entry => entry.address)
+  } catch (err) {
+    if (err instanceof Error && 'code' in err && err.code === 'ENOTFOUND') return []
+    throw err
+  }
+}
+
+/** Whether `host:port` (or any of its pinned addresses on `port`) is a Docker control endpoint. */
 async function hitsDockerControlEndpoint(
   hostname: string,
   port: number,
   pinned: readonly PinnedAddress[] | null,
   policy: EgressPolicy,
-): Promise<DockerControlEndpoint | null> {
+): Promise<DockerControlVerdict> {
   for (const endpoint of dockerControlEndpoints()) {
     if (endpoint.port !== port) continue
-    if (endpoint.host === hostname) return endpoint
+    if (endpoint.host === hostname) return { kind: 'hit', endpoint }
     if (!pinned) continue
-    const endpointAddrs = isIpLiteralHost(endpoint.host)
-      ? [endpoint.host]
-      : await (policy.resolveHost ?? defaultResolveHost)(endpoint.host).catch(() => [])
+    let endpointAddrs: string[]
+    try {
+      endpointAddrs = await dockerControlAddresses(endpoint.host, policy)
+    } catch (err) {
+      return {
+        kind: 'undecided',
+        endpoint,
+        cause: err instanceof Error ? err.message : String(err),
+      }
+    }
     const loopbackEndpoint = isLoopbackLiteral(endpoint.host)
     for (const entry of pinned) {
-      if (endpointAddrs.some(addr => sameIpAddress(addr, entry.address))) return endpoint
-      if (loopbackEndpoint && classifyDetailedAddress(entry.address) === 'loopback') return endpoint
+      if (
+        endpointAddrs.some(addr => sameIpAddress(addr, entry.address)) ||
+        (loopbackEndpoint && classifyDetailedAddress(entry.address) === 'loopback')
+      )
+        return { kind: 'hit', endpoint }
     }
   }
-  return null
+  return { kind: 'clear' }
 }
 
 // ---------------------------------------------------------------------------
@@ -403,15 +439,21 @@ export async function resolveAndValidateHost(
 
   // Docker daemon / socket-proxy endpoints are denied unconditionally (even `allowLocalLab`).
   const port = effectivePort(url)
-  const denyDockerEndpoint = (endpoint: DockerControlEndpoint): never =>
+  const refuseDockerEndpoint = async (pinned: readonly PinnedAddress[] | null): Promise<void> => {
+    const verdict = await hitsDockerControlEndpoint(hostname, port, pinned, policy)
+    if (verdict.kind === 'clear') return
+    const endpoint = `${verdict.endpoint.host}:${verdict.endpoint.port}`
     denyWithAudit(
       policy,
       url,
       'host_denied',
-      `Egress destination "${hostname}:${port}" is a Docker control endpoint (${endpoint.host}:${endpoint.port}); never permitted.`,
+      verdict.kind === 'hit'
+        ? `Egress destination "${hostname}:${port}" is a Docker control endpoint (${endpoint}); never permitted.`
+        : `Egress destination "${hostname}:${port}" could not be told apart from the Docker control endpoint ` +
+            `(${endpoint}), whose name lookup failed (${verdict.cause}); refusing the connection.`,
     )
-  const namedDockerHit = await hitsDockerControlEndpoint(hostname, port, null, policy)
-  if (namedDockerHit) denyDockerEndpoint(namedDockerHit)
+  }
+  await refuseDockerEndpoint(null)
 
   const origin = requireCanonicalOrigin(url.origin)
   const allowLocalLab = Boolean(policy.allowLocalLab)
@@ -484,8 +526,7 @@ export async function resolveAndValidateHost(
     )
   }
 
-  const resolvedDockerHit = await hitsDockerControlEndpoint(hostname, port, pinned, policy)
-  if (resolvedDockerHit) denyDockerEndpoint(resolvedDockerHit)
+  await refuseDockerEndpoint(pinned)
 
   for (const entry of pinned) {
     const kind = classifyDetailedAddress(entry.address)
