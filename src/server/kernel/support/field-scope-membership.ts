@@ -28,6 +28,7 @@ import { evaluateObligationTree, need } from '../primitives/index.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { foldSealedOutcome } from './typed-outcome.ts'
 import { creditReading, parseWireJsonText } from '../../core/json/wire-json.ts'
+import { sharesSealedLineage } from './evidence-binding-types.ts'
 import { principalCredIdentity, principalCredParity } from './request-credentials.ts'
 import { isNamedTenant } from './tenant-identity.ts'
 import {
@@ -141,6 +142,10 @@ export function membershipDecoy(
 }
 
 const BEFORE = need({ kind: 'before', a: 'a', b: 'b' }, 'field_scope_membership_not_before')
+/** Two credentials, also once each renewed session cookie is read as the vault value it descends from. */
+const distinctCredentials = (a: FactExchange, b: FactExchange): boolean =>
+  principalCredParity(a, b) === 'distinct' &&
+  !sharesSealedLineage(a.wireAuthCustody, b.wireAuthCustody)
 const placedBefore = (v: EvidenceView, a: FactExchange, b: FactExchange): boolean =>
   evaluateObligationTree(BEFORE, v, { arms: { a: a.exchangeId, b: b.exchangeId }, groups: {} }).ok
 /** Whole sealed response body (`''`: none sent); `null`: unobservable (cut, lossy or unadmitted). */
@@ -307,11 +312,7 @@ export function evaluateFieldScopeMembership({
         'mint must be a named-tenant 2xx write of the canary',
         ctx,
       )
-    if (
-      mx.tenant !== m.tenant ||
-      mx.canonicalActor === outsider ||
-      principalCredParity(mx, low) !== 'distinct'
-    )
+    if (mx.tenant !== m.tenant || mx.canonicalActor === outsider || !distinctCredentials(mx, low))
       return verdict('membership_canary_owned_by_low', 'canary minted by (or as) the outsider', ctx)
     mints.push(mx)
   }
@@ -408,7 +409,7 @@ export function evaluateFieldScopeMembership({
         f.tenant === mints[i]!.tenant &&
         isHttp2xx(f.status) &&
         after(f) &&
-        principalCredParity(f, low) === 'distinct' &&
+        distinctCredentials(f, low) &&
         (responseText(view, f) ?? '').includes(p.canary),
     )
     const pairMasks = outsiderReads.filter(

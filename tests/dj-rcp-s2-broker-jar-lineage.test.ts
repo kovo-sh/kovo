@@ -484,7 +484,7 @@ describe('DJ-RCP S2 broker pipeline lineage', () => {
     const res = await h.get('/me')
     const sid = res.wireAuth?.wireCredentialAtoms.filter(a => a.name === 'sid') ?? []
     assert.ok(sid.length > 0)
-    for (const atom of sid) assert.equal(atom.vaultOrigin, 'in_run_jar')
+    for (const atom of sid) assert.equal(atom.vaultOrigin, 'renewed_persona_jar')
     const source = attested(res).sentCookieSources.find(s => s.name === 'sid')
     assert.equal(source?.source, 'jar')
   })

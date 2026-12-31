@@ -5,7 +5,7 @@ import { accountOfSession, frameForGateway } from './boundary/custody/lab-gatewa
 import { frameForSessionOrigin } from './boundary/custody/vault.ts'
 import type { MintedPersonaSession } from './boundary/custody/vault.ts'
 import { getPrincipalCustodyStore } from './boundary/custody/principal.ts'
-import { cookieHeaderPairs, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
+import { cookieHeaderPairs, vaultCookieScopeOf, type VaultCookieScope } from './boundary/transport/broker-hop-cookies.ts'
 import type { NamedSecret } from './redact.ts'
 import { assertNever } from '../shared/run-status.ts'
 import { onSiblingClones, type ForkLoginLatches, type SessionIntent } from './boundary/auth/fork-session-contracts.ts'
@@ -198,7 +198,7 @@ export function mintedSessionToIsolatedResult(
   for (const c of frame.cookies) {
     if (c.name && c.value && !cookies.has(c.name)) cookies.set(c.name, c.value)
   }
-  const cookieScopes = frame.cookies.map(({ name, value, path }) => ({ name, value, path }))
+  const cookieScopes = frame.cookies.map(vaultCookieScopeOf)
   const loginResponseValues = session.scrubTokens ?? []
   return {
     headers: { ...frame.headers },
