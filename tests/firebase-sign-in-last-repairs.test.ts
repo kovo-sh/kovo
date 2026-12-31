@@ -8,6 +8,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { LabVendorRoutes } from '../src/domain.ts'
 import { searchSecrets } from '../src/server/boundary/egress/secret-search.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import { ADA } from './helpers/firebase-sign-in-lab.ts'
 import {
   LOOKUP_URL,
@@ -168,7 +169,7 @@ test('a sign-in browser reads the account with the token the service gave, and w
   const given = token(CLAIMS)
   const lab = await startReviewLab(t, () => ({ body: json({ idToken: given }) }))
   const typed = () => ({ password: ADA.password, account: ADA.email })
-  const send = vendorBrowser(lab, { kind: 'sign_in', typed })
+  const send = vendorBrowser(lab, { kind: 'sign_in', turns: OUTSIDE_SCAN, typed })
   const signsIn = { email: ADA.email, password: ADA.password }
   assert.equal(await send({ url: SIGN_IN_URL, body: json(signsIn) }), 'answered 200')
   assert.equal(await send(read(given)), 'answered 200')

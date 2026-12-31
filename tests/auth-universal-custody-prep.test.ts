@@ -12,6 +12,7 @@ import type {
   AuthBrowserDriver,
   AuthBrowserPage,
 } from '../src/server/boundary/auth/auth-browser-driver.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { egressVerdict, refreshPolicy } from './helpers/auth-origin-policy-helpers.ts'
 import { once } from 'node:events'
@@ -947,6 +948,7 @@ test('browser login on a single-page identifier+password form sends exactly one 
         gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

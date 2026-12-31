@@ -351,6 +351,11 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         const signedIn = req.hostCrossSite ? login : held
         s.loginRide = loginRideOf(req, login, held, persona, jarred.leavesOut)
         s.includePersona = hopSpeaksForPersona(signedIn, s.personaHeaders, jarred.carried)
+        const personaCookieRaw = headerCI(login ?? {}, 'cookie')
+        s.replaceableLogin =
+          s.includePersona || req.hostCrossSite
+            ? { personaCookieRaw, persona, login: s.effectivePersona }
+            : null
         const partial = req.hostTokenAlone ?? req.hostCrossSite
         if (partial !== undefined && !s.includePersona) s.personaHandle = undefined
       },
@@ -363,6 +368,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerWireBindingBase {
         // Hard invariant: NEVER forward persona credentials across cross-origin redirects.
         if (s.isCrossOriginHop) {
           s.includePersona = false
+          s.replaceableLogin = null
           s.stripSensitiveHeaders = true
         }
       },

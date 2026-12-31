@@ -197,6 +197,11 @@ export class PersonaAuthCustody {
     return custodyDenialOf(this, this.attribution, hop, req, degraded)
   }
 
+  /** What refuses `hop` for its address alone. The account's fence is not asked: its one try is for the call that leaves. */
+  addressDenial(hop: CustodyPreWireHop, req: CustodyPreWireRequest): CustodyDenial | null {
+    return custodyDenialOf(this, this.attribution, hop, req, () => null)
+  }
+
   /**
    * An isolated login of the account threw (no clean credential to send): it spends a degraded account's half-open
    * slot (the fence re-arms, as a failed half-open send would) and returns the account's typed fence, if any.

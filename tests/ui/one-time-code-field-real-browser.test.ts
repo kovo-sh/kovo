@@ -6,6 +6,7 @@
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import type { AuthBrowserDriver } from '../../src/server/boundary/auth/auth-browser-driver.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { chromium } from 'playwright-core'
@@ -106,6 +107,7 @@ async function signIn(t: TestContext, landing: string, emailCode: PersonaSignIn[
         gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

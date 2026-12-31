@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict'
 import { describe, test, type TestContext } from 'node:test'
 import type { CapturedExchange } from '../src/server/boundary/auth/credential-provenance.ts'
+import { OUTSIDE_SCAN } from '../src/server/boundary/egress/lab-firestore-turns.ts'
 import {
   SignInCustodyGate,
   type SignInStepIntent,
@@ -46,6 +47,7 @@ import { scanBrowser } from './helpers/scan-browser.ts'
 
 const SIGN_IN_BROWSER: FirebaseBrowser = {
   kind: 'sign_in',
+  turns: OUTSIDE_SCAN,
   typed: () => ({ password: ADA.password, account: ADA.email }),
 }
 const SIGNS_IN: Asked = {
@@ -163,7 +165,11 @@ describe('whose renewal token it is', () => {
     lab.came.length = 0
     const others: readonly FirebaseBrowser[] = [
       SIGN_IN_BROWSER,
-      { kind: 'sign_in', typed: () => ({ password: BOB.password, account: BOB.email }) },
+      {
+        kind: 'sign_in',
+        turns: OUTSIDE_SCAN,
+        typed: () => ({ password: BOB.password, account: BOB.email }),
+      },
       scanBrowser(() => [ADA.password]),
       { kind: 'no_account' },
     ]

@@ -253,6 +253,115 @@ describe('a form another site posts to a window', () => {
   })
 })
 
+/** An app that renews its one session cookie on `/callback`, and a persona whose vault holds the first value of it. */
+async function renewing(
+  t: TestContext,
+  { sameSite, token }: { readonly sameSite: 'Strict' | 'Lax'; readonly token: boolean },
+) {
+  const arrivals: string[] = []
+  const other = await listenDisposable(t, (_req, res) => {
+    res.writeHead(302, { location: `${origin}/visitor` }).end()
+  })
+  const { origin } = await listenDisposable(t, (req, res) => {
+    arrivals.push(req.headers.cookie ?? '')
+    const set = (value: string) => ({
+      'set-cookie': `sid=${value}; Path=/; HttpOnly; SameSite=${sameSite}`,
+    })
+    if (req.url === '/callback') return void res.writeHead(200, set('renewedSession2')).end('ok')
+    if (req.url === '/visitor') return void res.writeHead(200, set('visitorSession3')).end('ok')
+    if (req.url === '/away') return void res.writeHead(302, { location: other.origin }).end()
+    res.writeHead(200).end('ok')
+  })
+  const value = 'vaultSession1'
+  const viewer = {
+    ...{ id: 'p_viewer', handle: 'viewer', roleLabel: 'viewer', tenantRef: 'org-a' },
+    ...{ privilege: 'member', originAllowlist: [origin], canaryMarkers: [] },
+    ...{ authKind: 'login', headerName: null, secret: '' },
+    session: {
+      ...{ headerType: 'cookie', adapterUsed: 'browser_session', value: `sid=${value}` },
+      bundle: {
+        cookies: [
+          {
+            name: 'sid',
+            value,
+            domain: '127.0.0.1',
+            path: '/',
+            sameSite,
+            issuedSameSite: sameSite,
+          },
+        ],
+        headers: token ? { Authorization: TOKEN } : {},
+      },
+    },
+  } as unknown as ResolvedPersona
+  const lab = makeLabGrant(origin, {
+    ...{ tier: 3, personas: new Map([['viewer', viewer]]) },
+    canRead: (asked: string) => asked === origin || asked === other.origin,
+  }) as Grant
+  const broker = new SealedRunBroker({ rejectUnauthorized: false })
+  t.after(() => broker.closeTransport())
+  type Hop = Partial<
+    Pick<BrokerHttpRequest, 'hostCrossSite' | 'method' | 'followRedirects' | 'session'>
+  >
+  const exchange = (pathAndQuery: string, hop: Hop = {}) =>
+    broker.executeHttp(
+      {
+        ...{ origin, method: 'GET', pathAndQuery, persona: 'viewer', runId: 'run-renewing' },
+        ...{ session: 'jar-renewing', hopCustody: 'host_choreography' },
+        egress: { plane: 'script_http', roundId: null },
+        ...hop,
+      },
+      lab,
+      AbortSignal.timeout(4_000),
+    )
+  const send = async (...hop: Parameters<typeof exchange>) => {
+    await exchange(...hop)
+    return arrivals.at(-1)!
+  }
+  return { send, exchange, arrivals }
+}
+
+describe('a session cookie the app renews on a request from another site that left it out', () => {
+  for (const token of [false, true])
+    for (const [hostCrossSite, sameSite] of [
+      ['post_navigation', 'Lax'],
+      ['post_navigation', 'Strict'],
+      ['navigation', 'Strict'],
+    ] as const)
+      test(`rides the next own request: ${hostCrossSite}, ${sameSite}, ${token ? 'with' : 'no'} token`, async t => {
+        const { send } = await renewing(t, { sameSite, token })
+        const method = hostCrossSite === 'navigation' ? 'GET' : 'POST'
+        assert.equal(await send('/callback', { hostCrossSite, method }), '')
+        assert.equal(await send('/items'), 'sid=renewedSession2')
+      })
+
+  test('stays the vault one after an answer whose cookie Chromium refuses', async t => {
+    const { send } = await renewing(t, { sameSite: 'Lax', token: true })
+    assert.equal(await send('/callback', { hostCrossSite: 'subresource' }), '')
+    assert.equal(await send('/items'), 'sid=vaultSession1')
+  })
+
+  test('stays the vault one after a redirect through another origin, where the broker sent no login', async t => {
+    for (const hostCrossSite of [undefined, 'navigation'] as const) {
+      const { send, arrivals } = await renewing(t, { sameSite: 'Lax', token: false })
+      const hop = hostCrossSite === undefined ? {} : { hostCrossSite }
+      assert.equal(await send('/away', { ...hop, followRedirects: true }), '')
+      assert.equal(arrivals.length, 2, 'the chain came back to the app')
+      assert.equal(await send('/items'), 'sid=vaultSession1')
+    }
+  })
+
+  test('no longer vouches for its first `SameSite` in another round of the run', async t => {
+    const { exchange } = await renewing(t, { sameSite: 'Lax', token: false })
+    const attested = async () =>
+      (await exchange('/items', { session: 'jar-other' })).wireCredentialProvenance
+        ?.vaultCookieSameSite
+    assert.deepEqual(await attested(), { sid: 'Lax' })
+    await exchange('/callback', { hostCrossSite: 'post_navigation', method: 'POST' })
+    assert.equal(await attested(), undefined)
+  })
+})
+
 describe("the host's marker cookies", () => {
   const HOST = 'app-b.test'
   const headerOf = (...levels: string[]) =>

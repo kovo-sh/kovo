@@ -18,6 +18,7 @@ import { join, resolve } from 'node:path'
 import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import type { PersonaSignIn } from '../../src/server/boundary/custody/lab-sign-in-providers.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import type { ResolvedPersona } from '../../src/server/boundary/custody/vault.ts'
 import { runSignInPair } from '../../src/server/boundary/auth/sign-in-pair.ts'
 import {
@@ -185,6 +186,7 @@ async function signIn(page: string) {
       plaintext: 'local_lab',
       signIn: SIGN_IN,
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

@@ -14,6 +14,7 @@ import type {
   PersonaAuthStore,
   PersonaSessionRegistration,
   RefreshTrigger,
+  RequestAsks,
   RunRefresherControllerEntry,
   RunRefresherStopScope,
 } from './persona-auth-types.ts'
@@ -34,6 +35,7 @@ import {
 import { sanitizeErrorText } from './auth-credential-codec.ts'
 import type { PersonaSessionPool } from './persona-auth-pool.ts'
 import { reportCustodyFailure } from '../browser/browser-custody-failure.ts'
+import type { ChangeTurns } from '../egress/lab-firestore-turns.ts'
 import { isVerifyPathModifiedByRun } from './browser-session-auth-refresh.ts'
 import { resolveBrowserRefresherHostInputs } from './browser-refresher-inputs.ts'
 
@@ -49,8 +51,14 @@ export interface PersonaRunRefresherHost {
     personaId: string,
     signal?: AbortSignal,
     runId?: string,
-    options?: { readonly requestLog?: LoginRequestLog; readonly afterSignIn?: AfterSignIn },
+    options?: {
+      readonly requestLog?: LoginRequestLog
+      readonly afterSignIn?: AfterSignIn
+      readonly changeTurns?: ChangeTurns
+    },
   ): Promise<AuthenticateResult>
+  /** The turns of what a page of a sign-in changes while the run goes on; before the run's session there are none. */
+  changeTurnsOf(runId: string, requestAsks: RequestAsks): ChangeTurns
   registerSession(handle: string, registration: PersonaSessionRegistration, runId?: string): void
   stopRunRefreshers(runId: string, scope: RunRefresherStopScope): void
 }
@@ -191,6 +199,7 @@ export async function startPersonaRunRefreshers(
             let inUse = new AbortController()
             /** One sign-in by the form. Once it worked, its page replaces the one before. */
             const signIn = async (
+              requestAsks: RequestAsks,
               watched: { readonly requestLog?: LoginRequestLog } = {},
             ): Promise<AuthenticateResult> => {
               const next = new AbortController()
@@ -200,7 +209,11 @@ export async function startPersonaRunRefreshers(
               })
               const signedIn = await host.authenticatePersona(
                 ...([storage, projectId, persona.id, runSignal, runId] as const),
-                { ...watched, afterSignIn: { kind: 'keep_open', until, changedByRun } },
+                {
+                  ...watched,
+                  afterSignIn: { kind: 'keep_open', until, changedByRun },
+                  changeTurns: host.changeTurnsOf(runId, requestAsks),
+                },
               )
               inUse.abort()
               inUse = next
@@ -209,7 +222,8 @@ export async function startPersonaRunRefreshers(
             }
             const result = await timeline.trace({
               atom: { kind: 'persona_login', handle: persona.handle },
-              run: () => signIn({ requestLog }),
+              // The run begins with it: no request waits yet.
+              run: () => signIn(new AbortController().signal, { requestLog }),
               succeeded: signedIn => loginDetail(persona, signedIn, sentRequests()),
               failed: () => loginDetail(persona, null, sentRequests()),
               scrub,
@@ -260,11 +274,12 @@ export async function startPersonaRunRefreshers(
             // Bound to the run alone: a refresh caller that gives up waiting never cancels a renewal on the wire.
             const runRefresh = async (
               trigger: RefreshTrigger,
+              requestAsks: RequestAsks,
             ): Promise<MintedPersonaSession | 'unchanged' | null> => {
               host.killSwitch.assertAllowed(tenantId)
               throwIfRefreshAborted(runSignal, 'before it ran')
               const renew = renewer
-              if (!renew) await signIn()
+              if (!renew) await signIn(requestAsks)
               else {
                 try {
                   if ((await renew(runSignal, trigger)) === 'unchanged') return 'unchanged'
@@ -284,7 +299,7 @@ export async function startPersonaRunRefreshers(
                   // A rejected distinct grant (e.g. a revoked refresh token) is recorded with its cause BEFORE the
                   // credential login fallback; a failed relogin then surfaces its own refresh_failed via the pool.
                   onRefreshError(err)
-                  await signIn()
+                  await signIn(requestAsks)
                 }
               }
               saidUnreachable = null

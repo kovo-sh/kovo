@@ -7,6 +7,7 @@
  * Defensive QA verification only: loopback-only benign sign-in lab.
  */
 import { requireCanonicalOrigin } from '../../src/server/core/ports/floor-and-load.ts'
+import { OUTSIDE_SCAN } from '../../src/server/boundary/egress/lab-firestore-turns.ts'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -123,6 +124,7 @@ async function signIn(next: SignInAnswer) {
         gateway: { kind: 'none' },
       },
       afterSignIn: CLOSE_AFTER_SIGN_IN,
+      changeTurns: OUTSIDE_SCAN,
       signal: undefined,
       tenantId: null,
       persist: false,

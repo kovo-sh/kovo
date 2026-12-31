@@ -52,7 +52,7 @@ export interface SignInBrowserRequest {
   readonly deps: PersonaAuthStrategyDeps
   readonly request: Pick<
     CredentialAuthRequest,
-    'persona' | 'targetOrigin' | 'plaintext' | 'tenantId' | 'signIn'
+    'persona' | 'targetOrigin' | 'plaintext' | 'tenantId' | 'signIn' | 'changeTurns'
   >
   readonly loginUrl: URL
   readonly declaredHeaders: DeclaredSignInHeaders
@@ -71,7 +71,7 @@ const NEVER_ASKED =
 /** Open an empty browser that has not gone anywhere yet; its refused requests are told to `blocks`. */
 export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<SignInBrowser> {
   const { deps, loginUrl, declaredHeaders, vendorSecrets, blocks, hidden, signal } = opening
-  const { persona, targetOrigin, plaintext, tenantId, signIn } = opening.request
+  const { persona, targetOrigin, plaintext, tenantId, signIn, changeTurns } = opening.request
   // What a sign-in provider's own widget loads keeps that provider's rule.
   const named = signIn.listedOrigins.filter(origin => !signIn.assetOrigins.includes(origin))
   // The lab's containers may need a private address or local name it lists; no browser of a sign-in ever asks one.
@@ -112,6 +112,7 @@ export async function openSignInBrowser(opening: SignInBrowserRequest): Promise<
   const vendorSession = new LabVendorSession({
     kind: 'sign_in',
     typed: () => writes.typedPassword(),
+    turns: changeTurns,
   })
   const relay = await openLabVendorRelay(signIn.vendorRoutes, {
     custody: { session: vendorSession, secrets: vendorSecrets },
