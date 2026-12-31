@@ -14,6 +14,7 @@
  * `originQuiesce` stamp (lease mode, mutation epoch, barrier wait) is folded in automatically.
  */
 import {
+  capturedBodyText,
   projectResponseBodyCustody,
   readCompleteBrokerBody,
 } from '../boundary/transport/broker-response-custody.ts'
@@ -57,8 +58,9 @@ interface RecordWireExchangeInput {
   readonly attribution?: Parameters<Store['recordExchange']>[0]['attribution']
 }
 
-/** What of the response body the row keeps: the bytes of a binary one (`null`: its text), and whether that is all of it. */
+/** What of the response body the row keeps: its text, a binary one's bytes (`null`: none), and whether that is all of it. */
 interface KeptResponse {
+  readonly body: string
   readonly binaryBody: Uint8Array | null
   readonly extent: CapturedResponseExtent
 }
@@ -69,8 +71,10 @@ interface KeptResponse {
  * it cannot mask (an archive) are archived as the redacted text instead, a lossy decoding that is `cut` as the broker's own is.
  */
 function keptResponseOf(ex: WireExchange, secrets: readonly NamedSecret[]): KeptResponse {
-  const extent = readCompleteBrokerBody(ex).kind === 'complete' ? 'whole' : 'cut'
-  if (ex.rawResponseBodyBase64 === undefined) return { binaryBody: null, extent }
+  const captured = readCompleteBrokerBody(ex)
+  const body = capturedBodyText(captured)
+  const extent = captured.kind === 'complete' ? 'whole' : 'cut'
+  if (ex.rawResponseBodyBase64 === undefined) return { body, binaryBody: null, extent }
   const bytes = Buffer.from(ex.rawResponseBodyBase64, 'base64')
   const rawBody = bytes.toString('utf8')
   const custody = projectResponseBodyCustody(bytes, {
@@ -83,11 +87,11 @@ function keptResponseOf(ex: WireExchange, secrets: readonly NamedSecret[]): Kept
   switch (custody.outcome) {
     case 'preserved':
     case 'masked':
-      return { binaryBody: Buffer.from(custody.rawResponseBodyBase64, 'base64'), extent }
+      return { body, binaryBody: Buffer.from(custody.rawResponseBodyBase64, 'base64'), extent }
     case 'utf8':
-      return { binaryBody: null, extent }
+      return { body, binaryBody: null, extent }
     case 'secret_scrubbed':
-      return { binaryBody: null, extent: 'cut' }
+      return { body, binaryBody: null, extent: 'cut' }
     default:
       return assertNever(custody)
   }
@@ -103,7 +107,7 @@ export function recordWireExchange(
   const durationMs = Number.isFinite(ex.durationMs)
     ? Math.max(0, Math.round(ex.durationMs ?? 0))
     : 0
-  const { binaryBody, extent } = keptResponseOf(ex, input.secrets)
+  const { body, binaryBody, extent } = keptResponseOf(ex, input.secrets)
   const saved = storage.recordExchange({
     runId: input.run.id,
     assignmentId: input.assignmentId,
@@ -118,7 +122,7 @@ export function recordWireExchange(
     mediaType: ex.mediaType ?? '',
     reqHeaders: { ...ex.reqHeaders },
     respHeaders: { ...ex.respHeaders },
-    body: ex.body ?? '',
+    body,
     extent,
     ...(binaryBody === null ? {} : { binaryBody }),
     durationMs,
