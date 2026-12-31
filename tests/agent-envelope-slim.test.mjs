@@ -17,7 +17,7 @@ const KEY_LINE = '~/.kovo/bin/kovo setup --key-prompt'
 // The remote key route's sentence, as long as the one a real SSH run printed four times.
 const REMOTE_STEPS =
   'Create a key at https://openrouter.ai/settings/keys, then run this in your own terminal (not through the agent):\n' +
-  `  ${KEY_LINE}\nIt asks for the key without showing it and saves it to Kovo. Tell the agent when it is done. ` +
+  `  ${KEY_LINE}\nIt asks for the key without showing it and saves it to Kovo. Your agent notices when it is done. ` +
   'Fallback: add export OPENROUTER_API_KEY=<key> to your shell profile, restart the agent from a new shell, and run ' +
   'setup again.'
 const SSH = { SSH_CONNECTION: '192.168.1.9 51000 10.0.0.5 22' }
@@ -82,7 +82,10 @@ test('an SSH setup stopped at the key says each fact once; --full keeps every st
   assert.equal(slim.code, 0)
   const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
   assert.equal(said, REMOTE_STEPS)
-  assert.match(forAgent, /^first write all of the text above, .* Only then run kovo wait --json/)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
   assert.equal(
     slim.stdout.split(JSON.stringify(REMOTE_STEPS).slice(1, -1)).length - 1,
     1,
@@ -124,7 +127,10 @@ test('kovo status --json is slim, and kovo status --json --full returns the step
   })
   const [said, forAgent] = slim.data.message.split('\n\nAgent: ')
   assert.equal(said, REMOTE_STEPS)
-  assert.match(forAgent, /^first write all of the text above, .* Only then run kovo wait --json/)
+  assert.match(
+    forAgent,
+    /^the user cannot see the text above .* Else write the text first, and only then run `kovo wait --json`\./,
+  )
   assert.equal(slim.data.steps, undefined)
   assert.equal(slim.data.complete, false)
   assert.equal(typeof slim.data.server, 'object', 'status keeps the server pin')

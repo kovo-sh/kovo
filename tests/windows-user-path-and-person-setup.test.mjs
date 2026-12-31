@@ -275,32 +275,44 @@ test('every sentence for an agent in setup and the lab has one for a person', ()
   }
 })
 
-test('a finished lab boot offers the commit to a person, and asks an agent to ask', async t => {
+test('the end of setup asks about a commit once, with the new files: a person reads it, an agent has to ask', async t => {
   const h = harness(t)
+  const git = async (_command, args) => {
+    assert.ok(args.includes('--others'), args.join(' '))
+    return { code: 0, stdout: '.kovo/lab.compose.yml\0.kovo/seed.sql\0', stderr: '' }
+  }
   mkdirSync(join(h.repo, '.kovo'))
   mkdirSync(join(h.repo, '.git'))
   writeFileSync(join(h.repo, '.kovo', 'lab.json'), '{}\n')
   writeFileSync(join(h.repo, '.kovo', 'lab.compose.yml'), 'services: {}\n')
   h.setup.askLabVendors = async () => {}
-  const person = await h.cli(['lab', 'boot'])
-  assert.equal(person.code, 0, person.stderr)
-  assert.match(person.stdout, / If you commit it, anyone can boot the same lab\. Secrets stay in/)
-  assert.doesNotMatch(person.stdout, /ask the user|"/)
-  assert.match(person.stdout, /\(kovo setup\)/)
-  const { data } = await h.cli(['lab', 'boot', '--json'])
-  assert.match(
-    data.message,
-    / If you have not asked yet, ask the user \(and never commit for them\): "/,
+  const FILES =
+    "Kovo's lab setup has new files in this repo: .kovo/lab.compose.yml, .kovo/seed.sql. "
+  const boot = await h.cli(['lab', 'boot', '--json'])
+  assert.equal(boot.envelope.status, 'ok', boot.stdout)
+  assert.doesNotMatch(boot.data.message, /commit/)
+  const ready = args =>
+    h.cli(['setup', '--app-current', '--skip-model-key', ...args], { runner: git })
+  const first = await ready(['--json'])
+  assert.equal(first.data.complete, true, first.stdout)
+  assert.ok(
+    first.data.message.includes(
+      ` Ask the user (and never commit for them): "${FILES}Do you want to commit them`,
+    ),
   )
-  // Without a terminal, only the setup state says who is there.
-  const pipe = { setup: { interactive: false } }
-  assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, / If you commit it, /)
-  saveSetupState(h.home, {
-    ...initialSetupState(Date.now()),
-    driver: { kind: 'agent', since: new Date().toISOString() },
-  })
-  assert.match((await h.cli(['lab', 'boot'], pipe)).stdout, /ask the user \(and never commit/)
-  assert.match((await h.cli(['lab', 'boot'])).stdout, / If you commit it, /)
+  const second = await ready(['--json'])
+  assert.equal(second.data.complete, true)
+  assert.doesNotMatch(second.data.message, /commit/)
+
+  rmSync(h.home, { recursive: true })
+  const person = await ready([])
+  assert.equal(person.code, 0, person.stderr)
+  assert.ok(
+    person.stdout.includes(`${FILES}If you commit them, anyone can boot the same lab. Secrets`),
+    person.stdout,
+  )
+  assert.doesNotMatch(person.stdout, /sk the user|"/)
+  assert.doesNotMatch((await ready([])).stdout, /commit/)
 })
 
 test('once the lab file is written, setup in a terminal asks whether to start the lab', async t => {

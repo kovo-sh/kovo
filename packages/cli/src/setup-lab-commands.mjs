@@ -32,7 +32,6 @@ import { offSinceDown } from './runtime/index.mjs'
 import { leavingMachineAsFound, ownDockerOff } from './sandbox-stop.mjs'
 import { labProjectId, loadSetupState } from './setup-state.mjs'
 import { recordLabBoot, recordOtherLabBoot } from './lab-boot-consent.mjs'
-import { commitOfferText, labCommitOffer } from './lab-commit-offer.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { localConnection, remediation, WAIT_FIX } from './setup-recovery.mjs'
 import { LAB_BOOT } from './setup-job-report.mjs'
@@ -305,7 +304,7 @@ export async function cmdLabBoot(host, given, overrides = {}) {
       ? ''
       : ' It still runs as the last boot left it, so nothing was started; to start it again anyway, add `--force`.'
     const learned = databaseNote(result.database) + buildHostsNote(result.buildHosts)
-    const notes = `${still}${openHereText(result)}${vendors}${routed}${learned}${commitOfferText(labCommitOffer(repo))}`
+    const notes = `${still}${openHereText(result)}${vendors}${routed}${learned}`
     return emit('ok', `The lab is healthy and Kovo reaches it at ${data.origin}.${notes}`, data, [
       remediation('Continue setup'),
     ], labWarnings(result))

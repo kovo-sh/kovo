@@ -6,8 +6,11 @@ import { agentExitCode } from './agent-envelope.mjs'
 import { WAIT_AGAIN } from './agent-wait.mjs'
 import { dashboardLink, openResults, openScan, viewLine } from './dashboard-link.mjs'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
+import {
+  SEVERITY_RANK, findReplaySpec, findingEndpoint, findingProjection, isListedFinding, isReportableFinding, redactText,
+} from './fix-prompt.mjs'
 import { LEVEL_NAMES, LIVE_VERIFIED } from './finding-levels.mjs'
+import { asksForBudget, budgetAnswer } from './run-first.mjs'
 import { assertModelCredit, paidProvider, scanCreditBelowCap } from './model-credit.mjs'
 import { refusedCalls } from './model-in-use.mjs'
 import {
@@ -22,6 +25,7 @@ import { autoApprovedRequests, holdQuestion, nextCommands, pendingApprovals, run
 import { everyRun, findingReproductions, resolveConnection, resolveHome, rpcCall, RpcError, RpcServerError } from './rpc.mjs'
 import { runProgress, scanBlock, shownNow, shownScans } from './scan-overview.mjs'
 import { goneScan, isOldEnd, isScanAtWork, readScan, recordScan, scanEnd, stoppedScan } from './scan-record.mjs'
+import { orTellCutOff, stopText, tellCutOff } from './run-stop.mjs'
 import { onboardingCommand } from './setup-envelope.mjs'
 import { screenOf } from './terminal-progress.mjs'
 import { answersWith, endsWith, keepTold, nameEnd } from './told.mjs'
@@ -192,7 +196,7 @@ export function connect(ctx, flags) {
 /**
  * Compact, stable summary of `runData` (no raw HTTP exchanges or evidence bodies). Counts follow the
  * server finding projection: report-excluded and operator-suppressed rows never count. `live`: the findings seen live and
- * judged, which stand beside the verified ones and never among them.
+ * judged, which stand beside the verified ones and never among them. `route` of a finding: method and address, null when nothing says it.
  * @param {any} data @param {import('./live-verified.mjs').LiveVerifiedRead} live
  * @param {{ id: string, severity: string, status: string }[]} [reportable]
  */
@@ -200,15 +204,18 @@ export function summarizeRun(data, live, reportable) {
   const run = data?.run ?? {}
   const findings = (Array.isArray(data?.findings) ? data.findings : []).filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
   const byId = new Map(findings.map(f => [f?.id, f]))
+  const routeOf = f => (f === undefined ? null : findingEndpoint(f, findReplaySpec(data, f), data))
   // `reportable` (from SARIF) wins; its severity is already effective and its status the reportable tier.
   const verified = reportable
     ? reportable.map(r => {
       const f = byId.get(r.id)
-      return { id: r.id, severity: r.severity, status: r.status, title: f?.title, origin: f?.origin, cwe: f?.cwe }
+      return { id: r.id, severity: r.severity, status: r.status, title: f?.title, route: routeOf(f), origin: f?.origin, cwe: f?.cwe }
     })
     : findings.filter(isReportableFinding).map(f => ({
-      id: f.id, severity: findingProjection(f).effectiveSeverity, status: f.status, title: f.title, origin: f.origin, cwe: f.cwe,
+      ...{ id: f.id, severity: findingProjection(f).effectiveSeverity, status: f.status, title: f.title, route: routeOf(f) },
+      ...{ origin: f.origin, cwe: f.cwe },
     }))
+  const seenLive = liveVerifiedSummary(live)
   return {
     id: run.id,
     projectId: run.projectId,
@@ -230,8 +237,10 @@ export function summarizeRun(data, live, reportable) {
     },
     verifiedFindings: verified
       .sort((a, b) => severityRank(b.severity) - severityRank(a.severity))
-      .map(f => ({ id: f.id, severity: canonicalSeverity(f.severity), status: f.status, title: shownTitle(f.title), origin: f.origin, cwe: f.cwe ?? null })),
-    liveVerified: liveVerifiedSummary(live),
+      .map(({ cwe, ...f }) => ({ ...f, severity: canonicalSeverity(f.severity), title: shownTitle(f.title), cwe: cwe ?? null })),
+    liveVerified: seenLive.kind === 'not_given'
+      ? seenLive
+      : { ...seenLive, findings: seenLive.findings.map(({ endpoint, ...f }) => ({ ...f, route: endpoint })) },
     sourceOnly: sourceOnlySummary(live),
     reports: (Array.isArray(data?.reports) ? data.reports : []).map(r => ({ id: r.id, version: r.version })),
   }
@@ -255,7 +264,7 @@ function printSummary(ctx, s) {
   if (live.count === 0) return
   ctx.out('')
   ctx.out(`${live.level}: ${live.count ?? 'this Kovo server did not say how many'}. ${live.meaning}`)
-  if (live.kind === 'given') ctx.out(table(live.findings.map(f => [f.endpoint, f.title]), ['ROUTE', 'TITLE']))
+  if (live.kind === 'given') ctx.out(table(live.findings.map(f => [f.route, f.title]), ['ROUTE', 'TITLE']))
   else ctx.out(`Kovo could not read the list: ${live.reason}`)
 }
 
@@ -512,7 +521,8 @@ const SCAN_STATUS = Object.freeze({ 0: 'ok', 1: 'error', 2: 'findings_or_reprodu
  */
 export const cmdScan = (ctx, flags) => agentCommand(ctx, flags, 'scan', emit => scan(ctx, flags, emit))
 
-async function scan(ctx, flags, emit) {
+async function scan(ctx, typed, emit) {
+  let flags = typed
   const example = 'kovo scan --origin https://staging.example.com --json'
   const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) {
@@ -580,6 +590,11 @@ async function scan(ctx, flags, emit) {
     } else ctx.err(`[kovo] ${warning.message}`)
   }
   if (capCredit.kind === 'below_cap') warnOnce(capCredit.warning)
+
+  if (asksForBudget(ctx, typed, { isLive: live, project: detail })) {
+    const { message, data, fixes } = budgetAnswer(ctx, typed, paidProvider(ctx, home, conn))
+    return emit('needs_human', message, data, fixes)
+  }
 
   // 1. Project: reuse --project or the lab's project (adding any new origin as a first-party asset), or create one.
   if (projectId) {
@@ -674,7 +689,7 @@ async function scan(ctx, flags, emit) {
     const link = await dashboardLink(ctx, conn, runId)
     if (emit) {
       const message = `Started run ${runId}${personaNote(personas)}. `
-        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN}${personaHint(personas)}${openScan(link)}`
+        + `\`${kovoCommand(['wait', runId, '--json'])}\` ends when it is over or asks the user.${WAIT_AGAIN} ${stopText(runId)}${personaHint(personas)}${openScan(link)}`
       const { dashboardLink } = link
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, dashboardLink, ...shown })
     }
@@ -685,7 +700,7 @@ async function scan(ctx, flags, emit) {
   }
 
   // 4. Wait until it is over, or until the first hold only the user can lift (approval, budget, pause).
-  data = await runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), async latest => {
+  const stopWhenLate = async latest => {
     if (ctx.now() < deadline) return
     try {
       await rpcCall(ctx, conn, 'commandRun', { requestId: randomUUID(), runId, action: 'stop' })
@@ -696,7 +711,11 @@ async function scan(ctx, flags, emit) {
     const hint = kovoCommand(['runs', 'inspect', runId, '--json'])
     const timedOut = new CliError(`Scan timed out after ${timeoutSec}s; run ${runId} was stopped.`, { hint })
     throw endsWith(ctx, home, stoppedScan(runId, latest), timedOut)
-  })
+  }
+  data = await orTellCutOff(
+    () => tellCutOff(ctx, emit, [runId]),
+    () => runUntilTurn(ctx, conn, home, runId, runProgress(ctx, flags, home), stopWhenLate),
+  )
   return answerRun(ctx, flags, emit, 'scan', conn, data, new Date(ctx.now()).toISOString())
 }
 
@@ -838,7 +857,7 @@ export async function answerRun(ctx, flags, emit, command, conn, data, endedAt, 
   ctx.out(viewLine(link))
   const failedAt = exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`
   ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : failedAt}`)
-  return exitCode
+  return agentExitCode(command, SCAN_STATUS[exitCode])
 }
 
 /**
