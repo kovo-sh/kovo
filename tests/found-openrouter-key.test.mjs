@@ -276,6 +276,34 @@ test('after a key that was there is saved, the command for another key signs in,
   wentOn(await h.agent('--found-key', 'no'))
 })
 
+test('`--model-key` takes neither a saved key that a typed one replaced, nor one the user declined', async t => {
+  const h = withKeys(t, harness(t), { env: ENV }, { [ENV]: 'empty', [USER]: 'empty' })
+  h.setup.testModel = async () => Promise.reject(new Error('No credit.'))
+  wentOn(await h.agent())
+  const promptKey = async () => ({ kind: 'key', key: USER })
+  const typed = await h.run(['setup', '--key-prompt'], { setup: { promptKey } })
+  assert.match(typed.stdout, /key saved/)
+  assert.deepEqual(h.saved, [ENV, USER])
+  assert.equal((await h.agent('--model-key')).data.signInUrl, signInUrl)
+  assert.deepEqual(h.saved, [ENV, USER])
+
+  const no = withKeys(t, harness(t), { env: ENV })
+  await no.agent('--found-key', 'no')
+  signInFinished(no)
+  wentOn(await no.agent())
+  wentOn(await no.agent('--model-key'))
+  assert.deepEqual(no.saved, [])
+})
+
+test('after a key without credit, `--model-key` asks about the one of another tool, and a yes takes that one', async t => {
+  const h = withKeys(t, harness(t), { env: ENV, tool: entry(TOOL) }, { [ENV]: 'empty' })
+  h.setup.testModel = async () => Promise.reject(new Error('No credit.'))
+  wentOn(await h.agent())
+  assert.equal((await h.agent('--model-key')).data.message, QUESTION)
+  for (const _ of ['yes', 'the same once more']) wentOn(await h.agent('--found-key', 'yes'))
+  assert.deepEqual(h.saved, [ENV, TOOL])
+})
+
 test('a finished sign-in is newer than a key that was there', async t => {
   const h = withKeys(t, harness(t), { env: ENV })
   signInFinished(h)
@@ -306,6 +334,32 @@ test('before a Windows restart the same question comes with the restart, and the
   await h.agent()
   assert.deepEqual(h.saved, [TOOL])
 })
+
+for (const when of ['before', 'after'])
+  test(`a no ${when} the Windows restart removes a key that Kovo found, and not one the user typed`, async t => {
+    const there = { env: ENV }
+    const h = withKeys(t, parkedWindows(t), there)
+    const kept = await h.agent('--app-current')
+    assert.ok(kept.data.message.includes(NO), kept.data.message)
+    assert.ok(existsSync(pendingKeyFile(h.home)))
+    h.state.rebooted = when === 'after'
+    const no = await h.agent('--found-key', 'no')
+    assert.equal(no.data.signInUrl, signInUrl, no.stdout)
+    assert.ok(!existsSync(pendingKeyFile(h.home)))
+    h.state.rebooted = true
+    assert.equal((await h.agent()).data.signInUrl, signInUrl)
+    assert.deepEqual(h.saved, [])
+
+    const own = withKeys(t, parkedWindows(t), {})
+    await own.agent('--app-current')
+    const promptKey = async () => ({ kind: 'key', key: USER })
+    await own.run(['setup', '--key-prompt'], { setup: { promptKey } })
+    own.state.rebooted = when === 'after'
+    await own.agent('--found-key', 'no')
+    own.state.rebooted = true
+    await own.agent()
+    assert.deepEqual(own.saved, [USER])
+  })
 
 test('a key in a .env of the app or of a repository is not read', async t => {
   const h = withKeys(t, harness(t))

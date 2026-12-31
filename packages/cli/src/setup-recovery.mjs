@@ -3,6 +3,8 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-revival.mjs`).
 import { WAIT_COMMAND } from './agent-wait.mjs'
 import { redactText } from './fix-prompt.mjs'
+import { keyMark } from './found-model-key.mjs'
+import { noteKeyRefused } from './key-line.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { keyReceived } from './model-key-state.mjs'
 import { isOpenRouter, keyName, keyStepTitle, OPENROUTER_PLACE, placeRecord, recordedPlace, wantedPlace } from './model-providers.mjs'
@@ -202,23 +204,25 @@ export function modelKeyProgress(source, place = OPENROUTER_PLACE) {
 
 /**
  * Save the kept key through the server that runs now. A key the server itself does not take is dropped, or every later call would
- * try it again; when the server was not reached, the key stays.
+ * try it again; when the server was not reached, the key stays. `mark`: of the key.
  */
 export async function saveKeptKey(ctx, home, deps) {
   const conn = localConnection(ctx, home)
   const kept = pendingKeyRecord(home)
   const place = pendingKeyPlace(home)
-  const saved = await deps.saveOpenRouter(ctx, conn, { ...(await deps.readStagedModel(ctx, home)), place })
-  if (saved.kind !== 'blocked' || !saved.answered) return saved
+  const staged = await deps.readStagedModel(ctx, home)
+  const mark = keyMark(staged.key)
+  const saved = await deps.saveOpenRouter(ctx, conn, { ...staged, place })
+  if (saved.kind !== 'blocked' || !saved.answered) return { ...saved, mark }
   dropPendingKey(home, kept)
   // With the step passed, an earlier key (or the "later") is still what counts.
-  if (!isPassed(loadSetupState(home, ctx.now()).steps.model_key))
-    recordSignInFailure(
-      home, { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString(), ...failedProvider(place) }, ctx.now(),
-    )
+  const failure = { stage: saved.stage, reason: saved.reason, at: new Date(ctx.now()).toISOString(), ...failedProvider(place) }
+  if (isPassed(loadSetupState(home, ctx.now()).steps.model_key)) noteKeyRefused(home, failure)
+  else recordSignInFailure(home, failure, ctx.now())
   const signsIn = isOpenRouter(place)
   return {
     ...saved,
+    mark,
     reason: `${saved.reason} Kovo did not keep that key: ${signsIn ? 'sign in again, or give another one' : 'give another one'}.`,
     remediation: [{ title: signsIn ? 'Sign in to OpenRouter again' : `Give another ${keyName(place)}`, command: STEP_COMMAND_RESUME }],
   }

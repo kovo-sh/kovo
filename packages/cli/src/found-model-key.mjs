@@ -5,6 +5,7 @@
 // Not looked at, on purpose:
 //   - `.env` files of the app or of any repository: such a key belongs to the app.
 //   - The login shell of the user. Starting it runs their profile, which can wait for ever, so it needs a time limit of its own.
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { isOpenRouter, MODEL_PROVIDERS, OPENROUTER_PLACE, providerAt } from './model-providers.mjs'
 import { runWindowsPowerShell } from './runtime/command-context.mjs'
@@ -39,8 +40,11 @@ const TOOLS = Object.freeze([
   },
 ])
 
-/** All that is ever shown or recorded of a key. @param {string} key */
+/** All that is ever shown of a key. @param {string} key */
 export const keyEnding = key => key.slice(-4)
+
+/** By this Kovo knows a key again: all that it records of one. Nobody can get the key from it. @param {string} key */
+export const keyMark = key => createHash('sha256').update(key).digest('hex').slice(0, 16)
 
 /** @param {unknown} value */
 const text = value => (typeof value === 'string' ? value.trim() : '')
@@ -82,13 +86,13 @@ const userKeys = async (ctx, place, userKey) =>
  * the key of another one, if only one other provider has a key: between two, Kovo would have to guess.
  * @param {KeyCtx} ctx
  * @param {{ passed: readonly string[], kept: boolean, asks: boolean, place: ModelPlace, chosen: boolean,
- *   windowsUserKey: UserKey }} look `passed`: the endings of the keys that do not count, because
- *   the provider refused them or the user wants another one; `kept`: an earlier install recorded a key; `asks`: somebody is there to
+ *   windowsUserKey: UserKey }} look `passed`: the marks of the keys that do not count, because the
+ *   provider refused them, the user wants another one, or Kovo has saved them already; `kept`: an earlier install recorded a key; `asks`: somebody is there to
  *   answer whether Kovo may use a key; `place`: whose key setup wants; `chosen`: the user named that provider
  * @returns {Promise<FoundKey>}
  */
 export async function findModelKey(ctx, { passed, kept, asks, place, chosen, windowsUserKey: userKey }) {
-  const counts = (/** @type {string} */ key) => key !== '' && !passed.includes(keyEnding(key))
+  const counts = (/** @type {string} */ key) => key !== '' && !passed.includes(keyMark(key))
   const first = (/** @type {KeyThere[]} */ keys) => keys.find(({ key }) => counts(key))
   // Windows is only asked when it has to be: that starts a program.
   const own = first(ownKeys(ctx, place)) ?? first(await userKeys(ctx, place, userKey))

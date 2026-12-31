@@ -74,8 +74,8 @@ export const SKIPPABLE_STEPS = Object.freeze({ model_key: 'kovo setup --json --m
  *   step is open again (`reopenLostSandbox`, `withOtherApp`); `labBoots` is when the labs of other apps last booted, by folder; `leftLabs` are the folders of apps the user moved on from whose lab setup
  *   still has to stop (`withOtherApp`); `driver` is absent only in state files written before it was recorded;
  *   `keptKey` is what the key step had recorded when a plain uninstall kept the server's data, with the key in it, until the key
- *   step has run again; `passedKeys` are the last four characters of each key that was there but does not count, because OpenRouter
- *   refused it or the user wants another one (`found-model-key.mjs`), until a key is saved or skipped;
+ *   step has run again; `passedKeys` are the marks of each key that was there but does not count, because its provider refused it
+ *   or the user wants another one (`found-model-key.mjs`), until the user takes that back or skips the key;
  *   `modelProvider` is the provider the user asked for with `--model-provider`, until a key of it is saved (the key step's details say
  *   which one is in use);
  *   `namedApp` is the app an option named, until the app step has run
@@ -320,7 +320,7 @@ export function applyOutcome(state, step, outcome, nowMs, workedMs = null) {
   const base = settled || signInFailure === undefined ? { ...kept } : { ...kept, signInFailure }
   if (step === 'lab_boot' && isPassed(record)) delete base.labBootedAt
   if (settled) delete base.keptKey
-  if (settled) delete base.passedKeys
+  if (settled && record.status === 'skipped') delete base.passedKeys
   // After a "later" it is still the one the user wants.
   if (settled && record.status === 'done') delete base.modelProvider
   if (step === 'app' && record.status !== 'pending') delete base.namedApp
