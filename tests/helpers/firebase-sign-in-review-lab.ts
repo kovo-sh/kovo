@@ -23,7 +23,7 @@ import { ADA, SHOP, WEB_KEY, type FirebaseLab } from './firebase-sign-in-lab.ts'
 const cli = (file: string) =>
   import(pathToFileURL(resolve(import.meta.dirname, '../../packages/cli/src', file)).href)
 const labCa: any = await cli('lab-ca.mjs')
-const { withFirebaseRoutes }: any = await cli('lab-firebase.mjs')
+const { FIREBASE }: any = await cli('lab-firebase.mjs')
 
 /**
  * Shaped like the service's own: letters, digits, `.`, `-` and `_`. It says that Firebase issued it to Ada for the project
@@ -105,7 +105,7 @@ export async function startReviewLab(
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const firestore = { kind: 'off' }
   const block = { kind: 'on', authDomain: 'app-a.firebaseapp.com', firestore }
-  const own = withFirebaseRoutes(block, []) as {
+  const own = FIREBASE.routes(block, []) as {
     host: string
     vendor: string
     label: string

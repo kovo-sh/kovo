@@ -1,3 +1,4 @@
+// @linux-only: three cases are about Kovo's rootless Docker on Linux
 // Kovo stays in the Docker it was set up in, whatever other Docker runs on this computer. Each computer here has two: Kovo's own
 // sandbox, and one of the user's (Docker Desktop). Every command goes to the one that the record names; when that one does not
 // answer, no command sets up a second, empty Kovo in the other. Moving is `kovo setup --reset`, and what the other Docker holds is

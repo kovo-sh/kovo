@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 // While Kovo is off since `kovo down`, every command that needs its server says that and what starts it, and starts nothing. The
 // logs of a lab that is off are not worth a start either, and `kovo lab down` leaves the machine as it found it. Over ssh, the step
 // for the OpenRouter key says what the key is for.

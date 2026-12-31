@@ -1,3 +1,4 @@
+// @linux-only: the cases of a Linux computer run Kovo's real Linux host code, which reads /proc
 /**
  * The machine of Kovo's Docker and that Docker are two things: the machine can be on while Docker in it is off, and a Docker that gives no
  * answer can still run. Kovo asks about a lab behind a link before each start of its Docker, whatever state the machine is in, and stops

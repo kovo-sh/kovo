@@ -1,0 +1,139 @@
+// The settings of the lab's Neon Auth, from one JSON file. A name that is not known, or a value of the wrong kind, stops the start.
+//   { "origin": "https://ep-app-a.neonauth.app-a.test",
+//     "listen": { "host": "0.0.0.0", "port": 443, "certFile": "/tls/cert.pem", "keyFile": "/tls/key.pem" },
+//     "database": { "host": "kovo-neon-db", "port": 5432, "database": "neondb", "user": "neondb_owner", "password": "..." },
+//     "smtp": { "host": "mock-smtp", "port": 2525 },
+//     "appOrigins": ["https://app-a.test"], "trustedOrigins": ["https://*.preview.app-a.test"],
+//     "accounts": [{ "email": "ada@app-a.test", "name": "Ada", "password": "...", "emailVerified": true, "role": "admin" }],
+//     "organizations": [{ "name": "North", "slug": "north", "members": [{ "email": "ada@app-a.test", "role": "owner" }] }] }
+// `origin`: the address the app calls, without its path, which is always `/neondb/auth`. `appOrigins`: where the lab opens the app;
+// `trustedOrigins`: the domains the app's owner added at Neon. Both may be empty, and so may the last two. An account and an
+// organization may have an `id`; without one it follows from the address or the name, so every lab has the same ones.
+// The key that signs cookies is no setting: it comes from a variable (`server.mjs`).
+// This file needs no package, so the CLI can check settings before it has fetched any.
+import { createHash } from 'node:crypto'
+import { readJsonFile } from '../lab-sign-in/files.mjs'
+import { isObject } from '../lab-sign-in/jwt.mjs'
+
+/**
+ * @typedef {{ host: string, port: number }} Address
+ * @typedef {{ id: string, email: string, name: string, password: string, emailVerified: boolean, role: 'user' | 'admin' }} Account
+ * @typedef {{ email: string, role: 'owner' | 'admin' | 'member' }} Member
+ * @typedef {{ id: string, name: string, slug: string, members: Member[] }} Organization
+ * @typedef {{ origin: string, listen: Address & { certFile: string, keyFile: string },
+ *   database: Address & { database: string, user: string, password: string }, smtp: Address,
+ *   appOrigins: string[], trustedOrigins: string[], accounts: Account[], organizations: Organization[] }} Settings
+ */
+
+const text = value => typeof value === 'string' && value !== ''
+const flag = value => typeof value === 'boolean'
+const port = value => Number.isInteger(value) && value >= 0 && value < 65536
+const oneOf = (...values) => value => values.includes(value)
+// Better Auth keeps a number that is given to it only in this form (`core/src/db/adapter/get-id-field.ts`): it would replace
+// any other by one of its own.
+const uuid = value => text(value) && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+const origin = value => text(value) && /^https?:[^*]+$/.test(value) && URL.canParse(value) && new URL(value).origin === value
+/** Neon: `*` only as the whole first label (docs/auth/guides/configure-domains, "Wildcard domains"). */
+const trusted = value => origin(value) || (text(value) && /^https?:\/\/\*\./.test(value) && origin(value.replace('*.', '')))
+
+/** @typedef {(value: any, at: string) => void} Check throws with the name of the setting, never with its value */
+
+/** @param {(value: any) => boolean} test @returns {Check} */
+const is = test => (value, at) => {
+  if (!test(value)) throw new Error(`the setting "${at}" is missing or not valid`)
+}
+/** @param {Check} check @returns {Check} */
+const listOf = check => (value, at) => {
+  is(Array.isArray)(value, at)
+  value.forEach((/** @type {unknown} */ item, /** @type {number} */ index) => check(item, `${at}[${index}]`))
+}
+/** An object with these names only; those that end in `?` may be left out. @param {Record<string, Check>} names @returns {Check} */
+const shape = names => (value, at) => {
+  is(isObject)(value, at)
+  const path = (/** @type {string} */ name) => (at === '' ? name : `${at}.${name}`)
+  for (const name of Object.keys(value))
+    if (!Object.hasOwn(names, name) && !Object.hasOwn(names, `${name}?`)) throw new Error(`the settings have no "${path(name)}"`)
+  for (const [key, check] of Object.entries(names)) {
+    const name = key.replace(/\?$/, '')
+    if (value[name] !== undefined || name === key) check(value[name], path(name))
+  }
+}
+
+const checkSettings = shape({
+  origin: is(value => origin(value) && value.startsWith('https:')),
+  listen: shape({ host: is(text), port: is(port), certFile: is(text), keyFile: is(text) }),
+  database: shape({ host: is(text), port: is(port), database: is(text), user: is(text), password: is(text) }),
+  smtp: shape({ host: is(text), port: is(port) }),
+  appOrigins: listOf(is(origin)),
+  trustedOrigins: listOf(is(trusted)),
+  accounts: listOf(
+    shape({
+      'id?': is(uuid),
+      email: is(text),
+      name: is(text),
+      password: is(text),
+      'emailVerified?': is(flag),
+      'role?': is(oneOf('user', 'admin')),
+    }),
+  ),
+  organizations: listOf(
+    shape({
+      'id?': is(uuid),
+      name: is(text),
+      slug: is(text),
+      members: listOf(shape({ email: is(text), role: is(oneOf('owner', 'admin', 'member')) })),
+    }),
+  ),
+})
+
+/** The number of what has none in the settings: the same in every lab. @param {'user' | 'organization'} kind @param {string} name */
+export function numberOf(kind, name) {
+  const hex = createHash('sha256').update(`kovo-lab-neon ${kind} ${name}`).digest('hex')
+  // The form of a number made from a name (RFC 9562, version 5).
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+}
+
+/** @param {string} what @param {string[]} values */
+function eachOnce(what, values) {
+  const twice = values.find((value, index) => values.indexOf(value) !== index)
+  if (twice !== undefined) throw new Error(`the settings have ${what} ${JSON.stringify(twice)} twice`)
+}
+
+/** @param {unknown} given @returns {Settings} */
+export function parseSettings(given) {
+  if (!isObject(given)) throw new Error('the settings are not a JSON object')
+  checkSettings(given, '')
+  const settings = /** @type {any} */ (given)
+  // Better Auth keeps addresses in small letters.
+  const accounts = settings.accounts.map((/** @type {any} */ account) => {
+    const email = account.email.toLowerCase()
+    return { id: numberOf('user', email), emailVerified: false, role: 'user', ...account, email }
+  })
+  const organizations = settings.organizations.map((/** @type {any} */ organization) => ({
+    id: numberOf('organization', organization.name),
+    ...organization,
+    members: organization.members.map((/** @type {Member} */ member) => ({ ...member, email: member.email.toLowerCase() })),
+  }))
+  const each = (/** @type {any[]} */ list, /** @type {string} */ name) => list.map(item => item[name])
+  eachOnce('the account', each(accounts, 'email'))
+  eachOnce('the account number', each(accounts, 'id'))
+  eachOnce('the organization', each(organizations, 'slug'))
+  eachOnce('the organization number (give one of the two an `id`)', each(organizations, 'id'))
+  for (const { slug, members } of organizations) {
+    const emails = each(members, 'email')
+    eachOnce(`in the organization ${JSON.stringify(slug)} the member`, emails)
+    const stranger = emails.find(email => !each(accounts, 'email').includes(email))
+    if (stranger !== undefined) throw new Error(`the organization ${JSON.stringify(slug)} has the member ${stranger}, who has no account`)
+    // Whoever makes an organization is its owner, so one without an owner cannot come about at Neon.
+    if (!each(members, 'role').includes('owner')) throw new Error(`the organization ${JSON.stringify(slug)} has no owner`)
+  }
+  return { ...settings, accounts, organizations }
+}
+
+/** @param {string} path */
+export function readSettings(path) {
+  const given = readJsonFile(path)
+  if (given === undefined) throw new Error(`there is no settings file ${path}`)
+  return parseSettings(given)
+}

@@ -11,8 +11,8 @@ import { refreshTpBaseline } from './kernel-review-tp-baseline.mts'
 import {
   KERNEL_REVIEW_MODEL,
   type KernelReviewer,
-  neonSessionFallback,
   opusStandIn,
+  sessionRerun,
 } from './kernel-review-spillover-fallback.mts'
 import {
   deltaEscalation,
@@ -87,7 +87,7 @@ interface PassFailure {
  * `headMoved()` (the chain's reviewer-commit attestation) runs between the session and the gates, and again after a
  * fix-up session or a host review commit (which carries the reviewer's `Author-model:` trailer, so it attests like the reviewer's own).
  * `promptOf(model)` briefs the active reviewer; a Neon session that found no node, or died without a verdict or a commit,
- * re-runs the pass once on Opus. `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
+ * re-runs the pass once on Opus, and so does an Opus session that memory ended that way (`sessionRerun`). `scope` is `{ pass: 'full' }` or `{ pass: 'delta', eligibility }`;
  * no pass without a judgment this session made of this head (`missingJudgment`);
  * a delta pass returns `{ escalate }` (never a pass) on the reviewer's ESCALATE_FULL_REVIEW or a red delta-chain gate.
  */
@@ -118,11 +118,14 @@ export function runReviewPass(
   if (first.kind === 'unavailable')
     return standIn(opusStandIn(job.stream, first.cause, first.detail))
   let rev = first.result
-  const untouched = head() === before && reviewVerdictFromStdout(rev.stdout).kind === 'absent'
-  const died = untouched
-    ? neonSessionFallback(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL)
-    : null
-  if (died) return standIn(died)
+  // Any answer counts, also from a session that lost a child to the memory cap: a verdict line, a bare rejection, an escalation.
+  const answered =
+    reviewVerdictFromStdout(rev.stdout).kind !== 'absent' ||
+    reviewerRejection(rev) !== null ||
+    (scope.pass === 'delta' && deltaEscalation(rev) !== null)
+  const untouched = head() === before && !answered
+  const rerun = untouched ? sessionRerun(job.stream, reviewer, rev, KERNEL_REVIEW_MODEL) : null
+  if (rerun) return standIn(rerun)
   // Exit 42 hops ONCE to opus-cyber only under the shared Tier-1.5 policy (kernel-review-cyber-hop.mts: a genuine,
   // pre-commit safety stop); a refused hop, a second 42 or any other non-zero exit fails closed below.
   if (opus && !freshHead && rev.status === HANDOFF_EXIT_CODE) {

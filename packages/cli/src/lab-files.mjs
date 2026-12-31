@@ -13,9 +13,9 @@ import { redactText } from './fix-prompt.mjs'
 import { labClerkWiring, prepareLabClerk, TYPE_CLERK_KEYS } from './lab-clerk.mjs'
 import { LAB_COMPOSE_FILE, labAlias, labProjectName } from './lab-engine.mjs'
 import { labFilePlace, rememberLabFolder } from './lab-folders.mjs'
-import { readLabFirebase } from './lab-firebase-config.mjs'
 import { mintSignInClients, readLabSignIn } from './lab-idp.mjs'
 import { labEnvProblem, labSecretsToHide, prepareLabRepo } from './lab-repo-config.mjs'
+import { readSignInServices } from './lab-sign-in-services.mjs'
 import { mintLabSupabase, SUPABASE_NAME } from './lab-supabase.mjs'
 import { readLabSupabase } from './lab-supabase-config.mjs'
 import { settleLabVendors } from './lab-vendors.mjs'
@@ -25,7 +25,7 @@ import { settleLabVendors } from './lab-vendors.mjs'
  *   git: import('./lab-repo-copy.mjs').GitRunner,
  *   signInFile: Exclude<ReturnType<typeof readLabSignIn>, { kind: 'invalid' }>,
  *   supabase: Exclude<ReturnType<typeof readLabSupabase>, { kind: 'invalid' }>,
- *   firebase: Exclude<ReturnType<typeof readLabFirebase>, { kind: 'invalid' }>,
+ *   signInServices: import('./lab-sign-in-services.mjs').ServiceOn[],
  *   prepared: Extract<import('./lab-repo-config.mjs').LabRepoPreflight, { kind: 'prepared' }>,
  *   vendors: import('./lab-vendors.mjs').VendorReport[],
  *   clerk: Exclude<Awaited<ReturnType<typeof prepareLabClerk>>, { kind: 'failed' | 'old_library' }>,
@@ -111,8 +111,9 @@ export async function writeLabFiles(ctx, input, secrets) {
   // Before the lab file and `.kovo/.env` are read: the app's sign-in client id and secret must be in there.
   const signInFile = readLabSignIn(repoDir)
   if (signInFile.kind === 'invalid') return refused('compose_file', signInFile.reason)
-  const firebase = readLabFirebase(repoDir)
-  if (firebase.kind === 'invalid') return refused('compose_file', firebase.reason)
+  const standing = readSignInServices(repoDir)
+  if (standing.kind === 'invalid') return refused('compose_file', standing.reason)
+  const signInServices = standing.services
   const project = labProjectName(repoDir)
   beforeLabWrites(input.home, project, repoDir)
   mintSignInClients(repoDir, signInFile)
@@ -137,5 +138,7 @@ export async function writeLabFiles(ctx, input, secrets) {
   const clerked = labClerkWiring(clerk, vendors, prepared.externalServices)
   secrets.clerk.push(...clerked.secrets)
   secrets.clerkFrom = clerked.from
-  return { kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, firebase, prepared, vendors, clerk, clerked }
+  return {
+    kind: 'written', repoDir, composePath, shown, project, git, signInFile, supabase, signInServices, prepared, vendors, clerk, clerked,
+  }
 }

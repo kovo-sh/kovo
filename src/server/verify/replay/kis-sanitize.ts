@@ -64,6 +64,7 @@ import {
 import { redactUrlText } from './kis-param-pair-seal.ts'
 import { DIRECT_TEXT_WORK, type KisTextWork } from './kis-text-work.ts'
 import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
+import { sanitizeJarTakeovers } from './kis-takeover-db-codecs.ts'
 import type { KernelInputSnapshotV1, KisFact, KisPolicyPremise } from './kernel-input-snapshot.ts'
 import type { SealedHostBindingLedger } from '../../kernel/support/binding-ledger-types.ts'
 
@@ -296,7 +297,9 @@ const ownFieldsOf = (arm: ExchangePlanes): object =>
  * the signed database reads of the ledger. A value one of them holds is never sealed on the wire alone.
  */
 function verbatimValuesOf(s: KernelInputSnapshotV1): ReadonlySet<string> {
-  const { bindingLedger, policyPremise: _p, verdict: _v, runGrantCustody: _c, ...kept } = s
+  const { bindingLedger, policyPremise: _p, verdict: _v, runGrantCustody: _c, ...rest } = s
+  // A takeover's ids and handle are already kept by the arms and personas they name; its tags are no wire value.
+  const { jarTakeovers: _t, ...kept } = rest
   const core = authzCoreOf(s)
   const arms = kisArmsOf(s).map(({ arm }) => arm)
   const out = new Set<string>()
@@ -729,6 +732,7 @@ export function sanitizeKernelInputSnapshotWith(
       : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
     ...(bindingLedger ? { bindingLedger } : {}),
+    ...sanitizeJarTakeovers(s, str),
     // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
     ...(s.runGrantCustody
       ? {

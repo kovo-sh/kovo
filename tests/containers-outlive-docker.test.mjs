@@ -2,6 +2,7 @@
 // volumes open. Before the next engine starts, each of them gets the stop that `docker stop` gives it, and what runc still has of it
 // goes. A container of a running engine, or of another Docker of this user, is never touched.
 // The script is the real one, with a fake runc in a temp home: no Docker, systemd or real home.
+// @linux-only: the script under test reads the real /proc of the processes it ends
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'

@@ -74,7 +74,11 @@ function mayCarrySecret(exchange: CapturedExchange): boolean {
 }
 
 /** Whether somebody but Kovo's own proxy answered. */
-const isAnswered = ({ url, status, responseHeaders }: CapturedExchange): boolean =>
+export const isAnswered = ({
+  url,
+  status,
+  responseHeaders,
+}: Pick<CapturedExchange, 'url' | 'status' | 'responseHeaders'>): boolean =>
   URL.canParse(url) && status !== undefined && ownAnswerReason(url, responseHeaders) === null
 
 /** What a captured request carried. A body that was not read says nothing. */

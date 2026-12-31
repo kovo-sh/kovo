@@ -89,11 +89,15 @@ test('a pre-R3-05 verdict-flip failure short-circuits before the review and the 
       },
       startPreEnqueue: () => {
         started.push('pre-enqueue')
-        return new Promise(() => {})
+        return { done: new Promise(() => {}), cancel: async () => {} }
       },
       preR305StaticGate: async h => (h === head ? failure : null),
       preReviewGuard: () => null,
-      recheckFlake: () => ({ kind: 'ineligible', why: 'not-fast-test' }),
+      rechecks: {
+        now: () => ({ kind: 'ineligible', why: 'not-fast-test' }),
+        beside: () => assert.fail('nothing runs beside the static gate'),
+        guard: () => assert.fail('no guard ran'),
+      },
       reviewFailureDetail: 'kernel review failed',
       git: () => ({ code: 0, stdout: head, stderr: '' }),
       repoRoot: ROOT,

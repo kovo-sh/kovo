@@ -7,7 +7,9 @@
  *     control only those the account has, and then all of these as `permissions` too;
  *   - without an API it is a text only the tenant can read, good for its own `/userinfo`;
  *   - the ID token holds what `profile` and `email` ask for, and no role unless the tenant's own code adds one;
- *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one.
+ *   - a refresh token comes only with `offline_access`, and a renewal answers without a new one;
+ *   - it has two addresses for signing out, which lead only where the client's list allows ({@link auth0SignOut});
+ *   - an account may sign in to an organization it is a member of (`lab-idp-auth0-organizations.ts`).
  * What no public source settles is refused.
  */
 import { createHash } from 'node:crypto'
@@ -15,6 +17,11 @@ import type { ExtHttpReply, ExtHttpRequest } from './ext-mock-http.ts'
 import type { OidcClaims } from './ext-mock-oidc.ts'
 import { grantedScope, hasScope, OPENID_SCOPES } from './ext-oidc-tokens.ts'
 import type { OidcRequestCheck, OidcRules } from './ext-oidc-tokens.ts'
+import {
+  admitToOrganization,
+  askedOrganization,
+  organizationClaims,
+} from './lab-idp-auth0-organizations.ts'
 import type { LabIdpAccount, LabIdpAuth0Config } from './lab-idp-config.ts'
 
 /** Every address the tenant has in the lab. */
@@ -24,6 +31,9 @@ export const AUTH0_PATHS = Object.freeze({
   authorize: '/authorize',
   token: '/oauth/token',
   userinfo: '/userinfo',
+  revoke: '/oauth/revoke',
+  logout: '/v2/logout',
+  oidcLogout: '/oidc/logout',
 })
 
 // kovo-cap: physical:AUTH0_ACCESS_TOKEN_LIFETIME (Auth0's own default, an OAuth 2.0 token wire field)
@@ -108,7 +118,6 @@ function shownClaims(subject: Claims, scope: string, iat: number): Claims {
 
 /** Parameters that would change who signs in or how the request is read, and that the lab's tenant does not have. */
 type AbsentParameter =
-  | 'organization'
   | 'invitation'
   | 'request'
   | 'request_uri'
@@ -117,7 +126,6 @@ type AbsentParameter =
   | 'authorization_details'
   | 'dpop_jkt'
 const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
-  'organization',
   'invitation',
   'request',
   'request_uri',
@@ -129,10 +137,11 @@ const NOT_IN_THE_LAB: readonly AbsentParameter[] = [
 
 /** `connection`, `screen_hint` and `ui_locales` choose what the hosted page shows, so they change nothing here. */
 function checkAuth0Request(
-  { apis, defaultAudience }: LabIdpAuth0Config,
+  provider: LabIdpAuth0Config,
   asked: URLSearchParams,
   isPublic: boolean,
 ): OidcRequestCheck {
+  const { apis, defaultAudience } = provider
   const refused = (error: string, description: string): OidcRequestCheck => {
     return { kind: 'refused', error, description }
   }
@@ -142,6 +151,8 @@ function checkAuth0Request(
   const lacking = NOT_IN_THE_LAB.find(name => asked.has(name))
   if (lacking !== undefined)
     return refused('invalid_request', `the lab's Auth0 does not have ${lacking}`)
+  if (asked.has('organization') && provider.organizations.length === 0)
+    return refused('invalid_request', 'signIn.auth0 in .kovo/lab.json turns no organizations on')
   const challenge = asked.get('code_challenge')
   const method = asked.get('code_challenge_method')
   if ((challenge !== null || method !== null) && (!challenge || method !== 'S256'))
@@ -152,7 +163,10 @@ function checkAuth0Request(
   const audience = asked.get('audience') || defaultAudience
   if (audience !== null && !apis.some(api => api.audience === audience))
     return refused('access_denied', 'the audience is no API of signIn.auth0.apis in .kovo/lab.json')
-  return { kind: 'asks', audience, scope: asked.get('scope') ?? '' }
+  const organization = askedOrganization(provider, asked)
+  if (organization.kind === 'not_taken')
+    return refused('invalid_request', 'this client does not take the parameter organization')
+  return { kind: 'asks', audience, organization, scope: asked.get('scope') ?? '' }
 }
 
 export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
@@ -161,16 +175,20 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
   const permissionsOf = new Map(
     accounts.map(({ email, permissions }) => [subjectOf(provider, email), permissions]),
   )
+  const memberOf = new Map(
+    accounts.map(({ email, organizations }) => [subjectOf(provider, email), organizations]),
+  )
   return {
     scopes: OPENID_SCOPES,
     checkRequest: (asked, isPublic) => checkAuth0Request(provider, asked, isPublic),
+    admission: (sub, asked) => admitToOrganization(provider, memberOf.get(sub) ?? [], asked),
     renewedScope: (given, form) => {
       const audience = form.get('audience')
       if (audience && audience !== given.audience) return null
       const asked = form.get('scope')
       return asked ? grantedScope(asked, { scopes: given.scope.split(' ') }) : given.scope
     },
-    plan: ({ clientId, sub, audience, scope: asked }, { iat, subject }) => {
+    plan: ({ clientId, sub, audience, organization, scope: asked }, { iat, subject }) => {
       const api = apis.find(a => a.audience === audience)
       if (audience !== null && api === undefined) return null
       const has = permissionsOf.get(sub) ?? []
@@ -179,7 +197,8 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
       const scope = grantedScope(asked, { scopes: [...OPENID_SCOPES, ...rights] })
       const signsIn = hasScope(scope, 'openid')
       const lifetimeSec = AUTH0_ACCESS_TOKEN_LIFETIME_SEC
-      const claims = { scope, azp: clientId }
+      const ofOrganization = organizationClaims(provider, organization)
+      const claims = { scope, azp: clientId, ...ofOrganization }
       return {
         scope,
         accessToken:
@@ -196,7 +215,10 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
                 },
               },
         idToken: signsIn
-          ? { lifetimeSec: AUTH0_ID_TOKEN_LIFETIME_SEC, claims: shownClaims(subject, scope, iat) }
+          ? {
+              lifetimeSec: AUTH0_ID_TOKEN_LIFETIME_SEC,
+              claims: { ...shownClaims(subject, scope, iat), ...ofOrganization },
+            }
           : null,
         refreshToken: hasScope(scope, 'offline_access') ? 'once' : 'never',
       }
@@ -208,12 +230,74 @@ export function auth0Rules(provider: LabIdpAuth0Config): OidcRules {
   }
 }
 
+/** Auth0's two addresses for signing out: its older one, and OpenID Connect's (RP-Initiated Logout 1.0). */
+export type Auth0SignOutWay = 'v2' | 'oidc'
+
+/** Where the browser goes after signing out. `why`: for the page, so it holds nothing of the request. */
+export type Auth0SignOut =
+  | { readonly kind: 'leads_to'; readonly href: string }
+  /** The app asked for no address and lists none. */
+  | { readonly kind: 'stays' }
+  | { readonly kind: 'refused'; readonly why: string }
+
+/**
+ * `asked` as an address, when it is one of `listed`. Scheme and host have no case, the path has. Auth0 leaves the query and
+ * the part after `#` out at `/v2/logout`, but wants the exact address at `/oidc/logout`
+ * (https://auth0.com/docs/authenticate/login/logout, "Limitations" and "Add query string parameters").
+ */
+function listedAddress(asked: string, listed: readonly string[], way: Auth0SignOutWay): URL | null {
+  if (!URL.canParse(asked)) return null
+  const compared = (address: string): string => {
+    const url = new URL(address)
+    if (way === 'v2') url.search = url.hash = ''
+    return url.href
+  }
+  return listed.some(one => compared(one) === compared(asked)) ? new URL(asked) : null
+}
+
+/**
+ * Reads a request to sign out. The tenant keeps no session, so nothing ends here: it only says where the browser may go.
+ * `clientOf`: the client an ID token of this tenant was given to, an expired one's too; null for any other text.
+ */
+export function auth0SignOut(
+  { clients }: LabIdpAuth0Config,
+  way: Auth0SignOutWay,
+  asked: URLSearchParams,
+  clientOf: (idToken: string) => string | null,
+): Auth0SignOut {
+  const refused = (why: string): Auth0SignOut => ({ kind: 'refused', why })
+  // An empty parameter counts as none.
+  const hint = (way === 'oidc' && asked.get('id_token_hint')) || null
+  const hinted = hint === null ? null : clientOf(hint)
+  if (hint !== null && hinted === null)
+    return refused('id_token_hint is no ID token of this tenant.')
+  const named = asked.get('client_id') || hinted
+  if (hinted !== null && hinted !== named)
+    return refused('id_token_hint was given to another app than client_id.')
+  const client = clients.find(c => c.clientId === named)
+  if (named !== null && client === undefined)
+    return refused('The tenant has no app with this client_id.')
+  const listed = client?.logoutUris ?? []
+  const wanted = asked.get(way === 'v2' ? 'returnTo' : 'post_logout_redirect_uri') || listed[0]
+  if (wanted === undefined) return { kind: 'stays' }
+  if (client === undefined)
+    return refused(
+      'Without client_id Auth0 looks in a list of the whole tenant, which the lab does not have.',
+    )
+  const to = listedAddress(wanted, listed, way)
+  if (to === null)
+    return refused('The address to return to is not in logoutUris of this app in .kovo/lab.json.')
+  const state = way === 'oidc' ? asked.get('state') : null
+  if (state !== null) to.searchParams.set('state', state)
+  return { kind: 'leads_to', href: to.href }
+}
+
 const isJson = ({ headers }: ExtHttpRequest): boolean => {
   const type = headers.find(([name]) => name.toLowerCase() === 'content-type')?.[1] ?? ''
   return type.split(';')[0]?.trim().toLowerCase() === 'application/json'
 }
 
-/** Auth0's token address takes JSON too: the same request as a form; null when the JSON is not one of plain texts. */
+/** Auth0's token and revocation addresses take JSON too: the same request as a form; null when the JSON is not one of plain texts. */
 export function auth0TokenRequest(req: ExtHttpRequest): ExtHttpRequest | null {
   if (!isJson(req)) return req
   let body: unknown
@@ -240,7 +324,9 @@ export function auth0Refusal(
   const at = `Auth0 stand-in: ${method} ${path}`
   if (status === 404) return `${at} is not in the lab (404)`
   const header = (name: string) => headers.find(([key]) => key === name)?.[1]
-  const location = header('location')
+  // After signing out the browser goes to the app's own address, whose query is no answer of the tenant.
+  const signsOut = path === AUTH0_PATHS.logout || path === AUTH0_PATHS.oidcLogout
+  const location = signsOut ? undefined : header('location')
   const error =
     location !== undefined
       ? new URL(location, 'https://lab.invalid').searchParams.get('error')

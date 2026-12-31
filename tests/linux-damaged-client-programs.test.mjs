@@ -1,3 +1,4 @@
+// @linux-only: every case is about Kovo's Linux sandbox
 // Kovo's docker, compose and buildx on Linux: a file that is there and cannot run counts as missing, for Kovo's own Docker and for
 // its VM. Setup compares it with its pinned hash and fetches only that program again, and says that it installed something only when
 // it did.
