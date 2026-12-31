@@ -87,6 +87,30 @@ function sealGuestAtomHmacs(
   const kept = (raw as readonly string[]).filter(h => cookies.has(h) && !persona.has(h))
   return Object.freeze([...new Set(kept)]) as readonly WireBindingHmac[]
 }
+const hmacList = (raw: unknown): readonly string[] | null =>
+  Array.isArray(raw) && raw.length > 0 && (raw as readonly unknown[]).every(nonBlank)
+    ? Object.freeze([...(raw as readonly string[])])
+    : null
+/**
+ * Seal a `renewed_persona` binding: every renewed value rode the request as a cookie, none is also a vault value it claims
+ * to descend from, and it names those vault values. Anything else is malformed (`null`).
+ */
+function sealRenewedBinding(
+  b: Readonly<Record<string, unknown>>,
+  atoms: readonly WireCredentialAtom[],
+): HostWireAuthCustody['hostPersonaBinding'] | null {
+  const atomHmacs = hmacList(b.atomHmacs),
+    rootHmacs = hmacList(b.rootHmacs),
+    cookies = new Set<string>(atoms.filter(a => a.carrier === 'cookie').map(a => a.valueHmac))
+  if (!nonBlank(b.personaHandle) || atomHmacs === null || rootHmacs === null) return null
+  if (!atomHmacs.every(h => cookies.has(h) && !rootHmacs.includes(h))) return null
+  return Object.freeze({
+    kind: 'renewed_persona',
+    personaHandle: b.personaHandle,
+    atomHmacs,
+    rootHmacs,
+  }) as HostWireAuthCustody['hostPersonaBinding']
+}
 /**
  * C104a W0-A1: seal the host's broker wire-auth custody plane (`WireAuthCustodyPlane`). Only a well-formed `projected`
  * custody seals; `unprojected`, absent, or malformed records (blank HMAC / name / handle, non-array plane, a `persona`
@@ -121,7 +145,11 @@ export function sealWireAuthCustody(
       personaHandle: b.personaHandle,
       atomHmacs,
     }) as HostWireAuthCustody['hostPersonaBinding']
-  } else return null
+  } else {
+    const renewed = b.kind === 'renewed_persona' ? sealRenewedBinding(b, wireCredentialAtoms) : null
+    if (renewed === null) return null
+    hostPersonaBinding = renewed
+  }
   const guestAtomHmacs = sealGuestAtomHmacs(
     c.guestAtomHmacs,
     wireCredentialAtoms,
@@ -136,7 +164,43 @@ export function sealWireAuthCustody(
   })
 }
 /**
- * C104a W0-A1 actor identity (`null` = anonymous): a broker `persona` binding decides it (the vault handle). `unbound`
+ * P28-K2: the persona session the broker attests on this hop's wire (`null`: none). A vault-injected `Cookie` (or header)
+ * never rides the recorded caller header plane, so only host-sealed custody attests it: a `persona` or `renewed_persona`
+ * binding, nothing withheld, and >= 1 bound atom on the wire that is not guest-stamped. Absent, unprojected, `unbound`,
+ * guest-only, ablated or atom-free custody attests nothing (the header plane alone decides). `session` names the vault
+ * values the bound atoms are or descend from; `others` names every remaining atom.
+ */
+export function sealedPersonaSession(c: SealedWireAuthCustody): {
+  readonly session: string
+  readonly others: string
+  readonly rootHmacs: readonly WireBindingHmac[]
+} | null {
+  if (c === null || c.hostPersonaBinding.kind === 'unbound' || c.livenessAblatedAtomHmac !== null)
+    return null
+  const b = c.hostPersonaBinding,
+    bound = new Set<string>(b.atomHmacs),
+    guest = new Set<string>(c.guestAtomHmacs ?? [])
+  if (!c.wireCredentialAtoms.some(a => bound.has(a.valueHmac) && !guest.has(a.valueHmac)))
+    return null
+  const rootHmacs = b.kind === 'renewed_persona' ? b.rootHmacs : b.atomHmacs
+  const key = (a: WireCredentialAtom) => JSON.stringify([a.carrier, a.name, a.valueHmac])
+  const slots = c.wireCredentialAtoms
+    .filter(a => bound.has(a.valueHmac))
+    .map(a => JSON.stringify([a.carrier, a.name]))
+  return {
+    session: JSON.stringify([b.personaHandle, [...new Set(rootHmacs)].sort(), slots.sort()]),
+    others: JSON.stringify(
+      c.wireCredentialAtoms
+        .filter(a => !bound.has(a.valueHmac))
+        .map(key)
+        .sort(),
+    ),
+    rootHmacs,
+  }
+}
+/**
+ * C104a W0-A1 actor identity (`null` = anonymous): a broker `persona` binding decides it (the vault handle), and so does
+ * a `renewed_persona` one (a session the server renewed from that vault). `unbound`
  * custody (anonymous, caller-minted or jar-only hops) attests no persona and no anonymity, so it and absent custody
  * keep the caller's already-filtered persona label (`legacyActor`).
  */
@@ -145,7 +209,8 @@ export function canonicalActorOf(
   legacyActor: string | null,
 ): string | null {
   const binding = custody?.hostPersonaBinding
-  if (binding?.kind === 'persona') return binding.personaHandle.trim().toLowerCase()
+  if (binding !== undefined && binding.kind !== 'unbound')
+    return binding.personaHandle.trim().toLowerCase()
   return legacyActor?.toLowerCase() ?? null
 }
 /** Contradiction: both facts were observed and decoded, and they disagree. The only refuting unbound reasons. */

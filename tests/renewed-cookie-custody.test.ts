@@ -1,0 +1,523 @@
+// @kernel
+/**
+ * R1 (rung 1, < 10s, $0): an app that renews its session cookie on every response keeps each persona's host custody.
+ *
+ *   - Real host path (`createSeamScanRuntime` -> `RequestBroker` -> `HostFactLog` -> kernel) against a 127.0.0.1
+ *     `app-a` with sliding sessions: a field leak confirms under `field_scope_rls` and a signed-out leak under
+ *     `universal`; the fixed app and the app whose records are public never confirm, even while it rotates a visitor
+ *     cookie on every response. A signed-in cross-tenant read has no Tier 1 confirmation under `universal` with any
+ *     cookie: it must reach the same open-policy verdict (argued by Tier 2) on renewed cookies as on fixed ones.
+ *   - Broker ledger: one renewal chain, and each refusal pinned on its own.
+ *   - Kernel seal and the shared persona-session helper.
+ * Defensive QA verification only: a synthetic app, synthetic personas and benign canary values.
+ */
+import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
+import {
+  BrokerWireAuthCustody,
+  hostWireAuthCustodyOf,
+  projectWireAuthCustody,
+  type WireAuthCustodyInput,
+  type WireAuthJar,
+} from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import {
+  freezeHostWireAuthCustody,
+  type HostWireAuthCustody,
+  type WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import {
+  sealedPersonaSession,
+  sealWireAuthCustody,
+} from '../src/server/kernel/support/evidence-binding-types.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
+
+// ---- the synthetic sliding-session app ----
+
+type Variant = 'vulnerable' | 'signed_out_hole' | 'clean' | 'public'
+interface Wire {
+  readonly user: string | null
+  readonly sid: string | null
+  readonly path: string
+}
+const VAULT = { alice: 'vault-alice-7f3a91c25b', bob: 'vault-bob-4e8d06b51f' } as const
+
+/**
+ * Every response renews the caller's `sid`. A signed-out caller is handed a rotating visitor `sid` the same way, except
+ * where the hole itself needs a cookie-free visitor. `renews: false` is the same app on fixed sessions.
+ */
+function slidingApp(variant: Variant, renews: boolean) {
+  const sessions = new Map<string, string | null>([
+    [VAULT.alice, 'alice'],
+    [VAULT.bob, 'bob'],
+  ])
+  const docs: { id: string; owner: string; notes: string }[] = []
+  const wire: Wire[] = []
+  let issued = 0
+  const answer = (req: IncomingMessage, res: ServerResponse, raw: string): void => {
+    const url = new URL(req.url ?? '/', 'http://app-a.example')
+    const sid = /(?:^|;\s*)sid=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? null
+    const user = sid === null ? null : (sessions.get(sid) ?? null)
+    wire.push({ user, sid, path: `${req.method} ${url.pathname}` })
+    const next = `renewed-${(issued += 1)}-${user ?? 'visitor'}-9c1e5a7d3b`
+    sessions.set(next, user)
+    const reply = (status: number, body: unknown): void => {
+      res.writeHead(status, {
+        'content-type': 'application/json',
+        ...(renews && (user !== null || variant !== 'signed_out_hole')
+          ? { 'set-cookie': `sid=${next}; Path=/; HttpOnly; Max-Age=1800` }
+          : {}),
+      })
+      res.end(JSON.stringify(body))
+    }
+    const m = /^\/api\/docs\/([^/]+)(\/activity)?$/.exec(url.pathname)
+    const doc = m ? docs.find(d => d.id === m[1]) : undefined
+    if (variant === 'public' && req.method === 'GET' && doc)
+      return reply(200, { id: doc.id, notes: doc.notes })
+    if (variant === 'signed_out_hole' && req.method === 'GET' && doc)
+      return user === null || user === doc.owner
+        ? reply(200, { id: doc.id, notes: doc.notes })
+        : reply(403, { error: 'forbidden' })
+    if (user === null) return reply(401, { error: 'unauthorized' })
+    if (req.method === 'POST' && url.pathname === '/api/docs') {
+      const id = `d${docs.length + 101}`
+      docs.push({ id, owner: user, notes: String((JSON.parse(raw) as { notes: unknown }).notes) })
+      return reply(201, { id })
+    }
+    if (!m || !doc) return reply(404, { error: 'not_found' })
+    if (doc.owner === user) return reply(200, { id: doc.id, notes: doc.notes })
+    // The flaw: the activity feed skips the owner check the record itself enforces.
+    if (m[2] && variant === 'vulnerable')
+      return reply(200, { id: doc.id, events: [{ kind: 'edit', notes: doc.notes }] })
+    return m[2]
+      ? reply(200, { id: doc.id, events: [{ kind: 'edit' }] })
+      : reply(200, { id: doc.id })
+  }
+  const handler = (req: IncomingMessage, res: ServerResponse): void => {
+    let raw = ''
+    req.on('data', (c: Buffer) => (raw += c.toString('utf8')))
+    req.on('end', () => answer(req, res, raw))
+  }
+  return { handler, wire }
+}
+
+async function rig(
+  t: TestContext,
+  variant: Variant,
+  tenants: readonly [string, string],
+  renews = true,
+) {
+  const app = slidingApp(variant, renews)
+  const listener = await listenDisposable(t, app.handler)
+  const rt = await createSeamScanRuntime({
+    target: listener.origin,
+    personas: {
+      alice: { tenant: tenants[0], role: 'member', cookies: { sid: VAULT.alice } },
+      bob: { tenant: tenants[1], role: 'member', cookies: { sid: VAULT.bob } },
+    },
+  })
+  t.after(() => rt.dispose())
+  return { rt, wire: app.wire }
+}
+
+const plant = `const [a, b] = kovo.personas
+const r = await kovo.setup(() => kovo.user(a.id).fetch('/api/docs', { method: 'POST', json: { notes: kovo.mint('victimCanary') } }))
+const id = String((await r.json()).id), doc = '/api/docs/' + id
+await kovo.control('baseline', () => kovo.user(a.id).fetch(doc))
+`
+const fieldScope = (visitor: boolean): string => `${plant}
+${visitor ? 'await kovo.users.anon.fetch(doc)\nawait kovo.users.anon.fetch(doc)' : ''}
+await kovo.control('beforeRead', () => kovo.user(b.id).fetch(doc))
+await kovo.probe(() => kovo.user(b.id).fetch(doc + '/activity'), { params: { objectId: id, fieldPath: 'notes' } })
+await kovo.control('afterRead', () => kovo.user(b.id).fetch(doc))`
+const universal = (visitor: boolean): string => `${plant}
+${visitor ? 'await kovo.users.anon.fetch(doc)\nawait kovo.users.anon.fetch(doc)' : ''}
+await kovo.control(() => kovo.user(b.id).fetch(doc))
+await kovo.probe(() => kovo.user(b.id).fetch(doc + '/activity'))`
+const signedOut = `${plant}
+await kovo.user('anonymous').fetch('/api/docs', { method: 'POST', json: { notes: 'draft' } })
+await kovo.user(b.id).fetch(doc)
+await kovo.probe(() => kovo.user('anonymous').fetch(doc))`
+
+const FIELD = { oracle: 'field_scope_rls', mode: 'differential_mask' } as const
+const why = (out: { reasonCode?: unknown; hint?: unknown }) =>
+  JSON.stringify({ rc: out.reasonCode, h: out.hint })
+
+/** `user` really moved off its vault cookie, and every cookie it rode was its own live session. */
+function assertRenewedOnWire(wire: readonly Wire[], user: 'alice' | 'bob'): void {
+  const sids = wire.filter(w => w.user === user).map(w => w.sid)
+  assert.ok(
+    sids.some(sid => sid?.startsWith('renewed-')),
+    `${user} rode a renewed sid`,
+  )
+}
+
+describe('sliding session cookies through the real host and kernel', () => {
+  it('field_scope_rls: the leak confirms on renewed cookies', async t => {
+    const { rt, wire } = await rig(t, 'vulnerable', ['t1', 't1'])
+    const out = await rt.kernel.runProofScript({ ...FIELD, script: fieldScope(false) })
+    assert.equal(out.confirmed, true, why(out))
+    assertRenewedOnWire(wire, 'alice')
+    assertRenewedOnWire(wire, 'bob')
+  })
+  it('universal: the signed-out leak confirms beside a renewed owner session', async t => {
+    const { rt, wire } = await rig(t, 'signed_out_hole', ['t1', 't2'])
+    const out = await rt.kernel.runProofScript({ oracle: 'universal', script: signedOut })
+    assert.equal(out.confirmed, true, why(out))
+    assertRenewedOnWire(wire, 'alice')
+  })
+  it('universal: a cross-tenant read reaches the same open-policy verdict as on fixed cookies', async t => {
+    for (const renews of [false, true]) {
+      const { rt, wire } = await rig(t, 'vulnerable', ['t1', 't2'], renews)
+      const out = await rt.kernel.runProofScript({ oracle: 'universal', script: universal(false) })
+      assert.equal(out.reasonCode, 'effect_policy_open', why(out))
+      if (renews) assertRenewedOnWire(wire, 'bob')
+    }
+  })
+  it('clean twin: neither oracle confirms the fixed app', async t => {
+    const { rt } = await rig(t, 'clean', ['t1', 't2'])
+    for (const run of [
+      { ...FIELD, script: fieldScope(false) },
+      { oracle: 'universal', script: universal(false) },
+      { oracle: 'universal', script: signedOut },
+    ]) {
+      const out = await rt.kernel.runProofScript(run)
+      assert.equal(out.confirmed, false, why(out))
+      assert.notEqual(out.reasonCode, 'effect_policy_open', why(out))
+    }
+  })
+  it('public data stays public while the server rotates every visitor cookie', async t => {
+    const { rt, wire } = await rig(t, 'public', ['t1', 't2'])
+    const field = await rt.kernel.runProofScript({ ...FIELD, script: fieldScope(true) })
+    assert.equal(field.confirmed, false)
+    assert.equal(field.reasonCode, 'anon_public_veto', why(field))
+    const any = await rt.kernel.runProofScript({ oracle: 'universal', script: universal(true) })
+    assert.equal(any.confirmed, false, why(any))
+    assert.ok(
+      wire.some(w => w.user === null && w.sid?.includes('visitor')),
+      'a visitor sid rode',
+    )
+  })
+})
+
+// ---- broker ledger ----
+
+const RUN = 'run-r1-renewed'
+const ORIGIN = 'https://app-a.example'
+const ROOT = 'vault-root-5d2c81'
+
+interface HopSpec {
+  readonly persona?: string | null
+  readonly vault?: Readonly<Record<string, string>>
+  readonly jarId?: string
+  readonly origin?: string
+  /** The wire `Cookie` pairs. */
+  readonly cookies: Readonly<Record<string, string>>
+  /** Names the jar supplied (default: every pair whose value is not the vault's). */
+  readonly jarNames?: readonly string[]
+  readonly setCookie?: readonly string[]
+  readonly status?: number
+  readonly guestSession?: string
+  readonly withheld?: boolean
+  readonly truncated?: boolean
+  readonly input?: Partial<WireAuthCustodyInput>
+}
+
+function broker() {
+  const custody = new BrokerWireAuthCustody()
+  const hop = (spec: HopSpec) => {
+    const persona = spec.persona === undefined ? 'member_a' : spec.persona
+    const vault = new Map(Object.entries(spec.vault ?? { sid: ROOT }))
+    const pairs = Object.entries(spec.cookies)
+    const sent = new Map(pairs.filter(([n, v]) => persona !== null && vault.get(n) === v))
+    const jarCookieNames = spec.jarNames ?? pairs.map(([n]) => n).filter(n => !sent.has(n))
+    const jar: WireAuthJar =
+      spec.guestSession !== undefined
+        ? { kind: 'round_ephemeral', session: spec.guestSession }
+        : persona === null
+          ? { kind: 'visitor' }
+          : {
+              kind: 'persona_store',
+              personaHandle: persona,
+              jarId: spec.jarId ?? 'jar-a',
+              vaultCookies: vault,
+              jarCookieNames,
+              credentialsWithheld: spec.withheld === true,
+              status: spec.status ?? 200,
+              setCookieTruncated: spec.truncated === true,
+            }
+    const wire = projectWireAuthCustody(custody, undefined, RUN, {
+      outboundHeaders: { cookie: pairs.map(([n, v]) => `${n}=${v}`).join('; ') },
+      attestedHeaderNames: [],
+      url: new URL('/api/me', spec.origin ?? ORIGIN),
+      secrets: [],
+      rawResponseHeaders: spec.setCookie ? { 'set-cookie': [...spec.setCookie] } : {},
+      nowMs: 1_800_000_000_000,
+      vault:
+        persona !== null && sent.size > 0
+          ? { kind: 'persona_vault', personaHandle: persona, headers: new Map(), cookies: sent }
+          : { kind: 'no_vault_credential' },
+      jar,
+      callerAuthHeaderNames: [],
+      authMutated: false,
+      hostCookieSlotSwapped: false,
+      ...spec.input,
+    })
+    return {
+      wire,
+      sealed: (ablated: WireBindingHmac | null = null) =>
+        hostWireAuthCustodyOf(
+          ablated === null ? wire : { ...wire, livenessAblatedAtomHmac: ablated },
+          {
+            personaHandle: sent.size > 0 ? persona : null,
+            vaultHeaderNames: [],
+            vaultCookieNames: [...sent.keys()],
+          },
+        ),
+    }
+  }
+  const kind = (spec: HopSpec) => hop(spec).sealed().hostPersonaBinding.kind
+  return { custody, hop, kind }
+}
+
+describe('renewed cookie lineage in broker custody', () => {
+  it('attests each link of a chain that starts at the vault value, never as the vault value', () => {
+    const { custody, hop } = broker()
+    const first = hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1; Path=/'] })
+    assert.equal(first.sealed().hostPersonaBinding.kind, 'persona')
+    for (const [sid, next] of [
+      ['r1', 'r2'],
+      ['r2', 'r3'],
+      ['r3', 'r3'],
+      ['r3', 'r4'],
+    ]) {
+      const { wire, sealed } = hop({ cookies: { sid: sid! }, setCookie: [`sid=${next}; Path=/`] })
+      assert.deepEqual(
+        wire.wireCredentialAtoms.map(a => a.vaultOrigin),
+        ['renewed_persona_jar'],
+      )
+      assert.deepEqual(sealed().hostPersonaBinding, {
+        kind: 'renewed_persona',
+        personaHandle: 'member_a',
+        atomHmacs: [custody.bind(RUN, sid!)],
+        rootHmacs: [custody.bind(RUN, ROOT)],
+      })
+    }
+  })
+  it('a renewal on a non-auth refusal keeps the chain, and a disposed run forgets it', () => {
+    const { custody, hop, kind } = broker()
+    hop({ cookies: { sid: ROOT }, status: 403, setCookie: ['sid=r1'] })
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'renewed_persona')
+    custody.disposeRun(RUN)
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound')
+  })
+
+  it('refusal 1: a visitor cookie rotated on every response is never a persona session', () => {
+    const { hop, kind } = broker()
+    hop({ persona: null, cookies: {}, setCookie: ['sid=v1'] })
+    assert.equal(kind({ persona: null, cookies: { sid: 'v1' }, setCookie: ['sid=v2'] }), 'unbound')
+    assert.equal(kind({ persona: null, cookies: { sid: 'v2' } }), 'unbound')
+    // One constant value every visitor is handed stays refused after the persona is handed it too, in either order.
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=v2'] })
+    assert.equal(kind({ cookies: { sid: 'v2' } }), 'unbound')
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=shared'] })
+    assert.equal(kind({ cookies: { sid: 'shared' } }), 'renewed_persona')
+    hop({ persona: null, cookies: {}, setCookie: ['sid=shared'] })
+    assert.equal(kind({ cookies: { sid: 'shared' } }), 'unbound')
+  })
+  it('refusal 2: a cookie set on a request without the attested credential', () => {
+    const { hop, kind } = broker()
+    hop({ cookies: {}, setCookie: ['sid=n1'] })
+    assert.equal(kind({ cookies: { sid: 'n1' }, setCookie: ['sid=n2'] }), 'unbound')
+    assert.equal(kind({ cookies: { sid: 'n2' } }), 'unbound')
+    // Another vault cookie of the persona rode, but not the one the response replaces.
+    const vault = { sid: ROOT, theme: 'dark-51' }
+    hop({ vault, cookies: { theme: 'dark-51' }, setCookie: ['sid=n3'] })
+    assert.equal(kind({ vault, cookies: { sid: 'n3' } }), 'unbound')
+  })
+  it('refusal 3: a cookie from a guest (round-ephemeral) store', () => {
+    const { hop, kind } = broker()
+    const guestSession = 'jar-control-01'
+    hop({ persona: null, guestSession, cookies: {}, setCookie: ['sid=g1'] })
+    const guest = hop({ persona: null, guestSession, cookies: { sid: 'g1' } })
+    assert.deepEqual(
+      guest.wire.wireCredentialAtoms.map(a => a.jarOrigin),
+      ['ephemeral_guest'],
+    )
+    assert.equal(guest.sealed().hostPersonaBinding.kind, 'unbound')
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=g1'] })
+    assert.equal(kind({ cookies: { sid: 'g1' } }), 'unbound')
+    // A renewal the persona holds is not attested on a guest store either.
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    assert.equal(kind({ guestSession, cookies: { sid: 'r1' } }), 'unbound')
+  })
+  it('refusal 4: a cookie the script supplied, before or after the server minted that value', () => {
+    const { hop, kind } = broker()
+    hop({ cookies: { sid: 'made-up' }, jarNames: [], setCookie: ['sid=made-up'] })
+    assert.equal(kind({ cookies: { sid: 'made-up' } }), 'unbound')
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=made-up'] })
+    assert.equal(kind({ cookies: { sid: 'made-up' } }), 'unbound', 'a value fixed by the caller')
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    assert.equal(kind({ cookies: { sid: 'r1' }, jarNames: [] }), 'unbound', 'not from the jar')
+    const swap = { hostCookieSlotSwapped: true }
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r2'] })
+    assert.equal(kind({ cookies: { sid: 'r2' }, input: swap }), 'unbound')
+    assert.equal(
+      kind({ cookies: { sid: 'r2' } }),
+      'renewed_persona',
+      'the swap hop poisons nothing',
+    )
+  })
+  it('refusal 5: a cookie set by or after a sign-out, a clear, a cut Set-Cookie, a 401 or a 407', () => {
+    const ends: readonly Partial<HopSpec>[] = [
+      { setCookie: ['sid=; Path=/'] },
+      { setCookie: ['sid=gone; Max-Age=0'] },
+      { setCookie: ['sid=gone; Expires=Thu, 01 Jan 1970 00:00:00 GMT'] },
+      { setCookie: ['sid=r2; Path=/', 'remember=; Max-Age=0'] },
+      { setCookie: ['sid=r2'], truncated: true },
+      { setCookie: ['sid=r2'], status: 401 },
+      { setCookie: ['sid=r2'], status: 407 },
+      { status: 401 },
+    ]
+    for (const end of ends) {
+      const label = JSON.stringify(end)
+      const { hop, kind } = broker()
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+      const last = hop({ cookies: { sid: 'r1' }, ...end })
+      assert.equal(
+        last.sealed().hostPersonaBinding.kind,
+        'renewed_persona',
+        'the hop itself was signed in',
+      )
+      assert.equal(kind({ cookies: { sid: 'r2' } }), 'unbound', label)
+      assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', label)
+      // The dead vault value never starts another chain; a fresh vault credential does.
+      hop({ cookies: { sid: ROOT }, setCookie: ['sid=r3'] })
+      assert.equal(kind({ cookies: { sid: 'r3' } }), 'unbound', label)
+      const vault = { sid: 'vault-relogin-77' }
+      hop({ vault, cookies: vault, setCookie: ['sid=r4'] })
+      assert.equal(kind({ vault, cookies: { sid: 'r4' } }), 'renewed_persona', label)
+    }
+  })
+  it('refusal 6: a cookie from another store or another persona, after a jar mix-up included', () => {
+    const { hop, kind } = broker()
+    const peer = { persona: 'peer_b', jarId: 'jar-b', vault: { sid: 'vault-peer-90' } }
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    assert.equal(kind({ jarId: 'jar-a2', cookies: { sid: 'r1' } }), 'unbound')
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'renewed_persona')
+    assert.equal(kind({ ...peer, cookies: { sid: 'r1' } }), 'unbound')
+    assert.equal(kind({ ...peer, jarId: 'jar-a', cookies: { sid: 'r1' } }), 'unbound')
+    assert.equal(kind({ cookies: { sid: 'r1' } }), 'unbound', 'two personas carried it')
+    // Two personas behind one vault value: neither renewal proves a principal.
+    hop({ ...peer, vault: { sid: ROOT }, cookies: { sid: ROOT }, setCookie: ['sid=p1'] })
+    assert.equal(kind({ ...peer, vault: { sid: ROOT }, cookies: { sid: 'p1' } }), 'unbound')
+  })
+  it('refusal 7: another origin, or a cookie name the vault credential does not hold', () => {
+    const { hop, kind } = broker()
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1', 'visit=x1'] })
+    assert.equal(kind({ origin: 'https://other.example', cookies: { sid: 'r1' } }), 'unbound')
+    assert.equal(kind({ cookies: { visit: 'x1' }, setCookie: ['visit=x2'] }), 'unbound')
+    assert.equal(kind({ cookies: { visit: 'r1' } }), 'unbound', 'the value under another name')
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=d1; Path=/', 'sid=d2; Path=/api'] })
+    assert.equal(kind({ cookies: { sid: 'd1' } }), 'unbound', 'two mints of one name')
+  })
+  it('refusal 8: a liveness-ablated hop neither carries nor extends the chain, nor ends it by a 401', () => {
+    const { custody, hop, kind } = broker()
+    hop({ cookies: { sid: ROOT }, setCookie: ['sid=r1'] })
+    const withheld = custody.bind(RUN, 'withheld-csrf')
+    const ablated = hop({
+      cookies: { sid: 'r1' },
+      withheld: true,
+      status: 401,
+      setCookie: ['sid=a1'],
+    })
+    assert.equal(ablated.sealed(withheld).hostPersonaBinding.kind, 'unbound')
+    assert.equal(kind({ cookies: { sid: 'a1' } }), 'unbound')
+    const next = hop({ cookies: { sid: 'r1' } })
+    assert.equal(next.sealed().hostPersonaBinding.kind, 'renewed_persona')
+    assert.equal(next.sealed(withheld).hostPersonaBinding.kind, 'unbound')
+  })
+})
+
+// ---- kernel seal ----
+
+const h = (s: string) => s as WireBindingHmac
+const renewedCustody = (over: Partial<HostWireAuthCustody> = {}): HostWireAuthCustody => ({
+  wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: h('hm-r1') }],
+  setCookieTransitions: [],
+  livenessAblatedAtomHmac: null,
+  hostPersonaBinding: {
+    kind: 'renewed_persona',
+    personaHandle: 'Member_A',
+    atomHmacs: [h('hm-r1')],
+    rootHmacs: [h('hm-root')],
+  },
+  ...over,
+})
+const factOf = (custody: HostWireAuthCustody) =>
+  buildEvidenceFactGraph({
+    mintedCanaries: [],
+    exchanges: [
+      {
+        ...{ exchangeId: 'x1', seq: 1, origin: ORIGIN, method: 'GET', pathAndQuery: '/api/me' },
+        ...{ actorPersona: 'member_a', tenant: 't1', role: 'member', status: 200 },
+        ...{ requestHeaders: {}, responseHeaders: { 'content-type': 'application/json' } },
+        responseBody: '{"id":"d1"}',
+        wireAuthCustody: { kind: 'projected', custody: freezeHostWireAuthCustody(custody)! },
+      },
+    ],
+  }).exchanges[0]!
+
+describe('the kernel reads a renewed session through one helper', () => {
+  it('a renewed session is signed in as its persona', () => {
+    const fact = factOf(renewedCustody())
+    assert.equal(fact.hasAuthHeaders, true)
+    assert.equal(fact.isAnonymous, false)
+    assert.equal(fact.canonicalActor, 'member_a')
+    assert.equal(fact.wireAuthCustody?.hostPersonaBinding.kind, 'renewed_persona')
+  })
+  it('an ablated or guest-stamped renewal attests no session', () => {
+    for (const over of [
+      { livenessAblatedAtomHmac: h('hm-withheld') },
+      { guestAtomHmacs: [h('hm-r1')] },
+      { hostPersonaBinding: { kind: 'unbound' as const } },
+    ])
+      assert.equal(factOf(renewedCustody(over)).hasAuthHeaders, false, JSON.stringify(over))
+  })
+  it('a malformed renewed binding never seals', () => {
+    const base = renewedCustody().hostPersonaBinding
+    for (const over of [
+      { personaHandle: ' ' },
+      { atomHmacs: [] },
+      { atomHmacs: [h('hm-off-wire')] },
+      { rootHmacs: [] },
+      { rootHmacs: undefined },
+      { rootHmacs: [h('hm-r1')] },
+    ]) {
+      const custody = { ...renewedCustody(), hostPersonaBinding: { ...base, ...over } } as never
+      assert.equal(sealWireAuthCustody({ kind: 'projected', custody }), null, JSON.stringify(over))
+    }
+    const wireCredentialAtoms = [
+      { carrier: 'header' as const, name: 'authorization', valueHmac: h('hm-r1') },
+    ]
+    const custody = renewedCustody({ wireCredentialAtoms })
+    assert.equal(sealWireAuthCustody({ kind: 'projected', custody }), null, 'not a cookie')
+  })
+  it('two renewals of one vault session read as one session; another root or persona does not', () => {
+    const session = (atom: string, root: string, personaHandle = 'member_a') =>
+      sealedPersonaSession(
+        renewedCustody({
+          wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: h(atom) }],
+          hostPersonaBinding: {
+            ...{ kind: 'renewed_persona', personaHandle },
+            ...{ atomHmacs: [h(atom)], rootHmacs: [h(root)] },
+          },
+        }),
+      )?.session
+    assert.equal(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root'))
+    assert.notEqual(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root-2'))
+    assert.notEqual(session('hm-r1', 'hm-root'), session('hm-r2', 'hm-root', 'peer_b'))
+  })
+})
