@@ -23,7 +23,10 @@ import {
 import type { LiveRunGraph } from '../src/server/engine/live-adapters.ts'
 import { feedDisposableObjects } from '../src/server/engine/live-egress-disposable.ts'
 import { buildV9Grant } from '../src/server/engine/live-seam-helpers.ts'
-import { openRunDisposableObjects } from '../src/server/orchestration/run-disposable-objects-seed.ts'
+import {
+  openRunDisposableObjects,
+  type RunDisposableObjectSeeds,
+} from '../src/server/orchestration/run-disposable-objects-seed.ts'
 import type { Run } from '../src/server/store.ts'
 
 const LAB = requireCanonicalOrigin('http://127.0.0.1:4013')
@@ -343,6 +346,55 @@ describe('isPrivilegeOrCredentialPath', () => {
   })
 })
 
+type Phase0Frame = RunDisposableObjectSeeds['phase0Frames'][number]
+
+const phase0Frame = (over: Partial<Phase0Frame>): Phase0Frame => ({
+  ...{ origin: LAB, method: 'GET', pathAndQuery: '/api/home', status: 200, entityIds: [] },
+  ...{ responseHeaders: {}, rawResponseBody: null, responseBodyTruncated: false },
+  ...over,
+})
+
+describe('rows seen on the wire before the session are baseline whatever their ID looks like', () => {
+  const ledgerAfter = (frame: Partial<Phase0Frame>): RunDisposableObjectLedger => {
+    const port = openRunDisposableObjects({
+      ...{ environment: 'local-lab', approvedOrigins: [LAB], personas: new Map() },
+      phase0Frames: [phase0Frame(frame)],
+    })
+    assert.ok(port.kind === 'tracked')
+    return port.ledger
+  }
+  // `entityIds` stays empty below: its grammar takes neither ID.
+  for (const id of ['V1StGXR8_Z', 'general']) {
+    const at = `/api/boards/${id}`
+    const bodies: [string, Partial<Phase0Frame>][] = [
+      ['listed', { pathAndQuery: '/api/boards', rawResponseBody: JSON.stringify([{ id }]) }],
+      ['named by a write', { method: 'POST', rawResponseBody: JSON.stringify({ board: { id } }) }],
+      ['addressed', { pathAndQuery: at, rawResponseBody: '{"title":"t"}' }],
+    ]
+    for (const [how, frame] of bodies)
+      it(`${id}, ${how}: a create answer naming it never makes it the run's own`, () => {
+        const ledger = ledgerAfter(frame)
+        create(ledger, '/api/boards', { id })
+        assert.equal(ledger.lookup(LAB, at).kind, 'not_disposable')
+        create(ledger, '/api/boards', { id: 'fresh-one' })
+        assert.equal(ledger.lookup(LAB, '/api/boards/fresh-one').kind, 'disposable_run_created')
+      })
+  }
+
+  it('a listing the host could not read in full binds a 201 only', () => {
+    for (const frame of [
+      { rawResponseBody: '[{"id":"gen', responseBodyTruncated: true },
+      { rawResponseBody: '<a href="/api/boards/general">General</a>' },
+    ]) {
+      const ledger = ledgerAfter({ pathAndQuery: '/api/boards', ...frame })
+      create(ledger, '/api/boards', { id: 'general' }, { status: 200 })
+      assert.equal(ledger.lookup(LAB, '/api/boards/general').kind, 'not_disposable')
+      create(ledger, '/api/boards', { id: 'fresh-one' })
+      assert.equal(ledger.lookup(LAB, '/api/boards/fresh-one').kind, 'disposable_run_created')
+    }
+  })
+})
+
 describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (end to end)', () => {
   function labGrant(disposableObjects: RunDisposableObjectPort) {
     const events: { kind: string; meta: Record<string, unknown> }[] = []
@@ -433,7 +485,7 @@ describe('P24-BS1b: run session seeds + live egress feed + production v9 grant (
           },
         ],
       ]),
-      phase0Frames: [{ origin: LAB, entityIds: ['43'] }],
+      phase0Frames: [phase0Frame({ entityIds: ['43'] })],
     })
     // The run reads a seeded list, then creates two objects (JSON body + same-origin Location redirect).
     egress(port, 'GET', '/api/items', 200, [{ id: 44 }])
