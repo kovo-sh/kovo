@@ -519,13 +519,14 @@ function sanitizeRbacClaim(claim: AuthzRbacClaim, str: (v: string) => string): A
   switch (claim.kind) {
     case 'canonical_refusal':
       return claim
+    // Recorded only (`retired_claim`): an old capsule is still sanitized before it is stored again.
     case 'role_defining_mutation': {
       const roles = { member: str(claim.roles.member), superior: str(claim.roles.superior) }
       const principal = sanitizePrincipalKey(claim.subject.principal, str)
       return { ...claim, roles, subject: { principal, id: str(claim.subject.id) } }
     }
     default:
-      return assertNever(claim, 'WireRbacClaim')
+      return assertNever(claim, 'KisRbacClaim')
   }
 }
 

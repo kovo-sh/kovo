@@ -1,8 +1,8 @@
 {
   "id": "c10-tp-rbac-role-change-capability-unlock",
-  "side": "tp",
+  "side": "fp",
   "archetype": "v10-intra-tenant-rbac-c10-role-change-capability-unlock",
-  "description": "A member self-promotes to owner via an owner-only role_change; the owner-gated audit-log sibling flips 403 -> 200 for the same member session while the anonymous control is denied. The wire RBAC core confirms it as a role-defining mutation: the owner assigned the member's role at the member's own path, and only the raised role value separates the two writes.",
+  "description": "A member self-promotes to owner via an owner-only role_change; the owner-gated audit-log sibling flips 403 -> 200 for the same member session while the anonymous control is denied. Tier 1 settles it `effect_policy_open`: the role-defining mutation claim is retired, and nothing refused the member this write, so Tier 2 argues it.",
   "covers": {
     "files": [
       "src/server/kernel/authz/wire-rbac-core.ts",
@@ -35,7 +35,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {

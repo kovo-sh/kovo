@@ -93,6 +93,12 @@ const savedKeys = ({ steps: { model_key: step } }) =>
   /** @type {string[]} */ (step.status === 'done' ? (step.details.savedKeys ?? []) : [])
 
 /**
+ * The keys that do not count after a `--found-key yes`: it takes back the no to the key of the last question, without one every no.
+ * @param {Pick<import('./setup-state.mjs').SetupState, 'passedKeys' | 'askedKey'>} state
+ */
+const passedAfterYes = ({ passedKeys = [], askedKey }) => (askedKey === undefined ? [] : passedKeys.filter(mark => mark !== askedKey.mark))
+
+/**
  * The first key that is there and that Kovo has not saved already.
  * @param {object} ctx @param {import('./setup-state.mjs').SetupState} state @param {typeof import('./setup-deps.mjs').setupDeps} deps
  * @param {Pick<Parameters<typeof findModelKey>[1], 'passed' | 'kept' | 'asks'>} look
@@ -123,7 +129,8 @@ export async function wantsOtherKey(ctx, home, state, flags, deps) {
     return asks || (isOpenRouter(wantedPlace(state)) && readSignInState(home)?.kind === 'saved')
   }
   if (creditWarning(state) !== null && (flags['model-key'] || declined)) return true
-  if (flags['found-key'] === 'yes') return 'key' in (await keyThere(ctx, state, deps, { passed: [], kept: false, asks: true }))
+  if (flags['found-key'] === 'yes')
+    return 'key' in (await keyThere(ctx, state, deps, { passed: passedAfterYes(state), kept: false, asks: true }))
   if (flags['model-key']) {
     const found = await keyThere(ctx, state, deps, { passed: state.passedKeys ?? [], kept: false, asks: false })
     if (found.kind === 'environment') return true
@@ -154,6 +161,13 @@ export async function declineWaitingKey(ctx, home, state, deps) {
   dropPendingKey(home, record)
   return loadSetupState(home, ctx.now())
 }
+
+/** @typedef {import('./setup-state.mjs').AskedKey} AskedKey */
+
+/** The key a question is about, without the key. @param {import('./found-model-key.mjs').KeyThere} found @returns {AskedKey} */
+const askedKeyOf = ({ key, from, place }) => ({ provider: place.provider, from, mark: keyMark(key) })
+/** @param {AskedKey} a @param {AskedKey} b */
+const sameKey = (a, b) => a.provider === b.provider && a.from === b.from && a.mark === b.mark
 
 /**
  * The key step: the key Kovo was given, one that is there already (`found-model-key.mjs`), else the browser sign-in, which runs in the
@@ -216,13 +230,18 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const { passedKeys: passed = [] } = loadSetupState(home, ctx.now())
     return keyThere(ctx, state, deps, { passed, kept, asks: !inChat })
   }
+  // The key a `--found-key yes` is about: the one of the last question, else the first that needs a yes. Never a second one.
+  let agreed = loadSetupState(home, ctx.now()).askedKey
   if (flags['found-key'] !== undefined) {
-    // A yes also takes back an earlier no; a no is also about the kept key.
+    // A yes also takes back an earlier no to that key; a no is also about the kept key.
     const { passedKeys, keptKey, ...rest } = loadSetupState(home, ctx.now())
     // Without the kept key nothing else would say that the user has chosen its provider.
     const choice = keptKey === undefined || isOpenRouter(place) ? {} : { modelProvider: place }
     if (declines) saveSetupState(home, { ...choice, ...rest, ...(passedKeys === undefined ? {} : { passedKeys }) })
-    else saveSetupState(home, { ...rest, ...(keptKey === undefined ? {} : { keptKey }) })
+    else {
+      const stillPassed = passedAfterYes({ passedKeys, askedKey: agreed })
+      saveSetupState(home, { ...rest, passedKeys: stillPassed, ...(keptKey === undefined ? {} : { keptKey }) })
+    }
   }
   let found = await look()
   for (; declines && 'key' in found; found = await look()) passOver(ctx, home, found.key)
@@ -241,8 +260,12 @@ async function takeModelKey(ctx, home, state, flags, deps, { sink, command, inCh
     const which = `${found.from} ${endsIn(found.key)}`
     // With the region the user chose.
     const at = found.place.provider === place.provider ? place : found.place
-    if (found.kind !== 'environment' && flags['found-key'] !== 'yes') {
+    const asked = askedKeyOf(found)
+    if (found.kind !== 'environment') agreed ??= asked
+    const saidYes = flags['found-key'] === 'yes' && agreed !== undefined && sameKey(agreed, asked)
+    if (found.kind !== 'environment' && !saidYes) {
       const question = `Kovo found ${aKey(at)} ${which}. Use it for Kovo?`
+      saveSetupState(home, { ...loadSetupState(home, ctx.now()), askedKey: asked })
       const answer = ask === null ? 'left' : await confirm(ask, question, 'yes')
       if (answer === 'left') return { kind: 'question', outcome: mayUse(question, found.yes) }
       if (answer === 'no') {

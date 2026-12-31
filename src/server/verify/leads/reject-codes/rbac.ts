@@ -202,8 +202,8 @@ const KERNEL = {
   field_mask_self_target: 'premise_gap',
   field_mask_readback_unbound: 'flash_suppliable',
   // AuthZ kernel wire RBAC core: a missing or mis-ordered arm proves nothing either way, so no code refutes. A ledger the
-  // host failed to seal is an integrity fault; a citation that cannot carry its claim (an identical framing, a write
-  // that is no role raise) is a premise gap.
+  // host failed to seal is an integrity fault; a citation that cannot carry its claim (an identical framing) is a
+  // premise gap.
   wire_rbac_ledger_unsealed: 'script_defect',
   wire_rbac_window_unquiesced: 'flash_suppliable',
   wire_rbac_arms_unbound: 'flash_suppliable',
@@ -214,8 +214,6 @@ const KERNEL = {
   wire_rbac_effect_unproven: 'flash_suppliable',
   wire_rbac_framing_delta_absent: 'premise_gap',
   wire_rbac_refusal_not_reconfirmed: 'flash_suppliable',
-  wire_rbac_role_assignment_unbound: 'premise_gap',
-  wire_rbac_capability_unlock_unproven: 'flash_suppliable',
 } as const satisfies Record<
   Exclude<
     | ResourceScopedRbacRejectCode

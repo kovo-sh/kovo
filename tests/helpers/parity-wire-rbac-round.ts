@@ -18,9 +18,8 @@ import { foldRequestHeaders } from '../../src/server/kernel/support/object-addre
 import type { AttestedExchangeRef, ForkId, S0EpochId } from '../../src/shared/brands.ts'
 import { assertNever } from '../../src/shared/run-status.ts'
 
-/** The canary every pinned round plants, and the member's id its role writes name. */
+/** The canary every pinned round plants. */
 export const WIRE_RBAC_MARKER = 'kovo_tc_5f0c9a7be1d24c3896aa01b2c3d4e5f6' as HostCanary
-export const WIRE_RBAC_MEMBER_ID = 'mem_a1'
 
 /** One pinned round of a corpus case's `wireRbacPins`. */
 export interface WireRbacPin {
@@ -62,7 +61,7 @@ export function wireRbacInputOf(round: WireRbacRound): {
           captureTruncated: h.truncated ?? false,
         },
         request: {
-          origin: h.origin ?? 'https://app-a.example.test',
+          origin: 'https://app-a.example.test',
           method: h.method,
           headers: headersOf(h),
           attestedAuthHeaders: ['authorization'],
@@ -84,24 +83,13 @@ export function wireRbacInputOf(round: WireRbacRound): {
     sessionCustody: 's0_immutable_vault',
     ledgerDispatches: hops.map(h => r(h.id)),
   }
-  const claim: WireRbacClaim =
-    round.claim === 'canonical_refusal'
-      ? {
-          kind: 'canonical_refusal',
-          deniedBefore: r('deniedBefore'),
-          deniedAfter: r('deniedAfter'),
-          superior: r('superior'),
-          marker: WIRE_RBAC_MARKER,
-        }
-      : {
-          kind: 'role_defining_mutation',
-          roles: { member: 'member', superior: 'owner' },
-          subject: { principal: 'member', id: round.memberId },
-          assigned: r('assigned'),
-          refused: r('refused'),
-          unlocked: r('unlocked'),
-          superior: r('superior'),
-        }
+  const claim: WireRbacClaim = {
+    kind: round.claim,
+    deniedBefore: r('deniedBefore'),
+    deniedAfter: r('deniedAfter'),
+    superior: r('superior'),
+    marker: WIRE_RBAC_MARKER,
+  }
   const ledger = hops.map(h => ({
     ref: r(h.id),
     principal: h.who,

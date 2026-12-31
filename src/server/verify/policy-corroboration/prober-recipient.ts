@@ -34,6 +34,7 @@ import { kisQueryPairsOf } from '../replay/kis-capsule-arms.ts'
 import { spellsConfigRole } from '../replay/kis-config-roles.ts'
 import { readOwnExactId } from './exact-id.ts'
 import { perFact } from './per-fact-memo.ts'
+import { protocolCallOf, soleArgumentIdOf } from './protocol-call.ts'
 import { sharesAccount } from './shared-account.ts'
 import {
   decodedRequestOf,
@@ -84,6 +85,22 @@ export const standaloneRecordsOf = perFact((f): ReadonlyMap<string, JsonRecord> 
   }
   return out
 })
+
+/** Where each protocol answers one call with its result, by transport prefix of the opId. */
+const isResultPath = (opId: string, path: string): boolean =>
+  opId.startsWith('gql:')
+    ? path.startsWith('.data.') && path.split('.').length === 3
+    : path === '.result' || path === '.result.data' || path === '.result.data.json'
+
+/** The record a protocol call answered as its own result; `null`: no call, a listing, or no one record to tell. */
+export function resultRecordOf(f: KisFact): JsonRecord | null {
+  const call = protocolCallOf(f)
+  if (call === null) return null
+  const results = [...standaloneRecordsOf(f)].filter(
+    ([path, record]) => isResultPath(call.opId, path) && readOwnExactId(record) !== null,
+  )
+  return results.length === 1 ? results[0]![1] : null
+}
 
 /** A read the application answered whole. */
 const isWholeServedRead = (f: KisFact): boolean =>
@@ -148,25 +165,31 @@ export const candidateIdsOf = (
 /**
  * How an addressed read shows a persona its own record (`null`: it does not). The document's root record must state one of
  * the persona's `identities` that is no bare number, and a path must name an id that is the persona's: such an identity, or
- * one of `ownIds`, which its own selectorless reads state. An order holding the persona's mailbox names another id.
+ * one of `ownIds`, which its own selectorless reads state. An order holding the persona's mailbox names another id. A
+ * protocol call is addressed like a path by the only argument it sends, and its result is the root record.
  */
 export function selfReadAddressOf(
   f: KisFact,
   identities: ReadonlySet<string>,
   ownIds: ReadonlySet<string>,
 ): SelfAddress['by'] | null {
-  const address = selfAddressOf(
-    decodedRequestOf(f),
-    f.path,
-    kisQueryPairsOf(f).map(([, value]) => value),
-  )
+  const call = protocolCallOf(f)
+  const calledId = call === null ? null : soleArgumentIdOf(call)
+  const address: SelfAddress | null =
+    calledId === null
+      ? selfAddressOf(
+          decodedRequestOf(f),
+          f.path,
+          kisQueryPairsOf(f).map(([, value]) => value),
+        )
+      : { by: 'path', id: calledId }
   if (address === null || !isWholeServedRead(f)) return null
   const isDistinctive = (v: string): boolean => identities.has(v) && !isNumericSegment(v)
-  const root = standaloneRecordsOf(f).get('') ?? {}
+  const root = (call === null ? standaloneRecordsOf(f).get('') : resultRecordOf(f)) ?? {}
   if (!Object.values(root).some(value => isDistinctive(selfIdNorm(value)))) return null
   if (address.by === 'query') return 'query'
   const { id } = address
-  return rootIdOf(f) === id && (isDistinctive(id) || ownIds.has(id)) ? 'path' : null
+  return readOwnExactId(root) === id && (isDistinctive(id) || ownIds.has(id)) ? 'path' : null
 }
 
 /** One bare mailbox (`local@domain`, no whitespace). */

@@ -22,9 +22,12 @@ const IN_CHANNELS = [
 ] as const
 /** The questions that a page of the browser library asks through its two channels. J20: a query without its index. */
 export const CHANNEL_QUESTIONS: readonly string[] = [...EXPECTED.keys()].filter(
-  id => id !== 'J20' && ('JK'.includes(id.charAt(0)) || IN_CHANNELS.some(one => one === id)),
+  id => id !== 'J20' && ('JKX'.includes(id.charAt(0)) || IN_CHANNELS.some(one => one === id)),
 )
-/** The same as streams of gRPC, which the browser library sends in Node. J21 to J23 are about a browser, and P and Q about its address. */
+/**
+ * The same as streams of gRPC, which the browser library sends in Node. J21 to J23 are about a browser, P and Q about its address, and X
+ * about how it leaves.
+ */
 export const STREAM_QUESTIONS: readonly string[] = CHANNEL_QUESTIONS.filter(
   id => /^[JKU]/.test(id) && !['J21', 'J22', 'J23'].includes(id),
 )

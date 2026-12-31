@@ -84,19 +84,23 @@ export function evaluateSnapshot(s: KernelInputSnapshotV1): KisReplayResult | nu
   }
 }
 
-/** The unchanged core over the re-sealed round (`null`: the capsule's custody is forged or no longer seals). */
+/**
+ * The unchanged core over the re-sealed round (`null`: the capsule's custody is forged or no longer seals).
+ * `retired_claim`: the round seals, but the kernel arm that judged its claim is deleted.
+ */
 function settleAuthzCore(
   s: KernelInputSnapshotV1,
   family: KisAuthzCoreCapsule['family'],
-): WitnessedAuthzOutcome | null {
+): WitnessedAuthzOutcome | 'retired_claim' | null {
   switch (family) {
     case 'authz_effect': {
       const input = hydrateAuthzEffectInput(s)
       return input && settleAuthzEffect(input)
     }
     case 'wire_rbac': {
-      const input = hydrateWireRbacInput(s)
-      return input && settleWireRbac(input)
+      const hydrated = hydrateWireRbacInput(s)
+      if (hydrated === null) return null
+      return hydrated.kind === 'input' ? settleWireRbac(hydrated.input) : hydrated.kind
     }
     default:
       return assertNever(family, 'KisAuthzCoreFamily')
@@ -109,6 +113,8 @@ function evaluateAuthzCore(
   family: KisAuthzCoreCapsule['family'],
 ): KisKernelResult {
   const outcome = settleAuthzCore(s, family)
+  if (outcome === 'retired_claim')
+    return openPolicy('retired_claim: no kernel rule judges a role-defining mutation')
   if (outcome !== null) return authzOutcomeVerdictOf(outcome)
   const refused = 'invalid_capsule'
   const reason = `the ${family} capsule does not re-seal into a kernel input`

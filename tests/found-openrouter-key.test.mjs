@@ -302,6 +302,18 @@ test('after a key without credit, `--model-key` asks about the one of another to
   assert.equal((await h.agent('--model-key')).data.message, QUESTION)
   for (const _ of ['yes', 'the same once more']) wentOn(await h.agent('--found-key', 'yes'))
   assert.deepEqual(h.saved, [ENV, TOOL])
+
+  // The yes is about the key of the question: when that one is gone, it does not bring back one the user declined.
+  const gone = withKeys(t, harness(t), { env: ENV, tool: entry(TOOL) }, { [ENV]: 'empty' })
+  gone.setup.testModel = async () => Promise.reject(new Error('No credit.'))
+  wentOn(await gone.agent())
+  const other = { env: { OPENROUTER_API_KEY: USER } }
+  await gone.run(['setup', '--json', '--found-key', 'no'], other)
+  const state = loadSetupState(gone.home, 0)
+  const askedKey = { provider: 'openrouter', from: 'that OpenCode saved', mark: 'of a key that is gone' }
+  saveSetupState(gone.home, { ...state, askedKey })
+  wentOn(await gone.run(['setup', '--json', '--found-key', 'yes'], other))
+  assert.deepEqual(gone.saved, [ENV])
 })
 
 test('a finished sign-in is newer than a key that was there', async t => {
