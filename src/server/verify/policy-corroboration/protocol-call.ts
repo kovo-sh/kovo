@@ -88,6 +88,13 @@ export const protocolCallOf: (f: KisFact) => ProtocolCall | null = perFact(f => 
 
 const transportOf = (opId: string): string => opId.slice(0, opId.indexOf(':'))
 
+/**
+ * A Server Action is posted to the page it was rendered on, so a path naming an object names the one the page is about. Every
+ * other call goes to an endpoint shared by all objects, whose path names at most a container (`/orgs/1/graphql`).
+ */
+export const isPostedToItsPage = ({ opId }: Pick<ProtocolCall, 'opId'>): boolean =>
+  transportOf(opId) === 'next-action'
+
 /** What a call is named after (folded): its GraphQL root field, or the namespace of its RPC procedure. */
 export function calledResourceOf(opId: string): string {
   const named = opId.slice(opId.lastIndexOf(':') + 1).split('.')

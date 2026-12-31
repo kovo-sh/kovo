@@ -9,7 +9,8 @@
  *     final segment (`doc.get`, `doc.history`: an RPC procedure) keeps only its namespace. A route naming one call of a
  *     multiplexed endpoint keys them by that call too: `id` of one `/graphql` operation is no `id` of another;
  *   - a decoded protocol argument is keyed by what it refers to (`recordId`, or the `id` of a call named `record`), and by
- *     its own call when it states no reference (`protocol-call.ts`).
+ *     its own call when it states no reference (`protocol-call.ts`). It names the request's own object, unless the path of the
+ *     page a Server Action was posted to already does.
  */
 import { erasedRoute } from '../../core/url/route-shape.ts'
 import { splitOperationSuffix, withOperationSuffix } from '../../protocol/operation-key.ts'
@@ -22,6 +23,7 @@ import {
 import {
   argumentBindingKeyOf,
   argumentLeavesOf,
+  isPostedToItsPage,
   protocolArgumentOf,
   type ProtocolArgument,
   type ProtocolCall,
@@ -35,7 +37,7 @@ export interface RequestObject {
   readonly objectKeys: readonly string[]
   /** The key of the innermost path placeholder; `null`: the path names no object. */
   readonly innermost: string | null
-  /** The decoded argument naming a protocol call's object; `null`: REST, or no one argument does. */
+  /** The decoded argument naming a protocol call's object; `null`: REST, no one argument does, or its page's path does. */
   readonly argument: ProtocolArgument | null
 }
 
@@ -128,7 +130,8 @@ export function requestObjectOf(
   if (call !== null)
     for (const [key, value] of argumentLeavesOf(call.args ?? {}))
       put(argumentBindingKeyOf({ opId: call.opId, key }), value)
-  const argument = call === null ? null : protocolArgumentOf(call)
+  const isNamedByPage = innermost !== null && call !== null && isPostedToItsPage(call)
+  const argument = call === null || isNamedByPage ? null : protocolArgumentOf(call)
   const own = argument === null ? innermost : argumentBindingKeyOf(argument)
   return { bindings, objectKeys: own === null ? [...bindings.keys()] : [own], innermost, argument }
 }
