@@ -14,10 +14,11 @@
  *     without functions is not a fake, and neither is our own class over a scripted outside.
  *
  * New means: not in the gate's base tree (`ctx.base()`). Fakes are compared by kind and code without white space, counted
- * over all of `tests/`: moving code adds nothing; one more copy, or a fake with changed code, is new. Without a readable
- * base the rule fails.
+ * over all of `tests/`: moving code adds nothing, one more copy does. What is left pairs with a fake of the same kind that
+ * its own file lost, so an old fake may be edited where it stands. Without a readable base the rule fails.
  *
- * A file that imports `src/server/kernel/` directly is not judged for `forced-fake`. Syntax only, one file at a time: a
+ * An object forced into the confirmation kernel (`src/server/kernel/`) is no `forced-fake`: its input is made by hand on
+ * purpose. Syntax only, one file at a time: a
  * plain object that a helper returns and another file casts is not seen, nor is a cast hidden behind a local wrapper. Our
  * own interface over an outside program (a browser page) counts as our type: write such a stand-in without a cast.
  */
@@ -40,8 +41,6 @@ export interface InternalMockHit {
   readonly target: string
   /** The whole fake without white space: what the base is searched for. */
   readonly code: string
-  /** False for a `forced-fake` in a file that imports the kernel: it pairs with the base but is never reported. */
-  readonly judged: boolean
 }
 
 const MODULE_MOCKERS: ReadonlySet<string> = new Set(['mock', 'doMock'])
@@ -49,6 +48,8 @@ const MOCK_FRAMEWORKS: ReadonlySet<string> = new Set(['vi', 'jest'])
 const NODE_MOCK_TARGETERS: ReadonlySet<string> = new Set(['method', 'getter', 'setter', 'property'])
 /** `sealed-run-broker.ts` hands tests the real `RequestBroker`: faking or patching it is faking that seam. */
 const INTERNAL_ROOTS = ['src/', 'worker/', 'tests/helpers/sealed-run-broker.ts']
+
+const KERNEL = 'src/server/kernel/'
 
 /** `local`: a value born in the test itself (a parameter, `this`, an object literal) whose seam is unknown. */
 type Origin = 'internal' | 'local' | 'edge'
@@ -71,6 +72,17 @@ interface Bindings {
   /** Every name declared in the file (variables, parameters, functions, classes, catch clauses). */
   readonly declared: ReadonlySet<string>
 }
+
+const isKernelSpec = (spec: string, relPath: string): boolean =>
+  spec.startsWith('.') && posix.join(posix.dirname(relPath), spec).startsWith(KERNEL)
+
+/** The same bindings with every import from the kernel taken for an outside package. */
+const withoutKernel = (b: Bindings, relPath: string): Bindings => ({
+  ...b,
+  imports: new Map(
+    [...b.imports].map(([name, spec]) => [name, isKernelSpec(spec, relPath) ? 'kernel' : spec]),
+  ),
+})
 
 function collectBindings(sf: ts.SourceFile): Bindings {
   const imports = new Map<string, string>()
@@ -207,7 +219,7 @@ class ForcedFakes {
   readonly #values = new Map<ts.Node, readonly ts.Node[]>()
 
   constructor(sf: ts.SourceFile, b: Bindings, rel: string) {
-    this.#b = b
+    this.#b = withoutKernel(b, rel)
     this.#rel = rel
     const visit = (n: ts.Node): void => {
       if (
@@ -316,7 +328,8 @@ class ForcedFakes {
       return (
         spec !== undefined &&
         ts.isStringLiteral(spec) &&
-        specOrigin(spec.text, this.#rel) === 'internal'
+        specOrigin(spec.text, this.#rel) === 'internal' &&
+        !isKernelSpec(spec.text, this.#rel)
       )
     }
     if (ts.isTypeQueryNode(type)) {
@@ -503,17 +516,6 @@ const outlineOf = (fake: ts.Node): string =>
     ? `{ ${fake.properties.map(p => memberName(p.name) ?? '..').join(', ')} }`
     : `class ${(ts.isClassLike(fake) ? fake.name?.text : undefined) ?? ''}`.trim()
 
-/** Whether the file itself imports from the confirmation kernel. */
-const importsKernel = (sf: ts.SourceFile, relPath: string): boolean =>
-  sf.statements.some(
-    s =>
-      (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) &&
-      s.moduleSpecifier !== undefined &&
-      ts.isStringLiteral(s.moduleSpecifier) &&
-      s.moduleSpecifier.text.startsWith('.') &&
-      posix.join(posix.dirname(relPath), s.moduleSpecifier.text).startsWith('src/server/kernel/'),
-  )
-
 /** The pure detector: every fake in one file of `tests/`. */
 export function scanInternalMockHits(sourceText: string, relPath: string): InternalMockHit[] {
   const sf = ts.createSourceFile(
@@ -530,7 +532,7 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
   const b = collectBindings(sf)
   const hits: InternalMockHit[] = []
   const hit = (kind: InternalMockKind, node: ts.Node, target: string): void => {
-    hits.push({ kind, line: lineOf(sf, node), target, code: codeOf(node, sf), judged: true })
+    hits.push({ kind, line: lineOf(sf, node), target, code: codeOf(node, sf) })
   }
   /** A mock / patch target fails closed: an internal seam or an untraceable test-local value. */
   const mockable = (e: ts.Expression): boolean => originOf(e, b, relPath) !== 'edge'
@@ -580,7 +582,6 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
     n.forEachChild(visit)
   }
   visit(sf)
-  const judged = !importsKernel(sf, relPath)
   for (const [fake, cast] of new ForcedFakes(sf, b, relPath).find()) {
     const type = cast.type.getText(sf).replace(/\s+/g, ' ')
     const target = `${outlineOf(fake)} forced by \`as ${type}\` (line ${lineOf(sf, cast.type)})`
@@ -589,7 +590,6 @@ function scanSourceFile(sf: ts.SourceFile, relPath: string): InternalMockHit[] {
       line: lineOf(sf, fake),
       target,
       code: codeOf(fake, sf),
-      judged,
     })
   }
   return hits
@@ -599,21 +599,21 @@ interface PlacedHit extends InternalMockHit {
   readonly path: string
 }
 
-/** The hits of `now` that pair with no hit of `was`: first in the same file, then anywhere in the tree. */
-function newHits(now: readonly PlacedHit[], was: readonly PlacedHit[]): PlacedHit[] {
-  // A base fake goes to a judged file before it goes to one that is not judged.
-  let fresh = [...now].sort((x, y) => Number(y.judged) - Number(x.judged))
+/** The hits of `now` that pair with no hit of `was`: by code in the same file, by code anywhere, then by file alone. */
+function newHits(now: readonly PlacedHit[], was: readonly PlacedHit[]): readonly PlacedHit[] {
+  let fresh = now
   let spare = was
   const pairings: ((h: PlacedHit) => string)[] = [
     h => `${h.kind}\0${h.code}\0${h.path}`,
     h => `${h.kind}\0${h.code}`,
+    h => `${h.kind}\0${h.path}`,
   ]
   for (const keyOf of pairings) {
     const pool = Map.groupBy(spare, keyOf)
     fresh = fresh.filter(h => pool.get(keyOf(h))?.shift() === undefined)
     spare = [...pool.values()].flat()
   }
-  return fresh.filter(h => h.judged)
+  return fresh
 }
 
 const isJudgedFile = (rel: string): boolean => rel.startsWith('tests/') && /\.m?ts$/.test(rel)
@@ -629,7 +629,7 @@ function check(ctx: RepoInvariantContext): string[] {
   const was = [...old]
     .filter(([rel]) => isJudgedFile(rel))
     .flatMap(([path, text]) => scanInternalMockHits(text, path).map(h => ({ ...h, path })))
-  return newHits(now, was)
+  return [...newHits(now, was)]
     .sort((x, y) => x.path.localeCompare(y.path) || x.line - y.line)
     .map(
       h =>

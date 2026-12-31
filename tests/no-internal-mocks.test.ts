@@ -288,25 +288,25 @@ describe('only what the base does not have is a violation', () => {
     assert.equal(judge(t, { [at('a')]: twice }, base).length, 1)
   })
 
-  test('a changed fake is a new one, and a removed one needs no other edit', t => {
+  test('an old fake may be edited where it stands or removed, but not joined by another', t => {
     const base = { [at('a')]: FAKE }
-    assert.equal(judge(t, { [at('a')]: FAKE.replace('[]', '[1]') }, base).length, 1)
+    const edited = FAKE.replace('[]', '[1]')
+    assert.deepEqual(judge(t, { [at('a')]: edited }, base), [])
     assert.deepEqual(judge(t, { [at('a')]: 'export {}\n' }, base), [])
+    const joined = `${edited}export const two = { all: () => [2] } as unknown as Store\n`
+    assert.equal(judge(t, { [at('a')]: joined }, base).length, 1)
+    assert.equal(judge(t, { [at('b')]: edited }, base).length, 1, 'moved and edited at once is new')
   })
 
-  test('a file that imports the kernel is judged for every kind but the forced one', t => {
-    const kernel = "import { x } from '../src/server/kernel/oracle.ts'\n" + FAKE
-    assert.deepEqual(judge(t, { [at('k')]: kernel }), [])
-    const patched = judge(t, { [at('k')]: `${kernel}mock.module('../src/server/a.ts', {})\n` })
-    assert.equal(patched.length, 1)
-    assert.match(patched[0]!, /new mock-module/)
-    // Its old fakes are still known: moving one out is not new, copying one is.
-    const base = { [at('k')]: kernel }
-    assert.deepEqual(judge(t, { [HELPER]: inHelper(FAKE) }, base), [])
-    assert.equal(
-      judge(t, { [at('k')]: `${kernel}void 0\n`, [HELPER]: inHelper(FAKE) }, base).length,
-      1,
-    )
+  test('a kernel import excuses no fake of another part; an object made for the kernel is none', t => {
+    const kernel = "import { judge, type Fact } from '../src/server/kernel/oracle.ts'\n"
+    assert.equal(judge(t, { [at('k')]: kernel + FAKE }).length, 1)
+    const facts =
+      'judge({ read: () => 1 } as never)\nexport const f = { read: () => 1 } as unknown as Fact\n' +
+      "export const g = { read: () => 1 } as unknown as import('../src/server/kernel/fact.ts').Fact\n"
+    assert.deepEqual(judge(t, { [at('k')]: kernel + facts }), [])
+    const patched = judge(t, { [at('k')]: "mock.module('../src/server/kernel/oracle.ts', {})\n" })
+    assert.match(patched.join(), /new mock-module/)
   })
 })
 
