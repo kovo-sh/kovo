@@ -559,7 +559,10 @@ for (const [name, cmd, down] of [
       assert.ok(got.ok && !('skipped' in got && got.skipped), `${JSON.stringify(got)}\n${stderr}`)
       assert.equal(retries.length, 1, stderr)
       const [suite, from, to, what] = retries[0]!
-      assert.deepEqual([suite, what], [l.files[0], 'no_verdict outcome=passed decides=host_cleared'])
+      assert.deepEqual(
+        [suite, what],
+        [l.files[0], 'no_verdict outcome=passed decides=host_cleared'],
+      )
       assert.deepEqual([from, to].toSorted(), BOTH)
       assert.match(stderr, down ? / first_reason=".*ssh_unreachable/ : / first_reason=".*exit 75/)
     }
